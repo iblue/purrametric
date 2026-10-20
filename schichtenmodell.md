@@ -135,7 +135,7 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 
 | Funktion | Schicht | Prüft |
 |---|---|---|
-| `deep_check` | Auswertung | Den ganzen Body. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgroe-fur-features)). |
+| `deep_check` | Auswertung | Den ganzen Body. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
 | `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve nah genug an der Curve der Edge liegt. |
 | `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. |
 

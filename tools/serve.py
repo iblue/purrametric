@@ -10,6 +10,7 @@ import pathlib
 import re
 
 import markdown
+from markdown.extensions.toc import TocExtension, slugify
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST, PORT = "127.0.0.1", 7001
@@ -94,6 +95,11 @@ CODE = re.compile(r'<pre><code(?: class="language-([\w-]+)")?>(.*?)</code></pre>
 PSEUDO_START = re.compile(r"\s*(class|enum|def)\b")
 
 
+def slug(value, separator):
+    # Wie der Standard (Umlaute ohne Punkte, z. B. "Flächen" -> "flachen"), aber "ß" wird zu "ss" statt zu entfallen
+    return slugify(value.replace("ß", "ss"), separator)
+
+
 def highlight(text):
     out, pos = [], 0
     for m in TOKEN.finditer(text):
@@ -130,7 +136,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         file = (ROOT / path.lstrip("/")).resolve()
         if ROOT not in file.parents or not file.is_file() or file.suffix != ".md":
             return self.send(404, "text/plain", "Nicht gefunden")
-        md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
+        md = markdown.Markdown(extensions=["tables", "fenced_code", TocExtension(slugify=slug), "sane_lists"])
         body = highlight_blocks(md.convert(file.read_text(encoding="utf-8")))
         rel = file.relative_to(ROOT).as_posix()
         self.send(200, "text/html", PAGE.format(title=html.escape(rel), path=html.escape(rel), body=body))
