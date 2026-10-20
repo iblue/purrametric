@@ -40,7 +40,19 @@ Weitere Notation:
 
 # Arbeitsweise
 
-Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch.
+Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
+
+# Fachbegriffe
+
+Diese Begriffe werden englisch verwendet, nie übersetzt (also z. B. nicht „Griff“, „Sicht“, „Fassade“, „Erweiterung“):
+
+- Softwarearchitektur: Handle, View, Facade, Extension, Extension Method, Trait, Interface, Callback, Closure, Builder, Getter, Setter, Prelude, Pattern, Cache
+- Speicher und Besitz: Arena, Borrow, Borrow Checker, Lifetime, Move, Clone, Reference, Pointer, Heap, Stack, Garbage Collector
+- Compiler: Generics, Monomorphization, Inlining, Dead Code Elimination, vtable, Lint, Debug-Build, Release-Build
+- Sonstiges: Iterator, Thread, Solver, Hash
+- Topologie und Geometrie: die Klassennamen (Body, Island, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
+
+Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Verrundung, Tessellierung, Schnittkurve.
 
 # Erwartetes Resultat
 

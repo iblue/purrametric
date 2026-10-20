@@ -110,7 +110,7 @@ Ein leeres `tol` an Vertex oder Edge bedeutet die lineare Auflösung.
 Warum:
 
 - **Konstanten statt Einstellung:** Ein leeres `tol` bedeutet so überall dasselbe, und ein gespeicherter Body baut immer gleich. Eine einstellbare Genauigkeit wäre globaler Zustand.
-- **Feste Einheit:** Andere Einheiten werden an der Schnittstelle umgerechnet (Import, Export, API), ebenso werden Koordinaten außerhalb des Modellraums dort verschoben. Wäre die Einheit im Kernel wählbar, würde ein Body je nach Einheit anders bauen, weil Gleitkommazahlen nicht skalierungsinvariant sind.
+- **Feste Einheit:** Andere Einheiten werden an der Grenze des Kernels umgerechnet (Import, Export, API), ebenso werden Koordinaten außerhalb des Modellraums dort verschoben. Wäre die Einheit im Kernel wählbar, würde ein Body je nach Einheit anders bauen, weil Gleitkommazahlen nicht skalierungsinvariant sind.
 - **Werte:** Die lineare Auflösung liegt etwa 10⁵-mal über der Schrittweite einer `f64`-Zahl am Rand des Modellraums. Dieser Abstand fängt angesammelte Rundungsfehler auf. Eine feinere Auflösung oder ein größerer Modellraum würde ihn verkleinern. Der Modellraum reicht für Objekte bis einige 100 m, die Auflösung für Strukturen ab etwa 1 µm.
 - **Keine absoluten Schwellen im Code:** Jede Schwelle wird aus diesen Konstanten oder aus lokalen Toleranzen abgeleitet, damit klar ist, wovon sie abhängt.
 
@@ -127,7 +127,7 @@ Warum:
 | Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. `deep_check` meldet Verstöße. | Auswertung (`deep_check`) |
 | Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die lineare Auflösung ist. | Topologie |
 | Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
-| Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Schnittstelle umgerechnet bzw. verschoben. | Import, Export, API |
+| Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |
 | Schwellen im Code werden aus der globalen Genauigkeit oder lokalen Toleranzen abgeleitet, nie als absolute Zahl geschrieben. | alle Schichten |
 
 ## Offene Fragen

@@ -8,7 +8,7 @@ Abhängigkeiten gehen nur nach unten, Informationen fließen aber in beide Richt
 |---|---|---|
 | Aufruf nach unten | Direkt | Ein geometrischer Algorithmus ruft einen Newton-Solver der Numerik auf. |
 | Daten nach oben | Über Rückgabewerte | Der Newton-Solver gibt die gefundene Nullstelle zurück. |
-| Aufruf nach oben | Über Callbacks bzw. Schnittstellen, die die untere Schicht definiert und die obere Schicht übergibt | Der Newton-Solver bekommt die Funktion f(t) übergeben, deren Nullstelle er sucht. Dass f der Abstand eines Punkts zu einem NURBS ist, weiß er nicht. |
+| Aufruf nach oben | Über Callbacks bzw. Interfaces, die die untere Schicht definiert und die obere Schicht übergibt | Der Newton-Solver bekommt die Funktion f(t) übergeben, deren Nullstelle er sucht. Dass f der Abstand eines Punkts zu einem NURBS ist, weiß er nicht. |
 
 Verboten ist, dass eine untere Schicht eine konkrete Klasse einer oberen Schicht verwendet, z. B. die Topologie die Massenberechnung. Neben den Zyklen schützt das auch die Regeln der einzelnen Schichten: Würde die Topologie die Massenberechnung aufrufen, wären ihre Entscheidungen nicht mehr kombinatorisch.
 
@@ -18,8 +18,8 @@ Callbacks liegen oft in inneren Schleifen, z. B. ruft ein Newton-Solver seine Fu
 
 | Variante | Wie der Compiler sie umsetzt | Kosten |
 |---|---|---|
-| Generisch, z. B. `fn newton(f: impl Fn(f64) -> (f64, f64), …)` | Für jede übergebene Closure wird eine eigene Kopie von `newton` erzeugt (Monomorphisierung). Darin ist die Closure bekannt und wird eingebettet (Inlining). | Keine. Der Code ist praktisch derselbe wie ohne Callback. Dafür etwas mehr Maschinencode, eine Kopie pro Closure. |
-| Dynamisch, z. B. `fn newton(f: &dyn Fn(f64) -> (f64, f64), …)` | Eine einzige Kopie von `newton`. Die Closure wird über einen Funktionszeiger aufgerufen (vtable), Inlining ist nicht möglich. | Ein indirekter Aufruf pro Auswertung, wenige Nanosekunden. |
+| Generisch, z. B. `fn newton(f: impl Fn(f64) -> (f64, f64), …)` | Für jede übergebene Closure wird eine eigene Kopie von `newton` erzeugt (Monomorphization). Darin ist die Closure bekannt, und der Compiler setzt sie per Inlining direkt ein. | Keine. Der Code ist praktisch derselbe wie ohne Callback. Dafür etwas mehr Maschinencode, eine Kopie pro Closure. |
+| Dynamisch, z. B. `fn newton(f: &dyn Fn(f64) -> (f64, f64), …)` | Eine einzige Kopie von `newton`. Die Closure wird über einen Function Pointer aufgerufen (vtable), Inlining ist nicht möglich. | Ein indirekter Aufruf pro Auswertung, wenige Nanosekunden. |
 
 Gemessen an einem Newton-Verfahren für die Projektion eines Punkts auf eine kubische Bézier-Kurve (Rust 1.98, Release-Build): Die generische Variante war genauso schnell wie von Hand ausgeschriebener Code ohne Callback (ca. 196 ns pro Projektion), die dynamische etwa 7 % langsamer (ca. 210 ns). Im Assembler war bei der generischen Variante kein Aufruf der Closure mehr zu sehen, nur noch der Aufruf der Kurvenauswertung. Den größten Teil der Zeit kostet die Auswertung der Kurve, nicht der Callback.
 

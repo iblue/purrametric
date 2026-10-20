@@ -75,7 +75,7 @@ Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim I
 
 ## Speicherung und Verweise
 
-Die Topologie kommt ohne Zeiger und ohne verkettete Listen aus.
+Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 
 - Alle Objekte eines Bodys liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
 - IDs gelten nur innerhalb ihres Bodys. Wer eine ID hat, hat immer auch den Body, deshalb speichert kein Objekt einen Verweis auf seinen Body.
