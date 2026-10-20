@@ -40,14 +40,14 @@ Face-Algorithmen                  Schnitte von Faces, Klassifikation (innen/auß
       ↓
 Orientierte Geometrie             Geometrie in der Orientierung der Topologie
       ↓
-Topologie  Geometrische Algorithmen
+Topologie  Geometrische Algorithmen  ←  Sketch      Sketches und ihr Solver
       ↘          ↙
        Geometrie                  Curve, Surface, PCurve, Point
            ↓
         Numerik                   Vektoren, Matrizen, Newton-Verfahren, Nullstellen, Quadratur
 ```
 
-Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht.
+Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt.
 
 | Schicht | Inhalt | Kennt |
 |---|---|---|
@@ -56,6 +56,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten |
+| [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik |
 | Geometrische Algorithmen | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
 | [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
 | Numerik | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
@@ -98,6 +99,10 @@ Beispiele:
 Die Methoden hängen als [Extensions](#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `body.lane(l).tangent(t)`. Über den Handle haben sie den Body, ohne dass er übergeben werden muss.
 
 Begründung: Würde jede Operation und jede Auswertung die Orientierung selbst anwenden, wäre ein vergessenes Vorzeichen ein Fehler, der erst bei bestimmten Körpern auffällt. Kernel trennen ebenfalls reine Topologie (`TopoDS`) von der Verbindung zur Geometrie (`BRep_Tool`, `BRepAdaptor` usw.), wenden die Orientierung dort aber nicht überall an.
+
+## Sketch
+
+Sketches und ihr Solver, als eigenes Modul, das nur Teile der geometrischen Algorithmen, die Geometrie und die Numerik kennt. Siehe [Sketch](sketch.md).
 
 ## Topologie
 
