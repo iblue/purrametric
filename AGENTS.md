@@ -27,6 +27,17 @@ Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nich
       end
     end
 
+    # Ein enum (quasi wie CLOSEDNESS_CLOSED = 0, CLOSEDNESS_OPEN = 1, aber mit Typprüfung)
+    enum Closedness
+      Closed
+      Open
+    end
+
+Weitere Notation:
+
+- `T?` ist ein optionaler Wert vom Typ `T`, der leer sein kann, z. B. `VertexId? start`. Nicht zu verwechseln mit Methodennamen wie `below?`, die ein `bool` zurückgeben.
+- `Name<A, B>` ist eine generische Klasse mit den Typparametern `A` und `B`, z. B. `class Arena<I, T>`. Verwendung: `Arena<FaceId, Face> faces`.
+
 # Arbeitsweise
 
 Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch.
