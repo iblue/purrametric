@@ -332,10 +332,11 @@ class Edge
   Curve curve
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
+  f64? tol             # Lokale Toleranz, leer = globale Genauigkeit (siehe Toleranzmodell)
 end
 ```
 
-Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ring-Edge sind `start` und `end` beide leer.
+Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ring-Edge sind `start` und `end` beide leer. Zur Bedeutung von `tol` siehe [Toleranzmodell](toleranzen.md).
 
 ### Vertex
 
@@ -343,13 +344,13 @@ Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ri
 class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
+  f64? tol         # Lokale Toleranz, leer = globale Genauigkeit (siehe Toleranzmodell)
 end
 ```
 
 ## Offene Fragen zu den Klassen
 
 - Gehört die Geometrie (`Surface`, `Curve`, `PCurve`) dem Topologie-Objekt allein, oder kann sie von mehreren Objekten gemeinsam genutzt werden?
-- Toleranzen an Vertex und Edge sind noch nicht festgelegt.
 - Die Methoden des Bodys, die die Topologie ändern, sind noch nicht festgelegt.
 
 ## Beispiele

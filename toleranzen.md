@@ -1,0 +1,102 @@
+# Toleranzmodell
+
+Geometrie wird mit Gleitkommazahlen berechnet und ist deshalb nie exakt. Zwei Kurven, die sich treffen sollen, treffen sich nur ungefähr; eine Edge, die auf einer Fläche liegen soll, liegt nur ungefähr darauf. Das Toleranzmodell legt fest, wo solche Gleichheiten gespeichert werden, wie genau sie erfüllt sein müssen und wie Widersprüche vermieden werden.
+
+## Gleichheit wird in der Topologie gespeichert
+
+Jede Verbindung in der [Topologie](topologie.md) ist eine gespeicherte Gleichheit bzw. eine gespeicherte Aussage „liegt auf“:
+
+| Gespeichert | Bedeutet |
+|---|---|
+| Zwei Edges haben denselben Vertex | Ihre Endpunkte sind gleich. |
+| Zwei Faces teilen sich eine Edge (je eine Lane) | Die Ränder beider Faces sind dieselbe Kurve. |
+| Eine Lane liegt in einem Loop eines Faces | Die Edge liegt auf der Surface dieses Faces. |
+| Die Lane hat eine PCurve | Zusätzlich: **wo** die Edge auf der Surface liegt, in (u, v). |
+| `start` und `end` der Edge sind Vertices | Der Vertex liegt auf der Curve, bei `t0` bzw. `t1`. |
+
+Dass eine Edge auf einer Fläche liegt, ist also nicht implizit, sondern doppelt gespeichert: topologisch durch die Zugehörigkeit der Lane zum Face und geometrisch durch die PCurve, die jede Lane hat.
+
+### Topologie sagt dass, Toleranz sagt wie genau
+
+Jede gespeicherte Gleichheit hat geometrisch mehrere Darstellungen, die nie exakt übereinstimmen. Eine Edge zwischen zwei Faces hat z. B. drei Darstellungen derselben Kurve:
+
+```
+Curve der Edge (3D)
+Surface A ∘ PCurve der Lane in Face A
+Surface B ∘ PCurve der Lane in Face B
+```
+
+Die Toleranz der Edge gibt an, wie weit diese Darstellungen höchstens voneinander abweichen (ein Schlauch um die Curve). Die Toleranz eines Vertex gibt an, wie weit sein Point höchstens von den Endpunkten der Curves und PCurves seiner Edges und Lanes entfernt ist (eine Kugel um den Point).
+
+- Die **Topologie** sagt, *dass* etwas gleich ist. Das ist kombinatorisch und transitiv (siehe [Topologische Entscheidungen sind kombinatorisch](topologie.md#topologische-entscheidungen-sind-kombinatorisch)).
+- Die **Toleranz** sagt, *wie genau* die Geometrie diese Aussage erfüllt.
+- `check_geometry` prüft, ob die Geometrie die Toleranz einhält.
+
+### Was nicht gespeichert ist
+
+Geometrische Beziehungen ohne Verbindung in der Topologie gelten als unbekannt, z. B.:
+
+- Eine Edge liegt zufällig auch auf der Surface eines dritten Faces, mit dem sie nicht verbunden ist.
+- Zwei benachbarte Faces liegen auf derselben Ebene.
+- Zwei Edges verschiedener Bodies liegen übereinander.
+
+Braucht eine Operation solche Beziehungen (z. B. ein Boolean), berechnet sie sie selbst, und zwar jede Frage nur einmal (siehe unten). Das Ergebnis schreibt sie als Topologie fest; erst dann ist es eine gespeicherte Gleichheit.
+
+## Nicht-Transitivität
+
+Vergleiche mit Toleranz sind nicht transitiv:
+
+```
+a ●──── 0,8 tol ────● b ──── 0,8 tol ────● c
+         a ≈ b              b ≈ c         aber a ≉ c  (1,6 tol)
+```
+
+Vereinigt ein Algorithmus a mit b und ein anderer b mit c, hängt das Ergebnis davon ab, wer zuerst gefragt hat. Am gefährlichsten ist es, wenn dieselbe Frage zweimal gestellt wird und unterschiedlich beantwortet wird, z. B. einmal von a aus und einmal von c aus gerechnet. Dann sagt ein Teil des Modells „Schnitt“ und ein anderer „kein Schnitt“, und die Topologie passt nicht mehr zusammen.
+
+Eine vollständige Lösung hat kein Kernel. Die folgenden Strategien halten das Problem klein; die Grundidee ist bei allen: **Jede Gleichheit wird einmal geometrisch entschieden und danach topologisch festgehalten.**
+
+### Einmal entscheiden, topologisch festhalten
+
+Sind zwei Punkte als gleich erkannt, werden sie zu einem Vertex. Danach fragt niemand mehr die Geometrie, ob sie gleich sind, sondern vergleicht IDs. Die Toleranz wird nur beim Entstehen einer Verbindung gebraucht, nie beim späteren Lesen.
+
+### Toleranz wächst beim Vereinigen
+
+Werden a und b zu einem Vertex vereinigt, bekommt der Vertex eine Toleranz, die beide Positionen umfasst. Kommt danach c hinzu, wird gegen den vereinigten Vertex mit seiner neuen Toleranz geprüft, nicht gegen b. Der Vertex sagt damit selbst, wie ungenau er ist. Dasselbe gilt für Edges. Manche Kernel kennen dafür tolerante Vertices und Edges, andere eine Toleranz an jedem Vertex, jeder Edge und jedem Face.
+
+### Obergrenze
+
+Lokale Toleranzen dürfen eine Obergrenze nicht überschreiten. Würde eine Vereinigung die Toleranz darüber hinaus vergrößern, schlägt die Operation fehl, statt das Modell aufzuweichen. Ohne Obergrenze wachsen Toleranzen von Operation zu Operation, bis das Modell für keine Operation mehr brauchbar ist.
+
+### Mindestgröße für Features
+
+Ketten wie a–b–c entstehen nur, wenn Dinge in der Größenordnung der Toleranz im Modell vorkommen. Edges, Faces und Abstände müssen deshalb deutlich größer als die Toleranz sein, als Vielfaches davon. Die Prüfung meldet zu kurze Edges und zu schmale Faces als Fehler.
+
+### Gruppen gemeinsam entscheiden
+
+Fallen viele Kandidaten auf einmal an (z. B. beim Vernähen nach einem Import), werden zuerst alle Paare gesammelt, die nah beieinander liegen. Daraus werden Gruppen gebildet (Zusammenhangskomponenten). Pro Gruppe wird dann entschieden: Ist ihr Durchmesser klein genug, wird sie vereinigt, sonst ist es ein Fehler. Das Ergebnis hängt so nicht von der Reihenfolge ab.
+
+### Jede Frage nur einmal stellen
+
+Innerhalb einer Operation wird jede geometrische Frage genau einmal beantwortet, z. B. jeder Schnitt zwischen einer Edge und einem Face. Alle Teile der Operation verwenden dasselbe Ergebnis. Dadurch können sich zwei Teile eines Algorithmus nicht widersprechen.
+
+## Entscheidungen
+
+| Regel | Gilt für |
+|---|---|
+| Jede Verbindung in der Topologie ist eine gespeicherte Gleichheit. Geometrische Beziehungen ohne Verbindung gelten als unbekannt. | alle Schichten |
+| Gleichheit wird einmal entschieden und als gemeinsame Topologie festgehalten. Danach wird nur noch über IDs verglichen. | alle Schichten |
+| Lokale Toleranzen haben eine Obergrenze. Wird sie überschritten, schlägt die Operation fehl. | alle Schichten |
+| Gruppen werden gemeinsam entschieden, unabhängig von der Reihenfolge. | Operationen, z. B. Vernähen und Import |
+| Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
+| Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. Die Prüfung meldet Verstöße. | Prüfung |
+| Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die globale Genauigkeit ist. | Topologie |
+
+## Offene Fragen
+
+- Globale Genauigkeit und Modellgröße: Welcher Wert, und ist er fest oder an die Größe des Modells gekoppelt?
+- Wie groß ist die Obergrenze für lokale Toleranzen, und wie groß ist der Faktor für die Mindestgröße?
+- Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
+- Winkeltoleranz: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)?
+- Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
+- Gemeinsame Geometrie: Dürfen z. B. zwei Faces auf derselben Ebene dasselbe Surface-Objekt verwenden? Dann wäre „liegen auf derselben Fläche“ ebenfalls gespeichert. Hängt an der offenen Frage, wem die Geometrie gehört (siehe [Offene Fragen zu den Klassen](topologie.md#offene-fragen-zu-den-klassen)).
+- Benachbarte Faces auf derselben Surface: Erlauben wir sie, oder müssen sie zu einem Face verschmolzen werden?
