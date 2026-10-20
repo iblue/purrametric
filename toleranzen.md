@@ -102,6 +102,8 @@ Feste Konstanten in der [Numerik](schichtenmodell.md#numerik):
 | Einheit | mm, rad | Alle Längen sind Millimeter, alle Winkel Radiant. |
 | Modellraum | ±5·10⁵ mm | Jede Koordinate jedes Bodys liegt in diesem Bereich. |
 | Lineare Auflösung | 1·10⁻⁵ mm | Zwei Punkte, die näher beieinander liegen, sind derselbe Punkt. Untergrenze jeder Toleranz. |
+| Sketch-Auflösung | 1·10⁻⁶ mm | Ein [Sketch](sketch.md#solver) gilt als gelöst, wenn alle Residuen höchstens so groß sind. Ein Zehntel der linearen Auflösung, damit gelöste Sketches sicher innerhalb der linearen Auflösung liegen. |
+| Sketch-Zielgenauigkeit | 1·10⁻⁸ mm | Der Solver eines Sketches hört auf, sobald alle Residuen darunter liegen. Muss kleiner als die Sketch-Auflösung sein, damit der Solver nicht schon an der Grenze von „gelöst“ aufhört. |
 | Winkelauflösung | 1·10⁻¹¹ rad | Winkel darunter gelten als 0. |
 | Parameterauflösung | 1·10⁻¹² relativ | Zwei Parameter a und b sind gleich, wenn \|a − b\| ≤ 10⁻¹² · (1 + max(\|a\|, \|b\|)). |
 
@@ -126,7 +128,7 @@ Warum:
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
 | Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. `deep_check` meldet Verstöße. | Auswertung (`deep_check`) |
 | Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die lineare Auflösung ist. | Topologie |
-| Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
+| Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Sketch-Auflösung 10⁻⁶ mm, Sketch-Zielgenauigkeit 10⁻⁸ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
 | Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |
 | Schwellen im Code werden aus der globalen Genauigkeit oder lokalen Toleranzen abgeleitet, nie als absolute Zahl geschrieben. | alle Schichten |
 

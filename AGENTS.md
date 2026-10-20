@@ -37,6 +37,14 @@ Weitere Notation:
 
 - `T?` ist ein optionaler Wert vom Typ `T`, der leer sein kann, z. B. `VertexId? start`. Nicht zu verwechseln mit Methodennamen wie `below?`, die ein `bool` zurückgeben.
 - `Name<A, B>` ist eine generische Klasse mit den Typparametern `A` und `B`, z. B. `class Arena<I, T>`. Verwendung: `Arena<FaceId, Face> faces`.
+- Ein Enum mit Daten (Summentyp) hat Varianten, die je einen Wert einer Klasse tragen. Ein Wert des Enums ist genau eine der Varianten (in Rust ein `enum` mit Daten):
+
+      enum Constraint
+        Geometric(GeometricConstraint)
+        Value(ValueConstraint)
+      end
+
+  Eine Variante kann auch mehrere benannte Werte tragen, z. B. `Midpoint(SketchPointId point, EntityId line)`.
 
 # Arbeitsweise
 
@@ -53,6 +61,12 @@ Diese Begriffe werden englisch verwendet, nie übersetzt (also z. B. nicht „Gr
 - Topologie und Geometrie: die Klassennamen (Body, Island, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
 
 Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Verrundung, Tessellierung, Schnittkurve.
+
+# Konstanten
+
+Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklärt: was sie bedeutet, warum sie diesen Wert hat und wovon sie abhängt (z. B. „ein Zehntel der linearen Auflösung“). Ausgenommen sind nur Zahlen, die sich aus der Mathematik ergeben, z. B. die 0 und die 1 als neutrale Elemente, die 2 in x² oder π. Toleranzen und Genauigkeiten stehen im Toleranzmodell, alle anderen Konstanten in dem Dokument, zu dem sie gehören, jeweils mit dem Modul, in dem sie definiert sind.
+
+Die Architektur-Doku zieht das konsequent durch: Eine Zahl in der Beschreibung eines Algorithmus verweist auf ihre Konstante, statt einfach dazustehen.
 
 # Erwartetes Resultat
 
