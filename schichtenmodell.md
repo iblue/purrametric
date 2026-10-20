@@ -2,6 +2,29 @@
 
 Der Kernel ist in Schichten aufgeteilt. Jede Schicht darf nur Schichten unter sich verwenden, nie Schichten über sich. Dadurch gibt es keine gegenseitigen Abhängigkeiten, und jede Schicht kann für sich verstanden und getestet werden.
 
+Abhängigkeiten gehen nur nach unten, Informationen fließen aber in beide Richtungen:
+
+| Richtung | Wie | Beispiel |
+|---|---|---|
+| Aufruf nach unten | Direkt | Ein geometrischer Algorithmus ruft einen Newton-Solver der Numerik auf. |
+| Daten nach oben | Über Rückgabewerte | Der Newton-Solver gibt die gefundene Nullstelle zurück. |
+| Aufruf nach oben | Über Callbacks bzw. Schnittstellen, die die untere Schicht definiert und die obere Schicht übergibt | Der Newton-Solver bekommt die Funktion f(t) übergeben, deren Nullstelle er sucht. Dass f der Abstand eines Punkts zu einem NURBS ist, weiß er nicht. |
+
+Verboten ist, dass eine untere Schicht eine konkrete Klasse einer oberen Schicht verwendet, z. B. die Topologie die Massenberechnung. Neben den Zyklen schützt das auch die Regeln der einzelnen Schichten: Würde die Topologie die Massenberechnung aufrufen, wären ihre Entscheidungen nicht mehr kombinatorisch.
+
+### Kosten von Callbacks
+
+Callbacks liegen oft in inneren Schleifen, z. B. ruft ein Newton-Solver seine Funktion in jedem Schritt auf. Was das kostet, hängt von der Programmiersprache ab, die noch nicht festgelegt ist. Am Beispiel von Rust, falls wir es wählen:
+
+| Variante | Wie der Compiler sie umsetzt | Kosten |
+|---|---|---|
+| Generisch, z. B. `fn newton(f: impl Fn(f64) -> (f64, f64), …)` | Für jede übergebene Closure wird eine eigene Kopie von `newton` erzeugt (Monomorphisierung). Darin ist die Closure bekannt und wird eingebettet (Inlining). | Keine. Der Code ist praktisch derselbe wie ohne Callback. Dafür etwas mehr Maschinencode, eine Kopie pro Closure. |
+| Dynamisch, z. B. `fn newton(f: &dyn Fn(f64) -> (f64, f64), …)` | Eine einzige Kopie von `newton`. Die Closure wird über einen Funktionszeiger aufgerufen (vtable), Inlining ist nicht möglich. | Ein indirekter Aufruf pro Auswertung, wenige Nanosekunden. |
+
+Gemessen an einem Newton-Verfahren für die Projektion eines Punkts auf eine kubische Bézier-Kurve (Rust 1.98, Release-Build): Die generische Variante war genauso schnell wie von Hand ausgeschriebener Code ohne Callback (ca. 196 ns pro Projektion), die dynamische etwa 7 % langsamer (ca. 210 ns). Im Assembler war bei der generischen Variante kein Aufruf der Closure mehr zu sehen, nur noch der Aufruf der Kurvenauswertung. Den größten Teil der Zeit kostet die Auswertung der Kurve, nicht der Callback.
+
+Folgerung: Callbacks nach oben sind kein Leistungsproblem. Wo es auf Leistung ankommt (z. B. Solver der Numerik), wird die generische Variante verwendet. In anderen Sprachen gibt es Entsprechungen, z. B. Templates in C++.
+
 ## Schichten
 
 ```
@@ -78,15 +101,19 @@ Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen, z. B. Kurve m
 
 Diese Schicht braucht keine Topologie und liegt deshalb neben ihr. Sie enthält den numerisch schwierigen Kern, auf dem die Face-Algorithmen und die Operationen aufbauen.
 
+Auch die Projektion eines Punkts auf eine einzelne Kurve oder Fläche liegt hier, also die Umkehrung der Auswertung: Zu einem Punkt wird der Parameter des nächstgelegenen Punkts auf der Kurve oder Fläche bestimmt. Die Fallunterscheidung nach dem Typ der Kurve bzw. Fläche (z. B. Punkt auf Linie, Punkt auf Kreis, Punkt auf NURBS) liegt in dieser Schicht, ebenso wie bei Schnitten (z. B. Ebene mit Zylinder). Die Solver dafür (z. B. Newton-Verfahren) kommen aus der Numerik. Projektion und Schnitt folgen so demselben Muster.
+
 ## Geometrie
 
 Eine Kurve oder Fläche weiß nichts von Topologie. Sie kennt nur ihre eigene Parametrisierung: Eine Kurve läuft in Richtung steigender Parameter, eine Fläche hat die Normale, die sich aus ihrer Parametrisierung ergibt.
+
+Die Geometrie wertet nur aus: Zu einem Parameter liefert sie Punkt, Tangente oder Normale. Den umgekehrten Weg, zu einem Punkt den Parameter zu bestimmen, geht sie nicht. Das ist eine Projektion und gehört zu den [geometrischen Algorithmen](#geometrische-algorithmen).
 
 ## Numerik
 
 Name im Code: `Numerics`.
 
-Allgemeine numerische Grundlagen, die schon die Geometrie braucht (z. B. für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
+Allgemeine numerische Grundlagen, die schon die Geometrie und die geometrischen Algorithmen brauchen (z. B. einen Solver für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
 
 ## Toleranzen in den Schichten
 
