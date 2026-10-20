@@ -26,7 +26,7 @@ Surface A ∘ PCurve der Lane in Face A
 Surface B ∘ PCurve der Lane in Face B
 ```
 
-Die Toleranz der Edge gibt an, wie weit diese Darstellungen höchstens voneinander abweichen (ein Schlauch um die Curve). Die Toleranz eines Vertex gibt an, wie weit sein Point höchstens von den Endpunkten der Curves und PCurves seiner Edges und Lanes entfernt ist (eine Kugel um den Point).
+Die Toleranz der Edge gibt an, wie weit diese Darstellungen höchstens voneinander abweichen (ein Schlauch um die Curve). Weil die PCurves denselben Parameter wie die Curve haben (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)), gilt das punktweise: Für jeden Parameter t liegen `surface(pcurve(t))` und `curve(t)` höchstens die Toleranz der Edge auseinander. Die Toleranz eines Vertex gibt an, wie weit sein Point höchstens von den Endpunkten der Curves seiner Edges und von Surface ∘ PCurve an den Enden seiner Lanes entfernt ist (eine Kugel um den Point).
 
 - Die **Topologie** sagt, *dass* etwas gleich ist. Das ist kombinatorisch und transitiv (siehe [Topologische Entscheidungen sind kombinatorisch](topologie.md#topologische-entscheidungen-sind-kombinatorisch)).
 - Die **Toleranz** sagt, *wie genau* die Geometrie diese Aussage erfüllt.

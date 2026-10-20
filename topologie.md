@@ -37,6 +37,8 @@ Body
 
 Jede Lane hat eine PCurve, ohne Ausnahme. Punkt-im-Face-Test, Tessellierung, Schnitte und Massenberechnung arbeiten im Parameterraum der Surface und brauchen dafür den Rand des Faces als Kurven in (u, v).
 
+Die Lane speichert ihre PCurve. Welche Richtung und welchen Parameter die PCurve relativ zur Curve der Edge hat, steht in [Geometrie](geometrie.md#parametrisierung-der-pcurve).
+
 ## Nur mannigfaltige Solids und Sheets
 
 Der Kernel unterstützt nur mannigfaltige Topologie, das heißt keine Wire Bodies o.ä. Eine Edge wird von höchstens zwei Lanes verwendet. Es können nicht drei oder mehr Faces an eine Edge grenzen. Nicht-mannigfaltige Fälle (z. B. drei Faces an einer Edge), Wire Bodies und gemischte Bodies werden nicht unterstützt.
@@ -125,7 +127,7 @@ Operationen außerhalb des Topologie-Moduls (z. B. Boolean, Verrundung) können 
 
 Notation: `T?` ist ein optionaler Wert vom Typ `T`, kann also `T` oder `None` bzw `NULL` sein. Also "kein Wert". `Arena<I, T>` ist ein Array von `T`, das über IDs vom Typ `I` adressiert wird, eine generische Klasse, siehe weiter unten.
 
-Die Geometrie-Klassen `Surface`, `Curve`, `PCurve` und `Point` werden hier nicht spezifiziert. Siehe dazu das entsprechende Dokument (FIXME: Wenn Dokument vorhanden, hier verlinken).
+Die Geometrie-Klassen `Surface`, `Curve`, `PCurve` und `Point` werden hier nicht spezifiziert, siehe [Geometrie](geometrie.md).
 
 ### IDs
 
@@ -311,7 +313,7 @@ class Lane
   LoopId loop
   EdgeId edge
   Direction direction   # Ob die Lane in Richtung der Edge läuft oder entgegen
-  PCurve pcurve         # Die Edge im Parameterraum der Surface des Faces
+  PCurve pcurve         # Die Edge im Parameterraum der Surface des Faces, in Richtung der Edge und mit demselben Parameter wie ihre Curve (siehe Geometrie)
 end
 
 enum Direction

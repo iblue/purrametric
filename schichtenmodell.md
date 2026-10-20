@@ -51,7 +51,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten |
 | Geometrische Algorithmen | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
-| Geometrie | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
+| [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
 | Numerik | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
 
 Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch nicht festgelegt.
@@ -84,7 +84,7 @@ Beispiele:
 
 | Methode | Ergebnis | Wendet an |
 |---|---|---|
-| `lane_tangent(LaneId, f64 t) -> Vec3` | Tangente in Laufrichtung der Lane | `direction` |
+| `lane_tangent(LaneId, f64 t) -> Vec3` | Tangente in Laufrichtung der Lane. `t` ist der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)). | `direction` |
 | `lane_start_point`, `lane_end_point(LaneId) -> Point` | Anfangs- und Endpunkt in Laufrichtung der Lane | `direction` |
 | `face_normal(FaceId, Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
 | `edge_point(EdgeId, f64 t) -> Point` | Punkt auf der Edge | – |
@@ -136,7 +136,7 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 | Funktion | Schicht | Prüft |
 |---|---|---|
 | `deep_check` | Auswertung | Den ganzen Body. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
-| `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve nah genug an der Curve der Edge liegt. |
+| `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve beim selben Parameter nah genug an der Curve der Edge liegt. |
 | `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. |
 
 `check_geometry` kennt keine Topologie. Es bekommt nur Geometrie und Toleranzen als Parameter, z. B. die Curve einer Edge mit `t0` und `t1`, die Surfaces und PCurves ihrer Lanes, die Points ihrer Vertices und die zugehörigen Toleranzen. Diese Daten aus der Topologie zusammenzusuchen ist Aufgabe von `deep_check`.
