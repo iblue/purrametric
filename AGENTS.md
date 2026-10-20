@@ -1,0 +1,40 @@
+# Projekt
+
+**purrametric** – Architektur für einen CAD-Kernel auf dem Niveau kommerzieller Kernel.
+
+# Aktuelle Phase
+
+Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nicht auf eine Programmiersprache fest. Wir werden eine objektorientierte Sprache verwenden. Wenn du irgendwas als Code schreibst, sollte es Pseudocode folgender Struktur sein:
+
+    class Something
+      # Definition der Attribute
+      # Großbuchstabe am Anfang: Klasse, Kleinbuchstabe am Anfang: intrinsicher Datentyp. Bitte an Rust anlehnen
+      Vec3 normal
+      f64 x[] # Array beliebiger Länge
+
+      # Methoden
+      def normal(bool flipped = false) -> Vec3
+        if flipped
+          normal.flip
+        else
+          normal
+        end
+      end
+
+      def below?(Vec3 a) -> bool
+        # Prüft ob der Punkt ̀`a` oberhalb oder unterhalb des Planes liegt, dass durch `normal` definiert ist
+        Plane.new(a).below?(a)
+      end
+    end
+
+# Arbeitsweise
+
+Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch.
+
+# Erwartetes Resultat
+
+Resultat soll eine Architektur-Doku sein, die implementierbar ist. Das heißt: Es sind alle Klassen definiert mit ihren Attributen und Methoden. Alle Methoden sollen erklärt sein. Die Markdowns sollen mit einem Befehl zu übersichtlichem HTML gerendert sein und untereinander verlinkt sein. Einstiegspunkt ist README.md
+
+# Format
+
+Markdown. Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code.
