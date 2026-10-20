@@ -7,6 +7,7 @@ Aufruf: python3 tools/serve.py  ->  http://127.0.0.1:7001/
 import html
 import http.server
 import pathlib
+import re
 
 import markdown
 
@@ -20,9 +21,11 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <style>
-  :root {{ --bg: #fff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --code: #f6f8fa; --link: #0969da; }}
+  :root {{ --bg: #fff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --code: #f6f8fa; --link: #0969da;
+           --hl-kw: #cf222e; --hl-type: #953800; --hl-prim: #0550ae; --hl-fn: #8250df; --hl-com: #6e7781; --hl-num: #0550ae; --hl-str: #0a3069; }}
   @media (prefers-color-scheme: dark) {{
-    :root {{ --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --border: #30363d; --code: #161b22; --link: #4493f8; }}
+    :root {{ --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --border: #30363d; --code: #161b22; --link: #4493f8;
+             --hl-kw: #ff7b72; --hl-type: #ffa657; --hl-prim: #79c0ff; --hl-fn: #d2a8ff; --hl-com: #8b949e; --hl-num: #79c0ff; --hl-str: #a5d6ff; }}
   }}
   body {{ background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, sans-serif; margin: 0; }}
   main {{ max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }}
@@ -36,6 +39,13 @@ PAGE = """<!doctype html>
   table {{ border-collapse: collapse; display: block; overflow-x: auto; }}
   th, td {{ border: 1px solid var(--border); padding: 6px 12px; text-align: left; vertical-align: top; }}
   th {{ background: var(--code); }}
+  .kw {{ color: var(--hl-kw); }}
+  .ty {{ color: var(--hl-type); }}
+  .pr {{ color: var(--hl-prim); }}
+  .fn {{ color: var(--hl-fn); }}
+  .co {{ color: var(--hl-com); font-style: italic; }}
+  .nu {{ color: var(--hl-num); }}
+  .st {{ color: var(--hl-str); }}
   #live {{ position: fixed; right: 12px; bottom: 12px; font-size: 12px; color: var(--muted); }}
   #live.ok {{ color: #1a7f37; }}
   #live.err {{ color: #cf222e; }}
@@ -70,6 +80,40 @@ PAGE = """<!doctype html>
 """
 
 
+# Hervorhebung für den Pseudocode aus AGENTS.md
+TOKEN = re.compile(
+    r"(?P<co>#[^\n]*)"
+    r'|(?P<st>"[^"\n]*")'
+    r"|(?P<kw>\b(?:class|enum|def|end|if|elsif|else|unless|while|for|in|do|return|and|or|not|true|false|self|nil)\b)"
+    r"|(?P<pr>\b(?:bool|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|char|str)\b)"
+    r"|(?P<fn>(?<=def )[a-z_][A-Za-z0-9_]*[?!]?)"
+    r"|(?P<ty>\b[A-Z][A-Za-z0-9_]*)"
+    r"|(?P<nu>\b\d+(?:\.\d+)?\b)"
+)
+CODE = re.compile(r'<pre><code(?: class="language-([\w-]+)")?>(.*?)</code></pre>', re.S)
+PSEUDO_START = re.compile(r"\s*(class|enum|def)\b")
+
+
+def highlight(text):
+    out, pos = [], 0
+    for m in TOKEN.finditer(text):
+        out.append(html.escape(text[pos:m.start()], quote=False))
+        out.append(f'<span class="{m.lastgroup}">{html.escape(m.group(), quote=False)}</span>')
+        pos = m.end()
+    out.append(html.escape(text[pos:], quote=False))
+    return "".join(out)
+
+
+def highlight_blocks(body):
+    # Hervorgehoben werden Blöcke mit Sprache "pseudo" und Blöcke ohne Sprache, die mit class, enum oder def beginnen
+    def repl(m):
+        lang, code = m.group(1), html.unescape(m.group(2))
+        if lang == "pseudo" or (lang is None and PSEUDO_START.match(code)):
+            return f'<pre><code class="language-pseudo">{highlight(code)}</code></pre>'
+        return m.group(0)
+    return CODE.sub(repl, body)
+
+
 def stamp():
     # Ändert sich, sobald irgendeine Markdown-Datei geändert, angelegt oder gelöscht wird
     files = sorted(p for p in ROOT.rglob("*.md") if ".git" not in p.parts)
@@ -87,7 +131,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if ROOT not in file.parents or not file.is_file() or file.suffix != ".md":
             return self.send(404, "text/plain", "Nicht gefunden")
         md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
-        body = md.convert(file.read_text(encoding="utf-8"))
+        body = highlight_blocks(md.convert(file.read_text(encoding="utf-8")))
         rel = file.relative_to(ROOT).as_posix()
         self.send(200, "text/html", PAGE.format(title=html.escape(rel), path=html.escape(rel), body=body))
 

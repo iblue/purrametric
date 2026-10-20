@@ -8,11 +8,11 @@ Die Topologie beschreibt, wie die Teile eines Modells zusammenhängen. Sie besch
 Body
  └─ Island
      └─ Shell
-         └─ Face
+         └─ Face ────────────────────── Surface
              └─ Loop
-                 └─ Lane
-                     └─ Edge
-                         └─ Vertex
+                 └─ Lane ────────────── PCurve
+                     └─ Edge ────────── Curve
+                         └─ Vertex ──── Point
 ```
 
 | Objekt | Bedeutung |
@@ -20,7 +20,7 @@ Body
 | Body | Das Objekt, mit dem der Anwender arbeitet. Besteht aus einem oder mehreren Islands. |
 | Island | Ein zusammenhängendes Stück des Bodys. Hat genau eine äußere Shell und beliebig viele innere Shells (Hohlräume). |
 | Shell | Eine zusammenhängende Menge von Faces. Geschlossen, wenn jede Edge genau zwei Lanes hat, sonst offen. |
-| Face | Ein begrenztes Stück einer Fläche. Hat eine äußere und beliebig viele innere Loops (Löcher). |
+| Face | Ein begrenztes Stück einer Fläche, begrenzt von null oder mehr Loops. Welcher Teil der Fläche zum Face gehört, ergibt sich aus der Richtung der Loops: Das Face liegt links von jedem Loop. Auf welcher Seite des Faces Material liegt, ergibt sich aus `facing`. |
 | Loop | Ein geschlossener Rand eines Faces, gebildet aus einer Folge von Lanes. |
 | Lane | Eine Edge, wie sie in einem bestimmten Loop durchlaufen wird, inklusive Richtung. |
 | Edge | Eine Kante. Wird von einer oder zwei Lanes verwendet. |
@@ -32,8 +32,10 @@ Body
 |---|---|
 | Face | Surface |
 | Edge | Curve |
-| Lane | PCurve (Kurve im Parameterraum der Surface, optional) |
+| Lane | PCurve (Kurve im Parameterraum der Surface des Faces) |
 | Vertex | Point |
+
+Jede Lane hat eine PCurve, ohne Ausnahme. Punkt-im-Face-Test, Tessellierung, Schnitte und Massenberechnung arbeiten im Parameterraum der Surface und brauchen dafür den Rand des Faces als Kurven in (u, v).
 
 ## Nur mannigfaltige Solids und Sheets
 
@@ -213,9 +215,19 @@ Zum Namen: Ein Body kann aus mehreren getrennten Stücken bestehen, wie eine Ins
 class Shell
   IslandId island
   FaceId faces[]   # Ohne Reihenfolge
-  bool closed      # true, wenn jede Edge der Shell genau zwei Lanes hat
+
+  def closedness(Body body) -> Closedness
+    # Prüft alle Edges der Faces dieser Shell. Closed, wenn jede genau zwei Lanes hat, sonst Open.
+  end
+end
+
+enum Closedness
+  Closed   # Jede Edge der Shell hat genau zwei Lanes
+  Open     # Mindestens eine Edge hat nur eine Lane (Rand eines Sheets)
 end
 ```
+
+Ob eine Shell geschlossen ist, wird nicht gespeichert, sondern bei Bedarf aus den Edges berechnet. Dadurch muss es bei keiner Änderung der Topologie gepflegt werden und kann nicht inkonsistent werden. Die Methode bekommt den Body als Parameter, weil die Shell selbst keinen Verweis auf ihn hat. Falls die Berechnung zum Engpass wird, kann das Ergebnis später gespeichert werden.
 
 ### Face
 
@@ -224,11 +236,45 @@ class Face
   ShellId shell
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
-  bool sense        # true: Die Normale des Faces zeigt in Richtung der Flächennormale, false: entgegengesetzt
+  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten
+end
+
+enum Facing
+  Outward   # Die Normale der Surface zeigt aus dem Material heraus
+  Inward    # Die Normale der Surface zeigt ins Material hinein
 end
 ```
 
-Die Normale des Faces zeigt bei einem Solid aus dem Material heraus. Weil periodische Flächen keine Naht-Edges haben, gibt es nicht immer einen äußeren Loop (z. B. hat der Mantel eines Zylinders zwei gleichwertige Loops). Deshalb legt die Reihenfolge von `loops` nicht fest, welcher Loop außen ist.
+#### Normalen und Facing
+
+Es gibt zwei Normalen, die man auseinanderhalten muss:
+
+- Die Normale der Surface ist durch die Parametrisierung der Fläche fest vorgegeben (z. B. zeigt sie bei einer Kugel immer radial nach außen). Sie weiß nichts davon, wo Material liegt.
+- Die Normale des Faces zeigt immer aus dem Material heraus, ins Leere. Das gilt ohne Ausnahme.
+
+`facing` verbindet die beiden: Bei `Outward` ist die Normale des Faces gleich der Normale der Surface, bei `Inward` ist sie ihr entgegengesetzt.
+
+| Fall | Normale der Surface | zeigt … | `facing` | Normale des Faces |
+|---|---|---|---|---|
+| Vollkugel | radial nach außen | ins Leere | `Outward` | radial nach außen |
+| Kugelförmiger Hohlraum in einem Block | radial nach außen | ins Material des Blocks | `Inward` | radial nach innen, in den Hohlraum |
+
+Dieselbe Kugelfläche kann also eine Vollkugel oder einen Hohlraum begrenzen. Nur `facing` unterscheidet die beiden Fälle. Wird z. B. eine Kugel aus einem Block herausgeschnitten, wird ihr Face zu einer inneren Shell des Blocks, und `facing` wechselt von `Outward` zu `Inward`. Die Surface selbst bleibt unverändert.
+
+Bei einem Sheet gibt es kein Material. Dort steht „außen“ für die Vorderseite des Sheets, die beim Erzeugen festgelegt wird. Bei einem geschlossenen Sheet (z. B. einem Torus als Fläche) ist die Vorderseite die Seite, die vom eingeschlossenen Raum wegzeigt.
+
+#### Loops
+
+Weil periodische Flächen keine Naht-Edges haben, gibt es nicht immer einen äußeren Loop (z. B. hat der Mantel eines Zylinders zwei gleichwertige Loops, eine Kugel gar keinen). Deshalb legt die Reihenfolge von `loops` nicht fest, welcher Loop außen ist. Welcher Teil der Fläche zum Face gehört, ergibt sich allein aus der Richtung der Loops (siehe Loop).
+
+| Face | Loops | Welcher Teil der Fläche gehört zum Face? |
+|---|---|---|
+| Kugel | 0 | Die ganze Fläche |
+| Kugelkappe | 1 Kreis | Die Seite links vom Kreis: je nach Richtung die Kappe oder der Rest der Kugel |
+| Zylindermantel | 2 Kreise, gegenläufig | Der Bereich zwischen den Kreisen |
+| Ebene mit Loch | 1 äußerer Loop gegen den Uhrzeigersinn, 1 Loch im Uhrzeigersinn | Der Bereich innerhalb des äußeren Loops ohne das Loch |
+
+Die Richtungen „gegen den Uhrzeigersinn“ und „im Uhrzeigersinn“ gelten, wenn man aus Richtung der Normale des Faces auf die Fläche schaut.
 
 ### Loop
 
@@ -247,10 +293,19 @@ Die Durchlaufrichtung ist so gewählt, dass das Face links liegt, wenn man von d
 class Lane
   LoopId loop
   EdgeId edge
-  bool sense      # true: Die Lane läuft in Richtung der Edge, false: entgegengesetzt
-  PCurve pcurve   # Die Edge im Parameterraum der Surface des Faces
+  Direction direction   # Ob die Lane in Richtung der Edge läuft oder entgegen
+  PCurve pcurve         # Die Edge im Parameterraum der Surface des Faces
+end
+
+enum Direction
+  Along     # Die Lane läuft in Richtung der Edge
+  Against   # Die Lane läuft gegen die Richtung der Edge
 end
 ```
+
+Die Richtung der Edge ist die Richtung steigender Parameter ihrer Kurve, wie die Kilometerangaben an einer Straße. Eine Lane mit `Along` fährt mit steigenden Kilometern, eine mit `Against` mit fallenden. Die Richtung der Lane ist die Richtung, in der ihr Loop sie durchläuft.
+
+Invariante: Hat eine Edge zwei Lanes, ist genau eine davon `Along` und die andere `Against`. Benachbarte Faces durchlaufen ihre gemeinsame Edge in entgegengesetzter Richtung, weil jedes Face links von seinem Loop liegt. Das gilt auch, wenn beide Lanes im selben Face liegen (Schlitz). Die Prüffunktion testet diese Invariante.
 
 Die Partner-Lane (die andere Lane derselben Edge) wird nicht gespeichert, sondern über `edge.lanes` ermittelt.
 
@@ -283,7 +338,6 @@ end
 ## Offene Fragen zu den Klassen
 
 - Gehört die Geometrie (`Surface`, `Curve`, `PCurve`) dem Topologie-Objekt allein, oder kann sie von mehreren Objekten gemeinsam genutzt werden?
-- Ist die PCurve an jeder Lane Pflicht oder optional?
 - Toleranzen an Vertex und Edge sind noch nicht festgelegt.
 - Die Methoden des Bodys, die die Topologie ändern, sind noch nicht festgelegt.
 
