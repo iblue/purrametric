@@ -66,7 +66,7 @@ Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen
 
 Name im Code: `Analysis`.
 
-Alles, was Bodies nur liest und nichts verändert, z. B. Massenberechnung, Tessellierung, Abstände.
+Alles, was Bodies nur liest und nichts verändert, z. B. Massenberechnung, Tessellierung, Abstände und die vollständige Prüfung eines Bodys mit `deep_check` (siehe [Prüfung](#prufung)).
 
 Die Massenberechnung gehört bewusst nicht in die Topologie. Muss eine Operation geometrisch herausfinden, ob eine Shell eine Außenhülle oder ein Hohlraum ist (z. B. beim Import über das Volumen mit Vorzeichen), verwendet sie die Massenberechnung als Werkzeug und trägt das Ergebnis selbst in die Topologie ein.
 
@@ -103,6 +103,8 @@ Diese Schicht braucht keine Topologie und liegt deshalb neben ihr. Sie enthält 
 
 Auch die Projektion eines Punkts auf eine einzelne Kurve oder Fläche liegt hier, also die Umkehrung der Auswertung: Zu einem Punkt wird der Parameter des nächstgelegenen Punkts auf der Kurve oder Fläche bestimmt. Die Fallunterscheidung nach dem Typ der Kurve bzw. Fläche (z. B. Punkt auf Linie, Punkt auf Kreis, Punkt auf NURBS) liegt in dieser Schicht, ebenso wie bei Schnitten (z. B. Ebene mit Zylinder). Die Solver dafür (z. B. Newton-Verfahren) kommen aus der Numerik. Projektion und Schnitt folgen so demselben Muster.
 
+Auch `check_geometry` liegt hier (siehe [Prüfung](#prufung)).
+
 ## Geometrie
 
 Eine Kurve oder Fläche weiß nichts von Topologie. Sie kennt nur ihre eigene Parametrisierung: Eine Kurve läuft in Richtung steigender Parameter, eine Fläche hat die Normale, die sich aus ihrer Parametrisierung ergibt.
@@ -127,10 +129,22 @@ Toleranzen spielen in den Schichten drei Rollen:
 
 Die geometrischen Algorithmen entscheiden mit Toleranz, z. B. ob sich zwei Kurven schneiden, berühren oder aufeinander liegen. Sie kennen aber keine Topologie und merken sich nichts: Sie bekommen die Toleranz als Parameter und geben ihr Ergebnis zurück. Die Operationen halten das Ergebnis in der Topologie fest (z. B. als gemeinsamen Vertex), danach wird nur noch über IDs verglichen. Die Topologie selbst entscheidet nie mit Toleranz. Siehe [Toleranzen in den Schichten](toleranzen.md#toleranzen-in-den-schichten) im Toleranzmodell.
 
+## Prüfung
+
+Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
+
+| Funktion | Schicht | Prüft |
+|---|---|---|
+| `deep_check` | Auswertung | Den ganzen Body. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgroe-fur-features)). |
+| `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve nah genug an der Curve der Edge liegt. |
+| `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. |
+
+`check_geometry` kennt keine Topologie. Es bekommt nur Geometrie und Toleranzen als Parameter, z. B. die Curve einer Edge mit `t0` und `t1`, die Surfaces und PCurves ihrer Lanes, die Points ihrer Vertices und die zugehörigen Toleranzen. Diese Daten aus der Topologie zusammenzusuchen ist Aufgabe von `deep_check`.
+
 ## Offene Fragen
 
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
-- Prüfung und Reparatur: Die Prüfung liest nur und gehört vermutlich zur Auswertung, die Reparatur verändert Bodies und gehört vermutlich zu den Operationen.
+- Reparatur: Sie verändert Bodies und gehört vermutlich zu den Operationen.
 - Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
 - Querschnittsthemen, die in keine einzelne Schicht passen: Toleranzmodell, Fehlerbehandlung, Topological Naming, Nebenläufigkeit.
-- Wo liegt `check_geometry` (Passen Curve, PCurves und Points einer Edge zusammen)? Vermutlich in der orientierten Geometrie, das hängt vom Toleranzmodell ab.
+- Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Liefert `check_geometry` die gemessene Abweichung, oder gibt es dafür eine eigene Funktion?

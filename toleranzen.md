@@ -30,7 +30,7 @@ Die Toleranz der Edge gibt an, wie weit diese Darstellungen höchstens voneinand
 
 - Die **Topologie** sagt, *dass* etwas gleich ist. Das ist kombinatorisch und transitiv (siehe [Topologische Entscheidungen sind kombinatorisch](topologie.md#topologische-entscheidungen-sind-kombinatorisch)).
 - Die **Toleranz** sagt, *wie genau* die Geometrie diese Aussage erfüllt.
-- `check_geometry` prüft, ob die Geometrie die Toleranz einhält.
+- `check_geometry` prüft, ob die Geometrie die Toleranz einhält (siehe [Prüfung](schichtenmodell.md#prufung)).
 
 ### Was nicht gespeichert ist
 
@@ -69,7 +69,7 @@ Lokale Toleranzen dürfen eine Obergrenze nicht überschreiten. Würde eine Vere
 
 ### Mindestgröße für Features
 
-Ketten wie a–b–c entstehen nur, wenn Dinge in der Größenordnung der Toleranz im Modell vorkommen. Edges, Faces und Abstände müssen deshalb deutlich größer als die Toleranz sein, als Vielfaches davon. Die Prüfung meldet zu kurze Edges und zu schmale Faces als Fehler.
+Ketten wie a–b–c entstehen nur, wenn Dinge in der Größenordnung der Toleranz im Modell vorkommen. Edges, Faces und Abstände müssen deshalb deutlich größer als die Toleranz sein, als Vielfaches davon. `deep_check` meldet zu kurze Edges und zu schmale Faces als Fehler.
 
 ### Gruppen gemeinsam entscheiden
 
@@ -103,7 +103,7 @@ Damit dieselbe Frage nicht zweimal unterschiedlich beantwortet wird, merken sich
 | Lokale Toleranzen haben eine Obergrenze. Wird sie überschritten, schlägt die Operation fehl. | Operationen |
 | Gruppen werden gemeinsam entschieden, unabhängig von der Reihenfolge. | Operationen, z. B. Vernähen und Import |
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
-| Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. Die Prüfung meldet Verstöße. | Prüfung |
+| Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. `deep_check` meldet Verstöße. | Auswertung (`deep_check`) |
 | Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die globale Genauigkeit ist. | Topologie |
 
 ## Offene Fragen

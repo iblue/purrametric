@@ -106,7 +106,7 @@ Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden 
 
 Nach jedem Löschen ist der Body konsistent. Insbesondere gilt die Invariante: Von keinem Objekt des Bodys aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Fehler und bricht sofort ab, statt still auf ein falsches Objekt zu zeigen.
 
-Eine Prüffunktion nach jeder Operation testet, dass jedes Objekt in den Arenas von den Islands aus erreichbar ist. Damit fallen Fehler in den Kaskaden auf.
+Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objekt in den Arenas von den Islands aus erreichbar ist (siehe [Prüfung](schichtenmodell.md#prufung)). Damit fallen Fehler in den Kaskaden auf.
 
 
 ### Zugriff
@@ -322,7 +322,7 @@ end
 
 Die Richtung der Edge ist die Richtung steigender Parameter ihrer Kurve, wie die Kilometerangaben an einer Straße. Eine Lane mit `Along` fährt mit steigenden Kilometern, eine mit `Against` mit fallenden. Die Richtung der Lane ist die Richtung, in der ihr Loop sie durchläuft.
 
-Invariante: Hat eine Edge zwei Lanes, ist genau eine davon `Along` und die andere `Against`. Benachbarte Faces durchlaufen ihre gemeinsame Edge in entgegengesetzter Richtung, weil jedes Face links von seinem Loop liegt. Das gilt auch, wenn beide Lanes im selben Face liegen (Schlitz). Die Prüffunktion testet diese Invariante.
+Invariante: Hat eine Edge zwei Lanes, ist genau eine davon `Along` und die andere `Against`. Benachbarte Faces durchlaufen ihre gemeinsame Edge in entgegengesetzter Richtung, weil jedes Face links von seinem Loop liegt. Das gilt auch, wenn beide Lanes im selben Face liegen (Schlitz). `check_topology` testet diese Invariante.
 
 Die Partner-Lane (die andere Lane derselben Edge) wird nicht gespeichert, sondern über `edge.lanes` ermittelt.
 
