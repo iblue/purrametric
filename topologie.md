@@ -113,7 +113,7 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 ### Zugriff
 
-Es gibt keinen globalen Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `boolean(Body a, Body b, BoolOp op) -> Body`.
+Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `boolean(Body a, Body b, BoolOp op) -> Body`.
 
 | Was | Lesen | Schreiben |
 |---|---|---|
@@ -340,7 +340,7 @@ class Edge
   Curve curve
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
-  f64? tol             # Lokale Toleranz, leer = globale Genauigkeit (siehe Toleranzmodell)
+  f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
 end
 ```
 
@@ -352,7 +352,7 @@ Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ri
 class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
-  f64? tol         # Lokale Toleranz, leer = globale Genauigkeit (siehe Toleranzmodell)
+  f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
 end
 ```
 

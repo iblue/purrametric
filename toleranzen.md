@@ -93,6 +93,27 @@ Entschieden wird schon in den geometrischen Algorithmen, z. B. ob sich zwei Kurv
 
 Damit dieselbe Frage nicht zweimal unterschiedlich beantwortet wird, merken sich die Aufrufer der geometrischen Algorithmen (Face-Algorithmen und Operationen) die Ergebnisse und fragen jede Frage nur einmal (siehe [Jede Frage nur einmal stellen](#jede-frage-nur-einmal-stellen)).
 
+## Globale Genauigkeit
+
+Feste Konstanten in der [Numerik](schichtenmodell.md#numerik):
+
+| Konstante | Wert | Bedeutung |
+|---|---|---|
+| Einheit | mm, rad | Alle Längen sind Millimeter, alle Winkel Radiant. |
+| Modellraum | ±5·10⁵ mm | Jede Koordinate jedes Bodys liegt in diesem Bereich. |
+| Lineare Auflösung | 1·10⁻⁵ mm | Zwei Punkte, die näher beieinander liegen, sind derselbe Punkt. Untergrenze jeder Toleranz. |
+| Winkelauflösung | 1·10⁻¹¹ rad | Winkel darunter gelten als 0. |
+| Parameterauflösung | 1·10⁻¹² relativ | Zwei Parameter a und b sind gleich, wenn \|a − b\| ≤ 10⁻¹² · (1 + max(\|a\|, \|b\|)). |
+
+Ein leeres `tol` an Vertex oder Edge bedeutet die lineare Auflösung.
+
+Warum:
+
+- **Konstanten statt Einstellung:** Ein leeres `tol` bedeutet so überall dasselbe, und ein gespeicherter Body baut immer gleich. Eine einstellbare Genauigkeit wäre globaler Zustand.
+- **Feste Einheit:** Andere Einheiten werden an der Schnittstelle umgerechnet (Import, Export, API), ebenso werden Koordinaten außerhalb des Modellraums dort verschoben. Wäre die Einheit im Kernel wählbar, würde ein Body je nach Einheit anders bauen, weil Gleitkommazahlen nicht skalierungsinvariant sind.
+- **Werte:** Die lineare Auflösung liegt etwa 10⁵-mal über der Schrittweite einer `f64`-Zahl am Rand des Modellraums. Dieser Abstand fängt angesammelte Rundungsfehler auf. Eine feinere Auflösung oder ein größerer Modellraum würde ihn verkleinern. Der Modellraum reicht für Objekte bis einige 100 m, die Auflösung für Strukturen ab etwa 1 µm.
+- **Keine absoluten Schwellen im Code:** Jede Schwelle wird aus diesen Konstanten oder aus lokalen Toleranzen abgeleitet, damit klar ist, wovon sie abhängt.
+
 ## Entscheidungen
 
 | Regel | Gilt für |
@@ -104,14 +125,17 @@ Damit dieselbe Frage nicht zweimal unterschiedlich beantwortet wird, merken sich
 | Gruppen werden gemeinsam entschieden, unabhängig von der Reihenfolge. | Operationen, z. B. Vernähen und Import |
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
 | Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. `deep_check` meldet Verstöße. | Auswertung (`deep_check`) |
-| Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die globale Genauigkeit ist. | Topologie |
+| Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die lineare Auflösung ist. | Topologie |
+| Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
+| Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Schnittstelle umgerechnet bzw. verschoben. | Import, Export, API |
+| Schwellen im Code werden aus der globalen Genauigkeit oder lokalen Toleranzen abgeleitet, nie als absolute Zahl geschrieben. | alle Schichten |
 
 ## Offene Fragen
 
-- Globale Genauigkeit und Modellgröße: Welcher Wert, und ist er fest oder an die Größe des Modells gekoppelt?
 - Wie groß ist die Obergrenze für lokale Toleranzen, und wie groß ist der Faktor für die Mindestgröße?
 - Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
-- Winkeltoleranz: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)?
+- Winkel als Entscheidung: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)? Die Winkelauflösung ist nur die Untergrenze. Fest, oder aus einer linearen Toleranz und der Ausdehnung abgeleitet (Winkel ≈ Toleranz / Länge)?
+- Näherungstoleranz: Wie genau müssen angenäherte Konstruktionen sein (z. B. Schnittkurven als NURBS), und wie hängt das mit der Toleranz der entstehenden Edge zusammen? Gehört ins [Geometrie-Dokument](geometrie.md).
 - Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
 - Gemeinsame Geometrie: Dürfen z. B. zwei Faces auf derselben Ebene dasselbe Surface-Objekt verwenden? Dann wäre „liegen auf derselben Fläche“ ebenfalls gespeichert. Hängt an der offenen Frage, wem die Geometrie gehört (siehe [Offene Fragen zu den Klassen](topologie.md#offene-fragen-zu-den-klassen)).
 - Benachbarte Faces auf derselben Surface: Erlauben wir sie, oder müssen sie zu einem Face verschmolzen werden?

@@ -115,7 +115,7 @@ Die Geometrie wertet nur aus: Zu einem Parameter liefert sie Punkt, Tangente ode
 
 Name im Code: `Numerics`.
 
-Allgemeine numerische Grundlagen, die schon die Geometrie und die geometrischen Algorithmen brauchen (z. B. einen Solver für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
+Allgemeine numerische Grundlagen, die schon die Geometrie und die geometrischen Algorithmen brauchen (z. B. einen Solver für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Außerdem die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) (Einheit, Modellraum, Auflösungen). Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
 
 ## Toleranzen in den Schichten
 
