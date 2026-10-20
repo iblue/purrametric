@@ -88,11 +88,22 @@ Name im Code: `Numerics`.
 
 Allgemeine numerische Grundlagen, die schon die Geometrie braucht (z. B. für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
 
+## Toleranzen in den Schichten
+
+Toleranzen spielen in den Schichten drei Rollen:
+
+| Art | Was | Schichten |
+|---|---|---|
+| Entscheidung | Gleich oder ungleich, Schnitt oder kein Schnitt, berührend oder schneidend | Operationen, Face-Algorithmen, geometrische Algorithmen |
+| Gespeicherte Daten | Lokale Toleranz an Vertex und Edge, Ergebnisse von Entscheidungen als Verbindungen | Topologie |
+| Rechengenauigkeit | Abbruchkriterium (z. B. Konvergenz eines Newton-Verfahrens), maximaler Fehler einer Näherung (z. B. einer Schnittkurve als NURBS) | Geometrie, Numerik |
+
+Die geometrischen Algorithmen entscheiden mit Toleranz, z. B. ob sich zwei Kurven schneiden, berühren oder aufeinander liegen. Sie kennen aber keine Topologie und merken sich nichts: Sie bekommen die Toleranz als Parameter und geben ihr Ergebnis zurück. Die Operationen halten das Ergebnis in der Topologie fest (z. B. als gemeinsamen Vertex), danach wird nur noch über IDs verglichen. Die Topologie selbst entscheidet nie mit Toleranz. Siehe [Toleranzen in den Schichten](toleranzen.md#toleranzen-in-den-schichten) im Toleranzmodell.
+
 ## Offene Fragen
 
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
 - Prüfung und Reparatur: Die Prüfung liest nur und gehört vermutlich zur Auswertung, die Reparatur verändert Bodies und gehört vermutlich zu den Operationen.
 - Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
 - Querschnittsthemen, die in keine einzelne Schicht passen: Toleranzmodell, Fehlerbehandlung, Topological Naming, Nebenläufigkeit.
-- Toleranzen spielen in jeder Schicht eine andere Rolle: in der Numerik als Abbruchkriterium (z. B. Konvergenz eines Newton-Verfahrens), in der Geometrie als Genauigkeit von Näherungen (z. B. einer Schnittkurve als NURBS), in der Topologie nur als gespeicherte Daten (z. B. eine Toleranz an Vertex und Edge, falls so entschieden), und erst ab der orientierten Geometrie als Grundlage von Entscheidungen (z. B. ob zwei Edges vernäht werden). Siehe [Toleranzmodell](toleranzen.md).
 - Wo liegt `check_geometry` (Passen Curve, PCurves und Points einer Edge zusammen)? Vermutlich in der orientierten Geometrie, das hängt vom Toleranzmodell ab.

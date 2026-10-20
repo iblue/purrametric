@@ -205,6 +205,10 @@ class Body
   Arena<LaneId, Lane> lanes
   Arena<EdgeId, Edge> edges
   Arena<VertexId, Vertex> vertices
+
+  def reverse_shell(ShellId shell)
+    # Dreht alle Faces der Shell um, ohne ihre Fläche zu ändern: schaltet facing um, kehrt jeden Loop um und schaltet direction jeder Lane um. Siehe "Umdrehen einer Shell".
+  end
 end
 ```
 
@@ -247,7 +251,7 @@ class Face
   ShellId shell
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
-  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten
+  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell
 end
 
 enum Facing
@@ -270,9 +274,9 @@ Es gibt zwei Normalen, die man auseinanderhalten muss:
 | Vollkugel | radial nach außen | ins Leere | `Outward` | radial nach außen |
 | Kugelförmiger Hohlraum in einem Block | radial nach außen | ins Material des Blocks | `Inward` | radial nach innen, in den Hohlraum |
 
-Dieselbe Kugelfläche kann also eine Vollkugel oder einen Hohlraum begrenzen. Nur `facing` unterscheidet die beiden Fälle. Wird z. B. eine Kugel aus einem Block herausgeschnitten, wird ihr Face zu einer inneren Shell des Blocks, und `facing` wechselt von `Outward` zu `Inward`. Die Surface selbst bleibt unverändert.
+Dieselbe Kugelfläche kann also eine Vollkugel oder einen Hohlraum begrenzen. Nur `facing` unterscheidet die beiden Fälle. Wird z. B. eine Kugel aus einem Block herausgeschnitten, wird ihre Shell umgedreht und zu einer inneren Shell des Blocks. Dabei wechselt `facing` von `Outward` zu `Inward`. Die Surface selbst bleibt unverändert. Die Vollkugel hat keine Loops, deshalb ändert sich hier nur `facing`. Hat ein Face Loops, müssen diese mit umgedreht werden (siehe [Umdrehen einer Shell](#umdrehen-einer-shell)).
 
-Bei einem Sheet gibt es kein Material. Dort steht „außen“ für die Vorderseite des Sheets, die beim Erzeugen festgelegt wird. Bei einem geschlossenen Sheet (z. B. einem Torus als Fläche) ist die Vorderseite die Seite, die vom eingeschlossenen Raum wegzeigt.
+Bei einem Sheet gibt es kein Material. Dort steht „außen“ für die Vorderseite des Sheets, die beim Erzeugen festgelegt wird. Bei einem geschlossenen Sheet (z. B. einem Torus als Fläche) ist die Vorderseite die Seite, die vom eingeschlossenen Raum wegzeigt. Umgedreht wird die Vorderseite ebenfalls nur mit der ganzen Shell.
 
 #### Loops
 
@@ -296,7 +300,9 @@ class Loop
 end
 ```
 
-Die Durchlaufrichtung ist so gewählt, dass das Face links liegt, wenn man von der Seite, in die die Normale des Faces zeigt, auf den Loop schaut.
+Die Durchlaufrichtung ist so gewählt, dass das Face links liegt, wenn man von der Seite, in die die Normale des Faces zeigt, auf den Loop schaut. Das ist die übliche Konvention in der Mathematik (positiv orientierter Rand, z. B. für den Satz von Green) und in CAD-Kerneln.
+
+Merksatz: Wir fahren auf der falschen Seite der Straße, wie die Engländer. Das Face liegt links von der Lane.
 
 ### Lane
 
@@ -320,7 +326,7 @@ Invariante: Hat eine Edge zwei Lanes, ist genau eine davon `Along` und die ander
 
 Die Partner-Lane (die andere Lane derselben Edge) wird nicht gespeichert, sondern über `edge.lanes` ermittelt.
 
-Zum Namen: Eine Edge ist wie eine Straße mit zwei Fahrspuren (Lanes), die in entgegengesetzter Richtung befahren werden. Jede Lane gehört zu dem Face auf ihrer Seite.
+Zum Namen: Eine Edge ist wie eine Straße mit zwei Fahrspuren (Lanes), die in entgegengesetzter Richtung befahren werden. Jede Lane gehört zu dem Face auf ihrer Seite, und zwar wie bei Linksverkehr: Das Face liegt links von der Lane.
 
 ### Edge
 
@@ -348,10 +354,67 @@ class Vertex
 end
 ```
 
+### Umdrehen einer Shell
+
+**Entscheidung:** `facing` wird nie für ein einzelnes Face geändert. Umgedreht wird immer eine ganze Shell, und zwar nur mit `Body.reverse_shell`.
+
+#### Warum `facing` nicht allein geändert werden darf
+
+Welcher Teil der Fläche zum Face gehört, ergibt sich aus zwei Dingen zusammen: der Richtung der Loops und der Seite, von der man schaut. Die Seite ist die Normale des Faces, und die hängt von `facing` ab (siehe [Loop](#loop)). Ändert man nur `facing`, schaut man von der anderen Seite auf denselben Loop. Links und rechts tauschen, und das Face wird zum Rest der Fläche.
+
+Beispiel: Ein Face auf einer Kugel, deren Surface-Normale nach außen zeigt. Es ist begrenzt von einem Kreis auf 45° nördlicher Breite, der, von außen über dem Nordpol gesehen, im Uhrzeigersinn läuft.
+
+| `facing` | Normale des Faces | Man schaut von … | Loop erscheint … | Face |
+|---|---|---|---|---|
+| `Outward` | nach außen | außen | im Uhrzeigersinn | alles südlich des Kreises |
+| `Inward` | zum Mittelpunkt | innen | gegen den Uhrzeigersinn | die Nordkappe |
+
+Anschaulich: Man läuft den Loop ab, mit dem Kopf in Richtung der Normale des Faces. Bei `Outward` läuft man außen auf der Kugel, bei `Inward` kopfüber innen an der Kugelwand. Der Weg ist derselbe, aber links und rechts sind vertauscht.
+
+#### Warum nicht ein einzelnes Face
+
+Dreht man ein Face samt seiner Loops um, laufen seine Lanes in die andere Richtung. An jeder Edge zu einem Nachbar-Face laufen dann beide Lanes in dieselbe Richtung, und die Invariante „eine Lane `Along`, die andere `Against`“ (siehe [Lane](#lane)) ist verletzt. Das ist auch geometrisch richtig so: Ein einzeln umgedrehtes Face hätte das Material auf der anderen Seite als seine Nachbarn. Ein gültiger Body entsteht nur, wenn alle zusammenhängenden Faces gemeinsam umgedreht werden, also die ganze Shell.
+
+#### Wie umgedreht wird
+
+`reverse_shell` macht für jedes Face der Shell:
+
+1. `facing` umschalten (`Outward` ↔ `Inward`).
+2. Jeden Loop umkehren: Reihenfolge von `loop.lanes` umdrehen.
+3. `direction` jeder Lane umschalten (`Along` ↔ `Against`).
+
+Surface, Curve, PCurve, Point und die Parameter `t0` und `t1` bleiben unverändert. Danach gilt:
+
+- Jedes Face umfasst denselben Teil seiner Fläche wie vorher: Loop und Blickrichtung sind beide umgedreht, das Face liegt wieder links.
+- An jeder Edge sind beide Lanes umgeschaltet, also ist weiterhin genau eine `Along` und eine `Against`.
+- Die Normalen aller Faces zeigen in die andere Richtung.
+
+`reverse_shell` ändert nur die Orientierung. Ob die Shell danach in ein anderes Island gehört oder dort ihre Rolle wechselt (äußere Shell oder Hohlraum), regelt die aufrufende Operation.
+
+Anwendungen sind z. B.:
+
+- Boolean Subtract: Der abgezogene Körper wird umgedreht und begrenzt danach Leerraum statt Material.
+- Vorderseite eines Sheets umdrehen.
+- Import: Stellt die Operation fest, dass eine Shell falsch herum orientiert ist (z. B. über das Volumen mit Vorzeichen), dreht sie die Shell um.
+
+#### Begründung
+
+Die Kopplung von `facing` und Loop-Richtung kostet nur an einer Stelle etwas: beim Umdrehen. Alles andere wird einfacher, denn benachbarte Faces durchlaufen ihre gemeinsame Edge immer gegenläufig, unabhängig davon, wie ihre Surfaces parametrisiert sind und welches `facing` sie haben. Algorithmen, die durch die Topologie laufen (z. B. um einen Vertex herum, entlang einer Shell, Konvexität von Kanten), brauchen dafür kein `facing`.
+
+Kernel machen es ebenso: Die Loop-Richtung bezieht sich dort auf die Normale des Faces, also inklusive des Face-Sense.
+
+#### Verworfene Alternative
+
+Die Loop-Richtung auf die Normale der Surface beziehen statt auf die Normale des Faces. Dann wäre die Fläche eines Faces unabhängig von `facing`, Umdrehen hieße nur `facing` umzuschalten, und der Punkt-im-Face-Test in (u, v) bräuchte kein `facing`.
+
+Nachteil: Benachbarte Faces mit unterschiedlichem `facing` durchlaufen ihre gemeinsame Edge dann in derselben Richtung. Das ist kein Sonderfall, sondern kommt an jeder Bohrung, Tasche und Innenkante vor (z. B. Deckfläche `Outward`, Bohrungswand `Inward`). Die Invariante würde zu „gegenläufig, wenn beide Faces dasselbe `facing` haben, sonst gleichläufig“, und jeder Algorithmus, der durch die Topologie läuft, müsste `facing` einrechnen. Ein vergessenes Vorzeichen fiele nur bei bestimmten Körpern auf. Kernel machen es so, und ihre eigene Dokumentation warnt genau vor diesem Fehler: Wer die Edges eines umgedrehten Faces durchläuft, ohne das zu berücksichtigen, bekommt alle Orientierungen falsch herum.
+
+Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte Geometrie](schichtenmodell.md#orientierte-geometrie).
+
 ## Offene Fragen zu den Klassen
 
 - Gehört die Geometrie (`Surface`, `Curve`, `PCurve`) dem Topologie-Objekt allein, oder kann sie von mehreren Objekten gemeinsam genutzt werden?
-- Die Methoden des Bodys, die die Topologie ändern, sind noch nicht festgelegt.
+- Die Methoden des Bodys, die die Topologie ändern, sind bis auf `reverse_shell` noch nicht festgelegt.
 
 ## Beispiele
 

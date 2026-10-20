@@ -79,13 +79,28 @@ Fallen viele Kandidaten auf einmal an (z. B. beim Vernähen nach einem Import), 
 
 Innerhalb einer Operation wird jede geometrische Frage genau einmal beantwortet, z. B. jeder Schnitt zwischen einer Edge und einem Face. Alle Teile der Operation verwenden dasselbe Ergebnis. Dadurch können sich zwei Teile eines Algorithmus nicht widersprechen.
 
+## Toleranzen in den Schichten
+
+Toleranzen werden in den [Schichten](schichtenmodell.md) unterschiedlich verwendet:
+
+| Art | Was | Schichten |
+|---|---|---|
+| Entscheidung | Gleich oder ungleich, Schnitt oder kein Schnitt, berührend oder schneidend | Operationen, Face-Algorithmen, geometrische Algorithmen |
+| Gespeicherte Daten | Lokale Toleranz an Vertex und Edge, Ergebnisse von Entscheidungen als Verbindungen | Topologie |
+| Rechengenauigkeit | Abbruchkriterium, maximaler Fehler einer Näherung | Geometrie, Numerik |
+
+Entschieden wird schon in den geometrischen Algorithmen, z. B. ob sich zwei Kurven schneiden, berühren oder aufeinander liegen. Diese Schicht kennt keine Topologie und merkt sich nichts: Sie bekommt die Toleranz als Parameter vom Aufrufer und gibt ihr Ergebnis zurück. Festgehalten wird das Ergebnis von den Operationen, die es als Topologie eintragen (z. B. als gemeinsamen Vertex). Ab dann ist es eine gespeicherte Gleichheit und wird nur noch über IDs verglichen. Die Topologie selbst entscheidet nie mit Toleranz.
+
+Damit dieselbe Frage nicht zweimal unterschiedlich beantwortet wird, merken sich die Aufrufer der geometrischen Algorithmen (Face-Algorithmen und Operationen) die Ergebnisse und fragen jede Frage nur einmal (siehe [Jede Frage nur einmal stellen](#jede-frage-nur-einmal-stellen)).
+
 ## Entscheidungen
 
 | Regel | Gilt für |
 |---|---|
-| Jede Verbindung in der Topologie ist eine gespeicherte Gleichheit. Geometrische Beziehungen ohne Verbindung gelten als unbekannt. | alle Schichten |
-| Gleichheit wird einmal entschieden und als gemeinsame Topologie festgehalten. Danach wird nur noch über IDs verglichen. | alle Schichten |
-| Lokale Toleranzen haben eine Obergrenze. Wird sie überschritten, schlägt die Operation fehl. | alle Schichten |
+| Jede Verbindung in der Topologie ist eine gespeicherte Gleichheit. Geometrische Beziehungen ohne Verbindung gelten als unbekannt. | Topologie und alles darüber |
+| Gleichheit wird einmal entschieden und als gemeinsame Topologie festgehalten. Danach wird nur noch über IDs verglichen. | Operationen |
+| Schichten ohne Topologie bekommen die Toleranz als Parameter, entscheiden damit und geben das Ergebnis zurück, ohne es sich zu merken. | Geometrische Algorithmen, Geometrie |
+| Lokale Toleranzen haben eine Obergrenze. Wird sie überschritten, schlägt die Operation fehl. | Operationen |
 | Gruppen werden gemeinsam entschieden, unabhängig von der Reihenfolge. | Operationen, z. B. Vernähen und Import |
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
 | Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. Die Prüfung meldet Verstöße. | Prüfung |
