@@ -60,6 +60,17 @@ Die zwei Lanes einer Edge dürfen zum selben Face und sogar zum selben Loop geh�
 
 Wird eine Kurve auf Faces projiziert, ohne sie einzuprägen, ist das Ergebnis ein `Curve`-Objekt und kein Body. Dadurch kommt der Kernel ohne Wire Bodies aus.
 
+## Topologische Entscheidungen sind kombinatorisch
+
+Topologische Entscheidungen werden nie aus Zahlen abgeleitet, sondern nur aus der Struktur: IDs vergleichen, Lanes zählen, Verweisen folgen. Sie sind damit exakt und hängen weder von Rundungsfehlern noch von Toleranzen ab.
+
+Beispiele:
+
+- Ob eine Shell geschlossen ist, entscheidet die Anzahl der Lanes pro Edge, nicht die Frage, ob die Faces geometrisch dicht aneinanderliegen.
+- Ob eine Shell eine Außenhülle oder ein Hohlraum ist, steht in der Struktur: Die erste Shell eines Islands ist die äußere, alle weiteren sind Hohlräume. Wer eine Shell anlegt, gibt ihr Island an und legt fest, ob sie die äußere Shell oder ein Hohlraum ist. Die Topologie rechnet dafür nichts aus (z. B. kein Volumen mit Vorzeichen).
+
+Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim Import, wenn unbekannt ist, welche Shell ein Hohlraum ist), tut sie das selbst mit Werkzeugen aus einer höheren Schicht (z. B. der Massenberechnung) und trägt das Ergebnis in die Topologie ein.
+
 ## Speicherung und Verweise
 
 Die Topologie kommt ohne Zeiger und ohne verkettete Listen aus.

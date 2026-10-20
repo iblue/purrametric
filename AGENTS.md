@@ -50,6 +50,8 @@ Resultat soll eine Architektur-Doku sein, die implementierbar ist. Das heißt: E
 
 Markdown. Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code.
 
+Schichten werden immer von oben nach unten dargestellt: Die oberste Schicht (das große Ganze, z. B. Operationen) steht oben bzw. zuerst, die unterste Schicht (z. B. Numerik) unten bzw. zuletzt. Das gilt für Diagramme, Tabellen und die Reihenfolge von Abschnitten in Dokumenten.
+
 # Markennamen
 
 Vor einem Markennamen muss z.B. stehen. Alternative Formulierungen sind "zum Beispiel", "beispielsweise" oder "manche Kernel machen XYZ, andere ABC".
