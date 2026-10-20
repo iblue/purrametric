@@ -12,6 +12,12 @@ Abhängigkeiten gehen nur nach unten, Informationen fließen aber in beide Richt
 
 Verboten ist, dass eine untere Schicht eine konkrete Klasse einer oberen Schicht verwendet, z. B. die Topologie die Massenberechnung. Neben den Zyklen schützt das auch die Regeln der einzelnen Schichten: Würde die Topologie die Massenberechnung aufrufen, wären ihre Entscheidungen nicht mehr kombinatorisch.
 
+### Extensions
+
+Die Schichten beschreiben Abhängigkeiten, nicht die Aufrufsyntax. Eine obere Schicht darf Typen unterer Schichten um Methoden erweitern, solange die untere Schicht davon nichts weiß. So schreibt man `a.boolean(b, op)` oder `body.lane(l).tangent(t)`, obwohl `Body` und `LaneRef` zur Topologie gehören und Boolean bzw. Tangente zu den Operationen bzw. zur orientierten Geometrie.
+
+Umgesetzt wird das über Extensions (z. B. Traits in Rust, Extension Methods in C#). Hat die gewählte Sprache keine Extensions, bietet eine Facade ganz oben die Methoden aller Schichten an.
+
 ### Kosten von Callbacks
 
 Callbacks liegen oft in inneren Schleifen, z. B. ruft ein Newton-Solver seine Funktion in jedem Schritt auf. Was das kostet, hängt von der Programmiersprache ab, die noch nicht festgelegt ist. Am Beispiel von Rust, falls wir es wählen:
@@ -84,10 +90,12 @@ Beispiele:
 
 | Methode | Ergebnis | Wendet an |
 |---|---|---|
-| `lane_tangent(LaneId, f64 t) -> Vec3` | Tangente in Laufrichtung der Lane. `t` ist der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)). | `direction` |
-| `lane_start_point`, `lane_end_point(LaneId) -> Point` | Anfangs- und Endpunkt in Laufrichtung der Lane | `direction` |
-| `face_normal(FaceId, Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
-| `edge_point(EdgeId, f64 t) -> Point` | Punkt auf der Edge | – |
+| `LaneRef.tangent(f64 t) -> Vec3` | Tangente in Laufrichtung der Lane. `t` ist der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)). | `direction` |
+| `LaneRef.start_point`, `LaneRef.end_point -> Point` | Anfangs- und Endpunkt in Laufrichtung der Lane | `direction` |
+| `FaceRef.normal(Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
+| `EdgeRef.point(f64 t) -> Point` | Punkt auf der Edge | – |
+
+Die Methoden hängen als [Extensions](#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `body.lane(l).tangent(t)`. Über den Handle haben sie den Body, ohne dass er übergeben werden muss.
 
 Begründung: Würde jede Operation und jede Auswertung die Orientierung selbst anwenden, wäre ein vergessenes Vorzeichen ein Fehler, der erst bei bestimmten Körpern auffällt. Kernel trennen ebenfalls reine Topologie (`TopoDS`) von der Verbindung zur Geometrie (`BRep_Tool`, `BRepAdaptor` usw.), wenden die Orientierung dort aber nicht überall an.
 

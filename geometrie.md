@@ -15,6 +15,8 @@ Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der 
 
 Attribute und Methoden der Klassen sind noch nicht spezifiziert.
 
+**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut(l).set_pcurve(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann, und Geometrie kann gefahrlos von mehreren Objekten geteilt werden.
+
 ## Parametrisierung der PCurve
 
 **Entscheidung:** Die PCurve einer [Lane](topologie.md#lane) hat dieselbe Richtung und denselben Parameter wie die Curve ihrer [Edge](topologie.md#edge). Das ist eine Invariante, kein optionales Merkmal.

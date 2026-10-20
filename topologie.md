@@ -78,7 +78,7 @@ Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim I
 Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 
 - Alle Objekte eines Bodys liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
-- IDs gelten nur innerhalb ihres Bodys. Wer eine ID hat, hat immer auch den Body, deshalb speichert kein Objekt einen Verweis auf seinen Body.
+- IDs gelten nur innerhalb ihres Bodys. Wer eine ID hat, hat immer auch den Body, deshalb speichert kein Objekt einen Verweis auf seinen Body. Ein solcher Verweis vom Inhalt auf seinen Behälter müsste beim Kopieren eines Bodys und beim Übernehmen von Objekten in einen anderen Body überall umgeschrieben werden und wäre ein zyklischer Verweis. Für bequemen Zugriff gibt es stattdessen [Handles](#handles).
 - Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht.
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden des Bodys geändert werden, die beide Richtungen gemeinsam pflegen.
@@ -113,15 +113,61 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 ### Zugriff
 
-Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `boolean(Body a, Body b, BoolOp op) -> Body`.
+Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `a.boolean(Body b, BoolOp op) -> Body` (als Extension, siehe [Schichtenmodell](schichtenmodell.md#extensions)).
 
 | Was | Lesen | Schreiben |
 |---|---|---|
 | Arenas des Bodys | überall, z. B. `body.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert`, `remove`) |
 | Attribute der Topologie-Objekte | überall, über Getter (z. B. `face.loops`) | nur innerhalb des Topologie-Moduls |
+| Handles | überall, lesende Handles (z. B. `body.lane(l)`) | über schreibende Handles (z. B. `body.lane_mut(l)`), deren Setter zum Topologie-Modul gehören |
 | Änderungen der Topologie | – | nur über Methoden des Bodys (z. B. `add_face`, `remove_face`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
 
 Operationen außerhalb des Topologie-Moduls (z. B. Boolean, Verrundung) können Verweise damit nicht direkt verändern. Die Konsistenz wird an einer einzigen Stelle garantiert.
+
+### Handles
+
+Ein Handle fasst Body und ID für die Dauer eines Ausdrucks zusammen, damit nicht jede Funktion Body und ID getrennt bekommt. Gespeichert werden nur IDs, Handles nie.
+
+```
+body.lane(l).edge.curve            # statt body.edges.get(body.lanes.get(l).edge).curve
+body.lane(l).tangent(t)            # Methode der orientierten Geometrie, siehe Schichtenmodell
+body.lane_mut(l).set_pcurve(p)
+```
+
+| Handle | Zugriff | Regeln |
+|---|---|---|
+| Lesend, z. B. `LaneRef` | nur lesen | Speichert keine Daten des Objekts, sondern schlägt bei jedem Zugriff im Body nach. |
+| Schreibend, z. B. `LaneMut` | lesen und schreiben | Exklusiv: Solange er existiert, gibt es keinen anderen Handle auf diesen Body. Seine Setter gehören zum Topologie-Modul und halten den Body konsistent. |
+
+Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`IslandRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`).
+
+```
+class LaneRef
+  Body body
+  LaneId id
+
+  def edge -> EdgeRef
+  def loop -> LoopRef
+  def direction -> Direction
+  def pcurve -> PCurve
+end
+
+class LaneMut
+  Body body
+  LaneId id
+
+  def set_pcurve(PCurve pcurve) -> LaneMut
+    # Tauscht die PCurve der Lane aus
+  end
+end
+```
+
+Regeln:
+
+- **Ein Handle lebt nicht über eine Änderung des Bodys hinweg.** Nach einer Änderung (z. B. `compact`, `reverse_shell`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler am Body, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
+- **Neue Objekte werden nur vollständig angelegt**, direkt über eine Methode des Bodys oder über einen Builder, der erst am Ende einträgt. Ein halb angelegtes Objekt würde den Body inkonsistent machen.
+
+Innerhalb einer Operation hebt man IDs auf und benutzt Handles nur kurz.
 
 ## Klassen
 
@@ -207,6 +253,14 @@ class Body
   Arena<LaneId, Lane> lanes
   Arena<EdgeId, Edge> edges
   Arena<VertexId, Vertex> vertices
+
+  def lane(LaneId id) -> LaneRef
+    # Lesender Handle auf die Lane, analog für alle Objektarten (island, shell, face, loop, edge, vertex)
+  end
+
+  def lane_mut(LaneId id) -> LaneMut
+    # Schreibender Handle auf die Lane, analog für alle Objektarten
+  end
 
   def reverse_shell(ShellId shell)
     # Dreht alle Faces der Shell um, ohne ihre Fläche zu ändern: schaltet facing um, kehrt jeden Loop um und schaltet direction jeder Lane um. Siehe "Umdrehen einer Shell".
@@ -416,7 +470,8 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 ## Offene Fragen zu den Klassen
 
 - Gehört die Geometrie (`Surface`, `Curve`, `PCurve`) dem Topologie-Objekt allein, oder kann sie von mehreren Objekten gemeinsam genutzt werden?
-- Die Methoden des Bodys, die die Topologie ändern, sind bis auf `reverse_shell` noch nicht festgelegt.
+- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf `reverse_shell` und `set_pcurve` noch nicht festgelegt.
+- Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Beispiele
 
