@@ -38,3 +38,7 @@ Resultat soll eine Architektur-Doku sein, die implementierbar ist. Das heißt: E
 # Format
 
 Markdown. Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code.
+
+# Markennamen
+
+Vor einem Markennamen muss z.B. stehen. Alternative Formulierungen sind "zum Beispiel", "beispielsweise" oder "manche Kernel machen XYZ, andere ABC".

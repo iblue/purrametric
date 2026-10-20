@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Rendert die Markdown-Doku als HTML mit Live-Reload.
+
+Aufruf: python3 tools/serve.py  ->  http://127.0.0.1:7001/
+"""
+
+import html
+import http.server
+import pathlib
+
+import markdown
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+HOST, PORT = "127.0.0.1", 7001
+
+PAGE = """<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  :root {{ --bg: #fff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --code: #f6f8fa; --link: #0969da; }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{ --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --border: #30363d; --code: #161b22; --link: #4493f8; }}
+  }}
+  body {{ background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, sans-serif; margin: 0; }}
+  main {{ max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }}
+  nav {{ font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 8px; }}
+  a {{ color: var(--link); text-decoration: none; }}
+  a:hover {{ text-decoration: underline; }}
+  h1, h2 {{ border-bottom: 1px solid var(--border); padding-bottom: .3em; }}
+  code {{ background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: 90%; }}
+  pre {{ background: var(--code); padding: 12px 16px; border-radius: 6px; overflow-x: auto; }}
+  pre code {{ background: none; padding: 0; }}
+  table {{ border-collapse: collapse; display: block; overflow-x: auto; }}
+  th, td {{ border: 1px solid var(--border); padding: 6px 12px; text-align: left; vertical-align: top; }}
+  th {{ background: var(--code); }}
+  #live {{ position: fixed; right: 12px; bottom: 12px; font-size: 12px; color: var(--muted); }}
+  #live.ok {{ color: #1a7f37; }}
+  #live.err {{ color: #cf222e; }}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="/README.md">README</a> · {path}</nav>
+{body}
+</main>
+<div id="live" title="Live-Reload">● live</div>
+<script>
+  const live = document.getElementById("live");
+  let stamp = null;
+  async function poll() {{
+    try {{
+      const res = await fetch("/__stamp?t=" + Date.now(), {{ cache: "no-store" }});
+      const s = await res.text();
+      live.className = "ok";
+      if (stamp !== null && s !== stamp) {{ location.reload(); return; }}
+      stamp = s;
+    }} catch (e) {{
+      live.className = "err";
+      console.error("Live-Reload:", e);
+    }}
+    setTimeout(poll, 500);
+  }}
+  poll();
+</script>
+</body>
+</html>
+"""
+
+
+def stamp():
+    # Ändert sich, sobald irgendeine Markdown-Datei geändert, angelegt oder gelöscht wird
+    files = sorted(p for p in ROOT.rglob("*.md") if ".git" not in p.parts)
+    return str(hash(tuple((str(p), p.stat().st_mtime_ns) for p in files)))
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0].split("#")[0]
+        if path == "/__stamp":
+            return self.send(200, "text/plain", stamp())
+        if path == "/":
+            path = "/README.md"
+        file = (ROOT / path.lstrip("/")).resolve()
+        if ROOT not in file.parents or not file.is_file() or file.suffix != ".md":
+            return self.send(404, "text/plain", "Nicht gefunden")
+        md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
+        body = md.convert(file.read_text(encoding="utf-8"))
+        rel = file.relative_to(ROOT).as_posix()
+        self.send(200, "text/html", PAGE.format(title=html.escape(rel), path=html.escape(rel), body=body))
+
+    def send(self, code, ctype, text):
+        data = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    print(f"Doku: http://{HOST}:{PORT}/")
+    http.server.ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
