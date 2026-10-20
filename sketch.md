@@ -426,7 +426,7 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 
 ## Offene Fragen
 
-- Regeln für `split` (und damit `trim` und `extend`): welches Stück die `EntityId` behält, wie die Stücke auf demselben Träger bleiben (z. B. `Collinear`), welche Constraints des Originals auf welches Stück übergehen und welche gelöscht werden. Anforderungen: Alle Arten von Entities lassen sich teilen, auch Ellipsen und Splines. Die Constraints werden nach festen Regeln übertragen, nicht einfach am ersten Stück gelassen. Danach wird gelöst, und ein unlösbares Ergebnis ist ein Fehler.
+- Wie `split`, `trim` und `extend` mit Constraints und IDs umgehen, siehe [Trim, Split und Extend](#trim-split-und-extend).
 - Ob `remove_entity` Punkte löscht, die danach von nichts mehr verwendet werden.
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.
 - Bemaßungen, die nur anzeigen statt zu bestimmen (Reference Dimensions).
@@ -436,3 +436,68 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
 - Ob die Anforderung an den Determinismus für den ganzen Kernel gilt.
 - Wo die Werkzeuge liegen: im Sketch-Modul (dann teilen Frontend und Backend denselben Code) oder in der Anwendung.
+
+### Trim, Split und Extend
+
+Offen ist, wie die Constraints einer Entity erhalten bleiben, wenn sie geteilt oder getrimmt wird, und welches Stück welche `EntityId` bekommt. Ziel: Nach einem Trim fliegt nichts auseinander, und keine Bedingung geht verloren.
+
+Erfahrung anderer Systeme: Die meisten teilen die Entity und übertragen die Constraints nach Heuristiken (z. B. „an das nächstgelegene Stück“, Radius auf beide Stücke kopieren, manche Constraints gar nicht übertragen). Dabei gehen Constraints verloren oder werden redundant, und es gibt viele Fehlerberichte dazu. Was in der Praxis hilft: Bemaßungen an Endpunkte statt an Segmente setzen, und getrimmte Stücke als Konstruktionsgeometrie behalten statt sie zu löschen. Beides wirkt, weil dabei keine Punkte verschwinden.
+
+Gemeinsam für alle Ansätze offen:
+
+- Ein Schnittpunkt, der auf einen bestehenden Punkt fällt, muss diesen verwenden. Das ist eine Entscheidung mit Toleranz (Sketch-Auflösung), beim Bearbeiten vertretbar, weil das Ergebnis danach als geteilter Punkt gespeichert ist.
+- Berührende Schnitte (z. B. eine Linie tangential an einem Kreis, ein doppelter Schnittpunkt) müssen definiert behandelt werden.
+- Wie eine Auswahl von Regions im Feature eine Änderung der Entities überdauert.
+
+#### A: Getrimmtes Stück löschen, Constraints nach Heuristik übertragen
+
+Die Entity wird geteilt, das getrimmte Stück gelöscht, die Constraints des Originals werden nach Regeln wie „an das nächstgelegene Stück“ verteilt.
+
+- Vorteile: einfaches Datenmodell, keine zusätzliche Geometrie im Sketch.
+- Nachteile: Constraints, die an der Ausdehnung des Originals hängen (z. B. gleiche Länge, Mittelpunkt, Öffnungswinkel), passen zu keinem Stück mehr und gehen verloren oder ändern ihre Bedeutung. Constraints auf Punkten des gelöschten Stücks gehen verloren.
+- Probleme: „Nächstgelegen“ ist eine geometrische Entscheidung, die knapp ausfallen kann. Die Heuristiken wachsen mit jeder Art von Constraint und Entity und sind fehleranfällig. Nach dem Trim kann die Geometrie springen.
+
+#### B: Original ganz als Konstruktionsgeometrie behalten, sichtbares Stück darüberlegen
+
+Das Original wird als Ganzes zu Konstruktionsgeometrie und behält ID, Punkte und alle Constraints. Das sichtbare Stück wird als neue Entity darübergelegt, auf geteilten Punkten und mit `PointOnCurve` auf das Original.
+
+- Vorteile: Es wird nichts übertragen. Alle Constraints gelten unverändert für eine Geometrie, die sich durch den Trim nicht verändert hat.
+- Nachteile: Sichtbares Stück und Original überlappen sich. Das Original müsste unter dem sichtbaren Stück versteckt werden, die UI müsste wissen, was sie verstecken soll.
+- Probleme: Das sichtbare Stück hat eine neue ID. Mehrfaches Trimmen erzeugt Ketten übereinanderliegender Konstruktionsgeometrie, außer man kürzt ein Stück, das selbst aus einem Trim entstanden ist, einfach weiter.
+
+#### C: Teilen, getrimmtes Stück wird Konstruktion, Constraints auf die Ausdehnung beim Trimmen umschreiben
+
+Die Entity wird geteilt, alle Punkte bleiben erhalten und werden von den Stücken geteilt. Das getrimmte Stück wird Konstruktionsgeometrie. Regeln:
+
+1. Constraints auf Punkten bleiben unverändert.
+2. Die Stücke bleiben über geteilte Punkte auf demselben Träger (Kreis, Bogen, Ellipse automatisch, Linien über `Collinear`).
+3. Constraints auf den Träger gehen an das sichtbare Stück.
+4. Constraints an einem Endpunkt gehen an das Stück, das ihn hat.
+5. Constraints auf die Ausdehnung des Originals werden beim Trimmen in Constraints auf seine Punkte umgeschrieben (z. B. `Midpoint` auf die Endpunkte des Originals).
+
+- Vorteile: keine Überlappung in der Ansicht, feste Regeln statt Heuristiken, nichts geht verloren.
+- Nachteile: Für Regel 5 braucht es zu jedem Constraint auf die Ausdehnung eine Variante auf Punkten, und das Umschreiben muss für jede Art einzeln definiert werden.
+- Probleme: `PointOnCurve` muss sich auf den Träger beziehen, nicht auf das Stück. Splines haben keinen Träger über sich hinaus, und ihr Teilen ändert ihre Darstellung (neue Kontrollpunkte).
+
+#### D: Getrimmte Entities mit Abschnitten
+
+Jede Kurven-Entity bekommt optionale Trim-Daten: geordnete Schnittpunkte auf der Kurve und pro Abschnitt, ob er echt oder herausgetrimmt ist. Die Entity selbst bleibt ganz.
+
+```
+class Trim
+  SketchPointId cuts[]        # Schnittpunkte, geordnet entlang der Kurve
+  bool kept[]                 # Pro Abschnitt: echt oder herausgetrimmt
+end
+```
+
+- Vorteile: Es wird nichts übertragen, die `EntityId` bleibt erhalten. Splines lassen sich genauso trimmen. Mehrfaches Trimmen und Rückgängigmachen fügen nur Schnittpunkte hinzu oder entfernen sie.
+- Nachteile: Constraints auf der Entity beziehen sich auf die ungetrimmte Entity (z. B. die Länge der ganzen Linie), nicht auf das, was der Anwender sieht. Weggetrimmte Endpunkte bestimmen weiter die Geometrie, sind aber unsichtbar.
+- Probleme: Die Reihenfolge der Schnittpunkte muss beim Lösen erhalten bleiben, eine Vertauschung macht unklar, welcher Abschnitt echt ist. Jeder Algorithmus, der Kurven verwendet (Regions, Schnitte, Anzeige), muss die Abschnitte berücksichtigen.
+
+#### E: Constraints von vornherein nur am Träger, Ausdehnung immer über Punkte
+
+Wie C, aber Constraints auf die Ausdehnung gibt es gar nicht erst. Constraints auf Entities hängen nur am Träger (Richtung, Radius, `Concentric`, `Tangent`, `PointOnCurve`). Alles, was an der Ausdehnung hängt, wird immer über Punkte gespeichert (z. B. gleiche Länge als `EqualDistance(a, b, c, d)`, Mittelpunkt über die Endpunkte, Öffnungswinkel über `center`, `start`, `end`). Teilen behält alle Punkte, das getrimmte Stück wird Konstruktionsgeometrie, die Constraints auf den Träger gehen an das Stück, das die ID behält.
+
+- Vorteile: Eine einzige Regel zum Übertragen, keine Heuristik, kein Umschreiben, keine unsichtbare Geometrie, keine Überlappung. Entspricht der Praxis „an Endpunkte bemaßen“, nur dass es nicht anders geht.
+- Nachteile: Die Menge der Constraints ist eingeschränkt. Die UI muss z. B. „gleiche Länge zweier Linien“ in eine Bedingung auf Punkten übersetzen. Linienstücke brauchen weiterhin ein `Collinear`.
+- Probleme: Splines haben keinen Träger über sich hinaus, und ihr Teilen ändert ihre Darstellung (neue Kontrollpunkte), das ist auch hier offen. Es muss für jede bestehende Art von Constraint geprüft werden, ob sie nur am Träger hängt.
