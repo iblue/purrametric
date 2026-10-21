@@ -70,7 +70,7 @@ value class ConstraintId
 end
 ```
 
-Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Entities und Punkte haben außerdem Namen (L1, L1T1, …), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
+Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Entities und Punkte haben außerdem Namen (z. B. Sketch 1 / Line 3), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
 
 ### Sketch
 

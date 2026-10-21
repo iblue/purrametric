@@ -1,11 +1,13 @@
 # Historie und Topological Naming
 
-Dieses Dokument beschreibt, wie das Bauteil seine Features hält, wie es regeneriert wird und wie Referenzen auf Faces, Edges, Vertices und Bodies eine Regenerierung überdauern. Es gehört zur Schicht [Features](schichtenmodell.md#features) und stellt Anforderungen an die Features, die Operationen und die [Topologie](topologie.md#namen).
+Dieses Dokument beschreibt, wie das Bauteil seine Features hält, wie es regeneriert wird und wie Referenzen auf Faces, Edges und Vertices eine Regenerierung überdauern. Es gehört zur Schicht [Features](schichtenmodell.md#features) und stellt Anforderungen an die Features, die Operationen und die [Topologie](topologie.md#namen).
+
+Ziel des Namings ist allein: **Ein Feature baut nach einer Änderung nie am falschen Teil.** Findet es eine Referenz nicht mehr, schlägt es fehl, und der Anwender wählt neu. Alles darüber hinaus (Kandidaten vorschlagen, ähnliche Objekte finden) gibt es nicht.
 
 ## Bauteil
 
 - **Lineare Liste von Features.** Der Feature Tree ist nur die Darstellung, z. B. ein Sketch unter seiner Extrusion. Abhängigkeiten ergeben sich aus den Referenzen und werden nicht gesondert gespeichert.
-- **Jedes Feature hat einen stabilen [Namen](#aufbau)**, z. B. E1. Er hängt nicht von der Position in der Liste ab. Wird ein Feature eingefügt oder verschoben, ändert sich kein Name.
+- **Jedes Feature hat einen stabilen [Namen](#vergabe)**, z. B. Extrude 1. Er hängt nicht von der Position in der Liste ab. Wird ein Feature eingefügt oder verschoben, ändert sich kein Name.
 - **Ein Feature ist reine Beschreibung:** Parameter und Referenzen, keine Geometrie. Es übersetzt sie beim Regenerieren in Aufrufe von Operationen.
 - **Die Wahrheit ist die Feature-Liste.** Die Zustände nach jedem Feature sind ein Cache und lassen sich jederzeit neu berechnen. Gespeichert werden die Features, optional der letzte Zustand (nach `compact`, mit den Namen), damit eine Datei schnell geöffnet ist.
 - **Rollback-Marke:** Features dahinter werden nicht berechnet. Neue Features werden an der Marke eingefügt.
@@ -19,6 +21,8 @@ Warum: Eine lineare Liste ist für den Anwender vorhersagbar, und jedes Feature 
 - **Bodies dürfen sich berühren und überschneiden.** Die Invarianten der Topologie gelten nur innerhalb eines Bodys. Anwender brauchen getrennte Körper, die sich berühren, z. B. einen Formeinsatz in seiner Form.
 - **Es wird nie automatisch vereinigt.** Features sagen ausdrücklich, was mit ihrem Ergebnis passiert, z. B. bei einer Extrusion „neuer Body“, „mit Body X vereinigen“, „von Body X abziehen“.
 - Solids und Sheets stehen in derselben Liste. Zwei getrennte Flächen sind zwei Sheet-Bodies.
+- **Bodies behalten ihren Platz in der Liste.** Die Teile aus `separate` treten an die Stelle des Originals, geordnet nach dem kleinsten Namen ihrer Faces (Vergleich der Bytes). Nicht nach Geometrie, z. B. dem Schwerpunkt: Die Reihenfolge würde sich vertauschen, sobald sich ein Parameter ändert.
+- **Eine Referenz auf einen Body** ist eine Referenz auf eines seiner Faces, das, das der Anwender angeklickt hat. Der Anzeigename („Körper 3“, umbenennbar) wird im Bauteil gespeichert und gehört nicht zum Kernel.
 
 Assemblies sind etwas anderes (Instanzen von Bauteilen mit Transformation) und nicht Teil dieses Dokuments.
 
@@ -28,258 +32,157 @@ Assemblies sind etwas anderes (Instanzen von Bauteilen mit Transformation) und n
 - **Vorschau** (z. B. beim Ziehen an einem Punkt): Es wird neu berechnet, ohne den Cache zu ersetzen. Übernommen wird erst beim Bestätigen. Eine verworfene Vorschau gibt ihren Speicher über die [Arena](arena.md#freigeben) automatisch frei.
 - **Fehlschläge** halten die Regenerierung an (siehe [Fehlschläge](#fehlschlage)).
 
-## Drei Ebenen
-
-| Ebene | Schicht | Was | Lebt | Gespeichert |
-|---|---|---|---|---|
-| Referenzen | Features | Query mit Kontext und Hinweis, z. B. „die Edge zwischen Deckel und Seite L1 von Extrude E1“ | so lange wie das Feature | ja |
-| Namen | Topologie (vorgegeben von den Features) | Ein `Name` an jedem Face, jeder Edge und jedem Vertex | so lange wie das Objekt | nur mit einem gespeicherten Zustand |
-| IDs | Topologie | Index eines Objekts in seiner [Arena](arena.md) | eine Version des Bodys und ihre Klone | nein |
-
-IDs werden nie gespeichert und nie in Namen verwendet.
-
 ## Namen
 
 ### Aufbau
 
-Ein Name beantwortet drei Fragen: **Wer** hat das Objekt erzeugt, **als was**, und **woraus**. Dazu kommen drei Arten, wie aus Namen neue Namen werden: ein Stück von etwas, etwas Verschmolzenes, etwas, das sich aus seinen Nachbarn ergibt. Dasselbe Konzept gilt für Features, Sketch-Entities und die Topologie.
-
-`Name` und `Role` liegen in einem eigenen Modul ganz unten, das nichts kennt und nur Daten enthält. Topologie, Sketch und Features verwenden es. In der Topologie kann es nicht liegen, weil der Sketch die Topologie nicht kennt (siehe [Schichtenmodell](schichtenmodell.md#schichten)).
+Ein `Name` ist eine Folge von Paaren aus einem Token (u16) und einer Zahl (u32). Dieselbe Struktur benennt Features, Sketches, Sketch-Entities, Faces, Edges und Vertices. Namen werden nur auf exakte Gleichheit der Bytes verglichen. Es gibt keine Regel, nach der ein Name einen anderen „enthält“ oder „ungefähr trifft“.
 
 ```
-enum Name
-  Created(Shared<Name>? creator, Role role, Source sources[])
-    # creator: wer es erzeugt hat, selbst ein Name. Leer bei Features.
-    # role: als was
-    # sources: woraus bzw. welches
-  Piece(Shared<Name> whole, Source keys[])
-    # Ein Stück von whole. keys: welches Stück
-  Merged(Shared<Name> parts[])
-    # Aus mehreren Objekten verschmolzen
-  Derived(Shared<Name> neighbors[])
-    # Ohne eigenen Erzeuger, ergibt sich aus den Nachbarn bei der Erzeugung, ohne Reihenfolge
-end
+class Name
+  u8 bytes[]   # Paare (u16 token, u32 number), Little Endian, je NAME_PAIR_BYTES Byte
 
-enum Source
-  Object(Shared<Name>)   # ein anderes benanntes Objekt
-  Nr(u32)                # laufende Nummer, nur bei gespeicherten Objekten (siehe unten)
-end
+  def new -> Name
+    # Leerer Name
+  end
 
-enum Role
-  Feature(FeatureKind)       # das Feature selbst, z. B. E1
-  Sketch(SketchRole)         # Entities und Punkte im Sketch
-  Extrude(ExtrudeRole)
-  Cut(CutRole)
-  Hole(HoleRole)
-  Fillet(FilletRole)
-  Pattern(PatternRole)
-  # … eine Variante pro Art von Feature, siehe Rollen der Features
-end
+  def push(Token token, u32 number = NO_NUMBER) -> Name
+    # Neuer Name: self, hinten das Paar (token, number) angehängt
+  end
 
-enum FeatureKind
-  Sketch
-  Extrude
-  Cut
-  Hole
-  Fillet
-  Pattern
-  # …
-end
+  def append(Name other) -> Name
+    # Neuer Name: self, hinten alle Paare von other angehängt
+  end
 
-enum SketchRole
-  Line
-  Circle
-  Point
-  Offset
-  # …
-end
+  def new_merged(Name parts[]) -> Name
+    # Konstruktor für ein verschmolzenes Face: (Merged), dann die Teile, nach ihren Bytes sortiert.
+    # Ein Teil, das selbst mit Merged beginnt, trägt seine Teile bei, nicht sich selbst.
+  end
 
-enum ExtrudeRole
-  Side
-  Start
-  End
-end
+  def new_edge(Name a, Name b) -> Name
+    # Konstruktor: (Edge), dann a und b, nach ihren Bytes sortiert
+  end
 
-enum CutRole
-  Wall
-  Floor
-end
+  def new_vertex(Name faces[]) -> Name
+    # Konstruktor: (Vertex), dann die Namen der Faces, nach ihren Bytes sortiert, ohne Duplikate
+  end
 
-enum FilletRole
-  Blend
-  Corner
+  def ==(Name other) -> bool
+    # Gleichheit der Bytes
+  end
+
+  def <(Name other) -> bool
+    # Lexikographischer Vergleich der Bytes. Nur für eine deterministische Reihenfolge, z. B. der Bodies.
+  end
+
+  def hash -> u64
+    # Hash über die Bytes
+  end
+
+  def features -> Name[]
+    # Alle Paare, deren Token ein Feature ist, als eigene Namen, z. B. (Revolve, 1). Für die Prüfung beim Umsortieren.
+  end
+
+  def to_text -> String
+    # Lesbare Form über die Token-Tabelle, z. B. "Merged / Revolve 1 / Sketch 1 / Start / Revolve 1 / Sketch 1 / End".
+    # Paare mit NO_NUMBER werden ohne Zahl ausgegeben.
+  end
 end
 ```
 
-`Role` ist zweistufig: erst die Art des Erzeugers, dann seine Rolle. Eine Rolle eines Extrudes kann so nicht versehentlich bei einer Verrundung stehen. Jede Variante hat eine feste Kennung im Dateiformat, die sich zwischen Versionen nicht ändert. Ein Test prüft, dass keine Kennung verändert oder doppelt vergeben wurde. Die Topologie deutet Namen nicht: Sie kopiert sie und baut `Merged` und `Derived`, `Created` fasst sie nie an.
+`Name` und `Token` liegen in einem eigenen Modul `naming` ganz unten, das nichts kennt und nur Daten enthält. Topologie, Sketch und Features verwenden es. In der Topologie kann es nicht liegen, weil der Sketch die Topologie nicht kennt (siehe [Schichtenmodell](schichtenmodell.md#schichten)).
 
-Hinweis: Jede neue Art von Feature erweitert `Role` und damit das unterste Modul. Das ist gewollt, die Rollen sind Vokabular des Dateiformats. Features, die Anwender selbst beschreiben, gibt es nicht: Wer Skripte schreibt, erzeugt Modelle mit den vorhandenen Features.
+Jedes Token steht in einem Paar, auch die ohne Zahl: `Merged`, `Edge`, `Vertex`, `Start` und `End` tragen `NO_NUMBER`. Damit besteht jeder Name nur aus Paaren gleicher Länge, und der Parser liest immer abwechselnd u16 und u32. Längen oder Trenner für die Teile von `Merged`, `Edge` und `Vertex` gibt es nicht. `to_text` gibt die Paare flach hintereinander aus.
 
-| Angezeigt | Was | Name |
+Warum ein flacher Strom statt eines Baums: Gleichheit und Hash sind ein Durchlauf über zusammenhängende Bytes, ein Name lässt sich direkt in die Datei schreiben, und es gibt keine Pointer. Weil nur auf Gleichheit verglichen wird, muss niemand wissen, wo innerhalb von `Merged` oder `Edge` ein Teil aufhört.
+
+### Token
+
+`Token` ist ein Enum, das als u16 gespeichert wird. Jeder Wert ist Teil des Dateiformats: Er wird nie geändert und nie wiederverwendet. Ein Test prüft, dass kein Wert verändert oder doppelt vergeben wurde. Neue Tokens kommen hinten dazu.
+
+| Token | Wert | Zahl | Bedeutung |
+|---|---|---|---|
+| `Merged` | 1 | – | verschmolzenes Face, danach die Namen der Teile |
+| `Edge` | 2 | – | Edge, danach die Namen ihrer Faces |
+| `Vertex` | 3 | – | Vertex, danach die Namen seiner Faces |
+| `Start` | 4 | – | Deckel am Anfang eines Extrude, Revolve, Sweep |
+| `End` | 5 | – | Deckel am Ende |
+| `Sketch` | 6 | ja | Feature Sketch |
+| `Extrude` | 7 | ja | Feature Extrude |
+| `Revolve` | 8 | ja | Feature Revolve |
+| `Fillet` | 9 | ja | Feature Fillet |
+| `Line` | 10 | ja | Entity im Sketch |
+| `Arc` | 11 | ja | Entity im Sketch |
+| `Circle` | 12 | ja | Entity im Sketch |
+| `Point` | 13 | ja | Punkt im Sketch |
+| `Offset` | 14 | ja | Offset im Sketch |
+| … | | | eine Zeile pro Feature, Entity und Rolle |
+
+Konstanten im Modul `naming`:
+
+| Konstante | Wert | Bedeutung |
 |---|---|---|
-| E1 | Feature | `Created(—, Feature(Extrude), [Nr 1])` |
-| S1 | Sketch, ebenfalls ein Feature | `Created(—, Feature(Sketch), [Nr 1])` |
-| P1(2, 3) | Instanz eines Patterns | `Created(P1, Pattern(Instance), [Nr 2, Nr 3])` |
-| S1.L1 | Line im Sketch | `Created(S1, Sketch(Line), [Nr 1])` |
-| S1.L1T1 | erstes Stück nach einem Trim | `Piece(S1.L1, [Nr 1])` |
-| X(L1, L5) | Schnittpunkt im Sketch | `Derived([S1.L1, S1.L5])` |
-| S2.O1 | Offset im Sketch | `Created(S2, Sketch(Offset), [Nr 1])` |
-| S2.O1.{End, L1} | Entity dieses Offsets | `Created(S2.O1, Sketch(Line), [{End, L1}])` |
-| L1[L4, L5] | Teilstück einer Entity im Profil | `Piece(S1.L1, [S1.L4, S1.L5])` |
-| (E1, Side, L1) | Seitenfläche | `Created(E1, Extrude(Side), [S1.L1])` |
-| (E1, End) | Deckel | `Created(E1, Extrude(End), [region])` |
-| {End, L1} | Edge zwischen zwei Faces | `Derived([(E1, End), (E1, Side, S1.L1)])` |
-| (F1, Blend, {End, L1}) | Verrundungsfläche | `Created(F1, Fillet(Blend), [{End, L1}])` |
-| zwei bündige Deckflächen nach einer Union | verschmolzenes Face | `Merged([(E1, End), (E2, End)])` |
+| `TOKEN_INVALID` | 0 | Kein Token hat diesen Wert, damit ein mit Nullen gefüllter Speicher als Fehler auffällt. |
+| `NO_NUMBER` | 0 | Zahl eines Paars, dessen Token keine Zahl trägt (Spalte „Zahl“ ist –). |
+| `FIRST_NUMBER` | 1 | Erste vergebene Nummer. Sie entspricht der Anzeige (Line 1), und die 0 bleibt für `NO_NUMBER` frei. |
+| `NAME_PAIR_BYTES` | 6 | Bytes pro Paar: 2 für das Token (u16), 4 für die Zahl (u32). |
 
-- **Eine `Nr` gibt es nur bei Objekten, die gespeichert und nie neu berechnet werden:** Features, Entities und Punkte im Sketch, Stücke nach einem Trim, Instanzen eines Patterns (ihre Koordinate). Die Nummer wird einmal vergeben und bleibt. Alles, was beim Regenerieren neu entsteht, bekommt keine Nummer, weil sie dort von der Reihenfolge des Algorithmus abhinge. Deshalb tragen die Stücke eines geteilten Face denselben Namen statt eines `Piece` mit Nummer. Ein `Piece` aus Objekten wie beim Teilstück ist dagegen stabil.
-- **Eine Query nach einem Namen Q trifft ein Objekt mit dem Namen N**, wenn N gleich Q ist, wenn N ein `Piece` von etwas ist, das Q trifft, oder wenn N `Merged` ist und einen Teil enthält, der Q trifft. `Derived` trifft, wenn die Nachbarn als Menge übereinstimmen. So findet „S1.L1“ auch S1.L1T1 und die Faces daraus.
-- Namen sind Bäume. Gleiche Teilbäume werden über `Shared` nur einmal gespeichert.
-- Namen haben eine totale Ordnung (lexikographisch über den Baum), damit Bodies geordnet werden können.
-- Operationen bekommen die Namen der Objekte, die sie erzeugen, vom Feature als Parameter (siehe [Regeln für Features](#regeln-fur-features)).
-- In der Doku wird kurz geschrieben, wie in der Spalte „Angezeigt“, mit den Rollen aus dem Code. Bei Edges wird „E1, Side“ weggelassen: {End, L1}.
+### Vergabe
 
-### Namen an den Objekten
+Nummern werden pro Bauteil und Art von Feature bzw. pro Sketch und Art von Entity hochgezählt, ab `FIRST_NUMBER`. Eine Nummer wird nie wiederverwendet: Wird Line 3 gelöscht, heißt die nächste Line Line 4. Sonst übernähme die neue Line still die Referenzen der alten.
 
-Jedes Face, jede Edge und jeder Vertex trägt einen `Name`. Die Methoden des Bodys pflegen ihn selbst (siehe [Topologie](topologie.md#namen)):
+| Objekt | Name | z. B. |
+|---|---|---|
+| Feature | (Art, n) | Revolve 1 |
+| Sketch | (Sketch, n) | Sketch 1 |
+| Entity oder Punkt im Sketch | Sketch + (Art, n) | Sketch 1 / Arc 1 |
+| Stück nach Trim oder Split im Sketch | neue Entity mit neuer Nummer, das Original ist gelöscht | Sketch 1 / Line 4 |
+| Offset einer Edge im Sketch | Sketch + (Offset, n) + Name der Edge | Sketch 2 / Offset 1 / Edge / … |
+| Seitenfläche aus einer Entity | Feature + Entity | Revolve 1 / Sketch 1 / Arc 1 |
+| Deckel | Feature + Sketch + (Start) bzw. (End) | Revolve 1 / Sketch 1 / Start |
+| verschmolzenes Face | `new_merged` | Merged / Revolve 1 / Sketch 1 / End / Revolve 1 / Sketch 1 / Start |
+| Verrundungsfläche | Feature + Name der verrundeten Edge | Fillet 1 / Edge / Merged / … / Revolve 1 / Sketch 1 / Arc 1 |
+| Verrundungsfläche an einer Ecke | Feature + Name des Vertex | Fillet 1 / Vertex / … |
+| Edge | `new_edge` aus ihren zwei Faces | Edge / Revolve 1 / Sketch 1 / Arc 1 / Revolve 1 / Sketch 1 / Start |
+| Vertex | `new_vertex` aus allen angrenzenden Faces | Vertex / … |
 
-| Was mit dem Objekt passiert | Name |
+Beispiel Revolve eines Halbkreises (Arc 1 und eine Line auf der Achse): Die Kugelfläche heißt Revolve 1 / Sketch 1 / Arc 1. Bei 270° gibt es zwei Deckel, Revolve 1 / Sketch 1 / Start und Revolve 1 / Sketch 1 / End. Bei 180° liegen beide in einer Ebene und werden zu einem Face mit `Merged` aus beiden Namen verschmolzen.
+
+**Offsets im Sketch** heißen nach der Edge, aus der sie entstehen. Wählt der Anwender einen ganzen Loop, speichert die Ableitung als Referenz das Face. Bei jeder Regenerierung entsteht für jede Edge, die das Face dann hat, eine Entity mit dem Namen dieser Edge. Bekommt der Rand eine Edge dazu, kommt eine Entity dazu, und der Sketch baut weiter.
+
+**Edges und Vertices speichern keinen Namen.** Ihr Name wird bei Bedarf aus den aktuellen Namen der angrenzenden Faces berechnet. Deshalb ändert er sich mit, wenn eines der Faces verschmilzt, und eine Referenz auf die alte Edge trifft nicht mehr. Das ist gewollt: Das Feature schlägt fehl, statt an einer anderen Edge zu bauen.
+
+### Namen an den Faces
+
+Jedes Face trägt einen `Name`. Die Methoden des Bodys pflegen ihn selbst (siehe [Topologie](topologie.md#namen)):
+
+| Was mit dem Face passiert | Name |
 |---|---|
-| unverändert oder verändert | Es ist dasselbe Objekt, der Name bleibt. |
+| verschoben oder verändert | bleibt |
 | geteilt | Alle Stücke bekommen den Namen des Originals. |
-| verschmolzen | `Merged` aus den Namen aller beteiligten Objekte |
-| in einen anderen Body übernommen (z. B. im Boolean) | Der Name wandert mit. |
-| neues Face | Die Operation muss den Namen angeben, den das Feature ihr vorgibt. Ein Face ohne Namen kann nicht angelegt werden. |
-| neue Edge oder neuer Vertex | Hat das Feature für sie einen eigenen Namen festgelegt, gibt die Operation ihn an. Sonst leitet die Topologie ihn am Ende der Operation aus den angrenzenden Faces ab (`Derived`). |
+| verschmolzen | `new_merged` aus den Namen aller beteiligten Faces |
+| in einen anderen Body übernommen (z. B. im Boolean) | wandert mit |
+| neu | Die Operation muss den Namen angeben, den das Feature ihr vorgibt. Ein Face ohne Namen kann nicht angelegt werden. |
 
-Warum:
+Regeln für Features:
 
-- **Vollständig durch Konstruktion.** Eine Operation meldet nicht, was sie getan hat, die Namen folgen den Objekten. Eine Operation kann also nichts vergessen. Eine unvollständige Liste von Änderungen ist die häufigste Ursache dafür, dass Referenzen verloren gehen.
-- **Keine Zuordnung von IDs.** Übernimmt ein Boolean Objekte aus einem anderen Body, bekommen sie neue IDs in der Familie des Ergebnisses. Weil der Name am Objekt hängt, muss niemand alte auf neue IDs abbilden.
-- **Edges behalten ihren Namen, wenn sich ihre Nachbarn ändern.** Nach einem Delete Face ohne Heal grenzt die Edge {X, N} nur noch an N, nach einem Knit werden zwei Rand-Edges eine. Ein Name, der jedes Mal aus den aktuellen Nachbarn berechnet würde, ginge dabei verloren.
+- **Namen hängen nur davon ab, was ein Feature erzeugt, nie davon, wie es umgesetzt ist.** Sonst bräche jede Optimierung gespeicherte Referenzen.
+- **Operationen erfinden keine Namen.** Sie bekommen vom Feature den Namen jedes Face, das sie erzeugen. Teilen und Verschmelzen pflegt die Topologie.
+- **Nie eine Nummer in der Reihenfolge eines Algorithmus**, z. B. keine laufende Nummer für Verrundungsflächen. Sie hinge davon ab, in welcher Reihenfolge der Algorithmus die Faces erzeugt.
 
-Kosten: ein Pointer (8 Byte) pro Face, Edge und Vertex, im [realistischen Body](arena.md#grosse-der-objekte) etwa 4 % mehr Speicher. Lanes, Loops, Shells und Islands haben keine Namen.
-
-### Regeln für Features
-
-Namen hängen nur davon ab, was ein Feature erzeugt, nie davon, wie es umgesetzt ist. Ein Cut kann ein Werkzeug bauen und abziehen oder Surfaces direkt zurechtschneiden und Ecken einfügen, eine Verrundung arbeitet ohne Boolean, weil das zu teuer wäre. Würde die Umsetzung die Namen bestimmen, bräche jede Optimierung gespeicherte Referenzen, und zwei Wege zum selben Ergebnis (z. B. ein schneller Pfad für einfache Fälle) lieferten verschiedene Namen.
-
-1. **Der Erzeuger ist immer das Feature** oder eine Einheit, die der Anwender sieht: eine Instanz eines Patterns, ein Durchlauf für ein gewähltes Objekt („Offset von Face N“, `Created(F, Offset, [N])`). Nie ein interner Aufruf einer Operation.
-2. **Die Rollen gehören zum Feature.** Sie beschreiben, was der Anwender sieht: Ein Cut hat `Wall` und `Floor`, nicht „`End` des Werkzeugs“. Die Rollen jeder Art von Feature werden festgelegt, dokumentiert und ändern sich zwischen Versionen nicht. Sie sind Teil des Dateiformats.
-3. **Operationen erfinden keine Namen.** Sie bekommen vom Feature die Namen der Objekte, die sie erzeugen, z. B. eine Extrude-Operation für jede Profilkurve den Namen ihrer Seitenfläche. Stücke und Verschmelzungen pflegt die Topologie.
-4. **Auch eigene Namen für Edges und Vertices legt das Feature fest**, z. B. die Edges eines extrudierten Sheets aus den Endpunkten der Profilkurve (bei einem Sheet grenzen alle vier Rand-Edges an dasselbe Face und wären über ihre Faces nicht zu unterscheiden). Alle anderen sind `Derived`, gleich, wie sie entstanden sind. Würde die eine Umsetzung eine Edge mit eigenem Namen erzeugen und die andere dieselbe Edge als `Derived`, wären die Namen verschieden.
-5. **(Rolle, Quellen) bestimmt jedes erzeugte Objekt innerhalb eines Features eindeutig.** Geht das nicht, wird entlang eines Parameters gezählt, der zur Quelle selbst gehört (z. B. die Stücke einer Kurve in Richtung ihres Parameters), nie in der Reihenfolge, in der ein Algorithmus die Objekte erzeugt. Instanzen eines Patterns werden über ihre Koordinate im Pattern benannt, z. B. (2, 3), nie über einen Schleifenindex.
-6. **Ob ein Objekt verändert oder neu ist, legt das Feature fest und dokumentiert es**, wo es nicht offensichtlich ist (z. B. der Rand bei Hollow, Replace Face).
-7. **Nur Booleans und Merge Faces verschmelzen Faces.** Andere Features verschmelzen nicht von selbst.
-8. **Verschiedene Umsetzungen liefern dieselben Namen.** Gibt es für ein Feature mehrere Wege, prüft ein Test, dass sie dieselben Namen ergeben.
-
-Damit hängt auch nichts davon ab, dass IDs [nicht deterministisch](arena.md#fallstricke) sind.
-
-### Rollen der Features
-
-| Feature | Neue Faces: `role` [sources] | Bemerkung |
-|---|---|---|
-| Extrude | `Side` [piece], `Start` [region], `End` [region] | Thin Extrude zusätzlich `Inner` und `Outer` und die Wände an den Enden eines offenen Profils. Wird mit einem Body vereinigt, entsteht `Start` nicht, wenn es in einem Face liegt. |
-| Extrude-Cut | `Wall` [piece], `Floor` [region] | Bei einem durchgehenden Cut gibt es keinen `Floor`. |
-| Hole | `Bore` [point], `Countersink` [point], `Floor` [point] | ein Satz pro Sketch-Punkt |
-| Revolve | `Side` [piece], bei weniger als 360° `Start` und `End` | Eine Profilkurve auf der Achse erzeugt kein Face. |
-| Sweep | `Side` [piece, path_segment], `Start`, `End` | Ein Pfad aus Edges des Modells ergibt verschachtelte Namen. Geschlossener Pfad: keine Deckel. |
-| Loft | `Side` [pieces of all sections], `Start`, `End` | Die Quellen sind die beitragenden Kurven aller Schnitte. Loft auf einen Punkt: kein Deckel. |
-| Fillet, Chamfer | `Blend` [edge], `Corner` [vertex] | Mehrere Flächen an einer Ecke heißen nach den Verrundungen, an die sie grenzen. |
-| Hollow | `Inner` [face] | Entfernte Faces sind gelöscht. |
-| Thicken | `Front` [face], `Back` [face], `Wall` [edge] | |
-| Fill, Boundary Surface | `Patch` [boundary_edges] | Die Rand-Edges sind eine Menge ohne Reihenfolge. |
-| Mirror, Pattern | `Copy` [instance, original] | `instance`: Koordinate im Pattern |
-| Boolean | keine | Jedes Face des Ergebnisses ist ein Stück eines Eingabe-Face. Neu sind nur Edges (`Derived`). |
-| Split Face, Trim | keine | Die Stücke tragen den Namen des Originals. |
-| Draft, Offset, Move Face, Extend, Untrim | keine | Die Identity bleibt, auch wenn sich die Surface ändert. |
-| Delete Face | keine | Mit Heal werden die Nachbarn verlängert. |
-| Knit, Merge Faces | keine | Verschmolzene Edges bzw. Faces bekommen `Merged`. |
-| Import | `Face` [Nr index_in_file] | Stabil nur, solange sich die Datei nicht ändert. |
-
-Die Spalte „Neue Faces“ ist der Vertrag des Features, nicht seine Umsetzung: Ein Boolean, der intern neue Faces anlegt, muss ihnen die Namen der Eingabe-Faces geben, aus denen sie stammen.
-
-Ein **Teilstück** ist ein Stück einer Sketch-Entity zwischen zwei Schnittpunkten mit anderen Entities. Es heißt nach seiner Entity und den Entities an seinen beiden Enden, z. B. L1[L4, L5]. Kommt dasselbe Tripel mehrfach vor, wird entlang der Entity gezählt. Eine Entity kann zu einer Region mehrere Teilstücke beitragen, z. B. wenn der linke und der rechte von drei Streifen extrudiert werden. Teilstücke werden beim Auswerten des Profils berechnet und nicht gespeichert.
-
-### Sketch
-
-Jede Entity und jeder Punkt eines [Sketches](sketch.md) hat einen Namen nach dem [Aufbau](#aufbau) oben. Er wird beim Anlegen vergeben, im Sketch gespeichert und nie neu berechnet. Diese Namen sind die Quellen für die Namen der Faces, Edges und Vertices, die aus dem Sketch entstehen.
-
-| Entity | Name | Angezeigt |
-|---|---|---|
-| neu gezeichnet | `Created(sketch, Sketch(kind), [Nr n])`, Zähler pro Sketch und Art | S1.L1, S1.C1, S1.P1 |
-| Stück nach Trim oder Split | `Piece(original, [Nr n])` | S1.L1T1, S1.L1T2 |
-| Stück eines Stücks | ebenso, verschachtelt | S1.L1T1T1 |
-| neuer Endpunkt nach einem Trim | `Derived` aus den beiden Entities, die sich dort schneiden. Bei mehreren Schnittpunkten derselben Entities `Piece` mit Nummer entlang der getrimmten Entity. | X(L1, L5) |
-| Ableitung aus dem Modell (Offset Entity, Convert Entity) | `Created(sketch, Sketch(Offset), [Nr n])` | S2.O1 |
-| deren Entities | `Created(offset, Sketch(kind), [source])`, `source` ist der Name im Modell | S2.O1.{End, L1} |
-| Bogen eines Offsets nach außen an einer konvexen Ecke | `Created(offset, Sketch(Corner), [edge_a, edge_b])` | S2.O1.Corner({End, L1}, {End, L2}) |
-
-- **Gelöscht und neu gezeichnet ist ein neues Objekt.** Nummern werden nie wiederverwendet: Wird L2 gelöscht, heißt die nächste Line L3.
-- **Stücke werden entlang ihres Originals nummeriert**, ab seinem Startpunkt. Die Nummer wird beim Trimmen vergeben und bleibt.
-- **Stücke zählen als Stücke des Originals.** Ein Trim im Sketch lässt Referenzen auf Faces aus L1 nicht fehlschlagen. Mehrere Treffer werden über Kontext und Hinweis unterschieden.
-- **Entities einer Ableitung heißen nach ihrer Quelle, nicht nach einem Zähler.** Bekommt die Kontur eine Edge dazu, kommt eine Entity dazu. Fällt eine weg, fällt ihre Entity weg, und Constraints darauf werden zum Fehler des Sketches.
-
-Warum: Constraints im Sketch und die Namen aller Objekte, die aus dem Sketch entstehen, hängen an diesen Namen. Ein Zähler in der Reihenfolge des Entstehens würde sie bei jeder Änderung umbenennen.
-
-#### Ableitungen aus dem Modell
-
-Eine Ableitung (z. B. Offset Entity, Convert Entity) ist eine Eingabe des Sketches, kein gespeicherter Zustand. Gespeichert sind nur ihre Referenz, ihre Parameter (z. B. der Abstand) und ihr Name. Bei jeder Regenerierung löst das Sketch-Feature die Referenz gegen seine Eingabe auf, bildet die Curves in die Ebene des Sketches ab, berechnet die Ableitung und übergibt sie dem Sketch als feste Entities mit ihren Namen. Erst dann wird der Sketch gelöst. Der Sketch kennt dabei nur die Namen, nicht die Topologie.
-
-Wandert die Edge, z. B. weil der Sketch verschoben wird, aus dem sie entstanden ist, wandert die Ableitung mit, und alles, was über Constraints an ihr hängt. Geometrie, die frei im Sketch gezeichnet ist, bleibt dagegen an ihren Koordinaten im Sketch. Ob sie mitwandert, hängt davon ab, woraus Ursprung und x-Achse des Sketches bestimmt werden (siehe [Offene Fragen](#offene-fragen)).
-
-Für eine Ableitung über einen Rand ist die Query „Kontur von Face X“ meist die richtige: Sie folgt dem Rand, wenn er Edges dazubekommt oder verliert. Einzeln gewählte Edges bleiben diese Edges.
-
-### Bodies
-
-- Ein Body heißt nach dem Feature, das ihn erzeugt hat, z. B. (E1, NewBody, Region). Vereinigte Bodies tragen `Merged`.
-- Eine Referenz auf einen Body speichert seinen Namen und ein **Anker-Face**, das Face, das der Anwender beim Auswählen angeklickt hat. Nach einem Trennen ist es der Body, der das Anker-Face enthält.
-- **Ordnung:** Bodies behalten ihren Platz in der Liste. Die Teile aus `separate` treten an die Stelle des Originals, geordnet nach dem kleinsten Namen ihrer Faces. Nicht nach Geometrie, z. B. dem Schwerpunkt: Die Reihenfolge würde sich vertauschen, sobald sich ein Parameter ändert.
-- Der Anzeigename („Körper 3“, umbenennbar) wird im Bauteil zum Namen des Bodys gespeichert und gehört nicht zum Kernel.
+Kosten: ein Pointer (8 Byte) pro Face. Edges und Vertices kosten nichts.
 
 ## Referenzen
 
-Eine Referenz ist keine ID und kein einzelnes Objekt, sondern eine Query, die gegen einen Zustand ausgewertet wird und eine Menge liefert. Dieselbe Query kann in verschiedenen Zuständen verschiedene Objekte treffen.
+Eine Referenz ist ein Name eines Face, einer Edge oder eines Vertex in der Eingabe des Features, das sie hat. Sie trifft alle Objekte dieser Art, deren Name exakt gleich ist. Jedes Feature legt für jede Referenz fest, wie viele Treffer es braucht:
 
-- **Historische Queries** wählen über Namen, z. B. „Face (E1, Side, L1)“ oder „alle Seiten von E1“.
-- **Zustandsbasierte Queries** wählen über den aktuellen Zustand, z. B. „Faces durch diesen Punkt“, „Edges dieses Face“.
-- **Abgeleitete Geometrie:** Pole, Achsen, Mittelpunkte sind keine Topologie (eine Kugel hat keine Vertices, siehe [Beispiele](topologie.md#kugel)). Sie werden als Query auf einem Face oder einer Edge formuliert, z. B. „Achse von Face X“, „Pol von Face X“. Welcher von zwei Polen gemeint ist, entscheidet die Quelle (z. B. der Punkt des Profils auf der Achse) oder der geometrische Hinweis.
+- eine **Menge**: alle Treffer, z. B. die Edges einer Verrundung. Wird eine Edge geteilt, tragen beide Stücke denselben Namen, und beide werden verrundet.
+- **irgendeins**: Alle Treffer sind gleichwertig, z. B. die Ebene eines Sketches auf einem geteilten Face.
+- **genau eins**, z. B. ein Vertex als Mittelpunkt. Mehr als ein Treffer ist ein Fehler.
 
-Was die Query ausdrückt, entscheidet über das Ergebnis nach einer Änderung: Einzeln angeklickte Edges bleiben diese Edges, „alle Edges dieses Face“ umfasst auch später neu entstandene. Die UI muss beides anbieten.
+Was der Anwender auswählt, bestimmt, was später passiert. Ein Fillet auf einer Edge verrundet die Edges mit diesem Namen. Ein Fillet auf einem Face verrundet alle Edges, die das Face bei der Regenerierung hat, auch neu entstandene. Ein Sketch auf einem Face braucht nur das Face, egal wie sich sein Rand ändert.
 
-Wählt der Anwender ein Objekt aus, speichert das Feature drei Dinge:
-
-| Teil | Was | Beispiel |
-|---|---|---|
-| Query | der Name des Objekts | (E1, Side, L1) |
-| Kontext | die Namen seiner Umgebung | Face: die angrenzenden Faces. Edge: ihre Faces, Vorgänger und Nachfolger im orientierten Loop, die Namen an ihren Vertices. Stück einer Teilung: auf welcher Seite des Werkzeugs es liegt. |
-| Hinweis | geometrisch | ein Punkt auf dem Face und seine Normale |
-
-### Auflösen
-
-Eine Referenz wird immer gegen die **Eingabe des Features** ausgewertet, das sie hat. Jedes Feature legt für jede Referenz fest, wie viele Objekte es braucht:
-
-- eine **Menge**: alle Treffer, z. B. die Edges einer Verrundung. Wird eine Edge geteilt, werden alle Stücke verrundet.
-- **irgendeins**: Alle Treffer sind gleichwertig, z. B. die Ebene eines Sketches auf einem geteilten Face. Alle Stücke liegen in derselben Ebene.
-- **genau eins**, z. B. ein Vertex als Mittelpunkt.
-
-Braucht das Feature genau eins und liefert die Query mehrere:
-
-1. Der **Kontext** entscheidet, aber nur, wenn genau ein Kandidat eindeutig besser passt als alle anderen.
-2. Sonst entscheidet der **Hinweis**.
-3. Sonst ist es ein Fehler, und der Anwender wählt aus den Kandidaten.
-
-Verglichen werden nur Namen, nie IDs oder Reihenfolgen. Kontext kommt vor Geometrie, weil die Geometrie wandert, wenn sich ein Parameter ändert, die Nachbarschaft aber meistens nicht. Beispiel: Eine Tasche schneidet in die Vorderseite ein. Die beiden Edges, an denen sie das tut, grenzen an dieselben Faces. Die eine folgt im Loop auf den Boden der Tasche, die andere geht ihm voraus.
-
-**Kein Treffer ist ein Fehler am Feature.** Der Kernel schlägt einen Kandidaten über Kontext und Hinweis vor, der Anwender bestätigt oder wählt neu. Es wird nie still umgehängt: Ein stiller falscher Treffer ist schlimmer als ein sichtbarer Fehler.
-
-## Booleans
-
-- **Verschmelzen:** Faces, die durch einen Boolean auf derselben Surface aneinanderstoßen, werden zu einem Face verschmolzen, z. B. die Deckflächen zweier bündiger Quader. Es trägt `Merged` aus beiden Namen.
-- **Aufeinanderliegende Faces:** Was entfernt wird, verschwindet ohne Face. Beispiel: Bei einer Extrusion aus einem Sketch auf einem Face, die mit dem Body vereinigt wird, läge `Start` in diesem Face. Den Namen gibt es, ein Face nicht.
-- **Union ohne Berührung schlägt fehl.** Der Anwender wollte vereinigen, das Ergebnis wäre aber dasselbe wie vorher.
-- **Ein Cut, der alles entfernt,** löscht den Body. Referenzen auf ihn werden zu Fehlern.
-- Faces an der Grenze der Toleranz können je nach Parameter entstehen oder nicht. Weil Namen aus der Historie kommen, heißt ein Face, das wieder entsteht, wie vorher, und Referenzen darauf funktionieren wieder.
+**Kein Treffer ist ein Fehler am Feature.** Das Feature schlägt fehl, die übrigen Referenzen bleiben erhalten, und der Anwender wählt nur die fehlende neu. Es wird nie still umgehängt: Ein stiller falscher Treffer ist schlimmer als ein sichtbarer Fehler.
 
 ## Trennen
 
@@ -296,86 +199,17 @@ Verworfen: Jedes Island in eine neue Arena umkopieren. Das kostet so viel wie de
 - **Ein Feature schlägt ganz oder gar nicht fehl.** Gelingt es nur teilweise (z. B. 3 von 4 Edges einer Verrundung), schlägt es fehl. Ebenso, wenn das Ergebnis eine Prüfung nicht besteht, eine Referenz nicht auflösbar ist oder zu einem falschen Typ auflöst (z. B. die Ebene eines Sketches ist jetzt ein Zylinder).
 - **Die Regenerierung hält am fehlgeschlagenen Feature an.** Die UI bleibt dort stehen, damit der Anwender es reparieren kann. Die Features dahinter werden erst berechnet, wenn es wieder gelingt.
 - **Referenzen werden nie automatisch umgeschrieben.** Nur eine Reparatur durch den Anwender schreibt eine Referenz neu.
-- **Umsortieren:** Ein Feature darf nicht vor ein Feature geschoben werden, dessen Namen es in seinen Referenzen benutzt. Das lässt sich an den Namen der Features prüfen, die in den Namen der Referenzen stecken, ohne etwas auszuwerten.
+- **Umsortieren:** Ein Feature darf nicht vor ein Feature geschoben werden, dessen Namen in seinen Referenzen vorkommt (`Name.features`). Das lässt sich prüfen, ohne etwas auszuwerten.
 - **Unterdrücken** wirkt für die Referenzen dahinter wie ein Feature, das nichts erzeugt. **Löschen** hinterlässt Referenzen, die der Anwender reparieren muss.
-
-## Beispiel
-
-Ein Würfel mit h = 30: x nach rechts, y nach hinten, z nach oben. Vorne ist y = 0, links x = 0, oben z = 30. „E1, Side“ wird in den Namen der Edges abgekürzt, die Teilstücke des Quadrats heißen kurz nach ihrer Line.
-
-### Würfel
-
-Sketch S1 auf der XY-Ebene: ein Quadrat aus den Lines L1 (vorne), L2 (rechts), L3 (hinten), L4 (links). Extrude E1 um h. Body (E1, NewBody).
-
-| Face | Name |
-|---|---|
-| vorne, rechts, hinten, links | (E1, Side, L1) … (E1, Side, L4) |
-| unten | (E1, Start) |
-| oben | (E1, End) |
-
-Die Edges heißen nach ihren Faces, z. B. {End, L1} oben vorne.
-
-### Verrundung der oberen Edges
-
-Der Anwender wählt die vier oberen Edges. Verrundung F1 speichert vier Queries: {End, L1}, {End, L2}, {End, L3}, {End, L4}. Die Edges einer Verrundung sind eine Menge.
-
-Die 4 Edges verschwinden. Neu sind 4 Faces (F1, Blend, {End, L1}) usw. (E1, End) und die vier Seiten werden kleiner und behalten ihre Namen. Den Vertex {End, L1, L4} gibt es danach nicht mehr, die Ecke ist rund.
-
-### Zurückrollen und Cut einfügen
-
-Der Anwender setzt die Rollback-Marke hinter E1. Der Zustand nach E1 liegt im Cache.
-
-Sketch S2 hat zwei Referenzen: die Ebene auf (E1, Side, L1) (irgendeins) und den Vertex {End, L1, L4}, in den Sketch projiziert (genau eins). Ein Kreis S2.C1 mit dem Mittelpunkt auf dem projizierten Vertex und dem Durchmesser h / 3. Den Durchmesser wertet das Feature als Ausdruck aus, mit Naming hat er nichts zu tun. Die Referenz auf den Vertex gelingt nur, weil S2 vor F1 steht: Gegen die Eingabe von F1 ausgewertet, gäbe es ihn nicht.
-
-Cut C1 schneidet die Region von S2.C1 um h / 2 in den Würfel. Weil der Mittelpunkt auf der Ecke liegt, entsteht an der oberen linken Vorderkante eine Kerbe mit dem Querschnitt eines Viertelkreises, 15 tief.
-
-| Face nach C1 | Name |
-|---|---|
-| Viertelzylinder | (C1, Wall, S2.C1) |
-| Viertelscheibe bei y = 15 | (C1, Floor) |
-| (E1, End), L1, L4 | unverändert benannt, jetzt mit Aussparung an der Ecke |
-
-Die Edge {End, L1} wird kürzer (x von 5 bis 30), ebenso {End, L4} (y von 15 bis 30). Neu sind die Edges der Kerbe, z. B. {(C1, Wall, S2.C1), End}.
-
-Die Liste ist jetzt S1, E1, S2, C1, F1. F1 steht an anderer Stelle, heißt aber weiter F1.
-
-### Neu berechnen
-
-Der Anwender setzt die Marke ans Ende, F1 wird gegen den Zustand nach C1 neu berechnet:
-
-| Query | Ergebnis |
-|---|---|
-| {End, L1} | 1 Edge, kürzer |
-| {End, L2} | unverändert |
-| {End, L3} | unverändert |
-| {End, L4} | 1 Edge, kürzer |
-
-Die Verrundungen vorne und links laufen an der Kerbe aus statt an der Ecke. Die Verrundungsflächen heißen wie vorher. Neu sind Edges wie {(F1, Blend, {End, L1}), (C1, Wall, S2.C1)}.
-
-Varianten:
-
-- **Der Anwender hatte „alle Edges der Oberseite“ gewählt:** Die Query liefert jetzt auch die beiden Edges der Kerbe auf der Oberseite, und sie werden mitverrundet.
-- **Der Kreis sitzt in der Mitte der Vorderkante:** {End, L1} zerfällt in zwei Edges mit demselben Namen. Die Query liefert beide, F1 verrundet beide. Bräuchte ein Feature genau eine davon, entschiede der Kontext: Die eine grenzt an L4, die andere an L2.
-- **Der Anwender löscht L1 in S1 und zeichnet sie neu:** Die neue Line hat eine neue ID, (E1, Side, L1) gibt es nicht mehr. S2 verliert seine Ebene und schlägt fehl. Die Regenerierung hält bei S2 an, und der Kernel schlägt das Face vor, das an die alten Nachbarn grenzt und durch den gespeicherten Punkt geht.
-
-## Grenzen
-
-Hier entscheidet am Ende die Geometrie oder der Anwender:
-
-- Stücke einer Teilung mit gleichem Kontext, z. B. in symmetrischen Teilen.
-- Ein verschmolzenes Face, das später wieder geteilt wird: Beide Stücke tragen beide Namen.
-- Ein Loft, bei dem sich die Anzahl der Kurven eines Schnitts ändert. Connectors, die der Anwender setzt, machen die Zuordnung stabil.
-- Patterns, die ihre Positionen selbst verteilen (Fill Pattern).
-- Ein Re-Import einer geänderten Datei. Hier hilft nur ein geometrischer Abgleich zwischen altem und neuem Stand.
 
 ## Offene Fragen
 
-- Was eine Union tut, deren Bodies sich nur entlang einer Edge oder in einem Vertex berühren. Das Ergebnis wäre nicht mannigfaltig.
-- Wie Regions aus Teilstücken benannt werden, sodass eine Auswahl von Regions Änderungen am Sketch überdauert.
-- Ob Offset Entity eine Operation des Sketches ist (Abstand als bemaßbarer Parameter im Solver) oder vom Feature vorher berechnet wird.
-- Wie Ursprung und x-Achse eines Sketches auf einem Face bestimmt werden, sodass sie Änderungen am Face überdauern. Davon hängt ab, ob frei gezeichnete Geometrie mitwandert, wenn sich das Face verschiebt (siehe [Ableitungen aus dem Modell](#ableitungen-aus-dem-modell)).
-- Woraus der Kontext genau besteht und wann ein Kandidat „eindeutig besser“ passt.
-- Woraus der geometrische Hinweis genau besteht.
-- Wie Queries schnell ausgewertet werden, z. B. über einen [Cache](cache.md) von Name zu IDs pro Zustand.
-- Die Klassen des Feature-Layers (Bauteil, Feature, Referenz, Query) sind noch nicht definiert.
-- Was das für den ID-Raum der [Arena](arena.md) heißt: IDs müssen nur unter gleichzeitig lebenden Versionen eindeutig sein, nicht über die ganze Sitzung.
+- **Deckel:** ob Start und End die Entity enthalten (Revolve 1 / Sketch 1 / Arc 1 / Start) oder nicht (Revolve 1 / Sketch 1 / Start).
+- **Mehrere Edges mit demselben Namen**, z. B. die Ränder einer Bohrung durch ein Rohr: Ein Fillet auf einer davon verrundet beide. Ob das so bleibt oder die Auswahl ein Fehler ist.
+- **Rand-Edges von Sheets:** Alle Rand-Edges eines einzelnen Face haben denselben Namen (`Edge` mit nur einem Face). Ob das Feature ihnen eigene Namen gibt.
+- **Patterns und Mirror:** Ohne Instanz im Namen tragen alle Kopien dieselben Namen wie das Original.
+- **Index:** ob ein Zustand einen [Cache](cache.md) von Name zu Objekten bekommt, statt bei jeder Referenz alle Objekte zu durchlaufen.
+- **Kompression** langer Namen, z. B. ein Token „wie Name k in einer Tabelle“. Erst später und optional.
+- Die Klassen des Feature-Layers (Bauteil, Feature, Referenz) sind noch nicht definiert.
+- Wie Ursprung und x-Achse eines Sketches auf einem Face bestimmt werden, sodass sie Änderungen am Face überdauern.
+- Wie Regions eines Sketches benannt werden, sodass eine Auswahl von Regions Änderungen am Sketch überdauert.
