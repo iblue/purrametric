@@ -114,14 +114,16 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 ### Namen
 
-Jedes Face trägt einen `Name` für das [Topological Naming](naming.md#namen). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Aufbau](naming.md#aufbau)). Die Topologie deutet Namen nicht, sie kopiert sie und baut `Merged`. Die Methoden des Bodys pflegen ihn:
+Jedes Face, jede Edge und jeder Vertex trägt einen `Name` für das [Topological Naming](naming.md#namen). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Aufbau](naming.md#aufbau)). Die Topologie deutet Namen nicht, sie kopiert sie und baut `Merged`. Die Methoden des Bodys pflegen ihn:
 
-- Ein verändertes Face behält seinen Namen.
-- Beim Teilen bekommen alle Stücke den Namen des Originals, beim Verschmelzen bekommt das Ergebnis `Merged` aus allen Namen.
-- Wird ein Face aus einem anderen Body übernommen, wandert sein Name mit.
+- Ein verändertes Objekt behält seinen Namen.
+- Beim Teilen bekommen alle Stücke den Namen des Originals. Eindeutig macht sie der Feature-Layer am Ende des Features (siehe [Eindeutigkeit](naming.md#eindeutigkeit)). Beim Verschmelzen bekommt das Ergebnis `Merged` aus allen Namen.
+- Wird ein Objekt aus einem anderen Body übernommen, wandert sein Name mit.
 - Ein neues Face kann nur mit einem Namen angelegt werden.
 
-Edges und Vertices haben keinen gespeicherten Namen. Er wird bei Bedarf aus den Namen der angrenzenden Faces berechnet (siehe [Vergabe](naming.md#vergabe)).
+Neue Edges und Vertices bekommen ihren Namen am Ende des Features aus den Namen ihrer Faces (siehe [Vergabe](naming.md#vergabe)). Danach behalten sie ihn, auch wenn sich ihre Faces ändern.
+
+`check_topology` testet, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat.
 
 
 ### Zugriff
@@ -390,6 +392,7 @@ class Edge
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
   f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
+  Shared<Name> name    # Siehe Namen
 end
 ```
 
@@ -402,6 +405,7 @@ class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
   f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
+  Shared<Name> name # Siehe Namen
 end
 ```
 
