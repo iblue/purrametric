@@ -85,7 +85,7 @@ Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden des Bodys geändert werden, die beide Richtungen gemeinsam pflegen.
 - Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet, auch nicht in anderen Versionen des Bodys: Zwei Versionen derselben Basis vergeben nie dieselbe ID (siehe [Arena](arena.md#anhangen)). IDs bleiben daher stabil, und eine ID aus einer anderen Version zeigt nie still auf ein falsches Objekt. Ein Body kann verdichtet werden (`compact`). Das ergibt einen neuen Body, in dem alle IDs neu vergeben sind. Weil der neue Body danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
-- Für Verweise, die eine Operation überdauern müssen (z. B. eine vom Anwender ausgewählte Edge), werden keine IDs verwendet, sondern Namen (Topological Naming, noch nicht spezifiziert).
+- Für Verweise, die eine Operation überdauern müssen (z. B. eine vom Anwender ausgewählte Edge), werden keine IDs verwendet, sondern Namen (siehe [Namen](#namen)).
 
 ### Arenas zentral im Body
 
@@ -111,6 +111,18 @@ Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden 
 Nach jedem Löschen ist der Body konsistent. Insbesondere gilt die Invariante: Von keinem Objekt des Bodys aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Fehler und bricht sofort ab, statt still auf ein falsches Objekt zu zeigen.
 
 Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objekt in den Arenas von den Islands aus erreichbar ist (siehe [Prüfung](schichtenmodell.md#prufung)). Damit fallen Fehler in den Kaskaden auf.
+
+### Namen
+
+Jedes Face, jede Edge und jeder Vertex trägt einen `Name` für das [Topological Naming](naming.md#namen). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Aufbau](naming.md#aufbau)). Die Topologie deutet Namen nicht, sie kopiert sie und baut `Merged` und `Derived`. Die Methoden des Bodys pflegen ihn:
+
+- Ein verändertes Objekt behält seinen Namen.
+- Beim Teilen bekommen alle Stücke den Namen des Originals, beim Verschmelzen bekommt das Ergebnis `Merged` aus allen Namen.
+- Wird ein Objekt aus einem anderen Body übernommen, wandert sein Name mit.
+- Ein neues Face kann nur mit einem Namen angelegt werden.
+- Edges und Vertices ohne Namen bekommen am Ende einer Operation einen `Derived`-Namen aus den angrenzenden Faces.
+
+`check_topology` testet, dass nach einer Operation jedes Face, jede Edge und jeder Vertex einen Namen hat.
 
 
 ### Zugriff
@@ -291,6 +303,7 @@ class Face
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
   Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell!
+  Shared<Name> name # Siehe Namen
 end
 
 enum Facing
@@ -378,6 +391,7 @@ class Edge
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
   f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
+  Shared<Name> name    # Siehe Namen
 end
 ```
 
@@ -390,6 +404,7 @@ class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
   f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
+  Shared<Name> name # Siehe Namen
 end
 ```
 

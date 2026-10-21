@@ -45,9 +45,11 @@ Topologie  Geometrische Algorithmen  ←  Sketch      Sketches und ihr Solver
        Geometrie                  Curve, Surface, PCurve, Point
            ↓
         Numerik                   Vektoren, Matrizen, Newton-Verfahren, Nullstellen, Quadratur
+
+Namen                             Name und Role, verwendet von Topologie, Sketch und Features
 ```
 
-Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt.
+Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt. Die [Namen](naming.md#aufbau) sind ein eigenes Modul ohne Abhängigkeiten, nur Daten, das Topologie, Sketch und Features verwenden.
 
 | Schicht | Inhalt | Kennt |
 |---|---|---|
@@ -56,11 +58,12 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
-| [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten |
-| [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik |
+| [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten, Namen |
+| [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik, Namen |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
 | [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
 | [Numerik](numerik.md) | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
+| [Namen](naming.md#aufbau) | `Name` und `Role` für das Topological Naming, nur Daten | nichts |
 
 Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch nicht festgelegt.
 
@@ -68,7 +71,7 @@ Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch n
 
 Ein Feature übersetzt seine Parameter in Aufrufe von Operationen. Dafür löst es Referenzen auf das Modell auf, z. B. bei einer End Condition „up to vertex“ den Vertex, aus dem die Länge der Extrusion berechnet wird, oder bei einer Plane aus drei Vertices die drei Vertices. Dem Sketch gibt es seine Ebene als fertiges Koordinatensystem.
 
-Noch nicht spezifiziert: Bauteil und Feature-Historie, Regenerierung, Referenzen, die Änderungen überdauern (Topological Naming).
+Bauteil, Feature-Historie, Regenerierung und Referenzen, die Änderungen überdauern (Topological Naming): siehe [Historie und Topological Naming](naming.md).
 
 ## Operationen
 

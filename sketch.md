@@ -70,7 +70,7 @@ value class ConstraintId
 end
 ```
 
-Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen.
+Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Entities und Punkte haben außerdem Namen (L1, L1T1, …), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
 
 ### Sketch
 
@@ -426,7 +426,7 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.
 - Bemaßungen, die nur anzeigen statt zu bestimmen (Reference Dimensions).
 - `Region`: Aufbau, und wie eine Auswahl von Regions im Feature gespeichert wird, sodass sie Änderungen am Sketch überdauert.
-- Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie Referenzen aufgelöst und an den Solver übergeben werden.
+- Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie sie an den Solver übergeben werden. Wie sie aufgelöst werden und heißen, steht im [Naming](naming.md#sketch).
 - Was Operationen wie Extrude und Revolve vom Sketch bekommen: bei ebenen Sketches Regions (Solid oder ebener Sheet), bei räumlichen Sketches Kurven (Sheet)?
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
 - Ob die Anforderung an den Determinismus für den ganzen Kernel gilt.
@@ -434,7 +434,7 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 
 ### Trim, Split und Extend
 
-Offen ist, wie die Constraints einer Entity erhalten bleiben, wenn sie geteilt oder getrimmt wird, und welches Stück welche `EntityId` bekommt. Ziel: Nach einem Trim fliegt nichts auseinander, und keine Bedingung geht verloren.
+Offen ist, wie die Constraints einer Entity erhalten bleiben, wenn sie geteilt oder getrimmt wird. Wie die Stücke heißen, steht im [Naming](naming.md#sketch). Ziel: Nach einem Trim fliegt nichts auseinander, und keine Bedingung geht verloren.
 
 Erfahrung anderer Systeme: Die meisten teilen die Entity und übertragen die Constraints nach Heuristiken (z. B. „an das nächstgelegene Stück“, Radius auf beide Stücke kopieren, manche Constraints gar nicht übertragen). Dabei gehen Constraints verloren oder werden redundant, und es gibt viele Fehlerberichte dazu. Was in der Praxis hilft: Bemaßungen an Endpunkte statt an Segmente setzen, und getrimmte Stücke als Konstruktionsgeometrie behalten statt sie zu löschen. Beides wirkt, weil dabei keine Punkte verschwinden.
 
