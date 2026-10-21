@@ -37,6 +37,8 @@ Body
 
 Jede Lane hat eine PCurve, ohne Ausnahme. Punkt-im-Face-Test, Tessellierung, Schnitte und Massenberechnung arbeiten im Parameterraum der Surface und brauchen dafür den Rand des Faces als Kurven in (u, v).
 
+Geometrie ist unveränderlich und kann von mehreren Objekten gemeinsam verwendet werden (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)).
+
 Die Lane speichert ihre PCurve. Welche Richtung und welchen Parameter die PCurve relativ zur Curve der Edge hat, steht in [Geometrie](geometrie.md#parametrisierung-der-pcurve).
 
 ## Nur mannigfaltige Solids und Sheets
@@ -469,7 +471,6 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Gehört die Geometrie (`Surface`, `Curve`, `PCurve`) dem Topologie-Objekt allein, oder kann sie von mehreren Objekten gemeinsam genutzt werden?
 - Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf `reverse_shell` und `set_pcurve` noch nicht festgelegt.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 

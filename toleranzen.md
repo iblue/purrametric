@@ -116,6 +116,12 @@ Warum:
 - **Werte:** Die lineare Auflösung liegt etwa 10⁵-mal über der Schrittweite einer `f64`-Zahl am Rand des Modellraums. Dieser Abstand fängt angesammelte Rundungsfehler auf. Eine feinere Auflösung oder ein größerer Modellraum würde ihn verkleinern. Der Modellraum reicht für Objekte bis einige 100 m, die Auflösung für Strukturen ab etwa 1 µm.
 - **Keine absoluten Schwellen im Code:** Jede Schwelle wird aus diesen Konstanten oder aus lokalen Toleranzen abgeleitet, damit klar ist, wovon sie abhängt.
 
+## Genauigkeit von Näherungen
+
+| Konstante | Modul | Wert | Bedeutung |
+|---|---|---|---|
+| `FIT_ACCURACY` | Geometrie | offen | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt. Geht in die Toleranz der Edge ein und sollte deshalb deutlich unter der linearen Auflösung liegen, damit ein Fit die Toleranz nicht spürbar vergrößert. |
+
 ## Entscheidungen
 
 | Regel | Gilt für |
@@ -137,7 +143,7 @@ Warum:
 - Wie groß ist die Obergrenze für lokale Toleranzen, und wie groß ist der Faktor für die Mindestgröße?
 - Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
 - Winkel als Entscheidung: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)? Die Winkelauflösung ist nur die Untergrenze. Fest, oder aus einer linearen Toleranz und der Ausdehnung abgeleitet (Winkel ≈ Toleranz / Länge)?
-- Näherungstoleranz: Wie genau müssen angenäherte Konstruktionen sein (z. B. Schnittkurven als NURBS), und wie hängt das mit der Toleranz der entstehenden Edge zusammen? Gehört ins [Geometrie-Dokument](geometrie.md).
+- Wert von `FIT_ACCURACY` (siehe [Genauigkeit von Näherungen](#genauigkeit-von-naherungen)).
 - Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
-- Gemeinsame Geometrie: Dürfen z. B. zwei Faces auf derselben Ebene dasselbe Surface-Objekt verwenden? Dann wäre „liegen auf derselben Fläche“ ebenfalls gespeichert. Hängt an der offenen Frage, wem die Geometrie gehört (siehe [Offene Fragen zu den Klassen](topologie.md#offene-fragen-zu-den-klassen)).
+- Gemeinsame Geometrie: Geometrie wird geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)). Offen ist, ob das eine Aussage ist: Bedeutet dasselbe Surface-Objekt an zwei Faces „liegen auf derselben Fläche“, so dass Operationen sich darauf verlassen dürfen?
 - Benachbarte Faces auf derselben Surface: Erlauben wir sie, oder müssen sie zu einem Face verschmolzen werden?

@@ -1,0 +1,165 @@
+# Geometrische Algorithmen
+
+Schnitte, Projektionen und das Erzeugen von Geometrie auf unbeschnittenen Kurven und Flächen. Diese Schicht kennt Geometrie und Numerik, aber keine Topologie. Zur Einordnung in die Schichten siehe [Schichtenmodell](schichtenmodell.md#geometrische-algorithmen).
+
+## Aufrufform
+
+Die Algorithmen hängen als [Extensions](schichtenmodell.md#extensions) an den Enums der [Geometrie](geometrie.md#darstellung), z. B. `surface_a.intersect(surface_b, region, hints, tol)`, `curve.intersect(surface, …)` oder `surface.project(point)`. Die Geometrie weiß davon nichts.
+
+Jede Extension unterscheidet die Typen mit einem `match`:
+
+- **Ohne Platzhalter.** Jede Kombination steht ausdrücklich da, auch die, die allgemein numerisch gerechnet wird (dann ruft der Arm den allgemeinen Algorithmus auf). Bei einem neuen Typ meldet der Compiler jede Stelle, an der entschieden werden muss, wie er behandelt wird. Mit einem Platzhalter landete er still im langsamen allgemeinen Pfad.
+- **Jedes ungeordnete Paar einmal.** Bei Operationen auf zwei Objekten gleicher Klasse ist jedes Paar einmal implementiert. Die umgekehrte Reihenfolge vertauscht nur die Argumente und das Ergebnis (`swapped`).
+
+Toleranzen bekommen die Algorithmen als Parameter. Sie entscheiden damit, merken sich aber nichts (siehe [Toleranzen in den Schichten](toleranzen.md#toleranzen-in-den-schichten)).
+
+## Schnitt zweier Surfaces
+
+```
+extension Surface
+  def intersect(Surface other, SearchRegion region, Hints hints, f64 tol) -> SurfaceIntersection
+    # Schneidet die unbeschnittenen Surfaces self (a) und other (b) innerhalb von region. tol entscheidet über
+    # schneidend, berührend und aufeinanderliegend.
+    match (self, other)
+      (Plane(a), Plane(b))          -> plane_plane(a, b, region, tol)
+      (Plane(a), Cylinder(b))       -> plane_cylinder(a, b, region, tol)
+      (Cylinder(a), Plane(b))       -> plane_cylinder(b, a, region.swapped, tol).swapped
+      ...
+      (Nurbs(a), Torus(b))          -> traced(self, other, region, hints, tol)
+      ...
+    end
+  end
+end
+```
+
+Paare mit geschlossener Form liefern Line, Circle oder Ellipse als Curve. Alle anderen werden verfolgt (`traced`) und liefern eine [IntersectionCurve](geometrie.md#intersectioncurve) mit den zugehörigen IntersectionPCurves. Welche Paare eine geschlossene Form haben: offen.
+
+### Suchbereich und Hinweise
+
+```
+class SearchRegion
+  # Wo gesucht wird. Nötig, weil der Schnitt zweier unbeschnittener Surfaces unendlich sein kann.
+  Box2 uv_a                     # Parameterbereich auf a
+  Box2 uv_b                     # Parameterbereich auf b
+  Box3 space                    # Bereich im Raum
+
+  def swapped -> SearchRegion
+    # Vertauscht uv_a und uv_b
+  end
+end
+
+class Hints
+  # Was der Aufrufer schon über den Schnitt weiß
+  Vec3 through[]                # Punkte, durch die ein Ast sicher läuft, z. B. die exakten Anschlusspunkte einer Verrundung oder die Führung des vorigen Schritts beim Ziehen
+  Vec3 near[]                   # Punkte, in deren Nähe ein Ast liegen kann, z. B. kurze Äste, die die Suche nach Startpunkten verfehlen würde
+end
+```
+
+Die Face-Algorithmen geben als Suchbereich die Ausdehnung der Faces mit, eine Verrundung einen größeren Bereich, weil ihre Kurven über die Faces hinausreichen können.
+
+### Ergebnis
+
+Das Ergebnis ist ein Graph: Punkte sind die Knoten, Äste verbinden sie, Gebiete sind von Ästen berandet.
+
+```
+class SurfaceIntersection
+  IntersectionPoint points[]
+  IntersectionBranch branches[]
+  CoincidentRegion regions[]
+
+  def swapped -> SurfaceIntersection
+    # Vertauscht die Rollen von a und b: uv_a und uv_b der Punkte, pcurve_a und pcurve_b der Äste,
+    # IntersectionCurve.swapped, die Orientierung der Gebiete bleibt
+  end
+end
+
+class IntersectionPoint
+  Vec3 position
+  Vec2 uv_a
+  Vec2 uv_b
+  PointKind kind
+end
+
+enum PointKind
+  Touching    # Isolierter Berührpunkt, kein Ast
+  Junction    # Äste laufen zusammen oder kreuzen sich, ein Ast wechselt zwischen schneidend und berührend, oder ein Gebiet beginnt
+  Boundary    # Ein Ast verlässt den Suchbereich
+end
+
+class IntersectionBranch
+  Curve curve                   # Line, Circle, Ellipse oder IntersectionCurve
+  PCurve pcurve_a               # Auf a, mit demselben Parameter wie curve
+  PCurve pcurve_b               # Auf b, mit demselben Parameter wie curve
+  f64 t0
+  f64 t1
+  BranchEnds ends
+  Contact contact
+end
+
+enum BranchEnds
+  Closed                        # Geschlossener Ast ohne Enden
+  Open(usize start, usize end)  # Index in points
+end
+
+enum Contact
+  Transversal   # Die Surfaces schneiden sich
+  Tangential    # Die Surfaces berühren sich entlang des Asts
+end
+
+class CoincidentRegion
+  # Gebiet, in dem a und b aufeinanderliegen
+  BranchLoop boundary[]         # Geschlossene Folgen von Ästen, die das Gebiet beranden
+  Orientation orientation
+  # Abbildung zwischen den Parameterräumen von a und b: offen
+end
+
+class BranchLoop
+  BranchUse uses[]
+end
+
+class BranchUse
+  usize branch                  # Index in branches
+  bool reversed                 # Gegen die Richtung des Asts durchlaufen
+end
+
+enum Orientation
+  Same          # Normalen von a und b gleichläufig
+  Opposite
+end
+```
+
+Regeln:
+
+- **Äste werden an jedem Sonderpunkt geteilt**: an Kreuzungen, am Wechsel zwischen schneidend und berührend, am Rand eines Gebiets. Jeder Ast hat damit überall denselben `Contact`, und schlecht konditionierte Stellen liegen nur an seinen Enden. Nur bis dorthin wird verfolgt.
+- **Jeder Punkt hat (u, v) auf beiden Surfaces**, jeder Ast Curve und beide PCurves mit demselben Parameter. Damit hat ein Ast alles, was eine Edge mit zwei Lanes braucht, und die Face-Algorithmen müssen nicht projizieren.
+- **Ob ein Ast geschlossen ist, entscheidet das Verfolgen**, nicht der Abstand seiner Enden.
+- **Nahezu berührende Surfaces**: Liegen die Surfaces in einem Gebiet überall höchstens `tol` auseinander und schneiden sie sich darin nur in einer Tiefe unter `tol`, ist das Ergebnis ein `Touching`-Punkt bzw. ein Ast mit `Tangential` an der Stelle des kleinsten Abstands, kein kleiner Schnittkreis. Sonst entstünden an solchen Stellen winzige Faces.
+- **Gebiete** sind in der Datenstruktur von Anfang an vorgesehen, damit sich das Interface später nicht ändert. Erzeugt werden sie zunächst nur, wo sie sich exakt erkennen lassen: gleiche analytische Surfaces, gerade bzw. kreisförmige Stücke im Profil von Extrusion und Revolution, identische NURBS.
+
+## Erzeugen von Geometrie
+
+Konstruktionen, die nach der Regel [Analytisch, wenn möglich](geometrie.md#typen) einen analytischen Typ ergeben können, liegen hier, weil die Entscheidung eine Toleranz braucht (z. B. ob eine Linie parallel zur Achse liegt):
+
+```
+extension Curve
+  def extrude(Vec3 direction, f64 tol) -> Surface
+    # Plane oder Cylinder, wenn die Form innerhalb von tol einer ist, sonst ExtrusionSurface
+  end
+
+  def revolve(Vec3 axis_origin, Vec3 axis_direction, f64 tol) -> Surface
+    # Plane, Cylinder, Cone, Sphere oder Torus, wenn die Form innerhalb von tol einer ist, sonst RevolutionSurface
+  end
+end
+```
+
+Ab wann zwei Richtungen als gleich gelten, ist offen (siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen)).
+
+## Offene Fragen
+
+- Welche Paare von Surfaces eine geschlossene Form haben.
+- Wie verfolgt wird: Suche nach Startpunkten, Schrittweite, Erkennen von Kreuzungen und Berührungen.
+- Gebiete: Wie teilweise aufeinanderliegende Surfaces allgemein erkannt werden (z. B. ein NURBS, das stellenweise eben ist), wie die Abbildung zwischen den Parameterräumen aussieht, und ob der Rand eines Gebiets am Suchbereich aus eigenen Ästen besteht.
+- Wann ein Gebiet, das innerhalb der Toleranz aufeinanderliegt, zu einem Punkt bzw. einem Ast zusammengezogen wird und wann es ein Gebiet bleibt. Die Regel für nahezu berührende Surfaces oben ist ein Spezialfall davon.
+- Ergebnisse von Curve × Curve und Curve × Surface: gleiches Muster (Punkte, aufliegende Abschnitte), noch nicht ausgearbeitet.
+- Projektion eines Punkts auf Curve und Surface.
+- Was für die Verlängerung über den Definitionsbereich einer Surface gilt, wenn der Suchbereich darüber hinausgeht (siehe [Offene Fragen der Geometrie](geometrie.md#offene-fragen)).

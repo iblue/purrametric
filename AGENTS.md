@@ -4,47 +4,7 @@
 
 # Aktuelle Phase
 
-Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nicht auf eine Programmiersprache fest. Wir werden eine objektorientierte Sprache verwenden. Wenn du irgendwas als Code schreibst, sollte es Pseudocode folgender Struktur sein:
-
-    class Something
-      # Definition der Attribute
-      # Großbuchstabe am Anfang: Klasse, Kleinbuchstabe am Anfang: intrinsicher Datentyp. Bitte an Rust anlehnen
-      Vec3 normal
-      f64 x[] # Array beliebiger Länge
-
-      # Methoden
-      def normal(bool flipped = false) -> Vec3
-        if flipped
-          normal.flip
-        else
-          normal
-        end
-      end
-
-      def below?(Vec3 a) -> bool
-        # Prüft ob der Punkt ̀`a` oberhalb oder unterhalb des Planes liegt, dass durch `normal` definiert ist
-        Plane.new(a).below?(a)
-      end
-    end
-
-    # Ein enum (quasi wie CLOSEDNESS_CLOSED = 0, CLOSEDNESS_OPEN = 1, aber mit Typprüfung)
-    enum Closedness
-      Closed
-      Open
-    end
-
-Weitere Notation:
-
-- `T?` ist ein optionaler Wert vom Typ `T`, der leer sein kann, z. B. `VertexId? start`. Nicht zu verwechseln mit Methodennamen wie `below?`, die ein `bool` zurückgeben.
-- `Name<A, B>` ist eine generische Klasse mit den Typparametern `A` und `B`, z. B. `class Arena<I, T>`. Verwendung: `Arena<FaceId, Face> faces`.
-- Ein Enum mit Daten (Summentyp) hat Varianten, die je einen Wert einer Klasse tragen. Ein Wert des Enums ist genau eine der Varianten (in Rust ein `enum` mit Daten):
-
-      enum Constraint
-        Geometric(GeometricConstraint)
-        Value(ValueConstraint)
-      end
-
-  Eine Variante kann auch mehrere benannte Werte tragen, z. B. `Midpoint(SketchPointId point, EntityId line)`.
+Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nicht auf eine Programmiersprache fest. Wir werden eine objektorientierte Sprache verwenden. Wenn du irgendwas als Code schreibst, dann als Pseudocode nach [pseudocode.md](pseudocode.md).
 
 # Arbeitsweise
 

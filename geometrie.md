@@ -11,11 +11,112 @@ Die Geometrie beschreibt die Form: Kurven und Flächen und ihre Auswertung in ih
 | PCurve | t → (u, v) | Kurve im Parameterraum einer Surface, derart dass Surface(PCurve(t)) = Curve(t) für jedes t im Bereich [`t0`, `t1`] der Edge, innerhalb der Toleranz der Edge (siehe [Parametrisierung der PCurve](#parametrisierung-der-pcurve)). Die Surface ist die des Faces der Lane, die Curve die der Edge der Lane. | Lane |
 | Point | (x, y, z) | Punkt im Raum | Vertex |
 
-Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der Ebene (u, v). Welche Surface und welche Curve zu ihr gehören, ergibt sich erst aus der Topologie über ihre Lane.
+Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der Ebene (u, v). Welche Surface und welche Curve zu ihr gehören, ergibt sich erst aus der Topologie über ihre Lane. Ausnahme ist die [IntersectionPCurve](#intersectioncurve), die eine Seite einer Schnittkurve ist.
 
-Attribute und Methoden der Klassen sind noch nicht spezifiziert.
+## Darstellung
 
-**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut(l).set_pcurve(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann, und Geometrie kann gefahrlos von mehreren Objekten geteilt werden.
+**Entscheidung:** `Surface`, `Curve` und `PCurve` sind geschlossene Enums mit Daten. Jede Variante ist eine eigene Klasse, die einen gemeinsamen Trait der Geometrie implementiert (`SurfaceEval`, `CurveEval`, `PCurveEval`). Die Enums implementieren den Trait ebenfalls, indem sie mit einem einzigen `match` an die Variante weitergeben.
+
+```
+enum Surface
+  Plane(Plane)
+  Cylinder(Cylinder)
+  Cone(Cone)
+  Sphere(Sphere)
+  Torus(Torus)
+  Nurbs(NurbsSurface)
+  Extrusion(ExtrusionSurface)
+  Revolution(RevolutionSurface)
+  Offset(OffsetSurface)
+end
+
+enum Curve
+  Line(Line)
+  Circle(Circle)
+  Ellipse(Ellipse)
+  Nurbs(NurbsCurve)
+  Intersection(IntersectionCurve)
+  Offset(OffsetCurve)
+end
+
+enum PCurve
+  Line2(Line2)
+  Circle2(Circle2)
+  Ellipse2(Ellipse2)
+  Nurbs2(NurbsCurve2)
+  Intersection(IntersectionPCurve)
+end
+
+trait SurfaceEval
+  def eval(f64 u, f64 v) -> Vec3
+  # Weitere Methoden (Ableitungen, Normale, Parameterbereich, Periodizität, Pole): offen
+end
+
+trait CurveEval
+  def eval(f64 t) -> Vec3
+  # Weitere Methoden: offen
+end
+
+trait PCurveEval
+  def eval(f64 t) -> Vec2
+  # Weitere Methoden: offen
+end
+```
+
+Gespeichert, von der Topologie referenziert und an die oberen Schichten weitergegeben wird immer das Enum. Der Trait vereinheitlicht nur die Methoden, die ein einzelnes Objekt betreffen.
+
+Warum:
+
+- **Die oberen Schichten fügen Operationen hinzu, keine Typen.** Projektion, Schnitte, Annäherung, Erkennen von Formen liegen über der Geometrie und brauchen den konkreten Typ. Mit dem Enum ist das ein `match` in der oberen Schicht (als [Extension](schichtenmodell.md#extensions)), ohne dass die Geometrie davon weiß. Mit einem Trait-Objekt bliebe der oberen Schicht nur ein Downcast.
+- **Operationen auf zwei Objekten**: Ein Schnitt hängt vom Typ beider Partner ab. Mit dem Enum steht die Unterscheidung an einer Stelle, jedes ungeordnete Paar ist einmal implementiert (siehe [Geometrische Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces)).
+- **Vollständigkeit**: Bei einem `match` ohne Platzhalter meldet der Compiler jede Stelle, die einen neuen Typ noch nicht behandelt.
+
+Verworfen: **offener Trait** für Fremdtypen. Ein Typ, der nur auswerten kann, aber nicht durch Schnitte, Booleans und Verrundungen geht, wäre ein halber Typ.
+
+## Typen
+
+| Klasse | Analytisch | NURBS | Prozedural |
+|---|---|---|---|
+| Surface | Plane, Cylinder, Cone, Sphere, Torus | NurbsSurface | ExtrusionSurface, RevolutionSurface, OffsetSurface |
+| Curve | Line, Circle, Ellipse | NurbsCurve | IntersectionCurve, OffsetCurve |
+| PCurve | Line2, Circle2, Ellipse2 | NurbsCurve2 | IntersectionPCurve |
+
+**Regel: Analytisch, wenn möglich.** Ist das Ergebnis einer Konstruktion ein analytischer Typ, wird es als dieser Typ erzeugt, nie als NURBS oder prozedural. Dieselbe Form ergibt so immer denselben Typ, und Algorithmen, die nach einem Typ fragen (z. B. Schnitte in geschlossener Form, Erkennen von Bohrungen), finden ihn. Beispiele:
+
+| Konstruktion | Ergebnis |
+|---|---|
+| Extrusion einer Linie | Plane |
+| Extrusion eines Kreises senkrecht zu seiner Ebene | Cylinder |
+| Revolution einer Linie | Plane, Cylinder oder Cone, je nach Lage zur Achse |
+| Revolution eines Kreisbogens mit Mittelpunkt auf der Achse | Sphere |
+| Revolution eines Kreisbogens mit Mittelpunkt in einer Ebene mit der Achse | Torus |
+| Offset von Plane, Cylinder, Cone, Sphere, Torus | derselbe Typ, versetzt bzw. mit geändertem Radius |
+| Offset von Line, Circle in einer Ebene | Line bzw. Circle |
+| Offset einer Extrusion bzw. Revolution | Extrusion bzw. Revolution des versetzten Profils |
+
+Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
+
+Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse windschiefen Linie), Rotationsellipsoid und elliptischer Zylinder. Sie werden als Extrusion bzw. Revolution dargestellt.
+
+## Invarianten
+
+### Unveränderlich und geteilt
+
+**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut(l).set_pcurve(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann.
+
+**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen (z. B. Reference Counting), nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+
+Ein [Cache](cache.md) an einem Geometrie-Objekt ist erlaubt, wenn er kein Ergebnis ändert und deterministisch ist.
+
+### Keine Knicke
+
+**Jede Surface und jede Curve ist G1.** Ein Knick wird immer als Edge dargestellt, nie innerhalb einer Geometrie. Ein importierter NURBS mit Knick (Knoten der Vielfachheit p, siehe [NURBS](#nurbs)) wird beim Import an der Knickstelle in mehrere Faces bzw. Edges geteilt.
+
+Warum: Die Normale ist dann überall definiert, außer an Polen. Offsets haben keine Lücken oder Überlappungen an Knicken, und Algorithmen brauchen keine Sonderfälle für Knicke innerhalb einer Fläche.
+
+### Pole
+
+Eine Surface kennt ihre Pole (z. B. die Pole einer Sphere, die Spitze eines Cone, eine zu einem Punkt zusammengezogene Reihe von Kontrollpunkten eines NURBS) und liefert dort die Normale als Grenzwert, statt sie numerisch aus einer Ableitung der Länge null zu berechnen.
 
 ## Parametrisierung der PCurve
 
@@ -33,7 +134,7 @@ Begründung:
 - `check_geometry` wertet Curve und Surface ∘ PCurve an denselben Parametern aus und vergleicht die Punkte. Projektionen sind dafür nicht nötig.
 - Die PCurve bleibt beim Umdrehen einer Shell unverändert, weil sie der Edge folgt und nicht der Lane (siehe [Umdrehen einer Shell](topologie.md#umdrehen-einer-shell)). `direction` wird von der orientierten Geometrie angewendet, in 3D wie in (u, v).
 
-Preis: Wer eine Edge erzeugt (z. B. aus dem Schnitt zweier Flächen, bei dem Curve und PCurves getrennt angenähert werden), muss die PCurves passend parametrisieren. Gelingt das nicht genau genug, wird die Toleranz der Edge erhöht. Der Aufwand fällt einmal beim Erzeugen an statt bei jeder Verwendung.
+Preis: Wer eine Edge erzeugt, muss die PCurves passend parametrisieren. Gelingt das nicht genau genug, wird die Toleranz der Edge erhöht. Der Aufwand fällt einmal beim Erzeugen an statt bei jeder Verwendung. Bei Schnittkurven entfällt er: Die [IntersectionCurve](#intersectioncurve) liefert Curve und beide PCurves mit demselben Parameter.
 
 Verworfene Alternativen:
 
@@ -41,6 +142,229 @@ Verworfene Alternativen:
 - **Eigener Parameter der PCurve, nur geometrische Nähe.**
 - **Gleicher Parameter als optionales Merkmal.**
 
+## Prozedurale Geometrie
+
+Prozedurale Geometrie ist durch eine Vorschrift definiert, nicht durch Kontrollpunkte: ein Schnitt zweier Surfaces, ein Offset, eine Extrusion. Sie ist exakt, wo eine NURBS-Darstellung nur angenähert wäre.
+
+Eine prozedurale Geometrie darf die Solver der [Numerik](schichtenmodell.md#numerik) verwenden, um ihre eigene Definition auszuwerten (z. B. ein Newton-Verfahren, das einen Punkt auf beide Surfaces einer Schnittkurve zieht). Das ist ihr eigenes `eval`, keine Projektion. Die numerischen Verfahren selbst bleiben in der Numerik, damit kein Solver doppelt gebaut wird.
+
+### IntersectionCurve
+
+Schnittkurve zweier Surfaces. Die Definition ist der exakte Schnitt. Die Führung legt fest, welcher Ast gemeint ist und welcher Parameter zu welchem Punkt gehört. Erzeugt wird sie von den [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces) beim Verfolgen eines Asts.
+
+Ausgewertet wird über einen gemeinsamen Fit von Curve und beiden PCurves, der beim ersten Auswerten gebaut und dann behalten wird ([Cache](cache.md)).
+
+```
+class IntersectionCurve
+  Surface a                     # Geteilt, nicht kopiert
+  Surface b
+  Guide guide
+  f64? touch_zone_start         # Länge der Zone am Anfang, in der sich a und b berühren. Leer: Sie schneiden sich dort.
+  f64? touch_zone_end           # Ebenso am Ende
+  Cache<JointFit> fit
+
+  def eval(f64 t) -> Vec3
+    # Punkt der Curve bei t, aus dem Fit
+    fit.get_or_build(build_fit).curve.eval(t)
+  end
+
+  def uv_a(f64 t) -> Vec2
+    # (u, v) auf a bei t, aus dem Fit. Grundlage der PCurve auf a.
+    fit.get_or_build(build_fit).pcurve_a.eval(t)
+  end
+
+  def uv_b(f64 t) -> Vec2
+    # Ebenso auf b
+    fit.get_or_build(build_fit).pcurve_b.eval(t)
+  end
+
+  def exact(f64 t) -> GuidePoint
+    # Exakter Punkt des Schnitts bei t mit (u, v) auf a und auf b. Der Punkt der Führung bei t wird mit einem Solver
+    # der Numerik auf beide Surfaces gezogen, in der Ebene senkrecht zur Führung. In einer Berührzone wird stattdessen
+    # der Fußpunkt der Führung auf a genommen, weil der Schnitt dort nicht genauer als die Toleranz definiert ist.
+    # Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
+  end
+
+  def swapped -> IntersectionCurve
+    # Dieselbe Kurve mit vertauschten Rollen von a und b. Parameter, Führung und Zonen bleiben gleich.
+  end
+
+  def build_fit -> JointFit
+    # Fittet Curve und beide PCurves gemeinsam durch die exakten Punkte (exact), siehe Fit unten
+  end
+end
+
+class Guide
+  GuidePoint points[]           # Beim Verfolgen gefundene Punkte, geordnet entlang des Asts
+  f64 params[]                  # Parameter t je Punkt, aufsteigend
+
+  def at(f64 t) -> GuidePoint
+    # Punkt der Führung bei t, zwischen den Punkten interpoliert. Wie interpoliert wird: offen.
+  end
+end
+
+class GuidePoint
+  Vec3 position
+  Vec2 uv_a
+  Vec2 uv_b
+end
+
+class JointFit
+  NurbsCurve curve
+  NurbsCurve2 pcurve_a          # Gleicher Knotenvektor und Parameter wie curve
+  NurbsCurve2 pcurve_b
+  f64 error                     # Größte gemessene Abweichung des Fits vom exakten Schnitt
+end
+
+class IntersectionPCurve implements PCurveEval
+  # Eine Seite einer IntersectionCurve, als PCurve auf der Surface dieser Seite
+  IntersectionCurve curve
+  Side side
+
+  def eval(f64 t) -> Vec2
+    match side
+      A -> curve.uv_a(t)
+      B -> curve.uv_b(t)
+    end
+  end
+end
+
+enum Side
+  A
+  B
+end
+```
+
+Warum prozedural mit Fit-Cache:
+
+- **PCurves mit demselben Parameter ohne Aufwand.** Jeder exakte Punkt liefert 3D und (u, v) auf beiden Surfaces gleichzeitig. Curve und PCurves werden gemeinsam gefittet und erfüllen die [Parametrisierung der PCurve](#parametrisierung-der-pcurve) von selbst.
+- **Nur auswerten, was gebraucht wird.** Ein Fit entsteht erst beim ersten Auswerten. Wer nur die Führung braucht (z. B. die Anzeige beim Ziehen einer Verrundung), baut keinen.
+- **Weiterführen.** Die Definition bleibt erhalten. Muss eine Kurve über ihr Ende hinaus verlängert werden (z. B. bei Verrundungen), wird weiter verfolgt, und es entsteht eine längere IntersectionCurve derselben Surfaces statt eines zweiten Fits neben dem ersten.
+- **Schnelle Auswertung.** Nach dem ersten Zugriff kostet `eval` so viel wie ein NURBS.
+
+Preis: `eval` weicht vom exakten Schnitt um `JointFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Edge ein.
+
+**Berührzonen:** Wo sich die Surfaces berühren, sind ihre Normalen parallel und der Solver schlecht konditioniert. Ein Ast wird deshalb an jeder Stelle geteilt, an der die Surfaces sich berühren (siehe [Ergebnis](geometrische-algorithmen.md#ergebnis)), und eine Zone an seinem Ende sagt, wie weit dort nur der Fußpunkt der Führung gilt.
+
+### Offset
+
+```
+class OffsetSurface implements SurfaceEval
+  NurbsSurface base             # Offsets anderer Typen sind analytisch oder Extrusion bzw. Revolution, siehe Typen
+  f64 distance                  # Entlang der Normale von base, negativ: gegen die Normale
+
+  def new(NurbsSurface base, f64 distance, Box2 region) -> Result<OffsetSurface, OffsetError>
+    # Prüft die Krümmung von base in region (dem Parameterbereich, in dem der Offset gebraucht wird).
+    # Ist 1 − distance·κ für eine Hauptkrümmung κ irgendwo ≤ 0, wird kein Offset gebaut.
+  end
+
+  def eval(f64 u, f64 v) -> Vec3
+    # base(u, v) + distance · normal(u, v). Gleiche Parametrisierung wie base.
+  end
+end
+
+class OffsetCurve implements CurveEval
+  Curve base
+  Vec3 plane_normal             # Ebene, in der versetzt wird (z. B. die Ebene senkrecht zur Richtung einer Extrusion)
+  f64 distance
+
+  def new(Curve base, Vec3 plane_normal, f64 distance, f64 t0, f64 t1) -> Result<OffsetCurve, OffsetError>
+    # Wie bei OffsetSurface, mit der Krümmung von base in der Ebene im Bereich [t0, t1]
+  end
+
+  def eval(f64 t) -> Vec3
+  end
+end
+
+enum OffsetError
+  TooCurved(Vec2 uv)            # 1 − distance·κ ≤ 0 bei uv (bei Kurven: u = t)
+end
+
+extension Surface
+  def offset(f64 distance, Box2 region) -> Result<Surface, OffsetError>
+    # Analytisch, wenn möglich (siehe Typen), sonst OffsetSurface.
+    # Bei Cylinder, Sphere, Torus usw. ist ein Radius ≤ 0 ein Fehler.
+  end
+end
+```
+
+**Offsets werden nie angenähert.** Der Offset eines NURBS ist im Allgemeinen kein NURBS (die Normale enthält eine Wurzel). Eine Annäherung durch Abtasten und Fitten schwingt in der Nähe hoher Krümmung und erzeugt Spitzen, die spätere Operationen verstärken. Die exakte Auswertung hat diese Fehler nicht.
+
+**Ungültige Offsets werden nicht gebaut.** Es gibt drei Ursachen:
+
+| Ursache | Beispiel | Zuständig |
+|---|---|---|
+| Lokal: \|distance\| erreicht den Krümmungsradius auf der konkaven Seite | Kreis nach innen um seinen Radius, NURBS mit Spitze oder Schleife | Geometrie: Der Konstruktor gibt `OffsetError` zurück |
+| Global: Entfernte Teile des Offsets treffen sich | U-Profil nach innen um mehr als die halbe Spaltbreite | Die Operation, die den Offset verwendet: Selbstschnitt berechnen und wegschneiden |
+| Basis: Knick oder Pol | | Ausgeschlossen durch die [Invarianten](#invarianten) |
+
+Die Geometrie prüft exakt (Radius > 0, 1 − distance·κ > 0). Ob ein Ergebnis „fast null“ ist und z. B. die Topologie geändert werden muss, entscheidet die Operation mit Toleranz, bevor sie den Offset baut.
+
+### Extrusion und Revolution
+
+```
+class ExtrusionSurface implements SurfaceEval
+  Curve profile                 # Beliebige Curve, auch prozedural
+  Vec3 direction
+
+  def eval(f64 u, f64 v) -> Vec3
+    # profile(u) + v · direction
+  end
+end
+
+class RevolutionSurface implements SurfaceEval
+  Curve profile                 # Beliebige Curve, auch prozedural
+  Vec3 axis_origin
+  Vec3 axis_direction
+
+  def eval(f64 u, f64 v) -> Vec3
+    # profile(v), um die Achse um den Winkel u gedreht
+  end
+end
+```
+
+Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils exakt als NURBS darstellbar wäre:
+
+- Profile, die keine NURBS sind (IntersectionCurve, OffsetCurve), wären sonst nur angenähert.
+- Algorithmen werden zu 2D-Problemen: Die Projektion auf eine Revolution ist die Projektion auf das Profil in der Meridianebene, der Schnitt einer Extrusion mit einer Ebene ist das verschobene Profil.
+
+## NURBS
+
+**Vorläufig, nicht abschließend entschieden.**
+
+- Allgemeine rationale B-Splines, beliebiger Grad. Der Import bringt beliebige Grade mit. Nicht-rational (alle Gewichte gleich) ist ein Merkmal mit schnellem Pfad, kein eigener Typ.
+- Nur geklemmte Knotenvektoren (Endknoten mit Vielfachheit p + 1). Periodische Kurven und Flächen sind geklemmt mit einer Markierung „periodisch“. Die Markierung ist nötig, weil es keine [Naht-Edges](topologie.md#keine-naht-edges-bei-periodischen-flachen) gibt.
+- Knoten innerhalb des Knotenvektors haben eine Vielfachheit < p, sonst wäre dort ein Knick (siehe [Keine Knicke](#keine-knicke)).
+
+### Fit
+
+Selbst erzeugte NURBS (z. B. der Fit einer [IntersectionCurve](#intersectioncurve)) haben den Grad `FIT_DEGREE` und werden adaptiv gebaut:
+
+1. Startknoten an den Punkten der Führung.
+2. Kleinste Quadrate auf die exakten Punkte (Solver der Numerik).
+3. Fehler pro Span an `FIT_SAMPLES_PER_SPAN` Stellen gegen die exakten Punkte messen.
+4. Spans mit Fehler über [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen) halbieren, weiter bei 2.
+5. Mehr als `FIT_MAX_SPANS` Spans: Abbruch mit Fehler.
+
+## Konstanten
+
+Modul: Geometrie.
+
+| Konstante | Wert | Bedeutung |
+|---|---|---|
+| `FIT_DEGREE` | 3 | Grad selbst erzeugter Fits. Kubisch ist der kleinste Grad mit stetiger Krümmung (C²) und billig auszuwerten. |
+| `FIT_SAMPLES_PER_SPAN` | offen | Stellen pro Span, an denen der Fehler eines Fits gemessen wird. Muss reichen, damit das Maximum des Fehlers zwischen zwei Knoten nicht übersehen wird. |
+| `FIT_MAX_SPANS` | offen | Obergrenze der Spans eines Fits. Schützt vor Endlosschleifen, wenn ein Fit nicht konvergiert (z. B. in der Nähe einer Berührzone). |
+
+Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen.md#genauigkeit-von-naherungen).
+
 ## Offene Fragen
 
-- Attribute und Methoden von `Surface`, `Curve`, `PCurve` und `Point`, welche Kurven- und Flächentypen es gibt.
+- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Parameterbereich, Periodizität, Pole).
+- NURBS: Die Festlegungen oben sind vorläufig.
+- Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
+- Fit für den ganzen Ast oder stückweise nur für die angefragten Abschnitte? Bei langen Ästen, von denen ein Face nur ein kleines Stück braucht, spart stückweise Arbeit, ist aber aufwendiger.
+- Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
+- Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
+- Wie Surfaces über ihren Definitionsbereich hinaus verlängert werden (ein NURBS ist außerhalb seines Knotenvektors nicht definiert).
+- Verrundungen: eine `BlendSurface` (Querschnitt kreisförmig, konisch, G2, Fase; Radius konstant, variabel, Sehnenbreite) mit eigener Definition des Spines, weil der Spine bei variablem Radius kein Schnitt zweier fester Offsets ist. Analytische Fälle bleiben analytische Typen. Dass ein Face eine Verrundung ist, steht dann nicht in der Geometrie, sondern z. B. als `BlendInfo` am Face, für Direct Editing. Bei importierten Modellen wird es geometrisch erkannt.

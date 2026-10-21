@@ -60,7 +60,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten |
 | [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik |
-| Geometrische Algorithmen | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
+| [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
 | [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
 | Numerik | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
 
@@ -119,6 +119,8 @@ Die Topologie speichert, welche Geometrie zu welchem Objekt gehört (Face → Su
 
 ## Geometrische Algorithmen
 
+Siehe [Geometrische Algorithmen](geometrische-algorithmen.md).
+
 Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen, z. B. Kurve mit Kurve, Kurve mit Fläche, Fläche mit Fläche, Projektion eines Punkts auf eine Kurve oder Fläche. Das Ergebnis bezieht sich auf die ganzen, ggf. unendlich ausgedehnten Kurven und Flächen.
 
 Diese Schicht braucht keine Topologie und liegt deshalb neben ihr. Sie enthält den numerisch schwierigen Kern, auf dem die Face-Algorithmen und die Operationen aufbauen.
@@ -132,6 +134,8 @@ Auch `check_geometry` liegt hier (siehe [Prüfung](#prufung)).
 Eine Kurve oder Fläche weiß nichts von Topologie. Sie kennt nur ihre eigene Parametrisierung: Eine Kurve läuft in Richtung steigender Parameter, eine Fläche hat die Normale, die sich aus ihrer Parametrisierung ergibt.
 
 Die Geometrie wertet nur aus: Zu einem Parameter liefert sie Punkt, Tangente oder Normale. Den umgekehrten Weg, zu einem Punkt den Parameter zu bestimmen, geht sie nicht. Das ist eine Projektion und gehört zu den [geometrischen Algorithmen](#geometrische-algorithmen).
+
+Prozedurale Geometrie (z. B. eine Schnittkurve) darf zum Auswerten ihrer eigenen Definition die Solver der Numerik verwenden. Das ist ihr eigenes Auswerten, keine Projektion. Die numerischen Verfahren selbst liegen nur in der Numerik, damit kein Solver und keine Auswertung doppelt gebaut wird. Siehe [Prozedurale Geometrie](geometrie.md#prozedurale-geometrie).
 
 ## Numerik
 
