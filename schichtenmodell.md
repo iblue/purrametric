@@ -18,6 +18,8 @@ Die Schichten beschreiben Abhängigkeiten, nicht die Aufrufsyntax. Eine obere Sc
 
 Umgesetzt wird das über Extensions (z. B. Traits in Rust, Extension Methods in C#). Hat die gewählte Sprache keine Extensions, bietet eine Facade ganz oben die Methoden aller Schichten an.
 
+**Regel für die API:** Methoden statt freier Funktionen, also `body_a.intersection(body_b)` statt `intersect_body(body_a, body_b)`. Methoden aus höheren Schichten werden überwiegend als Extensions geschrieben. So liest sich der Aufruf wie eine Methode des Objekts, und der Code liegt trotzdem in der Schicht, zu der er gehört.
+
 ### Kosten von Callbacks
 
 Callbacks liegen oft in inneren Schleifen, z. B. ruft ein Newton-Solver seine Funktion in jedem Schritt auf. Was das kostet, hängt von der Programmiersprache ab, die noch nicht festgelegt ist. Am Beispiel von Rust, falls wir es wählen:
