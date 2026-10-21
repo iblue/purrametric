@@ -119,9 +119,9 @@ Jedes Face, jede Edge und jeder Vertex trägt einen `Name` für das [Topological
 - Ein verändertes Objekt behält seinen Namen.
 - Beim Teilen bekommen alle Stücke den Namen des Originals. Eindeutig macht sie der Feature-Layer am Ende des Features (siehe [Eindeutigkeit](naming.md#eindeutigkeit)). Beim Verschmelzen bekommt das Ergebnis `Merged` aus allen Namen.
 - Wird ein Objekt aus einem anderen Body übernommen, wandert sein Name mit.
-- Ein neues Face kann nur mit einem Namen angelegt werden.
+- Ein neues Face und eine neue Rand-Edge eines Sheets können nur mit einem Namen angelegt werden.
 
-Neue Edges und Vertices bekommen ihren Namen am Ende des Features aus den Namen ihrer Faces (siehe [Vergabe](naming.md#vergabe)). Danach behalten sie ihn, auch wenn sich ihre Faces ändern.
+Die übrigen neuen Edges und die neuen Vertices bekommen ihren Namen am Ende des Features aus den Namen ihrer Faces, Vertices am Rand eines Sheets auch aus seinen Rand-Edges (siehe [Vergabe](naming.md#vergabe)). Danach behalten sie ihn, auch wenn sich ihre Faces ändern.
 
 `check_topology` testet, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat.
 
