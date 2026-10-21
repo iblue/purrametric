@@ -6,6 +6,7 @@ Eine Arena speichert alle Objekte einer Art, z. B. alle Faces eines Bodys, und v
 
 - **Operationen lassen ihre Eingaben unverändert** und geben einen neuen Body zurück (siehe [Zugriff](topologie.md#zugriff)). Jede Operation beginnt also mit einem Klon.
 - **Der Kernel hält die Historie.** Für jedes Feature lebt eine Version des Bodys. Bei 300 Features und 20.000 Faces wären vollständige Kopien 6,4 GB.
+- **Eine ID wird nie zweimal vergeben**, auch nicht in verschiedenen Versionen. Zwei Versionen, die von derselben Basis abstammen (z. B. ein neu gebautes Feature neben der alten Historie oder zwei parallele Operationen), dürfen für verschiedene neue Objekte nicht dieselbe ID vergeben. Sonst zeigt eine ID aus der einen Version in der anderen still auf ein falsches Objekt.
 - **Parallelität:** Versionen müssen ohne Sperren zwischen Threads geteilt werden können.
 - **Automatisch freigeben:** Wird eine Version verworfen, muss alles, was nur sie benutzt hat, ohne Garbage Collector und ohne expliziten Aufruf freigegeben werden.
 - **Lokalität:** Durchlaufen aller Objekte (Tessellierung, Bounding Boxes, Prüfungen) soll fast so schnell sein wie über ein Array.
@@ -16,7 +17,9 @@ Die Arena ist ein **persistenter Vektor**: ein Baum, dessen Blätter die Objekte
 
 Blätter und innere Knoten haben verschiedene Breiten: **kleine Blätter** (8 Objekte), damit eine Änderung wenige unveränderte Objekte mitkopiert, und **breite innere Knoten** (32 Kinder), damit der Baum flach bleibt.
 
-Nach außen ist die Arena ein Array mit IDs als Index. Wie sie intern aufgebaut ist, sieht niemand außer ihr selbst.
+**IDs gehören der Familie, nicht der Version.** Alle Versionen, die durch Klonen aus derselben Arena entstehen, bilden eine Familie und teilen einen Zähler für die nächste ID. Wer eine ID vergibt, verbraucht sie für alle Versionen der Familie. In den anderen Versionen bleibt ihr Platz leer, und ein Zugriff ist ein Fehler. Damit sich Threads nicht um den Zähler streiten, holt sich jede Version IDs in Blöcken von einem ganzen Blatt.
+
+Nach außen ist die Arena ein Array mit IDs als Index, in dem Plätze leer sein können. Wie sie intern aufgebaut ist, sieht niemand außer ihr selbst.
 
 Geometrie, die über `Shared` geteilt wird (NURBS und prozedurale Typen, siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)), liegt nicht in der Arena. Im Objekt steht nur ein Pointer. Wird ein Blatt kopiert, wird nur dieser Pointer kopiert und der Zähler der Geometrie erhöht.
 
@@ -26,9 +29,9 @@ Definiert im Modul der Arena.
 
 | Konstante | Wert | Bedeutung | Warum dieser Wert |
 |---|---|---|---|
-| `ARENA_LEAF_BITS` | 3 | Bits der ID für den Platz im Blatt | Ergibt `ARENA_LEAF_WIDTH` = 8. Jede Änderung kopiert ein ganzes Blatt, kleinere Blätter heißen also weniger Speicher pro Version. Kleinere Blätter heißen aber auch mehr Knoten und damit mehr Cache Misses beim Lesen. Gemessen an einem realistischen Body (siehe [Messungen](#messungen)): 8 halbiert den Speicher pro Feature gegenüber 32, Lesen wird etwa 40 % langsamer. 4 spart nur noch 20 % mehr und ist beim Lesen noch langsamer. Hängt von der Größe der Objekte ab (geschätzt 32 bis 168 Byte, siehe [Größe der Objekte](#grosse-der-objekte)). |
-| `ARENA_BRANCH_BITS` | 5 | Bits der ID pro Ebene innerer Knoten | Ergibt `ARENA_BRANCH_WIDTH` = 32. Breitere Knoten machen den Baum flacher, aber jede Änderung kopiert die Knoten auf dem Pfad. 64 war in allen Messungen gleich schnell oder langsamer und brauchte mehr Speicher. Hängt nicht von der Größe der Objekte ab, ein Kind ist immer 16 Byte. |
-| `ARENA_LEAF_WIDTH` | 2^`ARENA_LEAF_BITS` = 8 | Plätze pro Blatt | folgt aus `ARENA_LEAF_BITS` |
+| `ARENA_LEAF_BITS` | 3 | Bits der ID für den Platz im Blatt | Ergibt `ARENA_LEAF_WIDTH` = 8. Jede Änderung kopiert ein ganzes Blatt, kleinere Blätter heißen also weniger Speicher pro Version. Kleinere Blätter heißen aber auch mehr Knoten und damit mehr Cache Misses beim Lesen. Gemessen an einem realistischen Body (siehe [Messungen](#messungen)): 8 braucht pro Feature 58 % weniger Speicher als 32 und liest um 27 % langsamer. 4 spart gegenüber 8 weitere 27 %, liest aber um 6 % langsamer und durchläuft alle Objekte um 26 % langsamer (offene Frage, siehe unten). Hängt von der Größe der Objekte ab (geschätzt 32 bis 168 Byte, siehe [Größe der Objekte](#grosse-der-objekte)). |
+| `ARENA_BRANCH_BITS` | 5 | Bits der ID pro Ebene innerer Knoten | Ergibt `ARENA_BRANCH_WIDTH` = 32. Breitere Knoten machen den Baum flacher, aber jede Änderung kopiert die Knoten auf dem Pfad. Gemessen: 64 liest um 17 % schneller und braucht 11 % mehr Speicher pro Feature, 16 spart 5 % Speicher und liest um 29 % langsamer. Hängt kaum von der Größe der Objekte ab, ein Kind ist immer ein Pointer (8 Byte). |
+| `ARENA_LEAF_WIDTH` | 2^`ARENA_LEAF_BITS` = 8 | Plätze pro Blatt, zugleich die Anzahl IDs, die eine Version auf einmal vom Zähler der Familie holt | folgt aus `ARENA_LEAF_BITS`. Ein Block von genau einem Blatt füllt das Blatt, auch wenn mehrere Versionen gleichzeitig IDs holen. |
 | `ARENA_BRANCH_WIDTH` | 2^`ARENA_BRANCH_BITS` = 32 | Kinder pro innerem Knoten | folgt aus `ARENA_BRANCH_BITS` |
 | `ARENA_LEAF_MASK`, `ARENA_BRANCH_MASK` | Breite − 1 | Masken, die aus einem Index den Platz im Blatt bzw. das Kind schneiden | folgt aus den Breiten |
 
@@ -46,10 +49,10 @@ Definiert im Modul der Arena.
 
 Es gibt zwei Arten von Knoten:
 
-- **Blatt (Leaf):** ein Array mit `ARENA_LEAF_WIDTH` Plätzen. Jeder Platz ist ein Objekt oder leer (gelöscht bzw. noch nicht vergeben).
-- **Innerer Knoten (Branch):** ein Array mit `ARENA_BRANCH_WIDTH` Verweisen auf Kinder.
+- **Blatt (Leaf):** ein Array mit `ARENA_LEAF_WIDTH` Plätzen. Jeder Platz ist ein Objekt oder leer (gelöscht, von einer anderen Version der Familie vergeben oder noch nicht vergeben).
+- **Innerer Knoten (Branch):** ein Array mit `ARENA_BRANCH_WIDTH` Verweisen auf Kinder. Ein Verweis kann leer sein, dann fehlt der ganze Teilbaum, und alle Plätze darin sind leer. Ob die Kinder Blätter oder innere Knoten sind, steht einmal im Knoten (`Bottom` bzw. `Inner`), nicht in jedem Kind. Ein Kind ist deshalb nur ein Pointer.
 
-Jeder Knoten liegt in einem eigenen `Shared`, hat also einen eigenen Referenzzähler. Alle Blätter liegen auf derselben Tiefe. Die Höhe wächst nur, wenn der Baum voll ist:
+Jeder Knoten liegt in einem eigenen `Shared`, hat also einen eigenen Referenzzähler. Alle Blätter liegen auf derselben Tiefe. Die Höhe wächst nur, wenn eine ID nicht mehr in den Baum passt:
 
 | IDs | Höhe | Sprünge bis zum Objekt |
 |---|---|---|
@@ -60,7 +63,7 @@ Jeder Knoten liegt in einem eigenen `Shared`, hat also einen eigenen Referenzzä
 | bis 8.388.608 | 5 | 5 |
 | bis 2^32 | 7 | 7 |
 
-Bei 20.000 Faces haben die Arenas der Faces, Edges und Lanes also 4 Ebenen.
+Bei 20.000 Faces haben also alle Arenas außer denen der Islands und Shells 4 Ebenen (24.000 Loops, 32.000 Vertices, 50.000 Edges, 100.000 Lanes).
 
 ### Vom Index zum Objekt
 
@@ -73,11 +76,11 @@ Index 70.000 bei Höhe 4:
   Wurzel → Kind 8 → Kind 17 → Kind 14 = Blatt → Platz 0
 ```
 
-`shift` ist die Anzahl Bits unterhalb der aktuellen Ebene. Am Blatt ist sie 0, eine Ebene darüber `ARENA_LEAF_BITS`, und mit jeder weiteren Ebene kommen `ARENA_BRANCH_BITS` dazu. In einem inneren Knoten ist das Kind `(index >> shift) & ARENA_BRANCH_MASK`, im Blatt ist der Platz `index & ARENA_LEAF_MASK`.
+`shift` ist die Anzahl Bits unterhalb der aktuellen Ebene. Am Blatt ist sie 0, eine Ebene darüber `ARENA_LEAF_BITS`, und mit jeder weiteren Ebene kommen `ARENA_BRANCH_BITS` dazu. In einem inneren Knoten ist das Kind `(index >> shift) & ARENA_BRANCH_MASK`, im Blatt ist der Platz `index & ARENA_LEAF_MASK`. Ein Index, der größer ist, als der Baum fassen kann, und ein fehlendes Kind auf dem Weg ergeben einen leeren Platz.
 
 ### Neue Version
 
-Klonen kopiert nur den Verweis auf die Wurzel und zählt ihren Zähler hoch. Das kostet O(1), unabhängig von der Größe.
+Klonen kopiert nur den Verweis auf die Wurzel und den auf den Zähler der Familie und zählt beide hoch. Das kostet O(1), unabhängig von der Größe.
 
 ```
 Version 1:   W ──┬── K1 ── [Blatt 9]
@@ -100,23 +103,34 @@ Version 2:   W' ──┬── K1' ── [Blatt 9']       ← Pfad und Blatt k
 
 ### Anhängen
 
-`insert!` gibt immer die nächste ID (`id_count`) und läuft wie eine Änderung zu ihrem Platz. Fehlt ein Knoten auf dem Weg, wird er leer angelegt. Ist der Baum voll (`id_count` = `ARENA_LEAF_WIDTH` · `ARENA_BRANCH_WIDTH`^(Höhe − 1)), entsteht eine neue Wurzel, deren erstes Kind die alte Wurzel ist. Die bestehenden Knoten werden dabei nicht angefasst.
+`insert!` nimmt die nächste ID aus dem Block der Version. Ist der Block leer, holt es mit einer atomaren Operation den nächsten Block von `ARENA_LEAF_WIDTH` IDs vom Zähler der Familie. Die Blöcke beginnen immer an der Grenze eines Blatts, ein Block füllt also genau ein Blatt.
+
+Ein Klon übernimmt den Block nicht, sondern beginnt mit einem leeren. Sonst würden Original und Klon dieselben IDs vergeben. Verwirft eine Version ihren Block halb benutzt, bleiben die übrigen IDs ungenutzt. Sie sind verbraucht und werden nie vergeben.
+
+Dann läuft `insert!` wie eine Änderung zum Platz der ID. Passt die ID nicht in den Baum (Index ≥ `ARENA_LEAF_WIDTH` · `ARENA_BRANCH_WIDTH`^(Höhe − 1)), entsteht so oft eine neue Wurzel, deren erstes Kind die alte Wurzel ist, bis sie passt. Die bestehenden Knoten werden dabei nicht angefasst. Fehlt ein Knoten auf dem Weg, wird er leer angelegt.
+
+```
+Basis:      IDs 0–15 vergeben, Zähler der Familie bei 16
+Version A:  insert! → holt Block 16–23, bekommt 16
+Version B:  insert! → holt Block 24–31, bekommt 24
+In A ist 24 leer, in B ist 16 leer. Beide Zugriffe sind Fehler.
+```
 
 ### Löschen
 
-`remove!` leert den Platz, wie eine Änderung. Die ID wird nie wiederverwendet. Leere Plätze und leere Blätter bleiben im Baum, bis `compact` aufgerufen wird.
+`remove!` leert den Platz wie eine Änderung. Die ID bleibt verbraucht und wird nie wieder vergeben. Wird dabei ein Blatt ganz leer, wird es aus dem Elternknoten entfernt, und ein innerer Knoten ohne Kinder ebenso. Sonst bleibt der leere Platz im Blatt und kostet den Speicher eines Objekts, bis `compact` aufgerufen wird.
 
 ### Freigeben
 
-Wird eine Version verworfen, gibt der Compiler ihre Wurzel frei (in Rust über automatisch eingefügte `drop`-Aufrufe). Das zählt die Zähler der Kinder herunter. Knoten, die noch eine andere Version benutzt, bleiben. Alle anderen werden freigegeben, rekursiv bis zu den Objekten. Es gibt weder einen Garbage Collector noch einen expliziten Aufruf zum Aufräumen.
+Wird eine Version verworfen, gibt der Compiler ihre Wurzel frei (in Rust über automatisch eingefügte `drop`-Aufrufe). Das zählt die Zähler der Kinder herunter. Knoten, die noch eine andere Version benutzt, bleiben. Alle anderen werden freigegeben, rekursiv bis zu den Objekten. Der Zähler der Familie wird mit ihrer letzten Version freigegeben. Es gibt weder einen Garbage Collector noch einen expliziten Aufruf zum Aufräumen.
 
 ### Parallelität
 
-Ein geteilter Knoten wird nie verändert, nur kopiert. Mehrere Threads können deshalb ohne Sperre aus derselben Version lesen oder jeweils eine eigene Version verändern. Nur die Referenzzähler sind atomar.
+Ein geteilter Knoten wird nie verändert, nur kopiert. Mehrere Threads können deshalb ohne Sperre aus derselben Version lesen oder jeweils eine eigene Version verändern. Atomar sind nur die Referenzzähler und der Zähler der Familie. Den berührt eine Version nur einmal pro `ARENA_LEAF_WIDTH` neuen Objekten.
 
 ### compact
 
-`compact` baut eine neue Arena ohne leere Plätze und gibt die Zuordnung alte ID → neue ID zurück. Weil sich dabei jede ID ändern kann, teilt das Ergebnis keinen Knoten mehr mit anderen Versionen. Objekte in Knoten, die keine andere Version teilt, werden verschoben statt kopiert. Für den Speicher ist `compact` nicht nötig. Es ist nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern oder Exportieren.
+`compact` baut eine neue Arena ohne leere Plätze und gibt die Zuordnung alte ID → neue ID zurück. Die neue Arena gründet eine **neue Familie** mit eigenem Zähler: Ihre IDs beginnen wieder bei 0 und haben mit denen der alten Familie nichts zu tun. Weil sich dabei jede ID ändern kann, teilt das Ergebnis auch keinen Knoten mehr mit anderen Versionen. Objekte in Knoten, die keine andere Version teilt, werden verschoben statt kopiert. Für den Speicher ist `compact` selten nötig (siehe [Löschen und Lücken](#loschen-neubau-und-parallele-versionen)). Es ist nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern oder Exportieren.
 
 ## Klasse
 
@@ -128,13 +142,23 @@ trait Id
 end
 
 class Arena<I: Id, T>
-  ArenaNode<T>? root   # Leer: Arena ohne Plätze
-  u32 shift            # Bits unterhalb der Wurzel. 0: Die Wurzel ist ein Blatt.
-  u32 id_count         # Anzahl vergebener IDs, auch gelöschter. Die nächste ID.
-  u32 live             # Anzahl belegter Plätze
+  ArenaRoot<T>? root        # Leer: Arena ohne belegte Plätze
+  u32 shift                 # Bits unterhalb der Wurzel. 0: Die Wurzel ist ein Blatt.
+  u32 live                  # Anzahl belegter Plätze
+  Shared<Atomic<u64>> next_id   # Erste ID des nächsten freien Blocks. Geteilt von allen Versionen der Familie, als einziges veränderlich und deshalb atomar.
+  u32 block_next            # Nächste ID im Block dieser Version
+  u32 block_left            # Wie viele IDs im Block noch frei sind. 0 nach einem Klon.
+
+  def new -> Arena<I, T>
+    # Leere Arena, die eine neue Familie gründet
+  end
+
+  def clone -> Arena<I, T>
+    # O(1). Teilt Baum und Zähler der Familie, übernimmt aber nicht den Block.
+  end
 
   def get(I id) -> &T
-    # Das Objekt zu id. Fehler, wenn der Platz leer ist oder die ID nie vergeben wurde.
+    # Das Objekt zu id. Fehler, wenn der Platz in dieser Version leer ist (gelöscht, in einer anderen Version vergeben oder nie vergeben).
   end
 
   def try_get(I id) -> &T?
@@ -142,11 +166,19 @@ class Arena<I: Id, T>
   end
 
   def iter -> (I, &T)[]
-    # Alle belegten Plätze in aufsteigender Reihenfolge der ID, als Iterator ohne Kopie. Pro Blatt ein Weg durch den Baum.
+    # Alle belegten Plätze in aufsteigender Reihenfolge der ID, als Iterator ohne Kopie. Fehlende Teilbäume werden übersprungen.
+  end
+
+  def id_count -> u32
+    # Anzahl der IDs, die die Familie bisher vergeben hat, einschließlich der Blöcke aller Versionen. Alle IDs der Familie sind kleiner. Kann wachsen, während andere Versionen IDs holen.
+  end
+
+  def live -> u32
+    # Anzahl der belegten Plätze dieser Version
   end
 
   def insert!(move T item) -> I
-    # Hängt item an und gibt seine ID zurück. Kopiert Pfad und Blatt, falls geteilt.
+    # Hängt item an und gibt seine ID zurück, die in der ganzen Familie neu ist. Kopiert Pfad und Blatt, falls geteilt.
   end
 
   def get_mut!(I id) -> &mut T
@@ -154,25 +186,34 @@ class Arena<I: Id, T>
   end
 
   def remove!(I id) -> T
-    # Leert den Platz und gibt das Objekt zurück. Die ID wird nicht wiederverwendet. Fehler, wenn der Platz leer ist.
+    # Leert den Platz und gibt das Objekt zurück. Die ID bleibt verbraucht. Entfernt Blätter und Knoten, die dadurch leer werden. Fehler, wenn der Platz leer ist.
   end
 
   def move compact -> (Arena<I, T>, I?[])
-    # Neue Arena ohne leere Plätze und die Zuordnung alte ID → neue ID (leer für gelöschte Objekte)
+    # Neue Arena in einer neuen Familie, ohne leere Plätze, und die Zuordnung alte ID → neue ID (leer für IDs ohne Objekt)
   end
 
   def same_version?(Arena<I, T> other) -> bool
-    # Wahr, wenn beide denselben Baum teilen, also eine ein unveränderter Klon der anderen ist
+    # Wahr, wenn beide zur selben Familie gehören und denselben Baum teilen, also eine ein unveränderter Klon der anderen ist
   end
 end
 
-enum ArenaNode<T>
-  Branch(Shared<ArenaNode<T>? children[ARENA_BRANCH_WIDTH]>)
-  Leaf(Shared<T? slots[ARENA_LEAF_WIDTH]>)
+class ArenaLeaf<T>
+  T? slots[ARENA_LEAF_WIDTH]
+end
+
+enum ArenaBranch<T>
+  Inner(Shared<ArenaBranch<T>>? children[ARENA_BRANCH_WIDTH])   # Die Kinder sind innere Knoten
+  Bottom(Shared<ArenaLeaf<T>>? children[ARENA_BRANCH_WIDTH])    # Die Kinder sind Blätter
+end
+
+enum ArenaRoot<T>
+  Leaf(Shared<ArenaLeaf<T>>)       # Solange alle IDs der Version in ein Blatt passen
+  Branch(Shared<ArenaBranch<T>>)
 end
 ```
 
-In Sprachen ohne Generics gibt es eine Arena-Klasse pro ID-Typ (`VertexArena` mit `VertexId`, `EdgeArena` mit `EdgeId` usw.). `clone` ist O(1). Die Methoden mit `!` und `compact` verlangen, dass `T` geklont werden kann, weil ein geteiltes Blatt beim Schreiben kopiert wird.
+In Sprachen ohne Generics gibt es eine Arena-Klasse pro ID-Typ (`VertexArena` mit `VertexId`, `EdgeArena` mit `EdgeId` usw.). Die Methoden mit `!` und `compact` verlangen, dass `T` geklont werden kann, weil ein geteiltes Blatt beim Schreiben kopiert wird. `Atomic<u64>` ist eine Zahl, die mehrere Threads ohne Sperre gleichzeitig erhöhen dürfen (in Rust `AtomicU64`).
 
 ## Größe der Objekte
 
@@ -186,27 +227,49 @@ Geschätzt aus den Klassen der [Topologie](topologie.md#klassen), so wie Rust si
 | Edge | ≈ 168 Byte | ≈ 2,5 |
 | Vertex | ≈ 64 Byte | ≈ 1,6 |
 
-Die Anzahlen folgen aus der Euler-Formel für typische mechanische Teile: Jedes Face hat im Schnitt etwa 5 Edges, jede Edge 2 Lanes, und an den meisten Vertices treffen sich 3 Edges. Zusammen sind das etwa 1,06 KB pro Face. Typische Teile haben 100 bis 2.000 Faces, komplexe Guss- oder Formteile 10.000 bis 50.000.
+Die Anzahlen sind Annahmen für typische mechanische Teile: Jedes Face hat im Schnitt etwa 5 Edges, jede Edge 2 Lanes, und an den meisten Vertices treffen sich 3 Edges (das ergäbe 1,67 Vertices pro Face, gemessen wurde mit 1,6). Mit der Euler-Formel V − E + F = 2 allein passen sie nicht zusammen, erst mit den inneren Loops (Euler-Poincaré: V − E + F − R = 2 (S − G), R ≈ 0,2 pro Face) und einigen Löchern. Zusammen sind das etwa 1,06 KB pro Face. Typische Teile haben 100 bis 2.000 Faces, komplexe Guss- oder Formteile 10.000 bis 50.000.
 
 ## Messungen
 
-Gemessen mit der Implementierung unten, Release-Build, auf 16 Kernen unter WSL2. Zeiten sind der schnellste von 3 bis 10 Läufen und schwanken um etwa 10 %. Speicher wurde mit einem Allokator gezählt, der alle belegten Bytes mitzählt, und ist exakt.
+Gemessen mit der Implementierung unten, Release-Build, auf 16 Kernen unter WSL2. Zeiten sind der schnellste von 3 bis 30 Läufen. Sie schwanken um etwa 10 %, das Durchlaufen im realistischen Body auch um mehr. Speicher wurde mit einem Allokator gezählt, der alle belegten Bytes mitzählt, und ist exakt.
 
 ### Realistischer Body
 
-Fünf Arenas mit den Größen und Mengen aus der Tabelle oben. Historie aus 300 Features: Jedes ändert 30 Faces und erzeugt 20 neue, die übrigen Objektarten im selben Verhältnis (z. B. 150 Lanes und 75 Edges), je zur Hälfte gehäuft (Bereiche von 64 IDs) und zufällig verteilt. „4 × `get`“ liest zufällig je eine Edge, Lane, Loop und Face.
+Fünf Arenas mit den Größen und Mengen aus der Tabelle oben. Historie aus 300 Features: Jedes ändert 30 Faces und erzeugt 20 neue, die übrigen Objektarten im selben Verhältnis (z. B. 150 Lanes und 75 Edges), je zur Hälfte gehäuft (Bereiche von 64 IDs) und zufällig verteilt. „4 × `get`“ liest zufällig je eine Edge, Lane, Loop und Face. „`iter`“ durchläuft alle Edges und Lanes.
 
-| Blatt / Knoten | Faces | Basis | Speicher pro Feature | Zeit pro Feature | 4 × `get` |
-|---|---|---|---|---|---|
-| 4 / 32 | 20.000 | 22,9 MB | 277 KB | 281 µs | 85 ns |
-| **8 / 32** | 2.000 | 2,2 MB | 303 KB | 246 µs | 23 ns |
-| **8 / 32** | 20.000 | 21,9 MB | 348 KB | 315 µs | 76 ns |
-| **8 / 32** | 200.000 | 219 MB | 419 KB | 450 µs | 205 ns |
-| 16 / 32 | 20.000 | 21,5 MB | 490 KB | 410 µs | 68 ns |
-| 32 / 32 | 20.000 | 21,2 MB | 758 KB | 575 µs | 54 ns |
-| 8 / 64 | 20.000 | 21,9 MB | 416 KB | 374 µs | 69 ns |
+| Blatt / Knoten | Faces | Basis | Speicher pro Feature | Zeit pro Feature | 4 × `get` | `iter` |
+|---|---|---|---|---|---|---|
+| 4 / 32 | 2.000 | 2,2 MB | 188 KB | 210 µs | 19 ns | 17 µs |
+| **8 / 32** | 2.000 | 2,2 MB | 260 KB | 233 µs | 17 ns | 13 µs |
+| 4 / 16 | 20.000 | 22,5 MB | 195 KB | 226 µs | 79 ns | 197 µs |
+| 4 / 32 | 20.000 | 22,4 MB | 212 KB | 232 µs | 55 ns | 185 µs |
+| 4 / 64 | 20.000 | 22,4 MB | 249 KB | 288 µs | 55 ns | 193 µs |
+| 8 / 16 | 20.000 | 21,7 MB | 277 KB | 270 µs | 67 ns | 147 µs |
+| **8 / 32** | 20.000 | 21,7 MB | 292 KB | 283 µs | 52 ns | 147 µs |
+| 8 / 64 | 20.000 | 21,7 MB | 325 KB | 332 µs | 43 ns | 144 µs |
+| 16 / 32 | 20.000 | 21,3 MB | 434 KB | 369 µs | 52 ns | 125 µs |
+| 32 / 32 | 20.000 | 21,2 MB | 697 KB | 559 µs | 41 ns | 128 µs |
+| 4 / 32 | 200.000 | 224 MB | 249 KB | 332 µs | 183 ns | 4,9 ms |
+| **8 / 32** | 200.000 | 217 MB | 331 KB | 414 µs | 177 ns | 4,5 ms |
+| 8 / 64 | 200.000 | 217 MB | 375 KB | 443 µs | 135 ns | 4,4 ms |
 
-Pro Feature sind bei 20.000 Faces nur etwa 52 KB wirklich neu oder geändert. Der Rest sind unveränderte Objekte in kopierten Blättern und kopierte innere Knoten. 300 Features kosten mit 8 / 32 also 104 MB statt 6,4 GB für vollständige Kopien.
+Pro Feature sind bei 20.000 Faces nur etwa 52 KB wirklich neu oder geändert. Der Rest sind unveränderte Objekte in kopierten Blättern und kopierte innere Knoten. 300 Features kosten mit 8 / 32 also 88 MB statt 6,4 GB für vollständige Kopien.
+
+Gegenüber einer ersten Implementierung mit einem Tag in jedem Kind (16 statt 8 Byte pro Kind) und einem Zähler pro Version braucht 8 / 32 bei 20.000 Faces 16 % weniger Speicher pro Feature (292 statt 348 KB), bei 200.000 Faces 21 % weniger (331 statt 419 KB), und `get` ist etwa ein Drittel schneller (52 statt 76 ns), weil ein innerer Knoten nur noch halb so viele Cache Lines belegt.
+
+### Löschen, Neubau und parallele Versionen
+
+Derselbe Body mit 20.000 Faces und 8 / 32:
+
+| Fall | Speicher |
+|---|---|
+| Historie wie oben | 292 KB pro Feature |
+| Historie, in der jedes Feature zusätzlich 10 Faces löscht (übrige Objektarten im selben Verhältnis) | 381 KB pro Feature |
+| Letzte Version dieser Historie allein, 23.264 Faces bei 27.200 vergebenen IDs | 28,8 MB, nach `compact` 25,2 MB |
+| Feature 150 geändert, Features 150 bis 300 neu gebaut, die alte Historie lebt weiter | 263 KB pro neu gebautem Feature |
+| 8 Versionen derselben Basis, die je 500 Lanes anhängen, nacheinander bzw. abwechselnd | je 327 bzw. 324 KB pro Version |
+
+Durch die gelöschten Objekte belegt die letzte Version 14 % mehr als nach `compact`. Zufällig verteilte Löschungen leeren selten ein ganzes Blatt, die Lücken kosten also etwa so viel wie die gelöschten Objekte. Weil jede Version IDs in Blöcken von einem Blatt holt, kosten abwechselnd vergebene IDs nichts zusätzlich. Ohne Blöcke wären es 588 statt 328 KB pro Version, weil jedes Blatt nur ein Achtel neue Objekte enthielte.
 
 ### Einzelne Operationen
 
@@ -215,16 +278,17 @@ Pro Feature sind bei 20.000 Faces nur etwa 52 KB wirklich neu oder geändert. De
 | Was | Array | Arena 8 / 32 |
 |---|---|---|
 | Neue Version (`clone`) | 220 µs | 20 ns |
-| Neue Version mit 50 zufällig geänderten Objekten | 219 µs | 15 µs |
-| Zufälliges `get` | 3,3 ns | 10,5 ns |
-| Alle durchlaufen mit `iter` | 70 µs | 94 µs |
-| Alle durchlaufen mit `get(i)` für jedes i | – | 273 µs |
-| `get_mut`, Version ungeteilt | 3,2 ns | 22,7 ns |
-| Speicher einer Version ohne Teilen | 7,20 MB | 7,61 MB |
-| 500 Versionen mit je 50 zufälligen Änderungen und 10 neuen Objekten | 3.607 MB (ausgerechnet) | 31,7 MB |
+| Neue Version mit 50 zufällig geänderten Objekten | 220 µs | 13 µs |
+| Zufälliges `get` | 3,3 ns | 8,6 ns |
+| Alle durchlaufen mit `iter` | 69 µs | 89 µs |
+| Alle durchlaufen mit `get(i)` für jedes i | – | 172 µs |
+| `get_mut`, Version ungeteilt | 3,1 ns | 23 ns |
+| `insert`, 1 Thread bzw. 8 Threads gleichzeitig in eigene Versionen derselben Basis | – | 73 bzw. 145 ns |
+| Speicher einer Version ohne Teilen | 7,20 MB | 7,51 MB |
+| 500 Versionen mit je 50 zufälligen Änderungen und 10 neuen Objekten | 3.697 MB (ausgerechnet) | 24,1 MB |
 | Diese Historie freigeben | – | 8 ms, danach kein Byte mehr belegt |
 
-Lesen aus mehreren Threads (je 5 Mio. `get`): 1 Thread 59 ms, 4 Threads 57 ms, 8 Threads 91 ms. Lesen berührt keine Referenzzähler und skaliert deshalb, bis die Speicherbandbreite begrenzt.
+Lesen aus mehreren Threads (je 5 Mio. `get`): 1 Thread 51 ms, 4 Threads 53 ms, 8 Threads 67 ms. Lesen berührt keine Referenzzähler und skaliert deshalb, bis die Speicherbandbreite begrenzt.
 
 ### Warum ein tieferer Baum nicht schneller ist
 
@@ -232,37 +296,44 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 
 ### Tests
 
-- Vergleich mit einem einfachen Modell über 200.000 zufällige Operationen auf bis zu 40 Versionen gleichzeitig (`insert!`, `remove!`, `get_mut!`, Klonen, Verwerfen, `compact`), nach jedem 1000. Schritt alle Versionen vollständig geprüft.
-- Wachsen über die Grenzen der Ebenen hinweg (8, 256, 8.192).
-- Unabhängigkeit der Versionen: Änderungen an einer sind in keiner anderen sichtbar.
-- Keine Lecks: Ein Zähler aller lebenden Objekte steht nach dem Verwerfen aller Versionen auf 0, auch nach einer Historie mit 300 Versionen, von denen zufällige alte verworfen werden.
-- Genau ein kopiertes Blatt (8 Objekte) bei der ersten Änderung nach einem Klon, keine Kopie bei der zweiten Änderung im selben Blatt, und nach dem Verwerfen der alten Version ist das alte Blatt freigegeben.
-- `compact` verschiebt Objekte ungeteilter Blätter ohne Kopie und kopiert die geteilter.
-- 8 Threads verändern je ihre eigene Version derselben Basis, die Basis bleibt unverändert.
-- Fehler beim Zugriff auf gelöschte und unbekannte IDs, auch bei doppeltem `remove!`.
+- Vergleich mit einem einfachen Modell über 300.000 zufällige Operationen auf bis zu 40 Versionen gleichzeitig (`insert!`, `remove!`, `get_mut!`, Klonen, Verwerfen, `compact`), nach jedem 1000. Schritt alle Versionen vollständig geprüft, auch mit IDs, die nur in anderen Versionen existieren. Jede vergebene ID ist in ihrer Familie neu.
+- Dasselbe mit den Breiten 2 / 4, 4 / 16, 16 / 32 und 32 / 64. Alles im Release-Build, die Breite 8 / 32 auch im Debug-Build, der Überläufe prüft.
+- Geschwister vergeben nie dieselbe ID, und die ID des einen ist im anderen ein Fehler. Ein Klon übernimmt den Block nicht.
+- 8 Threads hängen je 10.000 Objekte an eigene Versionen derselben Basis: 80.000 verschiedene IDs, die Basis bleibt unverändert.
+- Wachsen über die Grenzen der Ebenen hinweg bis 300.000 IDs.
+- Leere Blätter werden entfernt. Wird alles gelöscht, ist der Baum leer, und die nächste ID ist trotzdem neu.
+- `compact` gründet eine neue Familie und erhält die Reihenfolge.
+- Keine Lecks: Ein Zähler aller lebenden Objekte steht nach dem Verwerfen aller Versionen auf 0.
 - 2 Mio. Einträge freigeben ohne Stack Overflow (die Rekursion ist nur so tief wie der Baum).
 
 ## Fallstricke
 
-- **Zufälliger Zugriff ist etwa 3-mal langsamer als ein Array.** Wer alle Objekte braucht, nimmt `iter`, nicht `get(i)` in einer Schleife: `iter` geht den Weg nur einmal pro Blatt und ist damit fast so schnell wie ein Array.
+- **Zufälliger Zugriff ist etwa 2,6-mal langsamer als ein Array.** Wer alle Objekte braucht, nimmt `iter`, nicht `get(i)` in einer Schleife: `iter` geht den Weg nur einmal pro Blatt und ist damit fast so schnell wie ein Array.
 - **`get_mut!` ist etwa 7-mal langsamer als ein Array**, auch wenn nichts kopiert wird. `Arc::make_mut` prüft auf jeder Ebene den Zähler mit einer atomaren Operation. Für Operationen, deren Laufzeit in der Geometrie steckt, ist das unerheblich. Falls es doch stört, gibt es die Technik der Transients, z. B. in Clojure: Knoten tragen eine Markierung ihres Besitzers, und eine Operation, die einen Knoten schon besitzt, braucht keinen Zähler zu prüfen.
-- **Objekte mit eigenen Daten auf dem Heap** (z. B. eine Face mit `loops` als eigenem Array) machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 20 µs statt 15 µs für einen Klon mit 50 Änderungen. Kleine Blätter halten das gering. Ganz vermeiden lässt es sich mit flacher Speicherung der Listen (offene Frage in der [Topologie](topologie.md#offene-fragen-zu-den-klassen)).
-- **`compact` zerstört das Teilen.** Wird es nach jeder Operation aufgerufen, ist jede Version wieder eine vollständige Kopie.
+- **Objekte mit eigenen Daten auf dem Heap** (z. B. eine Face mit `loops` als eigenem Array) machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 19 µs statt 13 µs für einen Klon mit 50 Änderungen. Kleine Blätter halten das gering. Ganz vermeiden lässt es sich mit flacher Speicherung der Listen (offene Frage in der [Topologie](topologie.md#offene-fragen-zu-den-klassen)).
+- **IDs sind nicht lückenlos.** Gelöschte Objekte, IDs anderer Versionen der Familie und halb benutzte Blöcke hinterlassen Lücken. Wer Daten pro ID in einem eigenen Array ablegt, braucht dafür `id_count` Plätze, nicht `live`.
+- **IDs hängen von der Reihenfolge ab, in der Versionen ihre Blöcke holen.** Arbeiten mehrere Threads parallel, ist diese Reihenfolge zufällig. Dieselben Operationen ergeben dann verschiedene IDs. Alles, was von den IDs abhängt (z. B. die Reihenfolge von `iter`), ist dann nicht deterministisch (offene Frage, siehe unten).
+- **`compact` zerstört das Teilen und vergibt neue IDs.** Wird es nach jeder Operation aufgerufen, ist jede Version wieder eine vollständige Kopie. IDs aus der alten Familie gelten in der neuen nicht, umgerechnet wird nur über die zurückgegebene Zuordnung.
 - **Kein Schreiben über geteilte Referenzen.** Eine Reference aus `get` ist nur gültig, solange die Arena nicht verändert wird. In Rust prüft das der Borrow Checker, in anderen Sprachen muss die Regel für [Handles](topologie.md#handles) eingehalten werden.
+- **Atomare Zähler, die zwischen Threads wandern.** Lesen berührt keine Zähler, Schreiben schon: Jede Kopie eines inneren Knotens erhöht die Zähler seiner bis zu 31 unveränderten Kinder, jede Kopie eines Blatts die Zähler der geteilten Geometrie seiner Objekte, und das Verwerfen einer Version zählt sie wieder herunter. Dazu kommt der Zähler der Familie, einmal pro Block. Verändern mehrere Threads Versionen derselben Basis, schreiben sie auf dieselben Zähler, und deren Cache Lines wandern zwischen den Kernen. Das Ergebnis bleibt richtig, aber Schreiben skaliert schlechter als Lesen: 8 Threads, die gleichzeitig anhängen, brauchen pro `insert` doppelt so lange wie einer. Ohne Blöcke wäre es das Vierfache.
+- **Alles ist an geschätzten Objekten gemessen.** Größen, Mengen und Muster der Änderungen sind Annahmen, und die Tests und Benchmarks oben waren Code zum Ausprobieren. Sobald es echte Teile und Operationen gibt, werden Tests und Benchmarks mit ihnen wiederholt und die Konstanten daran überprüft.
 - **64-Bit-Plattform.** Die Kapazität wird als `usize` berechnet und läuft bei 2^32 IDs auf einer 32-Bit-Plattform über.
 
 ## Verworfene Alternativen
 
-- **Vollständige Kopie pro Version:** 60-mal mehr Speicher für die Historie (gemessen oben).
+- **Vollständige Kopie pro Version:** Beim realistischen Body etwa 60-mal mehr Speicher für die Historie (6,4 GB statt 110 MB, gemessen oben).
 - **Ein `Shared` pro Objekt** (Array von Pointern): Eine neue Version kopiert N Pointer und erhöht N atomare Zähler, und beim Durchlaufen liegt jedes Objekt an einer anderen Stelle im Speicher.
 - **Flache Blöcke** (eine Ebene von `Shared`-Blöcken): Eine neue Version kopiert N / Blockgröße Verweise statt O(1).
 - **Pool mit Indizes:** Alle Objekte aller Versionen liegen in einem gemeinsamen Pool, Versionen speichern nur Indizes. Die Einheit, die der Compiler freigeben kann, ist dann der ganze Pool, also braucht es eine eigene Speicherbereinigung (Mark-and-Sweep) über alle lebenden Versionen, und das Anhängen muss synchronisiert werden.
 - **In place ändern mit Undo-Log:** Am sparsamsten, aber Operationen würden ihre Eingaben verändern, und parallele Versionen bräuchten Sperren.
-- **Gleiche Breite für Blätter und Knoten:** Mit 32 doppelt so viel Speicher pro Feature, mit 8 ein tieferer Baum und langsameres Lesen.
+- **Gleiche Breite für Blätter und Knoten:** Mit 32 mehr als doppelt so viel Speicher pro Feature, mit 8 ein tieferer Baum und langsameres Lesen.
+- **Zähler pro Version:** Zwei Versionen derselben Basis vergeben dieselbe ID für verschiedene Objekte.
+- **Zähler der Familie ohne Blöcke:** Threads, die gleichzeitig anhängen, streiten sich bei jedem `insert` um den Zähler, und ihre IDs verzahnen sich, sodass jedes neue Blatt nur zum Teil gefüllt ist (gemessen oben).
+- **Tag in jedem Kind** (ein Kind weiß selbst, ob es Blatt oder Knoten ist): Ein Kind ist dann 16 statt 8 Byte groß, obwohl alle Kinder eines Knotens dieselbe Art haben. Kostet 16 bis 21 % Speicher pro Feature und ein Drittel der Lesegeschwindigkeit.
 
 ## Rust-Implementierung
 
-Vollständig, ohne Abhängigkeiten und ohne `unsafe`. Die Konstanten heißen hier ohne das Präfix `ARENA_`, weil sie im Modul der Arena liegen. `get_mut!` heißt `get_mut`, `same_version?` heißt `ptr_eq`, das Attribut `id_count` heißt `len`.
+Vollständig, ohne Abhängigkeiten und ohne `unsafe`. Die Konstanten heißen hier ohne das Präfix `ARENA_`, weil sie im Modul der Arena liegen. `get_mut!` heißt `get_mut`, `same_version?` heißt `ptr_eq`. Die Typen heißen ohne das Präfix `Arena` (`Leaf`, `Branch`, `Root`), und der Block ist ein Tupel `block` aus `block_next` und `block_left`.
 
 ### Konstanten und IDs
 
@@ -270,24 +341,20 @@ Vollständig, ohne Abhängigkeiten und ohne `unsafe`. Die Konstanten heißen hie
 //! Arena als persistenter Vektor: ein Array mit Versionen, deren unveränderte Teile geteilt werden.
 
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Bits des Index für den Platz im Blatt.
 pub const LEAF_BITS: u32 = 3;
 /// Bits des Index pro Ebene innerer Knoten.
 pub const BRANCH_BITS: u32 = 5;
-/// Plätze pro Blatt: 2^LEAF_BITS = 8.
+/// Plätze pro Blatt: 2^LEAF_BITS = 8. Zugleich die Größe eines Blocks von IDs.
 pub const LEAF_WIDTH: usize = 1 << LEAF_BITS;
 /// Kinder pro innerem Knoten: 2^BRANCH_BITS = 32.
 pub const BRANCH_WIDTH: usize = 1 << BRANCH_BITS;
 /// Masken, die aus einem Index die Position innerhalb eines Knotens schneiden.
 const LEAF_MASK: usize = LEAF_WIDTH - 1;
 const BRANCH_MASK: usize = BRANCH_WIDTH - 1;
-
-/// shift des Kindes eines inneren Knotens mit diesem shift. 0: Das Kind ist ein Blatt.
-fn down(shift: u32) -> u32 {
-    if shift == LEAF_BITS { 0 } else { shift - BRANCH_BITS }
-}
 
 /// Kapazität eines Baums, dessen Wurzel diesen shift hat.
 fn capacity(shift: u32) -> usize {
@@ -301,24 +368,33 @@ pub trait Id: Copy {
 }
 ```
 
-- `down` gibt den `shift` des Kindes: Unter einem Knoten mit `shift` = `LEAF_BITS` hängen Blätter (`shift` 0), sonst innere Knoten mit `BRANCH_BITS` weniger.
 - `capacity` ist die Anzahl IDs, die ein Baum mit dieser Wurzel aufnehmen kann: 8 für ein Blatt als Wurzel, sonst `BRANCH_WIDTH << shift` (256, 8.192, 262.144, …).
 - Jede ID-Klasse implementiert `Id`. Die Arena ist generisch über den ID-Typ, deshalb gibt `Arena<FaceId, Face>` nur `FaceId` heraus und nimmt nur `FaceId` an. Eine `EdgeId` an eine Arena der Faces zu geben ist ein Compile-Fehler.
 
 ### Knoten
 
 ```rust
-/// Knoten des Baums. Beide Varianten sind nur ein Arc, das Klonen eines Knotens ist also ein Zähler + 1.
-enum Node<T> {
-    Branch(Arc<[Option<Node<T>>; BRANCH_WIDTH]>),
-    Leaf(Arc<[Option<T>; LEAF_WIDTH]>),
+/// Blatt: die Objekte am Stück.
+type Leaf<T> = [Option<T>; LEAF_WIDTH];
+
+/// Innerer Knoten. Ob seine Kinder Blätter oder innere Knoten sind, steht einmal im Knoten, nicht in jedem Kind.
+#[derive(Clone)]
+enum Branch<T> {
+    Inner([Option<Arc<Branch<T>>>; BRANCH_WIDTH]),
+    Bottom([Option<Arc<Leaf<T>>>; BRANCH_WIDTH]),
 }
 
-impl<T> Clone for Node<T> {
+/// Wurzel: ein Blatt, solange die Arena höchstens LEAF_WIDTH IDs umfasst, sonst ein innerer Knoten.
+enum Root<T> {
+    Leaf(Arc<Leaf<T>>),
+    Branch(Arc<Branch<T>>),
+}
+
+impl<T> Clone for Root<T> {
     fn clone(&self) -> Self {
         match self {
-            Node::Branch(b) => Node::Branch(Arc::clone(b)),
-            Node::Leaf(l) => Node::Leaf(Arc::clone(l)),
+            Root::Leaf(l) => Root::Leaf(Arc::clone(l)),
+            Root::Branch(b) => Root::Branch(Arc::clone(b)),
         }
     }
 }
@@ -326,29 +402,36 @@ impl<T> Clone for Node<T> {
 fn empty<X, const W: usize>() -> [Option<X>; W] {
     std::array::from_fn(|_| None)
 }
+
+/// Leerer innerer Knoten mit diesem shift.
+fn new_branch<T>(shift: u32) -> Branch<T> {
+    if shift == LEAF_BITS { Branch::Bottom(empty()) } else { Branch::Inner(empty()) }
+}
 ```
 
 - `Arc<[…; N]>` ist **eine** Allokation: Zähler und alle Plätze liegen direkt hintereinander. Ein Blatt mit Edges zu 168 Byte ist so 8 · 168 Byte plus 16 Byte für die Zähler.
-- Ein `Node` ist nur ein Pointer mit Tag, 16 Byte. Ein innerer Knoten hat damit 32 · 16 Byte.
+- Ein Kind ist ein `Option<Arc<…>>`, also ein Pointer, der für „kein Kind“ null ist: 8 Byte. Ein innerer Knoten ist damit 32 · 8 Byte plus 8 Byte für das Tag `Inner`/`Bottom` plus 16 Byte für die Zähler. Das Tag steht im Knoten, weil alle Blätter auf derselben Tiefe liegen und alle Kinder eines Knotens deshalb dieselbe Art haben.
 - `Option<T>` braucht kein eigenes Tag, wenn `T` einen Wert hat, der nie vorkommt (z. B. den Null-Pointer eines Arrays). Bei den Objekten der Topologie ist das der Fall.
-- `Clone` ist von Hand geschrieben, weil ein automatisch abgeleitetes `Clone` `T: Clone` verlangen würde, obwohl nur der `Arc` geklont wird.
+- `Clone` für `Branch` wird abgeleitet und verlangt `T: Clone`. Es wird nur beim Schreiben gebraucht (`Arc::make_mut`), wo `T: Clone` ohnehin gilt. `Clone` für `Root` ist von Hand geschrieben, weil es nur den `Arc` klont und deshalb für jedes `T` gehen soll.
 - `empty` baut ein Array aus leeren Plätzen, auch für Typen, die selbst nicht `Copy` oder `Default` sind. Die Länge ergibt sich aus dem Typ, in den das Ergebnis geschrieben wird.
+- `new_branch` legt einen leeren inneren Knoten an: `Bottom` direkt über den Blättern (`shift` = `LEAF_BITS`), sonst `Inner`.
 
 ### Die Arena
 
 ```rust
 pub struct Arena<I, T> {
-    root: Option<Node<T>>,
-    shift: u32, // Bits unterhalb der Wurzel. 0: Die Wurzel ist ein Blatt.
-    len: u32,   // Anzahl vergebener IDs, auch gelöschter
-    live: u32,  // Anzahl belegter Plätze
+    root: Option<Root<T>>,
+    shift: u32,              // Bits unterhalb der Wurzel. 0: Die Wurzel ist ein Blatt.
+    live: u32,               // Anzahl belegter Plätze
+    next_id: Arc<AtomicU64>, // Erste ID des nächsten freien Blocks, geteilt von allen Versionen der Familie
+    block: (u32, u32),       // Block dieser Version: nächste ID und wie viele noch frei sind. Leer nach einem Klon.
     _id: PhantomData<fn() -> I>,
 }
 
 impl<I, T> Clone for Arena<I, T> {
-    /// O(1): Nur die Wurzel wird geteilt.
+    /// O(1): Baum und Zähler der Familie werden geteilt, der Block nicht.
     fn clone(&self) -> Self {
-        Arena { root: self.root.clone(), shift: self.shift, len: self.len, live: self.live, _id: PhantomData }
+        Arena { root: self.root.clone(), shift: self.shift, live: self.live, next_id: Arc::clone(&self.next_id), block: (0, 0), _id: PhantomData }
     }
 }
 
@@ -360,216 +443,335 @@ impl<I: Id, T> Default for Arena<I, T> {
 ```
 
 - `PhantomData<fn() -> I>` bindet den ID-Typ an die Arena, ohne eine ID zu speichern. Die Form `fn() -> I` sorgt dafür, dass die Arena unabhängig von `I` zwischen Threads geteilt werden darf.
-- Ob die Arena zwischen Threads geteilt werden darf, leitet Rust aus `Arc` und `T` ab: Ist `T` threadsicher, ist es die Arena auch. Dafür ist kein Code nötig.
-- `clone` kopiert vier Felder und erhöht einen Zähler.
+- Ob die Arena zwischen Threads geteilt werden darf, leitet Rust aus `Arc`, `AtomicU64` und `T` ab: Ist `T` threadsicher, ist es die Arena auch. Dafür ist kein Code nötig.
+- `next_id` ist ein `u64`, damit er nie überläuft, auch wenn Versionen nach dem Erreichen von 2^32 IDs weiter Blöcke anfordern. Ob ein Block noch in `u32` passt, prüft `insert`.
+- `clone` kopiert die Felder, erhöht zwei Zähler und setzt den Block auf leer.
 
 ### Lesen
 
 ```rust
 impl<I: Id, T> Arena<I, T> {
+    /// Leere Arena, die eine neue Familie gründet.
     pub fn new() -> Self {
-        Arena { root: None, shift: 0, len: 0, live: 0, _id: PhantomData }
+        Arena { root: None, shift: 0, live: 0, next_id: Arc::new(AtomicU64::new(0)), block: (0, 0), _id: PhantomData }
     }
 
+    /// Anzahl der IDs, die die Familie bisher vergeben hat. Alle IDs der Familie sind kleiner.
     pub fn id_count(&self) -> u32 {
-        self.len
+        u32::try_from(self.next_id.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
     }
 
     pub fn live(&self) -> u32 {
         self.live
     }
 
-    /// Das Objekt zu id. Fehler, wenn der Platz leer ist.
+    /// Das Objekt zu id. Fehler, wenn der Platz in dieser Version leer ist.
     pub fn get(&self, id: I) -> &T {
         self.try_get(id).expect("Zugriff auf eine gelöschte oder unbekannte ID")
     }
 
     pub fn try_get(&self, id: I) -> Option<&T> {
         let i = id.index() as usize;
-        if i >= self.len as usize {
+        if i >= capacity(self.shift) {
             return None;
         }
-        let mut node = self.root.as_ref()?;
+        let mut b = match self.root.as_ref()? {
+            Root::Leaf(l) => return l[i & LEAF_MASK].as_ref(),
+            Root::Branch(b) => b,
+        };
         let mut shift = self.shift;
         loop {
-            match node {
-                Node::Branch(b) => {
-                    node = b[(i >> shift) & BRANCH_MASK].as_ref()?;
-                    shift = down(shift);
+            let k = (i >> shift) & BRANCH_MASK;
+            match &**b {
+                Branch::Inner(c) => {
+                    b = c[k].as_ref()?;
+                    shift -= BRANCH_BITS;
                 }
-                Node::Leaf(l) => return l[i & LEAF_MASK].as_ref(),
+                Branch::Bottom(c) => return c[k].as_ref()?[i & LEAF_MASK].as_ref(),
             }
         }
     }
 ```
 
-`try_get` geht von der Wurzel nach unten. In jedem inneren Knoten schneiden `>> shift` und `& BRANCH_MASK` die 5 Bits heraus, die das Kind bestimmen, und `down` gibt den `shift` der nächsten Ebene. Im Blatt ist `i & LEAF_MASK` der Platz. Lesen verändert keinen Zähler und braucht keine atomare Operation. Deshalb skaliert es über Threads.
+`try_get` prüft zuerst, ob der Index in den Baum passt. Ohne die Prüfung würden die Masken die oberen Bits abschneiden, und ein zu großer Index fände ein falsches Objekt. Dann geht es von der Wurzel nach unten: In jedem inneren Knoten schneiden `>> shift` und `& BRANCH_MASK` die 5 Bits heraus, die das Kind bestimmen. Fehlt das Kind, gibt `?` sofort „leer“ zurück. In `Bottom` ist das Kind ein Blatt und `i & LEAF_MASK` der Platz. Lesen verändert keinen Zähler und braucht keine atomare Operation. Deshalb skaliert es über Threads.
+
+`id_count` liest den Zähler der Familie. Er kann zwischen zwei Aufrufen wachsen, wenn andere Versionen Blöcke holen. `Ordering::Relaxed` reicht, weil nur die Zahl selbst gebraucht wird und keine anderen Daten über den Zähler weitergegeben werden.
 
 ```rust
     /// Alle belegten Plätze in aufsteigender Reihenfolge der ID.
     pub fn iter(&self) -> impl Iterator<Item = (I, &T)> + '_ {
-        (0..self.len).step_by(LEAF_WIDTH).flat_map(move |start| {
-            self.leaf(start).iter().enumerate().filter_map(move |(k, slot)| {
-                slot.as_ref().map(|item| (I::from_index(start + k as u32), item))
-            })
+        let mut leaves = Leaves { stack: Vec::new(), root_leaf: None };
+        match &self.root {
+            None => {}
+            Some(Root::Leaf(l)) => leaves.root_leaf = Some(&**l),
+            Some(Root::Branch(b)) => leaves.stack.push((&**b, 0, self.shift, 0)),
+        }
+        leaves.flat_map(|(base, leaf)| {
+            leaf.iter().enumerate().filter_map(move |(k, slot)| slot.as_ref().map(|item| (I::from_index((base + k) as u32), item)))
         })
     }
 
-    /// Das Blatt, das den Index i enthält. i muss kleiner als len sein.
-    fn leaf(&self, i: u32) -> &[Option<T>; LEAF_WIDTH] {
-        let i = i as usize;
-        let mut node = self.root.as_ref().expect("leere Arena");
-        let mut shift = self.shift;
-        loop {
-            match node {
-                Node::Branch(b) => {
-                    node = b[(i >> shift) & BRANCH_MASK].as_ref().expect("Pfad fehlt");
-                    shift = down(shift);
-                }
-                Node::Leaf(l) => return l,
-            }
-        }
-    }
-```
-
-`iter` geht in Schritten von 8 durch die IDs, holt pro Schritt einmal das Blatt und läuft dann über dessen Plätze am Stück. Leere Plätze werden übersprungen.
-
-```rust
-    /// true, wenn beide Arenas denselben Baum teilen (gleiche Version oder unveränderter Klon).
+    /// true, wenn beide Arenas zur selben Familie gehören und denselben Baum teilen (gleiche Version oder unveränderter Klon).
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        match (&self.root, &other.root) {
-            (None, None) => true,
-            (Some(Node::Branch(a)), Some(Node::Branch(b))) => Arc::ptr_eq(a, b),
-            (Some(Node::Leaf(a)), Some(Node::Leaf(b))) => Arc::ptr_eq(a, b),
-            _ => false,
+        Arc::ptr_eq(&self.next_id, &other.next_id)
+            && match (&self.root, &other.root) {
+                (None, None) => true,
+                (Some(Root::Branch(a)), Some(Root::Branch(b))) => Arc::ptr_eq(a, b),
+                (Some(Root::Leaf(a)), Some(Root::Leaf(b))) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
+/// Iterator über die vorhandenen Blätter mit ihrem ersten Index. Fehlende Teilbäume werden übersprungen.
+struct Leaves<'a, T> {
+    stack: Vec<(&'a Branch<T>, usize, u32, usize)>, // Knoten, erster Index darunter, shift, nächstes Kind
+    root_leaf: Option<&'a Leaf<T>>,                 // Wurzel, wenn sie ein Blatt ist
+}
+
+impl<'a, T> Iterator for Leaves<'a, T> {
+    type Item = (usize, &'a Leaf<T>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(l) = self.root_leaf.take() {
+            return Some((0, l));
+        }
+        loop {
+            let (node, base, shift, k) = self.stack.last_mut()?;
+            if *k == BRANCH_WIDTH {
+                self.stack.pop();
+                continue;
+            }
+            let (node, child, shift) = (*node, *k, *shift);
+            let child_base = *base + (child << shift);
+            *k += 1;
+            match node {
+                Branch::Inner(c) => {
+                    if let Some(b) = &c[child] {
+                        self.stack.push((&**b, child_base, shift - BRANCH_BITS, 0));
+                    }
+                }
+                Branch::Bottom(c) => {
+                    if let Some(l) = &c[child] {
+                        return Some((child_base, &**l));
+                    }
+                }
+            }
         }
     }
 }
 ```
 
-Vergleicht nur die Wurzeln. Dieselbe Idee eine Ebene tiefer angewandt ergäbe einen schnellen Vergleich zweier Versionen: Gleiche Teilbäume werden übersprungen, verglichen werden nur die Blätter, die sich unterscheiden.
+- `iter` besteht aus zwei Teilen: `Leaves` geht den Baum der Reihe nach durch und liefert jedes vorhandene Blatt mit dem Index seines ersten Platzes. `flat_map` läuft dann über die Plätze des Blatts am Stück und überspringt leere. Die Trennung ist wichtig für die Geschwindigkeit: Die Schleife über die Plätze ist eine einfache Schleife über ein Array, die der Compiler gut optimiert. Ein Iterator, der für jedes Objekt durch den Code des Baums geht, war im realistischen Body 2,5-mal langsamer.
+- `Leaves` hält einen Stack mit einem Eintrag pro Ebene, höchstens so viele wie die Höhe des Baums. Der erste Index eines Kindes ist der erste Index des Knotens plus `child << shift`. Fehlende Kinder werden übersprungen, Lücken kosten beim Durchlaufen also nur den Blick auf den leeren Verweis.
+- `ptr_eq` vergleicht den Zähler der Familie und die Wurzeln. Ohne den Vergleich der Familie wären zwei unabhängige leere Arenas gleich. Dieselbe Idee eine Ebene tiefer angewandt ergäbe einen schnellen Vergleich zweier Versionen: Gleiche Teilbäume werden übersprungen, verglichen werden nur die Blätter, die sich unterscheiden.
 
 ### Schreiben
 
 ```rust
 impl<I: Id, T: Clone> Arena<I, T> {
-    /// Hängt item hinten an und gibt seine ID zurück.
+    /// Hängt item an und gibt seine ID zurück. Die ID ist in der ganzen Familie neu.
     pub fn insert(&mut self, item: T) -> I {
-        let i = self.len;
-        assert!(i < u32::MAX, "Arena voll");
-        match &self.root {
-            None => self.root = Some(Node::Leaf(Arc::new(empty()))),
-            Some(_) if i as usize == capacity(self.shift) => {
-                // Baum ist voll: neue Wurzel, die alte wird ihr erstes Kind
-                let mut top = empty();
-                top[0] = self.root.take();
-                self.root = Some(Node::Branch(Arc::new(top)));
-                self.shift = if self.shift == 0 { LEAF_BITS } else { self.shift + BRANCH_BITS };
-            }
-            Some(_) => {}
+        if self.block.1 == 0 {
+            // Neuer Block: ein ganzes Blatt
+            let start = self.next_id.fetch_add(LEAF_WIDTH as u64, Ordering::Relaxed);
+            u32::try_from(start + LEAF_WIDTH as u64 - 1).expect("Arena voll");
+            self.block = (start as u32, LEAF_WIDTH as u32);
         }
-        self.len += 1;
+        let i = self.block.0;
+        self.block = (i.wrapping_add(1), self.block.1 - 1);
+        while i as usize >= capacity(self.shift) {
+            self.grow();
+        }
+        *self.slot_mut(i, true).unwrap() = Some(item);
         self.live += 1;
+        I::from_index(i)
+    }
 
-        let idx = i as usize;
-        let mut node = self.root.as_mut().unwrap();
-        let mut shift = self.shift;
-        loop {
-            match node {
-                Node::Branch(b) => {
-                    let child = &mut Arc::make_mut(b)[(idx >> shift) & BRANCH_MASK];
-                    shift = down(shift);
-                    node = child.get_or_insert_with(|| {
-                        if shift == 0 { Node::Leaf(Arc::new(empty())) } else { Node::Branch(Arc::new(empty())) }
-                    });
+    /// Neue Wurzel über der alten, die ihr erstes Kind wird.
+    fn grow(&mut self) {
+        self.root = self.root.take().map(|old| {
+            let top = match old {
+                Root::Leaf(l) => {
+                    let mut c = empty();
+                    c[0] = Some(l);
+                    Branch::Bottom(c)
                 }
-                Node::Leaf(l) => {
-                    Arc::make_mut(l)[idx & LEAF_MASK] = Some(item);
-                    return I::from_index(i);
+                Root::Branch(b) => {
+                    let mut c = empty();
+                    c[0] = Some(b);
+                    Branch::Inner(c)
                 }
-            }
-        }
+            };
+            Root::Branch(Arc::new(top))
+        });
+        self.shift = if self.shift == 0 { LEAF_BITS } else { self.shift + BRANCH_BITS };
     }
 ```
 
-- **Leere Arena:** Die erste ID bekommt ein Blatt als Wurzel.
-- **Baum voll:** Ist die Kapazität erreicht, wird eine neue Wurzel darübergesetzt, und `shift` wächst um `LEAF_BITS` (über einem Blatt) bzw. `BRANCH_BITS`. Die alte Wurzel wird dabei verschoben, nicht kopiert, und bleibt mit anderen Versionen geteilt.
-- **Abstieg:** `Arc::make_mut` gibt einen schreibbaren Zugriff auf den Knoten. Ist der Zähler 1, ist das der Knoten selbst. Sonst wird der Knoten kopiert, der `Arc` im Elternknoten auf die Kopie umgebogen und die Kopie zurückgegeben. Das ist das ganze Path Copying.
-- **Fehlender Knoten:** Hinter dem bisher letzten Objekt kann ein Kind noch fehlen. `get_or_insert_with` legt es leer an, als Blatt, wenn der `shift` des Kindes 0 ist, sonst als inneren Knoten.
+- **Block holen:** Ist der Block leer, erhöht `fetch_add` den Zähler der Familie atomar um `LEAF_WIDTH` und gibt den alten Wert zurück. Das ist der Anfang des neuen Blocks. Weil der Zähler immer um `LEAF_WIDTH` wächst, beginnt jeder Block an der Grenze eines Blatts. Passt die letzte ID des Blocks nicht mehr in `u32`, ist die Arena voll.
+- **ID nehmen:** Die nächste ID des Blocks. `wrapping_add` vermeidet einen Überlauf bei der allerletzten ID `u32::MAX`. Der Wert danach wird nie benutzt, weil der Block dann leer ist.
+- **Baum zu klein:** Passt die ID nicht hinein, setzt `grow` so oft eine neue Wurzel darüber, bis sie passt. Die alte Wurzel wird dabei verschoben, nicht kopiert, und bleibt mit anderen Versionen geteilt. Über einem Blatt entsteht ein `Bottom`, über einem inneren Knoten ein `Inner`. Ist die Arena leer, wächst nur `shift`, die Knoten entstehen beim Anlegen.
+- **Ablegen:** `slot_mut` mit `create` legt fehlende Knoten auf dem Weg an (siehe unten).
 
 ```rust
     /// Schreibender Zugriff. Kopiert Blatt und Pfad, falls sie mit einer anderen Version geteilt sind.
     pub fn get_mut(&mut self, id: I) -> &mut T {
-        self.slot_mut(id.index()).as_mut().expect("Zugriff auf eine gelöschte oder unbekannte ID")
+        self.try_get(id).expect("Zugriff auf eine gelöschte oder unbekannte ID");
+        self.slot_mut(id.index(), false).unwrap().as_mut().unwrap()
     }
 
-    /// Leert den Platz von id und gibt das Objekt zurück. Die ID wird nicht wiederverwendet.
-    pub fn remove(&mut self, id: I) -> T {
-        let item = self.slot_mut(id.index()).take().expect("Zugriff auf eine gelöschte oder unbekannte ID");
-        self.live -= 1;
-        item
-    }
-
-    fn slot_mut(&mut self, i: u32) -> &mut Option<T> {
-        assert!(i < self.len, "Zugriff auf eine unbekannte ID");
+    /// Platz von i. create: Fehlende Knoten werden leer angelegt, sonst ist das Ergebnis leer, wenn der Weg fehlt.
+    fn slot_mut(&mut self, i: u32, create: bool) -> Option<&mut Option<T>> {
         let i = i as usize;
-        let mut node = self.root.as_mut().unwrap();
-        let mut shift = self.shift;
+        let shift = self.shift;
+        if self.root.is_none() {
+            if !create {
+                return None;
+            }
+            self.root = Some(if shift == 0 { Root::Leaf(Arc::new(empty())) } else { Root::Branch(Arc::new(new_branch(shift))) });
+        }
+        let mut b = match self.root.as_mut().unwrap() {
+            Root::Leaf(l) => return Some(&mut Arc::make_mut(l)[i & LEAF_MASK]),
+            Root::Branch(b) => b,
+        };
+        let mut shift = shift;
         loop {
-            match node {
-                Node::Branch(b) => {
-                    node = Arc::make_mut(b)[(i >> shift) & BRANCH_MASK].as_mut().unwrap();
-                    shift = down(shift);
+            let k = (i >> shift) & BRANCH_MASK;
+            match Arc::make_mut(b) {
+                Branch::Inner(c) => {
+                    shift -= BRANCH_BITS;
+                    if c[k].is_none() {
+                        if !create {
+                            return None;
+                        }
+                        c[k] = Some(Arc::new(new_branch(shift)));
+                    }
+                    b = c[k].as_mut().unwrap();
                 }
-                Node::Leaf(l) => return &mut Arc::make_mut(l)[i & LEAF_MASK],
+                Branch::Bottom(c) => {
+                    if c[k].is_none() {
+                        if !create {
+                            return None;
+                        }
+                        c[k] = Some(Arc::new(empty()));
+                    }
+                    return Some(&mut Arc::make_mut(c[k].as_mut().unwrap())[i & LEAF_MASK]);
+                }
             }
         }
     }
 ```
 
-`slot_mut` ist der Abstieg aus `insert` ohne das Anlegen fehlender Knoten: Für jede vergebene ID existiert der Weg. `get_mut` und `remove` setzen darauf auf. `remove` nimmt das Objekt mit `take` heraus. Ist das Blatt geteilt, wird es vorher kopiert, die andere Version behält ihr Objekt.
+- `get_mut` prüft zuerst mit `try_get`, ob der Platz belegt ist. Erst dann wird geschrieben. So kopiert ein Zugriff mit einer falschen ID keinen Knoten, bevor er scheitert.
+- **Abstieg:** `Arc::make_mut` gibt einen schreibbaren Zugriff auf den Knoten. Ist der Zähler 1, ist das der Knoten selbst. Sonst wird der Knoten kopiert, der `Arc` im Elternknoten auf die Kopie umgebogen und die Kopie zurückgegeben. Das ist das ganze Path Copying.
+- **Fehlender Knoten:** Bei einer neuen ID kann ein Teilbaum noch fehlen, z. B. weil ein Block in einem neuen Blatt beginnt oder weil alles darin gelöscht wurde. Mit `create` wird er leer angelegt: ein `Bottom` oder `Inner` je nach `shift`, unter einem `Bottom` ein Blatt.
 
-Der Borrow Checker garantiert, dass die zurückgegebene `&mut T` die einzige Reference in die Arena ist, solange sie lebt. Ein `get` dazwischen ist ein Compile-Fehler.
+```rust
+    /// Leert den Platz von id und gibt das Objekt zurück. Leere Blätter und Knoten werden entfernt.
+    pub fn remove(&mut self, id: I) -> T {
+        self.try_get(id).expect("Zugriff auf eine gelöschte oder unbekannte ID");
+        let i = id.index() as usize;
+        let (item, now_empty) = match self.root.as_mut().unwrap() {
+            Root::Leaf(l) => take_leaf(l, i),
+            Root::Branch(b) => take_branch(b, i, self.shift),
+        };
+        if now_empty {
+            self.root = None;
+        }
+        self.live -= 1;
+        item
+    }
+```
 
 ### compact
 
 ```rust
     /// Entfernt die leeren Plätze. Gibt die neue Arena und die Zuordnung alte ID → neue ID zurück.
-    /// Objekte in Blättern, die keine andere Version teilt, werden verschoben statt kopiert.
+    /// Die neue Arena gründet eine neue Familie.
     pub fn compact(self) -> (Arena<I, T>, Vec<Option<I>>) {
         let mut out = Arena::new();
-        let mut map = Vec::with_capacity(self.len as usize);
-        if let Some(root) = self.root {
-            drain(root, &mut |slot| map.push(slot.map(|item| out.insert(item))));
+        let mut map = Vec::new();
+        let mut put = |old: usize, item: T| {
+            map.resize(old + 1, None);
+            map[old] = Some(out.insert(item));
+        };
+        match self.root {
+            None => {}
+            Some(Root::Leaf(l)) => drain_leaf(l, 0, &mut put),
+            Some(Root::Branch(b)) => drain_branch(b, 0, self.shift, &mut put),
         }
-        map.truncate(self.len as usize);
         (out, map)
     }
 }
 
-/// Gibt alle Plätze unter node der Reihe nach an f. Ungeteilte Knoten werden aufgelöst, geteilte kopiert.
-fn drain<T: Clone>(node: Node<T>, f: &mut impl FnMut(Option<T>)) {
-    match node {
-        Node::Branch(b) => {
-            let children = Arc::try_unwrap(b).unwrap_or_else(|shared| (*shared).clone());
-            children.into_iter().flatten().for_each(|child| drain(child, f));
-        }
-        Node::Leaf(l) => match Arc::try_unwrap(l) {
-            Ok(slots) => slots.into_iter().for_each(f),
-            Err(shared) => shared.iter().for_each(|slot| f(slot.clone())),
-        },
+/// Gibt alle Objekte des Blatts mit ihrem Index an f. Ungeteilt werden sie verschoben, geteilt geklont.
+fn drain_leaf<T: Clone>(leaf: Arc<Leaf<T>>, base: usize, f: &mut impl FnMut(usize, T)) {
+    match Arc::try_unwrap(leaf) {
+        Ok(slots) => slots.into_iter().enumerate().for_each(|(k, s)| if let Some(x) = s { f(base + k, x) }),
+        Err(shared) => shared.iter().enumerate().for_each(|(k, s)| if let Some(x) = s { f(base + k, x.clone()) }),
+    }
+}
+
+fn drain_branch<T: Clone>(branch: Arc<Branch<T>>, base: usize, shift: u32, f: &mut impl FnMut(usize, T)) {
+    match Arc::try_unwrap(branch).unwrap_or_else(|shared| (*shared).clone()) {
+        Branch::Inner(c) => c.into_iter().enumerate().for_each(|(k, child)| {
+            if let Some(b) = child { drain_branch(b, base + (k << shift), shift - BRANCH_BITS, f) }
+        }),
+        Branch::Bottom(c) => c.into_iter().enumerate().for_each(|(k, child)| {
+            if let Some(l) = child { drain_leaf(l, base + (k << shift), f) }
+        }),
     }
 }
 ```
 
 - `compact` verbraucht die Arena (`self` statt `&self`, siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)). Nur deshalb kann es Knoten auflösen, statt sie zu kopieren.
-- `drain` geht den Baum der Reihe nach durch. `Arc::try_unwrap` gelingt, wenn der Knoten nur dieser Arena gehört: Dann werden die Objekte herausgenommen und verschoben. Ist er geteilt, gibt es den `Arc` zurück, und die Objekte werden geklont.
-- Für jeden Platz wird ein Eintrag in `map` geschrieben: die neue ID oder leer. Das letzte Blatt kann Plätze hinter der letzten vergebenen ID haben, deshalb wird `map` auf `len` gekürzt.
+- `out` ist eine neue Arena und damit eine neue Familie. Weil nur eine Version in ihr anhängt, vergibt sie die IDs lückenlos ab 0.
+- `drain_branch` und `drain_leaf` gehen den Baum der Reihe nach durch und geben jedes Objekt mit seiner alten ID an `put`. `Arc::try_unwrap` gelingt, wenn der Knoten nur dieser Arena gehört: Dann werden die Objekte herausgenommen und verschoben. Ist er geteilt, gibt es den `Arc` zurück, und die Objekte werden geklont.
+- `map` hat einen Eintrag für jede alte ID bis zur letzten belegten: die neue ID oder leer. Weil die alten IDs aufsteigend kommen, verlängert `resize` die Liste nur und füllt die Lücken mit leer.
+
+### Löschen leerer Knoten
+
+Die beiden Funktionen, auf die `remove` aufsetzt:
+
+```rust
+/// Nimmt das Objekt i aus dem Blatt. Gibt es zurück und ob das Blatt danach leer ist.
+fn take_leaf<T: Clone>(leaf: &mut Arc<Leaf<T>>, i: usize) -> (T, bool) {
+    let l = Arc::make_mut(leaf);
+    let item = l[i & LEAF_MASK].take().unwrap();
+    (item, l.iter().all(Option::is_none))
+}
+
+/// Nimmt das Objekt i aus dem Teilbaum. Leere Kinder werden entfernt.
+fn take_branch<T: Clone>(branch: &mut Arc<Branch<T>>, i: usize, shift: u32) -> (T, bool) {
+    let k = (i >> shift) & BRANCH_MASK;
+    match Arc::make_mut(branch) {
+        Branch::Inner(c) => {
+            let (item, child_empty) = take_branch(c[k].as_mut().unwrap(), i, shift - BRANCH_BITS);
+            if child_empty {
+                c[k] = None;
+            }
+            (item, c.iter().all(Option::is_none))
+        }
+        Branch::Bottom(c) => {
+            let (item, child_empty) = take_leaf(c[k].as_mut().unwrap(), i);
+            if child_empty {
+                c[k] = None;
+            }
+            (item, c.iter().all(Option::is_none))
+        }
+    }
+}
+```
+
+`remove` geht rekursiv zum Platz, kopiert dabei wie jede Änderung geteilte Knoten und nimmt das Objekt mit `take` heraus. Ist das Blatt geteilt, wird es vorher kopiert, die andere Version behält ihr Objekt. Auf dem Rückweg meldet jede Ebene, ob sie jetzt leer ist. Ein leeres Kind wird aus dem Elternknoten entfernt, und ist am Ende die Wurzel leer, hat die Version keinen Baum mehr. `shift` bleibt dabei, wie es ist. Die Prüfung auf leer kostet einen Blick auf 8 Plätze bzw. 32 Kinder pro Ebene.
 
 ## Offene Fragen
 
-- Eigene Implementierung (oben, etwa 240 Zeilen) oder ein Crate wie `imbl` bzw. `rpds`. Die Crates können mehr (Einfügen in der Mitte, Aufteilen), was die Arena nicht braucht, und haben feste Breiten.
+- Eigene Implementierung (oben, etwa 350 Zeilen) oder ein Crate wie `imbl` bzw. `rpds`. Die Crates können mehr (Einfügen in der Mitte, Aufteilen), was die Arena nicht braucht, haben feste Breiten und kennen keine IDs, die über Versionen hinweg eindeutig sind.
 - In welchem Modul die Arena liegt. Topologie und Sketch brauchen sie, und der Sketch soll für sich allein kompilierbar sein (wie bei [Cache](cache.md#offene-fragen)).
+- Blätter mit 4 statt 8 Plätzen: 27 % weniger Speicher pro Feature und schnelleres Schreiben, dafür 6 bis 10 % langsameres `get` und ein Viertel langsameres `iter` (siehe [Messungen](#realistischer-body)).
 - Ob die Breite der Blätter pro Objektart gewählt werden soll, z. B. so, dass ein Blatt etwa gleich viele Bytes hat (Loops 32 pro Blatt, Edges 8). Das bräuchte einen Typparameter für die Breite und sollte erst an echten Bodies gemessen werden.
+- Ob IDs deterministisch sein müssen, auch wenn Operationen parallel laufen (siehe [Offene Fragen der Numerik](numerik.md#offene-fragen)). Dann müsste jede Operation ihre Blöcke in einer festen Reihenfolge bekommen, z. B. indem der Aufrufer sie vor dem Start der Threads verteilt.
 - Ob `get_mut!` mit Transients beschleunigt werden muss. Das sollte an echten Operationen gemessen werden.
 - Die Größen der Objekte und die Muster der Änderungen sind geschätzt. Die Konstanten sollten mit echten Bodies und Operationen nachgemessen werden.
