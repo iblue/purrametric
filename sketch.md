@@ -57,15 +57,15 @@ Die Koordinaten aller Punkte, die Radien und die Normalen sind zugleich das Erge
 ### IDs
 
 ```
-class SketchPointId
+value class SketchPointId
   u32 index
 end
 
-class EntityId
+value class EntityId
   u32 index
 end
 
-class ConstraintId
+value class ConstraintId
   u32 index
 end
 ```
@@ -378,23 +378,23 @@ class SketchHistory
   Sketch states[]
   usize current          # Index des aktuellen Sketches in states
 
-  def current -> Sketch
+  def current -> &Sketch
     # Der aktuelle Sketch
   end
 
-  def push(Sketch sketch)
+  def push!(move Sketch sketch)
     # Verwirft alle Sketches nach current, hängt sketch an und macht ihn zum aktuellen
   end
 
-  def undo -> Sketch?
+  def undo! -> &Sketch?
     # Geht einen Schritt zurück. Leer, wenn es keinen vorigen gibt.
   end
 
-  def redo -> Sketch?
+  def redo! -> &Sketch?
     # Geht einen Schritt vor. Leer, wenn es keinen nächsten gibt.
   end
 
-  def compact
+  def compact!
     # Behält nur den aktuellen Sketch, z. B. beim Verlassen des Sketches
   end
 end

@@ -84,7 +84,7 @@ Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 - Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht.
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden des Bodys geändert werden, die beide Richtungen gemeinsam pflegen.
-- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet. Innerhalb einer Operation bleiben IDs daher stabil. Am Ende einer Operation kann der Body verdichtet werden (`compact`), dabei werden alle IDs neu vergeben.
+- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet. Innerhalb einer Operation bleiben IDs daher stabil. Am Ende einer Operation kann der Body verdichtet werden (`compact`). Das ergibt einen neuen Body, in dem alle IDs neu vergeben sind.
 - Für Verweise, die eine Operation überdauern müssen (z. B. eine vom Anwender ausgewählte Edge), werden keine IDs verwendet, sondern Namen (Topological Naming, noch nicht spezifiziert).
 
 ### Arenas zentral im Body
@@ -119,9 +119,9 @@ Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toler
 
 | Was | Lesen | Schreiben |
 |---|---|---|
-| Arenas des Bodys | überall, z. B. `body.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert`, `remove`) |
+| Arenas des Bodys | überall, z. B. `body.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert!`, `remove!`) |
 | Attribute der Topologie-Objekte | überall, über Getter (z. B. `face.loops`) | nur innerhalb des Topologie-Moduls |
-| Handles | überall, lesende Handles (z. B. `body.lane(l)`) | über schreibende Handles (z. B. `body.lane_mut(l)`), deren Setter zum Topologie-Modul gehören |
+| Handles | überall, lesende Handles (z. B. `body.lane(l)`) | über schreibende Handles (z. B. `body.lane_mut!(l)`), deren Setter zum Topologie-Modul gehören |
 | Änderungen der Topologie | – | nur über Methoden des Bodys (z. B. `add_face`, `remove_face`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
 
 Operationen außerhalb des Topologie-Moduls (z. B. Boolean, Verrundung) können Verweise damit nicht direkt verändern. Die Konsistenz wird an einer einzigen Stelle garantiert.
@@ -133,7 +133,7 @@ Ein Handle fasst Body und ID für die Dauer eines Ausdrucks zusammen, damit nich
 ```
 body.lane(l).edge.curve            # statt body.edges.get(body.lanes.get(l).edge).curve
 body.lane(l).tangent(t)            # Methode der orientierten Geometrie, siehe Schichtenmodell
-body.lane_mut(l).set_pcurve(p)
+body.lane_mut!(l).set_pcurve!(p)
 ```
 
 | Handle | Zugriff | Regeln |
@@ -145,20 +145,20 @@ Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`IslandRe
 
 ```
 class LaneRef
-  Body body
+  &Body body
   LaneId id
 
   def edge -> EdgeRef
   def loop -> LoopRef
   def direction -> Direction
-  def pcurve -> PCurve
+  def pcurve -> &PCurve
 end
 
 class LaneMut
-  Body body
+  &mut Body body
   LaneId id
 
-  def set_pcurve(PCurve pcurve) -> LaneMut
+  def set_pcurve!(move PCurve pcurve)
     # Tauscht die PCurve der Lane aus
   end
 end
@@ -166,7 +166,7 @@ end
 
 Regeln:
 
-- **Ein Handle lebt nicht über eine Änderung des Bodys hinweg.** Nach einer Änderung (z. B. `compact`, `reverse_shell`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler am Body, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
+- **Ein Handle lebt nicht über eine Änderung des Bodys hinweg.** Nach einer Änderung (z. B. `reverse_shell!`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler am Body, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
 - **Neue Objekte werden nur vollständig angelegt**, direkt über eine Methode des Bodys oder über einen Builder, der erst am Ende einträgt. Ein halb angelegtes Objekt würde den Body inkonsistent machen.
 
 Innerhalb einer Operation hebt man IDs auf und benutzt Handles nur kurz.
@@ -182,31 +182,31 @@ Die Geometrie-Klassen `Surface`, `Curve`, `PCurve` und `Point` werden hier nicht
 Wir verwenden für jede Art ID einen eigenen Typen um Verwechselungsfehler wie das ansprechen einer Shell über eine Face-ID zu verhindern.
 
 ```
-class VertexId
+value class VertexId
   u32 index
 end
 
-class EdgeId
+value class EdgeId
   u32 index
 end
 
-class LaneId
+value class LaneId
   u32 index
 end
 
-class LoopId
+value class LoopId
   u32 index
 end
 
-class FaceId
+value class FaceId
   u32 index
 end
 
-class ShellId
+value class ShellId
   u32 index
 end
 
-class IslandId
+value class IslandId
   u32 index
 end
 ```
@@ -220,20 +220,20 @@ class Arena<I, T>
   T? items[]   # Index = ID. Gelöschte Plätze sind leer (also NULL/None/nil)
   u32 live     # Anzahl belegter Plätze (u32 hier, weil IDs auch u32 sind, dementsprechend größer sinnlos)
 
-  def insert(T item) -> I
+  def insert!(move T item) -> I
     # Hängt item hinten an und gibt seine ID zurück
   end
 
-  def remove(I id) -> T
+  def remove!(I id) -> T
     # Leert den Platz von id und gibt das Objekt zurück. Die ID wird nicht wiederverwendet.
   end
 
-  def get(I id) -> T
+  def get(I id) -> &T
     # Gibt das Objekt zu id zurück. Fehler, wenn der Platz leer ist.
   end
 
-  def compact -> I?[]
-    # Entfernt die leeren Plätze. Gibt die Zuordnung alte ID → neue ID zurück (leer für gelöschte Objekte).
+  def move compact -> (Arena<I, T>, I?[])
+    # Entfernt die leeren Plätze. Gibt die neue Arena und die Zuordnung alte ID → neue ID zurück (leer für gelöschte Objekte).
   end
 end
 ```
@@ -260,12 +260,16 @@ class Body
     # Lesender Handle auf die Lane, analog für alle Objektarten (island, shell, face, loop, edge, vertex)
   end
 
-  def lane_mut(LaneId id) -> LaneMut
+  def lane_mut!(LaneId id) -> LaneMut
     # Schreibender Handle auf die Lane, analog für alle Objektarten
   end
 
-  def reverse_shell(ShellId shell)
+  def reverse_shell!(ShellId shell)
     # Dreht alle Faces der Shell um, ohne ihre Fläche zu ändern: schaltet facing um, kehrt jeden Loop um und schaltet direction jeder Lane um. Siehe "Umdrehen einer Shell".
+  end
+
+  def move compact -> Body
+    # Verdichtet alle Arenas (Arena.compact) und schreibt alle Verweise auf die neuen IDs um. Alle IDs ändern sich.
   end
 end
 ```
@@ -309,7 +313,7 @@ class Face
   ShellId shell
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
-  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell
+  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell!
 end
 
 enum Facing
@@ -414,7 +418,7 @@ end
 
 ### Umdrehen einer Shell
 
-**Entscheidung:** `facing` wird nie für ein einzelnes Face geändert. Umgedreht wird immer eine ganze Shell, und zwar nur mit `Body.reverse_shell`.
+**Entscheidung:** `facing` wird nie für ein einzelnes Face geändert. Umgedreht wird immer eine ganze Shell, und zwar nur mit `Body.reverse_shell!`.
 
 #### Warum `facing` nicht allein geändert werden darf
 
@@ -435,7 +439,7 @@ Dreht man ein Face samt seiner Loops um, laufen seine Lanes in die andere Richtu
 
 #### Wie umgedreht wird
 
-`reverse_shell` macht für jedes Face der Shell:
+`reverse_shell!` macht für jedes Face der Shell:
 
 1. `facing` umschalten (`Outward` ↔ `Inward`).
 2. Jeden Loop umkehren: Reihenfolge von `loop.lanes` umdrehen.
@@ -447,7 +451,7 @@ Surface, Curve, PCurve, Point und die Parameter `t0` und `t1` bleiben unverände
 - An jeder Edge sind beide Lanes umgeschaltet, also ist weiterhin genau eine `Along` und eine `Against`.
 - Die Normalen aller Faces zeigen in die andere Richtung.
 
-`reverse_shell` ändert nur die Orientierung. Ob die Shell danach in ein anderes Island gehört oder dort ihre Rolle wechselt (äußere Shell oder Hohlraum), regelt die aufrufende Operation.
+`reverse_shell!` ändert nur die Orientierung. Ob die Shell danach in ein anderes Island gehört oder dort ihre Rolle wechselt (äußere Shell oder Hohlraum), regelt die aufrufende Operation.
 
 Anwendungen sind z. B.:
 
@@ -471,7 +475,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf `reverse_shell` und `set_pcurve` noch nicht festgelegt.
+- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf `reverse_shell!` und `set_pcurve!` noch nicht festgelegt.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Beispiele

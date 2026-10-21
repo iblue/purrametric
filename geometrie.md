@@ -24,26 +24,26 @@ enum Surface
   Cone(Cone)
   Sphere(Sphere)
   Torus(Torus)
-  Nurbs(NurbsSurface)
-  Extrusion(ExtrusionSurface)
-  Revolution(RevolutionSurface)
-  Offset(OffsetSurface)
+  Nurbs(Shared<NurbsSurface>)
+  Extrusion(Shared<ExtrusionSurface>)
+  Revolution(Shared<RevolutionSurface>)
+  Offset(Shared<OffsetSurface>)
 end
 
 enum Curve
   Line(Line)
   Circle(Circle)
   Ellipse(Ellipse)
-  Nurbs(NurbsCurve)
-  Intersection(IntersectionCurve)
-  Offset(OffsetCurve)
+  Nurbs(Shared<NurbsCurve>)
+  Intersection(Shared<IntersectionCurve>)
+  Offset(Shared<OffsetCurve>)
 end
 
 enum PCurve
   Line2(Line2)
   Circle2(Circle2)
   Ellipse2(Ellipse2)
-  Nurbs2(NurbsCurve2)
+  Nurbs2(Shared<NurbsCurve2>)
   Intersection(IntersectionPCurve)
 end
 
@@ -102,9 +102,11 @@ Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse wind
 
 ### Unveränderlich und geteilt
 
-**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut(l).set_pcurve(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann.
+**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann.
 
-**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen (z. B. Reference Counting), nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+
+**Entscheidung:** Geteilt wird innerhalb der Enums. Jede Variante, die Daten auf dem Heap hat (NURBS und alle prozeduralen Typen), trägt ihre Klasse als [`Shared<T>`](pseudocode.md#attribute). Die analytischen Varianten sind klein und werden kopiert. `IntersectionPCurve` verweist selbst nur geteilt auf ihre IntersectionCurve und braucht deshalb kein `Shared`. Ein `Surface`, `Curve` oder `PCurve` zu klonen ist damit immer billig, und Attribute und Parameter schreiben einfach den Enum-Typ (z. B. `Surface surface`), ohne `Shared`. Methoden, deren Ergebnis auf `self` verweist (z. B. `offset`, `extrude`, `intersect`), klonen dafür `self`.
 
 Ein [Cache](cache.md) an einem Geometrie-Objekt ist erlaubt, wenn er kein Ergebnis ändert und deterministisch ist.
 
@@ -156,7 +158,7 @@ Ausgewertet wird über einen gemeinsamen Fit von Curve und beiden PCurves, der b
 
 ```
 class IntersectionCurve
-  Surface a                     # Geteilt, nicht kopiert
+  Surface a                     # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
   Surface b
   Guide guide
   f64? touch_zone_start         # Länge der Zone am Anfang, in der sich a und b berühren. Leer: Sie schneiden sich dort.
@@ -203,7 +205,7 @@ class Guide
   end
 end
 
-class GuidePoint
+value class GuidePoint
   Vec3 position
   Vec2 uv_a
   Vec2 uv_b
@@ -218,7 +220,7 @@ end
 
 class IntersectionPCurve implements PCurveEval
   # Eine Seite einer IntersectionCurve, als PCurve auf der Surface dieser Seite
-  IntersectionCurve curve
+  Shared<IntersectionCurve> curve   # Dieselbe Kurve wie in der Curve, geteilt
   Side side
 
   def eval(f64 t) -> Vec2
@@ -250,10 +252,10 @@ Preis: `eval` weicht vom exakten Schnitt um `JointFit.error` ab, höchstens um [
 
 ```
 class OffsetSurface implements SurfaceEval
-  NurbsSurface base             # Offsets anderer Typen sind analytisch oder Extrusion bzw. Revolution, siehe Typen
+  Shared<NurbsSurface> base     # Offsets anderer Typen sind analytisch oder Extrusion bzw. Revolution, siehe Typen
   f64 distance                  # Entlang der Normale von base, negativ: gegen die Normale
 
-  def new(NurbsSurface base, f64 distance, Box2 region) -> Result<OffsetSurface, OffsetError>
+  def new(Shared<NurbsSurface> base, f64 distance, Box2 region) -> Result<OffsetSurface, OffsetError>
     # Prüft die Krümmung von base in region (dem Parameterbereich, in dem der Offset gebraucht wird).
     # Ist 1 − distance·κ für eine Hauptkrümmung κ irgendwo ≤ 0, wird kein Offset gebaut.
   end

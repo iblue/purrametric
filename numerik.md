@@ -182,9 +182,9 @@ end
 ```
 
 ```
-class Mat3
+value class Mat3
   # Dichte 3×3-Matrix fester Größe, für Transformationen
-  f64 values[]                  # Zeilenweise, 9 Einträge
+  f64 values[9]                 # Zeilenweise
 
   def *(Vec3 v) -> Vec3
   def *(Mat3 other) -> Mat3
@@ -199,7 +199,7 @@ end
 ## Transformationen
 
 ```
-class Transform
+value class Transform
   # Ähnlichkeitsabbildung: Drehung, Spiegelung, gleichmäßige Skalierung, Verschiebung
   Mat3 linear                   # Drehung bzw. Spiegelung, mal Skalierung
   Vec3 translation
@@ -237,7 +237,7 @@ Warum nur Ähnlichkeitsabbildungen: Unter ihnen bleibt jeder analytische Typ der
 ## Boxen
 
 ```
-class Box2
+value class Box2
   # Achsenparalleles Rechteck, z. B. ein Parameterbereich (u, v)
   Vec2 min
   Vec2 max
@@ -254,7 +254,7 @@ class Box2
   end
 end
 
-class Box3
+value class Box3
   # Achsenparalleler Quader im Raum, z. B. eine Bounding Box
   Vec3 min
   Vec3 max
@@ -269,7 +269,7 @@ end
 ## Vektoren
 
 ```
-class Vec2<N: Number = f64>
+value class Vec2<N: Number = f64>
   N x
   N y
 
@@ -286,7 +286,7 @@ class Vec2<N: Number = f64>
   end
 end
 
-class Vec3<N: Number = f64>
+value class Vec3<N: Number = f64>
   N x
   N y
   N z

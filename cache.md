@@ -10,7 +10,7 @@ class Cache<T>
   # Wert, der beim ersten Zugriff gebaut und danach behalten wird. Thread-sicher: Gebaut wird höchstens einmal,
   # danach wird nur gelesen (z. B. OnceLock in Rust).
 
-  def get_or_build(Fn() -> T build) -> T
+  def get_or_build(Fn() -> T build) -> &T
     # Gibt den Wert zurück und baut ihn beim ersten Aufruf mit build
   end
 end
