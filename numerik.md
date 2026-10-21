@@ -1,0 +1,364 @@
+# Numerik
+
+Name im Code: `Numerics`.
+
+Allgemeine numerische Grundlagen ohne Bezug zu CAD: Solver, lineare Algebra, Vektoren, Transformationen, Boxen und der Zahlentyp. Die Numerik weiß nichts von Kurven, Flächen, Topologie oder Sketches. Was sie rechnen soll, bekommt sie über [Callbacks](pseudocode.md#callbacks). Zur Einordnung in die Schichten siehe [Schichtenmodell](schichtenmodell.md#numerik).
+
+Die Abschnitte stehen von oben nach unten: Die Solver verwenden die lineare Algebra, diese die Vektoren, alles den Zahlentyp.
+
+## Determinismus
+
+**Die Numerik rechnet bitgenau reproduzierbar, auch über Plattformen hinweg.** Gleiche Eingaben liefern auf jeder Plattform (z. B. nativ im Backend und als WebAssembly im Frontend) dieselben Bits.
+
+- Keine Threads innerhalb eines Solvers, keine Reihenfolgen, die nicht festliegen (z. B. beim Durchlaufen einer `HashMap`), feste Reihenfolge der Unbekannten bei der Sparse-Zerlegung.
+- Keine automatische Zusammenfassung von Multiplikation und Addition (FMA) durch den Compiler. Ob sie stattfindet, hängt von Plattform und Compiler ab, und das Ergebnis unterscheidet sich im letzten Bit.
+- Mathematische Funktionen (z. B. `sqrt`, `sin`, `cos`, `atan2`, `exp`, `ln`) kommen aus einer eigenen, portablen Implementierung, nicht aus der Mathematik-Bibliothek der Plattform, denn diese liefern je nach Plattform verschiedene letzte Bits. Das gilt auch für `sqrt`, obwohl IEEE 754 sie exakt gerundet vorschreibt: So liegen alle Funktionen an einer Stelle und können dort bei Bedarf gezielt optimiert werden.
+
+Warum: Der [Sketch](sketch.md#ubergabe-an-den-kernel) wird im Frontend und im Kernel gelöst und muss dasselbe ergeben. Eine Abweichung ist ein Fehler. Ohne diese Regeln wäre das nur auf derselben Plattform garantiert.
+
+## Solver
+
+### Gauß-Newton mit minimaler Norm
+
+Für über- und unterbestimmte Systeme vieler Gleichungen, z. B. den [Sketch](sketch.md#iteration). Das Verfahren ist dort beschrieben.
+
+```
+class GaussNewton
+  def solve(Fn(Vector) -> (Vector, Matrix) residuals, Vector start, Vector weights, f64 target, f64 accepted) -> Result<GaussNewtonResult, SolveError>
+    # residuals liefert zu x die Residuen r und die Jacobi-Matrix J.
+    # Iteriert dx = −W⁻¹ Jᵀ (J W⁻¹ Jᵀ + λI)⁻¹ r mit W = diag(weights), λ = GN_DAMPING · größte Diagonale.
+    # Ein Schritt, der das größte Residuum nicht verkleinert, wird bis zu GN_MAX_SHRINKS Mal um GN_SHRINK verkleinert.
+    # Hört auf, wenn das größte Residuum unter target liegt, nach GN_MAX_STEPS Schritten oder wenn kein Schritt mehr verbessert.
+    # Gelöst, wenn das größte Residuum dann höchstens accepted beträgt, sonst SolveError::NotConverged.
+    # Ab SPARSE_THRESHOLD Unbekannten wird dünn besetzt gerechnet.
+  end
+end
+
+class GaussNewtonResult
+  Vector x
+  Matrix jacobian               # J an der Lösung, für die Analyse (Rang, Nullraum, abhängige Zeilen)
+end
+```
+
+### Newton für kleine Systeme
+
+Für quadratische Systeme mit wenigen Unbekannten, die sehr oft gelöst werden: Projektion eines Punkts auf eine Curve (1 Unbekannte) oder Surface (2), Punkt einer [IntersectionCurve](geometrie.md#intersectioncurve) (4), Schnitt von Curve und Surface (3).
+
+```
+class Newton
+  def solve(Fn(Vector) -> (Vector, Matrix) f, Vector start, Vector lower, Vector upper, f64 target) -> Result<Vector, SolveError>
+    # Sucht x mit f(x) = 0. f liefert den Wert und die Jacobi-Matrix.
+    # Ein Schritt, der den Bereich [lower, upper] verlässt, wird auf den Rand gekürzt (z. B. Parameterbereich einer Surface).
+    # Ein Schritt, der |f| nicht verkleinert, wird wie bei GaussNewton verkleinert.
+    # Fertig, wenn |f| unter target liegt, sonst nach NEWTON_MAX_STEPS Schritten SolveError::NotConverged.
+    # Singuläre Jacobi-Matrix: SolveError::Singular.
+  end
+end
+```
+
+Systeme mit bis zu `SMALL_SYSTEM` Unbekannten werden ohne Heap gerechnet, weil sie in inneren Schleifen liegen.
+
+### Nullstellen einer Funktion
+
+```
+class Roots
+  def find_in(Fn(f64) -> (f64, f64) f, f64 a, f64 b, f64 target) -> Result<f64, SolveError>
+    # Nullstelle von f in [a, b], wenn f(a) und f(b) verschiedene Vorzeichen haben. f liefert Wert und Ableitung.
+    # Newton, abgesichert durch Bisektion: Ein Newton-Schritt, der das Intervall verlässt, wird durch Halbieren ersetzt.
+    # Konvergiert damit immer.
+  end
+end
+```
+
+### Polynome
+
+Für Schnitte in geschlossener Form (z. B. Linie mit Torus ergibt ein Polynom vom Grad 4).
+
+```
+class Polynomial
+  f64 coefficients[]            # In Bernstein-Basis über [a, b]
+  f64 a
+  f64 b
+
+  def new(f64 power_coefficients[], f64 a, f64 b) -> Polynomial
+    # Wandelt Koeffizienten in Potenzbasis in die Bernstein-Basis über [a, b] um
+  end
+
+  def real_roots -> f64[]
+    # Alle reellen Nullstellen in [a, b], aufsteigend. Unterteilt rekursiv, solange die Bernstein-Koeffizienten das
+    # Vorzeichen wechseln, und poliert mit Roots.find_in. Mehrfache Nullstellen werden einmal geliefert.
+  end
+end
+```
+
+Warum Bernstein-Basis statt geschlossener Formeln (Cardano, Ferrari): Die geschlossenen Formeln löschen bei nahe beieinanderliegenden Nullstellen Stellen aus und verlieren Nullstellen oder erfinden welche. Die Unterteilung in Bernstein-Basis findet alle Nullstellen im Intervall und ist numerisch stabil. Nur der Grad 2 wird direkt gelöst, mit der stabilen Form der Mitternachtsformel.
+
+### Kleinste Quadrate
+
+```
+class LeastSquares
+  def solve(Matrix a, Vector b) -> Result<Vector, SolveError>
+    # x mit minimalem |a·x − b|, über QR. Für Fits (siehe Geometrie).
+  end
+end
+```
+
+### Quadratur
+
+```
+class Quadrature
+  def integrate(Fn(f64) -> f64 f, f64 a, f64 b, f64 target) -> Result<f64, SolveError>
+    # Integral von f über [a, b], adaptiv mit Gauß-Kronrod: Teilintervalle, deren Fehlerschätzung über ihrem Anteil
+    # an target liegt, werden halbiert. Höchstens QUADRATURE_MAX_INTERVALS Teilintervalle.
+  end
+
+  def integrate_2d(Fn(f64, f64) -> f64 f, Box2 region, f64 target) -> Result<f64, SolveError>
+    # Ebenso über ein Rechteck, z. B. für die Massenberechnung im Parameterraum
+  end
+end
+```
+
+### Fehler
+
+```
+enum SolveError
+  NotConverged                  # Höchstzahl der Schritte erreicht oder kein Schritt verbessert mehr
+  Singular                      # Jacobi-Matrix bzw. Gleichungssystem singulär
+end
+```
+
+## Lineare Algebra
+
+```
+class Vector
+  # Vektor beliebiger Länge
+  f64 values[]
+end
+
+class Matrix
+  # Dicht besetzte Matrix beliebiger Größe
+  usize rows
+  usize columns
+  f64 values[]                  # Zeilenweise
+
+  def cholesky -> Result<Cholesky, SolveError>
+    # Zerlegung einer symmetrischen, positiv definiten Matrix
+  end
+
+  def qr -> QR
+    # QR-Zerlegung mit Spaltenpivotisierung (Householder)
+  end
+end
+
+class SparseMatrix
+  # Dünn besetzte Matrix, Einträge in fester Reihenfolge
+
+  def cholesky -> Result<Cholesky, SolveError>
+    # Mit einer festen Reihenfolge der Unbekannten, siehe Determinismus
+  end
+end
+
+class Cholesky
+  def solve(Vector b) -> Vector
+end
+
+class QR
+  def solve(Vector b) -> Vector
+    # Lösung im Sinne kleinster Quadrate
+  end
+
+  def rank(f64 threshold) -> usize
+    # Anzahl der Diagonalelemente von R über threshold
+  end
+
+  def null_space -> Matrix
+    # Basis des Nullraums
+  end
+
+  def dependent_rows -> usize[]
+    # Zeilen, die von früheren Zeilen linear abhängen, in der Reihenfolge der Zeilen (z. B. redundante Constraints)
+  end
+end
+```
+
+```
+class Mat3
+  # Dichte 3×3-Matrix fester Größe, für Transformationen
+  f64 values[]                  # Zeilenweise, 9 Einträge
+
+  def *(Vec3 v) -> Vec3
+  def *(Mat3 other) -> Mat3
+  def transposed -> Mat3
+  def inverse -> Mat3?
+    # Leer, wenn die Determinante 0 ist
+  end
+  def determinant -> f64
+end
+```
+
+## Transformationen
+
+```
+class Transform
+  # Ähnlichkeitsabbildung: Drehung, Spiegelung, gleichmäßige Skalierung, Verschiebung
+  Mat3 linear                   # Drehung bzw. Spiegelung, mal Skalierung
+  Vec3 translation
+
+  def apply_point(Vec3 p) -> Vec3
+    # linear · p + translation
+  end
+
+  def apply_vector(Vec3 v) -> Vec3
+    # linear · v, ohne Verschiebung
+  end
+
+  def apply_normal(Vec3 n) -> Vec3
+    # Normale, normiert. Bei einer Ähnlichkeitsabbildung gleich apply_vector, normiert.
+  end
+
+  def mirror? -> bool
+    # Determinante von linear negativ. Dann dreht sich die Orientierung um (z. B. die Normale einer Surface).
+  end
+
+  def scale -> f64
+    # Skalierungsfaktor
+  end
+
+  def inverse -> Transform
+
+  def then(Transform next) -> Transform
+    # Erst self, dann next
+  end
+end
+```
+
+Warum nur Ähnlichkeitsabbildungen: Unter ihnen bleibt jeder analytische Typ derselbe Typ (ein Kreis bleibt ein Kreis, ein Zylinder ein Zylinder). Eine ungleichmäßige Skalierung macht z. B. aus einem Kreis eine Ellipse und aus einer Sphere eine Fläche, die wir nicht analytisch darstellen. Sie ist deshalb keine Transformation, sondern eine Operation, die Geometrie neu aufbaut.
+
+## Boxen
+
+```
+class Box2
+  # Achsenparalleles Rechteck, z. B. ein Parameterbereich (u, v)
+  Vec2 min
+  Vec2 max
+
+  def empty -> Box2
+    # Leere Box, neutral für union
+  end
+
+  def union(Box2 other) -> Box2
+  def contains?(Vec2 p) -> bool
+  def intersects?(Box2 other) -> bool
+  def expanded(f64 d) -> Box2
+    # Um d in jede Richtung vergrößert
+  end
+end
+
+class Box3
+  # Achsenparalleler Quader im Raum, z. B. eine Bounding Box
+  Vec3 min
+  Vec3 max
+
+  # Methoden wie Box2, zusätzlich:
+  def diagonal -> f64
+    # Länge der Raumdiagonale, Maß für die Größe
+  end
+end
+```
+
+## Vektoren
+
+```
+class Vec2<N: Number = f64>
+  N x
+  N y
+
+  def +(Vec2 other) -> Vec2
+  def -(Vec2 other) -> Vec2
+  def *(N factor) -> Vec2
+  def dot(Vec2 other) -> N
+  def cross(Vec2 other) -> N
+    # z-Komponente des Kreuzprodukts, positiv, wenn other links von self liegt
+  end
+  def length -> N
+  def normalized -> Vec2?
+    # Leer, wenn die Länge 0 ist
+  end
+end
+
+class Vec3<N: Number = f64>
+  N x
+  N y
+  N z
+
+  def +(Vec3 other) -> Vec3
+  def -(Vec3 other) -> Vec3
+  def *(N factor) -> Vec3
+  def dot(Vec3 other) -> N
+  def cross(Vec3 other) -> Vec3
+  def length -> N
+  def dist(Vec3 other) -> N
+  def normalized -> Vec3?
+    # Leer, wenn die Länge 0 ist
+  end
+end
+```
+
+Punkte und Richtungen haben denselben Typ. Ob ein `Vec3` ein Punkt oder eine Richtung ist, entscheidet die Verwendung, z. B. `Transform.apply_point` bzw. `apply_vector`.
+
+Die Vektoren sind generisch über den Zahlentyp, damit dieselbe Auswertung mit `f64` und mit `Dual` läuft (siehe [Exakte Ableitungen](sketch.md#exakte-ableitungen)). `Vec3` ohne Typparameter heißt `Vec3<f64>`.
+
+## Zahlentyp
+
+```
+trait Number
+  # Was eine Zahl können muss, damit Auswertungen generisch geschrieben werden können
+  def +(Self other) -> Self
+  def -(Self other) -> Self
+  def *(Self other) -> Self
+  def /(Self other) -> Self
+  def sqrt -> Self
+  def sin -> Self
+  def cos -> Self
+  def atan2(Self x) -> Self
+  def value -> f64
+    # Der Wert ohne Ableitungen
+  end
+end
+
+class Dual implements Number
+  # Zahl mit Ableitungen nach den Unbekannten (Forward-Mode Automatic Differentiation)
+  f64 value
+  f64 derivatives[]             # Eine Ableitung pro Unbekannter
+
+  def variable(f64 value, usize index, usize count) -> Dual
+    # Unbekannte Nummer index von count: Ableitung 1 an Stelle index, sonst 0
+  end
+end
+```
+
+`f64` implementiert `Number` ebenfalls. Die Rechenregeln von `Dual` sind die der Ableitung, z. B. (a, a') · (b, b') = (a·b, a'·b + a·b').
+
+## Konstanten
+
+Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) liegen ebenfalls hier, sind aber im Toleranzmodell beschrieben.
+
+| Konstante | Wert | Bedeutung |
+|---|---|---|
+| `GN_MAX_STEPS` | 60 | Höchstzahl der Schritte von Gauß-Newton |
+| `GN_DAMPING` | 10⁻¹⁰ | Dämpfung λ relativ zur größten Diagonale. Ohne sie wäre die Matrix bei redundanten, aber widerspruchsfreien Gleichungen singulär. Klein, damit sie die Lösung nicht merklich verschiebt. |
+| `GN_SHRINK` | 0,5 | Faktor, um den ein Schritt verkleinert wird, wenn er das Residuum nicht kleiner macht |
+| `GN_MAX_SHRINKS` | 30 | Höchstzahl der Verkleinerungen eines Schritts. Danach (0,5³⁰ ≈ 10⁻⁹) ändert der Schritt praktisch nichts mehr. |
+| `SPARSE_THRESHOLD` | 200 | Anzahl der Unbekannten, ab der dünn besetzt gerechnet wird |
+| `NEWTON_MAX_STEPS` | offen | Höchstzahl der Schritte von Newton. Newton verdoppelt nahe der Lösung die Zahl der richtigen Stellen pro Schritt, von einem guten Startwert reichen also wenige Schritte. Die Grenze fängt schlechte Startwerte ab. |
+| `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve, das größte häufige System. |
+| `QUADRATURE_MAX_INTERVALS` | offen | Höchstzahl der Teilintervalle der adaptiven Quadratur |
+
+## Offene Fragen
+
+- Wie viele Ableitungen ein `Dual` trägt: fest (generisch über die Anzahl, ohne Heap) oder beliebig viele. Eine Gleichung des Sketches hängt nur von wenigen Unbekannten ab.
+- Ob die Determinismus-Regeln für den ganzen Kernel gelten oder nur für die Numerik und den Sketch (siehe [Offene Fragen im Sketch](sketch.md#offene-fragen)).
+- Wo exakt gerechnet wird (exakte oder adaptive Prädikate), siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen).
+- Ob eine Intervallarithmetik gebraucht wird, z. B. für sichere Schranken der Krümmung beim Bau einer [OffsetSurface](geometrie.md#offset).
+- Die Ordnung der Gauß-Kronrod-Regel der Quadratur.
+- Ob der [Cache](cache.md) in der Numerik liegt oder in einem eigenen Modul darunter.

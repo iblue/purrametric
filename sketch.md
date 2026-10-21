@@ -1,6 +1,6 @@
 # Sketch
 
-Sketches und ihr Solver gehören zum Kernel, als eigenes Modul (z. B. eigener Crate in Rust). Der Sketch hängt nur von dem ab, was er braucht (Teile der [geometrischen Algorithmen](schichtenmodell.md#geometrische-algorithmen), [Geometrie](geometrie.md), Numerik), nicht von Topologie und den Schichten darüber (siehe [Schichtenmodell](schichtenmodell.md#sketch)).
+Sketches und ihr Solver gehören zum Kernel, als eigenes Modul (z. B. eigener Crate in Rust). Der Sketch hängt nur von dem ab, was er braucht (Teile der [geometrischen Algorithmen](schichtenmodell.md#geometrische-algorithmen), [Geometrie](geometrie.md), [Numerik](numerik.md)), nicht von Topologie und den Schichten darüber (siehe [Schichtenmodell](schichtenmodell.md#sketch)).
 
 Damit lässt er sich für sich allein kompilieren und z. B. als WebAssembly im Frontend ausführen, während der übrige Kernel im Backend läuft. Wo er läuft, wird beim Ausliefern entschieden, nicht in der Architektur.
 
@@ -271,15 +271,10 @@ dx = −W⁻¹ Jᵀ (J W⁻¹ Jᵀ + λI)⁻¹ r
 
 ### Konstanten
 
-Die Parameter des Solvers sind Konstanten im Code, keine Zahlen, die in den Algorithmen stehen. Die Parameter des Verfahrens selbst liegen in der Numerik, weil das Verfahren dort liegt. Was nur den Sketch betrifft, liegt im Sketch.
+Die Parameter des Solvers sind Konstanten im Code, keine Zahlen, die in den Algorithmen stehen. Die Parameter des Verfahrens selbst liegen in der [Numerik](numerik.md#konstanten), weil das Verfahren dort liegt. Was nur den Sketch betrifft, liegt im Sketch:
 
 | Konstante | Wert | Definiert in |
 |---|---|---|
-| Höchstzahl der Schritte | 60 | Numerik |
-| Dämpfung λ, relativ zur größten Diagonale | 10⁻¹⁰ | Numerik |
-| Anzahl der Unbekannten, ab der dünn besetzt (sparse) gerechnet wird | 200 | Numerik |
-| Faktor, um den ein Schritt verkleinert wird, wenn er das Residuum nicht kleiner macht | 0,5 | Numerik |
-| Höchstzahl der Verkleinerungen eines Schritts. Danach (0,5³⁰ ≈ 10⁻⁹) ändert der Schritt praktisch nichts mehr. | 30 | Numerik |
 | Gewicht eines gezogenen Punkts | 10⁴ | Sketch |
 | Zuschlag für Längen in Divisoren der Residuen | 10⁻⁴ × Sketch-Zielgenauigkeit | Sketch |
 

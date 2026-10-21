@@ -60,7 +60,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
 | [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
-| Numerik | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
+| [Numerik](numerik.md) | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
 
 Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch nicht festgelegt.
 
@@ -137,7 +137,7 @@ Prozedurale Geometrie (z. B. eine Schnittkurve) darf zum Auswerten ihrer eigenen
 
 ## Numerik
 
-Name im Code: `Numerics`.
+Name im Code: `Numerics`. Siehe [Numerik](numerik.md).
 
 Allgemeine numerische Grundlagen, die schon die Geometrie und die geometrischen Algorithmen brauchen (z. B. einen Solver für die Projektion eines Punkts auf eine Kurve): Vektoren, Matrizen, Transformationen, lineare Gleichungssysteme, Newton-Verfahren, Nullstellensuche, Quadratur. Außerdem die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) (Einheit, Modellraum, Auflösungen). Die Numerik weiß nichts von Kurven, Flächen oder Topologie.
 

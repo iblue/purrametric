@@ -95,7 +95,7 @@ Damit dieselbe Frage nicht zweimal unterschiedlich beantwortet wird, merken sich
 
 ## Globale Genauigkeit
 
-Feste Konstanten in der [Numerik](schichtenmodell.md#numerik):
+Feste Konstanten in der [Numerik](numerik.md):
 
 | Konstante | Wert | Bedeutung |
 |---|---|---|

@@ -32,6 +32,9 @@ end
 - **`self`** ist das Objekt, auf dem die Methode aufgerufen wird.
 - **`new`** ist der Konstruktor: `def new(…) -> Something` in der Klasse, Aufruf als `Something.new(…)`. Kann der Konstruktor scheitern, gibt er ein `Result` zurück.
 - **`#`** leitet einen Kommentar ein. Eine Methode, deren Rumpf nur aus Kommentaren besteht, ist beschrieben, aber ihr Algorithmus noch nicht ausgeschrieben.
+- **Operatoren** sind Methoden mit dem Operator als Namen, z. B. `def +(Vec3 other) -> Vec3`, Aufruf als `a + b`.
+- **Überladen:** Operatoren dürfen nach dem Typ des Arguments überladen werden, z. B. `def *(Vec3 v) -> Vec3` und `def *(Mat3 other) -> Mat3` in `Mat3`. Methoden nicht: Methoden mit verschiedenen Parametertypen bekommen verschiedene Namen, z. B. `apply_point` und `apply_vector`. Das lässt sich in jeder gängigen Sprache umsetzen (in Rust z. B. über mehrere Implementierungen von `Mul`, gewöhnliche Methoden lassen sich dort nicht überladen).
+- **Nur Signatur:** Eine Methode ohne Rumpf und ohne `end` ist nur deklariert, ihre Bedeutung ergibt sich aus Name und Typen.
 - **`...`** steht für ausgelassene Zeilen, z. B. weitere Arme eines `match`.
 
 ## Enums
@@ -116,4 +119,7 @@ Ob ein Callback generisch oder dynamisch übergeben wird, unterscheidet der Pseu
 | `(A, B)` | Tupel aus einem Wert vom Typ `A` und einem vom Typ `B` | `Fn(f64) -> (f64, f64)` |
 | `Fn(A) -> R` | Callback, siehe [Callbacks](#callbacks) | `Fn() -> T build` |
 | `Name<A, B>` | Generische Klasse mit den Typparametern `A` und `B` | `class Arena<I, T>`, Verwendung: `Arena<FaceId, Face> faces` |
+| `Name<N: Trait>` | Typparameter, der den Trait implementieren muss | `Vec3<N: Number>` |
+| `Name<N = f64>` | Typparameter mit Vorgabe. `Vec3` ohne Typparameter heißt dann `Vec3<f64>`. | `class Vec3<N: Number = f64>` |
+| `Self` | In einem Trait: der Typ, der ihn implementiert | `def +(Self other) -> Self` |
 | `Result<T, E>` | Entweder ein Wert vom Typ `T` oder ein Fehler vom Typ `E` | `Result<OffsetSurface, OffsetError>` |
