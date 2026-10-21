@@ -70,7 +70,7 @@ value class ConstraintId
 end
 ```
 
-Wie in der Topologie liegen die Objekte in [Arenas](topologie.md#arena), adressiert über eigene ID-Typen.
+Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen.
 
 ### Sketch
 

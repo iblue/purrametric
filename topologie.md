@@ -84,7 +84,7 @@ Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 - Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht.
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden des Bodys geändert werden, die beide Richtungen gemeinsam pflegen.
-- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet. Innerhalb einer Operation bleiben IDs daher stabil. Am Ende einer Operation kann der Body verdichtet werden (`compact`). Das ergibt einen neuen Body, in dem alle IDs neu vergeben sind.
+- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet. Innerhalb einer Operation bleiben IDs daher stabil. Ein Body kann verdichtet werden (`compact`). Das ergibt einen neuen Body, in dem alle IDs neu vergeben sind. Weil der neue Body danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
 - Für Verweise, die eine Operation überdauern müssen (z. B. eine vom Anwender ausgewählte Edge), werden keine IDs verwendet, sondern Namen (Topological Naming, noch nicht spezifiziert).
 
 ### Arenas zentral im Body
@@ -96,7 +96,7 @@ Begründung:
 - Edges und Vertices haben keinen eindeutigen Elternteil (eine Edge gehört zu zwei Faces, ein Vertex zu vielen Edges). Sie müssten ohnehin zentral liegen, ein reiner Baum ist nicht möglich.
 - Eine ID ist eine einzelne Zahl und ändert sich nicht, wenn das Objekt den Elternteil wechselt. Topologie-Operationen hängen ständig um (Face teilen, Faces verschmelzen, Shells zwischen Islands verschieben). Bei Arrays in den Eltern wären IDs Pfade (z. B. Face 3, Loop 1, Lane 2), die sich bei jedem Umhängen ändern und überall nachgezogen werden müssten.
 - Alle Objekte eines Typs lassen sich direkt durchlaufen.
-- Kopieren und Speichern eines Bodys bedeutet, seine Arenas zu kopieren.
+- Kopieren eines Bodys bedeutet, seine Arenas zu klonen. Das kostet O(1), unveränderte Teile werden geteilt (siehe [Arena](arena.md)).
 
 Verworfene Alternative: Arrays bei den direkten Eltern. Vorteil wäre, dass Löschen automatisch rekursiv ist und Kinder im Speicher beieinander liegen. Die Nachteile (Pfad-IDs, Umnummerieren beim Umhängen, Mischform für Edges und Vertices) betreffen aber jede Operation.
 
@@ -173,7 +173,7 @@ Innerhalb einer Operation hebt man IDs auf und benutzt Handles nur kurz.
 
 ## Klassen
 
-Notation: `T?` ist ein optionaler Wert vom Typ `T`, kann also `T` oder `None` bzw `NULL` sein. Also "kein Wert". `Arena<I, T>` ist ein Array von `T`, das über IDs vom Typ `I` adressiert wird, eine generische Klasse, siehe weiter unten.
+Notation: `T?` ist ein optionaler Wert vom Typ `T`, kann also `T` oder `None` bzw `NULL` sein. Also "kein Wert". `Arena<I, T>` ist ein Array von `T`, das über IDs vom Typ `I` adressiert wird, eine generische Klasse, siehe [Arena](arena.md).
 
 Die Geometrie-Klassen `Surface`, `Curve`, `PCurve` und `Point` werden hier nicht spezifiziert, siehe [Geometrie](geometrie.md).
 
@@ -213,30 +213,7 @@ end
 
 ### Arena
 
-Eine Instanzen-Klasse, in Programmiersprachen, die das nicht können, also eine Klasse pro ID-Typ (VertexArena mit VertexId, EdgeArena mit EdgeId usw.)
-
-```
-class Arena<I, T>
-  T? items[]   # Index = ID. Gelöschte Plätze sind leer (also NULL/None/nil)
-  u32 live     # Anzahl belegter Plätze (u32 hier, weil IDs auch u32 sind, dementsprechend größer sinnlos)
-
-  def insert!(move T item) -> I
-    # Hängt item hinten an und gibt seine ID zurück
-  end
-
-  def remove!(I id) -> T
-    # Leert den Platz von id und gibt das Objekt zurück. Die ID wird nicht wiederverwendet.
-  end
-
-  def get(I id) -> &T
-    # Gibt das Objekt zu id zurück. Fehler, wenn der Platz leer ist.
-  end
-
-  def move compact -> (Arena<I, T>, I?[])
-    # Entfernt die leeren Plätze. Gibt die neue Arena und die Zuordnung alte ID → neue ID zurück (leer für gelöschte Objekte).
-  end
-end
-```
+`Arena<I, T>` ist ein Array von `T`, adressiert über IDs vom Typ `I`. Eine neue Version teilt alle unveränderten Teile mit der alten, Klonen kostet O(1). Aufbau, Methoden und Implementierung: siehe [Arena](arena.md).
 
 ### Body
 
@@ -269,7 +246,7 @@ class Body
   end
 
   def move compact -> Body
-    # Verdichtet alle Arenas (Arena.compact) und schreibt alle Verweise auf die neuen IDs um. Alle IDs ändern sich.
+    # Verdichtet alle Arenas (Arena.compact) und schreibt alle Verweise auf die neuen IDs um. Alle IDs ändern sich, und der neue Body teilt nichts mehr mit anderen Versionen.
   end
 end
 ```

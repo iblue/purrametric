@@ -154,7 +154,7 @@ Eine Value Class ist klein und liegt nicht auf dem Heap. Ihre Werte werden bei j
 
 ### Rückgabewerte
 
-Ohne Markierung gibt eine Methode einen eigenen Wert zurück, der dem Aufrufer gehört. `-> &T` gibt eine Reference in `self` zurück. Sie ist nur gültig, solange `self` existiert und nicht verändert wird (in Rust über eine Lifetime, die an `self` gebunden ist).
+Ohne Markierung gibt eine Methode einen eigenen Wert zurück, der dem Aufrufer gehört. `-> &T` gibt eine Reference in `self` zurück. Sie ist nur gültig, solange `self` existiert und nicht verändert wird (in Rust über eine Lifetime, die an `self` gebunden ist). `-> &mut T` gibt eine exklusive Reference zum Schreiben zurück und kommt nur bei Methoden mit `!` vor, z. B. `Arena.get_mut!`.
 
 ### Attribute
 

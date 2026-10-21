@@ -14,5 +14,6 @@ Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basi
 
 Allgemein:
 
+- [Arena](arena.md)
 - [Cache](cache.md)
 - [Pseudocode](pseudocode.md)
