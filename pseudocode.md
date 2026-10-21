@@ -109,17 +109,78 @@ Eine Methode kann auch direkt mit ihrem Namen übergeben werden, z. B. `fit.get_
 
 Ob ein Callback generisch oder dynamisch übergeben wird, unterscheidet der Pseudocode nicht. Siehe dazu [Kosten von Callbacks](schichtenmodell.md#kosten-von-callbacks).
 
+## Übergabe von Werten
+
+Die Signatur legt fest, ob eine Methode einen Wert liest, verändert oder verbraucht. Ohne Markierung wird nur gelesen, weil das der häufigste Fall ist. Markiert werden nur die Ausnahmen.
+
+### Parameter
+
+| Notation | Bedeutung | Aufrufer danach | z. B. in Rust |
+|---|---|---|---|
+| `Body other` | nur lesen | `other` ist unverändert | `&Body` |
+| `mut Body other` | lesen und verändern, exklusiv: Solange die Methode läuft, greift niemand sonst auf `other` zu | sieht die Änderung | `&mut Body` |
+| `move Body other` | verbrauchen: `other` geht in den Besitz der Methode über | darf `other` nicht mehr verwenden | `Body` |
+
+### self
+
+| Notation | Bedeutung | z. B. in Rust |
+|---|---|---|
+| `def faces -> …` | liest `self` | `&self` |
+| `def reverse_shell!(ShellId shell)` | braucht exklusiven Zugriff auf `self`, meist um es zu verändern (z. B. auch `lane_mut!`, das einen schreibenden Handle liefert). Das `!` gehört wie das `?` zum Namen. | `&mut self` |
+| `def move compact -> Body` | verbraucht `self` | `self` |
+
+### Wann verbraucht wird
+
+Eine Methode verbraucht einen Wert, wenn sie ihn nur umbaut (z. B. `compact`) oder ihn speichert (z. B. `Arena.insert!(move T item)`). Methoden, die ein neues Ergebnis aufbauen (z. B. `boolean`), lesen nur.
+
+Begründung: Klont eine lesende Methode `self` und baut die Kopie um, wird die Kopie immer ausgeführt, auch wenn der Aufrufer das Original danach nicht mehr verwendet. Der Compiler spart sie nicht ein (in Rust nachgemessen: Faktor 25 bei einem `compact`). Nur die Signatur vermeidet die Kopie. Wer das Original behalten will, klont es selbst, und die Kosten stehen sichtbar an der Aufrufstelle:
+
+```
+small = body.compact          # body ist danach nicht mehr verwendbar
+small = body.clone.compact    # body bleibt erhalten
+```
+
+### Value Classes
+
+```
+value class Vec3
+  f64 x
+  f64 y
+  f64 z
+end
+```
+
+Eine Value Class ist klein und liegt nicht auf dem Heap. Ihre Werte werden bei jeder Übergabe und Zuweisung kopiert, `mut` und `move` kommen bei ihnen nicht vor. Dasselbe gilt für die intrinsischen Datentypen (`f64`, `u32`, `bool`, …). In Rust entspricht das einem Typ mit `Copy`. Eine generische Value Class ist nur dann ein Wert, wenn ihre Typparameter es sind: `Vec3<f64>` wird kopiert, `Vec3<Dual>` nicht, weil `Dual` ein Array beliebiger Länge enthält.
+
+### Rückgabewerte
+
+Ohne Markierung gibt eine Methode einen eigenen Wert zurück, der dem Aufrufer gehört. `-> &T` gibt eine Reference in `self` zurück. Sie ist nur gültig, solange `self` existiert und nicht verändert wird (in Rust über eine Lifetime, die an `self` gebunden ist).
+
+### Attribute
+
+Ein Attribut besitzt seinen Wert. Davon gibt es zwei Ausnahmen:
+
+| Notation | Bedeutung | z. B. in Rust |
+|---|---|---|
+| `Shared<T> x` | Geteilter Besitz: Mehrere Objekte verweisen auf denselben unveränderlichen Wert, freigegeben wird er mit dem letzten Verweis (Reference Counting). Weil der Wert unveränderlich ist, darf er auch zwischen Threads geteilt werden. | `Arc<T>` |
+| `&T x`, `&mut T x` | Geborgt: Das Objekt verweist nur für kurze Zeit auf einen Wert, der jemand anderem gehört, lesend bzw. exklusiv schreibend. Es darf nicht länger leben als der Wert. Nur für Handles, z. B. `&Body body` in `LaneRef`. | `&'a T`, `&'a mut T` |
+
+Geometrie wird über `Shared<T>` in den Varianten ihrer Enums geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)), deshalb steht an Attributen vom Typ `Surface`, `Curve` oder `PCurve` kein `Shared`.
+
 ## Typen
 
 | Notation | Bedeutung | Beispiel |
 |---|---|---|
 | `T?` | Optionaler Wert vom Typ `T`, der leer sein kann. Nicht zu verwechseln mit Methodennamen wie `below?`, die ein `bool` zurückgeben. | `VertexId? start` |
 | `T x[]` | Attribut oder Parameter: Array beliebiger Länge | `f64 x[]` |
+| `T x[n]` | Attribut: Array fester Länge `n`, liegt nicht auf dem Heap | `f64 values[9]` in `Mat3` |
 | `T[]` | Rückgabetyp: Array beliebiger Länge | `def regions -> Region[]` |
 | `(A, B)` | Tupel aus einem Wert vom Typ `A` und einem vom Typ `B` | `Fn(f64) -> (f64, f64)` |
 | `Fn(A) -> R` | Callback, siehe [Callbacks](#callbacks) | `Fn() -> T build` |
 | `Name<A, B>` | Generische Klasse mit den Typparametern `A` und `B` | `class Arena<I, T>`, Verwendung: `Arena<FaceId, Face> faces` |
 | `Name<N: Trait>` | Typparameter, der den Trait implementieren muss | `Vec3<N: Number>` |
-| `Name<N = f64>` | Typparameter mit Vorgabe. `Vec3` ohne Typparameter heißt dann `Vec3<f64>`. | `class Vec3<N: Number = f64>` |
+| `Name<N = f64>` | Typparameter mit Vorgabe. `Vec3` ohne Typparameter heißt dann `Vec3<f64>`. | `value class Vec3<N: Number = f64>` |
 | `Self` | In einem Trait: der Typ, der ihn implementiert | `def +(Self other) -> Self` |
 | `Result<T, E>` | Entweder ein Wert vom Typ `T` oder ein Fehler vom Typ `E` | `Result<OffsetSurface, OffsetError>` |
+| `&T` | Rückgabetyp: Reference in `self`, siehe [Rückgabewerte](#ruckgabewerte). Attribut: geborgt, siehe [Attribute](#attribute). | `def get(I id) -> &T` |
+| `Shared<T>` | Geteilter Besitz eines unveränderlichen Werts, siehe [Attribute](#attribute) | `Nurbs(Shared<NurbsSurface>)` in `Surface` |
