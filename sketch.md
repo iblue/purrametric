@@ -314,7 +314,7 @@ Nach dem Lösen wird die Jacobi-Matrix zerlegt (QR mit Spaltenpivotisierung):
 | Schnitte von Kurven (für `trim`, `extend` und `regions`) | Geometrische Algorithmen |
 | Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen, Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
 
-Der Solver der Numerik weiß nichts von Sketches. Er bekommt die Residuen über einen Callback (siehe [Schichtenmodell](schichtenmodell.md#extensions)) und kann deshalb auch für andere Gleichungssysteme verwendet werden.
+Der Solver der Numerik weiß nichts von Sketches. Er bekommt die Residuen über einen Callback (siehe [Callbacks](pseudocode.md#callbacks)) und kann deshalb auch für andere Gleichungssysteme verwendet werden.
 
 Der Solver ist deterministisch: keine Threads, keine Reihenfolgen, die nicht festliegen (z. B. beim Durchlaufen einer `HashMap`), eine feste Reihenfolge der Unbekannten bei der Sparse-Zerlegung.
 

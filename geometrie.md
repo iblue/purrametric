@@ -67,7 +67,7 @@ Gespeichert, von der Topologie referenziert und an die oberen Schichten weiterge
 
 Warum:
 
-- **Die oberen Schichten fügen Operationen hinzu, keine Typen.** Projektion, Schnitte, Annäherung, Erkennen von Formen liegen über der Geometrie und brauchen den konkreten Typ. Mit dem Enum ist das ein `match` in der oberen Schicht (als [Extension](schichtenmodell.md#extensions)), ohne dass die Geometrie davon weiß. Mit einem Trait-Objekt bliebe der oberen Schicht nur ein Downcast.
+- **Die oberen Schichten fügen Operationen hinzu, keine Typen.** Projektion, Schnitte, Annäherung, Erkennen von Formen liegen über der Geometrie und brauchen den konkreten Typ. Mit dem Enum ist das ein `match` in der oberen Schicht (als [Extension](pseudocode.md#extensions)), ohne dass die Geometrie davon weiß. Mit einem Trait-Objekt bliebe der oberen Schicht nur ein Downcast.
 - **Operationen auf zwei Objekten**: Ein Schnitt hängt vom Typ beider Partner ab. Mit dem Enum steht die Unterscheidung an einer Stelle, jedes ungeordnete Paar ist einmal implementiert (siehe [Geometrische Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces)).
 - **Vollständigkeit**: Bei einem `match` ohne Platzhalter meldet der Compiler jede Stelle, die einen neuen Typ noch nicht behandelt.
 

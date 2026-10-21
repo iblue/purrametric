@@ -14,11 +14,7 @@ Verboten ist, dass eine untere Schicht eine konkrete Klasse einer oberen Schicht
 
 ### Extensions
 
-Die Schichten beschreiben Abhängigkeiten, nicht die Aufrufsyntax. Eine obere Schicht darf Typen unterer Schichten um Methoden erweitern, solange die untere Schicht davon nichts weiß. So schreibt man `a.boolean(b, op)` oder `body.lane(l).tangent(t)`, obwohl `Body` und `LaneRef` zur Topologie gehören und Boolean bzw. Tangente zu den Operationen bzw. zur orientierten Geometrie.
-
-Umgesetzt wird das über Extensions (z. B. Traits in Rust, Extension Methods in C#). Hat die gewählte Sprache keine Extensions, bietet eine Facade ganz oben die Methoden aller Schichten an.
-
-**Regel für die API:** Methoden statt freier Funktionen, also `body_a.intersection(body_b)` statt `intersect_body(body_a, body_b)`. Methoden aus höheren Schichten werden überwiegend als Extensions geschrieben. So liest sich der Aufruf wie eine Methode des Objekts, und der Code liegt trotzdem in der Schicht, zu der er gehört.
+Eine obere Schicht darf Typen unterer Schichten um Methoden erweitern, ohne dass die untere Schicht davon weiß. So schreibt man `a.boolean(b, op)`, obwohl `Body` zur Topologie gehört und Boolean zu den Operationen. Die API bevorzugt solche Methoden gegenüber freien Funktionen, siehe [Extensions](pseudocode.md#extensions).
 
 ### Kosten von Callbacks
 
@@ -107,7 +103,7 @@ Beispiele:
 | `FaceRef.normal(Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
 | `EdgeRef.point(f64 t) -> Point` | Punkt auf der Edge | – |
 
-Die Methoden hängen als [Extensions](#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `body.lane(l).tangent(t)`. Über den Handle haben sie den Body, ohne dass er übergeben werden muss.
+Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `body.lane(l).tangent(t)`. Über den Handle haben sie den Body, ohne dass er übergeben werden muss.
 
 Begründung: Würde jede Operation und jede Auswertung die Orientierung selbst anwenden, wäre ein vergessenes Vorzeichen ein Fehler, der erst bei bestimmten Körpern auffällt. Kernel trennen ebenfalls reine Topologie (`TopoDS`) von der Verbindung zur Geometrie (`BRep_Tool`, `BRepAdaptor` usw.), wenden die Orientierung dort aber nicht überall an.
 

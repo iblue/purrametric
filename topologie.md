@@ -115,7 +115,7 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 ### Zugriff
 
-Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `a.boolean(Body b, BoolOp op) -> Body` (als Extension, siehe [Schichtenmodell](schichtenmodell.md#extensions)).
+Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `a.boolean(Body b, BoolOp op) -> Body` (als Extension, siehe [Schichtenmodell](pseudocode.md#extensions)).
 
 | Was | Lesen | Schreiben |
 |---|---|---|

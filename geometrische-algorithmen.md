@@ -4,7 +4,7 @@ Schnitte, Projektionen und das Erzeugen von Geometrie auf unbeschnittenen Kurven
 
 ## Aufrufform
 
-Die Algorithmen hängen als [Extensions](schichtenmodell.md#extensions) an den Enums der [Geometrie](geometrie.md#darstellung), z. B. `surface_a.intersect(surface_b, region, hints, tol)`, `curve.intersect(surface, …)` oder `surface.project(point)`. Die Geometrie weiß davon nichts.
+Die Algorithmen hängen als [Extensions](pseudocode.md#extensions) an den Enums der [Geometrie](geometrie.md#darstellung), z. B. `surface_a.intersect(surface_b, region, hints, tol)`, `curve.intersect(surface, …)` oder `surface.project(point)`. Die Geometrie weiß davon nichts.
 
 Jede Extension unterscheidet die Typen mit einem `match`:
 
