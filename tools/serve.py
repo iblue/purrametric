@@ -85,14 +85,14 @@ PAGE = """<!doctype html>
 TOKEN = re.compile(
     r"(?P<co>#[^\n]*)"
     r'|(?P<st>"[^"\n]*")'
-    r"|(?P<kw>\b(?:class|enum|trait|extension|implements|match|def|end|if|elsif|else|unless|while|for|in|do|return|and|or|not|true|false|self|nil)\b)"
+    r"|(?P<kw>\bvalue(?=\s+class\b)|\b(?:class|enum|trait|extension|implements|match|def|end|if|elsif|else|unless|while|for|in|do|return|and|or|not|true|false|self|nil)\b)"
     r"|(?P<pr>\b(?:bool|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|char|str)\b)"
     r"|(?P<fn>(?<=def )[a-z_][A-Za-z0-9_]*[?!]?)"
     r"|(?P<ty>\b[A-Z][A-Za-z0-9_]*)"
     r"|(?P<nu>\b\d+(?:\.\d+)?\b)"
 )
 CODE = re.compile(r'<pre><code(?: class="language-([\w-]+)")?>(.*?)</code></pre>', re.S)
-PSEUDO_START = re.compile(r"\s*(class|enum|trait|extension|def)\b")
+PSEUDO_START = re.compile(r"\s*(value\s+class|class|enum|trait|extension|def)\b")
 
 
 def slug(value, separator):
@@ -111,7 +111,7 @@ def highlight(text):
 
 
 def highlight_blocks(body):
-    # Hervorgehoben werden Blöcke mit Sprache "pseudo" und Blöcke ohne Sprache, die mit class, enum, trait, extension oder def beginnen
+    # Hervorgehoben werden Blöcke mit Sprache "pseudo" und Blöcke ohne Sprache, die mit value class, class, enum, trait, extension oder def beginnen
     def repl(m):
         lang, code = m.group(1), html.unescape(m.group(2))
         if lang == "pseudo" or (lang is None and PSEUDO_START.match(code)):

@@ -46,14 +46,14 @@ Topologie  Geometrische Algorithmen  ←  Sketch      Sketches und ihr Solver
            ↓
         Numerik                   Vektoren, Matrizen, Newton-Verfahren, Nullstellen, Quadratur
 
-Namen                             Name und Token, verwendet von Topologie, Sketch und Features
+Namen                             Name, Glieder, Relation und Abgleich, verwendet von Topologie, Sketch und Features
 ```
 
-Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt. Die [Namen](naming.md#aufbau) sind ein eigenes Modul ohne Abhängigkeiten, nur Daten, das Topologie, Sketch und Features verwenden.
+Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt. Die [Namen](naming.md#namen) sind ein eigenes Modul ohne Abhängigkeiten, nur Daten, das Topologie, Sketch und Features verwenden.
 
 | Schicht | Inhalt | Kennt |
 |---|---|---|
-| [Features](#features) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Faces, Edges und Vertices, Regenerierung | alles darunter, auch den Sketch |
+| [Features](#features) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
 | Operationen | Erzeugen und Verändern von Bodies | Auswertung und alles darunter |
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
@@ -63,7 +63,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
 | [Geometrie](geometrie.md) | Kurven und Flächen und ihre Auswertung (Punkt, Tangente, Normale) in ihrer eigenen Parametrisierung | Numerik |
 | [Numerik](numerik.md) | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
-| [Namen](naming.md#aufbau) | `Name` und `Token` für das Topological Naming, nur Daten | nichts |
+| [Namen](naming.md#namen) | `Name`, `Token`, Glieder und Gruppen für das Topological Naming, dazu Relation und Abgleich, die nur auf Namen arbeiten | nichts |
 
 Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch nicht festgelegt.
 

@@ -120,6 +120,12 @@ In A ist 24 leer, in B ist 16 leer. Beide Zugriffe sind Fehler.
 
 `remove!` leert den Platz wie eine Änderung. Die ID bleibt verbraucht und wird nie wieder vergeben. Wird dabei ein Blatt ganz leer, wird es aus dem Elternknoten entfernt, und ein innerer Knoten ohne Kinder ebenso. Sonst bleibt der leere Platz im Blatt und kostet den Speicher eines Objekts, bis `compact` aufgerufen wird.
 
+### Vergleichen
+
+`diff` liefert die Plätze, in denen sich eine Version von einer älteren derselben Familie unterscheidet, z. B. damit das [Naming](naming.md#ablauf) am Ende eines Features nur die geänderten Objekte bearbeitet. Es geht beide Bäume gleichzeitig von der Wurzel ab. Zeigen beide auf denselben Knoten, ist der ganze Teilbaum unverändert und wird übersprungen. Sonst werden die Kinder verglichen, im Blatt jeder Platz: leer in der älteren und belegt in der neuen Version ist `Added`, umgekehrt `Removed`, belegt in beiden ist `Changed`, wenn die Objekte verschieden sind. Verglichen werden die Objekte mit `==`, weil ein kopiertes Blatt auch die Objekte enthält, die sich nicht geändert haben. Hat die neue Version mehr Ebenen, wird die ältere so behandelt, als wäre ihre Wurzel das erste Kind (so wächst der Baum beim [Anhängen](#anhangen)).
+
+Der Aufwand ist O(geänderte Blätter · (`ARENA_LEAF_WIDTH` + Höhe)), unabhängig von der Größe der Arena, weil Path Copying genau die Blätter und Knoten kopiert, in denen sich etwas geändert hat.
+
 ### Freigeben
 
 Wird eine Version verworfen, gibt der Compiler ihre Wurzel frei (in Rust über automatisch eingefügte `drop`-Aufrufe). Das zählt die Zähler der Kinder herunter. Knoten, die noch eine andere Version benutzt, bleiben. Alle anderen werden freigegeben, rekursiv bis zu den Objekten. Der Zähler der Familie wird mit ihrer letzten Version freigegeben. Es gibt weder einen Garbage Collector noch einen expliziten Aufruf zum Aufräumen.
@@ -196,6 +202,21 @@ class Arena<I: Id, T>
   def same_version?(Arena<I, T> other) -> bool
     # Wahr, wenn beide zur selben Familie gehören und denselben Baum teilen, also eine ein unveränderter Klon der anderen ist
   end
+
+  def same_family?(Arena<I, T> other) -> bool
+    # Wahr, wenn beide zur selben Familie gehören, also denselben Zähler next_id teilen
+  end
+
+  def diff(Arena<I, T> older) -> ArenaChange<I>[]
+    # Alle Plätze, in denen sich self von older unterscheidet, in aufsteigender Reihenfolge der ID, als Iterator.
+    # older muss zur selben Familie gehören. Teilbäume, die beide teilen, werden übersprungen. Siehe Vergleichen.
+  end
+end
+
+enum ArenaChange<I>
+  Added(I id)      # In older leer, in self belegt
+  Removed(I id)    # In older belegt, in self leer
+  Changed(I id)    # In beiden belegt, die Objekte sind verschieden
 end
 
 class ArenaLeaf<T>
@@ -213,7 +234,7 @@ enum ArenaRoot<T>
 end
 ```
 
-In Sprachen ohne Generics gibt es eine Arena-Klasse pro ID-Typ (`VertexArena` mit `VertexId`, `EdgeArena` mit `EdgeId` usw.). Die Methoden mit `!` und `compact` verlangen, dass `T` geklont werden kann, weil ein geteiltes Blatt beim Schreiben kopiert wird. `Atomic<u64>` ist eine Zahl, die mehrere Threads ohne Sperre gleichzeitig erhöhen dürfen (in Rust `AtomicU64`).
+In Sprachen ohne Generics gibt es eine Arena-Klasse pro ID-Typ (`VertexArena` mit `VertexId`, `EdgeArena` mit `EdgeId` usw.). Die Methoden mit `!` und `compact` verlangen, dass `T` geklont werden kann, `diff`, dass `T` mit `==` verglichen werden kann, weil ein geteiltes Blatt beim Schreiben kopiert wird. `Atomic<u64>` ist eine Zahl, die mehrere Threads ohne Sperre gleichzeitig erhöhen dürfen (in Rust `AtomicU64`).
 
 ## Größe der Objekte
 

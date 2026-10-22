@@ -70,12 +70,14 @@ value class ConstraintId
 end
 ```
 
-Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Entities und Punkte haben außerdem Namen (z. B. Sketch 1 / Line 3), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
+Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Der Sketch, seine Entities und seine Regions haben außerdem Namen (z. B. Sketch 1 / Line 3), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
 
 ### Sketch
 
 ```
 class Sketch
+  Name name                                     # Name des Sketch-Features, z. B. Sketch 1
+  NameCounters counters                         # Nächste Nummer pro Art von Entity und für Stücke nach split und trim (siehe Naming)
   Frame frame                                   # Koordinatensystem: Ursprung, x-, y- und z-Achse
   bool planar                                   # Eben: alles liegt in der xy-Ebene von frame
   Arena<SketchPointId, SketchPoint> points
@@ -87,12 +89,18 @@ class Sketch
   end
 
   def regions -> Region[]
-    # Berechnet die geschlossenen Bereiche aus allen Entities, die keine Konstruktionsgeometrie sind. Nur bei ebenen Sketches, sonst ein Fehler.
+    # Berechnet die geschlossenen Bereiche aus allen Entities, die keine Konstruktionsgeometrie sind, und benennt sie (siehe Naming).
+    # Nur bei ebenen Sketches, sonst ein Fehler.
   end
+end
+
+class Region
+  Name name       # Siehe Sketch im Naming
+  Bound bounds[]  # Begrenzende Entities mit der Seite, auf der die Region liegt, auch die der Löcher
 end
 ```
 
-`Frame` und `Region` sind noch nicht spezifiziert. Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
+`Frame` und die Darstellung des Rands einer Region (Stücke von Entities zwischen Schnittpunkten) sind noch nicht spezifiziert. Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
 
 ### SketchPoint
 
@@ -106,6 +114,7 @@ end
 
 ```
 class Entity
+  Name name                 # Beim Anlegen vergeben, siehe Sketch im Naming
   EntityGeometry geometry   # Siehe unten
   bool construction         # Konstruktionsgeometrie: wird gelöst, gehört zu keiner Region
 end
@@ -324,7 +333,7 @@ class Sketch
   end
 
   def add_entity(EntityGeometry geometry, bool construction) -> Result<Sketch, SketchError>
-    # Legt eine Entity auf bestehenden Punkten an
+    # Legt eine Entity auf bestehenden Punkten an. Sie heißt nach Sketch, Art und der nächsten Nummer ihrer Art, z. B. Sketch 1 / Line 4.
   end
 
   def add_constraint(Constraint constraint) -> Result<Sketch, SketchError>
@@ -344,7 +353,8 @@ class Sketch
   end
 
   def split(EntityId id, SketchPointId at) -> Result<Sketch, SketchError>
-    # Teilt die Entity am Punkt at, der auf ihr liegen muss, in zwei Stücke
+    # Teilt die Entity am Punkt at, der auf ihr liegen muss, in zwei Stücke. Die Stücke heißen nach dem Original mit einem Glied
+    # Piece und je einer neuen Nummer aus counters, ebenso bei trim (siehe Sketch im Naming).
   end
 
   def trim(EntityId id, Vec3 pick) -> Result<Sketch, SketchError>
@@ -425,7 +435,7 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 - Ob `remove_entity` Punkte löscht, die danach von nichts mehr verwendet werden.
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.
 - Bemaßungen, die nur anzeigen statt zu bestimmen (Reference Dimensions).
-- `Region`: Aufbau, und wie eine Auswahl von Regions im Feature gespeichert wird, sodass sie Änderungen am Sketch überdauert.
+- `Region`: Darstellung des Rands. Wie eine Auswahl von Regions Änderungen am Sketch überdauert, steht im [Naming](naming.md#sketch).
 - Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie sie an den Solver übergeben werden. Wie sie aufgelöst werden und heißen, steht im [Naming](naming.md#sketch).
 - Was Operationen wie Extrude und Revolve vom Sketch bekommen: bei ebenen Sketches Regions (Solid oder ebener Sheet), bei räumlichen Sketches Kurven (Sheet)?
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
@@ -442,7 +452,7 @@ Gemeinsam für alle Ansätze offen:
 
 - Ein Schnittpunkt, der auf einen bestehenden Punkt fällt, muss diesen verwenden. Das ist eine Entscheidung mit Toleranz (Sketch-Auflösung), beim Bearbeiten vertretbar, weil das Ergebnis danach als geteilter Punkt gespeichert ist.
 - Berührende Schnitte (z. B. eine Linie tangential an einem Kreis, ein doppelter Schnittpunkt) müssen definiert behandelt werden.
-- Wie eine Auswahl von Regions im Feature eine Änderung der Entities überdauert.
+- Wie getrimmte Stücke heißen und wie eine Auswahl von Regions eine Änderung der Entities überdauert, steht im [Naming](naming.md#sketch). Offen ist hier nur, wie die Constraints übertragen werden.
 
 #### A: Getrimmtes Stück löschen, Constraints nach Heuristik übertragen
 

@@ -114,16 +114,16 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 ### Namen
 
-Jedes Face, jede Edge und jeder Vertex trägt einen `Name` für das [Topological Naming](naming.md#namen). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Aufbau](naming.md#aufbau)). Die Topologie deutet Namen nicht, sie kopiert sie und baut `Merged`. Die Methoden des Bodys pflegen ihn:
+Jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Topological Naming](naming.md#namen-an-den-objekten). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Namen](naming.md#namen)) und ist ein Pointer auf einen geteilten, unveränderlichen Knoten. Die Topologie deutet Namen nicht, sie kopiert sie und baut sie mit den Konstruktoren des Moduls. Die Methoden des Bodys pflegen sie:
 
+- Ein Face hat immer einen Namen. Ein neues Face kann nur mit einem Namen angelegt werden.
+- Edges und Vertices haben einen `Name?`. Leer heißt implizit: `Name.edge` aus den Namen ihrer Faces bzw. `Name.vertex` aus den Namen der Faces und Rand-Edges um ihn, bei Bedarf berechnet. Neue Edges und Vertices sind implizit, außer die Operation gibt einen Namen vor (z. B. für Rand-Edges eines Sheets).
 - Ein verändertes Objekt behält seinen Namen.
-- Beim Teilen bekommen alle Stücke den Namen des Originals. Eindeutig macht sie der Feature-Layer am Ende des Features (siehe [Eindeutigkeit](naming.md#eindeutigkeit)). Beim Verschmelzen bekommt das Ergebnis `Merged` aus allen Namen.
+- Beim Teilen bekommen alle Stücke den Namen des Originals. Ist er implizit, wird er vorher eingetragen. Eindeutig macht die Stücke der Feature-Layer am Ende des Features (siehe [Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)).
+- Beim Verschmelzen bekommt das Ergebnis `Name.merged` aus allen Namen. Vorher bekommen die Edges und Vertices der beteiligten Faces, deren Name implizit ist, ihn fest eingetragen. So behalten sie den Namen aus der Zeit ihrer Entstehung.
 - Wird ein Objekt aus einem anderen Body übernommen, wandert sein Name mit.
-- Ein neues Face und eine neue Rand-Edge eines Sheets können nur mit einem Namen angelegt werden.
 
-Die übrigen neuen Edges und die neuen Vertices bekommen ihren Namen am Ende des Features aus den Namen ihrer Faces, Vertices am Rand eines Sheets auch aus seinen Rand-Edges (siehe [Vergabe](naming.md#vergabe)). Danach behalten sie ihn, auch wenn sich ihre Faces ändern.
-
-`check_topology` testet, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat.
+`check_topology` testet, dass am Ende eines Features jedes Face einen Namen hat.
 
 
 ### Zugriff
@@ -304,7 +304,7 @@ class Face
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
   Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell!
-  Shared<Name> name # Siehe Namen
+  Name name         # Siehe Namen
 end
 
 enum Facing
@@ -392,7 +392,7 @@ class Edge
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
   f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
-  Shared<Name> name    # Siehe Namen
+  Name? name           # Leer: implizit aus den Faces, siehe Namen
 end
 ```
 
@@ -405,7 +405,7 @@ class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
   f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
-  Shared<Name> name # Siehe Namen
+  Name? name       # Leer: implizit aus den Faces und Rand-Edges, siehe Namen
 end
 ```
 
