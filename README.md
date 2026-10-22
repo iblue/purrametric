@@ -5,7 +5,9 @@ Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basi
 ## Inhalt
 
 - [Schichtenmodell](schichtenmodell.md)
+- [Features](features.md)
 - [Historie und Topological Naming](naming.md)
+- [Operationen](operationen.md)
 - [Topologie](topologie.md)
 - [Sketch](sketch.md)
 - [Geometrische Algorithmen](geometrische-algorithmen.md)

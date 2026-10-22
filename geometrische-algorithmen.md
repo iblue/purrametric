@@ -142,8 +142,14 @@ Konstruktionen, die nach der Regel [Analytisch, wenn möglich](geometrie.md#type
 
 ```
 extension Curve
-  def extrude(Vec3 direction, f64 tol) -> Surface
-    # Plane oder Cylinder, wenn die Form innerhalb von tol einer ist, sonst ExtrusionSurface
+  def extrude(Vec3 vector, f64 tol) -> Extruded
+    # Surface, die die Curve entlang vector überstreicht, mit den PCurves ihrer Ränder.
+    # Plane oder Cylinder, wenn die Form innerhalb von tol einer ist, sonst ExtrusionSurface.
+  end
+
+  def on_plane(Plane plane) -> PCurve
+    # PCurve der Curve, die in plane liegt, mit demselben Parameter: Line2, Circle2, Ellipse2 bzw. NurbsCurve2 aus den Kontrollpunkten
+    # in den Koordinaten der Plane. Exakt, weil die Abbildung in die Ebene affin ist.
   end
 
   def revolve(Vec3 axis_origin, Vec3 axis_direction, f64 tol) -> Surface
@@ -151,6 +157,21 @@ extension Curve
   end
 end
 ```
+
+```
+class Extruded
+  Surface surface
+  PCurve start             # PCurve der Curve selbst, mit ihrem Parameter
+  PCurve end               # PCurve der um vector verschobenen Curve, mit ihrem Parameter
+  bool normal_reversed     # Die Normale von surface ist −(curve' × vector) statt curve' × vector
+
+  def side(f64 t) -> PCurve
+    # PCurve der Line vom Punkt curve(t) in Richtung vector, Parameter von 0 bis |vector| (Bogenlänge)
+  end
+end
+```
+
+`Extruded` liefert alles, was [Extrude](operationen.md#extrude) für eine Seitenfläche braucht. Wer die Surface baut, kennt ihre Parametrisierung und damit die PCurves exakt. Ein späteres Projizieren wäre langsamer und nur genähert. `normal_reversed` sagt, wie die Normale der gewählten Surface zur Richtung von Curve und `vector` liegt. Bei einer `ExtrusionSurface` ist es immer `false`, bei einer Plane hängt es von ihren Achsen ab.
 
 Ab wann zwei Richtungen als gleich gelten, ist offen (siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen)).
 
@@ -162,4 +183,5 @@ Ab wann zwei Richtungen als gleich gelten, ist offen (siehe [Offene Fragen im To
 - Wann ein Gebiet, das innerhalb der Toleranz aufeinanderliegt, zu einem Punkt bzw. einem Ast zusammengezogen wird und wann es ein Gebiet bleibt. Die Regel für nahezu berührende Surfaces oben ist ein Spezialfall davon.
 - Ergebnisse von Curve × Curve und Curve × Surface: gleiches Muster (Punkte, aufliegende Abschnitte), noch nicht ausgearbeitet.
 - Projektion eines Punkts auf Curve und Surface.
+- `Curve.on_plane` für prozedurale Curves (IntersectionCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
 - Was für die Verlängerung über den Definitionsbereich einer Surface gilt, wenn der Suchbereich darüber hinausgeht (siehe [Offene Fragen der Geometrie](geometrie.md#offene-fragen)).

@@ -435,9 +435,9 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 - Ob `remove_entity` Punkte löscht, die danach von nichts mehr verwendet werden.
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.
 - Bemaßungen, die nur anzeigen statt zu bestimmen (Reference Dimensions).
-- `Region`: Darstellung des Rands. Wie eine Auswahl von Regions Änderungen am Sketch überdauert, steht im [Naming](naming.md#sketch).
+- `Region`: Darstellung des Rands. [Extrude](features.md#ablauf) braucht ihn als Loops aus Stücken von Entities mit ihren Ecken und den Namen der Entities, benachbarte Regions zu Profilen zusammengefasst. Wie eine Auswahl von Regions Änderungen am Sketch überdauert, steht im [Naming](naming.md#sketch).
 - Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie sie an den Solver übergeben werden. Wie sie aufgelöst werden und heißen, steht im [Naming](naming.md#sketch).
-- Was Operationen wie Extrude und Revolve vom Sketch bekommen: bei ebenen Sketches Regions (Solid oder ebener Sheet), bei räumlichen Sketches Kurven (Sheet)?
+- Was Operationen wie Extrude und Revolve vom Sketch bekommen: Bei ebenen Sketches baut das Feature aus den Regions ein ebenes Sheet (siehe [Extrude](features.md#extrude)). Offen sind offene Profile und Kurven räumlicher Sketches, die ein Sheet ergeben.
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
 - Ob die Anforderung an den Determinismus für den ganzen Kernel gilt.
 - Wo die Werkzeuge liegen: im Sketch-Modul (dann teilen Frontend und Backend denselben Code) oder in der Anwendung.

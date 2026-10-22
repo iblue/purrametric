@@ -53,8 +53,8 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 
 | Schicht | Inhalt | Kennt |
 |---|---|---|
-| [Features](#features) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
-| Operationen | Erzeugen und Verändern von Bodies | Auswertung und alles darunter |
+| [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
+| [Operationen](operationen.md) | Erzeugen und Verändern von Bodies | Auswertung und alles darunter |
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
@@ -71,13 +71,13 @@ Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch n
 
 Ein Feature übersetzt seine Parameter in Aufrufe von Operationen. Dafür löst es Referenzen auf das Modell auf, z. B. bei einer End Condition „up to vertex“ den Vertex, aus dem die Länge der Extrusion berechnet wird, oder bei einer Plane aus drei Vertices die drei Vertices. Dem Sketch gibt es seine Ebene als fertiges Koordinatensystem.
 
-Bauteil, Feature-Historie, Regenerierung und Referenzen, die Änderungen überdauern (Topological Naming): siehe [Historie und Topological Naming](naming.md).
+Die einzelnen Features: siehe [Features](features.md). Bauteil, Feature-Historie, Regenerierung und Referenzen, die Änderungen überdauern (Topological Naming): siehe [Historie und Topological Naming](naming.md).
 
 ## Operationen
 
-Name im Code: `Operations`.
+Name im Code: `Operations`. Siehe [Operationen](operationen.md).
 
-Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein Profil, eine Richtung und zwei Längen.
+Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein ebenes Sheet und einen Vektor.
 
 ## Auswertung
 

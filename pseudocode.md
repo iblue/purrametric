@@ -36,6 +36,7 @@ end
 - **Überladen:** Operatoren dürfen nach dem Typ des Arguments überladen werden, z. B. `def *(Vec3 v) -> Vec3` und `def *(Mat3 other) -> Mat3` in `Mat3`. Methoden nicht: Methoden mit verschiedenen Parametertypen bekommen verschiedene Namen, z. B. `apply_point` und `apply_vector`. Das lässt sich in jeder gängigen Sprache umsetzen (in Rust z. B. über mehrere Implementierungen von `Mul`, gewöhnliche Methoden lassen sich dort nicht überladen).
 - **Nur Signatur:** Eine Methode ohne Rumpf und ohne `end` ist nur deklariert, ihre Bedeutung ergibt sich aus Name und Typen.
 - **`...`** steht für ausgelassene Zeilen, z. B. weitere Arme eines `match`.
+- **`?` nach einem Ausdruck** vom Typ `Result` reicht einen Fehler weiter: Ist das Ergebnis ein Fehler, gibt die Methode ihn sofort zurück, sonst ist der Wert des Ausdrucks der Wert ohne `Result`, z. B. `add_cap(…)?` (wie in Rust). Nicht zu verwechseln mit `T?` für optionale Werte und mit Methodennamen wie `below?`.
 
 ## Enums
 

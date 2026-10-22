@@ -100,6 +100,25 @@ Begründung:
 
 Verworfene Alternative: Arrays bei den direkten Eltern. Vorteil wäre, dass Löschen automatisch rekursiv ist und Kinder im Speicher beieinander liegen. Die Nachteile (Pfad-IDs, Umnummerieren beim Umhängen, Mischform für Edges und Vertices) betreffen aber jede Operation.
 
+### Anlegen
+
+Neue Objekte werden über Methoden des Bodys angelegt, von unten nach oben: erst Islands und Shells, dann Vertices, dann Edges, zuletzt Faces mit ihren Loops und Lanes. Jede Methode trägt jede Beziehung in beide Richtungen ein, z. B. trägt `add_edge!` die neue Edge bei ihren Vertices ein und `add_face!` jede neue Lane bei ihrer Edge. Ein Face entsteht mit seinen Loops und Lanes in einem Schritt, weil ein Face ohne Loops eine andere Fläche bedeutet (die ganze Surface) und eine Lane ohne Loop nicht existieren kann.
+
+Edges ohne Lanes und Vertices ohne Edges sind dabei erlaubte Zwischenzustände (siehe [Invarianten](#invarianten)). Ein eigener Builder, der alles sammelt und erst am Ende einträgt, ist deshalb nicht nötig.
+
+Die Signaturen stehen unter [Body](#body).
+
+### Invarianten
+
+Die Invarianten der Topologie gelten auf zwei Ebenen:
+
+| Art | Beispiele | Gilt |
+|---|---|---|
+| Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode des Bodys |
+| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face hat einen Namen. Jedes Objekt ist von den Islands aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
+
+Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Fehler im Kernel und bricht sofort ab, wie ein Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
+
 ### Löschen
 
 Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden des Bodys, die kaskadierend löschen:
@@ -135,7 +154,7 @@ Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toler
 | Arenas des Bodys | überall, z. B. `body.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert!`, `remove!`) |
 | Attribute der Topologie-Objekte | überall, über Getter (z. B. `face.loops`) | nur innerhalb des Topologie-Moduls |
 | Handles | überall, lesende Handles (z. B. `body.lane(l)`) | über schreibende Handles (z. B. `body.lane_mut!(l)`), deren Setter zum Topologie-Modul gehören |
-| Änderungen der Topologie | – | nur über Methoden des Bodys (z. B. `add_face`, `remove_face`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
+| Änderungen der Topologie | – | nur über Methoden des Bodys (z. B. `add_face!`, `remove_face!`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
 
 Operationen außerhalb des Topologie-Moduls (z. B. Boolean, Verrundung) können Verweise damit nicht direkt verändern. Die Konsistenz wird an einer einzigen Stelle garantiert.
 
@@ -180,7 +199,7 @@ end
 Regeln:
 
 - **Ein Handle lebt nicht über eine Änderung des Bodys hinweg.** Nach einer Änderung (z. B. `reverse_shell!`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler am Body, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
-- **Neue Objekte werden nur vollständig angelegt**, direkt über eine Methode des Bodys oder über einen Builder, der erst am Ende einträgt. Ein halb angelegtes Objekt würde den Body inkonsistent machen.
+- **Neue Objekte werden nur über Methoden des Bodys angelegt** (siehe [Anlegen](#anlegen)), nie über einen Handle. Die Methode trägt alle Beziehungen des neuen Objekts in beide Richtungen ein.
 
 Innerhalb einer Operation hebt man IDs auf und benutzt Handles nur kurz.
 
@@ -254,6 +273,32 @@ class Body
     # Schreibender Handle auf die Lane, analog für alle Objektarten
   end
 
+  def new(BodyKind kind) -> Body
+    # Leerer Body ohne Objekte
+  end
+
+  def add_island! -> IslandId
+    # Neues Island ohne Shells
+  end
+
+  def add_shell!(IslandId island) -> ShellId
+    # Neue Shell ohne Faces, hinten in island.shells eingetragen. Die erste Shell eines Islands ist die äußere, jede weitere ein Hohlraum.
+  end
+
+  def add_vertex!(Point point, f64? tol, Name? name) -> VertexId
+    # Neuer Vertex ohne Edges
+  end
+
+  def add_edge!(Curve curve, f64 t0, f64 t1, VertexId? start, VertexId? end, f64? tol, Name? name) -> EdgeId
+    # Neue Edge ohne Lanes, bei start und end in vertex.edges eingetragen. start und end sind beide leer (Ring-Edge) oder beide gesetzt.
+  end
+
+  def add_face!(ShellId shell, Surface surface, Facing facing, Name name, LoopSpec loops[]) -> FaceId
+    # Neues Face mit seinen Loops und Lanes, in shell.faces eingetragen. Jede Lane wird in edge.lanes ihrer Edge eingetragen.
+    # Prüft die lokalen Invarianten: Keine Edge bekommt eine dritte Lane, und in jedem Loop endet jede Lane an dem Vertex,
+    # an dem die nächste beginnt (je nach direction start bzw. end der Edge). Ein Loop aus einer Lane ist nur mit einer Ring-Edge erlaubt.
+  end
+
   def reverse_shell!(ShellId shell)
     # Dreht alle Faces der Shell um, ohne ihre Fläche zu ändern: schaltet facing um, kehrt jeden Loop um und schaltet direction jeder Lane um. Siehe "Umdrehen einer Shell".
   end
@@ -263,6 +308,20 @@ class Body
   end
 end
 ```
+
+```
+class LoopSpec
+  LaneSpec lanes[]       # In Durchlaufrichtung, wie Loop.lanes
+end
+
+class LaneSpec
+  EdgeId edge
+  Direction direction
+  PCurve pcurve
+end
+```
+
+`LoopSpec` und `LaneSpec` beschreiben einen Loop, bevor er angelegt ist. Sie enthalten keine IDs von Loops und Lanes, weil es diese erst nach `add_face!` gibt.
 
 ### Island
 
@@ -468,7 +527,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf `reverse_shell!` und `set_pcurve!` noch nicht festgelegt.
+- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf die Methoden zum [Anlegen](#anlegen), `reverse_shell!` und `set_pcurve!` noch nicht festgelegt. Als Nächstes braucht sie der Boolean, z. B. zum Teilen von Edges und Faces und zum Übernehmen von Faces aus einem anderen Body.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Beispiele
