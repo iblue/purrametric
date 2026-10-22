@@ -6,9 +6,13 @@
 
 Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nicht auf eine Programmiersprache fest. Wir werden eine objektorientierte Sprache verwenden. Wenn du irgendwas als Code schreibst, dann als Pseudocode nach [pseudocode.md](pseudocode.md).
 
+Alle Bezeichner im Code sind englisch: Klassennamen, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Platzhalter und die Kurzschreibweise von Namen in Tabellen der Doku, z. B. (E1, Side, L1). Kommentare im Code sind deutsch, wie der Fließtext.
+
 # Arbeitsweise
 
 Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
+
+Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
 
 # Fachbegriffe
 
