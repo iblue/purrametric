@@ -133,44 +133,44 @@ end
 enum EntityGeometry<P>
   # P: Verweis auf einen Punkt. Innen SketchPointId, an der Schnittstelle Name (siehe IDs).
   Point(PointEntity<P>)
-  Line(Line<P>)
-  Circle(Circle<P>)
-  Arc(Arc<P>)
-  Ellipse(Ellipse<P>)
-  EllipticalArc(EllipticalArc<P>)
-  InterpolatingSpline(InterpolatingSpline<P>)
-  ControlPointSpline(ControlPointSpline<P>)
+  Line(LineEntity<P>)
+  Circle(CircleEntity<P>)
+  Arc(ArcEntity<P>)
+  Ellipse(EllipseEntity<P>)
+  EllipticalArc(EllipticalArcEntity<P>)
+  InterpolatingSpline(InterpolatingSplineEntity<P>)
+  ControlPointSpline(ControlPointSplineEntity<P>)
 end
 
 class PointEntity<P>
   P point
 end
 
-class Line<P>
+class LineEntity<P>
   P start
   P end
 end
 
-class Circle<P>
+class CircleEntity<P>
   P center
   f64 radius
   Vec3? normal             # Nur bei räumlichen Sketches. Bei ebenen gilt die z-Achse des Koordinatensystems.
 end
 
-class Arc<P>
+class ArcEntity<P>
   P center
   P start                  # Der Bogen läuft von start über mid nach end
   P mid                    # Punkt auf dem Bogen, gleich weit von start und end
   P end
 end
 
-class Ellipse<P>
+class EllipseEntity<P>
   P center
   P axis1                  # Endpunkt der ersten Halbachse
   P axis2                  # Endpunkt der zweiten Halbachse, senkrecht zur ersten
 end
 
-class EllipticalArc<P>
+class EllipticalArcEntity<P>
   P center
   P axis1
   P axis2
@@ -178,12 +178,12 @@ class EllipticalArc<P>
   P end
 end
 
-class InterpolatingSpline<P>
+class InterpolatingSplineEntity<P>
   P points[]               # Die Spline läuft durch diese Punkte
   bool closed
 end
 
-class ControlPointSpline<P>
+class ControlPointSplineEntity<P>
   P control_points[]       # Kontrollpunkte sind gewöhnliche Sketch-Punkte
   u32 degree
   f64 knots[]
@@ -192,23 +192,25 @@ class ControlPointSpline<P>
 end
 ```
 
+Die Klassen tragen das Suffix `Entity`, weil sie Solver-Objekte mit Verweisen auf Punkte sind und nicht die unveränderlichen Kurven der [Geometrie](geometrie.md) (`Line`, `Circle`, …), in die sie für Regions und Profile übersetzt werden. Verschiedene Dinge heißen verschieden.
+
 Bei räumlichen Sketches ist `normal` eines Kreises eine Unbekannte des Solvers (ein Einheitsvektor).
 
 Ein Bogen hat statt einer Normale den Punkt `mid`. `start`, `mid` und `end` liegen nie auf einer Geraden, auch nicht bei einem Bogen über 180°, bei dem `start`, `center` und `end` auf einer Geraden liegen. Damit legen sie die Ebene des Bogens und seine Richtung immer eindeutig fest. Mit einer Normale könnte der Solver sie umkehren und so aus dem Bogen sein Gegenstück machen.
 
 Bei Ellipse und Ellipsenbogen sind beide Halbachsen Punkte. So lassen sich beide gleich behandeln, z. B. `HorizontalPoints(center, axis2)` oder `PointPointDistance(center, axis2, …)` für die Länge der zweiten Halbachse. Welche Halbachse die längere ist, ist nicht festgelegt, deshalb heißen sie `axis1` und `axis2` statt groß und klein.
 
-`ControlPointSpline`: Knoten und Gewichte sind feste Daten, keine Unbekannten des Solvers. Nur die Kontrollpunkte bewegen sich.
+`ControlPointSplineEntity`: Knoten und Gewichte sind feste Daten, keine Unbekannten des Solvers. Nur die Kontrollpunkte bewegen sich.
 
 Implizite Gleichungen, die der Solver für jede Entity selbst erzwingt, ohne dass ein Constraint nötig ist:
 
 | Entity | Eben | Zusätzlich räumlich |
 |---|---|---|
-| `Line`, `PointEntity`, `InterpolatingSpline`, `ControlPointSpline` | keine | keine |
-| `Circle` | keine | \|`normal`\| = 1 |
-| `Arc` | `start`, `mid` und `end` gleich weit von `center`, `mid` gleich weit von `start` und `end` | alle vier Punkte in einer Ebene |
-| `Ellipse` | `axis1 − center` senkrecht zu `axis2 − center` | keine, die Ebene ist durch die drei Punkte festgelegt |
-| `EllipticalArc` | wie `Ellipse`, dazu liegen `start` und `end` auf der Ellipse | `start` und `end` liegen in der Ebene der Ellipse |
+| `LineEntity`, `PointEntity`, `InterpolatingSplineEntity`, `ControlPointSplineEntity` | keine | keine |
+| `CircleEntity` | keine | \|`normal`\| = 1 |
+| `ArcEntity` | `start`, `mid` und `end` gleich weit von `center`, `mid` gleich weit von `start` und `end` | alle vier Punkte in einer Ebene |
+| `EllipseEntity` | `axis1 − center` senkrecht zu `axis2 − center` | keine, die Ebene ist durch die drei Punkte festgelegt |
+| `EllipticalArcEntity` | wie `EllipseEntity`, dazu liegen `start` und `end` auf der Ellipse | `start` und `end` liegen in der Ebene der Ellipse |
 
 `PointEntity` ist ein einzelner Punkt, der für sich etwas bedeutet (z. B. Mittelpunkt einer Bohrung). Punkte, die nur Enden oder Mittelpunkte anderer Entities sind, brauchen keine `PointEntity`.
 
