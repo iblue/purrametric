@@ -17,7 +17,7 @@ Die Arena ist ein **persistenter Vektor**: ein Baum, dessen Blätter die Objekte
 
 Blätter und innere Knoten haben verschiedene Breiten: **kleine Blätter** (8 Objekte), damit eine Änderung wenige unveränderte Objekte mitkopiert, und **breite innere Knoten** (32 Kinder), damit der Baum flach bleibt.
 
-**IDs gehören der Familie, nicht der Version.** Alle Versionen, die durch Klonen aus derselben Arena entstehen, bilden eine Familie und teilen einen Zähler für die nächste ID. Wer eine ID vergibt, verbraucht sie für alle Versionen der Familie. In den anderen Versionen bleibt ihr Platz leer, und ein Zugriff ist ein Fehler. Damit sich Threads nicht um den Zähler streiten, holt sich jede Version IDs in Blöcken von einem ganzen Blatt.
+**IDs gehören der Familie, nicht der Version.** Alle Versionen, die durch Klonen aus derselben Arena entstehen, bilden eine Familie und teilen einen Zähler für die nächste ID. Wer eine ID vergibt, verbraucht sie für alle Versionen der Familie. In den anderen Versionen bleibt ihr Platz leer, und ein Zugriff ist ein Bug (`InvalidId`, siehe [Fehler](fehler.md#kernel-bugs)). Damit sich Threads nicht um den Zähler streiten, holt sich jede Version IDs in Blöcken von einem ganzen Blatt.
 
 Nach außen ist die Arena ein Array mit IDs als Index, in dem Plätze leer sein können. Wie sie intern aufgebaut ist, sieht niemand außer ihr selbst.
 
@@ -166,7 +166,7 @@ class Arena<I: Id, T>
   end
 
   def get(I id) -> &T
-    # Das Objekt zu id. Fehler, wenn der Platz in dieser Version leer ist (gelöscht, in einer anderen Version vergeben oder nie vergeben).
+    # Das Objekt zu id. Bug (InvalidId), wenn der Platz in dieser Version leer ist (gelöscht, in einer anderen Version vergeben oder nie vergeben).
   end
 
   def try_get(I id) -> &T?
@@ -190,11 +190,11 @@ class Arena<I: Id, T>
   end
 
   def get_mut!(I id) -> &mut T
-    # Schreibender Zugriff. Kopiert Pfad und Blatt, falls geteilt. Fehler, wenn der Platz leer ist.
+    # Schreibender Zugriff. Kopiert Pfad und Blatt, falls geteilt. Bug (InvalidId), wenn der Platz leer ist.
   end
 
   def remove!(I id) -> T
-    # Leert den Platz und gibt das Objekt zurück. Die ID bleibt verbraucht. Entfernt Blätter und Knoten, die dadurch leer werden. Fehler, wenn der Platz leer ist.
+    # Leert den Platz und gibt das Objekt zurück. Die ID bleibt verbraucht. Entfernt Blätter und Knoten, die dadurch leer werden. Bug (InvalidId), wenn der Platz leer ist.
   end
 
   def move compact -> (Arena<I, T>, I?[])

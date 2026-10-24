@@ -37,7 +37,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
 
 ### Ablauf
 
-1. **Regions auflösen:** Jede Referenz in `regions` wird mit `Many` aufgelöst. Alle Treffer müssen Regions desselben ebenen Sketches sein, sonst schlägt das Feature fehl.
+1. **Regions auflösen:** Jede Referenz in `regions` wird mit `Many` aufgelöst. Alle Treffer müssen Regions desselben ebenen Sketches sein, sonst schlägt das Feature mit `Parameter(RegionsFromDifferentSketches)` fehl.
 2. **Profile bilden:** Benachbarte Regions werden zu einem Profil zusammengefasst, ihr gemeinsamer Rand fällt weg. Jedes Profil ist eine Menge von Loops aus Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches. Das liefert der Sketch (siehe [Offene Fragen im Sketch](sketch.md#offene-fragen)).
 3. **Richtung:** `n` ist die z-Achse des Sketches, mit `flip` umgekehrt.
 4. **Längen:** Aus `extent` werden die Abstände `a` und `b` des Anfangs und des Endes entlang `n` berechnet, mit `a < b`:
@@ -48,7 +48,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
    | `TwoSides(first, second)` | −L(second) | L(first) |
    | `Symmetric(length)` | −length / 2 | length / 2 |
 
-   L(`Blind(length)`) ist `length`. L(`UpToVertex(vertex)`) ist der Abstand des Points des Vertex von der Ebene des Sketches, gemessen in der Richtung, in die die Seite zeigt. Ist er nicht positiv, liegt der Vertex auf der falschen Seite, und das Feature schlägt fehl.
+   L(`Blind(length)`) ist `length`. L(`UpToVertex(vertex)`) ist der Abstand des Points des Vertex von der Ebene des Sketches, gemessen in der Richtung, in die die Seite zeigt. Ist er nicht positiv, liegt der Vertex auf der falschen Seite, und das Feature schlägt mit `Parameter(EndOnWrongSide)` fehl. `Blind(length)` und `Symmetric(length)` mit `length` ≤ 0 schlagen mit `Parameter(LengthNotPositive)` fehl.
 5. **Pro Profil:**
    1. Die Curves und Ecken werden mit dem Koordinatensystem des Sketches in den Raum gebracht und um `a · n` verschoben. Daraus werden `ProfileLoop`s mit dem Namen der Entity an jedem Segment.
    2. `sheet = Body.planar_sheet(plane, loops, ctx.created(Start, regions))`. `plane` ist die Ebene des Sketches, um `a · n` verschoben. `regions` sind die Namen der Regions des Profils.
@@ -56,7 +56,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
    4. `body` kommt als neuer Body in `ctx.state`.
 6. **Benennen:** `ctx.finish!` (siehe [Benennen am Ende eines Features](naming.md#benennen-am-ende-eines-features)). Die neuen Bodies heißen `created(Body, [])` und werden bei mehreren Profilen unterschieden. Gleichnamige Seitenflächen, z. B. aus zwei Stücken derselben Entity, werden als Twins unterschieden.
 
-Schlägt eine Operation fehl, schlägt das Feature mit `FeatureError.Operation` fehl.
+Schlägt eine Operation fehl, schlägt das Feature mit `FeatureError.Operation` fehl und übersetzt die IDs des Fehlers in Namen (siehe [Was zurückkommt](fehler.md#was-zuruckkommt)). `NotPlanarSheet`, `GapAtCorner` und `Unnamed` kann ein gültiges Feature nicht auslösen; kommen sie trotzdem, sind sie Bugs (`ImpossibleFailure`).
 
 Der Callback für die Namen, für ein Profil mit den Regions `regions`:
 

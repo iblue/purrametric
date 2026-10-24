@@ -88,9 +88,9 @@ class Sketch
     # Löst alle Constraints, ausgehend vom gespeicherten Zustand als Startwert. Gibt einen neuen Sketch mit den gelösten Koordinaten, Radien und Normalen zurück.
   end
 
-  def regions -> Region[]
+  def regions -> Result<Region[], SketchError>
     # Berechnet die geschlossenen Bereiche aus allen Entities, die keine Konstruktionsgeometrie sind, und benennt sie (siehe Naming).
-    # Nur bei ebenen Sketches, sonst ein Fehler.
+    # Nur bei ebenen Sketches, sonst PlanarOnly.
   end
 end
 
@@ -337,7 +337,8 @@ class Sketch
   end
 
   def add_constraint(Constraint constraint) -> Result<Sketch, SketchError>
-    # Prüft, ob die Entities die passende Art haben (z. B. eine Linie bei Parallel), und legt den Constraint an
+    # Prüft, ob die Entities die passende Art haben (z. B. eine Linie bei Parallel, sonst WrongEntityKind) und ob der Constraint
+    # zum Sketch passt (AlongZ und ZDistance nur räumlich, sonst SpatialOnly), und legt den Constraint an
   end
 
   def remove_constraint(ConstraintId id) -> Result<Sketch, SketchError>
@@ -371,13 +372,18 @@ class Sketch
 end
 
 enum SketchError
-  Overconstrained(ConstraintId conflicting[])   # Widersprüchliche Constraints
-  NotConverged                                  # Der Solver hat keine Lösung gefunden
-  InvalidOperation                              # Z. B. falsche Art von Entity oder eine Linie, die zu einem Punkt würde
+  Overconstrained(ConstraintId conflicting[])         # Widersprüchliche Constraints, siehe Analyse
+  NotConverged(ConstraintId? worst)                   # Der Solver hat keine Lösung gefunden. worst: der Constraint mit dem größten Residuum am Ende
+  WrongEntityKind(EntityId entity)                    # Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei Parallel
+  Degenerate(EntityId entity)                         # Die Operation machte die Entity entartet, z. B. merge_points mit beiden Enden einer Linie
+  NotOnEntity(SketchPointId point, EntityId entity)   # split: Der Punkt liegt nicht auf der Entity
+  NoIntersection(EntityId entity)                     # trim bzw. extend: kein Schnittpunkt mit einer anderen Entity bzw. mit target
+  PlanarOnly                                          # regions auf einem räumlichen Sketch
+  SpatialOnly(ConstraintId constraint)                # Ein Constraint, der nur räumlich gilt, in einem ebenen Sketch
 end
 ```
 
-Unterbestimmt ist kein Fehler, das ist der Normalfall beim Zeichnen.
+Unterbestimmt ist kein Fehler, das ist der Normalfall beim Zeichnen. Was die UI mit jedem Fehler tut, steht im [Verzeichnis der Fehler](fehler.md#ungultige-operationen).
 
 ### SketchHistory
 

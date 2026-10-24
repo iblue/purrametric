@@ -117,7 +117,7 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 | Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode des Bodys |
 | Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face hat einen Namen. Jedes Objekt ist von den Islands aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
 
-Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Fehler im Kernel und bricht sofort ab, wie ein Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
+Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
 ### Löschen
 
@@ -127,7 +127,7 @@ Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden 
 - Eine Lane trägt sich beim Löschen aus `edge.lanes` aus.
 - Edges ohne Lanes und Vertices ohne Edges werden entfernt.
 
-Nach jedem Löschen ist der Body konsistent. Insbesondere gilt die Invariante: Von keinem Objekt des Bodys aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Fehler und bricht sofort ab, statt still auf ein falsches Objekt zu zeigen.
+Nach jedem Löschen ist der Body konsistent. Insbesondere gilt die Invariante: Von keinem Objekt des Bodys aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Bug (`InvalidId`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)) und bricht ab, statt still auf ein falsches Objekt zu zeigen.
 
 Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objekt in den Arenas von den Islands aus erreichbar ist (siehe [Prüfung](schichtenmodell.md#prufung)). Damit fallen Fehler in den Kaskaden auf.
 

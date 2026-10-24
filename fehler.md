@@ -1,0 +1,293 @@
+# Fehler
+
+Dieses Dokument legt fest, wie der Kernel scheitert: welche zwei Arten von Fehlern es gibt, was die Anwendung zurückbekommt, wo ein Bug im Kernel gefangen wird und was dabei aufgezeichnet wird. Am Ende steht das Verzeichnis aller Fehler, die der Kernel zurückgeben kann. Name im Code: Modul `Errors`, ganz unten neben [Cache](cache.md) und [Arena](arena.md), weil jede Schicht abbrechen kann und die Grenze nichts von Features wissen muss.
+
+Anforderungen:
+
+- **Ein Feature schlägt ganz oder gar nicht fehl**, auch bei einem Bug im Kernel. Der Zustand vor dem Feature bleibt erhalten, die Anwendung läuft weiter und kann speichern.
+- **Alles, was die UI braucht, kommt zurück:** was fehlgeschlagen ist, in welchem Feature und welcher Operation, an welchen Objekten und an welcher Stelle im Raum, und warum, mit den beteiligten Zahlen. Das darf über das hinausgehen, was Kernel liefern.
+- **Keine Texte.** Ein Fehler ist ein Wert mit Daten. Welcher Text dem Anwender gezeigt wird, entscheidet die UI. Dafür steht jeder Fehler mit seiner Bedeutung im [Verzeichnis](#verzeichnis). Nur die Reproduktionsdatei für Entwickler enthält Text.
+- **Ein Bug wird reproduzierbar aufgezeichnet**, mit allem, was ein Entwickler braucht, um ihn an seinem Rechner nachzustellen.
+
+## Zwei Arten
+
+| | Ungültige Operation (Scheitern) | Kernel-Bug |
+|---|---|---|
+| Ursache | Die Geometrie kann es nicht (Offset zu stark gekrümmt, Sketch nicht lösbar), die Eingabe passt nicht (Regions aus zwei Sketches), eine Referenz ist verloren, eine Toleranz überschritte die Obergrenze, ein Aufruf der API verletzt ihren Vertrag | Eine Invariante ist verletzt, eine ID zeigt auf einen leeren Platz, ein Face hat keinen Namen, zwei Objekte haben denselben Namen |
+| Wer kann sie beheben | der Anwender (Maß ändern, Referenz neu wählen) oder der Entwickler der Anwendung (Aufruf korrigieren) | nur der Entwickler des Kernels |
+| Form im Code | `Result<T, E>`, Teil der Signatur und des Vertrags | nie Teil einer Signatur. `Bug.raise` bricht ab, und nur die [Grenze](#die-grenze) fängt den Abbruch. |
+| Was die Anwendung sieht | `FeatureError` mit der Variante des Scheiterns und ihren Daten | `FeatureError.Internal` mit einem `BugReport`, dazu eine [Reproduktionsdatei](#die-reproduktionsdatei) |
+
+Zwei Regeln an der Trennlinie:
+
+- **Ein Scheitern, das die aufrufende Schicht nach ihren eigenen Invarianten ausschließt, ist dort ein Bug.** `extrude` meldet `Unnamed`, wenn der Callback für ein Face keinen Namen liefert. Für eine Anwendung, die `extrude` direkt aufruft, ist das ein Scheitern ihres Aufrufs. Für das Feature Extrude, dessen eigener Callback das war, ist es ein Bug, und es ruft `Bug.raise(ImpossibleFailure)`. Im [Verzeichnis](#verzeichnis) steht bei jedem Scheitern, ob es über ein Feature erreichbar ist.
+- **Innerhalb des Kernels fängt niemand einen Bug.** Eine Operation, die einen Abbruch „behandelt“ und weiterrechnet, versteckt ihn. Gefangen wird nur an der Grenze.
+
+## Was zurückkommt
+
+Ein Fehler beantwortet vier Fragen:
+
+| Frage | Antwort | Wo im Wert |
+|---|---|---|
+| Was | die Variante des Fehlers | `FeatureError` und die Enums darin |
+| Wann | welches Feature, welche Operation darin | `FeatureFailure.feature`, `OperationFailure.operation` |
+| Wo | die beteiligten Objekte als Namen, die Stelle im Raum | `objects[]`, `position` |
+| Warum | die Zahlen, aus denen die Entscheidung fiel, z. B. Höhe und Mindestgröße, Krümmung und Abstand | die Daten der Variante |
+
+Objekte werden als [Namen](naming.md#namen) zurückgegeben, nicht als IDs. Namen überdauern das Feature, und die UI löst sie im Zustand vor dem Feature auf (`State.candidates`), um die Objekte zu markieren. Eine Operation kennt keine Namen ihrer Eingabe im Sinne des Features; sie liefert ihren Fehler mit IDs bzw. Indizes ihrer Eingabe, und das Feature übersetzt sie, weil nur es weiß, woraus es die Eingabe gebaut hat. Objekte in Zwischenergebnissen, die in keinem Zustand liegen (z. B. das Sheet in Extrude), werden über ihre Namen übersetzt, soweit sie welche tragen (die Edges des Sheets heißen nach den Sketch-Entities).
+
+```
+class FeatureFailure
+  usize feature                # Wann: Index des fehlgeschlagenen Features in Part.features
+  Name feature_name            # z. B. Extrude 3
+  FeatureError error
+end
+
+enum FeatureError
+  Parameter(ParameterError error)                # Die Parameter des Features passen nicht zusammen oder zum Modell
+  Reference(usize index, ReferenceError error)   # Referenz Nummer index ließ sich nicht auflösen
+  Operation(OperationFailure failure)            # Eine Operation ist gescheitert
+  Check(CheckFailure failure)                    # Das Ergebnis hat die Mindestgröße nicht eingehalten
+  Internal(BugReport report)                     # Ein Bug im Kernel, an der Grenze gefangen
+end
+
+class OperationFailure
+  OperationKind operation      # Wann: welche Operation des Features
+  OperationError error         # Warum: der Fehler der Operation mit seinen Daten
+  Name objects[]               # Wo: beteiligte Objekte, vom Feature aus den IDs der Operation übersetzt. Leer, wenn die Operation keine nennt.
+  Vec3? position               # Wo im Raum, wenn das Scheitern eine Stelle hat, z. B. der Punkt, an dem ein Schnitt scheitert
+end
+
+enum OperationKind
+  PlanarSheet
+  Extrude
+  # Wächst mit den Operationen
+end
+
+enum OperationError
+  Profile(ProfileError error)
+  Sweep(SweepError error)
+  Offset(OffsetError error)
+  # Wächst mit den Operationen
+end
+
+class CheckFailure
+  Name body                    # Welcher Body des Ergebnisses
+  CheckError errors[]          # Alle Verstöße, nicht nur der erste, damit die UI alle Stellen markieren kann
+end
+
+class BugReport
+  BugId id                     # Nummer, unter der der BugSink die Reproduktionsdatei abgelegt hat
+  String version               # Version des Kernels, z. B. der Git-Hash des Builds
+  BugKind kind                 # Was
+  Module module                # Wo im Kernel
+  usize feature                # Wann: Index des Features
+  OperationKind? operation     # Wann: die Operation, die gerade lief, falls eine lief
+  Name objects[]               # Wo: Objekte, die die Stelle des Abbruchs mitgegeben hat, oft leer
+end
+
+value class BugId
+  u64 number
+end
+```
+
+`ParameterError`, `ReferenceError`, `ProfileError`, `SweepError`, `OffsetError`, `CheckError`, `BugKind` und `Module` stehen im [Verzeichnis](#verzeichnis). `FeatureFailure`, `FeatureError`, `OperationFailure` und `CheckFailure` gehören zur Schicht Features, `BugReport`, `BugKind`, `Module` und `BugId` zum Modul `Errors`, `OperationKind` und `OperationError` zu den Operationen.
+
+## Die Grenze
+
+```
+class Bug
+  def raise(BugKind kind, Module module, Name objects[], String detail)
+    # Bricht ab und kehrt nicht zurück. Nur guard fängt den Abbruch. detail ist für die Reproduktionsdatei, nie für die UI.
+    # In Rust ein panic! mit BugPayload als Nutzlast; in C++ eine Exception.
+  end
+
+  def guard(Fn() -> T call) -> Result<T, BugPayload>
+    # Führt call aus. Bricht call ab (Bug.raise oder ein Abbruch der Sprache wie ein Index außerhalb eines Arrays),
+    # fängt guard ihn und gibt die Nutzlast zurück; ein Abbruch ohne BugPayload wird zu BugKind.Unspecified mit dem,
+    # was die Sprache liefert (Meldung, Stack). In Rust catch_unwind; Threads einer parallelen Phase geben den Abbruch beim Join weiter.
+  end
+end
+
+class BugPayload
+  BugKind kind
+  Module module
+  Name objects[]
+  String detail                # Modul, Stelle, Stack. Nur für Entwickler.
+end
+```
+
+Die Grenze liegt am Feature. `Part.regenerate!` und `Part.preview` legen `Bug.guard` um jedes Feature. Kommt ein `BugPayload` zurück, passiert in dieser Reihenfolge:
+
+1. **Reproduktionsdatei schreiben**, zuerst, bevor irgendetwas anderes schiefgehen kann (siehe unten). Der `BugSink` gibt die `BugId` zurück.
+2. **Verwerfen.** Die halb gebaute Version wird freigegeben. Zurückzurollen gibt es nichts: Operationen lassen ihre Eingaben unverändert (siehe [Arena](arena.md#anforderungen)), also ist der Zustand vor dem Feature unversehrt, egal wo der Abbruch war. Es gibt keinen globalen Zustand, der inkonsistent zurückbleiben könnte. Der Zähler der Familie ist weitergezählt, das ist harmlos. Ein [Cache](cache.md), dessen Bau abbrach, ist leer und wird beim nächsten Zugriff neu gebaut.
+3. **Cache der Zustände:** `states[from .. feature]` sind neu und gültig, `states[feature ..]` werden geleert, weil sie von einer früheren Regenerierung stammen. `Part.features` bleibt unverändert, die Anwendung kann speichern.
+4. **Melden:** `FeatureFailure(feature, name, Internal(report))`. Die UI zeigt das Feature, die Operation und die Objekte wie bei jedem Scheitern, dazu die `BugId`.
+
+Ein Scheitern läuft genauso, nur ohne Schritt 1, und das Feature liefert die Variante selbst zurück.
+
+**Direkte Aufrufe.** Eine Anwendung, die Operationen oder den Sketch direkt aufruft, legt `Bug.guard` selbst um ihre Aufrufe und baut den `BugReport` aus der Nutzlast. Die Werte, die eine Operation als Eingabe bekam, sind nach dem Abbruch unverändert.
+
+**Der Sketch im Frontend.** WebAssembly kennt kein Unwinding, ein Abbruch beendet das Modul (Trap). Dort fängt die Anwendung den Trap außerhalb des Moduls, legt das Modul neu an und schreibt Sketch und Aufruf als Reproduktionsdatei. Der letzte Sketch ist unversehrt, weil jede Operation einen neuen Sketch liefert und den alten nicht anfasst (siehe [Bearbeiten](sketch.md#bearbeiten)).
+
+**Debug-Build.** Für die Fehlersuche kann die Grenze so eingestellt werden, dass sie nicht fängt, sondern der Abbruch an seiner Stelle stehen bleibt, z. B. im Debugger. Standard ist überall fangen und melden.
+
+## Die Reproduktionsdatei
+
+Weil der Kernel deterministisch rechnet (siehe [Determinismus](numerik.md#determinismus)) und ein Zustand ein unveränderlicher Wert ist, genügen wenige Dinge, um einen Bug auf jedem Rechner bitgenau nachzustellen:
+
+| Inhalt | Wozu |
+|---|---|
+| Version des Kernels | denselben Build nehmen |
+| Das Bauteil: die Feature-Liste mit Parametern und Referenzen | das Modell von vorn aufbauen |
+| Der Zustand vor dem fehlgeschlagenen Feature | nur dieses Feature laufen lassen, ohne alles davor; und ein Bug in einem früheren Feature verdeckt den gesuchten nicht |
+| Index des Features | wissen, welches |
+| `BugPayload` mit `detail` | Stelle des Abbruchs, Stack, Meldung |
+
+Gespeichert wird im eigenen Dateiformat (offen, siehe [Offene Fragen im Schichtenmodell](schichtenmodell.md#offene-fragen)), Namen als Knotentabelle wie unter [Speicherung in der Datei](naming.md#speicherung-in-der-datei).
+
+```
+trait BugSink
+  # Von der Anwendung beim Anlegen des Bauteils gesetzt (Part.sink). Schreibt eine Reproduktionsdatei und gibt ihre Nummer zurück.
+  # Der Kernel liefert eine Implementierung, die in ein Verzeichnis schreibt, eine Datei pro Bug, benannt nach Nummer und Zeit.
+  # Eine Anwendung kann stattdessen hochladen oder sammeln.
+  def write!(BugFile file) -> BugId
+end
+
+class BugFile
+  String version
+  Feature features[]           # Part.features
+  usize feature
+  State input                  # Zustand vor dem Feature
+  BugPayload payload
+end
+```
+
+Warum ein Trait statt eines Pfads: Der Kernel ist eine Bibliothek und weiß nicht, ob er auf einem Desktop, einem Server oder im Browser läuft. Wohin die Datei geht, entscheidet die Anwendung. Dass sie geschrieben wird, entscheidet der Kernel.
+
+## Verzeichnis
+
+Alle Fehler, die der Kernel zurückgeben kann, mit ihrer Bedeutung. Jeder Eintrag ist Teil des Vertrags: Eine neue Variante wird hier eingetragen, bevor sie im Code steht. „Über Feature“ sagt, ob ein gültiges Feature den Fehler auslösen kann; wo nein, ist er nur bei direktem Aufruf der API erreichbar, und ein Feature behandelt ihn als Bug (`ImpossibleFailure`).
+
+### Ungültige Operationen
+
+Am Feature (Schicht Features):
+
+| Fehler | Wann | Trägt | Was die UI damit tut |
+|---|---|---|---|
+| `ParameterError.RegionsFromDifferentSketches` | Extrude: Die aufgelösten Regions liegen in mehr als einem Sketch | `Name sketches[]` | Sketches nennen, Regions neu wählen lassen |
+| `ParameterError.EndOnWrongSide` | Extrude mit `UpToVertex`: Der Vertex liegt nicht auf der Seite, in die extrudiert wird, oder in der Ebene | `Name vertex`, `f64 distance` (mit Vorzeichen, in Richtung der Seite) | Vertex markieren, Richtung umkehren anbieten |
+| `ParameterError.LengthNotPositive` | `Blind(length)` bzw. `Symmetric(length)` mit `length` ≤ 0 | `f64 length` | Eingabe zurückweisen |
+| `ReferenceError.Ambiguous` | `Reference.new`: Das gewählte Objekt trägt irgendwo im Namen einen Schlüssel mit `ambiguous`, es ließe sich nicht verlässlich wiederfinden | – | Auswahl zurückweisen, ein anderes Objekt wählen lassen |
+| `ReferenceError.WrongKind` | Die Referenz hat eine andere Art, als das Feature an dieser Stelle braucht (Face statt Edge) | – | Objekt der richtigen Art wählen lassen |
+| `ReferenceError.Lost` | Kein Objekt des Zustands entspricht der Referenz | – | Referenz als verloren zeigen, neu wählen lassen |
+| `ReferenceError.Unclear` | Mindestens ein Kandidat ließ sich nicht verlässlich zuordnen (siehe [Abgleich](naming.md#abgleich)) | `Located candidates[]`: alle Treffer und alle unklaren | Kandidaten markieren, den gemeinten wählen lassen |
+| `ReferenceError.NotSingle` | `Need One`, aber die Treffer haben verschiedene Geometrie | `Located hits[]` | Treffer markieren, einen wählen lassen |
+| `ReorderError.DependsOn` | `Part.move!`: Das Feature stünde vor einem Feature, auf das es verweist | `Name feature` | Verschieben ablehnen, das Feature nennen |
+| `CheckFailure` mit `CheckError.EdgeTooShort` | `deep_check`: Eine Edge des Ergebnisses ist kürzer als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) | `Name edge`, `f64 length` | Edge markieren, Maß zeigen |
+| `CheckFailure` mit `CheckError.FaceTooNarrow` | `deep_check`: Ein Face des Ergebnisses ist schmaler als die Mindestgröße | `Name face`, `f64 width` | Face markieren |
+
+`Reference`-Fehler gehören zu `FeatureError.Reference(index, …)`, `index` ist die Nummer der Referenz in `Feature.references`. Die Mindestgröße ist ein Scheitern und kein Bug, weil sie vom Modell abhängt: Ein Maß, das ein Face zu einem Streifen macht, muss der Anwender ändern.
+
+Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure.error`):
+
+| Fehler | Wann | Trägt | Über Feature | Was die UI damit tut |
+|---|---|---|---|---|
+| `ProfileError.GapAtCorner` | `planar_sheet`: Ende oder Anfang eines Segments liegt weiter als die lineare Auflösung von seiner Ecke | `usize loop`, `usize corner` | nein, ein gelöster Sketch erfüllt die Bedingung | – |
+| `SweepError.NotPlanarSheet` | `extrude`: Das Profil ist kein Sheet aus genau einem Face auf einer Plane | – | nein | – |
+| `SweepError.TooShort` | `extrude`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
+| `SweepError.Unnamed` | `extrude`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
+| `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
+
+Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
+
+| Fehler | Wann | Trägt | Was die UI damit tut |
+|---|---|---|---|
+| `Overconstrained` | Redundante Constraints, deren Residuum nicht verschwindet, widersprechen den anderen (siehe [Analyse](sketch.md#analyse)) | `ConstraintId conflicting[]` | Constraints markieren, einen entfernen lassen |
+| `NotConverged` | Der Solver hat keine Lösung gefunden | `ConstraintId? worst`: der Constraint mit dem größten Residuum am Ende | Constraint markieren |
+| `WrongEntityKind` | Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei `Parallel` | `EntityId entity` | Eingabe zurückweisen |
+| `Degenerate` | Die Operation machte eine Entity entartet, z. B. `merge_points` mit beiden Enden einer Linie | `EntityId entity` | Operation ablehnen |
+| `NotOnEntity` | `split`: Der Punkt liegt nicht auf der Entity | `SketchPointId point`, `EntityId entity` | Punkt zurückweisen |
+| `NoIntersection` | `trim` bzw. `extend`: kein Schnittpunkt mit einer anderen Entity bzw. mit `target` | `EntityId entity` | Operation ablehnen |
+| `PlanarOnly` | `regions` auf einem räumlichen Sketch | – | Funktion nicht anbieten |
+| `SpatialOnly` | Ein Constraint, der nur räumlich gilt (`AlongZLine`, `AlongZPoints`, `ZDistance`), in einem ebenen Sketch | `ConstraintId constraint` | Constraint nicht anbieten |
+
+### Kernel-Bugs
+
+Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
+
+| `BugKind` | Wann | Trägt | Modul, das ihn auslöst |
+|---|---|---|---|
+| `InvalidId` | `get`, `get_mut!` oder `remove!` auf einen leeren Platz: gelöscht, in einer anderen Version vergeben oder nie vergeben (siehe [Arena](arena.md#klasse)) | – | Arena |
+| `LocalInvariant` | Eine Methode des Bodys trifft eine verletzte lokale Invariante an, z. B. eine Edge, die eine dritte Lane bekäme, oder ein Loop, dessen Lanes nicht aneinander anschließen (siehe [Invarianten](topologie.md#invarianten)) | `Name objects[]` der beteiligten Objekte, soweit sie Namen haben | Topology |
+| `Check(CheckError)` | `check_topology` oder `check_geometry` am Ende eines Features findet einen Verstoß, siehe Tabelle unten | der `CheckError` | Analysis |
+| `Unnamed` | Ein Face ohne Namen am Ende eines Features: Die Operation hat den Namen nicht vom Feature bekommen (siehe [Benennen](naming.md#prufung)) | `Name objects[]`: die Faces der Shell, falls hilfreich | Features |
+| `DuplicateName` | Zwei Objekte eines Zustands tragen denselben Namen | `Name objects[]`: der Name | Features |
+| `ImpossibleFailure(OperationError)` | Eine Operation meldet ein Scheitern, das das aufrufende Feature nach seinen Invarianten ausschließt (im Verzeichnis „über Feature: nein“) | das Scheitern | Features |
+| `Unspecified` | Abbruch ohne `BugPayload`: Index außerhalb eines Arrays, Division durch 0, `expect` in einer unteren Schicht | – | jedes |
+
+`CheckError`, die Bugs sind (alle außer `EdgeTooShort` und `FaceTooNarrow`):
+
+| `CheckError` | Was verletzt ist | Trägt |
+|---|---|---|
+| `EdgeLanes` | Eine Edge hat 0 oder mehr als 2 Lanes | `Name edge`, `usize count` |
+| `SameDirection` | Beide Lanes einer Edge sind `Along` oder beide `Against` | `Name edge` |
+| `VertexWithoutEdges` | Ein Vertex ohne Edge | `Name vertex` |
+| `OpenShell` | Eine Shell eines Solids ist offen | `Name faces[]` der Faces mit Rand-Edges |
+| `Unreachable` | Ein Objekt in einer Arena, das von keinem Island aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
+| `UnnamedFace` | Ein Face ohne Namen | – |
+| `EdgeOffTolerance` | `check_geometry`: Surface ∘ PCurve einer Lane weicht beim selben Parameter weiter als `tol` von der Curve ab | `Name edge`, `f64 deviation`, `f64 tol` |
+| `VertexOffTolerance` | `check_geometry`: Der Point eines Vertex liegt weiter als `tol` vom Ende einer seiner Curves | `Name vertex`, `f64 deviation`, `f64 tol` |
+
+Eine offene Shell nach einem Boolean auf schwieriger Geometrie ist ein Bug und kein Scheitern: Der Kernel hat einen gültigen Solid versprochen. Eine Operation, die geometrisch nicht weiterkommt, muss das selbst erkennen und mit einem eigenen Scheitern zurückkehren; `check_topology` ist das Sicherheitsnetz dahinter. Welche Prüfungen wann laufen, steht unter [Prüfung](schichtenmodell.md#prufung).
+
+```
+enum Module
+  # Von oben nach unten wie im Schichtenmodell
+  Features
+  Operations
+  Analysis
+  FaceAlgorithms
+  OrientedGeometry
+  Topology
+  Sketch
+  GeometricAlgorithms
+  Geometry
+  Numerics
+  Naming
+  Arena
+end
+
+enum TopologyKind
+  Island
+  Shell
+  Face
+  Loop
+  Lane
+  Edge
+  Vertex
+end
+```
+
+### Intern
+
+Fehler, die nie an die Grenze kommen, weil die aufrufende Schicht sie behandelt oder in ihr eigenes Scheitern übersetzt:
+
+| Fehler | Wann | Wird zu |
+|---|---|---|
+| `SolveError.NotConverged` | Newton, Gauß-Newton, Quadratur: Höchstzahl der Schritte erreicht oder kein Schritt verbessert mehr | beim Sketch `SketchError.NotConverged`; bei geometrischen Algorithmen ein neuer Startwert oder das Scheitern der Operation |
+| `SolveError.Singular` | Jacobi-Matrix bzw. Gleichungssystem singulär | ebenso |
+
+## Verworfene Alternativen
+
+- **Abbruch des Prozesses bei einem Bug** („bricht sofort ab“): richtig im Instinkt, weil ein Bug nicht still weiterrechnen darf, aber in einer Bibliothek verliert der Anwender seine Arbeit seit dem letzten Speichern. Der Abbruch bleibt, nur wird er an der Grenze gefangen.
+- **Alles als `Result`, auch Bugs:** Jedes `get` lieferte ein `Result`, jede Zeile trüge ein `?`, und ein ignoriertes `Result` liefe still weiter, genau das, was der Abbruch verhindert.
+- **Texte im Fehler:** Die UI entscheidet über Sprache und Wortwahl, und derselbe Fehler soll in jeder Anwendung gleich erkennbar sein. Text nur in der Reproduktionsdatei.
+- **Ein Pfad statt eines `BugSink`:** Der Kernel weiß nicht, wo er läuft.
+
+## Offene Fragen
+
+- Das Dateiformat der Reproduktionsdatei ist das eigene Dateiformat, das noch nicht festgelegt ist.
+- Ob die übrigen Threads einer parallelen Phase abgebrochen werden, wenn einer abbricht, oder ihre Plätze zu Ende rechnen. Für die Richtigkeit ist es egal, weil das Ergebnis verworfen wird.
+- Ob Operationen und Sketch die Grenze für direkte Aufrufer selbst anbieten (jede öffentliche Methode in `Bug.guard`), oder ob das die Anwendung tut. Für die Features ändert das nichts.
+- `OperationKind`, `OperationError` und `CheckError` wachsen mit den Operationen und Prüfungen. Jede neue Variante kommt zuerst ins Verzeichnis.

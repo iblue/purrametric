@@ -84,7 +84,7 @@ end
 ```
 enum SweepError
   NotPlanarSheet        # Das Profil ist kein Sheet aus genau einem Face auf einer Plane
-  TooShort              # Die Höhe von vector über der Ebene liegt unter der Mindestgröße
+  TooShort(f64 height)  # Die Höhe von vector über der Ebene liegt unter der Mindestgröße. height: die gemessene Höhe mit Vorzeichen
   Unnamed(SweepCell cell)   # Der Callback hat für ein Face keinen Namen geliefert
 end
 
@@ -95,7 +95,7 @@ extension Body
     # heißt leer: implizit.
     face = das Face von self, sonst Err(NotPlanarSheet)
     height = vector · self.face(face).normal(uv)            # Normale des Faces bei einem beliebigen uv, auf einer Plane überall gleich
-    if |height| liegt unter der Mindestgröße -> Err(TooShort)
+    if |height| liegt unter der Mindestgröße -> Err(TooShort(height))
     up = height > 0
     shift = Transform-Verschiebung um vector
     result = Body.new(Solid)
@@ -149,6 +149,8 @@ Die untere Kopie teilt sich alle Geometrie mit dem Profil: dieselben Points, Cur
 Die Seitenkante beginnt im Point des Vertex, die Seitenfläche bei `curve(t)`. Beide liegen höchstens die Toleranz des Vertex auseinander. Die Seitenkante übernimmt deshalb die Toleranz des Vertex.
 
 Ein ebenes Profil, das entlang eines Vektors außerhalb seiner Ebene gesweept wird, durchdringt sich nicht selbst. Das Ergebnis ist ohne weitere Prüfung gültig, wenn das Profil gültig ist. `check_topology` am Ende des Features prüft die Topologie trotzdem (siehe [Prüfung](schichtenmodell.md#prufung)).
+
+Welche dieser Fehler ein gültiges Feature auslösen kann (nur `TooShort`) und was die UI damit tut, steht im [Verzeichnis der Fehler](fehler.md#ungultige-operationen). Die übrigen sind Verletzungen des Vertrags durch den Aufrufer; ein Feature behandelt sie als Bug.
 
 ### Orientierung
 

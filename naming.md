@@ -53,10 +53,12 @@ class Part
   usize rollback               # Anzahl der Features vor der Rollback-Marke
   NameCounters counters        # Nächste Nummer pro Art von Feature
   State? states[]              # Cache: states[i] ist der Zustand nach features[i], leer, wenn noch nicht berechnet
+  BugSink sink                 # Schreibt die Reproduktionsdatei bei einem Bug im Kernel, von der Anwendung gesetzt (siehe Fehler)
 
   def regenerate!(usize from) -> Result<(), FeatureFailure>
     # Berechnet features[from] bis vor die Rollback-Marke neu, ersetzt den Cache und führt die Referenzen nach (siehe Nachführen).
-    # Hält beim ersten Fehlschlag an.
+    # Hält beim ersten Fehlschlag an. Jedes Feature läuft in Bug.guard: Ein Bug im Kernel wird gefangen, über sink aufgezeichnet
+    # und als FeatureError.Internal gemeldet, die Zustände ab dem Feature werden geleert (siehe Fehler, Die Grenze).
   end
 
   def preview(usize from) -> Result<State, FeatureFailure>
@@ -131,8 +133,9 @@ class Regeneration
     # Name.created(feature, role, sources): Name eines Objekts, das dieses Feature in der Rolle role aus sources erzeugt
   end
 
-  def finish! -> Result<(), NamingError>
-    # Ruft Namer.finish! auf, nachdem das Feature fertig ist (siehe Benennen am Ende eines Features)
+  def finish!
+    # Ruft Namer.finish! auf, nachdem das Feature fertig ist (siehe Benennen am Ende eines Features). Kein Result: Ein Verstoß
+    # gegen die Eindeutigkeit ist ein Bug (siehe Fehler).
   end
 end
 ```
@@ -235,24 +238,15 @@ Verworfen: Jedes Island in eine neue Arena umkopieren. Das kostet so viel wie de
 ### Fehlschläge
 
 - **Ein Feature schlägt ganz oder gar nicht fehl.** Gelingt es nur teilweise (z. B. 3 von 4 Edges einer Verrundung), schlägt es fehl. Ebenso, wenn das Ergebnis eine Prüfung nicht besteht oder eine Referenz nicht aufgelöst werden kann (siehe [Fehler beim Auflösen](#fehler-beim-auflosen)).
+- **Ein Bug im Kernel** verhält sich nach außen wie ein Scheitern: Das Feature schlägt mit `FeatureError.Internal` fehl, der Zustand davor ist unversehrt, und eine Reproduktionsdatei wird geschrieben (siehe [Die Grenze](fehler.md#die-grenze)).
 - **Die Regenerierung hält am fehlgeschlagenen Feature an.** Die Anwendung bleibt dort stehen, damit der Anwender es reparieren kann. Die Features dahinter werden erst berechnet, wenn es wieder gelingt.
 - **Identitäten werden nie automatisch umgeschrieben.** Das [Nachführen](#nachfuhren) ersetzt nur den Namen einer Referenz durch den aktuellen Namen desselben Objekts. Auf ein anderes Objekt richtet nur der Anwender eine Referenz um.
 - **Umsortieren:** Ein Feature darf nicht vor ein Feature geschoben werden, dessen Name in seinen Referenzen vorkommt (`Name.features`). Das lässt sich prüfen, ohne etwas auszuwerten.
 - **Unterdrücken** wirkt für die Referenzen dahinter wie ein Feature, das nichts erzeugt. **Löschen** hinterlässt Referenzen, die der Anwender reparieren muss.
 
+`FeatureFailure` und `FeatureError` sind unter [Was zurückkommt](fehler.md#was-zuruckkommt) definiert, alle Varianten mit ihrer Bedeutung im [Verzeichnis](fehler.md#verzeichnis).
+
 ```
-class FeatureFailure
-  usize feature                # Index des fehlgeschlagenen Features in Part.features
-  FeatureError error
-end
-
-enum FeatureError
-  Reference(usize index, ReferenceError error)   # Referenz Nummer index ließ sich nicht auflösen
-  Operation                                      # Eine Operation ist gescheitert, Einzelheiten bei der Operation
-  Check                                          # Das Ergebnis hat eine Prüfung nicht bestanden
-  Naming(NamingError error)                      # Fehler im Kernel beim Benennen, siehe Prüfung
-end
-
 enum ReorderError
   DependsOn(Name feature)      # Das verschobene Feature verweist auf feature, das danach hinter ihm stünde
 end
@@ -409,8 +403,9 @@ Ein Mitglied, das sich nur über die Lage unterscheidet, behält trotzdem seine 
 
 ```
 class Namer
-  def finish!(mut Regeneration ctx) -> Result<(), NamingError>
-    # Die Schritte unter "Ablauf", in dieser Reihenfolge
+  def finish!(mut Regeneration ctx)
+    # Die Schritte unter "Ablauf", in dieser Reihenfolge. Ein Face ohne Namen oder zwei Objekte mit demselben Namen sind Bugs:
+    # Bug.raise mit Unnamed bzw. DuplicateName (siehe Fehler).
   end
 
   def distinguish(Regeneration ctx, Name base, Located members[], bool kept[]) -> Name[]
@@ -442,11 +437,6 @@ class Namer
     # Umgebung nach der Tabelle oben
   end
 end
-
-enum NamingError
-  Unnamed(Located object)      # Ein Face ohne Namen: Die Operation hat den Namen nicht vom Feature bekommen
-  Duplicate(Name name)         # Zwei Objekte tragen denselben Namen
-end
 ```
 
 Ambiguous haben zwei Mitglieder nur, wenn ihre Bounding Boxes übereinstimmen und auch ihre Umgebung gleich ist, z. B. zwei ineinander gewundene Streifen auf einem Zylindermantel, die ein Split Face mit zwei Helices erzeugt. Ihr Name ist trotzdem eindeutig, weil `rank` sie durchzählt. Stimmen ihre Boxes sogar bitgenau überein, zählt die Reihenfolge, in der die Operation sie angelegt hat. Das ist die einzige Stelle, an der nicht die Struktur oder die Geometrie einen Namen festlegt. Sie ist trotzdem deterministisch, weil an einem Body nur ein Thread in fester Reihenfolge schreibt (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Davon hängen keine Referenzen und keine Schlüssel ab: Auf diese Objekte und auf Objekte, deren Namen sie enthalten, gibt es keine Referenz, und sie gehen in kein `Evidence::Around` ein. Abhängig bleibt die Reihenfolge, in der eine Referenz auf ihr Ganzes sie als Treffer liefert. Sie ist bei jeder Regenerierung desselben Modells dieselbe; ob eine Änderung am Modell sie vertauschen und damit ein Ergebnis ändern kann, hängt davon ab, ob die Operationen unabhängig von der Reihenfolge ihrer Eingaben sind. Das ist nicht festgelegt (siehe [Offene Fragen](#offene-fragen)).
@@ -469,7 +459,7 @@ Die Bounding Box kommt aus der [Auswertung](schichtenmodell.md#auswertung). Sie 
 
 ### Prüfung
 
-**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 7 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Fehler im Kernel, und das Feature schlägt mit `NamingError` fehl.
+**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 7 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
 
 `check_topology` prüft, dass am Ende eines Features jedes Face einen Namen hat (siehe [Topologie](topologie.md#namen)).
 

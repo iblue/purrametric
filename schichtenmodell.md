@@ -189,10 +189,13 @@ Lesen ist überall frei: Versionen der Arena werden ohne Sperre zwischen Threads
 
 Verworfen: Parallelität der Anwendung überlassen (ein Bauteil pro Thread). Ein Boolean auf 20.000 Faces und die Tessellierung sind genau die Stellen, an denen Kerne etwas bringen, und ein Bauteil hat eine lineare Feature-Liste, die sich nicht auf Threads verteilen lässt.
 
+## Fehler
+
+Zwei Arten, eine Grenze. Ein *Scheitern* (die Geometrie kann es nicht, die Eingabe passt nicht, eine Referenz ist verloren) ist ein `Result` und Teil jeder Signatur. Ein *Bug* (verletzte Invariante, ungültige ID, Face ohne Namen) ist nie Teil einer Signatur: Er bricht ab, und die Grenze am Feature fängt den Abbruch, schreibt eine Reproduktionsdatei und meldet `FeatureError.Internal`. In beiden Fällen ist der Zustand vor dem Feature unversehrt, weil Operationen ihre Eingaben nicht verändern. Fehler sind Werte mit Daten, keine Texte; alle Fehler mit ihrer Bedeutung stehen im [Verzeichnis](fehler.md#verzeichnis). Siehe [Fehler](fehler.md). Das Modul `Errors` liegt ganz unten neben Arena und Cache.
+
 ## Offene Fragen
 
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
 - Reparatur: Sie verändert Bodies und gehört vermutlich zu den Operationen.
 - Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
-- Fehlerbehandlung: Querschnittsthema, das in keine einzelne Schicht passt.
 - Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Liefert `check_geometry` die gemessene Abweichung, oder gibt es dafür eine eigene Funktion?
