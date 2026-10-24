@@ -8,13 +8,23 @@ Die Abschnitte stehen von oben nach unten: Die Solver verwenden die lineare Alge
 
 ## Determinismus
 
-**Die Numerik rechnet bitgenau reproduzierbar, auch über Plattformen hinweg.** Gleiche Eingaben liefern auf jeder Plattform (z. B. nativ im Backend und als WebAssembly im Frontend) dieselben Bits.
+**Der ganze Kernel rechnet bitgenau reproduzierbar, auch über Plattformen hinweg.** Gleiche Eingaben liefern auf jeder Plattform (z. B. nativ im Backend und als WebAssembly im Frontend) dieselben Bits. Die Regeln stehen hier, weil die Numerik sie umsetzt. Sie gelten aber für alle Schichten, nicht nur für Numerik und Sketch.
 
-- Keine Threads innerhalb eines Solvers, keine Reihenfolgen, die nicht festliegen (z. B. beim Durchlaufen einer `HashMap`), feste Reihenfolge der Unbekannten bei der Sparse-Zerlegung.
-- Keine automatische Zusammenfassung von Multiplikation und Addition (FMA) durch den Compiler. Ob sie stattfindet, hängt von Plattform und Compiler ab, und das Ergebnis unterscheidet sich im letzten Bit.
-- Mathematische Funktionen (z. B. `sqrt`, `sin`, `cos`, `atan2`, `exp`, `ln`) kommen aus einer eigenen, portablen Implementierung, nicht aus der Mathematik-Bibliothek der Plattform, denn diese liefern je nach Plattform verschiedene letzte Bits. Das gilt auch für `sqrt`, obwohl IEEE 754 sie exakt gerundet vorschreibt: So liegen alle Funktionen an einer Stelle und können dort bei Bedarf gezielt optimiert werden.
+Warum für den ganzen Kernel: Jede Entscheidung mit Toleranz kann kippen, wenn ein Abstand im letzten Bit anders herauskommt und genau an der Schwelle liegt. Dann entsteht auf der einen Plattform ein Vertex, auf der anderen nicht, die Topologie ist anders, die [Namen](naming.md) sind anders, und gespeicherte Referenzen brechen beim Öffnen auf einem anderen Rechner. Dazu kommt der [Sketch](sketch.md#ubergabe-an-den-kernel), der im Frontend und im Kernel gelöst wird und dasselbe ergeben muss. Eine Abweichung ist ein Fehler, und weil die Ergebnisse bitgleich sind, zeigt sie einen Versionsunterschied an.
 
-Warum: Der [Sketch](sketch.md#ubergabe-an-den-kernel) wird im Frontend und im Kernel gelöst und muss dasselbe ergeben. Eine Abweichung ist ein Fehler. Ohne diese Regeln wäre das nur auf derselben Plattform garantiert.
+### Was IEEE 754 schon garantiert
+
+Die Grundoperationen `+ − × ÷`, Vergleiche, Konvertierungen und `sqrt` sind exakt gerundet vorgeschrieben. Auf den üblichen Plattformen (x86-64 mit SSE2, ARM64, WebAssembly) liefern sie deshalb dieselben Bits, solange der Compiler weder umordnet (fast-math) noch Multiplikation und Addition zusammenfasst (FMA). Rust tut beides nicht; C++ bräuchte z. B. `-ffp-contract=off`, weil Clang innerhalb eines Ausdrucks standardmäßig fusioniert und GCC darüber hinaus. Der größte Teil des Kernels ist damit ohne Zusatzaufwand deterministisch. Die Regeln unten betreffen nur das, was IEEE 754 nicht festlegt oder nicht jede Plattform einhält.
+
+### Regeln
+
+- **Kein FMA**, weder automatisch durch den Compiler noch ausdrücklich im Code. Ein FMA rechnet a·b + c mit einer Rundung statt zwei und liefert deshalb andere Bits. ARM64 hat es immer, x86 seit 2013, WebAssembly gar nicht (`relaxed_madd` darf fusionieren oder nicht, je nach Engine). Für Bitgleichheit mit WebAssembly darf also auch nativ keines verwendet werden. Das ist der einzige echte Preis des Determinismus: Polynom- und Matrixkerne (de Boor, Horner, Skalarprodukte, Cholesky) werden geschätzt um den Faktor 1,3 bis 2 langsamer und runden einmal mehr pro Schritt, fehlerfreie Transformationen (TwoProduct für exakte Prädikate) brauchen 17 Operationen statt 2. Auf den Kernel insgesamt eher 10 bis 20 %, weil Speicherzugriffe und Verzweigungen den Rest bestimmen. Die Regel ist bewusst konservativ. Sie lässt sich später lockern, wenn Messungen es rechtfertigen; der umgekehrte Weg wäre schwerer.
+- **Transzendente Funktionen aus einer Quelle.** `sin`, `cos`, `atan2`, `exp`, `ln`, `pow` sind in IEEE 754 nicht exakt gerundet vorgeschrieben, und die Mathematik-Bibliotheken der Plattformen liefern verschiedene letzte Bits. Sie kommen deshalb aus einer eigenen, portablen Implementierung, die auf allen Plattformen dieselbe ist. Das kostet nichts extra, weil diese Funktionen überall Software sind. Alternative mit demselben Ergebnis: korrekt gerundete Implementierungen (z. B. CORE-MATH), denn korrekt gerundete Funktionen sind bitgleich, egal wer sie geschrieben hat.
+- **`sqrt` ebenfalls aus der eigenen Implementierung**, obwohl IEEE 754 sie exakt gerundet vorschreibt und die Hardware der üblichen Plattformen das einhält: Nicht jede Plattform garantiert es, und so liegen alle Funktionen an einer Stelle. Der Startwert der Iteration muss portabel sein (Bit-Trick oder Tabelle), kein Hardware-Schätzer wie `rsqrt14`, dessen Näherung je Hersteller verschieden ist; die Iteration erbte den Unterschied. Gemessen (Xeon mit AVX-512, Release-Build): skalar Hardware 2,1 ns, Newton-Raphson 3,3 ns; vektorisiert Hardware 1,06 ns, Newton-Raphson 0,51 ns. Auf Plattformen, deren Hardware exakt rundet, kann später ohne Änderung eines Ergebnisses auf sie gewechselt werden.
+- **Keine Compiler-Intrinsics mit zielabhängiger Expansion**, z. B. `powi`, das der Compiler je Ziel in verschiedene Multiplikationsfolgen übersetzen darf.
+- **Keine Reihenfolgen, die nicht festliegen:** keine Threads innerhalb eines Solvers, kein Durchlaufen einer `HashMap`, feste Reihenfolge der Unbekannten bei der Sparse-Zerlegung, feste Reihenfolge bei Reduktionen (z. B. einer Summe über Faces). Was das für Threads im Kernel bedeutet, steht unter [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit).
+
+SIMD kostet nichts: Pro Lane gilt IEEE 754. Nur Reduktionen über Lanes brauchen eine feste Reihenfolge.
 
 ## Solver
 
@@ -357,7 +367,6 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 ## Offene Fragen
 
 - Wie viele Ableitungen ein `Dual` trägt: fest (generisch über die Anzahl, ohne Heap) oder beliebig viele. Eine Gleichung des Sketches hängt nur von wenigen Unbekannten ab.
-- Ob die Determinismus-Regeln für den ganzen Kernel gelten oder nur für die Numerik und den Sketch (siehe [Offene Fragen im Sketch](sketch.md#offene-fragen)).
 - Wo exakt gerechnet wird (exakte oder adaptive Prädikate), siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen).
 - Ob eine Intervallarithmetik gebraucht wird, z. B. für sichere Schranken der Krümmung beim Bau einer [OffsetSurface](geometrie.md#offset).
 - Die Ordnung der Gauß-Kronrod-Regel der Quadratur.

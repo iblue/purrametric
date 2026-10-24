@@ -439,7 +439,6 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 - Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie sie an den Solver übergeben werden. Wie sie aufgelöst werden und heißen, steht im [Naming](naming.md#sketch).
 - Was Operationen wie Extrude und Revolve vom Sketch bekommen: Bei ebenen Sketches baut das Feature aus den Regions ein ebenes Sheet (siehe [Extrude](features.md#extrude)). Offen sind offene Profile und Kurven räumlicher Sketches, die ein Sheet ergeben.
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
-- Ob die Anforderung an den Determinismus für den ganzen Kernel gilt.
 - Wo die Werkzeuge liegen: im Sketch-Modul (dann teilen Frontend und Backend denselben Code) oder in der Anwendung.
 
 ### Trim, Split und Extend
