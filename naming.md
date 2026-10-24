@@ -54,6 +54,7 @@ class Part
   NameCounters counters        # Nächste Nummer pro Art von Feature
   State? states[]              # Cache: states[i] ist der Zustand nach features[i], leer, wenn noch nicht berechnet
   BugSink sink                 # Schreibt die Reproduktionsdatei bei einem Bug im Kernel, von der Anwendung gesetzt (siehe Fehler)
+  u64 revision                 # Zählt jede Änderung an features, für den Tausch nach einem Neubau der Familie
 
   def regenerate!(usize from) -> Result<(), FeatureFailure>
     # Berechnet features[from] bis vor die Rollback-Marke neu, ersetzt den Cache und führt die Referenzen nach (siehe Nachführen).
@@ -84,6 +85,11 @@ class Part
 
   def new_feature_name!(Token kind) -> Name
     # Zieht die nächste Nummer für die Art, z. B. Extrude 4, und gibt Name.numbered(leer, kind, Nummer) zurück
+  end
+
+  def rebuild!
+    # Baut alle Zustände von vorn in eine neue World-Familie, siehe Neubau der Familie. Läuft in einem eigenen Thread,
+    # der Tausch erfolgt im nächsten ruhigen Moment, wenn revision seit dem Start unverändert ist.
   end
 end
 
@@ -220,6 +226,18 @@ end
 - **Vorschau** (z. B. beim Ziehen an einem Punkt): `Part.preview` rechnet neu, ohne den Cache zu ersetzen und ohne Referenzen nachzuführen. Übernommen wird erst beim Bestätigen mit `regenerate!`. Eine verworfene Vorschau gibt ihren Speicher über die [Arena](arena.md#freigeben) automatisch frei.
 - **Am Ende jedes Features** benennt der Feature-Layer die neuen Objekte und macht gleichnamige eindeutig (siehe [Benennen am Ende eines Features](#benennen-am-ende-eines-features)).
 - **Fehlschläge** halten die Regenerierung an (siehe [Fehlschläge](#fehlschlage)).
+
+### Neubau der Familie
+
+Jede Regenerierung verbraucht IDs, auch eine verworfene Vorschau, und die Familie einer World vergibt keine ID zweimal (siehe [Fallstricke der Arena](arena.md#fallstricke)). Überschreitet `id_count` einer Arena der aktuellen World `ID_REBUILD_THRESHOLD`, baut das Bauteil seine Zustände in eine neue Familie:
+
+1. **Auslöser:** `regenerate!` und `preview` prüfen nach ihrem Lauf `id_count` aller Arenas des letzten Zustands.
+2. **Neubau:** `rebuild!` regeneriert die Feature-Liste von vorn in eine neue World (`World.new`), derselbe Weg wie beim Öffnen einer Datei, in einem eigenen Thread. Er liest nur `features` und die Sketches, beides unveränderliche Werte, und schreibt in keine lebende World, verletzt also keine Regel der [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit). Dank [Determinismus](numerik.md#determinismus) entsteht bitgenau dasselbe Modell mit denselben Namen.
+3. **Tausch:** Im nächsten ruhigen Moment, wenn `revision` seit dem Start des Neubaus unverändert ist, ersetzen die neuen Zustände `states`. Wurde geändert, wird der Neubau verworfen und später wiederholt. Zustände der alten Familie, die die Anwendung noch hält, bleiben gültige Werte, bis sie sie loslässt.
+
+Warum das geht: IDs verlassen den Kernel nicht (siehe [IDs bleiben im Kernel](topologie.md#zugriff)). Referenzen sind Namen, die Anzeige kennt Namen, und der Neubau liefert dieselben Namen. Nichts außerhalb hält etwas, das ungültig würde.
+
+Kosten: eine vollständige Regenerierung im Hintergrund (Sekunden), währenddessen doppelter Speicher für die Zustände. Weil jede Sitzung mit einer frischen Familie beginnt, läuft der Neubau erst nach etwa einer Stunde Ziehen in Summe an einem Bauteil, also selten. Wenn er stört, lassen sich alle Zustände der Familie auch gemeinsam umnummerieren, mit Erhalt der geteilten Knoten, in O(Speicher der Historie); das ist ein eigener Algorithmus und kommt erst, wenn Messungen ihn verlangen.
 
 ### Fehlschläge
 
@@ -1136,3 +1154,4 @@ Zeit:
 - Assemblies: Referenzen über Bauteile hinweg.
 - Ob Operationen unabhängig von der Reihenfolge ihrer Eingaben sein müssen. Davon hängt ab, ob bei Ambiguous-Objekten mit bitgleichen Bounding Boxes eine Änderung am Modell, die ihre Anlegereihenfolge vertauscht, über die Reihenfolge der Treffer ein Ergebnis ändern kann (siehe [Gleichnamige Objekte unterscheiden](#gleichnamige-objekte-unterscheiden)). Sonst brauchen sie eine weitere geometrische Unterscheidung, oder das Feature schlägt fehl.
 - Hash-Consing (eine Tabelle pro Bauteil, in der gleiche Namen derselbe Knoten sind): Gleichheit würde zum Vergleich von Pointern, Vergleiche der Struktur entfielen. Dafür müssten die SplitGroups aus den Knoten heraus, und die Tabelle müsste von mehreren Threads benutzt und freigegeben werden können. Erst, wenn Messungen zeigen, dass die Vergleiche zählen.
+- Undo des Bauteils und sein Zusammenspiel mit dem [Neubau der Familie](#neubau-der-familie): Hält das Undo Zustände der alten Familie, rechnet ein Undo nach dem Tausch mit einem Zähler nahe der Schwelle weiter und löst den nächsten Neubau aus. Das ist richtig, nur nicht schön.

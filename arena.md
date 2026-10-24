@@ -34,6 +34,7 @@ Definiert im Modul der Arena.
 | `ARENA_LEAF_WIDTH` | 2^`ARENA_LEAF_BITS` = 8 | Plätze pro Blatt, zugleich die Anzahl IDs, die eine Version auf einmal vom Zähler der Familie holt | folgt aus `ARENA_LEAF_BITS`. Ein Block von genau einem Blatt füllt das Blatt, auch wenn mehrere Versionen gleichzeitig IDs holen. |
 | `ARENA_BRANCH_WIDTH` | 2^`ARENA_BRANCH_BITS` = 32 | Kinder pro innerem Knoten | folgt aus `ARENA_BRANCH_BITS` |
 | `ARENA_LEAF_MASK`, `ARENA_BRANCH_MASK` | Breite − 1 | Masken, die aus einem Index den Platz im Blatt bzw. das Kind schneiden | folgt aus den Breiten |
+| `ID_REBUILD_THRESHOLD` | 2³¹ | `id_count`, ab dem das Bauteil die Familie neu baut (siehe [Neubau der Familie](naming.md#neubau-der-familie)) | Die Hälfte von `u32`: Es bleibt so viel Vorrat, wie bis dahin verbraucht wurde, also noch einmal die bisherige Sitzung, bis ein ruhiger Moment für den Neubau kommt. Hängt von der Breite der IDs ab. |
 
 ## Wie es funktioniert
 
@@ -187,6 +188,7 @@ class Arena<I: Id, T>
 
   def insert!(move T item) -> I
     # Hängt item an und gibt seine ID zurück, die in der ganzen Familie neu ist. Kopiert Pfad und Blatt, falls geteilt.
+    # Sind 2^32 IDs vergeben, ist das ein Bug; dazu kommt es nicht, weil das Bauteil die Familie vorher neu baut (ID_REBUILD_THRESHOLD).
   end
 
   def get_mut!(I id) -> &mut T
@@ -335,6 +337,7 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 - **`get_mut!` ist etwa 7-mal langsamer als ein Array**, auch wenn nichts kopiert wird. `Arc::make_mut` prüft auf jeder Ebene den Zähler mit einer atomaren Operation. Für Operationen, deren Laufzeit in der Geometrie steckt, ist das unerheblich. Falls es doch stört, gibt es die Technik der Transients, z. B. in Clojure: Knoten tragen eine Markierung ihres Besitzers, und eine Operation, die einen Knoten schon besitzt, braucht keinen Zähler zu prüfen.
 - **Objekte mit eigenen Daten auf dem Heap** (z. B. eine Face mit `loops` als eigenem Array) machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 19 µs statt 13 µs für einen Klon mit 50 Änderungen. Kleine Blätter halten das gering. Ganz vermeiden lässt es sich mit flacher Speicherung der Listen (offene Frage in der [Topologie](topologie.md#offene-fragen-zu-den-klassen)).
 - **IDs sind nicht lückenlos.** Gelöschte Objekte, IDs anderer Versionen der Familie und halb benutzte Blöcke hinterlassen Lücken. Wer Daten pro ID in einem eigenen Array ablegt, braucht dafür `id_count` Plätze, nicht `live`.
+- **Verworfene Versionen verbrauchen IDs.** Jede Regenerierung ab Feature k baut die Objekte der Features k bis n neu und bekommt dafür neue IDs, auch eine Vorschau, die danach verworfen wird. Mit den Annahmen der [realistischen World](#realistische-world) (etwa 150 neue Lanes pro Feature) verbraucht eine Vorschau an Feature 5 von 300 etwa 40.000 Lane-IDs pro Bild; bei 30 Bildern pro Sekunde ist `u32` nach etwa einer Stunde Ziehen in Summe erschöpft. Das gilt pro Sitzung, weil jede Sitzung mit einer frischen Familie beginnt (die Datei wird beim Öffnen regeneriert). Deshalb baut das Bauteil die Familie neu, sobald `id_count` einer Arena `ID_REBUILD_THRESHOLD` überschreitet (siehe [Neubau der Familie](naming.md#neubau-der-familie)). Das geht gefahrlos, weil IDs den Kernel nie verlassen (siehe [IDs bleiben im Kernel](topologie.md#zugriff)).
 - **IDs hängen von der Reihenfolge ab, in der Versionen ihre Blöcke holen.** Holten zwei Threads gleichzeitig Blöcke derselben Familie, wäre diese Reihenfolge zufällig, und alles, was von IDs abhängt (die Reihenfolge von `iter`, der Rang im [Naming](naming.md#gleichnamige-objekte-unterscheiden)), wäre nicht deterministisch. Deshalb schreibt an einer World nur ein Thread (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Neue Objekte bekommen trotzdem bei jeder Regenerierung andere IDs, weil der Zähler der Familie nie zurückgesetzt wird. Wer eine Reihenfolge braucht, die Regenerierungen überdauert, nimmt Namen.
 - **`compact` zerstört das Teilen und vergibt neue IDs.** Wird es nach jeder Operation aufgerufen, ist jede Version wieder eine vollständige Kopie. IDs aus der alten Familie gelten in der neuen nicht, umgerechnet wird nur über die zurückgegebene Zuordnung.
 - **Kein Schreiben über geteilte Referenzen.** Eine Reference aus `get` ist nur gültig, solange die Arena nicht verändert wird. In Rust prüft das der Borrow Checker, in anderen Sprachen muss die Regel für [Handles](topologie.md#handles) eingehalten werden.
@@ -353,6 +356,8 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 - **Zähler pro Version:** Zwei Versionen derselben Basis vergeben dieselbe ID für verschiedene Objekte.
 - **Zähler der Familie ohne Blöcke:** Threads, die gleichzeitig anhängen, streiten sich bei jedem `insert` um den Zähler, und ihre IDs verzahnen sich, sodass jedes neue Blatt nur zum Teil gefüllt ist (gemessen oben).
 - **Tag in jedem Kind** (ein Kind weiß selbst, ob es Blatt oder Knoten ist): Ein Kind ist dann 16 statt 8 Byte groß, obwohl alle Kinder eines Knotens dieselbe Art haben. Kostet 16 bis 21 % Speicher pro Feature und ein Drittel der Lesegeschwindigkeit.
+- **`u64`-IDs gegen die Erschöpfung:** nie erschöpft und ohne Mechanik, aber ein Face hat mit seinen Loops, Lanes, Edges und Vertices etwa 31 IDs, also +124 Byte auf etwa 1.060, +12 % Speicher der Topologie, dauerhaft. Bleibt die Alternative, falls der [Neubau der Familie](naming.md#neubau-der-familie) sich als störend erweist.
+- **Zähler nach einer verworfenen Vorschau zurücksetzen:** Die Anwendung hält den Zustand einer Vorschau, bis der nächste berechnet ist, sonst flackert die Anzeige. Die nächste Vorschau bekäme dieselben IDs für andere Objekte, und zwei lebende Versionen derselben Familie widersprächen sich. Solange IDs den Kernel nicht verlassen, wäre das nur ein innerer Widerspruch, aber „eine ID wird nie zweimal vergeben“ ist die Regel, die die Arena einfach macht, und sie wird nicht aufgeweicht. Zurücksetzen nur, wenn der Block der verworfenen Version der oberste ist, scheitert aus demselben Grund: Die nächste Vorschau holt IDs, bevor die alte verworfen ist.
 
 ## Rust-Implementierung
 
