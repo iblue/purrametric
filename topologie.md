@@ -43,7 +43,7 @@ Die Lane speichert ihre PCurve. Welche Richtung und welchen Parameter die PCurve
 
 ## Nur mannigfaltige Solids und Sheets
 
-Der Kernel unterstützt nur mannigfaltige Topologie, das heißt keine Wire Bodies o.ä. Eine Edge wird von höchstens zwei Lanes verwendet. Es können nicht drei oder mehr Faces an eine Edge grenzen. Nicht-mannigfaltige Fälle (z. B. drei Faces an einer Edge), Wire Bodies und gemischte Bodies werden nicht unterstützt.
+Der Kernel unterstützt nur mannigfaltige Topologie, das heißt keine Wire Bodies o.ä. Eine Edge wird von höchstens zwei Lanes verwendet. Auch Sketches sind keine Wire Bodies, sondern ein eigenes Modell (siehe [Verworfene Alternativen im Sketch](sketch.md#verworfene-alternativen)). Es können nicht drei oder mehr Faces an eine Edge grenzen. Nicht-mannigfaltige Fälle (z. B. drei Faces an einer Edge), Wire Bodies und gemischte Bodies werden nicht unterstützt.
 
 Body-Typen:
 

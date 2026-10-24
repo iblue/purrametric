@@ -38,7 +38,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
 ### Ablauf
 
 1. **Regions auflösen:** Jede Referenz in `regions` wird mit `Many` aufgelöst. Alle Treffer müssen Regions desselben ebenen Sketches sein, sonst schlägt das Feature mit `Parameter(RegionsFromDifferentSketches)` fehl.
-2. **Profile bilden:** Benachbarte Regions werden zu einem Profil zusammengefasst, ihr gemeinsamer Rand fällt weg. Jedes Profil ist eine Menge von Loops aus Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches. Das liefert der Sketch (siehe [Offene Fragen im Sketch](sketch.md#offene-fragen)).
+2. **Profile bilden:** Benachbarte Regions werden zu einem Profil zusammengefasst, ihr gemeinsamer Rand fällt weg. Jedes Profil ist eine Menge von Loops aus Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches. Das liefert `Sketch.profiles` (siehe [Profile für Features](sketch.md#profile-fur-features)).
 3. **Richtung:** `n` ist die z-Achse des Sketches, mit `flip` umgekehrt.
 4. **Längen:** Aus `extent` werden die Abstände `a` und `b` des Anfangs und des Endes entlang `n` berechnet, mit `a < b`:
 
@@ -50,7 +50,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
 
    L(`Blind(length)`) ist `length`. L(`UpToVertex(vertex)`) ist der Abstand des Points des Vertex von der Ebene des Sketches, gemessen in der Richtung, in die die Seite zeigt. Ist er nicht positiv, liegt der Vertex auf der falschen Seite, und das Feature schlägt mit `Parameter(EndOnWrongSide)` fehl. `Blind(length)` und `Symmetric(length)` mit `length` ≤ 0 schlagen mit `Parameter(LengthNotPositive)` fehl.
 5. **Pro Profil:**
-   1. Die Curves und Ecken werden mit dem Koordinatensystem des Sketches in den Raum gebracht und um `a · n` verschoben. Daraus werden `ProfileLoop`s mit dem Namen der Entity an jedem Segment.
+   1. Die Curves und Ecken der `SketchLoop`s werden mit dem Koordinatensystem des Sketches in den Raum gebracht und um `a · n` verschoben. Daraus werden `ProfileLoop`s, Segment für Segment, mit dem Namen der Entity an jedem.
    2. `sheet = ctx.state.world.planar_sheet!(plane, loops, ctx.created(Start, regions), ctx.created(Body, []))`. `plane` ist die Ebene des Sketches, um `a · n` verschoben. `regions` sind die Namen der Regions des Profils.
    3. `body = ctx.state.world.extrude!(sheet, (b − a) · n, ctx.created(Body, []), name)` mit dem Callback `name` (siehe unten).
    4. `ctx.state.world.remove_body!(sheet)`: Das Sheet war ein Zwischenergebnis. `body` steht in der World des Zustands.

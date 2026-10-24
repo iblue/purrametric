@@ -108,7 +108,7 @@ enum SketchObject
 end
 ```
 
-`Frame` und die Darstellung des Rands einer Region (Stücke von Entities zwischen Schnittpunkten) sind noch nicht spezifiziert. Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
+`Frame` ist noch nicht spezifiziert. Den Rand von Regions liefert `profiles` (siehe [Profile für Features](#profile-fur-features)). Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
 
 ### SketchPoint
 
@@ -439,6 +439,41 @@ Beim Ziehen eines Punkts kommt nichts in die History. Die Ergebnisse von `drag` 
 
 Der Kernel braucht nur den fertigen Sketch, nicht die History. Beim Verlassen des Sketches, oder wenn ein Feature neu gebaut werden muss, bekommt er den aktuellen Sketch mit seinen gelösten Koordinaten. Er löst ihn noch einmal. Weil die gelösten Koordinaten die Startwerte sind und der Solver deterministisch ist, kommt dasselbe heraus. Eine Abweichung ist ein Fehler (z. B. verschiedene Versionen).
 
+## Profile für Features
+
+Features wie Extrude, Revolve, Sweep und Loft brauchen den Rand gewählter Regions als Loops. Dafür gibt es eine Funktion im Sketch-Modul, damit nicht jedes Feature sie neu schreibt:
+
+```
+class Sketch
+  def profiles(Name regions[]) -> Result<SketchProfile[], SketchError>
+    # Fasst benachbarte der gewählten Regions zu Profilen zusammen; ihr gemeinsamer Rand fällt weg. Pro Profil die Loops aus
+    # Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches: die äußere Kontur gegen den Uhrzeigersinn (von +z gesehen),
+    # Löcher im Uhrzeigersinn, die Fläche also links jedes Loops. Unknown, wenn ein Name keine Region dieses Sketches ist.
+    # Nur bei ebenen Sketches, sonst PlanarOnly.
+  end
+end
+
+class SketchProfile
+  SketchLoop loops[]
+  Name regions[]            # Die Regions, aus denen das Profil besteht, als Quellen für die Namen der Deckel
+end
+
+class SketchLoop
+  SketchSegment segments[]  # In Durchlaufrichtung, die Fläche liegt links
+  Vec3 corners[]            # corners[i] ist der Punkt am Anfang von segments[i]. Leer bei einem Loop aus einem Segment auf einer geschlossenen Curve.
+end
+
+class SketchSegment
+  Curve curve               # Die Curve der Entity in Koordinaten des Sketches (z = 0)
+  f64 t0                    # Bereich der Curve, t0 < t1
+  f64 t1
+  bool reversed             # Der Loop durchläuft die Curve von t1 nach t0
+  Name entity               # Name der Entity, aus der das Stück stammt; wird der Name der Edge
+end
+```
+
+Das Feature bringt Curves und Ecken mit dem Koordinatensystem des Sketches in den Raum und baut daraus `ProfileLoop`s für `planar_sheet!` (siehe [Extrude](features.md#ablauf)). `SketchSegment` und `ProfileSegment` spiegeln sich absichtlich: Das eine liegt im Sketch und kennt keine Topologie, das andere in den Operationen und kennt keinen Sketch.
+
 ## Werkzeuge
 
 Rechteck, Polygon, Langloch und ähnliche Formen sind keine eigenen Entities. Sie sind Werkzeuge, die mehrere Entities und Constraints auf einmal anlegen, z. B.:
@@ -452,15 +487,19 @@ Rechteck, Polygon, Langloch und ähnliche Formen sind keine eigenen Entities. Si
 
 Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bearbeitet werden können.
 
+## Verworfene Alternativen
+
+- **Sketch als Wire Body in der World** (Punkte als Vertices, Entities als Edges): Ein Sketch ist von Natur aus nicht mannigfaltig (Konstruktionsgeometrie, offene Ketten, eine Linie durch einen Kreis, Entities ohne Region), viele seiner Punkte sind keine Vertices (Mittelpunkte, Achsenendpunkte, Kontrollpunkte, der `mid`-Punkt eines Bogens), der Solver gewönne nichts, und das Frontend bräuchte Topologie, Arena und World. Die Topologie bleibt mannigfaltig (siehe [Topologie](topologie.md#nur-mannigfaltige-solids-und-sheets)), der Sketch ein eigenes Modell. Kernel haben keinen Sketcher; die Anwendungen darauf benutzen einen eigenen Constraint-Solver mit eigenem Modell (z. B. D-Cubed 2D DCM) und übergeben dem Kernel das Profil.
+- **Sketch-Body:** Das Sketch-Feature legt bei der Regenerierung einen ebenen Sheet-Body mit einem Face pro Region in die World, und Features extrudieren dessen Faces. Spart keinen Algorithmus, weil das Frontend die Regions ohnehin berechnet (der Anwender klickt sie an), aber ein unsichtbarer Body in der World bräuchte eine Kennung, müsste aus der Body-Liste des Zustands herausgehalten werden, und Konstruktionsgeometrie, offene Ketten und Entities ohne Region passten nicht hinein. Stattdessen `profiles` und `planar_sheet!` pro Feature; ein Profil hat wenige Segmente.
+
 ## Offene Fragen
 
 - Wie `split`, `trim` und `extend` mit Constraints und IDs umgehen, siehe [Trim, Split und Extend](#trim-split-und-extend).
 - Ob `remove_entity` Punkte löscht, die danach von nichts mehr verwendet werden.
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.
 - Bemaßungen, die nur anzeigen statt zu bestimmen (Reference Dimensions).
-- `Region`: Darstellung des Rands. [Extrude](features.md#ablauf) braucht ihn als Loops aus Stücken von Entities mit ihren Ecken und den Namen der Entities, benachbarte Regions zu Profilen zusammengefasst. Wie eine Auswahl von Regions Änderungen am Sketch überdauert, steht im [Naming](naming.md#sketch).
 - Bezüge auf das Modell (z. B. Bridge Curves zwischen Edges, Convert Entities): wie sie an den Solver übergeben werden. Wie sie aufgelöst werden und heißen, steht im [Naming](naming.md#sketch).
-- Was Operationen wie Extrude und Revolve vom Sketch bekommen: Bei ebenen Sketches baut das Feature aus den Regions ein ebenes Sheet (siehe [Extrude](features.md#extrude)). Offen sind offene Profile und Kurven räumlicher Sketches, die ein Sheet ergeben.
+- Offene Profile und Kurven räumlicher Sketches, die ein Sheet ergeben: `profiles` liefert nur geschlossene Loops aus Regions (siehe [Profile für Features](#profile-fur-features)).
 - Welche Teile des Kernels geschützt sind und nie ins Frontend dürfen, und wie das geprüft wird.
 - Wo die Werkzeuge liegen: im Sketch-Modul (dann teilen Frontend und Backend denselben Code) oder in der Anwendung.
 
