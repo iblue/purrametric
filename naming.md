@@ -514,7 +514,7 @@ end
 
 **Namen hängen nur davon ab, was ein Feature erzeugt, nie davon, wie es umgesetzt ist.** Ein Cut kann ein Werkzeug bauen und abziehen oder Surfaces direkt zurechtschneiden, eine Verrundung arbeitet ohne Boolean. Würde die Umsetzung die Namen bestimmen, bräche jede Optimierung gespeicherte Referenzen.
 
-1. **Operationen erfinden keine Namen.** Jedes neue Face bekommt seinen Namen vom Feature, als Parameter der Operation, z. B. eine Extrusion für jede Profilkurve den Namen ihrer Seitenfläche. Ohne Namen kann ein Face nicht angelegt werden. Teilen und Verschmelzen pflegt die Topologie, das Unterscheiden und die impliziten Namen der Feature-Layer.
+1. **Operationen erfinden keine Namen.** Jedes neue Face bekommt seinen Namen vom Feature, als Parameter der Operation, z. B. eine Extrusion für jede Profilkurve den Namen ihrer Seitenfläche. Ohne Namen kann ein Face nicht angelegt werden. Teilen und Verschmelzen pflegt die Topologie, das Unterscheiden und die Namen der Edges und Vertices der Feature-Layer.
 2. **Der Erzeuger ist immer das Feature**, nie ein interner Aufruf einer Operation. Die Rolle beschreibt, was der Anwender sieht, nicht, womit eine Umsetzung arbeitet: Die Deckel eines Cut heißen `Start` und `End` wie bei Extrude, egal ob die Umsetzung einen Werkzeug-Body abzieht oder nicht.
 3. **Quellen sind Namen**, z. B. die Sketch-Entity einer Seitenfläche oder die Edge einer Verrundungsfläche. `Name.created` behandelt sie als Menge.
 4. **Nie eine laufende Nummer in der Reihenfolge eines Algorithmus**, z. B. keine Nummer für Verrundungsflächen. Mehrere Objekte mit gleichem Namen unterscheidet der Feature-Layer am Ende des Features. Gespeicherte Nummern (Instanzen eines Patterns, Index in einer importierten Datei) sind erlaubt, als `Evidence::Stored`.
@@ -532,7 +532,7 @@ end
 | Hollow | `Inner` [Face] | Entfernte Faces sind gelöscht. |
 | Thicken | `Front` [Face], `Back` [Face], `Side` [Rand-Edge] | |
 | Fill, Boundary Surface | `Patch` [Rand-Edges] | |
-| Pattern, Mirror | `Copy` [Original], bei Pattern mit Glied `Twin` und `Stored`: Koordinate der Instanz, z. B. (2, 3) | Edges und Vertices der Kopien bekommen implizite Namen aus den kopierten Faces. Feature-Pattern: Jeder Name, den die Instanz vergibt, wird zur Kopie dieses Namens. |
+| Pattern, Mirror | `Copy` [Original], bei Pattern mit Glied `Twin` und `Stored`: Koordinate der Instanz, z. B. (2, 3) | Edges und Vertices der Kopien bekommen ihre Namen aus den kopierten Faces. Feature-Pattern: Jeder Name, den die Instanz vergibt, wird zur Kopie dieses Namens. |
 | Split Body | `Front` [Werkzeug-Face], `Back` [Werkzeug-Face] | |
 | Import | `Face` [], mit Glied `Twin` und `Stored`: Index des Face in der Datei | Stabil, solange sich die Datei nicht ändert |
 | Boolean, Split Face, Trim, Draft, Offset Face, Move Face, Extend, Delete Face | keine | Jedes Face des Ergebnisses ist ein Face oder ein Stück eines Face der Eingabe. Neu sind nur Edges und Vertices. |
