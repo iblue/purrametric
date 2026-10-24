@@ -309,7 +309,7 @@ Die Genauigkeiten (Sketch-Auflösung, Sketch-Zielgenauigkeit) stehen im [Toleran
 
 ### Exakte Ableitungen
 
-Jede Gleichung wird einmal geschrieben, generisch über einen Zahlentyp. Mit `f64` ausgewertet liefert sie das Residuum, mit Dual Numbers (Forward-Mode Automatic Differentiation) zusätzlich die exakten Ableitungen nach ihren Unbekannten. Es gibt keine numerischen Differenzen und keine von Hand abgeleiteten Formeln, die vom Residuum abweichen könnten.
+Jede Gleichung wird einmal geschrieben, generisch über einen Zahlentyp. Mit `f64` ausgewertet liefert sie das Residuum, mit Dual Numbers (Forward-Mode Automatic Differentiation) zusätzlich die exakten Ableitungen nach ihren Unbekannten. Es gibt keine numerischen Differenzen und keine von Hand abgeleiteten Formeln, die vom Residuum abweichen könnten. Die Unbekannten einer Gleichung werden dafür lokal nummeriert, und ein `Dual` trägt nur deren Ableitungen (siehe [Lokale Unbekannte](numerik.md#lokale-unbekannte)); die Ableitungen gehen in die Zeile der dünn besetzten Jacobi-Matrix.
 
 Das gilt auch für Gleichungen entlang von Kurven, z. B. `PointOnCurve` auf einer Spline: Die Auswertung der Kurve muss dafür ebenfalls generisch über den Zahlentyp sein.
 
@@ -334,7 +334,7 @@ Nach dem Lösen wird die Jacobi-Matrix zerlegt (QR mit Spaltenpivotisierung):
 | Gauß-Newton mit minimaler Norm, Gewichten, Dämpfung und Schrittweitensteuerung, generisch über eine Funktion, die Residuen und Jacobi-Matrix liefert (Callback) | Numerik |
 | Auswertung von Kurven, generisch über den Zahlentyp | Geometrie |
 | Schnitte von Kurven (für `trim`, `extend` und `regions`) | Geometrische Algorithmen |
-| Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen, Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
+| Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen und je Gleichung lokal nummerieren, Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
 
 Der Solver der Numerik weiß nichts von Sketches. Er bekommt die Residuen über einen Callback (siehe [Callbacks](pseudocode.md#callbacks)) und kann deshalb auch für andere Gleichungssysteme verwendet werden.
 

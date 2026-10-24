@@ -337,17 +337,23 @@ trait Number
 end
 
 class Dual implements Number
-  # Zahl mit Ableitungen nach den Unbekannten (Forward-Mode Automatic Differentiation)
+  # Zahl mit Ableitungen nach den Unbekannten der Gleichung, die gerade ausgewertet wird (Forward-Mode Automatic Differentiation)
   f64 value
-  f64 derivatives[]             # Eine Ableitung pro Unbekannter
+  f64 derivatives[]             # Eine Ableitung pro lokaler Unbekannter. Bis DUAL_INLINE Stück im Objekt ohne Heap, siehe Lokale Unbekannte.
 
   def variable(f64 value, usize index, usize count) -> Dual
-    # Unbekannte Nummer index von count: Ableitung 1 an Stelle index, sonst 0
+    # Lokale Unbekannte Nummer index von count: Ableitung 1 an Stelle index, sonst 0
   end
 end
 ```
 
 `f64` implementiert `Number` ebenfalls. Die Rechenregeln von `Dual` sind die der Ableitung, z. B. (a, a') · (b, b') = (a·b, a'·b + a·b').
+
+### Lokale Unbekannte
+
+Ein `Dual` trägt nicht eine Ableitung pro Unbekannter des ganzen Systems, sondern pro Unbekannter der Gleichung, die gerade ausgewertet wird. Der Aufrufer (z. B. der [Sketch](sketch.md#exakte-ableitungen)) sammelt vor der Auswertung die Unbekannten der Gleichung, nummeriert sie lokal von 0 an, baut daraus die Variablen mit `Dual.variable` und trägt die Ableitungen danach in die Zeile der dünn besetzten Jacobi-Matrix ein. Eine Gleichung hängt von wenigen Unbekannten ab: `Parallel` zweier Linien von 8 Koordinaten, `PointOnCurve` auf einer kubischen Spline von 16 (4 Kontrollpunkte × 3 Koordinaten, der Punkt, der Parameter). Bis `DUAL_INLINE` Ableitungen liegen im `Dual` selbst, ohne Heap; mehr (z. B. eine Interpolationsspline, deren Kurve von allen ihren Punkten abhängt) liegen auf dem Heap. Die Jacobi-Matrix kostet so O(Gleichungen × lokale Unbekannte) statt O(Gleichungen × Unbekannte), bei 1.000 Gleichungen und 500 Unbekannten etwa 60-mal weniger, und keine Rechenoperation alloziert.
+
+Verworfen: ein `Dual` mit einer Ableitung pro Unbekannter des Systems. Jede Rechenoperation kostete O(Unbekannte) und eine Allokation, die Jacobi-Matrix O(Gleichungen × Unbekannte): bei 500 Unbekannten und 1.000 Gleichungen à 20 Operationen 10⁷ Flops und 20.000 Allokationen pro Aufbau, zehnmal pro Lösen, dreißigmal pro Sekunde beim Ziehen.
 
 ## Konstanten
 
@@ -363,10 +369,10 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 | `NEWTON_MAX_STEPS` | offen | Höchstzahl der Schritte von Newton. Newton verdoppelt nahe der Lösung die Zahl der richtigen Stellen pro Schritt, von einem guten Startwert reichen also wenige Schritte. Die Grenze fängt schlechte Startwerte ab. |
 | `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve, das größte häufige System. |
 | `QUADRATURE_MAX_INTERVALS` | offen | Höchstzahl der Teilintervalle der adaptiven Quadratur |
+| `DUAL_INLINE` | 16 | Ableitungen, die ein `Dual` ohne Heap trägt | Die größte häufige Gleichung ist `PointOnCurve` auf einer kubischen Spline mit 16 lokalen Unbekannten (4 Kontrollpunkte × 3 Koordinaten, Punkt, Parameter). Hängt vom Grad der Splines und von der größten Zahl der Unbekannten einer Gleichung ab. |
 
 ## Offene Fragen
 
-- Wie viele Ableitungen ein `Dual` trägt: fest (generisch über die Anzahl, ohne Heap) oder beliebig viele. Eine Gleichung des Sketches hängt nur von wenigen Unbekannten ab.
 - Wo exakt gerechnet wird (exakte oder adaptive Prädikate), siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen).
 - Ob eine Intervallarithmetik gebraucht wird, z. B. für sichere Schranken der Krümmung beim Bau einer [OffsetSurface](geometrie.md#offset).
 - Die Ordnung der Gauß-Kronrod-Regel der Quadratur.
