@@ -59,7 +59,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | [Operationen](operationen.md) | Erzeugen und Verändern von Bodies in der World | Auswertung und alles darunter |
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | [Face-Algorithmen](face-algorithmen.md) | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
-| Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
+| [Orientierte Geometrie](orientierte-geometrie.md) | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten, Namen |
 | [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik, Namen |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte und Projektionen auf unbeschnittenen Kurven und Flächen | Geometrie, Numerik |
@@ -97,19 +97,11 @@ Schnitte und Klassifikation unter Berücksichtigung der Topologie, z. B. der Sch
 
 ## Orientierte Geometrie
 
-Name im Code: `OrientedGeometry`.
+Name im Code: `OrientedGeometry`. Siehe [Orientierte Geometrie](orientierte-geometrie.md).
 
 Diese Schicht wertet Geometrie in der Orientierung der Topologie aus. Sie ist die einzige Stelle, die `facing` und `direction` auf Geometrie anwendet. Alle Schichten darüber fragen nach der orientierten Größe und bekommen das richtige Vorzeichen, ohne die Orientierung selbst auswerten zu müssen.
 
-Beispiele:
-
-| Methode | Ergebnis | Wendet an |
-|---|---|---|
-| `LaneRef.tangent(f64 t) -> Vec3` | Tangente in Laufrichtung der Lane. `t` ist der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)). | `direction` |
-| `LaneRef.start_point`, `LaneRef.end_point -> Point` | Anfangs- und Endpunkt in Laufrichtung der Lane | `direction` |
-| `FaceRef.normal(Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
-| `LaneRef.uv_tangent(f64 t) -> Vec2` | Tangente der PCurve in (u, v) in der Richtung, in der das Face links liegt: Laufrichtung der Lane, bei `facing` `Inward` umgekehrt, weil man dann von der anderen Seite auf die Parameterebene schaut. Für den [Punkt-im-Face-Test](face-algorithmen.md#punkt-im-face). | `direction`, `facing` |
-| `EdgeRef.point(f64 t) -> Point` | Punkt auf der Edge | – |
+Die Methoden und die Vorzeichenregel stehen in [Orientierte Geometrie](orientierte-geometrie.md), z. B. `LaneRef.tangent` (wendet `direction` an), `FaceRef.normal` (wendet `facing` an) und `LaneRef.uv_tangent` (beides).
 
 Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `world.lane(l).tangent(t)`. Über den Handle haben sie die World, ohne dass sie übergeben werden muss.
 

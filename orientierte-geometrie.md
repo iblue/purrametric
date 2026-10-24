@@ -1,0 +1,103 @@
+# Orientierte Geometrie
+
+Name im Code: `OrientedGeometry`. Diese Schicht wertet Geometrie in der Orientierung der Topologie aus. Sie ist die einzige Stelle, die `facing` und `direction` auf Geometrie anwendet. Alle Schichten darüber fragen nach der orientierten Größe und bekommen das richtige Vorzeichen, ohne die Orientierung selbst anzuwenden. Sie kennt Topologie, Geometrie und Numerik; zur Einordnung siehe [Schichtenmodell](schichtenmodell.md#orientierte-geometrie).
+
+## Regeln
+
+1. **Keine Entscheidung mit Toleranz.** Die Schicht liefert Werte: Punkte, Tangenten, Normalen, Bereiche. Nie „gleich“, „konvex“ oder „innen“. Solche Entscheidungen gehören in die [Face-Algorithmen](face-algorithmen.md).
+2. **Kein Zustand.** Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, die nichts speichern. Was teuer ist (`uv_box` läuft über alle Lanes eines Face), berechnet der Aufrufer einmal und hält es selbst.
+3. **Die Vorzeichenregel steht einmal hier**, in der Tabelle unten, und nirgends sonst.
+
+## Methoden
+
+`t` ist überall der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)).
+
+```
+extension FaceRef
+  def normal(Vec2 uv) -> Vec3
+    # Normale des Face, zeigt aus dem Material heraus, bei Sheets zur Vorderseite: die Normale der Surface, bei Inward negiert
+  end
+
+  def point(Vec2 uv) -> Vec3
+    # surface.eval(uv), ohne Orientierung
+  end
+
+  def uv_box -> Box2
+    # (u, v)-Bereich des Face: Vereinigung der Boxen der PCurves seiner Lanes über ihre Bereiche [t0, t1], entrollt
+    # (siehe Periodische Flächen in der Geometrie). Ohne Loop der Definitionsbereich der Surface. Für SearchRegion und Tessellierung.
+  end
+end
+
+extension LaneRef
+  def tangent(f64 t) -> Vec3
+    # Tangente der Curve in Laufrichtung der Lane: curve.derivative(t), bei Against negiert
+  end
+
+  def uv_tangent(f64 t) -> Vec2
+    # Tangente der PCurve so, dass das Face in (u, v) links liegt: pcurve.derivative(t), bei Against negiert, bei Inward noch einmal
+  end
+
+  def inward(f64 t) -> Vec3
+    # Richtung ins Face hinein, in der Fläche senkrecht zur Lane: normal × tangent, mit der Normale des Face bei pcurve(t).
+    # Links der Tangente, gesehen aus Richtung der Normale, ist Normale × Tangente, und links liegt das Face.
+  end
+
+  def start_point -> Point
+    # Anfang in Laufrichtung: bei Along curve(t0), bei Against curve(t1)
+  end
+
+  def end_point -> Point
+    # Ende in Laufrichtung: bei Along curve(t1), bei Against curve(t0)
+  end
+end
+
+extension EdgeRef
+  def point(f64 t) -> Point
+    # curve(t)
+  end
+
+  def tangent(f64 t) -> Vec3
+    # curve.derivative(t), in Richtung der Edge, also steigender Parameter, ohne Orientierung
+  end
+end
+
+extension VertexRef
+  def point -> Point
+end
+```
+
+## Vorzeichen
+
+| `facing` | `direction` | `tangent` | `normal` | `uv_tangent` |
+|---|---|---|---|---|
+| `Outward` | `Along` | +curve′ | +Normale der Surface | +pcurve′ |
+| `Outward` | `Against` | −curve′ | +Normale der Surface | −pcurve′ |
+| `Inward` | `Along` | +curve′ | −Normale der Surface | −pcurve′ |
+| `Inward` | `Against` | −curve′ | −Normale der Surface | +pcurve′ |
+
+Warum `uv_tangent` bei `Inward` noch einmal negiert wird: Die Normale der Surface ist ∂u × ∂v. Schaut man aus ihrer Richtung auf die Fläche, erscheint die (u, v)-Ebene in gewöhnlicher Orientierung, und links auf der Fläche ist links in (u, v). Bei `Inward` ist die Normale des Face die Gegenrichtung, man schaut von der anderen Seite, und links und rechts tauschen (siehe [Umdrehen einer Shell](topologie.md#umdrehen-einer-shell)). Damit „das Face liegt links der Lane“ auch in (u, v) gilt, wird die Laufrichtung dort umgekehrt. Der [Punkt-im-Face-Test](face-algorithmen.md#punkt-im-face) verlässt sich darauf und braucht `facing` nicht zu kennen.
+
+## Was nicht hierher gehört
+
+| Was | Wohin | Warum |
+|---|---|---|
+| `LaneRef.start_vertex`, `end_vertex`, `partner`, `next`, `previous` | [Topologie](topologie.md#handles) | kombinatorisch: Verweisen folgen und `direction` lesen, ohne Geometrie auszuwerten |
+| Konvexität einer Edge (konvex, konkav, tangential aus den Normalen beider Faces und `inward`) | Face-Algorithmen | entscheidet mit der Winkelauflösung |
+| Bounding Box im Raum, Massen, Tessellierung | Auswertung | zusammengesetzte Auswertungen, nicht ein Vorzeichen |
+
+## Bedarf an die Geometrie
+
+Noch nicht in den Traits der [Geometrie](geometrie.md#offene-fragen):
+
+| Methode | Wofür |
+|---|---|
+| `Surface.normal(f64 u, f64 v) -> Vec3` | `FaceRef.normal`, `LaneRef.inward`; an Polen als Grenzwert (siehe [Pole](geometrie.md#pole)) |
+| `Surface.domain -> Box2` | `uv_box` eines Face ohne Loop; in periodischen Richtungen eine Periode |
+| `Curve.derivative(f64 t) -> Vec3` | `tangent` |
+| `PCurve.derivative(f64 t) -> Vec2` | `uv_tangent` |
+| `PCurve.box(f64 t0, f64 t1) -> Box2` | `uv_box` |
+
+## Offene Fragen
+
+- Ob `uv_box` an einem Face gecacht wird; das ist die offene Frage zu abgeleiteten Daten pro Face im [Schichtenmodell](schichtenmodell.md#offene-fragen).
+- Orientierte Krümmungen (Normalkrümmung der Fläche entlang einer Lane, für Verrundungen), sobald die Geometrie Ableitungen zweiter Ordnung hat.

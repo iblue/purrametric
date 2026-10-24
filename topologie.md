@@ -188,7 +188,7 @@ world.lane_mut!(l).set_pcurve!(p)
 | Lesend, z. B. `LaneRef` | nur lesen | Speichert keine Daten des Objekts, sondern schlägt bei jedem Zugriff in der World nach. |
 | Schreibend, z. B. `LaneMut` | lesen und schreiben | Exklusiv: Solange er existiert, gibt es keinen anderen Handle auf diese World. Seine Setter gehören zum Topologie-Modul und halten die World konsistent. |
 
-Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`BodyRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`).
+Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`BodyRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`). Die Handles der Topologie beantworten kombinatorische Fragen (Verweisen folgen, `direction` lesen). Was Geometrie in der Orientierung der Lane oder des Face auswertet (Punkte, Tangenten, Normalen), steht in der [orientierten Geometrie](orientierte-geometrie.md) als Extensions derselben Handles.
 
 ```
 class LaneRef
@@ -199,6 +199,24 @@ class LaneRef
   def loop -> LoopRef
   def direction -> Direction
   def pcurve -> &PCurve
+
+  def start_vertex -> VertexRef?
+    # Vertex am Anfang in Laufrichtung: bei Along edge.start, bei Against edge.end. Leer bei einer Ring-Edge.
+  end
+
+  def end_vertex -> VertexRef?
+    # Ebenso am Ende
+  end
+
+  def partner -> LaneRef?
+    # Die andere Lane derselben Edge, leer am Rand eines Sheets
+  end
+
+  def next -> LaneRef
+    # Die folgende Lane im Loop, nach der letzten die erste
+  end
+
+  def previous -> LaneRef
 end
 
 class LaneMut
