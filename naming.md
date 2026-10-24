@@ -571,11 +571,13 @@ Kosten: ein Pointer (8 Byte) pro Body, Face, Edge und Vertex. Lanes, Loops und S
 
 ## Sketch
 
-Ein Sketch ist ein Feature und heißt wie jedes Feature, z. B. Sketch 1. Seine Entities und Regions haben Namen nach demselben [Aufbau](#aufbau). Der Sketch kennt dafür nur das Modul Namen, nicht die Topologie.
+Ein Sketch ist ein Feature und heißt wie jedes Feature, z. B. Sketch 1. Seine Punkte, Entities, Constraints und Regions haben Namen nach demselben [Aufbau](#aufbau); die Anwendung bearbeitet den Sketch nur über diese Namen (siehe [IDs bleiben im Kernel](topologie.md#zugriff)). Der Sketch kennt dafür nur das Modul Namen, nicht die Topologie.
 
 | Objekt | Name | z. B. |
 |---|---|---|
 | Entity, neu gezeichnet | `numbered(Sketch, Art, n)`, Nummer pro Sketch und Art ab `FIRST_NUMBER`, nie wiederverwendet | Sketch 1 / Line 3 |
+| Punkt | `numbered(Sketch, SketchPoint, n)`, ebenso | Sketch 1 / Point 7 |
+| Constraint | `numbered(Sketch, Constraint, n)`, ebenso | Sketch 1 / Constraint 12 |
 | Stück nach Split oder Trim | Name des Originals mit Glied `Piece`, Feature ist der Sketch, Schlüssel `Stored` mit einer Nummer aus dem Zähler des Sketches für Stücke. Das Original ist gelöscht. | Sketch 1 / Line 3 ‹Sketch 1: Piece, Stored 1› |
 | Stück eines Stücks | ebenso, ein weiteres Glied | Sketch 1 / Line 3 ‹Sketch 1: Piece, Stored 1› ‹Sketch 1: Piece, Stored 4› |
 | Ableitung aus dem Modell (Convert Entities, Offset von Edges) | `numbered(Sketch, Convert bzw. Offset, n)` | Sketch 2 / Offset 1 |
@@ -1083,6 +1085,8 @@ Warum 64 Bit: Bei 10⁶ Wurzeln im Index gibt es mit 64 Bit erwartet etwa 10¹²
 | 48 | `Copy` | Rolle |
 | 49 | `Face` | Rolle: importiertes Face |
 | 50 | `Body` | Rolle: Body |
+| 51 | `SketchPoint` | Punkt im Sketch (die Koordinaten, nicht die Entity `Point`) |
+| 52 | `Constraint` | Constraint im Sketch |
 
 Die Varianten von `NameBody` (`Numbered` 1, `Created` 2, `Edge` 3, `Vertex` 4, `Merged` 5, `Linked` 6), `Evidence` (`Stored` 1, `Bounded` 2, `Around` 3), `LinkKind` (`Piece` 1, `Twin` 2) und `RegionSide` (`Left` 1, `Right` 2) haben ebenso feste Werte, die in die [Ordnung](#ordnung) und in die Datei eingehen.
 

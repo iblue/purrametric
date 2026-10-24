@@ -203,14 +203,15 @@ Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketc
 
 | Fehler | Wann | Trägt | Was die UI damit tut |
 |---|---|---|---|
-| `Overconstrained` | Redundante Constraints, deren Residuum nicht verschwindet, widersprechen den anderen (siehe [Analyse](sketch.md#analyse)) | `ConstraintId conflicting[]` | Constraints markieren, einen entfernen lassen |
-| `NotConverged` | Der Solver hat keine Lösung gefunden | `ConstraintId? worst`: der Constraint mit dem größten Residuum am Ende | Constraint markieren |
-| `WrongEntityKind` | Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei `Parallel` | `EntityId entity` | Eingabe zurückweisen |
-| `Degenerate` | Die Operation machte eine Entity entartet, z. B. `merge_points` mit beiden Enden einer Linie | `EntityId entity` | Operation ablehnen |
-| `NotOnEntity` | `split`: Der Punkt liegt nicht auf der Entity | `SketchPointId point`, `EntityId entity` | Punkt zurückweisen |
-| `NoIntersection` | `trim` bzw. `extend`: kein Schnittpunkt mit einer anderen Entity bzw. mit `target` | `EntityId entity` | Operation ablehnen |
+| `Overconstrained` | Redundante Constraints, deren Residuum nicht verschwindet, widersprechen den anderen (siehe [Analyse](sketch.md#analyse)) | `Name conflicting[]` | Constraints markieren, einen entfernen lassen |
+| `NotConverged` | Der Solver hat keine Lösung gefunden | `Name? worst`: der Constraint mit dem größten Residuum am Ende | Constraint markieren |
+| `Unknown` | Ein Name bezeichnet kein Objekt dieses Sketches | `Name name` | Eingabe zurückweisen; ein Fehler der Anwendung |
+| `WrongEntityKind` | Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei `Parallel` | `Name entity` | Eingabe zurückweisen |
+| `Degenerate` | Die Operation machte eine Entity entartet, z. B. `merge_points` mit beiden Enden einer Linie | `Name entity` | Operation ablehnen |
+| `NotOnEntity` | `split`: Der Punkt liegt nicht auf der Entity | `Name point`, `Name entity` | Punkt zurückweisen |
+| `NoIntersection` | `trim` bzw. `extend`: kein Schnittpunkt mit einer anderen Entity bzw. mit `target` | `Name entity` | Operation ablehnen |
 | `PlanarOnly` | `regions` auf einem räumlichen Sketch | – | Funktion nicht anbieten |
-| `SpatialOnly` | Ein Constraint, der nur räumlich gilt (`AlongZLine`, `AlongZPoints`, `ZDistance`), in einem ebenen Sketch | `ConstraintId constraint` | Constraint nicht anbieten |
+| `SpatialOnly` | Ein Constraint, der nur räumlich gilt (`AlongZLine`, `AlongZPoints`, `ZDistance`), in einem ebenen Sketch | `Name constraint` | Constraint nicht anbieten |
 
 ### Kernel-Bugs
 

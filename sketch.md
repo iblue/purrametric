@@ -70,7 +70,7 @@ value class ConstraintId
 end
 ```
 
-Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Der Sketch, seine Entities und seine Regions haben außerdem Namen (z. B. Sketch 1 / Line 3), auf die sich das Topological Naming stützt, siehe [Sketch](naming.md#sketch) im Naming.
+Wie in der Topologie liegen die Objekte in [Arenas](arena.md), adressiert über eigene ID-Typen. Die IDs sind intern (siehe [IDs bleiben im Kernel](topologie.md#zugriff)). Nach außen hat jedes Objekt des Sketches einen Namen: der Sketch, jeder Punkt, jede Entity, jeder Constraint und jede Region (z. B. Sketch 1 / Line 3, Sketch 1 / Point 7, Sketch 1 / Constraint 12), siehe [Sketch](naming.md#sketch) im Naming. Die Methoden unter [Bearbeiten](#bearbeiten) nehmen Namen an und geben Namen zurück; ein Index Name → ID pro Sketch übersetzt, ein Nachschlagen pro Verweis. Die Typen `Constraint` und `EntityGeometry` sind dafür generisch über die Art des Verweises: innen IDs, an der Schnittstelle Namen.
 
 ### Sketch
 
@@ -82,7 +82,8 @@ class Sketch
   bool planar                                   # Eben: alles liegt in der xy-Ebene von frame
   Arena<SketchPointId, SketchPoint> points
   Arena<EntityId, Entity> entities
-  Arena<ConstraintId, Constraint> constraints
+  Arena<ConstraintId, SketchConstraint> constraints
+  PersistentMap<Name, SketchObject> index       # Name → ID für die Schnittstelle, siehe IDs
 
   def solve -> Result<Sketch, SketchError>
     # Löst alle Constraints, ausgehend vom gespeicherten Zustand als Startwert. Gibt einen neuen Sketch mit den gelösten Koordinaten, Radien und Normalen zurück.
@@ -98,6 +99,13 @@ class Region
   Name name       # Siehe Sketch im Naming
   Bound bounds[]  # Begrenzende Entities mit der Seite, auf der die Region liegt, auch die der Löcher
 end
+
+enum SketchObject
+  # Was ein Name im Sketch bezeichnet, für den Index Name → ID
+  Point(SketchPointId)
+  Entity(EntityId)
+  Constraint(ConstraintId)
+end
 ```
 
 `Frame` und die Darstellung des Rands einer Region (Stücke von Entities zwischen Schnittpunkten) sind noch nicht spezifiziert. Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
@@ -106,6 +114,7 @@ end
 
 ```
 class SketchPoint
+  Name name       # Sketch 1 / Point 7, beim Anlegen vergeben, siehe Sketch im Naming
   Vec3 position   # Gelöste Koordinaten im Koordinatensystem des Sketches. Bei ebenen Sketches ist z immer 0.
 end
 ```
@@ -115,69 +124,70 @@ end
 ```
 class Entity
   Name name                 # Beim Anlegen vergeben, siehe Sketch im Naming
-  EntityGeometry geometry   # Siehe unten
+  EntityGeometry<SketchPointId> geometry   # Siehe unten
   bool construction         # Konstruktionsgeometrie: wird gelöst, gehört zu keiner Region
 end
 ```
 
 ```
-enum EntityGeometry
-  Point(PointEntity)
-  Line(Line)
-  Circle(Circle)
-  Arc(Arc)
-  Ellipse(Ellipse)
-  EllipticalArc(EllipticalArc)
-  InterpolatingSpline(InterpolatingSpline)
-  ControlPointSpline(ControlPointSpline)
+enum EntityGeometry<P>
+  # P: Verweis auf einen Punkt. Innen SketchPointId, an der Schnittstelle Name (siehe IDs).
+  Point(PointEntity<P>)
+  Line(Line<P>)
+  Circle(Circle<P>)
+  Arc(Arc<P>)
+  Ellipse(Ellipse<P>)
+  EllipticalArc(EllipticalArc<P>)
+  InterpolatingSpline(InterpolatingSpline<P>)
+  ControlPointSpline(ControlPointSpline<P>)
 end
 
-class PointEntity
-  SketchPointId point
+class PointEntity<P>
+  P point
 end
 
-class Line
-  SketchPointId start
-  SketchPointId end
+class Line<P>
+  P start
+  P end
 end
 
-class Circle
-  SketchPointId center
+class Circle<P>
+  P center
   f64 radius
   Vec3? normal             # Nur bei räumlichen Sketches. Bei ebenen gilt die z-Achse des Koordinatensystems.
 end
 
-class Arc
-  SketchPointId center
-  SketchPointId start      # Der Bogen läuft von start über mid nach end
-  SketchPointId mid        # Punkt auf dem Bogen, gleich weit von start und end
-  SketchPointId end
+class Arc<P>
+  P center
+  P start                  # Der Bogen läuft von start über mid nach end
+  P mid                    # Punkt auf dem Bogen, gleich weit von start und end
+  P end
 end
 
-class Ellipse
-  SketchPointId center
-  SketchPointId axis1      # Endpunkt der ersten Halbachse
-  SketchPointId axis2      # Endpunkt der zweiten Halbachse, senkrecht zur ersten
+class Ellipse<P>
+  P center
+  P axis1                  # Endpunkt der ersten Halbachse
+  P axis2                  # Endpunkt der zweiten Halbachse, senkrecht zur ersten
 end
 
-class EllipticalArc
-  SketchPointId center
-  SketchPointId axis1
-  SketchPointId axis2
-  SketchPointId start      # Gegen den Uhrzeigersinn von start nach end, gesehen aus Richtung (axis1 − center) × (axis2 − center)
-  SketchPointId end
+class EllipticalArc<P>
+  P center
+  P axis1
+  P axis2
+  P start                  # Gegen den Uhrzeigersinn von start nach end, gesehen aus Richtung (axis1 − center) × (axis2 − center)
+  P end
 end
 
-class InterpolatingSpline
-  SketchPointId points[]   # Die Spline läuft durch diese Punkte
+class InterpolatingSpline<P>
+  P points[]               # Die Spline läuft durch diese Punkte
   bool closed
 end
 
-class ControlPointSpline
-  SketchPointId control_points[]   # Kontrollpunkte sind gewöhnliche Sketch-Punkte
+class ControlPointSpline<P>
+  P control_points[]       # Kontrollpunkte sind gewöhnliche Sketch-Punkte
   u32 degree
   f64 knots[]
-  f64 weights[]                    # Leer: nicht rational
+  f64 weights[]            # Leer: nicht rational
   bool closed
 end
 ```
@@ -204,47 +214,53 @@ Implizite Gleichungen, die der Solver für jede Entity selbst erzwingt, ohne das
 
 ### Constraint
 
-Beide Arten liegen in derselben Arena, damit der Solver z. B. widersprüchliche Constraints einheitlich über `ConstraintId` melden kann. Jede Variante trägt genau die Punkte und Entities, die sie braucht. Ob eine `EntityId` die passende Art hat (z. B. eine Linie), wird beim Anlegen des Constraints geprüft.
+Beide Arten liegen in derselben Arena, damit der Solver z. B. widersprüchliche Constraints einheitlich melden kann, nach außen mit ihren Namen. Jede Variante trägt genau die Punkte und Entities, die sie braucht, über die Typparameter `P` (Punkt) und `E` (Entity): innen `SketchPointId` und `EntityId`, an der Schnittstelle `Name` und `Name` (siehe [IDs](#ids)). Ob eine Entity die passende Art hat (z. B. eine Linie), wird beim Anlegen des Constraints geprüft.
 
 ```
-enum Constraint
-  Geometric(GeometricConstraint)
-  Value(ValueConstraint)
+class SketchConstraint
+  Name name                                     # Sketch 1 / Constraint 12, beim Anlegen vergeben, siehe Sketch im Naming
+  Constraint<SketchPointId, EntityId> constraint
 end
 
-enum GeometricConstraint
-  HorizontalLine(EntityId line)                          # Parallel zur x-Achse des Koordinatensystems
-  HorizontalPoints(SketchPointId a, SketchPointId b)
-  VerticalLine(EntityId line)                            # Parallel zur y-Achse
-  VerticalPoints(SketchPointId a, SketchPointId b)
-  AlongZLine(EntityId line)                              # Parallel zur z-Achse, nur räumlich
-  AlongZPoints(SketchPointId a, SketchPointId b)
-  Parallel(EntityId line_a, EntityId line_b)
-  Perpendicular(EntityId line_a, EntityId line_b)
-  Collinear(EntityId line_a, EntityId line_b)            # Auf derselben Geraden
-  Tangent(EntityId curve_a, EntityId curve_b)            # G1, am gemeinsamen Punkt oder irgendwo
-  CurvatureContinuous(EntityId curve_a, EntityId curve_b)  # G2 am gemeinsamen Punkt
-  G3(EntityId curve_a, EntityId curve_b)                 # G3 am gemeinsamen Punkt
-  Concentric(EntityId a, EntityId b)                     # Kreise, Bögen, Ellipsen: gleicher Mittelpunkt
-  EqualLength(EntityId line_a, EntityId line_b)
-  EqualRadius(EntityId a, EntityId b)                    # Kreise und Bögen
-  Midpoint(SketchPointId point, EntityId line)           # Punkt in der Mitte der Linie
-  Symmetric(SketchPointId a, SketchPointId b, EntityId line)  # a und b spiegelbildlich zur Linie
-  PointOnCurve(SketchPointId point, EntityId curve)
-  Fix(SketchPointId point)                               # Punkt bleibt, wo er ist
+enum Constraint<P, E>
+  # P: Verweis auf einen Punkt, E: auf eine Entity. Innen SketchPointId und EntityId, an der Schnittstelle Name und Name (siehe IDs).
+  Geometric(GeometricConstraint<P, E>)
+  Value(ValueConstraint<P, E>)
 end
 
-enum ValueConstraint
-  PointPointDistance(SketchPointId a, SketchPointId b, f64 value)
-  PointLineDistance(SketchPointId point, EntityId line, f64 value)
-  LineLineDistance(EntityId line_a, EntityId line_b, f64 value)    # Parallele Linien
-  HorizontalDistance(SketchPointId a, SketchPointId b, f64 value)  # Abstand in x
-  VerticalDistance(SketchPointId a, SketchPointId b, f64 value)    # Abstand in y
-  ZDistance(SketchPointId a, SketchPointId b, f64 value)           # Abstand in z, nur räumlich
-  Angle(EntityId line_a, EntityId line_b, f64 value)
-  Radius(EntityId circle, f64 value)                               # Kreis oder Bogen
-  Diameter(EntityId circle, f64 value)                             # Kreis oder Bogen
-  ArcAngle(EntityId arc, f64 value)                                # Öffnungswinkel des Bogens, 0 bis 2π
+enum GeometricConstraint<P, E>
+  HorizontalLine(E line)                                 # Parallel zur x-Achse des Koordinatensystems
+  HorizontalPoints(P a, P b)
+  VerticalLine(E line)                                   # Parallel zur y-Achse
+  VerticalPoints(P a, P b)
+  AlongZLine(E line)                                     # Parallel zur z-Achse, nur räumlich
+  AlongZPoints(P a, P b)
+  Parallel(E line_a, E line_b)
+  Perpendicular(E line_a, E line_b)
+  Collinear(E line_a, E line_b)                          # Auf derselben Geraden
+  Tangent(E curve_a, E curve_b)                          # G1, am gemeinsamen Punkt oder irgendwo
+  CurvatureContinuous(E curve_a, E curve_b)              # G2 am gemeinsamen Punkt
+  G3(E curve_a, E curve_b)                               # G3 am gemeinsamen Punkt
+  Concentric(E a, E b)                                   # Kreise, Bögen, Ellipsen: gleicher Mittelpunkt
+  EqualLength(E line_a, E line_b)
+  EqualRadius(E a, E b)                                  # Kreise und Bögen
+  Midpoint(P point, E line)                              # Punkt in der Mitte der Linie
+  Symmetric(P a, P b, E line)                            # a und b spiegelbildlich zur Linie
+  PointOnCurve(P point, E curve)
+  Fix(P point)                                           # Punkt bleibt, wo er ist
+end
+
+enum ValueConstraint<P, E>
+  PointPointDistance(P a, P b, f64 value)
+  PointLineDistance(P point, E line, f64 value)
+  LineLineDistance(E line_a, E line_b, f64 value)        # Parallele Linien
+  HorizontalDistance(P a, P b, f64 value)                # Abstand in x
+  VerticalDistance(P a, P b, f64 value)                  # Abstand in y
+  ZDistance(P a, P b, f64 value)                         # Abstand in z, nur räumlich
+  Angle(E line_a, E line_b, f64 value)
+  Radius(E circle, f64 value)                            # Kreis oder Bogen
+  Diameter(E circle, f64 value)                          # Kreis oder Bogen
+  ArcAngle(E arc, f64 value)                             # Öffnungswinkel des Bogens, 0 bis 2π
 end
 ```
 
@@ -328,62 +344,63 @@ Ein Sketch wird nie verändert. Jede Operation ändert und löst in einem Schrit
 
 ```
 class Sketch
-  def add_point(Vec3 position) -> Result<Sketch, SketchError>
-    # Legt einen Punkt an
+  def add_point(Vec3 position) -> Result<(Sketch, Name), SketchError>
+    # Legt einen Punkt an und gibt seinen Namen zurück, z. B. Sketch 1 / Point 7
   end
 
-  def add_entity(EntityGeometry geometry, bool construction) -> Result<Sketch, SketchError>
+  def add_entity(EntityGeometry<Name> geometry, bool construction) -> Result<(Sketch, Name), SketchError>
     # Legt eine Entity auf bestehenden Punkten an. Sie heißt nach Sketch, Art und der nächsten Nummer ihrer Art, z. B. Sketch 1 / Line 4.
   end
 
-  def add_constraint(Constraint constraint) -> Result<Sketch, SketchError>
+  def add_constraint(Constraint<Name, Name> constraint) -> Result<(Sketch, Name), SketchError>
     # Prüft, ob die Entities die passende Art haben (z. B. eine Linie bei Parallel, sonst WrongEntityKind) und ob der Constraint
-    # zum Sketch passt (AlongZ und ZDistance nur räumlich, sonst SpatialOnly), und legt den Constraint an
+    # zum Sketch passt (AlongZ und ZDistance nur räumlich, sonst SpatialOnly), und legt den Constraint an, z. B. Sketch 1 / Constraint 12
   end
 
-  def remove_constraint(ConstraintId id) -> Result<Sketch, SketchError>
+  def remove_constraint(Name constraint) -> Result<Sketch, SketchError>
     # Löscht den Constraint
   end
 
-  def remove_entity(EntityId id) -> Result<Sketch, SketchError>
+  def remove_entity(Name entity) -> Result<Sketch, SketchError>
     # Löscht die Entity und alle Constraints, die sie verwenden
   end
 
-  def merge_points(SketchPointId keep, SketchPointId remove) -> Result<Sketch, SketchError>
+  def merge_points(Name keep, Name remove) -> Result<Sketch, SketchError>
     # Ersetzt überall remove durch keep und löscht remove
   end
 
-  def split(EntityId id, SketchPointId at) -> Result<Sketch, SketchError>
-    # Teilt die Entity am Punkt at, der auf ihr liegen muss, in zwei Stücke. Die Stücke heißen nach dem Original mit einem Glied
-    # Piece und je einer neuen Nummer aus counters, ebenso bei trim (siehe Sketch im Naming).
+  def split(Name entity, Name at) -> Result<(Sketch, Name[]), SketchError>
+    # Teilt die Entity am Punkt at, der auf ihr liegen muss, in zwei Stücke und gibt deren Namen zurück. Die Stücke heißen nach dem
+    # Original mit einem Glied Piece und je einer neuen Nummer aus counters, ebenso bei trim (siehe Sketch im Naming).
   end
 
-  def trim(EntityId id, Vec3 pick) -> Result<Sketch, SketchError>
+  def trim(Name entity, Vec3 pick) -> Result<Sketch, SketchError>
     # Teilt die Entity an allen Schnittpunkten mit anderen Entities und löscht das Stück, das pick am nächsten liegt. Die neuen Enden bekommen PointOnCurve auf die schneidende Entity.
   end
 
-  def extend(EntityId id, SketchPointId end, EntityId target) -> Result<Sketch, SketchError>
+  def extend(Name entity, Name end, Name target) -> Result<Sketch, SketchError>
     # Verlängert die Entity an end bis zum Schnitt mit target. Das neue Ende bekommt PointOnCurve auf target.
   end
 
-  def drag(SketchPointId point, Vec3 target) -> Result<Sketch, SketchError>
+  def drag(Name point, Vec3 target) -> Result<Sketch, SketchError>
     # Zieht den Punkt Richtung target und löst. Für das Ziehen mit der Maus, wird viele Male pro Sekunde aufgerufen.
   end
 end
 
 enum SketchError
-  Overconstrained(ConstraintId conflicting[])         # Widersprüchliche Constraints, siehe Analyse
-  NotConverged(ConstraintId? worst)                   # Der Solver hat keine Lösung gefunden. worst: der Constraint mit dem größten Residuum am Ende
-  WrongEntityKind(EntityId entity)                    # Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei Parallel
-  Degenerate(EntityId entity)                         # Die Operation machte die Entity entartet, z. B. merge_points mit beiden Enden einer Linie
-  NotOnEntity(SketchPointId point, EntityId entity)   # split: Der Punkt liegt nicht auf der Entity
-  NoIntersection(EntityId entity)                     # trim bzw. extend: kein Schnittpunkt mit einer anderen Entity bzw. mit target
+  Overconstrained(Name conflicting[])                 # Widersprüchliche Constraints, siehe Analyse
+  NotConverged(Name? worst)                           # Der Solver hat keine Lösung gefunden. worst: der Constraint mit dem größten Residuum am Ende
+  Unknown(Name name)                                  # Der Name bezeichnet kein Objekt dieses Sketches
+  WrongEntityKind(Name entity)                        # Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei Parallel
+  Degenerate(Name entity)                             # Die Operation machte die Entity entartet, z. B. merge_points mit beiden Enden einer Linie
+  NotOnEntity(Name point, Name entity)                # split: Der Punkt liegt nicht auf der Entity
+  NoIntersection(Name entity)                         # trim bzw. extend: kein Schnittpunkt mit einer anderen Entity bzw. mit target
   PlanarOnly                                          # regions auf einem räumlichen Sketch
-  SpatialOnly(ConstraintId constraint)                # Ein Constraint, der nur räumlich gilt, in einem ebenen Sketch
+  SpatialOnly(Name constraint)                        # Ein Constraint, der nur räumlich gilt, in einem ebenen Sketch
 end
 ```
 
-Unterbestimmt ist kein Fehler, das ist der Normalfall beim Zeichnen. Was die UI mit jedem Fehler tut, steht im [Verzeichnis der Fehler](fehler.md#ungultige-operationen).
+Alle Methoden nehmen Namen an und geben Namen zurück (siehe [IDs](#ids)); ein Name, der kein Objekt dieses Sketches bezeichnet, ist `Unknown`. Unterbestimmt ist kein Fehler, das ist der Normalfall beim Zeichnen. Was die UI mit jedem Fehler tut, steht im [Verzeichnis der Fehler](fehler.md#ungultige-operationen).
 
 ### SketchHistory
 
