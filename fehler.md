@@ -222,7 +222,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `InvalidId` | `get`, `get_mut!` oder `remove!` auf einen leeren Platz: gelöscht, in einer anderen Version vergeben oder nie vergeben (siehe [Arena](arena.md#klasse)) | – | Arena |
 | `LocalInvariant` | Eine Methode des Bodys trifft eine verletzte lokale Invariante an, z. B. eine Edge, die eine dritte Lane bekäme, oder ein Loop, dessen Lanes nicht aneinander anschließen (siehe [Invarianten](topologie.md#invarianten)) | `Name objects[]` der beteiligten Objekte, soweit sie Namen haben | Topology |
 | `Check(CheckError)` | `check_topology` oder `check_geometry` am Ende eines Features findet einen Verstoß, siehe Tabelle unten | der `CheckError` | Analysis |
-| `Unnamed` | Ein Face ohne Namen am Ende eines Features: Die Operation hat den Namen nicht vom Feature bekommen (siehe [Benennen](naming.md#prufung)) | `Name objects[]`: die Faces der Shell, falls hilfreich | Features |
+| `Unnamed` | Ein Face, eine Edge oder ein Vertex ohne Namen am Ende eines Features (siehe [Benennen](naming.md#prufung)) | `Name objects[]`: die Faces daran, falls hilfreich | Features |
 | `DuplicateName` | Zwei Objekte eines Zustands tragen denselben Namen | `Name objects[]`: der Name | Features |
 | `ImpossibleFailure(OperationError)` | Eine Operation meldet ein Scheitern, das das aufrufende Feature nach seinen Invarianten ausschließt (im Verzeichnis „über Feature: nein“) | das Scheitern | Features |
 | `Unspecified` | Abbruch ohne `BugPayload`: Index außerhalb eines Arrays, Division durch 0, `expect` in einer unteren Schicht | – | jedes |
@@ -236,7 +236,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `VertexWithoutEdges` | Ein Vertex ohne Edge | `Name vertex` |
 | `OpenShell` | Eine Shell eines Solids ist offen | `Name faces[]` der Faces mit Rand-Edges |
 | `Unreachable` | Ein Objekt in einer Arena, das von keinem Body aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
-| `UnnamedFace` | Ein Face ohne Namen | – |
+| `Unnamed` | Ein Face, eine Edge oder ein Vertex ohne Namen | `TopologyKind kind`, `u32 index` |
 | `EdgeOffTolerance` | `check_geometry`: Surface ∘ PCurve einer Lane weicht beim selben Parameter weiter als `tol` von der Curve ab | `Name edge`, `f64 deviation`, `f64 tol` |
 | `VertexOffTolerance` | `check_geometry`: Der Point eines Vertex liegt weiter als `tol` vom Ende einer seiner Curves | `Name vertex`, `f64 deviation`, `f64 tol` |
 

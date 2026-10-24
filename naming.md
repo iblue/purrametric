@@ -170,7 +170,7 @@ class State
   end
 
   def name_of(Located object) -> Name
-    # Gespeicherter Name des Objekts. Bei Edges und Vertices ohne gespeicherten Namen der implizite (siehe Namen an den Objekten).
+    # Name des Objekts
   end
 
   def box(Name name, Name base) -> Box3?
@@ -373,8 +373,8 @@ Am Ende jedes Features bringt der Feature-Layer die Namen in Ordnung. Er bearbei
 ### Ablauf
 
 1. **Änderungen finden:** Die World wird mit der World des Eingangszustands verglichen, Arena für Arena über `Arena.diff`. Das liefert die neuen, geänderten und gelöschten Bodies, Faces, Edges und Vertices in O(Änderungen), weil unveränderte Teilbäume der Arena geteilt sind und übersprungen werden (siehe [Vergleichen](arena.md#vergleichen)). Importierte Bodies werden beim Import in die Familie der World umnummeriert und erscheinen als neu.
-2. **Faces unterscheiden:** Unter den neuen und geänderten Faces werden die Namen gesucht, die mehr als ein lebendes Face trägt. Jede solche Gruppe wird [unterschieden](#gleichnamige-objekte-unterscheiden). Vorher bekommen die Edges und Vertices dieser Faces, die nicht neu sind und noch einen impliziten Namen haben, ihren Namen fest eingetragen (siehe [Namen an den Objekten](#namen-an-den-objekten)).
-3. **Edges:** Neue Edges ohne Namen haben den impliziten Namen `Name.edge` aus den Namen ihrer Faces nach Schritt 2. Gruppen gleichnamiger Edges werden unterschieden.
+2. **Faces unterscheiden:** Unter den neuen und geänderten Faces werden die Namen gesucht, die mehr als ein lebendes Face trägt. Jede solche Gruppe wird [unterschieden](#gleichnamige-objekte-unterscheiden).
+3. **Edges:** Neue Edges ohne Namen bekommen `Name.edge` aus den Namen ihrer Faces nach Schritt 2 eingetragen (siehe [Namen an den Objekten](#namen-an-den-objekten)). Gruppen gleichnamiger Edges werden unterschieden.
 4. **Vertices:** ebenso mit `Name.vertex` aus den Faces und, am Rand eines Sheets, den Rand-Edges nach Schritt 3.
 5. **Bodies:** Jeder Body trägt seinen Namen vom Anlegen, ein neuer `created(Body, [])`, also nach dem Feature. Ein Body, der aus einem Body des Eingangszustands hervorgeht, behält dessen Namen, Stücke tragen zunächst den Namen des Ganzen. Gruppen werden unterschieden.
 6. **Index und Prüfung:** Der [Index](#index) wird für die geänderten Objekte nachgetragen, und die Eindeutigkeit wird geprüft (siehe [Prüfung](#prufung)).
@@ -386,7 +386,7 @@ Die Reihenfolge ist fest, damit die unterschiedenen Faces in die Namen der neuen
 Eine Gruppe sind alle lebenden Objekte einer Art mit demselben Namen `base`. Jedes Mitglied bekommt ein [Glied](#glieder) mit dem Feature, einem Schlüssel und einer gemeinsamen [SplitGroup](#gruppen):
 
 - **Art des Glieds:** `Piece`, wenn es im Eingangszustand ein Objekt mit dem Namen `base` gab, das Objekt also geteilt wurde. Alle Stücke bekommen ein Glied, auch das, das die ID des Originals behalten hat: Sonst träfe eine Referenz auf das ungeteilte Original still eines der Stücke. Sonst `Twin`: Mehrere Objekte sind im Feature mit demselben Namen entstanden.
-- **Neulinge neben einem Original:** Lebt ein Objekt mit dem Namen `base` unverändert weiter (z. B. eine Edge zwischen A und B) und entsteht im Feature ein weiteres mit demselben impliziten Namen (eine zweite Edge zwischen A und B), behält das alte seinen Namen. Nur die neuen bekommen `Twin`-Glieder, ihre Schlüssel werden aber unter Einbeziehung des alten berechnet, damit sie sich von ihm unterscheiden.
+- **Neulinge neben einem Original:** Lebt ein Objekt mit dem Namen `base` unverändert weiter (z. B. eine Edge zwischen A und B) und entsteht im Feature ein weiteres mit demselben Namen (eine zweite Edge zwischen A und B), behält das alte seinen Namen. Nur die neuen bekommen `Twin`-Glieder, ihre Schlüssel werden aber unter Einbeziehung des alten berechnet, damit sie sich von ihm unterscheiden.
 
 Der Schlüssel entsteht in zwei Stufen:
 
@@ -464,7 +464,7 @@ Die Bounding Box kommt aus der [Auswertung](schichtenmodell.md#auswertung). Sie 
 
 **In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 6 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
 
-`check_topology` prüft, dass am Ende eines Features jedes Face einen Namen hat (siehe [Topologie](topologie.md#namen)).
+`check_topology` prüft, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat (siehe [Topologie](topologie.md#namen)).
 
 ## Index
 
@@ -547,27 +547,25 @@ Warum die Regions als Quellen der Deckel, auch wenn der Sketch nur eine hat: Son
 
 ## Namen an den Objekten
 
-Jeder Body und jedes Face trägt einen `Name`. Edges und Vertices tragen einen `Name?`: Leer heißt, ihr Name ist **implizit** `Name.edge` bzw. `Name.vertex` aus den aktuellen Namen ihrer Faces (und am Rand eines Sheets ihrer Rand-Edges). Die Methoden des Bodys pflegen die Namen (siehe [Topologie](topologie.md#namen)):
+Jeder Body, jedes Face, jede Edge und jeder Vertex trägt einen `Name`. Body und Face bekommen ihn beim Anlegen vom Feature. Edges und Vertices bekommen ihn am Ende des Features, in dem sie entstehen; bis dahin ist ihr `name` leer. Entweder gibt das Feature ihn vor (Rand-Edges eines Sheets), oder der Feature-Layer bildet ihn in den Schritten 3 und 4 des [Ablaufs](#ablauf): `Name.edge` aus den Namen der Faces der Edge, `Name.vertex` aus den Namen der Faces und, am Rand eines Sheets, der Rand-Edges um den Vertex. Die Methoden der World pflegen die Namen (siehe [Topologie](topologie.md#namen)):
 
 | Was mit dem Objekt passiert | Name |
 |---|---|
 | verschoben oder verändert | bleibt |
-| geteilt | Alle Stücke bekommen den Namen des Originals, ein impliziter wird vorher fest eingetragen. Am Ende des Features bekommen sie Glieder. |
+| die Umgebung verändert: ein Face daran umbenannt, verschmolzen oder gelöscht (Delete Face), eine Lane dazu (Knit) | bleibt |
+| geteilt | Alle Stücke bekommen den Namen des Originals. Am Ende des Features bekommen sie Glieder. |
 | verschmolzen | `Name.merged` aus den Namen aller beteiligten Objekte |
 | in einen anderen Body übernommen (z. B. im Boolean) | wandert mit |
 | neues Face | vom Feature vorgegeben, ohne Namen kann es nicht angelegt werden |
-| neue Edge, neuer Vertex | implizit, oder vom Feature vorgegeben (Rand-Edges eines Sheets) |
-| ein Face bekommt einen neuen Namen (Glied, `Merged`) | Seine Edges und Vertices, die nicht neu sind, bekommen vorher ihren impliziten Namen fest eingetragen. |
+| neue Edge, neuer Vertex | vom Feature vorgegeben (Rand-Edges eines Sheets), sonst am Ende des Features aus den Faces |
 
-**Edges und Vertices heißen nach ihren Faces zur Zeit ihrer Entstehung**, am Ende des Features, in dem sie entstehen. Danach bleibt der Name an ihnen, auch wenn ihre Faces später geteilt, verschmolzen oder umbenannt werden. Damit das auch für implizite Namen gilt, werden sie fest eingetragen, bevor sich der Name eines ihrer Faces ändert. Das passiert an genau zwei Stellen: wenn der Feature-Layer Faces Glieder gibt und wenn die Topologie Faces verschmilzt.
+**Edges und Vertices heißen nach ihren Faces zur Zeit ihrer Entstehung**, am Ende des Features, in dem sie entstehen. Danach bleibt der Name an ihnen, auch wenn ihre Faces später geteilt, verschmolzen, umbenannt oder gelöscht werden. Ein Name wird nie aus der Umgebung neu berechnet; er ist ein Attribut wie `facing`.
 
-Warum nicht jedes Mal aus den aktuellen Faces berechnet: Dann schlüge jede Änderung eines Face auf alle seine Edges durch, auch auf die, die gar nicht betroffen sind. Wird z. B. der Innenmantel eines Rohrs weiter oben geteilt, hieße die unveränderte Edge am Boden anders.
-
-Warum implizit, solange sich nichts ändert: Bei den meisten Edges und Vertices ändert sich der Name ihrer Faces nie. Sie brauchen dann keinen eigenen Knoten. Das spart etwa vier Knoten pro Face (siehe [Kosten](#kosten)).
+Warum nicht aus den aktuellen Faces berechnet: Dann schlüge jede Änderung eines Face auf alle seine Edges durch, auch auf die, die gar nicht betroffen sind. Wird z. B. der Innenmantel eines Rohrs weiter oben geteilt, hieße die unveränderte Edge am Boden anders, und nach Delete Face hätte die Rand-Edge nur noch ein Face im Namen.
 
 **Rand-Edges eines Sheets** haben nur ein Face, `Name.edge` hat dann einen Teil. Die vier Rand-Edges eines rechteckigen Sheets hießen alle gleich und ließen sich nur über die Lage unterscheiden. Features, die Sheets erzeugen, benennen sie deshalb selbst (siehe [Vergabe](#vergabe-durch-die-features)). Ein Vertex am Rand eines Sheets nimmt seine Rand-Edges in den Namen auf.
 
-Kosten: ein Pointer (8 Byte) pro Body, Face, Edge und Vertex. Lanes, Loops und Shells haben keine Namen.
+Kosten: ein Pointer (8 Byte) und ein Knoten (≈ 80 Byte) pro Body, Face, Edge und Vertex, siehe [Kosten](#kosten). Lanes, Loops und Shells haben keine Namen.
 
 ## Sketch
 
@@ -601,15 +599,15 @@ Sketch 1 liegt auf Top und enthält Circle 1. Extrude 1 erzeugt einen Zylinder. 
 | Mantel | M = Extrude 1 · Side(Sketch 1 / Circle 1) |
 | Boden | Extrude 1 · Start(R) |
 | Deckel | D = Extrude 1 · End(R) |
-| Kreis-Edge oben | Edge(M, D), implizit |
+| Kreis-Edge oben | Edge(M, D), am Ende von Extrude 1 vergeben |
 
 Cut 1 schneidet mit Circle 1 aus Sketch 2 auf Front durch alle. Der Kreis liegt so, dass die Bohrung eine Nut quer über den Deckel zieht. W ist die Wand der Nut, Cut 1 · Side(Sketch 2 / Circle 1).
 
 | Objekt nach Cut 1 | Name | Warum |
 |---|---|---|
 | zwei Hälften des Deckels | D ‹Cut 1: Piece, Rank 1›, D ‹Cut 1: Piece, Rank 2› | Beide grenzen an M und W, die Umgebung ohne das Gemeinsame ist leer. Rang nach x von Sketch 1. |
-| zwei Bögen der Kreis-Edge oben | Edge(M, D) ‹Cut 1: Piece, Rank 1›, … Rank 2 | Fest eingetragen, bevor D Glieder bekam, dann geteilt. Beide enden an W. |
-| zwei Geraden zwischen Deckel und Nut | Edge(D ‹…Rank 1›, W), Edge(D ‹…Rank 2›, W) | Implizit, verschieden durch die Hälften |
+| zwei Bögen der Kreis-Edge oben | Edge(M, D) ‹Cut 1: Piece, Rank 1›, … Rank 2 | Die Stücke erben den Namen aus Extrude 1, obwohl D inzwischen Glieder trägt. Beide enden an W. |
+| zwei Geraden zwischen Deckel und Nut | Edge(D ‹…Rank 1›, W), Edge(D ‹…Rank 2›, W) | Neu in Cut 1, nach Schritt 3 aus den Hälften gebildet, verschieden durch die Hälften |
 | zwei Kurven zwischen Mantel und Nut, vorn und hinten | Edge(M, W) ‹Cut 1: Twin, Rank 1›, … Rank 2 | Neu und gleichnamig, beide berühren beide Hälften des Deckels, die Umgebung ohne das Gemeinsame ist leer. Rang nach y von Sketch 1. |
 | Mantel, Nut | M und W, ohne Glied | Der Mantel bleibt zusammenhängend und behält seinen Namen. |
 
@@ -1122,7 +1120,7 @@ Speicher, geschätzt mit der [Größe der Objekte](arena.md#grosse-der-objekte) 
 | Pointer auf den Namen an Face, Edges und Vertices (1 + 2,5 + 1,6 Objekte) | ≈ 41 Byte | ≈ 4 % |
 | Knoten des Face-Namens (Hash, Caches, Inhalt, Zähler von `Shared`) | ≈ 72 Byte | ≈ 7 % |
 | Eintrag im Index | ≈ 32 Byte | ≈ 3 % |
-| Namen von Edges und Vertices | nur fest eingetragene, meist wenige | – |
+| Knoten der Namen von Edges und Vertices (4,1 Objekte à ≈ 80 Byte) | ≈ 330 Byte | ≈ 31 % |
 
 Pro Version kostet ein Feature, das k Faces ändert, O(k) neue Knoten und O(k log n) kopierte Knoten des Index. Knoten werden zwischen Versionen geteilt und mit ihrer letzten Verwendung freigegeben.
 
@@ -1146,6 +1144,7 @@ Zeit:
 - **Identität oder Ordnung über den Hash:** Haben zwei verschiedene Namen denselben Hash, wären sie gleich bzw. ohne feste Reihenfolge, und Ergebnisse hingen vom Hash-Verfahren ab.
 - **Namen als Strom von Bytes:** Ein Name wächst mit jeder Stufe der Historie um die eingebetteten Namen, ein Graph aus geteilten Knoten nur um einen Knoten.
 - **Referenzen nie nachführen:** Nach vielen kleinen Änderungen sind die Belege von der Auswahl zu weit vom Modell entfernt, und der Abgleich wird unklar.
+- **Implizite Namen für Edges und Vertices**, aus den Faces berechnet, solange sich nichts ändert, und fest eingetragen, bevor sich die Umgebung ändert: spart 4,1 Knoten pro Face, ≈ 330 Byte, bei 20.000 Faces 6,6 MB, in der Historie ≈ 7 KB pro Feature. Die Invariante „vor jeder Änderung der Umgebung eines Objekts, das vor dem Feature existierte, den Namen festschreiben“ betrifft jede Methode, die `face.name`, `edge.lanes` oder `vertex.edges` ändert: Umbenennen, Verschmelzen, Teilen, Delete Face, Knit. Sicher wäre sie nur mit privaten Feldern und drei Mutatoren, die vorher festschreiben, und die müssten wissen, ob ein Objekt vor dem Feature existierte (`id < id_count` der Eingabe, weil IDs monoton sind), denn neue Edges werden Lane für Lane aufgebaut, und ein zu frühes Festschreiben fixierte den falschen Namen. Dazu ein Debug-Check in `finish!`. Verworfen, weil die Maschinerie und das Risiko stiller falscher Treffer den Speicher nicht wert sind. Wieder aufnehmbar, wenn Messungen an echten Modellen den Speicher als Engpass zeigen.
 
 ## Offene Fragen
 

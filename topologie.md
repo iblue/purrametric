@@ -124,7 +124,7 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 | Art | Beispiele | Gilt |
 |---|---|---|
 | Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode der World |
-| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face und jeder Body hat einen Namen. Jede Shell hat Faces. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
+| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen. Jede Shell hat Faces. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
 
 Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
@@ -145,14 +145,13 @@ Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objek
 
 Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Topological Naming](naming.md#namen-an-den-objekten). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Namen](naming.md#namen)) und ist ein Pointer auf einen geteilten, unveränderlichen Knoten. Die Topologie deutet Namen nicht, sie kopiert sie und baut sie mit den Konstruktoren des Moduls. Die Methoden der World pflegen sie:
 
-- Ein Body und ein Face haben immer einen Namen. Sie können nur mit einem Namen angelegt werden.
-- Edges und Vertices haben einen `Name?`. Leer heißt implizit: `Name.edge` aus den Namen ihrer Faces bzw. `Name.vertex` aus den Namen der Faces und Rand-Edges um ihn, bei Bedarf berechnet. Neue Edges und Vertices sind implizit, außer die Operation gibt einen Namen vor (z. B. für Rand-Edges eines Sheets).
-- Ein verändertes Objekt behält seinen Namen.
-- Beim Teilen bekommen alle Stücke den Namen des Originals. Ist er implizit, wird er vorher eingetragen. Eindeutig macht die Stücke der Feature-Layer am Ende des Features (siehe [Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)).
-- Beim Verschmelzen bekommt das Ergebnis `Name.merged` aus allen Namen. Vorher bekommen die Edges und Vertices der beteiligten Faces, deren Name implizit ist, ihn fest eingetragen. So behalten sie den Namen aus der Zeit ihrer Entstehung.
+- Jedes dieser Objekte trägt einen Namen. Body und Face bekommen ihn beim Anlegen, ohne Namen können sie nicht angelegt werden. Edges und Vertices bekommen ihn am Ende des Features, in dem sie entstehen: vom Feature vorgegeben (z. B. Rand-Edges eines Sheets) oder vom Feature-Layer aus den Namen ihrer Faces gebildet (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)). Nur innerhalb dieses Features ist `name` einer neuen Edge oder eines neuen Vertex leer. Die Topologie bildet selbst nur `Name.merged`.
+- Ein verändertes Objekt behält seinen Namen. Das gilt auch, wenn sich seine Umgebung ändert: Eine Edge behält `Edge(A, B)`, wenn A umbenannt, verschmolzen oder gelöscht wird (Delete Face) oder eine weitere Lane dazukommt (Knit). Ein Name wird nie aus der Umgebung neu berechnet.
+- Beim Teilen bekommen alle Stücke den Namen des Originals. Eindeutig macht die Stücke der Feature-Layer am Ende des Features (siehe [Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)).
+- Beim Verschmelzen bekommt das Ergebnis `Name.merged` aus allen Namen. Die Edges und Vertices der beteiligten Faces behalten ihre Namen.
 - Wird ein Objekt aus einem anderen Body übernommen, wandert sein Name mit.
 
-`check_topology` testet, dass am Ende eines Features jedes Face einen Namen hat.
+`check_topology` testet, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat.
 
 
 ### Zugriff
@@ -161,7 +160,7 @@ Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toler
 
 **Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId, BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
 
-**IDs bleiben im Kernel.** Die öffentliche Schnittstelle bezeichnet Objekte mit [Namen](naming.md#namen), nie mit IDs. Öffentlich sind die Feature-Schicht (Bauteil, Features, Referenzen, Zustände), die Auswertung (Tessellierung, Massen, Abstände) und das Bearbeiten von Sketches; sie nehmen Namen an und geben Namen zurück. Operationen und Topologie, die mit IDs arbeiten, sind intern: Ein eigenes Feature, das eine Anwendung beisteuert, ist Code im Kernel und läuft in der Regenerierung. Warum: Eine ID gilt nur in einer Version, neue Objekte bekommen bei jeder Regenerierung andere, und nach `compact` oder einem [Neubau der Familie](naming.md#neubau-der-familie) sind alle anders. Ein Name meint über all das hinweg dasselbe Objekt. Was die Auswertung herausgibt, trägt deshalb Namen, z. B. ein Netz pro Face mit dem Namen des Face und seine Kanten mit den Namen der Edges; implizite Namen von Edges und Vertices werden dafür berechnet (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)).
+**IDs bleiben im Kernel.** Die öffentliche Schnittstelle bezeichnet Objekte mit [Namen](naming.md#namen), nie mit IDs. Öffentlich sind die Feature-Schicht (Bauteil, Features, Referenzen, Zustände), die Auswertung (Tessellierung, Massen, Abstände) und das Bearbeiten von Sketches; sie nehmen Namen an und geben Namen zurück. Operationen und Topologie, die mit IDs arbeiten, sind intern: Ein eigenes Feature, das eine Anwendung beisteuert, ist Code im Kernel und läuft in der Regenerierung. Warum: Eine ID gilt nur in einer Version, neue Objekte bekommen bei jeder Regenerierung andere, und nach `compact` oder einem [Neubau der Familie](naming.md#neubau-der-familie) sind alle anders. Ein Name meint über all das hinweg dasselbe Objekt. Was die Auswertung herausgibt, trägt deshalb Namen, z. B. ein Netz pro Face mit dem Namen des Face und seine Kanten mit den Namen der Edges (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)).
 
 | Was | Lesen | Schreiben |
 |---|---|---|
@@ -313,11 +312,12 @@ class World
   end
 
   def add_vertex!(Point point, f64? tol, Name? name) -> VertexId
-    # Neuer Vertex ohne Edges
+    # Neuer Vertex ohne Edges. name leer: Der Feature-Layer vergibt ihn am Ende des Features (siehe Namen).
   end
 
   def add_edge!(Curve curve, f64 t0, f64 t1, VertexId? start, VertexId? end, f64? tol, Name? name) -> EdgeId
     # Neue Edge ohne Lanes, bei start und end in vertex.edges eingetragen. start und end sind beide leer (Ring-Edge) oder beide gesetzt.
+    # name leer: wie bei add_vertex!.
   end
 
   def add_face!(ShellId shell, Surface surface, Facing facing, Name name, LoopSpec loops[]) -> FaceId
@@ -492,7 +492,7 @@ class Edge
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
   f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
-  Name? name           # Leer: implizit aus den Faces, siehe Namen
+  Name? name           # Leer nur innerhalb des Features, das die Edge anlegt; am Ende vergeben, siehe Namen
 end
 ```
 
@@ -505,7 +505,7 @@ class Vertex
   EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
   f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
-  Name? name       # Leer: implizit aus den Faces und Rand-Edges, siehe Namen
+  Name? name       # Leer nur innerhalb des Features, das den Vertex anlegt; am Ende vergeben, siehe Namen
 end
 ```
 
