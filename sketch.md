@@ -84,6 +84,7 @@ class Sketch
   Arena<EntityId, Entity> entities
   Arena<ConstraintId, SketchConstraint> constraints
   PersistentMap<Name, SketchObject> index       # Name → ID für die Schnittstelle, siehe IDs
+  SketchAnalysis analysis                       # Ergebnis der letzten Analyse, siehe Analyse
 
   def solve -> Result<Sketch, SketchError>
     # Löst alle Constraints, ausgehend vom gespeicherten Zustand als Startwert. Gibt einen neuen Sketch mit den gelösten Koordinaten, Radien und Normalen zurück.
@@ -319,11 +320,20 @@ Manche naheliegenden Formulierungen haben an wichtigen Stellen einen verschwinde
 
 ### Analyse
 
-Nach dem Lösen wird die Jacobi-Matrix zerlegt (QR mit Spaltenpivotisierung):
+Nach jeder strukturellen Änderung (Entity oder Constraint hinzu oder weg, `split`, `trim`, `extend`, `merge_points`), nicht nach `drag`, wird die Jacobi-Matrix an der Lösung zerlegt (QR mit Spaltenpivotisierung):
 
 - **Rang** ergibt die Freiheitsgrade: Anzahl der Unbekannten minus Rang.
 - **Nullraum** ergibt, welche Unbekannten bestimmt sind. Daraus folgt, welche Punkte und Entities voll bestimmt sind (z. B. für die Farbe in der UI).
 - **Abhängige Zeilen** (Householder in der Reihenfolge der Constraints) ergeben redundante Constraints. Ein redundanter Constraint, dessen Residuum nicht verschwindet, widerspricht den anderen. Das sind die Constraints in `SketchError::Overconstrained`.
+
+```
+class SketchAnalysis
+  usize degrees_of_freedom     # Unbekannte minus Rang
+  Name determined[]            # Punkte und Entities, deren Unbekannte alle bestimmt sind
+end
+```
+
+Warum nicht nach jedem Lösen: Rang, Nullraum und Redundanz hängen von der Struktur ab, nicht von den Werten. `drag` ändert nur Werte, dreißigmal pro Sekunde, und die dichte QR kostet O(m·n²), bei 2.000 Unbekannten Sekunden. `Overconstrained` kann nur beim Hinzufügen entstehen und wird dort gemeldet. Die Anzeige, welche Punkte bestimmt sind, behält beim Ziehen die letzte Analyse (`Sketch.analysis`); in einer singulären Lage (drei Punkte werden kollinear) ändert sich der Rang nur an der Stelle selbst, und die Dämpfung fängt das Lösen ab. Eine dünn besetzte Zerlegung für große Sketches ist eine spätere Optimierung.
 
 ### Wo was liegt
 
@@ -342,7 +352,7 @@ Der Solver ist deterministisch: keine Threads, keine Reihenfolgen, die nicht fes
 
 ## Bearbeiten
 
-Ein Sketch wird nie verändert. Jede Operation ändert und löst in einem Schritt und gibt einen neuen Sketch zurück, oder einen Fehler. Der alte Sketch bleibt unverändert, einen halb geänderten Sketch gibt es nicht. Nur weil jede Operation auch löst, kann sie feststellen, dass das Ergebnis nicht mehr lösbar ist.
+Ein Sketch wird nie verändert. Jede Operation ändert und löst in einem Schritt und gibt einen neuen Sketch zurück, oder einen Fehler. Strukturelle Operationen, also alle außer `drag`, analysieren danach (siehe [Analyse](#analyse)). Der alte Sketch bleibt unverändert, einen halb geänderten Sketch gibt es nicht. Nur weil jede Operation auch löst, kann sie feststellen, dass das Ergebnis nicht mehr lösbar ist.
 
 ```
 class Sketch
@@ -385,7 +395,7 @@ class Sketch
   end
 
   def drag(Name point, Vec3 target) -> Result<Sketch, SketchError>
-    # Zieht den Punkt Richtung target und löst. Für das Ziehen mit der Maus, wird viele Male pro Sekunde aufgerufen.
+    # Zieht den Punkt Richtung target und löst, ohne Analyse. Für das Ziehen mit der Maus, wird viele Male pro Sekunde aufgerufen.
   end
 end
 
