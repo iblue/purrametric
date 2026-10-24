@@ -2,7 +2,7 @@
 
 Name im Code: `Operations`. Operationen erzeugen und verändern Bodies in einer [World](topologie.md#world). Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie sind `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück. Die World, auf der sie laufen, ist die Arbeitskopie des Features; der Eingangszustand bleibt unverändert (siehe [Zugriff](topologie.md#zugriff)).
 
-Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid.
+Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) hat ein eigenes Dokument.
 
 ## Namen
 
@@ -203,7 +203,7 @@ Was `planar_sheet!` und `extrude!` voraussetzen, aber noch nicht spezifiziert is
 
 ## Offene Fragen
 
-- **Boolean:** Ein Extrude, das an einen vorhandenen Body anfügt, braucht einen Boolean Unite, ein Cut einen Subtract. Bisher erzeugt Extrude nur neue Bodies.
+- **Boolean:** Ein Extrude, das an einen vorhandenen Body anfügt, braucht einen Boolean Unite, ein Cut einen Subtract. Das Gerüst steht in [Boolean](boolean.md); bisher erzeugt Extrude nur neue Bodies.
 - **End Conditions „Up to Face“, „Up to Next“, „Through All“:** Kernel extrudieren über das Ziel hinaus und schneiden das Ergebnis am Face bzw. Body ab. Das braucht Boolean bzw. Trim.
 - **Draft:** Als eigene Operation, die Faces neigt, gemeinsam mit Offset Face und Move Face: Surfaces ersetzen, die betroffenen Edges und Vertices aus den Surfaces neu schneiden, die Topologie reparieren, wo Edges oder Faces verschwinden. Kernel fassen das als lokale Operationen zusammen. Bei Splines braucht die geneigte Seitenfläche einen Typ, den die Geometrie noch nicht hat. Alternativ ein Draft im Sweep über einen Offset des Profils.
 - **Thin Feature:** Extrude mit Wandstärke, braucht einen Offset des Profils.

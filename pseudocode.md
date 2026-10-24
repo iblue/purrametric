@@ -80,7 +80,7 @@ end
 ```
 # Im Modul der Operationen
 extension World
-  def boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId, BooleanError>
+  def boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId[], BooleanError>
   end
 end
 ```

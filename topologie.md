@@ -160,7 +160,7 @@ Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Top
 
 Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand.
 
-**Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId, BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
+**Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId[], BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
 
 **IDs bleiben im Kernel.** Die öffentliche Schnittstelle bezeichnet Objekte mit [Namen](naming.md#namen), nie mit IDs. Öffentlich sind die Feature-Schicht (Bauteil, Features, Referenzen, Zustände), die Auswertung (Tessellierung, Massen, Abstände) und das Bearbeiten von Sketches; sie nehmen Namen an und geben Namen zurück. Operationen und Topologie, die mit IDs arbeiten, sind intern: Ein eigenes Feature, das eine Anwendung beisteuert, ist Code im Kernel und läuft in der Regenerierung. Warum: Eine ID gilt nur in einer Version, neue Objekte bekommen bei jeder Regenerierung andere, und nach `compact` oder einem [Neubau der Familie](naming.md#neubau-der-familie) sind alle anders. Ein Name meint über all das hinweg dasselbe Objekt. Was die Auswertung herausgibt, trägt deshalb Namen, z. B. ein Netz pro Face mit dem Namen des Face und seine Kanten mit den Namen der Edges (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)).
 
@@ -226,6 +226,22 @@ class LaneMut
   def set_pcurve!(move PCurve pcurve)
     # Tauscht die PCurve der Lane aus
   end
+end
+
+class VertexMut
+  &mut World world
+  VertexId id
+
+  def set_tol!(f64 tol)
+    # Setzt die lokale Toleranz. Über der Obergrenze des Toleranzmodells ist das ein Bug; Operationen prüfen vorher und scheitern.
+  end
+end
+
+class EdgeMut
+  &mut World world
+  EdgeId id
+
+  def set_tol!(f64 tol)
 end
 
 class ShellRef
@@ -331,6 +347,47 @@ class World
 
   def remove_body!(BodyId body)
     # Löscht den Body kaskadierend: seine Shells, deren Faces mit Loops und Lanes, dann Edges ohne Lanes und Vertices ohne Edges (siehe Löschen)
+  end
+
+  def remove_face!(FaceId face)
+    # Löscht das Face kaskadierend: Loops, Lanes (ausgetragen aus edge.lanes), dann Edges ohne Lanes und Vertices ohne Edges
+  end
+
+  def move_face!(FaceId face, ShellId to)
+    # Hängt das Face in eine andere Shell um (face.shell). Für das Zusammenbauen im Boolean.
+  end
+
+  def regroup_shells!(BodyId body) -> ShellId[]
+    # Setzt die Shells des Bodys aus dem Zusammenhang seiner Faces neu zusammen: Faces, die über Edges verbunden sind, bilden eine
+    # Shell. Welche davon die äußere ist und welche Hohlräume sind, entscheidet der Aufrufer geometrisch und ordnet mit move_shell!.
+  end
+
+  def split_edge!(EdgeId edge, f64 t) -> (EdgeId, EdgeId, VertexId)
+    # Teilt die Edge bei t: Die erste behält die ID und endet bei t, die zweite ist neu und beginnt bei t, der neue Vertex liegt bei
+    # curve(t) mit der Toleranz der Edge. Beide Lanes werden geteilt, ihre PCurves über denselben Parameter, und in ihren Loops durch
+    # je zwei Lanes ersetzt. Beide Stücke tragen den Namen des Originals (siehe Namen).
+  end
+
+  def split_face!(FaceId face, LaneSpec path[], LoopId inner_to_new[]) -> (FaceId, FaceId)
+    # Teilt das Face entlang einer Kette von Edges (angelegt, noch ohne Lanes in diesem Face), die an zwei Vertices desselben Loops
+    # beginnt und endet. Der Loop wird an den beiden Vertices in zwei Bögen geteilt: Das Face behält die ID, den einen Bogen und die
+    # Kette entgegen path; das neue Face bekommt den anderen Bogen und die Kette in Richtung path, sodass es links von path liegt.
+    # inner_to_new: die inneren Loops, die ins neue Face fallen (entscheidet der Aufrufer geometrisch). Beide tragen den Namen des Originals.
+  end
+
+  def cut_hole!(FaceId face, LoopSpec ring, LoopId inner_to_island[]) -> (FaceId outer, FaceId island)
+    # Eine geschlossene Kette im Inneren des Face: Das Face bekommt sie als Loch (Loop im Uhrzeigersinn), ein neues Face (die Insel)
+    # bekommt sie als äußeren Loop (gegen den Uhrzeigersinn). inner_to_island: innere Loops, die in die Insel fallen.
+  end
+
+  def join_loops!(FaceId face, LaneSpec path[])
+    # Eine Kette von einem Loop des Face zu einem anderen (z. B. vom Rand zu einem Loch): Die beiden Loops werden mit der Kette in
+    # beiden Richtungen zu einem Loop verbunden (ein Schlitz, beide Lanes jeder neuen Edge im selben Face). Das Face bleibt eines.
+  end
+
+  def merge_vertices!(VertexId keep, VertexId remove, f64 tol)
+    # Ersetzt remove in allen Edges durch keep und löscht remove. tol ist die neue Toleranz von keep, die beide Points umfasst
+    # (rechnet der Aufrufer, siehe Toleranz wächst beim Vereinigen im Toleranzmodell).
   end
 
   def add_vertex!(Point point, f64? tol, Name? name) -> VertexId
@@ -598,7 +655,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden der World und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf die Methoden zum [Anlegen](#anlegen), `move_shell!`, `remove_body!`, `reverse_shell!` und `set_pcurve!` noch nicht festgelegt. Als Nächstes braucht sie der Boolean, z. B. zum Teilen von Edges und Faces und zum Umhängen von Faces zwischen Shells.
+- Die Methoden der World für den [Boolean](boolean.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `merge_vertices!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Konstanten

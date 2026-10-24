@@ -61,6 +61,7 @@ end
 enum OperationKind
   PlanarSheet
   Extrude
+  Boolean
   # Wächst mit den Operationen
 end
 
@@ -68,6 +69,7 @@ enum OperationError
   Profile(ProfileError error)
   Sweep(SweepError error)
   Offset(OffsetError error)
+  Boolean(BooleanError error)
   # Wächst mit den Operationen
 end
 
@@ -198,6 +200,10 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `SweepError.TooShort` | `extrude!`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
 | `SweepError.Unnamed` | `extrude!`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
 | `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
+| `BooleanError.OpenOperand` | `boolean!`: Ein Operand ist ein Solid mit offener Shell | `BodyId body` | ja, z. B. nach Delete Face | Body markieren |
+| `BooleanError.ToleranceExceeded` | Phase 3 des [Booleans](boolean.md#3-vertices-gruppieren): Eine Gruppe zusammenfallender Punkte bräuchte eine Toleranz über der Obergrenze | `VertexId vertices[]`, `f64 needed` | ja | Stellen markieren, Geometrie ändern lassen |
+| `BooleanError.NotManifold` | Das Ergebnis hätte Edges mit drei Lanes, z. B. aufliegende Faces, die sich nicht auflösen lassen | `EdgeId edges[]` | ja | Stellen markieren |
+| `BooleanError.IntersectionFailed` | Der Schnitt eines Face-Paars konvergiert nicht | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
 
 Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
 
