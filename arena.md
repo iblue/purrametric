@@ -242,14 +242,14 @@ In Sprachen ohne Generics gibt es eine Arena-Klasse pro ID-Typ (`VertexArena` mi
 
 ## Größe der Objekte
 
-Geschätzt aus den Klassen der [Topologie](topologie.md#klassen), so wie Rust sie anlegen würde: eine ID 4 Byte, ein Array beliebiger Länge 24 Byte (Pointer, Kapazität, Länge, der Inhalt liegt auf dem Heap), `Surface` und `Curve` je 96 Byte (größte analytische Variante: Frame aus 3 Vektoren und 2 Radien, plus Tag), `PCurve` etwa 56 Byte. NURBS und prozedurale Geometrie sind nur ein Pointer.
+Geschätzt aus den Klassen der [Topologie](topologie.md#klassen), so wie Rust sie anlegen würde: eine ID 4 Byte, eine kurze Liste mit Platz für n Elemente im Objekt 8 + max(4n, 16) Byte (siehe [Konstanten der Topologie](topologie.md#konstanten); gemessen wurde unten noch mit Heap-Arrays à 24 Byte), `Surface` und `Curve` je 96 Byte (größte analytische Variante: Frame aus 3 Vektoren und 2 Radien, plus Tag), `PCurve` etwa 56 Byte. NURBS und prozedurale Geometrie sind nur ein Pointer.
 
 | Objekt | Größe | Anzahl pro Face |
 |---|---|---|
 | Face | ≈ 128 Byte | 1 |
-| Loop | ≈ 32 Byte | ≈ 1,2 |
+| Loop | ≈ 48 Byte (32 mit Heap-Array) | ≈ 1,2 |
 | Lane | ≈ 72 Byte | ≈ 5 |
-| Edge | ≈ 168 Byte | ≈ 2,5 |
+| Edge | ≈ 152 Byte (168 mit Heap-Array) | ≈ 2,5 |
 | Vertex | ≈ 64 Byte | ≈ 1,6 |
 
 Die Anzahlen sind Annahmen für typische mechanische Teile: Jedes Face hat im Schnitt etwa 5 Edges, jede Edge 2 Lanes, und an den meisten Vertices treffen sich 3 Edges (das ergäbe 1,67 Vertices pro Face, gemessen wurde mit 1,6). Mit der Euler-Formel V − E + F = 2 allein passen sie nicht zusammen, erst mit den inneren Loops (Euler-Poincaré: V − E + F − R = 2 (S − G), R ≈ 0,2 pro Face) und einigen Löchern. Zusammen sind das etwa 1,06 KB pro Face. Typische Teile haben 100 bis 2.000 Faces, komplexe Guss- oder Formteile 10.000 bis 50.000.
@@ -335,7 +335,7 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 
 - **Zufälliger Zugriff ist etwa 2,6-mal langsamer als ein Array.** Wer alle Objekte braucht, nimmt `iter`, nicht `get(i)` in einer Schleife: `iter` geht den Weg nur einmal pro Blatt und ist damit fast so schnell wie ein Array.
 - **`get_mut!` ist etwa 7-mal langsamer als ein Array**, auch wenn nichts kopiert wird. `Arc::make_mut` prüft auf jeder Ebene den Zähler mit einer atomaren Operation. Für Operationen, deren Laufzeit in der Geometrie steckt, ist das unerheblich. Falls es doch stört, gibt es die Technik der Transients, z. B. in Clojure: Knoten tragen eine Markierung ihres Besitzers, und eine Operation, die einen Knoten schon besitzt, braucht keinen Zähler zu prüfen.
-- **Objekte mit eigenen Daten auf dem Heap** (z. B. eine Face mit `loops` als eigenem Array) machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 19 µs statt 13 µs für einen Klon mit 50 Änderungen. Kleine Blätter halten das gering. Ganz vermeiden lässt es sich mit flacher Speicherung der Listen (offene Frage in der [Topologie](topologie.md#offene-fragen-zu-den-klassen)).
+- **Objekte mit eigenen Daten auf dem Heap** machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 19 µs statt 13 µs für einen Klon mit 50 Änderungen, als die Listen der Topologie noch Heap-Arrays waren. Deshalb liegen die kurzen Listen der Topologie im Objekt (siehe [Konstanten der Topologie](topologie.md#konstanten)); nur Listen über der Konstante liegen auf dem Heap, und die Kopie eines Blatts ist sonst ein `memcpy`.
 - **IDs sind nicht lückenlos.** Gelöschte Objekte, IDs anderer Versionen der Familie und halb benutzte Blöcke hinterlassen Lücken. Wer Daten pro ID in einem eigenen Array ablegt, braucht dafür `id_count` Plätze, nicht `live`.
 - **Verworfene Versionen verbrauchen IDs.** Jede Regenerierung ab Feature k baut die Objekte der Features k bis n neu und bekommt dafür neue IDs, auch eine Vorschau, die danach verworfen wird. Mit den Annahmen der [realistischen World](#realistische-world) (etwa 150 neue Lanes pro Feature) verbraucht eine Vorschau an Feature 5 von 300 etwa 40.000 Lane-IDs pro Bild; bei 30 Bildern pro Sekunde ist `u32` nach etwa einer Stunde Ziehen in Summe erschöpft. Das gilt pro Sitzung, weil jede Sitzung mit einer frischen Familie beginnt (die Datei wird beim Öffnen regeneriert). Deshalb baut das Bauteil die Familie neu, sobald `id_count` einer Arena `ID_REBUILD_THRESHOLD` überschreitet (siehe [Neubau der Familie](naming.md#neubau-der-familie)). Das geht gefahrlos, weil IDs den Kernel nie verlassen (siehe [IDs bleiben im Kernel](topologie.md#zugriff)).
 - **IDs hängen von der Reihenfolge ab, in der Versionen ihre Blöcke holen.** Holten zwei Threads gleichzeitig Blöcke derselben Familie, wäre diese Reihenfolge zufällig, und alles, was von IDs abhängt (die Reihenfolge von `iter`, der Rang im [Naming](naming.md#gleichnamige-objekte-unterscheiden)), wäre nicht deterministisch. Deshalb schreibt an einer World nur ein Thread (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Neue Objekte bekommen trotzdem bei jeder Regenerierung andere IDs, weil der Zähler der Familie nie zurückgesetzt wird. Wer eine Reihenfolge braucht, die Regenerierungen überdauert, nimmt Namen.
@@ -389,7 +389,7 @@ fn capacity(shift: u32) -> usize {
     if shift == 0 { LEAF_WIDTH } else { BRANCH_WIDTH << shift }
 }
 
-/// Typ einer ID, z. B. FaceId. Intern ein u32.
+/// Typ einer ID, z. B. FaceId. Intern ein NonZeroU32 mit index + 1, damit Option<Id> 4 Byte groß ist.
 pub trait Id: Copy {
     fn from_index(index: u32) -> Self;
     fn index(self) -> u32;
@@ -439,7 +439,7 @@ fn new_branch<T>(shift: u32) -> Branch<T> {
 
 - `Arc<[…; N]>` ist **eine** Allokation: Zähler und alle Plätze liegen direkt hintereinander. Ein Blatt mit Edges zu 168 Byte ist so 8 · 168 Byte plus 16 Byte für die Zähler.
 - Ein Kind ist ein `Option<Arc<…>>`, also ein Pointer, der für „kein Kind“ null ist: 8 Byte. Ein innerer Knoten ist damit 32 · 8 Byte plus 8 Byte für das Tag `Inner`/`Bottom` plus 16 Byte für die Zähler. Das Tag steht im Knoten, weil alle Blätter auf derselben Tiefe liegen und alle Kinder eines Knotens deshalb dieselbe Art haben.
-- `Option<T>` braucht kein eigenes Tag, wenn `T` einen Wert hat, der nie vorkommt (z. B. den Null-Pointer eines Arrays). Bei den Objekten der Topologie ist das der Fall.
+- `Option<T>` braucht kein eigenes Tag, wenn `T` einen Wert hat, der nie vorkommt. Bei den Objekten der Topologie ist das der Fall: Jedes trägt eine ID, die `index + 1` in einem `NonZeroU32` speichert (siehe [IDs](topologie.md#ids)), oder einen `Name`-Pointer.
 - `Clone` für `Branch` wird abgeleitet und verlangt `T: Clone`. Es wird nur beim Schreiben gebraucht (`Arc::make_mut`), wo `T: Clone` ohnehin gilt. `Clone` für `Root` ist von Hand geschrieben, weil es nur den `Arc` klont und deshalb für jedes `T` gehen soll.
 - `empty` baut ein Array aus leeren Plätzen, auch für Typen, die selbst nicht `Copy` oder `Default` sind. Die Länge ergibt sich aus dem Typ, in den das Ergebnis geschrieben wird.
 - `new_branch` legt einen leeren inneren Knoten an: `Bottom` direkt über den Blättern (`shift` = `LEAF_BITS`), sonst `Inner`.

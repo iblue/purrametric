@@ -175,6 +175,7 @@ Geometrie wird über `Shared<T>` in den Varianten ihrer Enums geteilt (siehe [Un
 | `T?` | Optionaler Wert vom Typ `T`, der leer sein kann. Nicht zu verwechseln mit Methodennamen wie `below?`, die ein `bool` zurückgeben. | `VertexId? start` |
 | `T x[]` | Attribut oder Parameter: Array beliebiger Länge | `f64 x[]` |
 | `T x[n]` | Attribut: Array fester Länge `n`, liegt nicht auf dem Heap | `f64 values[9]` in `Mat3` |
+| `T x[n+]` | Attribut: Array beliebiger Länge mit Platz für `n` Elemente im Objekt; längere liegen auf dem Heap (Small Vector, in Rust z. B. `SmallVec<[T; n]>`) | `LaneId lanes[LOOP_LANES_INLINE+]` in `Loop` |
 | `T[]` | Rückgabetyp: Array beliebiger Länge | `def regions -> Region[]` |
 | `(A, B)` | Tupel aus einem Wert vom Typ `A` und einem vom Typ `B` | `Fn(f64) -> (f64, f64)` |
 | `Fn(A) -> R` | Callback, siehe [Callbacks](#callbacks) | `Fn() -> T build` |

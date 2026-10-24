@@ -79,9 +79,9 @@ Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim I
 
 Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 
-- Alle Objekte einer World liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
+- Alle Objekte einer World liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`, das `index + 1` speichert (siehe [IDs](#ids)). Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
 - IDs gelten nur innerhalb ihrer World, dort aber über alle Bodies hinweg: Eine `FaceId` bezeichnet ein Face des Zustands, ohne dass man den Body dazu wissen muss. Wer eine ID hat, hat immer auch die World, deshalb speichert kein Objekt einen Verweis auf seine World. Ein solcher Verweis vom Inhalt auf seinen Behälter wäre ein zyklischer Verweis und müsste beim Kopieren überall umgeschrieben werden. Für bequemen Zugriff gibt es stattdessen [Handles](#handles).
-- Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht. Die eine Ausnahme ist Shell → Face, siehe [Shell](#shell).
+- Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`), kurz und bis zu einer Konstante im Objekt selbst statt auf dem Heap (siehe [Konstanten](#konstanten)). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht. Die eine Ausnahme ist Shell → Face, siehe [Shell](#shell).
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden der World geändert werden, die beide Richtungen gemeinsam pflegen.
 - Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet, auch nicht in anderen Versionen der World: Zwei Versionen derselben Basis vergeben nie dieselbe ID (siehe [Arena](arena.md#anhangen)). IDs bleiben daher stabil, und eine ID aus einer anderen Version zeigt nie still auf ein falsches Objekt. Eine World kann verdichtet werden (`compact`). Das ergibt eine neue World, in der alle IDs neu vergeben sind. Weil sie danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
@@ -268,6 +268,8 @@ value class BodyId
 end
 ```
 
+Jede ID speichert `index + 1` in einem Typ ohne Null (in Rust `NonZeroU32`). Damit braucht `Id?` kein eigenes Tag (4 statt 8 Byte, z. B. `start` und `end` der Edge), und jedes Objekt, das eine ID trägt, hat einen Wert, der nie vorkommt; die [Arena](arena.md#knoten) braucht das, damit `Option<T>` in ihren Blättern nichts kostet. `Id.from_index` und `Id.index` rechnen die 1 um.
+
 ### Arena
 
 `Arena<I, T>` ist ein Array von `T`, adressiert über IDs vom Typ `I`. Eine neue Version teilt alle unveränderten Teile mit der alten, Klonen kostet O(1). Aufbau, Methoden und Implementierung: siehe [Arena](arena.md).
@@ -363,7 +365,7 @@ end
 class Body
   BodyKind kind
   Name name          # Siehe Namen
-  ShellId shells[]   # Die erste ist die äußere Shell, alle weiteren begrenzen Hohlräume. Ein Sheet hat genau eine.
+  ShellId shells[BODY_SHELLS_INLINE+]   # Die erste ist die äußere Shell, alle weiteren begrenzen Hohlräume. Ein Sheet hat genau eine.
 end
 ```
 
@@ -403,7 +405,7 @@ Verworfen: die Position in der Liste am Face speichern (Austragen in O(1) per `s
 ```
 class Face
   ShellId shell
-  LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
+  LoopId loops[FACE_LOOPS_INLINE+]   # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
   Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über World.reverse_shell!
   Name name         # Siehe Namen
@@ -451,7 +453,7 @@ Die Richtungen „gegen den Uhrzeigersinn“ und „im Uhrzeigersinn“ gelten, 
 ```
 class Loop
   FaceId face
-  LaneId lanes[]   # In Durchlaufrichtung, die letzte Lane schließt an die erste an
+  LaneId lanes[LOOP_LANES_INLINE+]   # In Durchlaufrichtung, die letzte Lane schließt an die erste an
 end
 ```
 
@@ -487,7 +489,7 @@ Zum Namen: Eine Edge ist wie eine Straße mit zwei Fahrspuren (Lanes), die in en
 
 ```
 class Edge
-  LaneId lanes[]       # 1 Eintrag (Rand eines Sheets) oder 2 Einträge
+  LaneId? lanes[2]     # Eine (Rand eines Sheets) oder zwei; fest, weil mannigfaltig
   VertexId? start      # Leer bei einer Ring-Edge
   VertexId? end        # Leer bei einer Ring-Edge
   Curve curve
@@ -504,7 +506,7 @@ Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ri
 
 ```
 class Vertex
-  EdgeId edges[]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
+  EdgeId edges[VERTEX_EDGES_INLINE+]   # Alle Edges, die hier beginnen oder enden, ohne Reihenfolge
   Point point
   f64? tol         # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
   Name? name       # Leer nur innerhalb des Features, das den Vertex anlegt; am Ende vergeben, siehe Namen
@@ -572,6 +574,23 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 - Die Methoden der World und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf die Methoden zum [Anlegen](#anlegen), `move_shell!`, `remove_body!`, `reverse_shell!` und `set_pcurve!` noch nicht festgelegt. Als Nächstes braucht sie der Boolean, z. B. zum Teilen von Edges und Faces und zum Umhängen von Faces zwischen Shells.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
+
+## Konstanten
+
+Definiert im Modul der Topologie. Die Listen nach unten sind kurz und liegen bis zu dieser Zahl von Elementen im Objekt selbst, längere auf dem Heap (Notation `[n+]`, siehe [Pseudocode](pseudocode.md#typen)). So hat die große Mehrheit der Objekte keine eigene Allokation, ein Blatt der [Arena](arena.md) wird als Ganzes kopiert, und ein Lesen springt nicht über einen Pointer. Eine solche Liste kostet 8 Byte für die Kapazität plus das Größere von n × 4 Byte und 16 Byte (der Heap-Zweig braucht Pointer und Länge). Die Werte sind an typischen mechanischen Teilen geschätzt (siehe [Größe der Objekte](arena.md#grosse-der-objekte)) und werden an echten Bodies nachgemessen.
+
+| Konstante | Wert | Bedeutung | Warum dieser Wert |
+|---|---|---|---|
+| `FACE_LOOPS_INLINE` | 2 | Loops im Face ohne Heap | Im Mittel 1,2 Loops pro Face: ein äußerer, selten ein Loch. Mit 2 Plätzen kostet die Liste 24 Byte, so viel wie ein Heap-Array. |
+| `LOOP_LANES_INLINE` | 8 | Lanes im Loop ohne Heap | Im Mittel 4 bis 5 Lanes pro Loop; 8 deckt ein Rechteck mit vier Verrundungen. Kostet 40 statt 24 Byte; mit 4 bliebe der Loop kleiner, aber jedes fünfeckige Face läge auf dem Heap. |
+| `VERTEX_EDGES_INLINE` | 4 | Edges im Vertex ohne Heap | An fast jedem Vertex treffen sich drei Edges. 4 Plätze kosten 24 Byte, so viel wie ein Heap-Array. |
+| `BODY_SHELLS_INLINE` | 2 | Shells im Body ohne Heap | Eine äußere Shell, selten ein Hohlraum. |
+
+`Edge.lanes` hat keine Konstante: Höchstens zwei Lanes folgt aus der Mannigfaltigkeit (siehe [Nur mannigfaltige Solids und Sheets](#nur-mannigfaltige-solids-und-sheets)), die Liste ist ein festes Array mit zwei Plätzen, 8 Byte statt 24.
+
+Pro Face wird die Topologie dadurch nicht größer: Loops +16 Byte × 1,2, Edges −16 Byte × 2,5, zusammen −21 Byte.
+
+Verworfen: flache Speicherung, also eine Liste pro Beziehung in einem gemeinsamen Array und im Objekt nur Anfang und Länge. Eine Lane mehr in einem Loop verschöbe die Bereiche aller folgenden Loops oder zwänge den Bereich ans Ende. Die Listen im Objekt bleiben lokal.
 
 ## Beispiele
 
