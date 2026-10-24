@@ -81,7 +81,7 @@ Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 
 - Alle Objekte einer World liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
 - IDs gelten nur innerhalb ihrer World, dort aber über alle Bodies hinweg: Eine `FaceId` bezeichnet ein Face des Zustands, ohne dass man den Body dazu wissen muss. Wer eine ID hat, hat immer auch die World, deshalb speichert kein Objekt einen Verweis auf seine World. Ein solcher Verweis vom Inhalt auf seinen Behälter wäre ein zyklischer Verweis und müsste beim Kopieren überall umgeschrieben werden. Für bequemen Zugriff gibt es stattdessen [Handles](#handles).
-- Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht.
+- Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht. Die eine Ausnahme ist Shell → Face, siehe [Shell](#shell).
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
 - Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden der World geändert werden, die beide Richtungen gemeinsam pflegen.
 - Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet, auch nicht in anderen Versionen der World: Zwei Versionen derselben Basis vergeben nie dieselbe ID (siehe [Arena](arena.md#anhangen)). IDs bleiben daher stabil, und eine ID aus einer anderen Version zeigt nie still auf ein falsches Objekt. Eine World kann verdichtet werden (`compact`). Das ergibt eine neue World, in der alle IDs neu vergeben sind. Weil sie danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
@@ -124,7 +124,7 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 | Art | Beispiele | Gilt |
 |---|---|---|
 | Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode der World |
-| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face und jeder Body hat einen Namen. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
+| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face und jeder Body hat einen Namen. Jede Shell hat Faces. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
 
 Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
@@ -132,7 +132,7 @@ Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug:
 
 Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden der World, die kaskadierend löschen:
 
-- Ein Body löscht seine Shells, eine Shell ihre Faces.
+- Ein Body löscht seine Shells, eine Shell ihre Faces (gefunden über `face.shell`, siehe [Shell](#shell)).
 - Ein Face löscht seine Loops, ein Loop seine Lanes.
 - Eine Lane trägt sich beim Löschen aus `edge.lanes` aus.
 - Edges ohne Lanes und Vertices ohne Edges werden entfernt.
@@ -204,6 +204,16 @@ class LaneMut
 
   def set_pcurve!(move PCurve pcurve)
     # Tauscht die PCurve der Lane aus
+  end
+end
+
+class ShellRef
+  &World world
+  ShellId id
+
+  def body -> BodyRef
+  def faces -> FaceRef[]
+    # Alle Faces mit face.shell == id, als Iterator über world.faces.iter. Siehe Shell.
   end
 end
 ```
@@ -309,7 +319,7 @@ class World
   end
 
   def add_face!(ShellId shell, Surface surface, Facing facing, Name name, LoopSpec loops[]) -> FaceId
-    # Neues Face mit seinen Loops und Lanes, in shell.faces eingetragen. Jede Lane wird in edge.lanes ihrer Edge eingetragen.
+    # Neues Face mit seinen Loops und Lanes in shell (face.shell). Jede Lane wird in edge.lanes ihrer Edge eingetragen.
     # Prüft die lokalen Invarianten: Keine Edge bekommt eine dritte Lane, und in jedem Loop endet jede Lane an dem Vertex,
     # an dem die nächste beginnt (je nach direction start bzw. end der Edge). Ein Loop aus einer Lane ist nur mit einer Ring-Edge erlaubt.
   end
@@ -362,7 +372,6 @@ Zum Namen: Bei uns ist der Behälter die World, weil ein Body das sein soll, was
 ```
 class Shell
   BodyId body
-  FaceId faces[]   # Ohne Reihenfolge
 
   def closedness(World world) -> Closedness
     # Prüft alle Edges der Faces dieser Shell. Closed, wenn jede genau zwei Lanes hat, sonst Open.
@@ -376,6 +385,14 @@ end
 ```
 
 Ob eine Shell geschlossen ist, wird nicht gespeichert, sondern bei Bedarf aus den Edges berechnet. Dadurch muss es bei keiner Änderung der Topologie gepflegt werden und kann nicht inkonsistent werden. Die Methode bekommt die World als Parameter, weil die Shell selbst keinen Verweis auf sie hat. Falls die Berechnung zum Engpass wird, kann das Ergebnis später gespeichert werden.
+
+**Die Shell speichert keine Liste ihrer Faces.** Die Zugehörigkeit steht an jedem Face (`face.shell`); die Faces einer Shell sind eine Abfrage: `world.faces.iter` mit `face.shell == s` (`ShellRef.faces`, siehe [Handles](#handles)). Das ist die eine Ausnahme von der Regel, dass jede Beziehung in beide Richtungen gespeichert ist.
+
+Begründung: Die Liste wäre die einzige, die mit dem Body wächst. Alle anderen Listen nach unten sind kurz (`Edge.lanes` höchstens 2, `Loop.lanes` meist 4 bis 5, `Face.loops` meist 1, `Vertex.edges` meist 3), die Liste der Faces einer Shell hätte bei 20.000 Faces 20.000 Einträge, 80 KB in einem Objekt. In der [Arena](arena.md) kostet das zweimal proportional zur Größe des Bodys statt zur Änderung: Die erste Änderung an der Shell in jeder Version kopiert das Blatt und mit ihm die ganze Liste, und jedes Face, das aus der Shell ausgetragen wird, muss in der ungeordneten Liste gesucht werden, O(F) pro gelöschtem Face (ein Boolean, der 500 Faces löscht, macht 10⁷ Vergleiche). Niemand braucht die Liste in O(1): Operationen laufen über Nachbarschaft (Face → Loop → Lane → Edge → Partner-Lane → Face), und alles, was alle Faces einer Shell braucht (`closedness`, `reverse_shell!`, Tessellierung, Massenberechnung, Prüfung), fasst ohnehin jedes an. Der Filter über `iter` kostet 147 µs bei 20.000 Faces (siehe [Messungen](arena.md#messungen)), auch wenn nur ein Body von vielen gesucht wird.
+
+Stellt sich der Filter als zu langsam heraus, z. B. bei sehr vielen kleinen Bodies in einer World, kommt ein Index Shell → Faces als [Cache](cache.md) dazu, ohne dass sich die Schnittstelle ändert.
+
+Verworfen: die Position in der Liste am Face speichern (Austragen in O(1) per `swap_remove`): spart die Suche, nicht die Kopie, und wäre eine weitere Beziehung, die jede Änderung pflegt. Gelöschte IDs in der Liste stehen lassen und beim Lesen überspringen: Dann zeigte eine gespeicherte Liste auf gelöschte Objekte, gegen die Invariante.
 
 ### Face
 
