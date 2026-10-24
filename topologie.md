@@ -326,6 +326,8 @@ class World
 
   def add_face!(ShellId shell, Surface surface, Facing facing, Name name, LoopSpec loops[]) -> FaceId
     # Neues Face mit seinen Loops und Lanes in shell (face.shell). Jede Lane wird in edge.lanes ihrer Edge eingetragen.
+    # Die PCurves der Lanes hat der Aufrufer mit align_loop ausgerichtet (siehe Periodische Flächen in der Geometrie); add_face!
+    # prüft das nicht, check_geometry tut es.
     # Prüft die lokalen Invarianten: Keine Edge bekommt eine dritte Lane, und in jedem Loop endet jede Lane an dem Vertex,
     # an dem die nächste beginnt (je nach direction start bzw. end der Edge). Ein Loop aus einer Lane ist nur mit einer Ring-Edge erlaubt.
   end
@@ -454,6 +456,12 @@ Die Richtungen „gegen den Uhrzeigersinn“ und „im Uhrzeigersinn“ gelten, 
 class Loop
   FaceId face
   LaneId lanes[LOOP_LANES_INLINE+]   # In Durchlaufrichtung, die letzte Lane schließt an die erste an
+
+  def winding(World world) -> (i32, i32)
+    # Windungszahl je periodischer Richtung der Surface: Ende der Kette der PCurves minus Anfang, geteilt durch die Periode, ganzzahlig.
+    # 0 bei einem in (u, v) geschlossenen Loop, ±1 bei den Kreisen eines Zylindermantels, 0 in nicht periodischen Richtungen.
+    # Nicht gespeichert, wie closedness. Siehe Periodische Flächen in der Geometrie.
+  end
 end
 ```
 
@@ -697,4 +705,6 @@ Periodische Flächen werden ohne Naht-Edges modelliert. Die gespeicherte Topolog
 - Ein Face kann mehrere Loops haben, die nicht „äußerer Rand + Loch“ sind, z. B. der Mantel eines Zylinders.
 
 
-Begründung: Mit Naht sind die einfachen Algorithmen (Tessellierung, Punkt-im-Face-Test) leichter zu bauen, die schwierigen (Booleans, Verrundungen, Faces vereinfachen, Topological Naming) aber deutlich aufwendiger, weil sie Nähte überall erkennen und behandeln müssen. Beide Varianten können dieselben Körper darstellen, aber nur ohne Naht ist die Topologie eindeutig: Dieselbe Form ergibt immer dieselbe Topologie, unabhängig von der Parametrisierung. Die Sonderfälle periodischer Flächen werden einmal zentral gekapselt statt über alle Modellierungsoperationen verstreut.
+Begründung: Mit Naht sind die einfachen Algorithmen (Tessellierung, Punkt-im-Face-Test) leichter zu bauen, die schwierigen (Booleans, Verrundungen, Faces vereinfachen, Topological Naming) aber deutlich aufwendiger, weil sie Nähte überall erkennen und behandeln müssen: Jede Schnittkurve, die die Naht kreuzt, wird dort geteilt, Nahtvertices und entartete Edges an Polen sind Objekte ohne Bedeutung im Modell des Anwenders, die trotzdem Namen tragen, und die Stücke eines Kreises tauschen, wenn die Naht wandert, weil der Anwender den Sketch dreht. Beide Varianten können dieselben Körper darstellen, aber nur ohne Naht ist die Topologie eindeutig: Dieselbe Form ergibt immer dieselbe Topologie, unabhängig von der Parametrisierung. Die Sonderfälle periodischer Flächen werden einmal zentral gekapselt statt über alle Modellierungsoperationen verstreut.
+
+Wo sie gekapselt sind: in der Geometrie unter [Periodische Flächen](geometrie.md#periodische-flachen) (unbeschränkte Parameter, PCurves ohne Sprung, die Kette eines Loops, Windungszahl), im Ausrichten eines Loops in den [geometrischen Algorithmen](geometrische-algorithmen.md#ausrichten-eines-loops), im [Punkt-im-Face-Test](face-algorithmen.md#punkt-im-face) der Face-Algorithmen und im Entrollen beim Verfolgen einer Schnittkurve. Zusammen etwa vier Stellen, einmal geschrieben; mit Naht läge die Arbeit in jeder Operation.

@@ -133,6 +133,7 @@ Regeln:
 - **Äste werden an jedem Sonderpunkt geteilt**: an Kreuzungen, am Wechsel zwischen schneidend und berührend, am Rand eines Gebiets. Jeder Ast hat damit überall denselben `Contact`, und schlecht konditionierte Stellen liegen nur an seinen Enden. Nur bis dorthin wird verfolgt.
 - **Jeder Punkt hat (u, v) auf beiden Surfaces**, jeder Ast Curve und beide PCurves mit demselben Parameter. Damit hat ein Ast alles, was eine Edge mit zwei Lanes braucht, und die Face-Algorithmen müssen nicht projizieren.
 - **Ob ein Ast geschlossen ist, entscheidet das Verfolgen**, nicht der Abstand seiner Enden.
+- **Periodische Surfaces werden entrollt**: Beim Verfolgen läuft u (bzw. v) über die Naht der Parametrisierung weiter, statt zu springen. Die Guide und die PCurves eines Asts sind durchgehend (siehe [Periodische Flächen](geometrie.md#periodische-flachen)).
 - **Nahezu berührende Surfaces**: Liegen die Surfaces in einem Gebiet überall höchstens `tol` auseinander und schneiden sie sich darin nur in einer Tiefe unter `tol`, ist das Ergebnis ein `Touching`-Punkt bzw. ein Ast mit `Tangential` an der Stelle des kleinsten Abstands, kein kleiner Schnittkreis. Sonst entstünden an solchen Stellen winzige Faces.
 - **Gebiete** sind in der Datenstruktur von Anfang an vorgesehen, damit sich das Interface später nicht ändert. Erzeugt werden sie zunächst nur, wo sie sich exakt erkennen lassen: gleiche analytische Surfaces, gerade bzw. kreisförmige Stücke im Profil von Extrusion und Revolution, identische NURBS.
 
@@ -174,6 +175,33 @@ end
 `Extruded` liefert alles, was [Extrude](operationen.md#extrude) für eine Seitenfläche braucht. Wer die Surface baut, kennt ihre Parametrisierung und damit die PCurves exakt. Ein späteres Projizieren wäre langsamer und nur genähert. `normal_reversed` sagt, wie die Normale der gewählten Surface zur Richtung von Curve und `vector` liegt. Bei einer `ExtrusionSurface` ist es immer `false`, bei einer Plane hängt es von ihren Achsen ab.
 
 Ab wann zwei Richtungen als gleich gelten, ist offen (siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen)).
+
+## Ausrichten eines Loops
+
+Auf einer periodischen Surface hat jede PCurve unendlich viele Darstellungen, um Vielfache der Periode verschoben, und verschiedene Erzeuger liefern verschiedene (siehe [Periodische Flächen](geometrie.md#periodische-flachen)). Bevor eine Operation ein Face anlegt, richtet sie die PCurves jedes Loops aneinander aus:
+
+```
+class LoopPiece
+  # Eine Lane, bevor es sie gibt: ohne Topologie, nur was das Ausrichten braucht
+  PCurve pcurve
+  f64 t0
+  f64 t1
+  bool reversed             # Der Loop durchläuft die PCurve von t1 nach t0
+end
+
+extension Surface
+  def align_loop(LoopPiece pieces[]) -> PCurve[]
+    # Die PCurves der Stücke, so verschoben, dass sie in (u, v) eine Kette bilden: Für jedes Stück ab dem zweiten wird aus dem
+    # Abstand zwischen seinem Anfang (in Durchlaufrichtung) und dem Ende des vorigen je periodischer Richtung das Vielfache n der
+    # Periode gerundet und die PCurve mit shifted um −n·P verschoben. Zum Schluss wird der ganze Loop so verschoben, dass der
+    # Anfang des ersten Stücks in [0, P) liegt. Ohne periodische Richtung kommt die Eingabe unverändert zurück.
+    # Die Rundung ist eindeutig, weil der Abstand bis auf die Toleranz der Vertices ein Vielfaches von P ist; ein Rest über der
+    # Toleranz ist ein Fehler des Aufrufers (die Stücke passen nicht zusammen), der an check_geometry scheitert.
+  end
+end
+```
+
+Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, die denselben Loop bauen, bekommen dieselben Zahlen, und [`Arena.diff`](arena.md#vergleichen) meldet keine Änderung, wo keine ist. Das Ausrichten liegt hier und nicht in `add_face!`, weil es Geometrie auswertet (die Periode der Surface, die Enden der PCurves), und die Topologie das nicht tut.
 
 ## Offene Fragen
 

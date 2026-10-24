@@ -141,6 +141,8 @@ extension World
     #       (top_edge[e], top, extruded.end), (rail[a], Against, extruded.side(t_a))
     # Ring-Edge: zwei Loops, (bottom_edge[e], bottom, extruded.start) und (top_edge[e], top, extruded.end).
     # facing: Outward, wenn (lane.direction == Along) == up, sonst Inward. Umgeschaltet, wenn extruded.normal_reversed.
+    # Vor add_face! werden die PCurves des Loops mit surface.align_loop ausgerichtet (siehe Geometrische Algorithmen); bei einer
+    # Plane ohne Wirkung, bei einem Cylinder aus einem Bogen normiert es den Anfang.
   end
 end
 ```

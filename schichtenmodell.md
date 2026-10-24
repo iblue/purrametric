@@ -58,7 +58,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
 | [Operationen](operationen.md) | Erzeugen und Verändern von Bodies in der World | Auswertung und alles darunter |
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
-| Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
+| [Face-Algorithmen](face-algorithmen.md) | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten, Namen |
 | [Sketch](sketch.md) | Sketches und ihr Solver | Nur, was er braucht: Teile der geometrischen Algorithmen, Geometrie, Numerik, Namen |
@@ -67,7 +67,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | [Numerik](numerik.md) | Allgemeine numerische Grundlagen ohne Bezug zu CAD | nichts |
 | [Namen](naming.md#namen) | `Name`, `Token`, Glieder und Gruppen für das Topological Naming, dazu Relation und Abgleich, die nur auf Namen arbeiten | nichts |
 
-Die Namen im Code für geometrische Algorithmen und Face-Algorithmen sind noch nicht festgelegt.
+Namen im Code: `GeometricAlgorithms` und `FaceAlgorithms`.
 
 ## Features
 
@@ -91,6 +91,8 @@ Die Massenberechnung gehört bewusst nicht in die Topologie. Muss eine Operation
 
 ## Face-Algorithmen
 
+Name im Code: `FaceAlgorithms`. Siehe [Face-Algorithmen](face-algorithmen.md).
+
 Schnitte und Klassifikation unter Berücksichtigung der Topologie, z. B. der Schnitt zweier Faces (nur die Stücke der Schnittkurve, die innerhalb beider Faces liegen) oder die Frage, ob ein Punkt innerhalb, außerhalb oder auf dem Rand eines Faces oder Bodys liegt. Verwendet die geometrischen Algorithmen für den unbeschnittenen Schnitt und beschneidet das Ergebnis mit den Loops der Faces.
 
 ## Orientierte Geometrie
@@ -106,6 +108,7 @@ Beispiele:
 | `LaneRef.tangent(f64 t) -> Vec3` | Tangente in Laufrichtung der Lane. `t` ist der Parameter der Curve der Edge, der auch für die PCurve gilt (siehe [Parametrisierung der PCurve](geometrie.md#parametrisierung-der-pcurve)). | `direction` |
 | `LaneRef.start_point`, `LaneRef.end_point -> Point` | Anfangs- und Endpunkt in Laufrichtung der Lane | `direction` |
 | `FaceRef.normal(Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
+| `LaneRef.uv_tangent(f64 t) -> Vec2` | Tangente der PCurve in (u, v) in der Richtung, in der das Face links liegt: Laufrichtung der Lane, bei `facing` `Inward` umgekehrt, weil man dann von der anderen Seite auf die Parameterebene schaut. Für den [Punkt-im-Face-Test](face-algorithmen.md#punkt-im-face). | `direction`, `facing` |
 | `EdgeRef.point(f64 t) -> Point` | Punkt auf der Edge | – |
 
 Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `world.lane(l).tangent(t)`. Über den Handle haben sie die World, ohne dass sie übergeben werden muss.
@@ -165,7 +168,7 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 | Funktion | Schicht | Prüft |
 |---|---|---|
 | `deep_check` | Auswertung | Die ganze World oder einen Body darin. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
-| `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve beim selben Parameter nah genug an der Curve der Edge liegt. |
+| `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt, ob Surface ∘ PCurve beim selben Parameter nah genug an der Curve der Edge liegt und ob die PCurves eines Loops in (u, v) eine Kette bilden (siehe [Periodische Flächen](geometrie.md#periodische-flachen)). |
 | `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. Während der Entwicklung vollständig nach jeder Operation (siehe [Invarianten](topologie.md#invarianten)). |
 
 `check_geometry` kennt keine Topologie. Es bekommt nur Geometrie und Toleranzen als Parameter, z. B. die Curve einer Edge mit `t0` und `t1`, die Surfaces und PCurves ihrer Lanes, die Points ihrer Vertices und die zugehörigen Toleranzen. Diese Daten aus der Topologie zusammenzusuchen ist Aufgabe von `deep_check`.

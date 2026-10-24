@@ -49,16 +49,27 @@ end
 
 trait SurfaceEval
   def eval(f64 u, f64 v) -> Vec3
-  # Weitere Methoden (Ableitungen, Normale, Parameterbereich, Periodizität, Pole): offen
+    # Für alle u und v definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
+  end
+  def periods -> (f64?, f64?)
+    # Periode in u und in v, leer, wenn die Richtung nicht periodisch ist. Cylinder: (2π, leer), Torus: (2π, 2π), Plane: (leer, leer).
+  end
+  # Weitere Methoden (Ableitungen, Normale, Parameterbereich, Pole): offen
 end
 
 trait CurveEval
   def eval(f64 t) -> Vec3
+  def period -> f64?
+    # Periode einer geschlossenen Kurve (Circle, Ellipse, periodische NURBS), sonst leer
+  end
   # Weitere Methoden: offen
 end
 
 trait PCurveEval
   def eval(f64 t) -> Vec2
+  def shifted(Vec2 d) -> PCurve
+    # Dieselbe Kurve, um d verschoben. Für das Ausrichten auf periodischen Surfaces, siehe Periodische Flächen.
+  end
   # Weitere Methoden: offen
 end
 ```
@@ -144,6 +155,26 @@ Verworfene Alternativen:
 - **Eigener Parameter der PCurve, nur geometrische Nähe.**
 - **Gleicher Parameter als optionales Merkmal.**
 
+## Periodische Flächen
+
+Periodische Flächen (Cylinder, Cone, Sphere, Torus, periodische NURBS) haben keine Naht-Edges (siehe [Topologie](topologie.md#keine-naht-edges-bei-periodischen-flachen)). Die Folgen für die Parametrisierung:
+
+- **Der Parameter ist unbeschränkt.** In einer periodischen Richtung mit Periode P gilt `surface(u + P, v) = surface(u, v)` für alle u. `eval` nimmt u modulo P in den Bereich, in dem die Fläche definiert ist (bei NURBS in den Knotenbereich). (u, v) und (u + P, v) bezeichnen denselben Punkt. Mathematisch ist die Parameterebene die universelle Überlagerung der Fläche.
+- **Eine PCurve springt nicht.** Innerhalb einer PCurve läuft u durchgehend, auch über die Naht der Parametrisierung hinweg: Ein Bogen von 270° über 0° nach 90° auf einem Zylinder läuft von u = 4,71 über 6,28 nach 7,85, nicht zurück auf 0. Wer eine PCurve erzeugt, entrollt sie: Das Verfolgen einer [Schnittkurve](#intersectioncurve) schreibt u fort, statt es nach jedem Schritt in [0, P) zu holen; `uv_a` und `uv_b` der Guide sind entrollt.
+- **Die PCurves eines Loops bilden in (u, v) eine Kette.** Jede Lane endet dort, wo die nächste beginnt, exakt, nicht modulo P. Weil dieselbe Kurve unendlich viele Darstellungen hat (um Vielfache von P verschoben), richtet `align_loop` der [geometrischen Algorithmen](geometrische-algorithmen.md#ausrichten-eines-loops) die PCurves aneinander aus, bevor ein Face angelegt wird: Jede PCurve wird als Ganzes um das Vielfache von P verschoben, das sie an die vorige anschließt, und der Loop so normiert, dass der Anfang seiner ersten Lane in [0, P) liegt. `check_geometry` prüft die Kette mit der Toleranz der Vertices.
+- **Ein Loop muss in der Ebene nicht geschlossen sein.** Die Kreise eines Zylindermantels enden um P neben ihrem Anfang. Die Windungszahl (Ende minus Anfang geteilt durch P, ganzzahlig, je periodischer Richtung) liefert `LoopRef.winding`. Ein Loop mit Windungszahl 0 ist geschlossen; ±1 windet einmal um die Fläche. Ein Face kann sich in u über mehr als eine Periode erstrecken (ein Streifen zwischen zwei Helices über fünf Umdrehungen).
+- **Die Region eines Face ist periodisch.** Was dazugehört, entscheidet der [Punkt-im-Face-Test](face-algorithmen.md#punkt-im-face) mit einem Bezugspunkt und den um Vielfache von P verschobenen Kopien der Loops. Tessellierung und Massenberechnung arbeiten je Face im entrollten Bereich und werten mit u modulo P aus.
+
+Für Kurven gilt dasselbe in einer Richtung: Ein Circle ist für alle t definiert, `period` ist 2π, eine Ring-Edge hat `t0` und `t1 = t0 + 2π`.
+
+Warum so und nicht anders:
+
+| Variante | Warum verworfen |
+|---|---|
+| **PCurves an der Naht teilen** (u bleibt in [0, P), eine kreuzende PCurve wird zu Stücken) | Eine zusammengesetzte PCurve ist eine Naht durch die Hintertür: Jeder Algorithmus auf PCurves sieht die Stücke. Genau das, was „keine Naht-Edges“ vermeiden soll. |
+| **Ein Fenster [u₀, u₀ + P) pro Face** | Deckt Mäntel und Kappen, aber kein Face, das sich über mehr als eine Periode erstreckt (Gewindeflanke). |
+| **Naht-Edges** | Vereinfacht Punkt im Face und Tessellierung und verteuert alles andere: Jede Schnittkurve wird an der Naht geteilt, Nahtvertices und entartete Edges an Polen tragen Namen ohne Bedeutung, die Topologie hängt davon ab, wo u = 0 liegt, und Stücke eines Kreises tauschen, wenn die Naht wandert (siehe [Topologie](topologie.md#keine-naht-edges-bei-periodischen-flachen)). |
+
 ## Prozedurale Geometrie
 
 Prozedurale Geometrie ist durch eine Vorschrift definiert, nicht durch Kontrollpunkte: ein Schnitt zweier Surfaces, ein Offset, eine Extrusion. Sie ist exakt, wo eine NURBS-Darstellung nur angenähert wäre.
@@ -197,7 +228,7 @@ class IntersectionCurve
 end
 
 class Guide
-  GuidePoint points[]           # Beim Verfolgen gefundene Punkte, geordnet entlang des Asts
+  GuidePoint points[]           # Beim Verfolgen gefundene Punkte, geordnet entlang des Asts. uv_a und uv_b entrollt, siehe Periodische Flächen.
   f64 params[]                  # Parameter t je Punkt, aufsteigend
 
   def at(f64 t) -> GuidePoint
@@ -222,11 +253,14 @@ class IntersectionPCurve implements PCurveEval
   # Eine Seite einer IntersectionCurve, als PCurve auf der Surface dieser Seite
   Shared<IntersectionCurve> curve   # Dieselbe Kurve wie in der Curve, geteilt
   Side side
+  Vec2 shift                        # Verschiebung um Vielfache der Perioden der Surface, vom Ausrichten (siehe Periodische Flächen).
+                                    # Steht hier und nicht in der Kurve, weil zwei Lanes derselben Schnittkurve auf derselben Surface
+                                    # verschieden ausgerichtet sein können.
 
   def eval(f64 t) -> Vec2
     match side
-      A -> curve.uv_a(t)
-      B -> curve.uv_b(t)
+      A -> curve.uv_a(t) + shift
+      B -> curve.uv_b(t) + shift
     end
   end
 end
@@ -335,7 +369,7 @@ Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils 
 **Vorläufig, nicht abschließend entschieden.**
 
 - Allgemeine rationale B-Splines, beliebiger Grad. Der Import bringt beliebige Grade mit. Nicht-rational (alle Gewichte gleich) ist ein Merkmal mit schnellem Pfad, kein eigener Typ.
-- Nur geklemmte Knotenvektoren (Endknoten mit Vielfachheit p + 1). Periodische Kurven und Flächen sind geklemmt mit einer Markierung „periodisch“. Die Markierung ist nötig, weil es keine [Naht-Edges](topologie.md#keine-naht-edges-bei-periodischen-flachen) gibt.
+- Nur geklemmte Knotenvektoren (Endknoten mit Vielfachheit p + 1). Periodische Kurven und Flächen sind geklemmt mit einer Markierung „periodisch“, aus der `periods` bzw. `period` die Länge des Knotenbereichs liefert; `eval` nimmt den Parameter modulo der Periode in den Knotenbereich. Die Markierung ist nötig, weil es keine [Naht-Edges](topologie.md#keine-naht-edges-bei-periodischen-flachen) gibt (siehe [Periodische Flächen](#periodische-flachen)).
 - Knoten innerhalb des Knotenvektors haben eine Vielfachheit < p, sonst wäre dort ein Knick (siehe [Keine Knicke](#keine-knicke)).
 
 ### Fit
@@ -362,7 +396,7 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 
 ## Offene Fragen
 
-- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Parameterbereich, Periodizität, Pole).
+- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Parameterbereich, Pole).
 - NURBS: Die Festlegungen oben sind vorläufig.
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
 - Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
