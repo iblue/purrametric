@@ -128,6 +128,8 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 
 Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
+**Entscheidung:** Solange der Kernel in der Entwicklung ist, prüft `check_topology` vollständig, O(World), nach jeder Operation. Das kostet bei 20.000 Faces etwa 5 bis 20 ms pro Operation und bei einer Regenerierung über 300 Features Sekunden, und das ist in dieser Phase gewollt: Jeder Fehler fällt an der Operation auf, die ihn macht. Später wird gelockert, ohne die Schnittstelle zu ändern: am Ende jedes Features eine Prüfung über [`Arena.diff`](arena.md#vergleichen) in O(Änderungen), für neue und geänderte Objekte (Lanes pro Edge, `Along` und `Against`, Edges pro Vertex, Namen, Erreichbarkeit nach oben: Face → Shell → Body lebt) und für gelöschte Objekte (ihre Kinder sind gelöscht oder umgehängt); unveränderte Objekte haben unveränderte Eltern und Kinder und bleiben per Induktion gültig. Die vollständige Prüfung bleibt dann für Debug-Build, Import und `deep_check` auf Anforderung.
+
 ### Löschen
 
 Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden der World, die kaskadierend löschen:
