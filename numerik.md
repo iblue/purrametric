@@ -123,7 +123,12 @@ class Quadrature
   end
 
   def integrate_2d(Fn(f64, f64) -> f64 f, Box2 region, f64 target) -> Result<f64, SolveError>
-    # Ebenso über ein Rechteck, z. B. für die Massenberechnung im Parameterraum
+    # Ebenso über ein Rechteck
+  end
+
+  def integrate_triangle(Fn(f64, f64) -> f64 f, Vec2 a, Vec2 b, Vec2 c, f64 target) -> Result<f64, SolveError>
+    # Ebenso über ein Dreieck, mit einer Gauß-Regel für Dreiecke und Teilung in vier, z. B. für die Massenberechnung auf der
+    # Triangulierung eines Face im Parameterraum (siehe Auswertung)
   end
 end
 ```
@@ -375,5 +380,5 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 
 - Wo exakt gerechnet wird (exakte oder adaptive Prädikate), siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen).
 - Ob eine Intervallarithmetik gebraucht wird, z. B. für sichere Schranken der Krümmung beim Bau einer [OffsetSurface](geometrie.md#offset).
-- Die Ordnung der Gauß-Kronrod-Regel der Quadratur.
+- Die Ordnung der Gauß-Kronrod-Regel der Quadratur und der Gauß-Regel für Dreiecke.
 - Ob der [Cache](cache.md) in der Numerik liegt oder in einem eigenen Modul darunter.

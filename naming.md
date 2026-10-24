@@ -458,7 +458,7 @@ Die Bounding Boxes einer Gruppe werden im Koordinatensystem des Sketches berechn
 
 Warum: Dreht der Anwender die Ebene eines Sketches oder kehrt ihre Normale um, dreht sich die Gruppe mit ihr. Im Weltkoordinatensystem tauschten dabei links und rechts, im Koordinatensystem des Sketches nicht. Warum der kleinste Sketch: Welche Sketches in einem Namen vorkommen, ändert sich nicht, wenn Teile neue Glieder bekommen, das Koordinatensystem bleibt also dasselbe.
 
-Die Bounding Box kommt aus der [Auswertung](schichtenmodell.md#auswertung). Sie muss nicht eng sein, aber bitgenau reproduzierbar (siehe [Determinismus](numerik.md#determinismus)), z. B. aus den Kontrollpunkten bzw. den analytischen Grenzen der Geometrie innerhalb der Loops.
+Die Bounding Box kommt aus der [Auswertung](auswertung.md#bounding-boxes): aus den Extremen bzw. Kontrollpunkten der Geometrie über dem (u, v)-Bereich des Face, in das Koordinatensystem transformiert. Sie muss nicht eng sein, aber bitgenau reproduzierbar (siehe [Determinismus](numerik.md#determinismus)).
 
 ### Prüfung
 

@@ -57,7 +57,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 |---|---|---|
 | [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
 | [Operationen](operationen.md) | Erzeugen und Verändern von Bodies in der World | Auswertung und alles darunter |
-| Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
+| [Auswertung](auswertung.md) | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | [Face-Algorithmen](face-algorithmen.md) | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | [Orientierte Geometrie](orientierte-geometrie.md) | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
 | [Topologie](topologie.md) | Datenstruktur, Navigation, Änderungen, kombinatorische Prüfung. Speichert Verweise auf Geometrie, wertet sie aber nicht aus. | Geometrie nur als Daten, Namen |
@@ -83,7 +83,7 @@ Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen
 
 ## Auswertung
 
-Name im Code: `Analysis`.
+Name im Code: `Analysis`. Siehe [Auswertung](auswertung.md).
 
 Alles, was Bodies nur liest und nichts verändert, z. B. Massenberechnung, Tessellierung, Abstände und die vollständige Prüfung eines Bodys mit `deep_check` (siehe [Prüfung](#prufung)).
 
@@ -159,7 +159,7 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 
 | Funktion | Schicht | Prüft |
 |---|---|---|
-| `deep_check` | Auswertung | Die ganze World oder einen Body darin. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
+| [`deep_check`](auswertung.md#prufung) | Auswertung | Die ganze World oder einen Body darin. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
 | `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt, ob Surface ∘ PCurve beim selben Parameter nah genug an der Curve der Edge liegt und ob die PCurves eines Loops in (u, v) eine Kette bilden (siehe [Periodische Flächen](geometrie.md#periodische-flachen)). |
 | `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. Während der Entwicklung vollständig nach jeder Operation (siehe [Invarianten](topologie.md#invarianten)). |
 

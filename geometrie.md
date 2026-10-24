@@ -400,6 +400,7 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - NURBS: Die Festlegungen oben sind vorläufig.
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
 - Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Surface.domain -> Box2`, `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
+- Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
 - Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
 - Fit für den ganzen Ast oder stückweise nur für die angefragten Abschnitte? Bei langen Ästen, von denen ein Face nur ein kleines Stück braucht, spart stückweise Arbeit, ist aber aufwendiger.
 - Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
