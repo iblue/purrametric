@@ -168,10 +168,31 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 
 `check_geometry` kennt keine Topologie. Es bekommt nur Geometrie und Toleranzen als Parameter, z. B. die Curve einer Edge mit `t0` und `t1`, die Surfaces und PCurves ihrer Lanes, die Points ihrer Vertices und die zugehörigen Toleranzen. Diese Daten aus der Topologie zusammenzusuchen ist Aufgabe von `deep_check`.
 
+## Nebenläufigkeit
+
+Der Kernel nutzt Threads intern, aber nach einem einzigen Muster, das jedes Ergebnis unabhängig von Threads hält (siehe [Determinismus](numerik.md#determinismus)):
+
+1. **Ein Body hat zu jeder Zeit höchstens einen schreibenden Thread, und der schreibt in fester Reihenfolge.** Parallel läuft nur, was nicht schreibt. Das Muster ist immer dasselbe: eine Liste fester Länge (Face-Paare, Faces), parallel abgearbeitet, jedes Ergebnis landet in seinem Platz, danach verarbeitet ein Thread die Plätze in Index-Reihenfolge und ruft die Methoden des Bodys auf. Die Reihenfolge, in der die [Arena](arena.md#anhangen) IDs vergibt, ist damit eine Funktion der Eingabe.
+2. **Bodies derselben Familie werden innerhalb eines Features nacheinander geschrieben.** Zwei Bodies derselben Familie (z. B. die Stücke nach [`separate`](naming.md#trennen)) holen ihre IDs vom selben Zähler; parallel geschrieben hinge die Vergabe vom Zeitpunkt ab. Bodies verschiedener Familien dürfen parallel geschrieben werden. Verworfen: die Blöcke vor dem Start in fester Reihenfolge zu verteilen, weil die Anzahl neuer Objekte vorher nicht bekannt ist.
+3. **Reduktionen in fester Reihenfolge.** Eine Summe über Faces (z. B. das Volumen) wird pro Face in einen Platz geschrieben und dann sequentiell summiert. Kein Ergebnis hängt von einer Hash-Reihenfolge ab, und es gibt kein „der erste Thread gewinnt“. Der [Cache](cache.md) erfüllt das schon: Sein Inhalt ist deterministisch, egal welcher Thread ihn baut.
+
+Wo Threads vorkommen:
+
+| Wo | Was parallel läuft | Schreibt in |
+|---|---|---|
+| Innerhalb einer Operation | Face-Paare schneiden (Boolean), Punkte klassifizieren, pro Face tessellieren, integrieren, prüfen | nichts, nur Ergebnisse pro Paar bzw. Face |
+| Innerhalb eines Features über Bodies | mehrere Bodies, soweit sie verschiedenen Familien angehören (z. B. die Ziel-Bodies eines Booleans) | je einen eigenen Body |
+| Über Features | nichts, die Liste ist linear | – |
+| Vorschau neben Regenerierung | nichts, eine pro Bauteil zur Zeit | – |
+
+Lesen ist überall frei: Versionen der Arena werden ohne Sperre zwischen Threads geteilt (siehe [Parallelität](arena.md#parallelitat)), Geometrie ist unveränderlich und geteilt. Was die Regeln kosten, ist die sequentielle Schreibphase. Beim Boolean ist das Zusammenbauen des Ergebnisses ein kleiner Teil der Laufzeit gegenüber den Schnitten, bei Tessellierung und Massenberechnung wird gar nicht geschrieben.
+
+Verworfen: Parallelität der Anwendung überlassen (ein Bauteil pro Thread). Ein Boolean auf 20.000 Faces und die Tessellierung sind genau die Stellen, an denen Kerne etwas bringen, und ein Bauteil hat eine lineare Feature-Liste, die sich nicht auf Threads verteilen lässt.
+
 ## Offene Fragen
 
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
 - Reparatur: Sie verändert Bodies und gehört vermutlich zu den Operationen.
 - Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
-- Querschnittsthemen, die in keine einzelne Schicht passen: Toleranzmodell, Fehlerbehandlung, Topological Naming, Nebenläufigkeit.
+- Fehlerbehandlung: Querschnittsthema, das in keine einzelne Schicht passt.
 - Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Liefert `check_geometry` die gemessene Abweichung, oder gibt es dafür eine eigene Funktion?
