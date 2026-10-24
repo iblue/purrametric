@@ -22,7 +22,7 @@ Diese Begriffe werden englisch verwendet, nie übersetzt (also z. B. nicht „Gr
 - Speicher und Besitz: Arena, Borrow, Borrow Checker, Lifetime, Move, Clone, Reference, Pointer, Heap, Stack, Garbage Collector
 - Compiler: Generics, Monomorphization, Inlining, Dead Code Elimination, vtable, Lint, Debug-Build, Release-Build
 - Sonstiges: Iterator, Thread, Solver, Hash
-- Topologie und Geometrie: die Klassennamen (Body, Island, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
+- Topologie und Geometrie: die Klassennamen (World, Body, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
 
 Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Verrundung, Tessellierung, Schnittkurve.
 

@@ -51,9 +51,9 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
    L(`Blind(length)`) ist `length`. L(`UpToVertex(vertex)`) ist der Abstand des Points des Vertex von der Ebene des Sketches, gemessen in der Richtung, in die die Seite zeigt. Ist er nicht positiv, liegt der Vertex auf der falschen Seite, und das Feature schlägt mit `Parameter(EndOnWrongSide)` fehl. `Blind(length)` und `Symmetric(length)` mit `length` ≤ 0 schlagen mit `Parameter(LengthNotPositive)` fehl.
 5. **Pro Profil:**
    1. Die Curves und Ecken werden mit dem Koordinatensystem des Sketches in den Raum gebracht und um `a · n` verschoben. Daraus werden `ProfileLoop`s mit dem Namen der Entity an jedem Segment.
-   2. `sheet = Body.planar_sheet(plane, loops, ctx.created(Start, regions))`. `plane` ist die Ebene des Sketches, um `a · n` verschoben. `regions` sind die Namen der Regions des Profils.
-   3. `body = sheet.extrude((b − a) · n, name)` mit dem Callback `name` (siehe unten).
-   4. `body` kommt als neuer Body in `ctx.state`.
+   2. `sheet = ctx.state.world.planar_sheet!(plane, loops, ctx.created(Start, regions), ctx.created(Body, []))`. `plane` ist die Ebene des Sketches, um `a · n` verschoben. `regions` sind die Namen der Regions des Profils.
+   3. `body = ctx.state.world.extrude!(sheet, (b − a) · n, ctx.created(Body, []), name)` mit dem Callback `name` (siehe unten).
+   4. `ctx.state.world.remove_body!(sheet)`: Das Sheet war ein Zwischenergebnis. `body` steht in der World des Zustands.
 6. **Benennen:** `ctx.finish!` (siehe [Benennen am Ende eines Features](naming.md#benennen-am-ende-eines-features)). Die neuen Bodies heißen `created(Body, [])` und werden bei mehreren Profilen unterschieden. Gleichnamige Seitenflächen, z. B. aus zwei Stücken derselben Entity, werden als Twins unterschieden.
 
 Schlägt eine Operation fehl, schlägt das Feature mit `FeatureError.Operation` fehl und übersetzt die IDs des Fehlers in Namen (siehe [Was zurückkommt](fehler.md#was-zuruckkommt)). `NotPlanarSheet`, `GapAtCorner` und `Unnamed` kann ein gültiges Feature nicht auslösen; kommen sie trotzdem, sind sie Bugs (`ImpossibleFailure`).
@@ -62,7 +62,7 @@ Der Callback für die Namen, für ein Profil mit den Regions `regions`:
 
 ```
 |cell| match cell
-  Side(e)          -> Some(ctx.created(Side, [sheet.edge(e).name]))   # Name der Entity, siehe planar_sheet
+  Side(e)          -> Some(ctx.created(Side, [ctx.state.world.edge(e).name]))   # Name der Entity, siehe planar_sheet!
   Cap(_, Start)    -> Some(ctx.created(Start, regions))
   Cap(_, End)      -> Some(ctx.created(End, regions))
   Rail(_)          -> None
@@ -80,8 +80,8 @@ Sketch 1 enthält ein Rechteck aus Line 1 bis Line 4, R ist seine Region. Extrud
 | Schritt | Ergebnis |
 |---|---|
 | Profil | ein Loop aus 4 Segmenten mit 4 Ecken |
-| `planar_sheet` | 1 Face, 1 Loop, 4 Lanes, 4 Edges mit den Namen Line 1 bis Line 4, 4 Vertices |
-| `extrude` mit `vector = 20 · n` | 6 Faces, 6 Loops, 24 Lanes, 12 Edges, 8 Vertices |
+| `planar_sheet!` | 1 Face, 1 Loop, 4 Lanes, 4 Edges mit den Namen Line 1 bis Line 4, 4 Vertices |
+| `extrude!` mit `vector = 20 · n` | 6 Faces, 6 Loops, 24 Lanes, 12 Edges, 8 Vertices |
 | Namen | `Side(Sketch 1 / Line 1)` bis `Side(Sketch 1 / Line 4)`, `Start(R)`, `End(R)`, Edges und Vertices implizit |
 
 Das Sheet hat facing `Outward`, seine Normale ist die Normale des Sketches. `vector` zeigt in dieselbe Richtung, also wird der Deckel `Start` umgedreht und `End` behält die Orientierung des Profils (siehe [Orientierung](operationen.md#orientierung)).
@@ -90,6 +90,6 @@ Das Sheet hat facing `Outward`, seine Normale ist die Normale des Sketches. `vec
 
 - Ergebnis „mit Body X vereinigen“ statt „neuer Body“: braucht den Boolean (siehe [Offene Fragen der Operationen](operationen.md#offene-fragen)).
 - End Conditions „Up to Face“, „Up to Next“, „Through All“, ebenso ein Versatz des Anfangs vom Sketch („From: Offset“).
-- Richtung, die nicht senkrecht zum Sketch steht, z. B. entlang einer gewählten Edge. `extrude` kann das bereits, das Feature bräuchte eine Referenz dafür.
+- Richtung, die nicht senkrecht zum Sketch steht, z. B. entlang einer gewählten Edge. `extrude!` kann das bereits, das Feature bräuchte eine Referenz dafür.
 - Draft und Thin Feature.
 - Regions aus räumlichen Sketches gibt es nicht. Ob Extrude auch Kurven eines räumlichen Sketches zu einem Sheet extrudiert, ist offen.

@@ -20,7 +20,7 @@ Anforderungen:
 
 Zwei Regeln an der Trennlinie:
 
-- **Ein Scheitern, das die aufrufende Schicht nach ihren eigenen Invarianten ausschließt, ist dort ein Bug.** `extrude` meldet `Unnamed`, wenn der Callback für ein Face keinen Namen liefert. Für eine Anwendung, die `extrude` direkt aufruft, ist das ein Scheitern ihres Aufrufs. Für das Feature Extrude, dessen eigener Callback das war, ist es ein Bug, und es ruft `Bug.raise(ImpossibleFailure)`. Im [Verzeichnis](#verzeichnis) steht bei jedem Scheitern, ob es über ein Feature erreichbar ist.
+- **Ein Scheitern, das die aufrufende Schicht nach ihren eigenen Invarianten ausschließt, ist dort ein Bug.** `extrude!` meldet `Unnamed`, wenn der Callback für ein Face keinen Namen liefert. Für eine Anwendung, die `extrude!` direkt aufruft, ist das ein Scheitern ihres Aufrufs. Für das Feature Extrude, dessen eigener Callback das war, ist es ein Bug, und es ruft `Bug.raise(ImpossibleFailure)`. Im [Verzeichnis](#verzeichnis) steht bei jedem Scheitern, ob es über ein Feature erreichbar ist.
 - **Innerhalb des Kernels fängt niemand einen Bug.** Eine Operation, die einen Abbruch „behandelt“ und weiterrechnet, versteckt ihn. Gefangen wird nur an der Grenze.
 
 ## Was zurückkommt
@@ -120,13 +120,13 @@ end
 Die Grenze liegt am Feature. `Part.regenerate!` und `Part.preview` legen `Bug.guard` um jedes Feature. Kommt ein `BugPayload` zurück, passiert in dieser Reihenfolge:
 
 1. **Reproduktionsdatei schreiben**, zuerst, bevor irgendetwas anderes schiefgehen kann (siehe unten). Der `BugSink` gibt die `BugId` zurück.
-2. **Verwerfen.** Die halb gebaute Version wird freigegeben. Zurückzurollen gibt es nichts: Operationen lassen ihre Eingaben unverändert (siehe [Arena](arena.md#anforderungen)), also ist der Zustand vor dem Feature unversehrt, egal wo der Abbruch war. Es gibt keinen globalen Zustand, der inkonsistent zurückbleiben könnte. Der Zähler der Familie ist weitergezählt, das ist harmlos. Ein [Cache](cache.md), dessen Bau abbrach, ist leer und wird beim nächsten Zugriff neu gebaut.
+2. **Verwerfen.** Die halb gebaute Version wird freigegeben. Zurückzurollen gibt es nichts: Das Feature hat auf einem Klon der World gearbeitet, und der Eingangszustand wurde nie geschrieben (siehe [Zugriff](topologie.md#zugriff)), also ist er unversehrt, egal wo der Abbruch war. Es gibt keinen globalen Zustand, der inkonsistent zurückbleiben könnte. Der Zähler der Familie ist weitergezählt, das ist harmlos. Ein [Cache](cache.md), dessen Bau abbrach, ist leer und wird beim nächsten Zugriff neu gebaut.
 3. **Cache der Zustände:** `states[from .. feature]` sind neu und gültig, `states[feature ..]` werden geleert, weil sie von einer früheren Regenerierung stammen. `Part.features` bleibt unverändert, die Anwendung kann speichern.
 4. **Melden:** `FeatureFailure(feature, name, Internal(report))`. Die UI zeigt das Feature, die Operation und die Objekte wie bei jedem Scheitern, dazu die `BugId`.
 
 Ein Scheitern läuft genauso, nur ohne Schritt 1, und das Feature liefert die Variante selbst zurück.
 
-**Direkte Aufrufe.** Eine Anwendung, die Operationen oder den Sketch direkt aufruft, legt `Bug.guard` selbst um ihre Aufrufe und baut den `BugReport` aus der Nutzlast. Die Werte, die eine Operation als Eingabe bekam, sind nach dem Abbruch unverändert.
+**Direkte Aufrufe.** Eine Anwendung, die Operationen oder den Sketch direkt aufruft, legt `Bug.guard` selbst um ihre Aufrufe und baut den `BugReport` aus der Nutzlast. Die World, auf der die Operation lief, ist danach möglicherweise halb geändert und wird verworfen; die Version, von der sie geklont wurde, ist unverändert.
 
 **Der Sketch im Frontend.** WebAssembly kennt kein Unwinding, ein Abbruch beendet das Modul (Trap). Dort fängt die Anwendung den Trap außerhalb des Moduls, legt das Modul neu an und schreibt Sketch und Aufruf als Reproduktionsdatei. Der letzte Sketch ist unversehrt, weil jede Operation einen neuen Sketch liefert und den alten nicht anfasst (siehe [Bearbeiten](sketch.md#bearbeiten)).
 
@@ -193,10 +193,10 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 
 | Fehler | Wann | Trägt | Über Feature | Was die UI damit tut |
 |---|---|---|---|---|
-| `ProfileError.GapAtCorner` | `planar_sheet`: Ende oder Anfang eines Segments liegt weiter als die lineare Auflösung von seiner Ecke | `usize loop`, `usize corner` | nein, ein gelöster Sketch erfüllt die Bedingung | – |
-| `SweepError.NotPlanarSheet` | `extrude`: Das Profil ist kein Sheet aus genau einem Face auf einer Plane | – | nein | – |
-| `SweepError.TooShort` | `extrude`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
-| `SweepError.Unnamed` | `extrude`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
+| `ProfileError.GapAtCorner` | `planar_sheet!`: Ende oder Anfang eines Segments liegt weiter als die lineare Auflösung von seiner Ecke | `usize loop`, `usize corner` | nein, ein gelöster Sketch erfüllt die Bedingung | – |
+| `SweepError.NotPlanarSheet` | `extrude!`: Das Profil ist kein Sheet aus genau einem Face auf einer Plane | – | nein | – |
+| `SweepError.TooShort` | `extrude!`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
+| `SweepError.Unnamed` | `extrude!`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
 | `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
 
 Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
@@ -234,7 +234,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `SameDirection` | Beide Lanes einer Edge sind `Along` oder beide `Against` | `Name edge` |
 | `VertexWithoutEdges` | Ein Vertex ohne Edge | `Name vertex` |
 | `OpenShell` | Eine Shell eines Solids ist offen | `Name faces[]` der Faces mit Rand-Edges |
-| `Unreachable` | Ein Objekt in einer Arena, das von keinem Island aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
+| `Unreachable` | Ein Objekt in einer Arena, das von keinem Body aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
 | `UnnamedFace` | Ein Face ohne Namen | – |
 | `EdgeOffTolerance` | `check_geometry`: Surface ∘ PCurve einer Lane weicht beim selben Parameter weiter als `tol` von der Curve ab | `Name edge`, `f64 deviation`, `f64 tol` |
 | `VertexOffTolerance` | `check_geometry`: Der Point eines Vertex liegt weiter als `tol` vom Ende einer seiner Curves | `Name vertex`, `f64 deviation`, `f64 tol` |
@@ -259,7 +259,7 @@ enum Module
 end
 
 enum TopologyKind
-  Island
+  Body
   Shell
   Face
   Loop

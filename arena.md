@@ -4,8 +4,8 @@ Eine Arena speichert alle Objekte einer Art, z. B. alle Faces eines Bodys, und v
 
 ## Anforderungen
 
-- **Operationen lassen ihre Eingaben unverändert** und geben einen neuen Body zurück (siehe [Zugriff](topologie.md#zugriff)). Jede Operation beginnt also mit einem Klon.
-- **Der Kernel hält die Historie.** Für jedes Feature lebt eine Version des Bodys. Bei 300 Features und 20.000 Faces wären vollständige Kopien 6,4 GB.
+- **Der Eingangszustand eines Features wird nie verändert** (siehe [Zugriff](topologie.md#zugriff)). Jedes Feature arbeitet auf einem Klon der World, in den seine Operationen schreiben. Jedes Feature beginnt also mit einem Klon.
+- **Der Kernel hält die Historie.** Für jedes Feature lebt eine Version der World. Bei 300 Features und 20.000 Faces wären vollständige Kopien 6,4 GB.
 - **Eine ID wird nie zweimal vergeben**, auch nicht in verschiedenen Versionen. Zwei Versionen, die von derselben Basis abstammen (z. B. ein neu gebautes Feature neben der alten Historie oder zwei parallele Operationen), dürfen für verschiedene neue Objekte nicht dieselbe ID vergeben. Sonst zeigt eine ID aus der einen Version in der anderen still auf ein falsches Objekt.
 - **Parallelität:** Versionen müssen ohne Sperren zwischen Threads geteilt werden können.
 - **Automatisch freigeben:** Wird eine Version verworfen, muss alles, was nur sie benutzt hat, ohne Garbage Collector und ohne expliziten Aufruf freigegeben werden.
@@ -29,7 +29,7 @@ Definiert im Modul der Arena.
 
 | Konstante | Wert | Bedeutung | Warum dieser Wert |
 |---|---|---|---|
-| `ARENA_LEAF_BITS` | 3 | Bits der ID für den Platz im Blatt | Ergibt `ARENA_LEAF_WIDTH` = 8. Jede Änderung kopiert ein ganzes Blatt, kleinere Blätter heißen also weniger Speicher pro Version. Kleinere Blätter heißen aber auch mehr Knoten und damit mehr Cache Misses beim Lesen. Gemessen an einem realistischen Body (siehe [Messungen](#messungen)): 8 braucht pro Feature 58 % weniger Speicher als 32 und liest um 27 % langsamer. 4 spart gegenüber 8 weitere 27 %, liest aber um 6 % langsamer und durchläuft alle Objekte um 26 % langsamer (offene Frage, siehe unten). Hängt von der Größe der Objekte ab (geschätzt 32 bis 168 Byte, siehe [Größe der Objekte](#grosse-der-objekte)). |
+| `ARENA_LEAF_BITS` | 3 | Bits der ID für den Platz im Blatt | Ergibt `ARENA_LEAF_WIDTH` = 8. Jede Änderung kopiert ein ganzes Blatt, kleinere Blätter heißen also weniger Speicher pro Version. Kleinere Blätter heißen aber auch mehr Knoten und damit mehr Cache Misses beim Lesen. Gemessen an einer realistischen World (siehe [Messungen](#messungen)): 8 braucht pro Feature 58 % weniger Speicher als 32 und liest um 27 % langsamer. 4 spart gegenüber 8 weitere 27 %, liest aber um 6 % langsamer und durchläuft alle Objekte um 26 % langsamer (offene Frage, siehe unten). Hängt von der Größe der Objekte ab (geschätzt 32 bis 168 Byte, siehe [Größe der Objekte](#grosse-der-objekte)). |
 | `ARENA_BRANCH_BITS` | 5 | Bits der ID pro Ebene innerer Knoten | Ergibt `ARENA_BRANCH_WIDTH` = 32. Breitere Knoten machen den Baum flacher, aber jede Änderung kopiert die Knoten auf dem Pfad. Gemessen: 64 liest um 17 % schneller und braucht 11 % mehr Speicher pro Feature, 16 spart 5 % Speicher und liest um 29 % langsamer. Hängt kaum von der Größe der Objekte ab, ein Kind ist immer ein Pointer (8 Byte). |
 | `ARENA_LEAF_WIDTH` | 2^`ARENA_LEAF_BITS` = 8 | Plätze pro Blatt, zugleich die Anzahl IDs, die eine Version auf einmal vom Zähler der Familie holt | folgt aus `ARENA_LEAF_BITS`. Ein Block von genau einem Blatt füllt das Blatt, auch wenn mehrere Versionen gleichzeitig IDs holen. |
 | `ARENA_BRANCH_WIDTH` | 2^`ARENA_BRANCH_BITS` = 32 | Kinder pro innerem Knoten | folgt aus `ARENA_BRANCH_BITS` |
@@ -63,7 +63,7 @@ Jeder Knoten liegt in einem eigenen `Shared`, hat also einen eigenen Referenzzä
 | bis 8.388.608 | 5 | 5 |
 | bis 2^32 | 7 | 7 |
 
-Bei 20.000 Faces haben also alle Arenas außer denen der Islands und Shells 4 Ebenen (24.000 Loops, 32.000 Vertices, 50.000 Edges, 100.000 Lanes).
+Bei 20.000 Faces haben also alle Arenas außer denen der Bodies und Shells 4 Ebenen (24.000 Loops, 32.000 Vertices, 50.000 Edges, 100.000 Lanes).
 
 ### Vom Index zum Objekt
 
@@ -134,7 +134,7 @@ Wird eine Version verworfen, gibt der Compiler ihre Wurzel frei (in Rust über a
 
 Ein geteilter Knoten wird nie verändert, nur kopiert. Mehrere Threads können deshalb ohne Sperre aus derselben Version lesen oder jeweils eine eigene Version verändern. Atomar sind nur die Referenzzähler und der Zähler der Familie. Den berührt eine Version nur einmal pro `ARENA_LEAF_WIDTH` neuen Objekten.
 
-Der Kernel nutzt davon das Lesen. Geschrieben wird an einem Body immer nur aus einem Thread, und Bodies derselben Familie werden nacheinander geschrieben (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Die IDs sind damit eine Funktion der Eingabe. Dass auch gleichzeitiges Schreiben in Versionen derselben Basis richtig bleibt, ist eine Sicherheit, keine Zielgröße.
+Der Kernel nutzt davon das Lesen. Geschrieben wird an einer World immer nur aus einem Thread (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Die IDs sind damit eine Funktion der Eingabe. Dass auch gleichzeitiges Schreiben in Versionen derselben Basis richtig bleibt, ist eine Sicherheit, keine Zielgröße.
 
 ### compact
 
@@ -254,9 +254,9 @@ Die Anzahlen sind Annahmen für typische mechanische Teile: Jedes Face hat im Sc
 
 ## Messungen
 
-Gemessen mit der Implementierung unten, Release-Build, auf 16 Kernen unter WSL2. Zeiten sind der schnellste von 3 bis 30 Läufen. Sie schwanken um etwa 10 %, das Durchlaufen im realistischen Body auch um mehr. Speicher wurde mit einem Allokator gezählt, der alle belegten Bytes mitzählt, und ist exakt.
+Gemessen mit der Implementierung unten, Release-Build, auf 16 Kernen unter WSL2. Zeiten sind der schnellste von 3 bis 30 Läufen. Sie schwanken um etwa 10 %, das Durchlaufen in der realistischen World auch um mehr. Speicher wurde mit einem Allokator gezählt, der alle belegten Bytes mitzählt, und ist exakt.
 
-### Realistischer Body
+### Realistische World
 
 Fünf Arenas mit den Größen und Mengen aus der Tabelle oben. Historie aus 300 Features: Jedes ändert 30 Faces und erzeugt 20 neue, die übrigen Objektarten im selben Verhältnis (z. B. 150 Lanes und 75 Edges), je zur Hälfte gehäuft (Bereiche von 64 IDs) und zufällig verteilt. „4 × `get`“ liest zufällig je eine Edge, Lane, Loop und Face. „`iter`“ durchläuft alle Edges und Lanes.
 
@@ -282,7 +282,7 @@ Gegenüber einer ersten Implementierung mit einem Tag in jedem Kind (16 statt 8 
 
 ### Löschen, Neubau und parallele Versionen
 
-Derselbe Body mit 20.000 Faces und 8 / 32:
+Dieselbe World mit 20.000 Faces und 8 / 32:
 
 | Fall | Speicher |
 |---|---|
@@ -335,7 +335,7 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 - **`get_mut!` ist etwa 7-mal langsamer als ein Array**, auch wenn nichts kopiert wird. `Arc::make_mut` prüft auf jeder Ebene den Zähler mit einer atomaren Operation. Für Operationen, deren Laufzeit in der Geometrie steckt, ist das unerheblich. Falls es doch stört, gibt es die Technik der Transients, z. B. in Clojure: Knoten tragen eine Markierung ihres Besitzers, und eine Operation, die einen Knoten schon besitzt, braucht keinen Zähler zu prüfen.
 - **Objekte mit eigenen Daten auf dem Heap** (z. B. eine Face mit `loops` als eigenem Array) machen die erste Änderung nach einem Klon teurer, weil beim Kopieren des Blatts jedes Objekt sein Array mitkopiert. Gemessen: 19 µs statt 13 µs für einen Klon mit 50 Änderungen. Kleine Blätter halten das gering. Ganz vermeiden lässt es sich mit flacher Speicherung der Listen (offene Frage in der [Topologie](topologie.md#offene-fragen-zu-den-klassen)).
 - **IDs sind nicht lückenlos.** Gelöschte Objekte, IDs anderer Versionen der Familie und halb benutzte Blöcke hinterlassen Lücken. Wer Daten pro ID in einem eigenen Array ablegt, braucht dafür `id_count` Plätze, nicht `live`.
-- **IDs hängen von der Reihenfolge ab, in der Versionen ihre Blöcke holen.** Holten zwei Threads gleichzeitig Blöcke derselben Familie, wäre diese Reihenfolge zufällig, und alles, was von IDs abhängt (die Reihenfolge von `iter`, der Rang im [Naming](naming.md#gleichnamige-objekte-unterscheiden)), wäre nicht deterministisch. Deshalb schreibt an einem Body nur ein Thread, und Bodies derselben Familie werden nacheinander geschrieben (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Neue Objekte bekommen trotzdem bei jeder Regenerierung andere IDs, weil der Zähler der Familie nie zurückgesetzt wird. Wer eine Reihenfolge braucht, die Regenerierungen überdauert, nimmt Namen.
+- **IDs hängen von der Reihenfolge ab, in der Versionen ihre Blöcke holen.** Holten zwei Threads gleichzeitig Blöcke derselben Familie, wäre diese Reihenfolge zufällig, und alles, was von IDs abhängt (die Reihenfolge von `iter`, der Rang im [Naming](naming.md#gleichnamige-objekte-unterscheiden)), wäre nicht deterministisch. Deshalb schreibt an einer World nur ein Thread (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Neue Objekte bekommen trotzdem bei jeder Regenerierung andere IDs, weil der Zähler der Familie nie zurückgesetzt wird. Wer eine Reihenfolge braucht, die Regenerierungen überdauert, nimmt Namen.
 - **`compact` zerstört das Teilen und vergibt neue IDs.** Wird es nach jeder Operation aufgerufen, ist jede Version wieder eine vollständige Kopie. IDs aus der alten Familie gelten in der neuen nicht, umgerechnet wird nur über die zurückgegebene Zuordnung.
 - **Kein Schreiben über geteilte Referenzen.** Eine Reference aus `get` ist nur gültig, solange die Arena nicht verändert wird. In Rust prüft das der Borrow Checker, in anderen Sprachen muss die Regel für [Handles](topologie.md#handles) eingehalten werden.
 - **Atomare Zähler, die zwischen Threads wandern.** Lesen berührt keine Zähler, Schreiben schon: Jede Kopie eines inneren Knotens erhöht die Zähler seiner bis zu 31 unveränderten Kinder, jede Kopie eines Blatts die Zähler der geteilten Geometrie seiner Objekte, und das Verwerfen einer Version zählt sie wieder herunter. Dazu kommt der Zähler der Familie, einmal pro Block. Verändern mehrere Threads Versionen derselben Basis, schreiben sie auf dieselben Zähler, und deren Cache Lines wandern zwischen den Kernen. Das Ergebnis bleibt richtig, aber Schreiben skaliert schlechter als Lesen: 8 Threads, die gleichzeitig anhängen, brauchen pro `insert` doppelt so lange wie einer. Ohne Blöcke wäre es das Vierfache. Im Kernel kommt der Fall nur über geteilte Geometrie vor, weil Versionen derselben Familie nie gleichzeitig geschrieben werden (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)).
@@ -344,11 +344,11 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 
 ## Verworfene Alternativen
 
-- **Vollständige Kopie pro Version:** Beim realistischen Body etwa 60-mal mehr Speicher für die Historie (6,4 GB statt 110 MB, gemessen oben).
+- **Vollständige Kopie pro Version:** Bei der realistischen World etwa 60-mal mehr Speicher für die Historie (6,4 GB statt 110 MB, gemessen oben).
 - **Ein `Shared` pro Objekt** (Array von Pointern): Eine neue Version kopiert N Pointer und erhöht N atomare Zähler, und beim Durchlaufen liegt jedes Objekt an einer anderen Stelle im Speicher.
 - **Flache Blöcke** (eine Ebene von `Shared`-Blöcken): Eine neue Version kopiert N / Blockgröße Verweise statt O(1).
 - **Pool mit Indizes:** Alle Objekte aller Versionen liegen in einem gemeinsamen Pool, Versionen speichern nur Indizes. Die Einheit, die der Compiler freigeben kann, ist dann der ganze Pool, also braucht es eine eigene Speicherbereinigung (Mark-and-Sweep) über alle lebenden Versionen, und das Anhängen muss synchronisiert werden.
-- **In place ändern mit Undo-Log (Journal):** Flache Arrays, jedes Feature zeichnet seine Änderungen auf, Rollback wendet sie rückwärts an. Schneller (`get` wie ein Array statt 2,6×, `get_mut!` statt 7×) und kleiner (etwa 30 bis 80 KB pro Feature statt 292 KB). Trotzdem verworfen: Ein Body wäre kein Wert mehr. Operationen veränderten ihre Eingaben, es gäbe nur einen lebenden Zustand, Versionen ließen sich nicht ohne Sperren zwischen Threads teilen, und ein Fehler ließe sich nicht an einer unveränderten Eingabe nachstellen. Die Zugriffszeiten der Arena liegen im Bereich von Nanosekunden und sind nicht der Engpass eines Kernels; der liegt in der Geometrie.
+- **In place ändern mit Undo-Log (Journal):** Flache Arrays, jedes Feature zeichnet seine Änderungen auf, Rollback wendet sie rückwärts an. Schneller (`get` wie ein Array statt 2,6×, `get_mut!` statt 7×) und kleiner (etwa 30 bis 80 KB pro Feature statt 292 KB). Trotzdem verworfen: Eine World wäre kein Wert mehr. Es gäbe nur einen lebenden Zustand, der Eingangszustand eines Features würde verändert, Versionen ließen sich nicht ohne Sperren zwischen Threads teilen, und ein Fehler ließe sich nicht an einer unveränderten Eingabe nachstellen. Die Zugriffszeiten der Arena liegen im Bereich von Nanosekunden und sind nicht der Engpass eines Kernels; der liegt in der Geometrie.
 - **Gleiche Breite für Blätter und Knoten:** Mit 32 mehr als doppelt so viel Speicher pro Feature, mit 8 ein tieferer Baum und langsameres Lesen.
 - **Zähler pro Version:** Zwei Versionen derselben Basis vergeben dieselbe ID für verschiedene Objekte.
 - **Zähler der Familie ohne Blöcke:** Threads, die gleichzeitig anhängen, streiten sich bei jedem `insert` um den Zähler, und ihre IDs verzahnen sich, sodass jedes neue Blatt nur zum Teil gefüllt ist (gemessen oben).
@@ -585,7 +585,7 @@ impl<'a, T> Iterator for Leaves<'a, T> {
 }
 ```
 
-- `iter` besteht aus zwei Teilen: `Leaves` geht den Baum der Reihe nach durch und liefert jedes vorhandene Blatt mit dem Index seines ersten Platzes. `flat_map` läuft dann über die Plätze des Blatts am Stück und überspringt leere. Die Trennung ist wichtig für die Geschwindigkeit: Die Schleife über die Plätze ist eine einfache Schleife über ein Array, die der Compiler gut optimiert. Ein Iterator, der für jedes Objekt durch den Code des Baums geht, war im realistischen Body 2,5-mal langsamer.
+- `iter` besteht aus zwei Teilen: `Leaves` geht den Baum der Reihe nach durch und liefert jedes vorhandene Blatt mit dem Index seines ersten Platzes. `flat_map` läuft dann über die Plätze des Blatts am Stück und überspringt leere. Die Trennung ist wichtig für die Geschwindigkeit: Die Schleife über die Plätze ist eine einfache Schleife über ein Array, die der Compiler gut optimiert. Ein Iterator, der für jedes Objekt durch den Code des Baums geht, war in der realistischen World 2,5-mal langsamer.
 - `Leaves` hält einen Stack mit einem Eintrag pro Ebene, höchstens so viele wie die Höhe des Baums. Der erste Index eines Kindes ist der erste Index des Knotens plus `child << shift`. Fehlende Kinder werden übersprungen, Lücken kosten beim Durchlaufen also nur den Blick auf den leeren Verweis.
 - `ptr_eq` vergleicht den Zähler der Familie und die Wurzeln. Ohne den Vergleich der Familie wären zwei unabhängige leere Arenas gleich. Dieselbe Idee eine Ebene tiefer angewandt ergäbe einen schnellen Vergleich zweier Versionen: Gleiche Teilbäume werden übersprungen, verglichen werden nur die Blätter, die sich unterscheiden.
 
@@ -793,7 +793,7 @@ fn take_branch<T: Clone>(branch: &mut Arc<Branch<T>>, i: usize, shift: u32) -> (
 
 - Eigene Implementierung (oben, etwa 350 Zeilen) oder ein Crate wie `imbl` bzw. `rpds`. Die Crates können mehr (Einfügen in der Mitte, Aufteilen), was die Arena nicht braucht, haben feste Breiten und kennen keine IDs, die über Versionen hinweg eindeutig sind.
 - In welchem Modul die Arena liegt. Topologie und Sketch brauchen sie, und der Sketch soll für sich allein kompilierbar sein (wie bei [Cache](cache.md#offene-fragen)).
-- Blätter mit 4 statt 8 Plätzen: 27 % weniger Speicher pro Feature und schnelleres Schreiben, dafür 6 bis 10 % langsameres `get` und ein Viertel langsameres `iter` (siehe [Messungen](#realistischer-body)).
+- Blätter mit 4 statt 8 Plätzen: 27 % weniger Speicher pro Feature und schnelleres Schreiben, dafür 6 bis 10 % langsameres `get` und ein Viertel langsameres `iter` (siehe [Messungen](#realistische-world)).
 - Ob die Breite der Blätter pro Objektart gewählt werden soll, z. B. so, dass ein Blatt etwa gleich viele Bytes hat (Loops 32 pro Blatt, Edges 8). Das bräuchte einen Typparameter für die Breite und sollte erst an echten Bodies gemessen werden.
 - Ob `get_mut!` mit Transients beschleunigt werden muss. Das sollte an echten Operationen gemessen werden.
 - Die Größen der Objekte und die Muster der Änderungen sind geschätzt. Die Konstanten sollten mit echten Bodies und Operationen nachgemessen werden.

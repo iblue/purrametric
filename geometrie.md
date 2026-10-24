@@ -102,7 +102,7 @@ Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse wind
 
 ### Unveränderlich und geteilt
 
-**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über den Body austauschen (z. B. `body.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über den Body, der seine Invarianten prüfen kann.
+**Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über die World austauschen (z. B. `world.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über die World, die ihre Invarianten prüfen kann.
 
 **Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
 

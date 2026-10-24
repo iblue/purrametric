@@ -79,17 +79,17 @@ end
 
 ```
 # Im Modul der Operationen
-extension Body
-  def boolean(Body other, BoolOp op) -> Body
+extension World
+  def boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId, BooleanError>
   end
 end
 ```
 
-Die [Schichten](schichtenmodell.md) beschreiben Abhängigkeiten, nicht die Aufrufsyntax. So schreibt man `a.boolean(b, op)` oder `body.lane(l).tangent(t)`, obwohl `Body` und `LaneRef` zur Topologie gehören und Boolean bzw. Tangente zu den Operationen bzw. zur orientierten Geometrie.
+Die [Schichten](schichtenmodell.md) beschreiben Abhängigkeiten, nicht die Aufrufsyntax. So schreibt man `world.boolean!(a, tools, op)` oder `world.lane(l).tangent(t)`, obwohl `World` und `LaneRef` zur Topologie gehören und Boolean bzw. Tangente zu den Operationen bzw. zur orientierten Geometrie.
 
 Umgesetzt wird das über Extensions der gewählten Sprache (z. B. Traits in Rust, Extension Methods in C#). Hat sie keine Extensions, bietet eine Facade ganz oben die Methoden aller Schichten an.
 
-**Regel für die API:** Methoden statt freier Funktionen, also `body_a.intersection(body_b)` statt `intersect_body(body_a, body_b)`. Methoden aus höheren Schichten werden überwiegend als Extensions geschrieben. So liest sich der Aufruf wie eine Methode des Objekts, und der Code liegt trotzdem in der Schicht, zu der er gehört.
+**Regel für die API:** Methoden statt freier Funktionen, also `world.boolean!(a, tools, op)` statt `boolean(world, a, tools, op)`. Methoden aus höheren Schichten werden überwiegend als Extensions geschrieben. So liest sich der Aufruf wie eine Methode des Objekts, und der Code liegt trotzdem in der Schicht, zu der er gehört.
 
 ## Callbacks
 
@@ -128,17 +128,17 @@ Die Signatur legt fest, ob eine Methode einen Wert liest, verändert oder verbra
 |---|---|---|
 | `def faces -> …` | liest `self` | `&self` |
 | `def reverse_shell!(ShellId shell)` | braucht exklusiven Zugriff auf `self`, meist um es zu verändern (z. B. auch `lane_mut!`, das einen schreibenden Handle liefert). Das `!` gehört wie das `?` zum Namen. | `&mut self` |
-| `def move compact -> Body` | verbraucht `self` | `self` |
+| `def move compact -> World` | verbraucht `self` | `self` |
 
 ### Wann verbraucht wird
 
-Eine Methode verbraucht einen Wert, wenn sie ihn nur umbaut (z. B. `compact`) oder ihn speichert (z. B. `Arena.insert!(move T item)`). Methoden, die ein neues Ergebnis aufbauen (z. B. `boolean`), lesen nur.
+Eine Methode verbraucht einen Wert, wenn sie ihn nur umbaut (z. B. `compact`) oder ihn speichert (z. B. `Arena.insert!(move T item)`). Methoden, die aus `self` etwas Neues ableiten (z. B. `offset` einer Surface), lesen nur. Operationen auf der World schreiben in sie und tragen das `!`, siehe [Zugriff](topologie.md#zugriff).
 
 Begründung: Klont eine lesende Methode `self` und baut die Kopie um, wird die Kopie immer ausgeführt, auch wenn der Aufrufer das Original danach nicht mehr verwendet. Der Compiler spart sie nicht ein (in Rust nachgemessen: Faktor 25 bei einem `compact`). Nur die Signatur vermeidet die Kopie. Wer das Original behalten will, klont es selbst, und die Kosten stehen sichtbar an der Aufrufstelle:
 
 ```
-small = body.compact          # body ist danach nicht mehr verwendbar
-small = body.clone.compact    # body bleibt erhalten
+small = world.compact          # world ist danach nicht mehr verwendbar
+small = world.clone.compact    # world bleibt erhalten
 ```
 
 ### Value Classes
@@ -164,7 +164,7 @@ Ein Attribut besitzt seinen Wert. Davon gibt es zwei Ausnahmen:
 | Notation | Bedeutung | z. B. in Rust |
 |---|---|---|
 | `Shared<T> x` | Geteilter Besitz: Mehrere Objekte verweisen auf denselben unveränderlichen Wert, freigegeben wird er mit dem letzten Verweis (Reference Counting). Weil der Wert unveränderlich ist, darf er auch zwischen Threads geteilt werden. | `Arc<T>` |
-| `&T x`, `&mut T x` | Geborgt: Das Objekt verweist nur für kurze Zeit auf einen Wert, der jemand anderem gehört, lesend bzw. exklusiv schreibend. Es darf nicht länger leben als der Wert. Nur für Handles, z. B. `&Body body` in `LaneRef`. | `&'a T`, `&'a mut T` |
+| `&T x`, `&mut T x` | Geborgt: Das Objekt verweist nur für kurze Zeit auf einen Wert, der jemand anderem gehört, lesend bzw. exklusiv schreibend. Es darf nicht länger leben als der Wert. Nur für Handles, z. B. `&World world` in `LaneRef`. | `&'a T`, `&'a mut T` |
 
 Geometrie wird über `Shared<T>` in den Varianten ihrer Enums geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)), deshalb steht an Attributen vom Typ `Surface`, `Curve` oder `PCurve` kein `Shared`.
 

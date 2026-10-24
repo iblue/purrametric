@@ -142,8 +142,8 @@ end
 
 ### Zustand nach einem Feature
 
-- **Der Zustand ist eine geordnete Liste von Bodies**, dazu die gelösten Sketches mit ihren Regions. Ein Body ist ein Körper aus Anwendersicht.
-- **Jeder Body hat genau ein Island.** Operationen dürfen unterwegs Bodies mit mehreren Islands erzeugen. Am Ende jedes Features trennt der Feature-Layer sie mit `separate` in mehrere Bodies (siehe [Trennen](#trennen)). Wer ein Teil in der Mitte durchschneidet, erwartet zwei Körper.
+- **Der Zustand ist eine [World](topologie.md#world)** mit allen Bodies in einer Familie von IDs, dazu eine geordnete Liste ihrer Bodies und die gelösten Sketches mit ihren Regions. Ein Body ist ein Körper aus Anwendersicht und immer ein zusammenhängendes Stück.
+- **Wer ein Teil in der Mitte durchschneidet, erwartet zwei Körper.** Eine Operation, die einen Body zerlegt, legt die Stücke als weitere Bodies in derselben World an; die Topologie kann nichts anderes darstellen, und kopiert wird dabei nichts (siehe [Body](topologie.md#body)). Die Stücke tragen zunächst den Namen des Bodys und werden am Ende des Features unterschieden wie geteilte Faces.
 - **Bodies dürfen sich berühren und überschneiden.** Die Invarianten der Topologie gelten nur innerhalb eines Bodys. Anwender brauchen getrennte Körper, die sich berühren, z. B. einen Formeinsatz in seiner Form.
 - **Es wird nie automatisch vereinigt.** Features sagen ausdrücklich, was mit ihrem Ergebnis passiert, z. B. bei einer Extrusion „neuer Body“ oder „mit Body X vereinigen“.
 - Solids und Sheets stehen in derselben Liste. Zwei getrennte Flächen sind zwei Sheet-Bodies.
@@ -153,11 +153,13 @@ Assemblies sind etwas anderes (Instanzen von Bauteilen mit Transformation) und n
 
 ```
 class State
-  BodyEntry bodies[]           # Geordnet, siehe oben
+  World world                  # Alle Bodies des Zustands, siehe Topologie
+  BodyId bodies[]              # Die Bodies der World, geordnet, siehe oben
+  NameIndex index              # Siehe Index
   SketchEntry sketches[]       # Alle bisher gelösten Sketches, in der Reihenfolge ihrer Features
 
   def candidates(Name name, EntityKind kind) -> Located[]
-    # Alle Objekte der Art kind, die eine Wurzel mit name teilen: Faces, Edges und Vertices über den Index jedes Bodys (siehe Index),
+    # Alle Objekte der Art kind, die eine Wurzel mit name teilen: Faces, Edges und Vertices über den Index (siehe Index),
     # Bodies, Sketches, Sketch-Entities und Regions durch Durchlaufen der wenigen Bodies bzw. des Sketches, dessen Name in name vorkommt
   end
 
@@ -184,12 +186,6 @@ class State
   end
 end
 
-class BodyEntry
-  Name name
-  Body body
-  NameIndex index              # Siehe Index
-end
-
 class SketchEntry
   Name name                    # Name des Sketch-Features, z. B. Sketch 1
   Sketch sketch                # Gelöst
@@ -197,10 +193,10 @@ class SketchEntry
 end
 
 enum Located
-  Body(u32 body)                                 # Index in State.bodies
-  Face(u32 body, FaceId face)
-  Edge(u32 body, EdgeId edge)
-  Vertex(u32 body, VertexId vertex)
+  Body(BodyId body)                              # IDs sind in der World des Zustands eindeutig, ein Body-Index ist nicht nötig
+  Face(FaceId face)
+  Edge(EdgeId edge)
+  Vertex(VertexId vertex)
   Sketch(u32 sketch)                             # Index in State.sketches
   SketchEntity(u32 sketch, EntityId entity)
   Region(u32 sketch, u32 region)                 # Index in SketchEntry.regions
@@ -223,17 +219,6 @@ end
 - **Vorschau** (z. B. beim Ziehen an einem Punkt): `Part.preview` rechnet neu, ohne den Cache zu ersetzen und ohne Referenzen nachzuführen. Übernommen wird erst beim Bestätigen mit `regenerate!`. Eine verworfene Vorschau gibt ihren Speicher über die [Arena](arena.md#freigeben) automatisch frei.
 - **Am Ende jedes Features** benennt der Feature-Layer die neuen Objekte und macht gleichnamige eindeutig (siehe [Benennen am Ende eines Features](#benennen-am-ende-eines-features)).
 - **Fehlschläge** halten die Regenerierung an (siehe [Fehlschläge](#fehlschlage)).
-
-### Trennen
-
-`separate(Body) -> Body[]` macht aus einem Body mit mehreren Islands einen Body pro Island: Der Body wird pro Island geklont, und in jedem Klon werden die anderen Islands kaskadierend gelöscht.
-
-- Klonen kostet O(1), Löschen kopiert nur die Teile, die das gelöschte Island berührt.
-- Alle Objekte behalten ID und Namen. Auch der [Index](#index) wird geklont, seine Einträge für Objekte der anderen Teile bleiben stehen und werden beim Nachschlagen übersprungen.
-- Die Teile bleiben in derselben [Familie](arena.md#anhangen). Eine ID aus dem einen Body ist im anderen ein Fehler.
-- Die Teile tragen zunächst den Namen des Bodys und werden am Ende des Features unterschieden wie geteilte Faces.
-
-Verworfen: Jedes Island in eine neue Arena umkopieren. Das kostet so viel wie der ganze Body, und alle IDs ändern sich.
 
 ### Fehlschläge
 
@@ -368,13 +353,12 @@ Am Ende jedes Features bringt der Feature-Layer die Namen in Ordnung. Er bearbei
 
 ### Ablauf
 
-1. **Trennen:** Bodies mit mehreren Islands werden mit `separate` getrennt.
-2. **Änderungen finden:** Jeder Body wird mit dem Body im Eingangszustand verglichen, aus dem er hervorgeht (dieselbe [Familie](arena.md#anhangen)), über `Arena.diff`. Das liefert die neuen, geänderten und gelöschten Faces, Edges und Vertices in O(Änderungen), weil unveränderte Teilbäume der Arena geteilt sind und übersprungen werden (siehe [Vergleichen](arena.md#vergleichen)). Ein Body einer neuen Familie ist ganz neu.
-3. **Faces unterscheiden:** Unter den neuen und geänderten Faces werden die Namen gesucht, die mehr als ein lebendes Face trägt. Jede solche Gruppe wird [unterschieden](#gleichnamige-objekte-unterscheiden). Vorher bekommen die Edges und Vertices dieser Faces, die nicht neu sind und noch einen impliziten Namen haben, ihren Namen fest eingetragen (siehe [Namen an den Objekten](#namen-an-den-objekten)).
-4. **Edges:** Neue Edges ohne Namen haben den impliziten Namen `Name.edge` aus den Namen ihrer Faces nach Schritt 3. Gruppen gleichnamiger Edges werden unterschieden.
-5. **Vertices:** ebenso mit `Name.vertex` aus den Faces und, am Rand eines Sheets, den Rand-Edges nach Schritt 4.
-6. **Bodies:** Ein neuer Body heißt `created(Body, [])`, also nach dem Feature. Ein Body, der aus einem Body des Eingangszustands hervorgeht, behält dessen Namen. Gruppen werden unterschieden.
-7. **Index und Prüfung:** Der [Index](#index) jedes Bodys wird für die geänderten Objekte nachgetragen, und die Eindeutigkeit wird geprüft (siehe [Prüfung](#prufung)).
+1. **Änderungen finden:** Die World wird mit der World des Eingangszustands verglichen, Arena für Arena über `Arena.diff`. Das liefert die neuen, geänderten und gelöschten Bodies, Faces, Edges und Vertices in O(Änderungen), weil unveränderte Teilbäume der Arena geteilt sind und übersprungen werden (siehe [Vergleichen](arena.md#vergleichen)). Importierte Bodies werden beim Import in die Familie der World umnummeriert und erscheinen als neu.
+2. **Faces unterscheiden:** Unter den neuen und geänderten Faces werden die Namen gesucht, die mehr als ein lebendes Face trägt. Jede solche Gruppe wird [unterschieden](#gleichnamige-objekte-unterscheiden). Vorher bekommen die Edges und Vertices dieser Faces, die nicht neu sind und noch einen impliziten Namen haben, ihren Namen fest eingetragen (siehe [Namen an den Objekten](#namen-an-den-objekten)).
+3. **Edges:** Neue Edges ohne Namen haben den impliziten Namen `Name.edge` aus den Namen ihrer Faces nach Schritt 2. Gruppen gleichnamiger Edges werden unterschieden.
+4. **Vertices:** ebenso mit `Name.vertex` aus den Faces und, am Rand eines Sheets, den Rand-Edges nach Schritt 3.
+5. **Bodies:** Jeder Body trägt seinen Namen vom Anlegen, ein neuer `created(Body, [])`, also nach dem Feature. Ein Body, der aus einem Body des Eingangszustands hervorgeht, behält dessen Namen, Stücke tragen zunächst den Namen des Ganzen. Gruppen werden unterschieden.
+6. **Index und Prüfung:** Der [Index](#index) wird für die geänderten Objekte nachgetragen, und die Eindeutigkeit wird geprüft (siehe [Prüfung](#prufung)).
 
 Die Reihenfolge ist fest, damit die unterschiedenen Faces in die Namen der neuen Edges eingehen und diese in die der Vertices. Beispiel O-Ring-Nut: Der Torus der Nut zerlegt die ebene Oberseite in ein Stück innen und eins außen. Die zwei Kreise, in denen er sie trifft, heißen deshalb nach verschiedenen Stücken.
 
@@ -459,13 +443,13 @@ Die Bounding Box kommt aus der [Auswertung](schichtenmodell.md#auswertung). Sie 
 
 ### Prüfung
 
-**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 7 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
+**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 6 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
 
 `check_topology` prüft, dass am Ende eines Features jedes Face einen Namen hat (siehe [Topologie](topologie.md#namen)).
 
 ## Index
 
-Jeder Body hat einen `NameIndex`, der jede [Wurzel](#wurzeln) auf die Faces abbildet, die sie tragen, dazu Edges und Vertices mit einem Namen, der nicht `Edge` bzw. `Vertex` ist (z. B. Rand-Edges eines Sheets, die das Feature benannt hat). Alle Stücke eines Face teilen sich die Wurzel und stehen unter demselben Eintrag. Ein verschmolzenes Face steht auch unter den Wurzeln seiner Teile.
+Der Zustand hat einen `NameIndex` über alle Bodies seiner World, der jede [Wurzel](#wurzeln) auf die Faces abbildet, die sie tragen, dazu Edges und Vertices mit einem Namen, der nicht `Edge` bzw. `Vertex` ist (z. B. Rand-Edges eines Sheets, die das Feature benannt hat). Alle Stücke eines Face teilen sich die Wurzel und stehen unter demselben Eintrag. Ein verschmolzenes Face steht auch unter den Wurzeln seiner Teile.
 
 Edges und Vertices mit Namen `Edge(…)` bzw. `Vertex(…)` stehen nicht im Index. Sie werden über ihre Faces gefunden: Für eine Referenz `Edge(A, B)` sucht der Index die Faces zu A und zu B, und die Kandidaten sind die Edges zwischen einem Face aus der ersten und einem aus der zweiten Menge. Durchlaufen werden die Edges der kleineren Menge. Vertices ebenso über das Face mit den wenigsten Vertices.
 
@@ -473,11 +457,10 @@ Warum: Faces sind etwa ein Fünftel aller benannten Objekte (siehe [Größe der 
 
 ```
 class NameIndex
-  PersistentMap<Name, IndexEntry[]> entries        # Wurzel → Objekte dieses Bodys mit dieser Wurzel
+  PersistentMap<Name, IndexEntry[]> entries        # Wurzel → Objekte der World mit dieser Wurzel
 
-  def candidates(Body body, Name name, EntityKind kind) -> Located[]
-    # Objekte der Art kind, die eine der Wurzeln von name tragen. Einträge, deren Objekt im Body nicht lebt (nach separate), werden übersprungen.
-    # Edges und Vertices mit Namen Edge bzw. Vertex über ihre Faces, siehe oben.
+  def candidates(World world, Name name, EntityKind kind) -> Located[]
+    # Objekte der Art kind, die eine der Wurzeln von name tragen. Edges und Vertices mit Namen Edge bzw. Vertex über ihre Faces, siehe oben.
   end
 
   def insert!(Name name, IndexEntry entry)
@@ -496,7 +479,7 @@ enum IndexEntry
 end
 ```
 
-`PersistentMap` ist eine Hash Array Mapped Trie (HAMT) nach denselben Prinzipien wie die [Arena](arena.md): Knoten in `Shared`, Ändern durch Path Copying, Klonen in O(1). Der Hash des Schlüssels wird in Gruppen von `NAME_INDEX_BITS` Bits zerlegt und wählt den Weg durch den Baum. Im Blatt stehen die Schlüssel selbst, und gefunden ist ein Eintrag nur, wenn sein Schlüssel mit `==` gleich ist. Haben zwei verschiedene Schlüssel denselben Hash, stehen beide im selben Blatt. So teilen die Indizes aller Versionen eines Bodys ihre unveränderten Teile, und ein Feature, das k Faces ändert, kopiert O(k log n) Knoten.
+`PersistentMap` ist eine Hash Array Mapped Trie (HAMT) nach denselben Prinzipien wie die [Arena](arena.md): Knoten in `Shared`, Ändern durch Path Copying, Klonen in O(1). Der Hash des Schlüssels wird in Gruppen von `NAME_INDEX_BITS` Bits zerlegt und wählt den Weg durch den Baum. Im Blatt stehen die Schlüssel selbst, und gefunden ist ein Eintrag nur, wenn sein Schlüssel mit `==` gleich ist. Haben zwei verschiedene Schlüssel denselben Hash, stehen beide im selben Blatt. So teilen die Indizes aller Zustände ihre unveränderten Teile, und ein Feature, das k Faces ändert, kopiert O(k log n) Knoten.
 
 ```
 class PersistentMap<K, V>
@@ -545,7 +528,7 @@ Warum die Regions als Quellen der Deckel, auch wenn der Sketch nur eine hat: Son
 
 ## Namen an den Objekten
 
-Jedes Face trägt einen `Name`. Edges und Vertices tragen einen `Name?`: Leer heißt, ihr Name ist **implizit** `Name.edge` bzw. `Name.vertex` aus den aktuellen Namen ihrer Faces (und am Rand eines Sheets ihrer Rand-Edges). Die Methoden des Bodys pflegen die Namen (siehe [Topologie](topologie.md#namen)):
+Jeder Body und jedes Face trägt einen `Name`. Edges und Vertices tragen einen `Name?`: Leer heißt, ihr Name ist **implizit** `Name.edge` bzw. `Name.vertex` aus den aktuellen Namen ihrer Faces (und am Rand eines Sheets ihrer Rand-Edges). Die Methoden des Bodys pflegen die Namen (siehe [Topologie](topologie.md#namen)):
 
 | Was mit dem Objekt passiert | Name |
 |---|---|
@@ -565,7 +548,7 @@ Warum implizit, solange sich nichts ändert: Bei den meisten Edges und Vertices 
 
 **Rand-Edges eines Sheets** haben nur ein Face, `Name.edge` hat dann einen Teil. Die vier Rand-Edges eines rechteckigen Sheets hießen alle gleich und ließen sich nur über die Lage unterscheiden. Features, die Sheets erzeugen, benennen sie deshalb selbst (siehe [Vergabe](#vergabe-durch-die-features)). Ein Vertex am Rand eines Sheets nimmt seine Rand-Edges in den Namen auf.
 
-Kosten: ein Pointer (8 Byte) pro Face, Edge und Vertex. Lanes, Loops, Shells und Islands haben keine Namen.
+Kosten: ein Pointer (8 Byte) pro Body, Face, Edge und Vertex. Lanes, Loops und Shells haben keine Namen.
 
 ## Sketch
 

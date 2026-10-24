@@ -14,7 +14,7 @@ Verboten ist, dass eine untere Schicht eine konkrete Klasse einer oberen Schicht
 
 ### Extensions
 
-Eine obere Schicht darf Typen unterer Schichten um Methoden erweitern, ohne dass die untere Schicht davon weiß. So schreibt man `a.boolean(b, op)`, obwohl `Body` zur Topologie gehört und Boolean zu den Operationen. Die API bevorzugt solche Methoden gegenüber freien Funktionen, siehe [Extensions](pseudocode.md#extensions).
+Eine obere Schicht darf Typen unterer Schichten um Methoden erweitern, ohne dass die untere Schicht davon weiß. So schreibt man `world.boolean!(a, tools, op)`, obwohl `World` zur Topologie gehört und Boolean zu den Operationen. Die API bevorzugt solche Methoden gegenüber freien Funktionen, siehe [Extensions](pseudocode.md#extensions).
 
 ### Kosten von Callbacks
 
@@ -54,7 +54,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Schicht | Inhalt | Kennt |
 |---|---|---|
 | [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
-| [Operationen](operationen.md) | Erzeugen und Verändern von Bodies | Auswertung und alles darunter |
+| [Operationen](operationen.md) | Erzeugen und Verändern von Bodies in der World | Auswertung und alles darunter |
 | Auswertung | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | Face-Algorithmen | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
 | Orientierte Geometrie | Orientierte Auswertung von Geometrie über Topologie-Objekte | Topologie, Geometrie, Numerik |
@@ -77,7 +77,7 @@ Die einzelnen Features: siehe [Features](features.md). Bauteil, Feature-Historie
 
 Name im Code: `Operations`. Siehe [Operationen](operationen.md).
 
-Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein ebenes Sheet und einen Vektor.
+Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein ebenes Sheet und einen Vektor. Sie sind `!`-Methoden der [World](topologie.md#world), die IDs bekommen und die IDs der neuen Objekte zurückgeben (siehe [Zugriff](topologie.md#zugriff)).
 
 ## Auswertung
 
@@ -106,7 +106,7 @@ Beispiele:
 | `FaceRef.normal(Vec2 uv) -> Vec3` | Normale des Faces, zeigt aus dem Material heraus | `facing` |
 | `EdgeRef.point(f64 t) -> Point` | Punkt auf der Edge | – |
 
-Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `body.lane(l).tangent(t)`. Über den Handle haben sie den Body, ohne dass er übergeben werden muss.
+Die Methoden hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `world.lane(l).tangent(t)`. Über den Handle haben sie die World, ohne dass sie übergeben werden muss.
 
 Begründung: Würde jede Operation und jede Auswertung die Orientierung selbst anwenden, wäre ein vergessenes Vorzeichen ein Fehler, der erst bei bestimmten Körpern auffällt. Kernel trennen ebenfalls reine Topologie (`TopoDS`) von der Verbindung zur Geometrie (`BRep_Tool`, `BRepAdaptor` usw.), wenden die Orientierung dort aber nicht überall an.
 
@@ -162,7 +162,7 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 
 | Funktion | Schicht | Prüft |
 |---|---|---|
-| `deep_check` | Auswertung | Den ganzen Body. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
+| `deep_check` | Auswertung | Die ganze World oder einen Body darin. Ruft `check_topology` und `check_geometry` auf, ggf. weitere Prüfungen (z. B. Mindestgröße von Edges und Faces, siehe [Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)). |
 | `check_geometry` | Geometrische Algorithmen | Ob Geometrie, die laut Topologie zusammenpasst, die Toleranz einhält, z. B. ob der Point eines Vertex nah genug an der Curve liegt und ob Surface ∘ PCurve beim selben Parameter nah genug an der Curve der Edge liegt. |
 | `check_topology` | Topologie | Die kombinatorischen Invarianten, z. B. Erreichbarkeit aller Objekte, beide Richtungen jeder Beziehung, eine Lane `Along` und eine `Against` pro Edge. Rein kombinatorisch, ohne Geometrie. |
 
@@ -172,8 +172,8 @@ Die Prüfung eines Bodys ist auf drei Funktionen in drei Schichten verteilt:
 
 Der Kernel nutzt Threads intern, aber nach einem einzigen Muster, das jedes Ergebnis unabhängig von Threads hält (siehe [Determinismus](numerik.md#determinismus)):
 
-1. **Ein Body hat zu jeder Zeit höchstens einen schreibenden Thread, und der schreibt in fester Reihenfolge.** Parallel läuft nur, was nicht schreibt. Das Muster ist immer dasselbe: eine Liste fester Länge (Face-Paare, Faces), parallel abgearbeitet, jedes Ergebnis landet in seinem Platz, danach verarbeitet ein Thread die Plätze in Index-Reihenfolge und ruft die Methoden des Bodys auf. Die Reihenfolge, in der die [Arena](arena.md#anhangen) IDs vergibt, ist damit eine Funktion der Eingabe.
-2. **Bodies derselben Familie werden innerhalb eines Features nacheinander geschrieben.** Zwei Bodies derselben Familie (z. B. die Stücke nach [`separate`](naming.md#trennen)) holen ihre IDs vom selben Zähler; parallel geschrieben hinge die Vergabe vom Zeitpunkt ab. Bodies verschiedener Familien dürfen parallel geschrieben werden. Verworfen: die Blöcke vor dem Start in fester Reihenfolge zu verteilen, weil die Anzahl neuer Objekte vorher nicht bekannt ist.
+1. **Eine World hat zu jeder Zeit höchstens einen schreibenden Thread, und der schreibt in fester Reihenfolge.** Parallel läuft nur, was nicht schreibt. Das Muster ist immer dasselbe: eine Liste fester Länge (Face-Paare, Faces), parallel abgearbeitet, jedes Ergebnis landet in seinem Platz, danach verarbeitet ein Thread die Plätze in Index-Reihenfolge und ruft die Methoden der World auf. Die Reihenfolge, in der die [Arena](arena.md#anhangen) IDs vergibt, ist damit eine Funktion der Eingabe.
+2. **Eine Familie pro World.** Alle Bodies eines Bauteils liegen in einer World und holen ihre IDs vom selben Zähler. Innerhalb eines Bauteils gibt es deshalb keine zwei Schreiber, auch nicht für verschiedene Bodies; parallel geschrieben hinge die Vergabe vom Zeitpunkt ab. Verschiedene Worlds (z. B. die Bauteile eines Assemblys) dürfen parallel geschrieben werden. Verworfen: Blöcke vor dem Start in fester Reihenfolge an Threads zu verteilen, weil die Anzahl neuer Objekte vorher nicht bekannt ist.
 3. **Reduktionen in fester Reihenfolge.** Eine Summe über Faces (z. B. das Volumen) wird pro Face in einen Platz geschrieben und dann sequentiell summiert. Kein Ergebnis hängt von einer Hash-Reihenfolge ab, und es gibt kein „der erste Thread gewinnt“. Der [Cache](cache.md) erfüllt das schon: Sein Inhalt ist deterministisch, egal welcher Thread ihn baut.
 
 Wo Threads vorkommen:
@@ -181,7 +181,7 @@ Wo Threads vorkommen:
 | Wo | Was parallel läuft | Schreibt in |
 |---|---|---|
 | Innerhalb einer Operation | Face-Paare schneiden (Boolean), Punkte klassifizieren, pro Face tessellieren, integrieren, prüfen | nichts, nur Ergebnisse pro Paar bzw. Face |
-| Innerhalb eines Features über Bodies | mehrere Bodies, soweit sie verschiedenen Familien angehören (z. B. die Ziel-Bodies eines Booleans) | je einen eigenen Body |
+| Über Bauteile | verschiedene Worlds, z. B. in einem Assembly | je eine eigene World |
 | Über Features | nichts, die Liste ist linear | – |
 | Vorschau neben Regenerierung | nichts, eine pro Bauteil zur Zeit | – |
 
@@ -191,7 +191,7 @@ Verworfen: Parallelität der Anwendung überlassen (ein Bauteil pro Thread). Ein
 
 ## Fehler
 
-Zwei Arten, eine Grenze. Ein *Scheitern* (die Geometrie kann es nicht, die Eingabe passt nicht, eine Referenz ist verloren) ist ein `Result` und Teil jeder Signatur. Ein *Bug* (verletzte Invariante, ungültige ID, Face ohne Namen) ist nie Teil einer Signatur: Er bricht ab, und die Grenze am Feature fängt den Abbruch, schreibt eine Reproduktionsdatei und meldet `FeatureError.Internal`. In beiden Fällen ist der Zustand vor dem Feature unversehrt, weil Operationen ihre Eingaben nicht verändern. Fehler sind Werte mit Daten, keine Texte; alle Fehler mit ihrer Bedeutung stehen im [Verzeichnis](fehler.md#verzeichnis). Siehe [Fehler](fehler.md). Das Modul `Errors` liegt ganz unten neben Arena und Cache.
+Zwei Arten, eine Grenze. Ein *Scheitern* (die Geometrie kann es nicht, die Eingabe passt nicht, eine Referenz ist verloren) ist ein `Result` und Teil jeder Signatur. Ein *Bug* (verletzte Invariante, ungültige ID, Face ohne Namen) ist nie Teil einer Signatur: Er bricht ab, und die Grenze am Feature fängt den Abbruch, schreibt eine Reproduktionsdatei und meldet `FeatureError.Internal`. In beiden Fällen ist der Zustand vor dem Feature unversehrt, weil ein Feature auf einem Klon der World arbeitet und der Eingangszustand nie geschrieben wird. Fehler sind Werte mit Daten, keine Texte; alle Fehler mit ihrer Bedeutung stehen im [Verzeichnis](fehler.md#verzeichnis). Siehe [Fehler](fehler.md). Das Modul `Errors` liegt ganz unten neben Arena und Cache.
 
 ## Offene Fragen
 

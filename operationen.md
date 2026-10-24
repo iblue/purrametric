@@ -1,12 +1,12 @@
 # Operationen
 
-Name im Code: `Operations`. Operationen erzeugen und verändern Bodies. Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie hängen als [Extensions](pseudocode.md#extensions) am `Body`.
+Name im Code: `Operations`. Operationen erzeugen und verändern Bodies in einer [World](topologie.md#world). Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie sind `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück. Die World, auf der sie laufen, ist die Arbeitskopie des Features; der Eingangszustand bleibt unverändert (siehe [Zugriff](topologie.md#zugriff)).
 
-Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet` baut aus einem Profil ein ebenes Sheet, `extrude` macht daraus einen Solid.
+Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid.
 
 ## Namen
 
-Operationen erfinden keine Namen (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Jedes neue Face bekommt seinen Namen vom Feature: als Parameter, wenn das Feature das Face schon vor dem Aufruf kennt, sonst über einen [Callback](pseudocode.md#callbacks), den die Operation für jedes neue Objekt aufruft. Der Callback bekommt, woraus das Objekt entsteht, und gibt den Namen zurück. Die Operation weiß nicht, was ein Name bedeutet, und das Feature nicht, in welcher Reihenfolge die Operation anlegt.
+Operationen erfinden keine Namen (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Jedes neue Face und jeder neue Body bekommt seinen Namen vom Feature: als Parameter, wenn das Feature das Objekt schon vor dem Aufruf kennt, sonst über einen [Callback](pseudocode.md#callbacks), den die Operation für jedes neue Objekt aufruft. Der Callback bekommt, woraus das Objekt entsteht, und gibt den Namen zurück. Die Operation weiß nicht, was ein Name bedeutet, und das Feature nicht, in welcher Reihenfolge die Operation anlegt.
 
 ## Ebenes Sheet
 
@@ -29,12 +29,12 @@ enum ProfileError
   GapAtCorner(usize loop, usize corner)   # Ende oder Anfang eines Segments liegt weiter als die lineare Auflösung von seiner Ecke
 end
 
-extension Body
-  def planar_sheet(Plane plane, ProfileLoop loops[], Name face) -> Result<Body, ProfileError>
-    # Aufruf wie ein Konstruktor: Body.planar_sheet(…). Baut einen Sheet-Body aus einem Face auf plane mit den Loops.
+extension World
+  def planar_sheet!(Plane plane, ProfileLoop loops[], Name face, Name body) -> Result<BodyId, ProfileError>
+    # Legt einen Sheet-Body aus einem Face auf plane mit den Loops an und gibt seine ID zurück.
     # 1. Prüft jede Ecke: curve(t1) bzw. curve(t0) der angrenzenden Segmente (je nach direction) liegt höchstens die
     #    lineare Auflösung von corners[i] entfernt. Sonst GapAtCorner.
-    # 2. Ein Island, eine Shell, ein Vertex pro Ecke mit dem Point aus corners.
+    # 2. Ein Body (Sheet, mit name body), eine Shell, ein Vertex pro Ecke mit dem Point aus corners.
     # 3. Eine Edge pro Segment mit curve, t0, t1 und name. start und end sind die Vertices der Ecken, je nach direction vertauscht.
     #    Ein Loop ohne Ecken ergibt eine Ring-Edge.
     # 4. Das Face mit surface plane, facing Outward und name face. Jede Lane hat die direction ihres Segments
@@ -45,9 +45,9 @@ end
 
 Die Ecken werden übergeben, statt aus den Curves berechnet zu werden. Zwei Segmente, die sich in einem Punkt treffen, teilen sich damit einen Vertex, weil sie im Loop aufeinander folgen. Das ist eine gespeicherte Gleichheit (siehe [Toleranzmodell](toleranzen.md#gleichheit-wird-in-der-topologie-gespeichert)), keine Entscheidung mit Toleranz. Die Prüfung in Schritt 1 fängt nur Fehler des Aufrufers ab. Ein gelöster Sketch erfüllt sie, weil die [Sketch-Auflösung](toleranzen.md#globale-genauigkeit) ein Zehntel der linearen Auflösung ist.
 
-`planar_sheet` prüft nicht, ob sich die Loops schneiden oder richtig verschachtelt sind. Das garantiert der Aufrufer, z. B. weil die Loops der Rand einer Region eines Sketches sind.
+`planar_sheet!` prüft nicht, ob sich die Loops schneiden oder richtig verschachtelt sind. Das garantiert der Aufrufer, z. B. weil die Loops der Rand einer Region eines Sketches sind.
 
-Die Namen der Edges sind die Namen der Sketch-Entities, aus denen sie stammen. Das Sheet ist ein Zwischenergebnis, das nie in einen [Zustand](naming.md#zustand-nach-einem-feature) gelangt. Es transportiert die Namen nur bis zu `extrude`, wo das Feature daraus die Namen der Seitenflächen bildet. Deshalb gilt für sie die Forderung „eindeutig im Zustand“ nicht. Trägt eine Entity mehrere Stücke zum Rand bei, haben mehrere Edges denselben Namen.
+Die Namen der Edges sind die Namen der Sketch-Entities, aus denen sie stammen. Das Sheet ist ein Zwischenergebnis, das nie in einen [Zustand](naming.md#zustand-nach-einem-feature) gelangt. Es transportiert die Namen nur bis zu `extrude!`, wo das Feature daraus die Namen der Seitenflächen bildet, und wird danach vom Feature gelöscht (`remove_body!`). Deshalb gilt für sie die Forderung „eindeutig im Zustand“ nicht. Trägt eine Entity mehrere Stücke zum Rand bei, haben mehrere Edges denselben Namen.
 
 ## Sweep als Produkt
 
@@ -70,7 +70,7 @@ enum SweepEnd
 end
 
 enum SweepCell
-  # Woraus ein Objekt des Ergebnisses entsteht. Die IDs beziehen sich auf den Body des Profils.
+  # Woraus ein Objekt des Ergebnisses entsteht. Die IDs sind die des Profils, das in derselben World liegt wie das Ergebnis.
   Side(EdgeId edge)                     # Edge × Edge der Leitkurve: Seitenfläche
   Cap(FaceId face, SweepEnd end)        # Face × Vertex der Leitkurve: Deckel
   Rail(VertexId vertex)                 # Vertex × Edge der Leitkurve: Seitenkante
@@ -88,50 +88,51 @@ enum SweepError
   Unnamed(SweepCell cell)   # Der Callback hat für ein Face keinen Namen geliefert
 end
 
-extension Body
-  def extrude(Vec3 vector, Fn(SweepCell) -> Name? name) -> Result<Body, SweepError>
-    # self ist das Profil: ein Sheet aus einem Face auf einer Plane, z. B. aus planar_sheet. Ergebnis ist ein neuer Solid:
-    # das Profil, um vector gesweept. name liefert die Namen. Für Faces muss er einen Namen liefern, für Edges und Vertices
-    # heißt leer: implizit.
-    face = das Face von self, sonst Err(NotPlanarSheet)
+extension World
+  def extrude!(BodyId profile, Vec3 vector, Name body, Fn(SweepCell) -> Name? name) -> Result<BodyId, SweepError>
+    # profile ist ein Sheet aus einem Face auf einer Plane, z. B. aus planar_sheet!, und bleibt unverändert. Ergebnis ist ein neuer
+    # Solid in derselben World mit dem Namen body: das Profil, um vector gesweept. name liefert die Namen der übrigen Objekte.
+    # Für Faces muss er einen Namen liefern, für Edges und Vertices heißt leer: implizit.
+    face = das eine Face von profile, sonst Err(NotPlanarSheet)
+    edges, vertices, lanes = Edges, Vertices und Lanes des Profils, über die Loops von face gesammelt
     height = vector · self.face(face).normal(uv)            # Normale des Faces bei einem beliebigen uv, auf einer Plane überall gleich
     if |height| liegt unter der Mindestgröße -> Err(TooShort(height))
     up = height > 0
     shift = Transform-Verschiebung um vector
-    result = Body.new(Solid)
-    shell = result.add_shell!(result.add_island!)
+    result = self.add_body!(Solid, body)
+    shell = self.add_shell!(result)
 
     # Vertices und Edges: Kopien unten und oben, Seitenkanten
-    for v in self.vertices
-      bottom_vertex[v] = result.add_vertex!(v.point, v.tol, name(VertexCopy(v, Start)))
-      top_vertex[v] = result.add_vertex!(shift.apply_point(v.point), v.tol, name(VertexCopy(v, End)))
+    for v in vertices
+      bottom_vertex[v] = self.add_vertex!(v.point, v.tol, name(VertexCopy(v, Start)))
+      top_vertex[v] = self.add_vertex!(shift.apply_point(v.point), v.tol, name(VertexCopy(v, End)))
     end
-    for e in self.edges
-      bottom_edge[e] = result.add_edge!(e.curve, e.t0, e.t1, bottom_vertex[e.start], bottom_vertex[e.end], e.tol, name(EdgeCopy(e, Start)))
-      top_edge[e] = result.add_edge!(e.curve.transformed(shift), e.t0, e.t1, top_vertex[e.start], top_vertex[e.end], e.tol, name(EdgeCopy(e, End)))
+    for e in edges
+      bottom_edge[e] = self.add_edge!(e.curve, e.t0, e.t1, bottom_vertex[e.start], bottom_vertex[e.end], e.tol, name(EdgeCopy(e, Start)))
+      top_edge[e] = self.add_edge!(e.curve.transformed(shift), e.t0, e.t1, top_vertex[e.start], top_vertex[e.end], e.tol, name(EdgeCopy(e, End)))
     end
-    for v in self.vertices
-      rail[v] = result.add_edge!(Line von v.point in Richtung vector, 0, |vector|, bottom_vertex[v], top_vertex[v], v.tol, name(Rail(v)))
+    for v in vertices
+      rail[v] = self.add_edge!(Line von v.point in Richtung vector, 0, |vector|, bottom_vertex[v], top_vertex[v], v.tol, name(Rail(v)))
     end
 
     # Deckel: Einer behält die Orientierung des Profils, der andere wird umgedreht (siehe Orientierung)
-    add_cap(result, shell, face, Start, reversed = up)?
-    add_cap(result, shell, face, End, reversed = !up)?
+    add_cap!(shell, face, Start, reversed = up)?
+    add_cap!(shell, face, End, reversed = !up)?
 
     # Seitenflächen: eine pro Lane des Profils
-    for l in self.lanes
-      add_side(result, shell, l, up, vector)?
+    for l in lanes
+      add_side!(shell, l, up, vector)?
     end
     Ok(result)
   end
 
-  def add_cap(mut Body result, ShellId shell, FaceId face, SweepEnd end, bool reversed) -> Result<(), SweepError>
-    # Kopie des Faces unten (Start) bzw. oben (End), mit name(Cap(face, end)), sonst Err(Unnamed).
+  def add_cap!(ShellId shell, FaceId face, SweepEnd end, bool reversed) -> Result<(), SweepError>
+    # Kopie des Faces unten (Start) bzw. oben (End) in shell, mit name(Cap(face, end)), sonst Err(Unnamed).
     # Surface: die Plane des Profils bzw. plane.transformed(shift). Loops aus den kopierten Edges, PCurves der Lanes des Profils.
     # reversed: facing umgeschaltet, Reihenfolge jedes Loops umgedreht, direction jeder Lane umgeschaltet, wie bei reverse_shell!.
   end
 
-  def add_side(mut Body result, ShellId shell, LaneId lane, bool up, Vec3 vector) -> Result<(), SweepError>
+  def add_side!(ShellId shell, LaneId lane, bool up, Vec3 vector) -> Result<(), SweepError>
     # Seitenfläche der Edge e der Lane, mit name(Side(e)), sonst Err(Unnamed).
     # extruded = e.curve.extrude(vector, tol der Edge) liefert Surface und PCurves (siehe Bedarf an die Schichten darunter).
     # bottom = lane.direction, wenn up, sonst umgeschaltet. top = bottom umgeschaltet.
@@ -154,7 +155,7 @@ Welche dieser Fehler ein gültiges Feature auslösen kann (nur `TooShort`) und w
 
 ### Orientierung
 
-Die einzige geometrische Entscheidung ist, auf welcher Seite des Profils `vector` liegt: `up` ist wahr, wenn `vector` zur Seite der Normale des Faces zeigt. Liegt `vector` zu nahe an der Ebene, ist die Höhe kleiner als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), und `extrude` schlägt mit `TooShort` fehl. Alles Weitere folgt kombinatorisch:
+Die einzige geometrische Entscheidung ist, auf welcher Seite des Profils `vector` liegt: `up` ist wahr, wenn `vector` zur Seite der Normale des Faces zeigt. Liegt `vector` zu nahe an der Ebene, ist die Höhe kleiner als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), und `extrude!` schlägt mit `TooShort` fehl. Alles Weitere folgt kombinatorisch:
 
 | | `up` | nicht `up` |
 |---|---|---|
@@ -175,7 +176,7 @@ Warum der Deckel gegenüber von `vector` umgedreht wird: Das Material liegt zwis
 
 ### Namen
 
-Für jedes Objekt ruft `extrude` den Callback mit seiner Zelle auf. Beim Quader aus einem Rechteck aus Line 1 bis Line 4 mit der Region R:
+Für jedes Objekt ruft `extrude!` den Callback mit seiner Zelle auf. Beim Quader aus einem Rechteck aus Line 1 bis Line 4 mit der Region R:
 
 | Zelle | Name vom Feature |
 |---|---|
@@ -184,15 +185,15 @@ Für jedes Objekt ruft `extrude` den Callback mit seiner Zelle auf. Beim Quader 
 | `Cap(f, End)` | `Extrude 1 · End(R)` |
 | `Rail`, `EdgeCopy`, `VertexCopy` | leer: implizit aus den Faces, z. B. Edge(Side(Line 1), End(R)) |
 
-Bei einem offenen Profil würde das Feature auch Rand-Edges benennen (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Offene Profile kann `extrude` bisher nicht verarbeiten (siehe [Offene Fragen](#offene-fragen)).
+Bei einem offenen Profil würde das Feature auch Rand-Edges benennen (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Offene Profile kann `extrude!` bisher nicht verarbeiten (siehe [Offene Fragen](#offene-fragen)).
 
 ## Bedarf an die Schichten darunter
 
-Was `planar_sheet` und `extrude` voraussetzen, aber noch nicht spezifiziert ist:
+Was `planar_sheet!` und `extrude!` voraussetzen, aber noch nicht spezifiziert ist:
 
 | Schicht | Was |
 |---|---|
-| [Topologie](topologie.md#anlegen) | Die Methoden zum Anlegen: `Body.new`, `add_island!`, `add_shell!`, `add_vertex!`, `add_edge!`, `add_face!` |
+| [Topologie](topologie.md#anlegen) | Die Methoden zum Anlegen: `World.new`, `add_body!`, `add_shell!`, `add_vertex!`, `add_edge!`, `add_face!`, dazu `remove_body!` für das Sheet |
 | [Geometrische Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie) | `Curve.extrude` liefert neben der Surface die PCurves ihrer Ränder mit dem Parameter der jeweiligen Curve (`Extruded`). `Curve.on_plane(Plane)` liefert zu einer Curve in einer Ebene die PCurve. |
 | [Geometrie](geometrie.md#offene-fragen) | `transformed(Transform)` für Curve und Surface. Eine verschobene Plane behält ihre Parametrisierung. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen. |
 | [Orientierte Geometrie](schichtenmodell.md#orientierte-geometrie) | `FaceRef.normal` |
@@ -207,3 +208,4 @@ Was `planar_sheet` und `extrude` voraussetzen, aber noch nicht spezifiziert ist:
 - **Offene Profile:** Ein offenes Profil ergibt ein Sheet. Es lässt sich nicht als Sheet übergeben, und Wire Bodies gibt es nicht (siehe [Topologie](topologie.md#nur-mannigfaltige-solids-und-sheets)). Es braucht eine eigene Form der Eingabe, z. B. eine Kette von `ProfileSegment`.
 - **Allgemeinere Profile:** Sheets aus mehreren Faces oder auf gekrümmten Surfaces, z. B. ein Face eines Bodys. Dann kann sich das Ergebnis selbst durchdringen.
 - **Revolve und Sweep entlang eines Pfads** auf demselben Produkt. Bei Revolve wird ein Vertex auf der Achse zu einem Punkt statt zu einer Seitenkante.
+- **Das Profil weiterverwenden statt kopieren.** Weil Profil und Ergebnis in derselben World liegen, könnte `extrude!` das Face des Sheets zum Deckel `Start` machen (bei `up` mit `reverse_shell!` umgedreht, solange die Shell nur dieses Face hat), seine Edges und Vertices zu den unteren Kopien, und den Body zum Solid. Es entfielen die Zellen `Cap(_, Start)`, `EdgeCopy(_, Start)` und `VertexCopy(_, Start)` und das Löschen des Sheets im Feature. Das entspricht der Regel „Was eine Operation nicht berührt, bleibt dasselbe Objekt“ und ist offen, bis das Produkt auch für Revolve ausgearbeitet ist.

@@ -5,8 +5,8 @@ Die Topologie beschreibt, wie die Teile eines Modells zusammenhängen. Sie besch
 ## Hierarchie
 
 ```
-Body
- └─ Island
+World
+ └─ Body
      └─ Shell
          └─ Face ────────────────────── Surface
              └─ Loop
@@ -17,8 +17,8 @@ Body
 
 | Objekt | Bedeutung |
 |---|---|
-| Body | Das Objekt, mit dem der Anwender arbeitet. Besteht aus einem oder mehreren Islands. |
-| Island | Ein zusammenhängendes Stück des Bodys. Hat genau eine äußere Shell und beliebig viele innere Shells (Hohlräume). |
+| World | Alle Topologie eines Zustands: die Arenas aller Objekte, eine Familie von IDs. Der Wert, auf dem Operationen arbeiten und von dem jedes Feature eine Version hinterlässt. |
+| Body | Das Objekt, mit dem der Anwender arbeitet: ein zusammenhängendes Stück, Solid oder Sheet. Hat genau eine äußere Shell und beliebig viele innere Shells (Hohlräume). |
 | Shell | Eine zusammenhängende Menge von Faces. Geschlossen, wenn jede Edge genau zwei Lanes hat, sonst offen. |
 | Face | Ein begrenztes Stück einer Fläche, begrenzt von null oder mehr Loops. Welcher Teil der Fläche zum Face gehört, ergibt sich aus der Richtung der Loops: Das Face liegt links von jedem Loop. Auf welcher Seite des Faces Material liegt, ergibt sich aus `facing`. |
 | Loop | Ein geschlossener Rand eines Faces, gebildet aus einer Folge von Lanes. |
@@ -52,7 +52,7 @@ Body-Typen:
 
 Ein geschlossenes Sheet (z. B. ein Torus als Fläche) kann dieselbe Topologie haben wie ein Solid. Der Unterschied liegt nur darin, ob die Shell Material umschließt oder leeren Raum. Geschlossene Sheets entstehen z. B. bei der Flächenmodellierung, bevor sie zu einem Solid gefüllt werden, beim Import oder als Ausgangspunkt zum Aufdicken.
 
-Konvention für Sheets: Ein Sheet-Body hat ein Island pro zusammenhängender Fläche. Jedes Island hat genau eine Shell, offen oder geschlossen, und keine inneren Shells. Da ein Sheet kein Volumen hat, ist das Island hier nur ein Behälter für die Shell.
+Konvention für Sheets: Ein Sheet-Body ist eine zusammenhängende Fläche und hat genau eine Shell, offen oder geschlossen, und keine inneren Shells. Zwei getrennte Flächen sind zwei Bodies.
 
 Folge für Operationen auf mehreren Sheets: Treffen sich z. B. drei Sheets an einer gemeinsamen Kante (Y- oder T-förmiger Querschnitt), können sie nicht als ein Sheet-Body mit gemeinsamer Edge dargestellt werden, weil diese Edge drei Lanes hätte. Jedes Sheet hat dann seine eigene Edge, und die Edges liegen geometrisch aufeinander. Operationen wie Aufdicken nehmen deshalb Listen von Sheets entgegen und erkennen gemeinsame Kanten geometrisch innerhalb der Toleranz. Das Ergebnis solcher Operationen ist wieder mannigfaltig.
 
@@ -71,7 +71,7 @@ Topologische Entscheidungen werden nie aus Zahlen abgeleitet, sondern nur aus de
 Beispiele:
 
 - Ob eine Shell geschlossen ist, entscheidet die Anzahl der Lanes pro Edge, nicht die Frage, ob die Faces geometrisch dicht aneinanderliegen.
-- Ob eine Shell eine Außenhülle oder ein Hohlraum ist, steht in der Struktur: Die erste Shell eines Islands ist die äußere, alle weiteren sind Hohlräume. Wer eine Shell anlegt, gibt ihr Island an und legt fest, ob sie die äußere Shell oder ein Hohlraum ist. Die Topologie rechnet dafür nichts aus (z. B. kein Volumen mit Vorzeichen).
+- Ob eine Shell eine Außenhülle oder ein Hohlraum ist, steht in der Struktur: Die erste Shell eines Bodys ist die äußere, alle weiteren sind Hohlräume. Wer eine Shell anlegt oder umhängt, gibt ihren Body an und legt fest, ob sie die äußere Shell oder ein Hohlraum ist. Die Topologie rechnet dafür nichts aus (z. B. kein Volumen mit Vorzeichen).
 
 Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim Import, wenn unbekannt ist, welche Shell ein Hohlraum ist), tut sie das selbst mit Werkzeugen aus einer höheren Schicht (z. B. der Massenberechnung) und trägt das Ergebnis in die Topologie ein.
 
@@ -79,34 +79,43 @@ Muss eine Operation eine solche Frage erst geometrisch beantworten (z. B. beim I
 
 Die Topologie kommt ohne Pointer und ohne verkettete Listen aus.
 
-- Alle Objekte eines Bodys liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
-- IDs gelten nur innerhalb ihres Bodys. Wer eine ID hat, hat immer auch den Body, deshalb speichert kein Objekt einen Verweis auf seinen Body. Ein solcher Verweis vom Inhalt auf seinen Behälter müsste beim Kopieren eines Bodys und beim Übernehmen von Objekten in einen anderen Body überall umgeschrieben werden und wäre ein zyklischer Verweis. Für bequemen Zugriff gibt es stattdessen [Handles](#handles).
+- Alle Objekte einer World liegen in Arrays, eines pro Typ (Arena). Ein Verweis ist der Index in dieses Array, verpackt in einen eigenen ID-Typ pro Objektart (`FaceId`, `EdgeId`, …). Intern ist jede ID ein `u32`. Der eigene Typ verhindert, dass z. B. eine `FaceId` als `ShellId` verwendet wird.
+- IDs gelten nur innerhalb ihrer World, dort aber über alle Bodies hinweg: Eine `FaceId` bezeichnet ein Face des Zustands, ohne dass man den Body dazu wissen muss. Wer eine ID hat, hat immer auch die World, deshalb speichert kein Objekt einen Verweis auf seine World. Ein solcher Verweis vom Inhalt auf seinen Behälter wäre ein zyklischer Verweis und müsste beim Kopieren überall umgeschrieben werden. Für bequemen Zugriff gibt es stattdessen [Handles](#handles).
 - Verweise nach unten sind geordnete Arrays (z. B. `loop.lanes`). Vorgänger und Nachfolger einer Lane ergeben sich aus ihrer Position im Loop. Die Position wird nicht gespeichert, sondern bei Bedarf gesucht.
 - Verweise nach oben sind einzelne IDs (z. B. `lane.loop`). Damit ist jedes Objekt in wenigen Schritten von jedem anderen erreichbar.
-- Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden des Bodys geändert werden, die beide Richtungen gemeinsam pflegen.
-- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet, auch nicht in anderen Versionen des Bodys: Zwei Versionen derselben Basis vergeben nie dieselbe ID (siehe [Arena](arena.md#anhangen)). IDs bleiben daher stabil, und eine ID aus einer anderen Version zeigt nie still auf ein falsches Objekt. Ein Body kann verdichtet werden (`compact`). Das ergibt einen neuen Body, in dem alle IDs neu vergeben sind. Weil der neue Body danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
+- Jede Beziehung wird in beide Richtungen gespeichert und darf nur über Methoden der World geändert werden, die beide Richtungen gemeinsam pflegen.
+- Neue Objekte werden immer hinten angehängt. Gelöschte Plätze bleiben leer, ihre IDs werden nicht wiederverwendet, auch nicht in anderen Versionen der World: Zwei Versionen derselben Basis vergeben nie dieselbe ID (siehe [Arena](arena.md#anhangen)). IDs bleiben daher stabil, und eine ID aus einer anderen Version zeigt nie still auf ein falsches Objekt. Eine World kann verdichtet werden (`compact`). Das ergibt eine neue World, in der alle IDs neu vergeben sind. Weil sie danach nichts mehr mit anderen Versionen teilt, ist das nur sinnvoll, wenn keine alten Versionen mehr gebraucht werden, z. B. beim Speichern (siehe [Arena](arena.md#compact)).
 - Für Verweise, die eine Operation überdauern müssen (z. B. eine vom Anwender ausgewählte Edge), werden keine IDs verwendet, sondern Namen (siehe [Namen](#namen)).
 
-### Arenas zentral im Body
+### Arenas zentral in der World
 
-Alle Arenas liegen direkt im Body, nicht bei den jeweiligen Eltern (z. B. die Loops nicht im Face).
+Alle Arenas liegen direkt in der World, nicht bei den jeweiligen Eltern (z. B. die Loops nicht im Face, die Faces nicht im Body).
 
 Begründung:
 
 - Edges und Vertices haben keinen eindeutigen Elternteil (eine Edge gehört zu zwei Faces, ein Vertex zu vielen Edges). Sie müssten ohnehin zentral liegen, ein reiner Baum ist nicht möglich.
-- Eine ID ist eine einzelne Zahl und ändert sich nicht, wenn das Objekt den Elternteil wechselt. Topologie-Operationen hängen ständig um (Face teilen, Faces verschmelzen, Shells zwischen Islands verschieben). Bei Arrays in den Eltern wären IDs Pfade (z. B. Face 3, Loop 1, Lane 2), die sich bei jedem Umhängen ändern und überall nachgezogen werden müssten.
+- Eine ID ist eine einzelne Zahl und ändert sich nicht, wenn das Objekt den Elternteil wechselt. Topologie-Operationen hängen ständig um (Face teilen, Faces verschmelzen, Shells zwischen Bodies verschieben). Bei Arrays in den Eltern wären IDs Pfade (z. B. Face 3, Loop 1, Lane 2), die sich bei jedem Umhängen ändern und überall nachgezogen werden müssten.
 - Alle Objekte eines Typs lassen sich direkt durchlaufen.
-- Kopieren eines Bodys bedeutet, seine Arenas zu klonen. Das kostet O(1), unveränderte Teile werden geteilt (siehe [Arena](arena.md)).
+- Kopieren einer World bedeutet, ihre Arenas zu klonen. Das kostet O(1), unveränderte Teile werden geteilt (siehe [Arena](arena.md)).
 
-Verworfene Alternative: Arrays bei den direkten Eltern. Vorteil wäre, dass Löschen automatisch rekursiv ist und Kinder im Speicher beieinander liegen. Die Nachteile (Pfad-IDs, Umnummerieren beim Umhängen, Mischform für Edges und Vertices) betreffen aber jede Operation.
+Dass auch die Bodies in der World liegen statt jeder Body in eigenen Arenas, hat dieselben Gründe eine Ebene höher:
+
+- Ein Cut, der ein Teil durchtrennt, legt einen zweiten Body an und hängt Shells um. Mit eigenen Arenas pro Body müssten die Objekte des zweiten Stücks in neue Arenas kopiert werden.
+- Ein Boolean übernimmt Faces des Werkzeugs ins Ergebnis, indem er ihre Shell umhängt. Sie behalten ihre ID, und `Arena.diff` meldet sie als verändert, nicht als gelöscht und neu. Mit eigenen Arenas müssten sie in der Familie des Ziels neu angelegt werden.
+- Eine Familie pro Zustand: IDs sind im ganzen Zustand eindeutig, das [Naming](naming.md#index) braucht einen Index statt einen pro Body, und `Located` braucht keinen Body-Index.
+
+Verworfene Alternativen:
+
+- **Arrays bei den direkten Eltern.** Vorteil wäre, dass Löschen automatisch rekursiv ist und Kinder im Speicher beieinander liegen. Die Nachteile (Pfad-IDs, Umnummerieren beim Umhängen, Mischform für Edges und Vertices) betreffen aber jede Operation.
+- **Eigene Arenas pro Body, Stücke als „Islands“ darin.** Die Kopien beim Trennen und im Boolean wären billig (einstellige Prozent eines Booleans, weil Geometrie und Namen geteilt bleiben und nur Datensätze kopiert werden), aber die Struktur nicht: ein Konzept für Stücke, das am Ruhepunkt nie mehr als ein Exemplar hat, ein Trennschritt nach jedem Feature, ein Index pro Body. Der Preis der World ist, dass ein Body kein eigenständiger Wert ist, sondern eine ID in der World; der Wert ist die World, und das ist, was ein Zustand ohnehin ist.
 
 ### Anlegen
 
-Neue Objekte werden über Methoden des Bodys angelegt, von unten nach oben: erst Islands und Shells, dann Vertices, dann Edges, zuletzt Faces mit ihren Loops und Lanes. Jede Methode trägt jede Beziehung in beide Richtungen ein, z. B. trägt `add_edge!` die neue Edge bei ihren Vertices ein und `add_face!` jede neue Lane bei ihrer Edge. Ein Face entsteht mit seinen Loops und Lanes in einem Schritt, weil ein Face ohne Loops eine andere Fläche bedeutet (die ganze Surface) und eine Lane ohne Loop nicht existieren kann.
+Neue Objekte werden über Methoden der World angelegt, von unten nach oben: erst Bodies und Shells, dann Vertices, dann Edges, zuletzt Faces mit ihren Loops und Lanes. Jede Methode trägt jede Beziehung in beide Richtungen ein, z. B. trägt `add_edge!` die neue Edge bei ihren Vertices ein und `add_face!` jede neue Lane bei ihrer Edge. Ein Face entsteht mit seinen Loops und Lanes in einem Schritt, weil ein Face ohne Loops eine andere Fläche bedeutet (die ganze Surface) und eine Lane ohne Loop nicht existieren kann.
 
 Edges ohne Lanes und Vertices ohne Edges sind dabei erlaubte Zwischenzustände (siehe [Invarianten](#invarianten)). Ein eigener Builder, der alles sammelt und erst am Ende einträgt, ist deshalb nicht nötig.
 
-Die Signaturen stehen unter [Body](#body).
+Die Signaturen stehen unter [World](#world).
 
 ### Invarianten
 
@@ -114,28 +123,29 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 
 | Art | Beispiele | Gilt |
 |---|---|---|
-| Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode des Bodys |
-| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face hat einen Namen. Jedes Objekt ist von den Islands aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
+| Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode der World |
+| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jedes Face und jeder Body hat einen Namen. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
 
 Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
 ### Löschen
 
-Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden des Bodys, die kaskadierend löschen:
+Objekte werden nie direkt aus einer Arena gelöscht, sondern nur über Methoden der World, die kaskadierend löschen:
 
+- Ein Body löscht seine Shells, eine Shell ihre Faces.
 - Ein Face löscht seine Loops, ein Loop seine Lanes.
 - Eine Lane trägt sich beim Löschen aus `edge.lanes` aus.
 - Edges ohne Lanes und Vertices ohne Edges werden entfernt.
 
-Nach jedem Löschen ist der Body konsistent. Insbesondere gilt die Invariante: Von keinem Objekt des Bodys aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Bug (`InvalidId`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)) und bricht ab, statt still auf ein falsches Objekt zu zeigen.
+Nach jedem Löschen ist die World konsistent. Insbesondere gilt die Invariante: Von keinem Objekt der World aus ist ein gelöschtes Objekt erreichbar. Ein Zugriff auf eine gelöschte ID ist ein Bug (`InvalidId`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)) und bricht ab, statt still auf ein falsches Objekt zu zeigen.
 
-Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objekt in den Arenas von den Islands aus erreichbar ist (siehe [Prüfung](schichtenmodell.md#prufung)). Damit fallen Fehler in den Kaskaden auf.
+Die Prüffunktion `check_topology` testet nach jeder Operation, dass jedes Objekt in den Arenas von den Bodies aus erreichbar ist (siehe [Prüfung](schichtenmodell.md#prufung)). Damit fallen Fehler in den Kaskaden auf.
 
 ### Namen
 
-Jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Topological Naming](naming.md#namen-an-den-objekten). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Namen](naming.md#namen)) und ist ein Pointer auf einen geteilten, unveränderlichen Knoten. Die Topologie deutet Namen nicht, sie kopiert sie und baut sie mit den Konstruktoren des Moduls. Die Methoden des Bodys pflegen sie:
+Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Topological Naming](naming.md#namen-an-den-objekten). `Name` liegt in einem eigenen Modul unter der Topologie (siehe [Namen](naming.md#namen)) und ist ein Pointer auf einen geteilten, unveränderlichen Knoten. Die Topologie deutet Namen nicht, sie kopiert sie und baut sie mit den Konstruktoren des Moduls. Die Methoden der World pflegen sie:
 
-- Ein Face hat immer einen Namen. Ein neues Face kann nur mit einem Namen angelegt werden.
+- Ein Body und ein Face haben immer einen Namen. Sie können nur mit einem Namen angelegt werden.
 - Edges und Vertices haben einen `Name?`. Leer heißt implizit: `Name.edge` aus den Namen ihrer Faces bzw. `Name.vertex` aus den Namen der Faces und Rand-Edges um ihn, bei Bedarf berechnet. Neue Edges und Vertices sind implizit, außer die Operation gibt einen Namen vor (z. B. für Rand-Edges eines Sheets).
 - Ein verändertes Objekt behält seinen Namen.
 - Beim Teilen bekommen alle Stücke den Namen des Originals. Ist er implizit, wird er vorher eingetragen. Eindeutig macht die Stücke der Feature-Layer am Ende des Features (siehe [Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)).
@@ -147,37 +157,39 @@ Jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Topological Nam
 
 ### Zugriff
 
-Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand. Operationen bekommen ihre Bodies als Parameter und liefern einen neuen Body zurück, z. B. `a.boolean(Body b, BoolOp op) -> Body` (als Extension, siehe [Schichtenmodell](pseudocode.md#extensions)).
+Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand.
+
+**Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId, BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
 
 | Was | Lesen | Schreiben |
 |---|---|---|
-| Arenas des Bodys | überall, z. B. `body.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert!`, `remove!`) |
+| Arenas der World | überall, z. B. `world.faces.get(f)` | nur innerhalb des Topologie-Moduls (`insert!`, `remove!`) |
 | Attribute der Topologie-Objekte | überall, über Getter (z. B. `face.loops`) | nur innerhalb des Topologie-Moduls |
-| Handles | überall, lesende Handles (z. B. `body.lane(l)`) | über schreibende Handles (z. B. `body.lane_mut!(l)`), deren Setter zum Topologie-Modul gehören |
-| Änderungen der Topologie | – | nur über Methoden des Bodys (z. B. `add_face!`, `remove_face!`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
+| Handles | überall, lesende Handles (z. B. `world.lane(l)`) | über schreibende Handles (z. B. `world.lane_mut!(l)`), deren Setter zum Topologie-Modul gehören |
+| Änderungen der Topologie | – | nur über Methoden der World (z. B. `add_face!`, `remove_face!`), die beide Richtungen jeder Beziehung pflegen und kaskadierend löschen |
 
 Operationen außerhalb des Topologie-Moduls (z. B. Boolean, Verrundung) können Verweise damit nicht direkt verändern. Die Konsistenz wird an einer einzigen Stelle garantiert.
 
 ### Handles
 
-Ein Handle fasst Body und ID für die Dauer eines Ausdrucks zusammen, damit nicht jede Funktion Body und ID getrennt bekommt. Gespeichert werden nur IDs, Handles nie.
+Ein Handle fasst World und ID für die Dauer eines Ausdrucks zusammen, damit nicht jede Funktion World und ID getrennt bekommt. Gespeichert werden nur IDs, Handles nie.
 
 ```
-body.lane(l).edge.curve            # statt body.edges.get(body.lanes.get(l).edge).curve
-body.lane(l).tangent(t)            # Methode der orientierten Geometrie, siehe Schichtenmodell
-body.lane_mut!(l).set_pcurve!(p)
+world.lane(l).edge.curve           # statt world.edges.get(world.lanes.get(l).edge).curve
+world.lane(l).tangent(t)           # Methode der orientierten Geometrie, siehe Schichtenmodell
+world.lane_mut!(l).set_pcurve!(p)
 ```
 
 | Handle | Zugriff | Regeln |
 |---|---|---|
-| Lesend, z. B. `LaneRef` | nur lesen | Speichert keine Daten des Objekts, sondern schlägt bei jedem Zugriff im Body nach. |
-| Schreibend, z. B. `LaneMut` | lesen und schreiben | Exklusiv: Solange er existiert, gibt es keinen anderen Handle auf diesen Body. Seine Setter gehören zum Topologie-Modul und halten den Body konsistent. |
+| Lesend, z. B. `LaneRef` | nur lesen | Speichert keine Daten des Objekts, sondern schlägt bei jedem Zugriff in der World nach. |
+| Schreibend, z. B. `LaneMut` | lesen und schreiben | Exklusiv: Solange er existiert, gibt es keinen anderen Handle auf diese World. Seine Setter gehören zum Topologie-Modul und halten die World konsistent. |
 
-Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`IslandRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`).
+Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`BodyRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`).
 
 ```
 class LaneRef
-  &Body body
+  &World world
   LaneId id
 
   def edge -> EdgeRef
@@ -187,7 +199,7 @@ class LaneRef
 end
 
 class LaneMut
-  &mut Body body
+  &mut World world
   LaneId id
 
   def set_pcurve!(move PCurve pcurve)
@@ -198,8 +210,8 @@ end
 
 Regeln:
 
-- **Ein Handle lebt nicht über eine Änderung des Bodys hinweg.** Nach einer Änderung (z. B. `reverse_shell!`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler am Body, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
-- **Neue Objekte werden nur über Methoden des Bodys angelegt** (siehe [Anlegen](#anlegen)), nie über einen Handle. Die Methode trägt alle Beziehungen des neuen Objekts in beide Richtungen ein.
+- **Ein Handle lebt nicht über eine Änderung der World hinweg.** Nach einer Änderung (z. B. `reverse_shell!`, ein Setter) holt man sich einen neuen Handle. Verstöße müssen erkannt werden, entweder vom Compiler (z. B. in Rust über den Borrow Checker) oder zur Laufzeit über einen Versionszähler an der World, den jede Änderung erhöht und den jeder Handle bei jedem Zugriff prüft.
+- **Neue Objekte werden nur über Methoden der World angelegt** (siehe [Anlegen](#anlegen)), nie über einen Handle. Die Methode trägt alle Beziehungen des neuen Objekts in beide Richtungen ein.
 
 Innerhalb einer Operation hebt man IDs auf und benutzt Handles nur kurz.
 
@@ -238,7 +250,7 @@ value class ShellId
   u32 index
 end
 
-value class IslandId
+value class BodyId
   u32 index
 end
 ```
@@ -247,17 +259,11 @@ end
 
 `Arena<I, T>` ist ein Array von `T`, adressiert über IDs vom Typ `I`. Eine neue Version teilt alle unveränderten Teile mit der alten, Klonen kostet O(1). Aufbau, Methoden und Implementierung: siehe [Arena](arena.md).
 
-### Body
+### World
 
 ```
-enum BodyKind
-  Solid   # Die Shells begrenzen Material, alle sind geschlossen
-  Sheet   # Kein Material, die Shells sind offen oder geschlossen (z.B. Sheet einer Kugel, das durch Aufdicken zu einer Hohlkugel wird)
-end
-
-class Body
-  BodyKind kind
-  Arena<IslandId, Island> islands
+class World
+  Arena<BodyId, Body> bodies
   Arena<ShellId, Shell> shells
   Arena<FaceId, Face> faces
   Arena<LoopId, Loop> loops
@@ -266,23 +272,32 @@ class Body
   Arena<VertexId, Vertex> vertices
 
   def lane(LaneId id) -> LaneRef
-    # Lesender Handle auf die Lane, analog für alle Objektarten (island, shell, face, loop, edge, vertex)
+    # Lesender Handle auf die Lane, analog für alle Objektarten (body, shell, face, loop, edge, vertex)
   end
 
   def lane_mut!(LaneId id) -> LaneMut
     # Schreibender Handle auf die Lane, analog für alle Objektarten
   end
 
-  def new(BodyKind kind) -> Body
-    # Leerer Body ohne Objekte
+  def new -> World
+    # Leere World ohne Objekte, gründet eine neue Familie von IDs
   end
 
-  def add_island! -> IslandId
-    # Neues Island ohne Shells
+  def add_body!(BodyKind kind, Name name) -> BodyId
+    # Neuer Body ohne Shells
   end
 
-  def add_shell!(IslandId island) -> ShellId
-    # Neue Shell ohne Faces, hinten in island.shells eingetragen. Die erste Shell eines Islands ist die äußere, jede weitere ein Hohlraum.
+  def add_shell!(BodyId body) -> ShellId
+    # Neue Shell ohne Faces, hinten in body.shells eingetragen. Die erste Shell eines Bodys ist die äußere, jede weitere ein Hohlraum.
+  end
+
+  def move_shell!(ShellId shell, BodyId to)
+    # Hängt die Shell in einen anderen Body um, hinten in to.shells. Die äußere Shell eines neuen Bodys wird deshalb zuerst umgehängt.
+    # Für Operationen, die einen Body zerlegen oder Stücke zusammenführen (z. B. Boolean).
+  end
+
+  def remove_body!(BodyId body)
+    # Löscht den Body kaskadierend: seine Shells, deren Faces mit Loops und Lanes, dann Edges ohne Lanes und Vertices ohne Edges (siehe Löschen)
   end
 
   def add_vertex!(Point point, f64? tol, Name? name) -> VertexId
@@ -303,8 +318,8 @@ class Body
     # Dreht alle Faces der Shell um, ohne ihre Fläche zu ändern: schaltet facing um, kehrt jeden Loop um und schaltet direction jeder Lane um. Siehe "Umdrehen einer Shell".
   end
 
-  def move compact -> Body
-    # Verdichtet alle Arenas (Arena.compact) und schreibt alle Verweise auf die neuen IDs um. Alle IDs ändern sich, und der neue Body teilt nichts mehr mit anderen Versionen.
+  def move compact -> World
+    # Verdichtet alle Arenas (Arena.compact) und schreibt alle Verweise auf die neuen IDs um. Alle IDs ändern sich, und die neue World teilt nichts mehr mit anderen Versionen.
   end
 end
 ```
@@ -323,26 +338,33 @@ end
 
 `LoopSpec` und `LaneSpec` beschreiben einen Loop, bevor er angelegt ist. Sie enthalten keine IDs von Loops und Lanes, weil es diese erst nach `add_face!` gibt.
 
-### Island
+### Body
 
 ```
-class Island
-  ShellId shells[]   # Die erste ist die äußere Shell, alle weiteren begrenzen Hohlräume
+enum BodyKind
+  Solid   # Die Shells begrenzen Material, alle sind geschlossen
+  Sheet   # Kein Material, die eine Shell ist offen oder geschlossen (z. B. Sheet einer Kugel, das durch Aufdicken zu einer Hohlkugel wird)
+end
+
+class Body
+  BodyKind kind
+  Name name          # Siehe Namen
+  ShellId shells[]   # Die erste ist die äußere Shell, alle weiteren begrenzen Hohlräume. Ein Sheet hat genau eine.
 end
 ```
 
-Ein Island speichert keinen Verweis auf seinen Body (siehe oben).
+Ein Body ist immer ein zusammenhängendes Stück. Zerlegt eine Operation einen Body (z. B. ein Cut, der ein Teil durchtrennt), legt sie weitere Bodies in derselben World an und hängt die Shells um (`move_shell!`). Kopiert wird dabei nichts, und alle Objekte behalten ihre IDs. Mehrere Stücke als Einheit zu behandeln ist Sache der Features (`BodyId[]`), nicht der Topologie. Ein Body speichert keinen Verweis auf seine World (siehe oben).
 
-Zum Namen: Ein Body kann aus mehreren getrennten Stücken bestehen, wie eine Inselgruppe aus Inseln. Ein Hohlraum ist dann wie ein See auf der Insel.
+Zum Namen: Bei uns ist der Behälter die World, weil ein Body das sein soll, was der Anwender als Körper sieht.
 
 ### Shell
 
 ```
 class Shell
-  IslandId island
+  BodyId body
   FaceId faces[]   # Ohne Reihenfolge
 
-  def closedness(Body body) -> Closedness
+  def closedness(World world) -> Closedness
     # Prüft alle Edges der Faces dieser Shell. Closed, wenn jede genau zwei Lanes hat, sonst Open.
   end
 end
@@ -353,7 +375,7 @@ enum Closedness
 end
 ```
 
-Ob eine Shell geschlossen ist, wird nicht gespeichert, sondern bei Bedarf aus den Edges berechnet. Dadurch muss es bei keiner Änderung der Topologie gepflegt werden und kann nicht inkonsistent werden. Die Methode bekommt den Body als Parameter, weil die Shell selbst keinen Verweis auf ihn hat. Falls die Berechnung zum Engpass wird, kann das Ergebnis später gespeichert werden.
+Ob eine Shell geschlossen ist, wird nicht gespeichert, sondern bei Bedarf aus den Edges berechnet. Dadurch muss es bei keiner Änderung der Topologie gepflegt werden und kann nicht inkonsistent werden. Die Methode bekommt die World als Parameter, weil die Shell selbst keinen Verweis auf sie hat. Falls die Berechnung zum Engpass wird, kann das Ergebnis später gespeichert werden.
 
 ### Face
 
@@ -362,7 +384,7 @@ class Face
   ShellId shell
   LoopId loops[]    # Ohne festgelegte Reihenfolge, siehe unten
   Surface surface
-  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über Body.reverse_shell!
+  Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über World.reverse_shell!
   Name name         # Siehe Namen
 end
 
@@ -470,7 +492,7 @@ end
 
 ### Umdrehen einer Shell
 
-**Entscheidung:** `facing` wird nie für ein einzelnes Face geändert. Umgedreht wird immer eine ganze Shell, und zwar nur mit `Body.reverse_shell!`.
+**Entscheidung:** `facing` wird nie für ein einzelnes Face geändert. Umgedreht wird immer eine ganze Shell, und zwar nur mit `World.reverse_shell!`.
 
 #### Warum `facing` nicht allein geändert werden darf
 
@@ -503,7 +525,7 @@ Surface, Curve, PCurve, Point und die Parameter `t0` und `t1` bleiben unverände
 - An jeder Edge sind beide Lanes umgeschaltet, also ist weiterhin genau eine `Along` und eine `Against`.
 - Die Normalen aller Faces zeigen in die andere Richtung.
 
-`reverse_shell!` ändert nur die Orientierung. Ob die Shell danach in ein anderes Island gehört oder dort ihre Rolle wechselt (äußere Shell oder Hohlraum), regelt die aufrufende Operation.
+`reverse_shell!` ändert nur die Orientierung. Ob die Shell danach in einen anderen Body gehört oder dort ihre Rolle wechselt (äußere Shell oder Hohlraum), regelt die aufrufende Operation mit `move_shell!`.
 
 Anwendungen sind z. B.:
 
@@ -527,7 +549,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden des Bodys und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf die Methoden zum [Anlegen](#anlegen), `reverse_shell!` und `set_pcurve!` noch nicht festgelegt. Als Nächstes braucht sie der Boolean, z. B. zum Teilen von Edges und Faces und zum Übernehmen von Faces aus einem anderen Body.
+- Die Methoden der World und die Setter der schreibenden Handles, die die Topologie ändern, sind bis auf die Methoden zum [Anlegen](#anlegen), `move_shell!`, `remove_body!`, `reverse_shell!` und `set_pcurve!` noch nicht festgelegt. Als Nächstes braucht sie der Boolean, z. B. zum Teilen von Edges und Faces und zum Umhängen von Faces zwischen Shells.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Beispiele
@@ -538,11 +560,12 @@ Periodische Flächen (Zylinder, Kegel, Kugel, Torus) werden ohne Naht-Edges mode
 
 Zur Kontrolle der Gültigkeit einer dient die Euler-Formel V − E + F = 2 − 2g. Dabei ist V die Anzahl der Vertices, E die Anzahl der Edges, F die Anzahl der Faces und g die Anzahl der Löcher, die durch den Körper hindurchgehen (Genus, z. B. 0 für Würfel und Zylinder, 1 für Torus). Die Formel gilt für eine geschlossene Shell, deren Faces jeweils genau einen Loop haben und keine Löcher besitzen. Das trifft auf den Würfel zu, nicht auf Körper mit Ring-Edges oder Faces ohne Loop.
 
+Jedes Beispiel ist eine World mit einem Body, außer dem letzten.
+
 ### Würfel
 
 ```
 1 Body
-1 Island
 1 Shell
 6 Faces    (je eine Plane)
 6 Loops    (je Face einer, aus 4 Lanes)
@@ -557,7 +580,6 @@ Keine Sonderfälle: Jede Edge trennt zwei verschiedene Faces und hat zwei Vertic
 
 ```
 1 Body
-1 Island
 1 Shell
 3 Faces    (Mantel: Cylinder, 2 Deckel: Plane)
 4 Loops    (Mantel: 2, Deckel: je 1, jeder aus 1 Lane)
@@ -572,7 +594,6 @@ Keine künstliche Edge, dafür braucht man Edges ohne Vertex (Ring-Edges) und ei
 
 ```
 1 Body
-1 Island
 1 Shell
 1 Face     (Torus)
 0 Loops
@@ -587,7 +608,6 @@ Das Face hat keinen Rand.
 
 ```
 1 Body
-1 Island
 1 Shell
 1 Face     (Sphere)
 0 Loops
@@ -602,7 +622,6 @@ Ein Würfel mit einem würfelförmigen Hohlraum in der Mitte.
 
 ```
 1 Body
-1 Island
 2 Shells   (außen + innen, die innere begrenzt den Hohlraum)
 12 Faces   (je Shell 6, jeweils eine Plane)
 12 Loops   (je Face einer, aus 4 Lanes)
@@ -611,16 +630,15 @@ Ein Würfel mit einem würfelförmigen Hohlraum in der Mitte.
 16 Vertices
 ```
 
-Der Hohlraum ist kein eigenes Island, sondern eine innere Shell desselben Islands.
+Der Hohlraum ist kein eigener Body, sondern eine innere Shell desselben Bodys.
 
 ### Zylinder, von einem Zylinder zerteilt
 
 Ein Zylinder mit Radius r wird von einem quer dazu liegenden, dickeren Zylinder mit Radius R > r abgezogen. Der dicke Zylinder trennt den dünnen in der Mitte vollständig durch. Es bleiben zwei Hälften übrig, deren Enden die hohle Form des dicken Zylinders haben.
 
 ```
-1 Body
-2 Islands  (linke + rechte Hälfte)
-2 Shells   (je Island 1)
+2 Bodies   (linke + rechte Hälfte, in einer World)
+2 Shells   (je Body 1)
 6 Faces    (je Hälfte: 1 Deckel als Plane, 1 Mantel als Cylinder, 1 Schnittfläche als Cylinder des dicken Zylinders)
 8 Loops    (je Hälfte: Deckel 1, Mantel 2, Schnittfläche 1, jeder aus 1 Lane)
 8 Lanes
@@ -628,7 +646,7 @@ Ein Zylinder mit Radius r wird von einem quer dazu liegenden, dickeren Zylinder 
 0 Vertices
 ```
 
-Ein Body kann also aus mehreren getrennten Islands bestehen. Die Schnittkurve ist eine geschlossene Raumkurve ohne Ecken und daher eine Ring-Edge ohne Vertex.
+Aus einem Body sind also zwei geworden; sie liegen in derselben World, und kein Objekt wurde dafür kopiert. Die Schnittkurve ist eine geschlossene Raumkurve ohne Ecken und daher eine Ring-Edge ohne Vertex.
 
 ## Keine Naht-Edges bei periodischen Flächen
 
