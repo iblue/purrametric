@@ -51,6 +51,8 @@ Namen                             Name, Glieder, Relation und Abgleich, verwende
 
 Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrische Algorithmen. Operationen dürfen die Auswertung verwenden, umgekehrt nicht. Topologie und geometrische Algorithmen kennen sich gegenseitig nicht. Der [Sketch](#sketch) ist ein eigenes Modul, das weder Topologie noch die Schichten darüber kennt. Die [Namen](naming.md#namen) sind ein eigenes Modul ohne Abhängigkeiten, nur Daten, das Topologie, Sketch und Features verwenden.
 
+**Öffentlich** sind die Feature-Schicht, die Auswertung und das Bearbeiten von Sketches. Sie bezeichnen Objekte mit Namen, nie mit IDs; Operationen und Topologie sind intern (siehe [IDs bleiben im Kernel](topologie.md#zugriff)).
+
 | Schicht | Inhalt | Kennt |
 |---|---|---|
 | [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |

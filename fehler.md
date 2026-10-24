@@ -20,7 +20,7 @@ Anforderungen:
 
 Zwei Regeln an der Trennlinie:
 
-- **Ein Scheitern, das die aufrufende Schicht nach ihren eigenen Invarianten ausschließt, ist dort ein Bug.** `extrude!` meldet `Unnamed`, wenn der Callback für ein Face keinen Namen liefert. Für eine Anwendung, die `extrude!` direkt aufruft, ist das ein Scheitern ihres Aufrufs. Für das Feature Extrude, dessen eigener Callback das war, ist es ein Bug, und es ruft `Bug.raise(ImpossibleFailure)`. Im [Verzeichnis](#verzeichnis) steht bei jedem Scheitern, ob es über ein Feature erreichbar ist.
+- **Ein Scheitern, das die aufrufende Schicht nach ihren eigenen Invarianten ausschließt, ist dort ein Bug.** `extrude!` meldet `Unnamed`, wenn der Callback für ein Face keinen Namen liefert. Für die Operation ist das ein Scheitern ihres Aufrufs; sie weiß nicht, wer sie ruft. Für das Feature Extrude, dessen eigener Callback das war, ist es ein Bug, und es ruft `Bug.raise(ImpossibleFailure)`. Im [Verzeichnis](#verzeichnis) steht bei jedem Scheitern, ob es über ein Feature erreichbar ist.
 - **Innerhalb des Kernels fängt niemand einen Bug.** Eine Operation, die einen Abbruch „behandelt“ und weiterrechnet, versteckt ihn. Gefangen wird nur an der Grenze.
 
 ## Was zurückkommt
@@ -34,7 +34,7 @@ Ein Fehler beantwortet vier Fragen:
 | Wo | die beteiligten Objekte als Namen, die Stelle im Raum | `objects[]`, `position` |
 | Warum | die Zahlen, aus denen die Entscheidung fiel, z. B. Höhe und Mindestgröße, Krümmung und Abstand | die Daten der Variante |
 
-Objekte werden als [Namen](naming.md#namen) zurückgegeben, nicht als IDs. Namen überdauern das Feature, und die UI löst sie im Zustand vor dem Feature auf (`State.candidates`), um die Objekte zu markieren. Eine Operation kennt keine Namen ihrer Eingabe im Sinne des Features; sie liefert ihren Fehler mit IDs bzw. Indizes ihrer Eingabe, und das Feature übersetzt sie, weil nur es weiß, woraus es die Eingabe gebaut hat. Objekte in Zwischenergebnissen, die in keinem Zustand liegen (z. B. das Sheet in Extrude), werden über ihre Namen übersetzt, soweit sie welche tragen (die Edges des Sheets heißen nach den Sketch-Entities).
+Objekte werden als [Namen](naming.md#namen) zurückgegeben, nicht als IDs (siehe [IDs bleiben im Kernel](topologie.md#zugriff)). Namen überdauern das Feature, und die UI löst sie im Zustand vor dem Feature auf (`State.candidates`), um die Objekte zu markieren. Eine Operation kennt keine Namen ihrer Eingabe im Sinne des Features; sie liefert ihren Fehler mit IDs bzw. Indizes ihrer Eingabe, und das Feature übersetzt sie, weil nur es weiß, woraus es die Eingabe gebaut hat. Objekte in Zwischenergebnissen, die in keinem Zustand liegen (z. B. das Sheet in Extrude), werden über ihre Namen übersetzt, soweit sie welche tragen (die Edges des Sheets heißen nach den Sketch-Entities).
 
 ```
 class FeatureFailure
@@ -126,7 +126,7 @@ Die Grenze liegt am Feature. `Part.regenerate!` und `Part.preview` legen `Bug.gu
 
 Ein Scheitern läuft genauso, nur ohne Schritt 1, und das Feature liefert die Variante selbst zurück.
 
-**Direkte Aufrufe.** Eine Anwendung, die Operationen oder den Sketch direkt aufruft, legt `Bug.guard` selbst um ihre Aufrufe und baut den `BugReport` aus der Nutzlast. Die World, auf der die Operation lief, ist danach möglicherweise halb geändert und wird verworfen; die Version, von der sie geklont wurde, ist unverändert.
+**Operationen von außen** gibt es nicht: Operationen und Topologie sind intern (siehe [IDs bleiben im Kernel](topologie.md#zugriff)), die Grenze am Feature ist die einzige im Kernel. Den Sketch bearbeitet die Anwendung direkt, siehe unten.
 
 **Der Sketch im Frontend.** WebAssembly kennt kein Unwinding, ein Abbruch beendet das Modul (Trap). Dort fängt die Anwendung den Trap außerhalb des Moduls, legt das Modul neu an und schreibt Sketch und Aufruf als Reproduktionsdatei. Der letzte Sketch ist unversehrt, weil jede Operation einen neuen Sketch liefert und den alten nicht anfasst (siehe [Bearbeiten](sketch.md#bearbeiten)).
 
@@ -167,7 +167,7 @@ Warum ein Trait statt eines Pfads: Der Kernel ist eine Bibliothek und weiß nich
 
 ## Verzeichnis
 
-Alle Fehler, die der Kernel zurückgeben kann, mit ihrer Bedeutung. Jeder Eintrag ist Teil des Vertrags: Eine neue Variante wird hier eingetragen, bevor sie im Code steht. „Über Feature“ sagt, ob ein gültiges Feature den Fehler auslösen kann; wo nein, ist er nur bei direktem Aufruf der API erreichbar, und ein Feature behandelt ihn als Bug (`ImpossibleFailure`).
+Alle Fehler, die der Kernel zurückgeben kann, mit ihrer Bedeutung. Jeder Eintrag ist Teil des Vertrags: Eine neue Variante wird hier eingetragen, bevor sie im Code steht. „Über Feature“ sagt, ob ein gültiges Feature den Fehler auslösen kann; wo nein, verletzt der Aufrufer den Vertrag der Operation, und das Feature behandelt ihn als Bug (`ImpossibleFailure`).
 
 ### Ungültige Operationen
 
@@ -181,8 +181,8 @@ Am Feature (Schicht Features):
 | `ReferenceError.Ambiguous` | `Reference.new`: Das gewählte Objekt trägt irgendwo im Namen einen Schlüssel mit `ambiguous`, es ließe sich nicht verlässlich wiederfinden | – | Auswahl zurückweisen, ein anderes Objekt wählen lassen |
 | `ReferenceError.WrongKind` | Die Referenz hat eine andere Art, als das Feature an dieser Stelle braucht (Face statt Edge) | – | Objekt der richtigen Art wählen lassen |
 | `ReferenceError.Lost` | Kein Objekt des Zustands entspricht der Referenz | – | Referenz als verloren zeigen, neu wählen lassen |
-| `ReferenceError.Unclear` | Mindestens ein Kandidat ließ sich nicht verlässlich zuordnen (siehe [Abgleich](naming.md#abgleich)) | `Located candidates[]`: alle Treffer und alle unklaren | Kandidaten markieren, den gemeinten wählen lassen |
-| `ReferenceError.NotSingle` | `Need One`, aber die Treffer haben verschiedene Geometrie | `Located hits[]` | Treffer markieren, einen wählen lassen |
+| `ReferenceError.Unclear` | Mindestens ein Kandidat ließ sich nicht verlässlich zuordnen (siehe [Abgleich](naming.md#abgleich)) | `Name candidates[]`: alle Treffer und alle unklaren | Kandidaten markieren, den gemeinten wählen lassen |
+| `ReferenceError.NotSingle` | `Need One`, aber die Treffer haben verschiedene Geometrie | `Name hits[]` | Treffer markieren, einen wählen lassen |
 | `ReorderError.DependsOn` | `Part.move!`: Das Feature stünde vor einem Feature, auf das es verweist | `Name feature` | Verschieben ablehnen, das Feature nennen |
 | `CheckFailure` mit `CheckError.EdgeTooShort` | `deep_check`: Eine Edge des Ergebnisses ist kürzer als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) | `Name edge`, `f64 length` | Edge markieren, Maß zeigen |
 | `CheckFailure` mit `CheckError.FaceTooNarrow` | `deep_check`: Ein Face des Ergebnisses ist schmaler als die Mindestgröße | `Name face`, `f64 width` | Face markieren |
@@ -289,5 +289,5 @@ Fehler, die nie an die Grenze kommen, weil die aufrufende Schicht sie behandelt 
 
 - Das Dateiformat der Reproduktionsdatei ist das eigene Dateiformat, das noch nicht festgelegt ist.
 - Ob die übrigen Threads einer parallelen Phase abgebrochen werden, wenn einer abbricht, oder ihre Plätze zu Ende rechnen. Für die Richtigkeit ist es egal, weil das Ergebnis verworfen wird.
-- Ob Operationen und Sketch die Grenze für direkte Aufrufer selbst anbieten (jede öffentliche Methode in `Bug.guard`), oder ob das die Anwendung tut. Für die Features ändert das nichts.
+- Ob das Sketch-Modul die Grenze für die Anwendung selbst anbietet (jede Methode unter Bearbeiten in `Bug.guard`), oder ob das die Anwendung tut.
 - `OperationKind`, `OperationError` und `CheckError` wachsen mit den Operationen und Prüfungen. Jede neue Variante kommt zuerst ins Verzeichnis.

@@ -193,6 +193,7 @@ class SketchEntry
 end
 
 enum Located
+  # Intern, für Index, Auflösen und Unterscheiden. Nach außen gehen Namen (siehe IDs bleiben im Kernel in der Topologie).
   Body(BodyId body)                              # IDs sind in der World des Zustands eindeutig, ein Body-Index ist nicht nötig
   Face(FaceId face)
   Edge(EdgeId edge)
@@ -239,7 +240,7 @@ end
 
 ## Referenzen
 
-Eine Referenz ist der Verweis eines Features auf ein Objekt im Zustand vor ihm: die Edge eines Fillets, das Face, auf dem ein Sketch liegt, der Vertex einer End Condition „up to vertex“, der Body, auf den ein Cut wirkt, die Regions, die eine Extrusion extrudiert. Die Anwendung legt sie an, wenn der Anwender ein Objekt auswählt, und übergibt sie dem Feature als Parameter. Gespeichert wird der Name des Objekts zu diesem Zeitpunkt.
+Eine Referenz ist der Verweis eines Features auf ein Objekt im Zustand vor ihm: die Edge eines Fillets, das Face, auf dem ein Sketch liegt, der Vertex einer End Condition „up to vertex“, der Body, auf den ein Cut wirkt, die Regions, die eine Extrusion extrudiert. Die Anwendung legt sie an, wenn der Anwender ein Objekt auswählt: Sie kennt das Objekt unter seinem Namen (siehe [IDs bleiben im Kernel](topologie.md#zugriff)) und übergibt die Referenz dem Feature als Parameter. Gespeichert wird der Name des Objekts zu diesem Zeitpunkt.
 
 Was die Referenz bezeichnet, bestimmt, was später passiert. Ein Fillet auf einer Edge verrundet die Edges, die dieser Referenz entsprechen, nach einer Teilung also alle Stücke. Ein Fillet auf einem Face verrundet alle Edges, die das Face beim Regenerieren hat, auch neu entstandene. Ein Sketch auf einem Face braucht nur die Surface des Face, egal wie sich sein Rand ändert.
 
@@ -248,9 +249,9 @@ class Reference
   EntityKind kind
   Name name                    # Name des Objekts beim Anlegen, danach beim letzten Nachführen
 
-  def new(State state, Located object) -> Result<Reference, ReferenceError>
-    # Referenz auf object. Fehler Ambiguous, wenn der Name des Objekts irgendwo einen Schlüssel mit ambiguous enthält:
-    # Dann lässt es sich nicht verlässlich wiederfinden.
+  def new(State state, Name name) -> Result<Reference, ReferenceError>
+    # Referenz auf das Objekt, das in state den Namen name trägt. Fehler Lost, wenn es keines gibt. Fehler Ambiguous, wenn name
+    # irgendwo einen Schlüssel mit ambiguous enthält: Dann lässt es sich nicht verlässlich wiederfinden.
   end
 
   def resolve(State state, Need need) -> Result<Resolution, ReferenceError>
@@ -277,9 +278,9 @@ end
 enum ReferenceError
   Ambiguous                    # Nur bei Reference.new: Das Objekt lässt sich nicht verlässlich wiederfinden
   WrongKind                    # Die Referenz hat eine andere Art, als das Feature an dieser Stelle braucht
-  Lost                         # Kein Objekt entspricht der Referenz
-  Unclear(Located candidates[])  # Mindestens ein Objekt lässt sich nicht verlässlich zuordnen. candidates: alle Treffer und alle unklaren.
-  NotSingle(Located hits[])    # Need One, aber die Treffer haben verschiedene Geometrie
+  Lost                         # Kein Objekt entspricht der Referenz (bei Reference.new: kein Objekt dieses Namens)
+  Unclear(Name candidates[])   # Mindestens ein Objekt lässt sich nicht verlässlich zuordnen. candidates: alle Treffer und alle unklaren.
+  NotSingle(Name hits[])       # Need One, aber die Treffer haben verschiedene Geometrie
 end
 ```
 
@@ -304,13 +305,13 @@ class Reference
       hits, relations = nur die Treffer mit Same
     end
     if !unclear.empty
-      return Err(Unclear(hits + unclear))
+      return Err(Unclear((hits + unclear).map(|c| state.name_of(c))))
     end
     if hits.empty
       return Err(Lost)
     end
     if need == One and hits.len > 1 and !state.same_geometry?(hits)
-      return Err(NotSingle(hits))
+      return Err(NotSingle(hits.map(|c| state.name_of(c))))
     end
     hits, relations nach der Ordnung der Namen der Treffer sortieren
     Ok(Resolution(hits, relations, matched))
@@ -326,7 +327,7 @@ end
 
 ### Fehler beim Auflösen
 
-**Kein Treffer, ein unklarer Kandidat und verschiedene Geometrie bei `One` sind Fehler am Feature.** Das Feature schlägt fehl, die übrigen Referenzen bleiben erhalten, und der Anwender wählt nur die betroffene neu. Bei `Unclear` und `NotSingle` liefert der Fehler die Kandidaten, damit die Anwendung sie anzeigen kann. Es wird nie still umgehängt: Ein stiller falscher Treffer ist schlimmer als ein sichtbarer Fehler.
+**Kein Treffer, ein unklarer Kandidat und verschiedene Geometrie bei `One` sind Fehler am Feature.** Das Feature schlägt fehl, die übrigen Referenzen bleiben erhalten, und der Anwender wählt nur die betroffene neu. Bei `Unclear` und `NotSingle` liefert der Fehler die Kandidaten als Namen, damit die Anwendung sie anzeigen kann (siehe [IDs bleiben im Kernel](topologie.md#zugriff)). Es wird nie still umgehängt: Ein stiller falscher Treffer ist schlimmer als ein sichtbarer Fehler.
 
 ### Nachführen
 
