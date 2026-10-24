@@ -462,24 +462,22 @@ Die Bounding Box kommt aus der [Auswertung](schichtenmodell.md#auswertung). Sie 
 
 ### Prüfung
 
-**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 6 prüft das für jedes neue und geänderte Objekt über den Index bzw. bei Edges und Vertices über die Objekte an ihren Faces. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
+**In einem Zustand tragen keine zwei Faces, Edges, Vertices oder Bodies denselben Namen.** Das gilt über alle Bodies, sonst träfe eine Referenz Objekte in mehreren Bodies. Schritt 6 prüft das für jedes neue und geänderte Objekt über den Index. Ein Verstoß ist ein Bug (`DuplicateName`, siehe [Kernel-Bugs](fehler.md#kernel-bugs)): Das Feature schlägt mit `FeatureError.Internal` fehl.
 
 `check_topology` prüft, dass am Ende eines Features jedes Face, jede Edge und jeder Vertex einen Namen hat (siehe [Topologie](topologie.md#namen)).
 
 ## Index
 
-Der Zustand hat einen `NameIndex` über alle Bodies seiner World, der jede [Wurzel](#wurzeln) auf die Faces abbildet, die sie tragen, dazu Edges und Vertices mit einem Namen, der nicht `Edge` bzw. `Vertex` ist (z. B. Rand-Edges eines Sheets, die das Feature benannt hat). Alle Stücke eines Face teilen sich die Wurzel und stehen unter demselben Eintrag. Ein verschmolzenes Face steht auch unter den Wurzeln seiner Teile.
+Der Zustand hat einen `NameIndex` über alle Faces, Edges und Vertices seiner World, der jede [Wurzel](#wurzeln) auf die Objekte abbildet, die sie tragen. Alle Stücke eines Face teilen sich die Wurzel und stehen unter demselben Eintrag; die Edges zwischen Stücken von A und Stücken von B stehen unter `Edge(A, B)`. Ein verschmolzenes Objekt steht auch unter den Wurzeln seiner Teile. Bodies stehen nicht im Index, sie sind wenige und werden durchlaufen.
 
-Edges und Vertices mit Namen `Edge(…)` bzw. `Vertex(…)` stehen nicht im Index. Sie werden über ihre Faces gefunden: Für eine Referenz `Edge(A, B)` sucht der Index die Faces zu A und zu B, und die Kandidaten sind die Edges zwischen einem Face aus der ersten und einem aus der zweiten Menge. Durchlaufen werden die Edges der kleineren Menge. Vertices ebenso über das Face mit den wenigsten Vertices.
-
-Warum: Faces sind etwa ein Fünftel aller benannten Objekte (siehe [Größe der Objekte](arena.md#grosse-der-objekte)). Ein Index über alle wäre fünfmal so groß, für Edges und Vertices, die sich über ihre Faces in wenigen Schritten finden lassen.
+Warum über alles: Eine Referenz wird für jede Art gleich aufgelöst, mit einem Nachschlagen pro Wurzel. Edges und Vertices nur über ihre Faces zu suchen (die Faces zu A und zu B, dann die Edges dazwischen) wäre ein Fünftel so groß, aber zweistufig und nicht vollständig: Nach Delete Face trägt die Rand-Edge weiter `Edge(A, B)`, aber es gibt kein Face A mehr, über das sie zu finden wäre. Der Index kostet ≈ 390 Byte pro Face, davon ≈ 330 für Edges und Vertices (siehe [Kosten](#kosten)), ein Zehntel dessen, was die Tessellierung für die Anzeige braucht.
 
 ```
 class NameIndex
   PersistentMap<Name, IndexEntry[]> entries        # Wurzel → Objekte der World mit dieser Wurzel
 
   def candidates(World world, Name name, EntityKind kind) -> Located[]
-    # Objekte der Art kind, die eine der Wurzeln von name tragen. Edges und Vertices mit Namen Edge bzw. Vertex über ihre Faces, siehe oben.
+    # Objekte der Art kind, die eine der Wurzeln von name tragen: ein Nachschlagen pro Wurzel
   end
 
   def insert!(Name name, IndexEntry entry)
@@ -498,7 +496,7 @@ enum IndexEntry
 end
 ```
 
-`PersistentMap` ist eine Hash Array Mapped Trie (HAMT) nach denselben Prinzipien wie die [Arena](arena.md): Knoten in `Shared`, Ändern durch Path Copying, Klonen in O(1). Der Hash des Schlüssels wird in Gruppen von `NAME_INDEX_BITS` Bits zerlegt und wählt den Weg durch den Baum. Im Blatt stehen die Schlüssel selbst, und gefunden ist ein Eintrag nur, wenn sein Schlüssel mit `==` gleich ist. Haben zwei verschiedene Schlüssel denselben Hash, stehen beide im selben Blatt. So teilen die Indizes aller Zustände ihre unveränderten Teile, und ein Feature, das k Faces ändert, kopiert O(k log n) Knoten.
+`PersistentMap` ist eine Hash Array Mapped Trie (HAMT) nach denselben Prinzipien wie die [Arena](arena.md): Knoten in `Shared`, Ändern durch Path Copying, Klonen in O(1). Der Hash des Schlüssels wird in Gruppen von `NAME_INDEX_BITS` Bits zerlegt und wählt den Weg durch den Baum. Im Blatt stehen die Schlüssel selbst, und gefunden ist ein Eintrag nur, wenn sein Schlüssel mit `==` gleich ist. Haben zwei verschiedene Schlüssel denselben Hash, stehen beide im selben Blatt. Anders als die Arena speichert ein Knoten nur seine belegten Kinder, mit einer Bitmaske, die sagt, welche der 32 Positionen belegt sind (die übliche Form einer HAMT): IDs liegen dicht, Hashes zufällig, und in den unteren Ebenen wären feste Knoten mit 32 Kindern fast leer. So teilen die Indizes aller Zustände ihre unveränderten Teile, und ein Feature, das k Objekte anlegt oder ändert, kopiert O(k log n) Knoten: etwa 15 KB für die rund 100 Objekte eines typischen Features (siehe [Kosten](#kosten)), ohne die Bitmaske wären es etwa 50 KB.
 
 ```
 class PersistentMap<K, V>
@@ -1107,30 +1105,33 @@ Definiert im Modul `naming`, außer wo anders angegeben.
 | `NAME_MATCH_MARGIN` | 0,25 | Abstand der Jaccard-Ähnlichkeit, ab dem das beste Mitglied als klar besser gilt | Bei vier Namen in der Umgebung unterscheidet ein Name mehr oder weniger um etwa ein Viertel. Kleinere Unterschiede entscheiden nicht, dann entscheidet die Lage. Hängt von `NAME_AROUND_LIMIT` ab. Vorläufig, wird an echten Modellen geprüft. |
 | `NAME_ANCHOR_MAX` | 0,25 | Größter normierter Abstand der Boxes, bei dem ein Stück noch als dasselbe gilt | Ein Viertel der Ausdehnung der Gruppe: Weiter gewandert ist kein Stück, das der Anwender noch als dasselbe ansieht. Vorläufig. |
 | `NAME_ANCHOR_RATIO` | 0,5 | Höchstes Verhältnis des kleinsten zum zweitkleinsten Abstand | Das nächste Stück muss mindestens doppelt so nah sein wie das zweitnächste, sonst entscheidet ein Zufall der Maße. Vorläufig. |
-| `NAME_INDEX_BITS` | 5 | Bits des Hashes pro Ebene der `PersistentMap` | Ergibt 32 Kinder pro Knoten, wie `ARENA_BRANCH_BITS` in der [Arena](arena.md#konstanten) und aus demselben Grund: flacher Baum, ein Kind ist ein Pointer. |
+| `NAME_INDEX_BITS` | 5 | Bits des Hashes pro Ebene der `PersistentMap` | Ergibt 32 Positionen pro Knoten, wie `ARENA_BRANCH_BITS` in der [Arena](arena.md#konstanten) und aus demselben Grund: flacher Baum, ein Kind ist ein Pointer. Anders als in der Arena speichert ein Knoten nur die belegten Positionen, mit einer Bitmaske (siehe [Index](#index)). |
 
 Die Schwelle, ab der zwei Boxes als gleich gelten (Ambiguous), ist die [lineare Auflösung](toleranzen.md#globale-genauigkeit).
 
 ## Kosten
 
-Speicher, geschätzt mit der [Größe der Objekte](arena.md#grosse-der-objekte) in der Arena, etwa 1,06 KB pro Face:
+Speicher, geschätzt mit der [Größe der Objekte](arena.md#grosse-der-objekte) in der Arena, etwa 1,06 KB pro Face. Ein Knoten eines Namens hat Hash, zwei Caches, den Inhalt mit einem kleinen Array (Quellen bzw. Faces) und die Zähler von `Shared`, ≈ 80 Byte. Ein Eintrag im Index hat Schlüssel, eine Liste mit Platz für 2 Objekte, den Slot und seinen Anteil am Knoten der HAMT, ≈ 56 Byte.
 
-| Was | Pro Face | Anteil |
+| Was | Pro Face | Anteil an 1,06 KB |
 |---|---|---|
 | Pointer auf den Namen an Face, Edges und Vertices (1 + 2,5 + 1,6 Objekte) | ≈ 41 Byte | ≈ 4 % |
-| Knoten des Face-Namens (Hash, Caches, Inhalt, Zähler von `Shared`) | ≈ 72 Byte | ≈ 7 % |
-| Eintrag im Index | ≈ 32 Byte | ≈ 3 % |
-| Knoten der Namen von Edges und Vertices (4,1 Objekte à ≈ 80 Byte) | ≈ 330 Byte | ≈ 31 % |
+| Knoten des Face-Namens | ≈ 80 Byte | ≈ 8 % |
+| Knoten der Namen von Edges und Vertices (4,1 Objekte) | ≈ 330 Byte | ≈ 31 % |
+| Einträge im Index (5,1 Wurzeln) | ≈ 290 Byte | ≈ 27 % |
+| Wurzel-Knoten von Edges und Vertices an Faces mit Gliedern: Die Wurzel von `Edge(A ‹Piece›, B)` ist `Edge(A, B)`, ein eigener Knoten, im Namen gecacht. Geschätzt ein Drittel der Edges und Vertices. | ≈ 100 Byte | ≈ 9 % |
+| zusammen | ≈ 840 Byte | ≈ 80 % |
 
-Pro Version kostet ein Feature, das k Faces ändert, O(k) neue Knoten und O(k log n) kopierte Knoten des Index. Knoten werden zwischen Versionen geteilt und mit ihrer letzten Verwendung freigegeben.
+Bei 20.000 Faces also etwa 17 MB Namen und Index auf 21 MB Topologie. Zur Einordnung: Die Tessellierung für die Anzeige braucht bei dieser Größe typisch 50 bis 150 MB.
+
+Pro Version kostet ein Feature, das k Objekte anlegt oder ändert, O(k) neue Knoten und O(k log n) kopierte Knoten des Index: bei 20 neuen Faces mit ihren 50 Edges und 32 Vertices etwa 7 KB Namen und 15 KB Index auf 292 KB Arena. Knoten werden zwischen Versionen geteilt und mit ihrer letzten Verwendung freigegeben.
 
 Zeit:
 
 | Was | Aufwand |
 |---|---|
 | Benennen am Ende eines Features | O(k · Grad), k: geänderte Objekte, Grad: Nachbarn pro Objekt. Gruppen sind klein. |
-| Auflösen einer Referenz auf ein Face | O(1) Nachschlagen pro Body, dann `relate` für jedes Stück derselben Wurzel |
-| Auflösen einer Referenz auf eine Edge oder einen Vertex | wie zwei bzw. drei Faces, dann die Edges bzw. Vertices des Face mit den wenigsten |
+| Auflösen einer Referenz auf ein Face, eine Edge oder einen Vertex | O(1) Nachschlagen pro Wurzel, dann `relate` für jedes Objekt derselben Wurzel |
 | Gleichheit zweier Namen | derselbe Knoten oder verschiedene Hashes: O(1). Sonst Vergleich der Struktur mit Gedächtnis, höchstens O(Knoten beider Namen) |
 
 ## Verworfene Alternativen
@@ -1140,7 +1141,7 @@ Zeit:
 - **Ein Name trifft alles, was ihn „enthält“, ohne eindeutige Namen:** Dass eine Referenz mehrdeutig ist, zeigt sich erst beim Auflösen, und welches Objekt getroffen wird, hängt von Heuristiken ab.
 - **Namen bei jeder Regenerierung aus der aktuellen Umgebung neu berechnen:** Jede Änderung am Rand eines Objekts benennt es um.
 - **Nur nach Lage zuordnen (das nächste Objekt):** Verwechselt Objekte, sobald das Modell sich verschiebt oder ein Stück um ein anderes herum wandert.
-- **Index über alle Edges und Vertices:** etwa fünfmal so groß, obwohl sie sich über ihre Faces finden lassen.
+- **Index nur über Faces, Edges und Vertices über ihre Faces gesucht:** ein Fünftel so groß, aber zweistufig und nicht vollständig: Nach Delete Face ist die Rand-Edge `Edge(A, B)` über kein Face A mehr zu finden.
 - **Identität oder Ordnung über den Hash:** Haben zwei verschiedene Namen denselben Hash, wären sie gleich bzw. ohne feste Reihenfolge, und Ergebnisse hingen vom Hash-Verfahren ab.
 - **Namen als Strom von Bytes:** Ein Name wächst mit jeder Stufe der Historie um die eingebetteten Namen, ein Graph aus geteilten Knoten nur um einen Knoten.
 - **Referenzen nie nachführen:** Nach vielen kleinen Änderungen sind die Belege von der Auswahl zu weit vom Modell entfernt, und der Abgleich wird unklar.
@@ -1149,7 +1150,7 @@ Zeit:
 ## Offene Fragen
 
 - Die Werte von `NAME_MATCH_MARGIN`, `NAME_ANCHOR_MAX` und `NAME_ANCHOR_RATIO` müssen an echten Modellen geprüft werden, insbesondere, wie oft der Abgleich `Unclear` meldet, wo der Anwender eine klare Zuordnung erwartet.
-- `PersistentMap` braucht ein eigenes Dokument wie die [Arena](arena.md), mit Messungen.
+- `PersistentMap` braucht ein eigenes Dokument wie die [Arena](arena.md), mit Messungen, insbesondere zu den Bitmasken-Knoten und den Kosten pro Feature.
 - Wie die Bounding Box für den Abgleich genau berechnet wird, sodass sie bitgenau reproduzierbar und billig ist.
 - Feature-Pattern: wie die Instanzen regenerieren und ihre Namen zu Kopien werden, im Einzelnen.
 - Wie Ursprung und x-Achse eines Sketches auf einem Face bestimmt werden, sodass sie Änderungen am Face überdauern. Davon hängt auch das [Koordinatensystem der Lage](#koordinatensystem-der-lage) ab.
