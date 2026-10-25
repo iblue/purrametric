@@ -1,6 +1,6 @@
 # Boolean
 
-Vereinigung, Differenz und Schnitt von Bodies. Der Boolean ist die Operation, auf der die meisten Features aufbauen (Extrude „mit Body vereinigen“, Cut, Split Body, später Trim mit Sheets), und das numerisch anspruchsvollste Stück des Kernels. Dieses Dokument beschreibt die Phasen, ihre Daten und Entscheidungen, die Methoden der Topologie, die er braucht, Namen, Fehler und Leistung. Was er von den Schichten darunter braucht, steht in [Bedarf an die Schichten darunter](#bedarf-an-die-schichten-darunter).
+Vereinigung, Differenz und Schnitt von Bodies. Der Boolean ist die Operation, auf der die meisten Features aufbauen ([Extrude](features.md#ergebnisarten) mit `Add`, `Remove` und `Intersect`, das [Boolean-Feature](features.md#boolean), später Split Body und Trim mit Sheets), und das numerisch anspruchsvollste Stück des Kernels. Dieses Dokument beschreibt die Phasen, ihre Daten und Entscheidungen, die Methoden der Topologie, die er braucht, Namen, Fehler und Leistung. Was er von den Schichten darunter braucht, steht in [Bedarf an die Schichten darunter](#bedarf-an-die-schichten-darunter).
 
 ```
 enum BoolOp
@@ -9,15 +9,24 @@ enum BoolOp
   Intersect   # Ziel ∩ Werkzeuge
 end
 
+class BooleanResult
+  BodyId bodies[]              # Die Bodies, die übrig bleiben
+  bool overlaps[]              # Je Werkzeug, gleicher Index wie tools: ob es mit den Bodies, gegen die es verarbeitet wurde,
+                               # Volumen teilt (siehe Klassifizieren)
+end
+
 extension World
-  def boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId[], BooleanError>
+  def boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BooleanResult, BooleanError>
     # Operanden sind Solids in derselben World. Ergebnis sind die Bodies, die übrig bleiben: einer, mehrere (ein Subtract kann ein
     # Teil in Stücke schneiden, ein Unite kann Bodies liefern, die sich nur berühren) oder keiner (alles weggeschnitten). Das Ziel
-    # behält seine ID und seinen Namen, wenn ein Stück übrig bleibt; die Werkzeuge werden verbraucht. Die Werkzeuge werden
-    # nacheinander in der Reihenfolge von tools verarbeitet (siehe Mehrere Werkzeuge). Phasen siehe unten.
+    # behält seine ID und seinen Namen, wenn ein Stück übrig bleibt; weitere Stücke heißen nach dem ersten Operanden, dessen Faces
+    # sie enthalten (siehe Zusammenbauen). Die Werkzeuge werden verbraucht. Die Werkzeuge werden nacheinander in der Reihenfolge
+    # von tools verarbeitet (siehe Mehrere Werkzeuge). Phasen siehe unten.
   end
 end
 ```
+
+`overlaps` sagt dem Feature, ob ein Werkzeug gewirkt hat, ohne dass es eine eigene geometrische Frage stellt: Ein Werkzeug, das ein Teil nur von außen berührt, entfernt bei `Subtract` nichts, und das Feature meldet das als Fehler (siehe [Ohne Wirkung ist ein Fehler](features.md#gemeinsame-regeln)). Bei `Unite` reicht es dafür nicht: Ein Werkzeug, das auf einem Face aufsitzt, teilt kein Volumen und wird trotzdem vereinigt; dort erkennt das Feature die Wirkung an den Namen der Bodies.
 
 Operanden sind zunächst Solids. Sheets als Werkzeug (Trim, Split Body, End Condition „Up to Face“) folgen auf demselben Gerüst; die Phasen ändern sich dafür nicht, nur die Auswahl in Phase 7. Der erste Verwender mit einem Sheet als Werkzeug ist der [Blend](blend.md#c-anheften), der seine Blend-Flächen mit den Phasen 1 bis 8 und einer eigenen, kombinatorischen Auswahl anheftet.
 
@@ -240,6 +249,8 @@ Liegt das Skalarprodukt innerhalb der Winkelauflösung bei null, liegt a auf dem
 
 **Aufliegende Gebiete** bekommen `On` mit der `Orientation` aus `CoincidentFaces`.
 
+**Überlappung.** Nach der Klassifikation steht fest, ob ein Werkzeug mit dem Ziel Volumen teilt: genau dann, wenn ein Gebiet des Werkzeugs `Inside` ist, ein Gebiet des Ziels `Inside` bezüglich des Werkzeugs oder ein aufliegendes Gebiet `Same`. Für zwei Solids ist das vollständig: Teilen sie Volumen, liegt ein Stück des Rands des einen im anderen, oder beide Ränder fallen dort zusammen. Berühren sie sich nur (gegenläufig aufliegende Faces, eine gemeinsame Edge, ein Punkt), ist keines der drei der Fall. Das Ergebnis kommt nach `BooleanResult.overlaps` des Werkzeugs, über alle Bodies, gegen die es verarbeitet wird, mit „oder“ verknüpft. Kosten: ein Vergleich pro Gebiet.
+
 ### 7 Zusammenbauen
 
 | `op` | Vom Ziel | Vom Werkzeug | Aufliegend, gleichläufig | Aufliegend, gegenläufig |
@@ -251,7 +262,7 @@ Liegt das Skalarprodukt innerhalb der Winkelauflösung bei null, liegt a auf dem
 1. **Auswählen:** Nicht gewählte Faces werden mit `remove_face!` gelöscht. Werkzeug-Stücke für `Subtract` werden mit `reverse_shell!` umgedreht (sie begrenzen danach Leerraum statt Material).
 2. **Zusammenfügen:** Für jedes Paar aus Schnitt-Edge und Gegenstück (bzw. Edge und Abschnitt), von dem beide Seiten noch Lanes haben, zusammen genau zwei: erst die Vertices der Gruppen an ihren Enden mit `merge_vertices!(keep = Vertex des Ziels)`, dann `merge_edges!(keep = Edge des Ziels)`. Die Edge des Ziels überlebt, weil das Ziel seine Namen behält. Kernel nehmen dagegen ohne Option die ältere Edge (`keep_target_edges`). Bei einem Abschnitt `OnEdge` bekommen die Lanes des Werkzeugs die PCurves aus `SectionPartner.pcurves`.
 3. **Nicht zusammenfügbar:** Ergäbe ein Paar mehr als zwei Lanes (zwei Solids berühren sich in einer Edge), wird es nicht zusammengefügt. Ebenso bleiben Gruppen getrennt, an denen keine zusammengefügte Edge endet (Berührung in einem Punkt).
-4. **Shells und Bodies:** Die gewählten Faces des Werkzeugs wandern mit `move_face!` in Shells des Ziels, dann `regroup_shells!`: Die Shells des Ergebnisses ergeben sich aus dem Zusammenhang der Faces über ihre Edges. Welche Shell äußere Shell welches Bodys ist und welche ein Hohlraum, entscheidet der Boolean geometrisch: ob eine Shell nach innen zeigt (Volumen mit Vorzeichen aus der Auswertung), und in welcher äußeren Shell ein Hohlraum liegt ([Punkt im Body](face-algorithmen.md#punkt-im-body) am inneren Punkt eines seiner Faces) und ordnet die Shells mit `add_body!` und `move_shell!`; leere Bodies werden mit `remove_body!` gelöscht. Das Ziel behält seine ID, wenn es ein Stück gibt, das Faces des Ziels enthält; weitere Stücke sind neue Bodies.
+4. **Shells und Bodies:** Die gewählten Faces des Werkzeugs wandern mit `move_face!` in Shells des Ziels, dann `regroup_shells!`: Die Shells des Ergebnisses ergeben sich aus dem Zusammenhang der Faces über ihre Edges. Welche Shell äußere Shell welches Bodys ist und welche ein Hohlraum, entscheidet der Boolean geometrisch: ob eine Shell nach innen zeigt (Volumen mit Vorzeichen aus der Auswertung), und in welcher äußeren Shell ein Hohlraum liegt ([Punkt im Body](face-algorithmen.md#punkt-im-body) am inneren Punkt eines seiner Faces) und ordnet die Shells mit `add_body!` und `move_shell!`; leere Bodies werden mit `remove_body!` gelöscht. Das Ziel behält seine ID, wenn es ein Stück gibt, das Faces des Ziels enthält; weitere Stücke sind neue Bodies. **Namen der Stücke:** Ein neues Stück bekommt mit `add_body!` den Namen des ersten Operanden in der Reihenfolge Ziel, dann `tools`, von dem es Faces enthält. Welche das sind, weiß der Boolean ohne Frage an die Geometrie: Jedes Face-Stück stammt aus genau einem Operanden, und der Boolean hat die Faces der Werkzeuge selbst umgehängt. So behält ein Body, den ein Unite nicht mit dem Ziel verbindet, seinen Namen, statt den des Ziels zu bekommen, und ein Werkzeug, das nichts berührt, bleibt als Body mit seinem eigenen Namen erkennbar (das nutzt Extrude mit `Add`). Mehrere Stücke mit demselben Namen unterscheidet das Feature am Ende ([Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)). Verworfen: alle Stücke nach dem Ziel zu benennen. Dann hieße ein unberührter Body nach einem Unite plötzlich wie das Ziel, und Referenzen auf ihn gingen verloren.
 5. **Berührungen prüfen:** Landen die beiden Seiten eines nicht zusammengefügten Paars aus Schritt 3 im selben Body, scheitert der Boolean mit `NotManifold`. Ebenso, wenn beide Faces eines nicht eingeprägten tangentialen Stücks bzw. Berührpunkts aus Phase 3 überleben und im selben Body landen, mit `Touching`. In verschiedenen Bodies ist beides erlaubt: Zwei Bodies, die sich berühren, sind zwei Bodies; was sie geometrisch verbindet, ist nicht gespeichert und gilt als unbekannt ([Was nicht gespeichert ist](toleranzen.md#was-nicht-gespeichert-ist)). Ein Unite zweier Würfel, die sich nur in einer Kante berühren, liefert also zwei Bodies; ein Subtract, das einen Hohlraum hinterlässt, der die Außenhaut tangential berührt, scheitert.
 
 **Kein Aufräumen.** Benachbarte Faces auf derselben Surface werden nicht vereinigt, ebenso Edges, die nach dem Boolean glatt ineinander übergehen. Das ist erlaubt.
@@ -320,7 +331,7 @@ Der Boolean braucht Methoden der World, die in der [Topologie](topologie.md#worl
 
 ## Namen
 
-Der Boolean erzeugt keine Faces, nur Stücke; alle Stücke tragen den Namen ihres Originals (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Neu sind Edges (die Schnittkurven) und Vertices; sie bekommen ihre Namen am Ende des Features aus den Faces, an denen sie liegen. Beim Zusammenfügen überleben Edge und Vertex des Ziels mit ihren Namen. Der Boolean braucht deshalb keinen Namens-Callback.
+Der Boolean erzeugt keine Faces, nur Stücke; alle Stücke tragen den Namen ihres Originals (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Neu sind Edges (die Schnittkurven) und Vertices; sie bekommen ihre Namen am Ende des Features aus den Faces, an denen sie liegen. Beim Zusammenfügen überleben Edge und Vertex des Ziels mit ihren Namen. Neue Bodies heißen nach dem ersten Operanden, dessen Faces sie enthalten ([Zusammenbauen](#7-zusammenbauen)). Der Boolean braucht deshalb keinen Namens-Callback.
 
 ## Fehler
 

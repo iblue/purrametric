@@ -183,7 +183,17 @@ Am Feature (Schicht Features):
 |---|---|---|---|
 | `ParameterError.RegionsFromDifferentSketches` | Extrude: Die aufgelösten Regions liegen in mehr als einem Sketch | `Name sketches[]` | Sketches nennen, Regions neu wählen lassen |
 | `ParameterError.EndOnWrongSide` | Extrude mit `UpToVertex`: Der Vertex liegt nicht auf der Seite, in die extrudiert wird, oder in der Ebene | `Name vertex`, `f64 distance` (mit Vorzeichen, in Richtung der Seite) | Vertex markieren, Richtung umkehren anbieten |
-| `ParameterError.LengthNotPositive` | `Blind(length)` bzw. `Symmetric(length)` mit `length` ≤ 0 | `f64 length` | Eingabe zurückweisen |
+| `ParameterError.LengthNotPositive` | Extrude: `Blind(length)` bzw. `Symmetric(length)` mit `length` ≤ 0; Fillet: `radius` ≤ 0 in einem Set | `f64 length` | Eingabe zurückweisen |
+| `ParameterError.EmptyScope` | Extrude mit `Add`, `Remove` oder `Intersect` ohne Referenz im Scope | – | Scope wählen lassen |
+| `ParameterError.NotSolid` | Extrude mit Scope, Boolean: Ein aufgelöster Body ist ein Sheet, der Boolean verarbeitet nur Solids | `Name body` | Body markieren, abwählen lassen |
+| `ParameterError.NoContact` | Extrude mit `Add`: Ein Werkzeug berührt keinen Body des Scope oder nur in einer Kante oder einem Punkt und bliebe ein eigener Body | `Name regions[]`: die Regions der Profile, deren Werkzeug getrennt bleibt | Regions markieren, Scope erweitern oder „neuer Body“ anbieten |
+| `ParameterError.NothingRemoved` | Extrude mit `Remove`, Boolean `Subtract`: Kein Werkzeug teilt Volumen mit einem Ziel (`BooleanResult.overlaps`), z. B. weil die Richtung vom Teil weg zeigt | – | Hinweis zeigen, Richtung umkehren anbieten |
+| `ParameterError.NoOverlap` | Extrude mit `Intersect`: Ein Body des Scope hat kein gemeinsames Volumen mit der Extrusion und würde gelöscht; Boolean `Intersect`: Die Bodies haben kein gemeinsames Volumen | `Name bodies[]` | Bodies markieren |
+| `ParameterError.TooFewBodies` | Boolean: `Unite` oder `Intersect` mit weniger als zwei Bodies, `Subtract` ohne Ziel oder ohne Werkzeug | `usize count`: Anzahl der aufgelösten Bodies der zu kurzen Liste | Weitere Bodies wählen lassen |
+| `ParameterError.BodyInBothRoles` | Boolean `Subtract`: Ein Body ist Ziel und Werkzeug | `Name body` | Body markieren, aus einer Liste entfernen lassen |
+| `ParameterError.NothingMerged` | Boolean `Unite`: Kein Body berührt einen anderen, es wurde nichts vereinigt | `Name bodies[]` | Bodies markieren |
+| `ParameterError.EdgeInTwoSets` | Fillet: Eine Edge kommt in zwei Sets mit verschiedenen Radien vor, ausdrücklich oder über ein Face | `Name edge`, `usize sets[]`: die Indizes der Sets | Edge markieren, ein Set korrigieren lassen |
+| `ParameterError.NothingToBlend` | Fillet: Keine Edge wurde verrundet, weil alle aus Face-Referenzen stammen und glatt oder Rand-Edges sind | – | Auswahl zurückweisen |
 | `ReferenceError.Ambiguous` | `Reference.new`: Das gewählte Objekt trägt irgendwo im Namen einen Schlüssel mit `ambiguous`, es ließe sich nicht verlässlich wiederfinden | – | Auswahl zurückweisen, ein anderes Objekt wählen lassen |
 | `ReferenceError.WrongKind` | Die Referenz hat eine andere Art, als das Feature an dieser Stelle braucht (Face statt Edge) | – | Objekt der richtigen Art wählen lassen |
 | `ReferenceError.Lost` | Kein Objekt des Zustands entspricht der Referenz | – | Referenz als verloren zeigen, neu wählen lassen |
@@ -205,9 +215,9 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `SweepError.TooShort` | `extrude!`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
 | `SweepError.Unnamed` | `extrude!`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
 | `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
-| `BlendError.LaminarEdge` | `blend!`: Die Edge hat nur eine Lane (Rand eines Sheets) | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
-| `BlendError.SlitEdge` | `blend!`: Beide Lanes der Edge liegen im selben Face (Schlitz), es gibt keine zwei Träger | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
-| `BlendError.SmoothEdge` | `blend!`: Die Faces sind entlang der ganzen Edge tangential, nichts zu verrunden | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.LaminarEdge` | `blend!`: Die Edge hat nur eine Lane (Rand eines Sheets); nicht bei einer Kette mit `skip_unblendable`, dort wird die Edge übergangen | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.SlitEdge` | `blend!`: Beide Lanes der Edge liegen im selben Face (Schlitz), es gibt keine zwei Träger; nicht bei `skip_unblendable` | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.SmoothEdge` | `blend!`: Die Faces sind entlang der ganzen Edge tangential, nichts zu verrunden; nicht bei `skip_unblendable` | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
 | `BlendError.CannotRunOut` | `blend!`: Chamfer oder Conic an einer Edge, deren Öffnung bei t `Smooth` wird; die Fase hätte dort keine Tiefe, der Kegelschnitt einen Pol (siehe [Blend in der Geometrie](geometrie.md#blend)) | `EdgeId edge`, `f64 t` | ja | Stelle markieren, Circular anbieten |
 | `BlendError.TooSmall` | `blend!`: Das Minimum eines Verlaufs liegt unter der Mindestgröße | `EdgeId edge` | ja | Radius bzw. Abstand vergrößern lassen |
 | `BlendError.ChainConflict` | `blend!`: Zwei Ketten setzen sich am Vertex tangential ineinander fort, mit verschiedenen Querschnitten | `VertexId vertex` | ja | Vertex markieren, Querschnitte angleichen lassen |

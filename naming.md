@@ -21,7 +21,7 @@ Ein Name besteht aus einem **Stamm** und **Gliedern**. Der Stamm sagt, was das O
 
 ```
 Extrude 1 · End(Region(Sketch 1) ‹Sketch 1: Twin, Bounded(Circle 1 Left)›)                        Deckel von Extrude 1
-Extrude 1 · End(Region(Sketch 1) ‹Sketch 1: Twin, Bounded(Circle 1 Left)›) ‹Cut 1: Piece, Rank 1›   eines der zwei Stücke, nachdem Cut 1 ihn geteilt hat
+Extrude 1 · End(Region(Sketch 1) ‹Sketch 1: Twin, Bounded(Circle 1 Left)›) ‹Extrude 2: Piece, Rank 1›   eines der zwei Stücke, nachdem Extrude 2 ihn geteilt hat
 ```
 
 Beim Auflösen vergleicht der Feature-Layer den Namen der Referenz mit den Namen der Objekte, die dieselbe Wurzel haben (der Name ohne alle Glieder). Das Ergebnis pro Objekt ist eine [Relation](#relation):
@@ -515,10 +515,10 @@ end
 
 ## Vergabe durch die Features
 
-**Namen hängen nur davon ab, was ein Feature erzeugt, nie davon, wie es umgesetzt ist.** Ein Cut kann ein Werkzeug bauen und abziehen oder Surfaces direkt zurechtschneiden, eine Verrundung arbeitet ohne Boolean. Würde die Umsetzung die Namen bestimmen, bräche jede Optimierung gespeicherte Referenzen.
+**Namen hängen nur davon ab, was ein Feature erzeugt, nie davon, wie es umgesetzt ist.** Ein Extrude mit `Remove` kann ein Werkzeug bauen und abziehen oder Surfaces direkt zurechtschneiden, eine Verrundung arbeitet ohne Boolean. Würde die Umsetzung die Namen bestimmen, bräche jede Optimierung gespeicherte Referenzen.
 
 1. **Operationen erfinden keine Namen.** Jedes neue Face bekommt seinen Namen vom Feature, als Parameter der Operation, z. B. eine Extrusion für jede Profilkurve den Namen ihrer Seitenfläche. Ohne Namen kann ein Face nicht angelegt werden. Teilen und Verschmelzen pflegt die Topologie, das Unterscheiden und die Namen der Edges und Vertices der Feature-Layer.
-2. **Der Erzeuger ist immer das Feature**, nie ein interner Aufruf einer Operation. Die Rolle beschreibt, was der Anwender sieht, nicht, womit eine Umsetzung arbeitet: Die Deckel eines Cut heißen `Start` und `End` wie bei Extrude, egal ob die Umsetzung einen Werkzeug-Body abzieht oder nicht.
+2. **Der Erzeuger ist immer das Feature**, nie ein interner Aufruf einer Operation. Die Rolle beschreibt, was der Anwender sieht, nicht, womit eine Umsetzung arbeitet: Die Deckel eines Extrude mit `Remove` heißen `Start` und `End` wie mit `NewBody`, egal ob die Umsetzung einen Werkzeug-Body abzieht oder nicht.
 3. **Quellen sind Namen**, z. B. die Sketch-Entity einer Seitenfläche oder die Edge einer Verrundungsfläche. `Name.created` behandelt sie als Menge.
 4. **Nie eine laufende Nummer in der Reihenfolge eines Algorithmus**, z. B. keine Nummer für Verrundungsflächen. Mehrere Objekte mit gleichem Namen unterscheidet der Feature-Layer am Ende des Features. Gespeicherte Nummern (Instanzen eines Patterns, Index in einer importierten Datei) sind erlaubt, als `Evidence::Stored`.
 5. **Was eine Operation nicht berührt, bleibt dasselbe Objekt.** Ein Face oder eine Edge darf nicht gelöscht und gleich wieder angelegt werden, sonst bekäme es einen neuen Namen.
@@ -527,7 +527,7 @@ end
 | Feature | Neue Faces: Rolle [Quellen] | Bemerkung |
 |---|---|---|
 | Extrude | `Side` [Entity], `Start` [Regions], `End` [Regions] | Pro Profil, also zusammenhängender Vereinigung der gewählten Regions, ein Deckel mit allen Regions des Profils als Quellen. Trägt eine Entity mehrere Stücke zum Rand bei, entstehen Twins. Bei offenem Profil als Sheet benennt das Feature auch die Rand-Edges: `StartEdge` [Entity], `EndEdge` [Entity], `SideEdge` [Entity am Ende des Profils]. |
-| Cut | `Side` [Entity], `Start` [Regions], `End` [Regions] | Rollen wie bei Extrude, Cut entfernt aber Material. Ein Ende, das durch alles geht oder außerhalb des Materials liegt, erzeugt kein Face. Liegt das Werkzeug ganz im Material (z. B. ein würfelförmiger Hohlraum in einer Kugel), bleiben `Start` und `End` beide. |
+| Extrude mit `Remove` oder `Intersect` | `Side` [Entity], `Start` [Regions], `End` [Regions] | Dieselben Namen wie mit `NewBody`, damit Referenzen das Umschalten der Ergebnisart überdauern (siehe [Extrude](features.md#extrude)); es gibt kein eigenes Cut-Feature. Ein Ende, das durch alles geht oder außerhalb des Materials liegt, erzeugt kein Face. Liegt das Werkzeug ganz im Material (z. B. ein würfelförmiger Hohlraum in einer Kugel), bleiben `Start` und `End` beide. |
 | Revolve | `Side` [Entity], bei weniger als 360° `Start` und `End` [Regions] | Eine Entity auf der Achse erzeugt kein Face. Ein revolved Cut, der Material entfernt (z. B. für Bohrungen, die die Anwendung als Hole anbietet), hat dieselben Rollen. |
 | Sweep | `Side` [Entity, Segment des Pfads], `Start`, `End` [Regions] | Geschlossener Pfad: keine Deckel |
 | Loft | `Side` [Entities aller Schnitte, die beitragen], `Start`, `End` | Loft auf einen Punkt: kein Deckel an diesem Ende |
@@ -602,23 +602,23 @@ Sketch 1 liegt auf Top und enthält Circle 1. Extrude 1 erzeugt einen Zylinder. 
 | Deckel | D = Extrude 1 · End(R) |
 | Kreis-Edge oben | Edge(M, D), am Ende von Extrude 1 vergeben |
 
-Cut 1 schneidet mit Circle 1 aus Sketch 2 auf Front durch alle. Der Kreis liegt so, dass die Bohrung eine Nut quer über den Deckel zieht. W ist die Wand der Nut, Cut 1 · Side(Sketch 2 / Circle 1).
+Extrude 2 mit `Remove` schneidet mit Circle 1 aus Sketch 2 auf Front durch alle. Der Kreis liegt so, dass die Bohrung eine Nut quer über den Deckel zieht. W ist die Wand der Nut, Extrude 2 · Side(Sketch 2 / Circle 1).
 
-| Objekt nach Cut 1 | Name | Warum |
+| Objekt nach Extrude 2 | Name | Warum |
 |---|---|---|
-| zwei Hälften des Deckels | D ‹Cut 1: Piece, Rank 1›, D ‹Cut 1: Piece, Rank 2› | Beide grenzen an M und W, die Umgebung ohne das Gemeinsame ist leer. Rang nach x von Sketch 1. |
-| zwei Bögen der Kreis-Edge oben | Edge(M, D) ‹Cut 1: Piece, Rank 1›, … Rank 2 | Die Stücke erben den Namen aus Extrude 1, obwohl D inzwischen Glieder trägt. Beide enden an W. |
-| zwei Geraden zwischen Deckel und Nut | Edge(D ‹…Rank 1›, W), Edge(D ‹…Rank 2›, W) | Neu in Cut 1, nach Schritt 3 aus den Hälften gebildet, verschieden durch die Hälften |
-| zwei Kurven zwischen Mantel und Nut, vorn und hinten | Edge(M, W) ‹Cut 1: Twin, Rank 1›, … Rank 2 | Neu und gleichnamig, beide berühren beide Hälften des Deckels, die Umgebung ohne das Gemeinsame ist leer. Rang nach y von Sketch 1. |
+| zwei Hälften des Deckels | D ‹Extrude 2: Piece, Rank 1›, D ‹Extrude 2: Piece, Rank 2› | Beide grenzen an M und W, die Umgebung ohne das Gemeinsame ist leer. Rang nach x von Sketch 1. |
+| zwei Bögen der Kreis-Edge oben | Edge(M, D) ‹Extrude 2: Piece, Rank 1›, … Rank 2 | Die Stücke erben den Namen aus Extrude 1, obwohl D inzwischen Glieder trägt. Beide enden an W. |
+| zwei Geraden zwischen Deckel und Nut | Edge(D ‹…Rank 1›, W), Edge(D ‹…Rank 2›, W) | Neu in Extrude 2, nach Schritt 3 aus den Hälften gebildet, verschieden durch die Hälften |
+| zwei Kurven zwischen Mantel und Nut, vorn und hinten | Edge(M, W) ‹Extrude 2: Twin, Rank 1›, … Rank 2 | Neu und gleichnamig, beide berühren beide Hälften des Deckels, die Umgebung ohne das Gemeinsame ist leer. Rang nach y von Sketch 1. |
 | Mantel, Nut | M und W, ohne Glied | Der Mantel bleibt zusammenhängend und behält seinen Namen. |
 
 Referenzen dahinter:
 
-- **Fillet 1 auf der Kreis-Edge oben, angelegt, bevor Cut 1 eingefügt wurde:** Die Referenz Edge(M, D) findet über die Faces zu M und D beide Bögen, beide `Inside`. Das Fillet verrundet beide.
-- **Offset Face auf dem Deckel, angelegt vor Cut 1:** trifft beide Hälften.
-- **Fillet 2 auf dem ersten Bogen, angelegt nach Cut 1:** Der Rang wird nie allein geglaubt. Der Abgleich vergleicht die Boxes der Bögen von damals mit denen von heute. Wandert die Nut ein wenig, bleibt die Zuordnung klar, und das Fillet trifft denselben Bogen (`Same`, nachgeführt). Wandert die Nut vom Deckel herunter, gibt es nur noch die ganze Kreis-Edge, `Contains`: Fillet 2 verrundet sie ganz.
+- **Fillet 1 auf der Kreis-Edge oben, angelegt, bevor Extrude 2 eingefügt wurde:** Die Referenz Edge(M, D) findet über die Faces zu M und D beide Bögen, beide `Inside`. Das Fillet verrundet beide.
+- **Offset Face auf dem Deckel, angelegt vor Extrude 2:** trifft beide Hälften.
+- **Fillet 2 auf dem ersten Bogen, angelegt nach Extrude 2:** Der Rang wird nie allein geglaubt. Der Abgleich vergleicht die Boxes der Bögen von damals mit denen von heute. Wandert die Nut ein wenig, bleibt die Zuordnung klar, und das Fillet trifft denselben Bogen (`Same`, nachgeführt). Wandert die Nut vom Deckel herunter, gibt es nur noch die ganze Kreis-Edge, `Contains`: Fillet 2 verrundet sie ganz.
 - **Sketch 3 auf einer Hälfte des Deckels (`One`):** trifft sie, und ohne Nut den ganzen Deckel.
-- **Tiefere Nut:** Ist der Kreis größer als der Zylinder, trennt Cut 1 ihn in zwei Bodies, Extrude 1 · Body() ‹Cut 1: Piece, Around(…)›, unterschieden durch ihre Faces. Ein Feature, das „den Body aus Extrude 1“ referenziert und `Many` nimmt (z. B. ein weiterer Cut), trifft beide. Der Mantel zerfällt in zwei Stücke, eines grenzt an den Deckel, das andere an den Boden: M ‹Cut 1: Piece, Around(D)› und M ‹Cut 1: Piece, Around(Extrude 1 · Start(R))›.
+- **Tiefere Nut:** Ist der Kreis größer als der Zylinder, trennt Extrude 2 ihn in zwei Bodies, Extrude 1 · Body() ‹Extrude 2: Piece, Around(…)›, unterschieden durch ihre Faces. Ein Feature, das „den Body aus Extrude 1“ referenziert und `Many` nimmt (z. B. ein weiteres Extrude mit `Remove`), trifft beide. Der Mantel zerfällt in zwei Stücke, eines grenzt an den Deckel, das andere an den Boden: M ‹Extrude 2: Piece, Around(D)› und M ‹Extrude 2: Piece, Around(Extrude 1 · Start(R))›.
 
 ## Namen
 
@@ -707,7 +707,7 @@ value class Name
   end
 
   def to_text(TokenNames names) -> String
-    # Lesbare Form, z. B. "Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(…)) ‹Cut 1: Piece, Rank 1›".
+    # Lesbare Form, z. B. "Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(…)) ‹Extrude 2: Piece, Rank 1›".
     # Numbered: "Extrude 3", mit owner "Sketch 1 / Line 3". Created: "creator · Rolle(Quellen)". Ein Glied: "‹Feature: Art, Evidence, Rank r›",
     # leeres Around und NO_RANK werden weggelassen, ambiguous als "Ambiguous" angehängt.
   end
@@ -950,8 +950,8 @@ Beispiele:
 
 | Referenz | Objekt | Relation |
 |---|---|---|
-| D | D ‹Cut 1: Piece, Rank 1› | `Inside` |
-| D ‹Cut 1: Piece, Rank 1› | D | `Contains` |
+| D | D ‹Extrude 2: Piece, Rank 1› | `Inside` |
+| D ‹Extrude 2: Piece, Rank 1› | D | `Contains` |
 | Edge(A ‹F: Piece, Around(X)›, B) | Edge(A ‹F: Piece, Around(Y)›, B) | `Disjoint` |
 | Edge(A, B) | Edge(A ‹F: Piece, …›, B ‹G: Piece, …›) | `Inside` |
 | Edge(A ‹F: Piece, …›, B) | Edge(A, B ‹G: Piece, …›) | `Overlaps` |
@@ -1036,7 +1036,7 @@ Warum 64 Bit: Bei 10⁶ Wurzeln im Index gibt es mit 64 Bit erwartet etwa 10¹²
 |---|---|---|
 | 1 | `Sketch` | Feature |
 | 2 | `Extrude` | Feature |
-| 3 | `Cut` | Feature |
+| 3 | `Cut` | Feature, reserviert und nicht vergeben: Material entfernt ein Extrude mit `Remove` (siehe [Extrude](features.md#extrude)) |
 | 4 | `Revolve` | Feature |
 | 5 | `Sweep` | Feature |
 | 6 | `Loft` | Feature |

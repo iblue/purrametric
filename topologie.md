@@ -186,7 +186,7 @@ Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen für das [Top
 
 Es gibt keinen globalen Zustand. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) sind unveränderlich und damit kein Zustand.
 
-**Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BodyId[], BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
+**Versionen sind unveränderlich, geschrieben wird in eine Arbeitskopie.** Eine World, die ein Zustand ist, wird nie mehr geändert. Ein Feature klont die World seines Eingangszustands (O(1), siehe [Arena](arena.md)) und lässt seine Operationen in den Klon schreiben. Operationen sind deshalb `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück, z. B. `world.boolean!(BodyId target, BodyId tools[], BoolOp op) -> Result<BooleanResult, BooleanError>`. Der Eingangszustand bleibt unversehrt, egal was in der Arbeitskopie passiert, auch bei einem Abbruch (siehe [Fehler](fehler.md#die-grenze)). Wer eine World außerhalb eines Features behalten will, klont sie, bevor er eine Operation ruft, wie bei `compact` (siehe [Wann verbraucht wird](pseudocode.md#wann-verbraucht-wird)).
 
 **IDs bleiben im Kernel.** Die öffentliche Schnittstelle bezeichnet Objekte mit [Namen](naming.md#namen), nie mit IDs. Öffentlich sind die Feature-Schicht (Bauteil, Features, Referenzen, Zustände), die Auswertung (Tessellierung, Massen, Abstände) und das Bearbeiten von Sketches; sie nehmen Namen an und geben Namen zurück. Operationen und Topologie, die mit IDs arbeiten, sind intern: Ein eigenes Feature, das eine Anwendung beisteuert, ist Code im Kernel und läuft in der Regenerierung. Warum: Eine ID gilt nur in einer Version, neue Objekte bekommen bei jeder Regenerierung andere, und nach `compact` oder einem [Neubau der Familie](naming.md#neubau-der-familie) sind alle anders. Ein Name meint über all das hinweg dasselbe Objekt. Was die Auswertung herausgibt, trägt deshalb Namen, z. B. ein Netz pro Face mit dem Namen des Face und seine Kanten mit den Namen der Edges (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)).
 
@@ -390,6 +390,14 @@ class World
     # Löscht den Body kaskadierend: seine Shells, deren Faces mit Loops und Lanes, dann Edges ohne Lanes und Vertices ohne Edges (siehe Löschen)
   end
 
+  def copy_body!(BodyId body) -> BodyId
+    # Neuer Body derselben Art mit einer Kopie jeder Shell, jedes Face, Loops, jeder Lane, Edge und jedes Vertex von body, in derselben
+    # Reihenfolge und mit denselben Verbindungen. Die Kopie teilt alle Geometrie (Surfaces, Curves, PCurves, Points) und übernimmt
+    # Namen, facing, direction, blend und Toleranzen. body bleibt unverändert. Für Features, die ein Werkzeug für mehrere Ziele
+    # brauchen, weil boolean! seine Werkzeuge verbraucht (siehe Gemeinsame Regeln in den Features).
+    # Rückgabe: der neue Body.
+  end
+
   def remove_face!(FaceId face)
     # Löscht das Face kaskadierend: Loops, Lanes (ausgetragen aus edge.lanes), dann Edges ohne Lanes und Vertices ohne Edges
   end
@@ -499,6 +507,14 @@ end
 ```
 
 `LoopSpec` und `LaneSpec` beschreiben einen Loop, bevor er angelegt ist. Sie enthalten keine IDs von Loops und Lanes, weil es diese erst nach `add_face!` gibt.
+
+#### Kopieren eines Bodys
+
+`copy_body!` ist die einzige Methode, die Topologie vervielfältigt. Sie ist rein kombinatorisch: Jedes Objekt wird einmal angehängt, eine Tabelle von alter auf neue ID pro Objektart schreibt die Verweise um. Dass die Kopie dieselben Namen trägt wie das Original, ist innerhalb eines Features erlaubt, wie beim Sheet in Extrude: Eine Kopie ist ein Werkzeug, das verbraucht wird, oder ihre Faces landen in einem anderen Body, und gleichnamige Objekte unterscheidet der Feature-Layer am Ende des Features ([Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)). Bleiben Original und Kopie unverändert im Zustand, ist das ein Bug (`DuplicateName`); kein Feature tut das, weil es dann keinen Grund für die Kopie gäbe.
+
+Verworfen: Geometrie mitkopieren. Geometrie ist unveränderlich und geteilt ([Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)), eine Kopie würde nur Speicher kosten und die exakten Fälle verhindern, die am geteilten Objekt erkennen, dass zwei Faces auf derselben Surface liegen.
+
+**Kosten:** O(Objekte des Bodys), bei der [realistischen World](arena.md#realistische-world) etwa 11 Objekte pro Face (1 Face, 1,2 Loops, 5 Lanes, 2,5 Edges, 1,6 Vertices) und 1,08 KB pro Face neuer Speicher in den Arenas, keine Geometrie. Mit etwa 0,5 µs pro Änderung der Arena sind das etwa 6 µs pro Face, für 20.000 Faces etwa 0,1 s. Dazu die Tabellen der IDs, eine Allokation pro Objektart, O(Objekte) groß, nach der Methode freigegeben.
 
 #### Faces teilen
 

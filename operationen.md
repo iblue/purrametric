@@ -203,7 +203,6 @@ Was `planar_sheet!` und `extrude!` voraussetzen, aber noch nicht spezifiziert is
 
 ## Offene Fragen
 
-- **Boolean:** Ein Extrude, das an einen vorhandenen Body anfügt, braucht einen Boolean Unite, ein Cut einen Subtract. Das Gerüst steht in [Boolean](boolean.md); bisher erzeugt Extrude nur neue Bodies.
 - **End Conditions „Up to Face“, „Up to Next“, „Through All“:** Kernel extrudieren über das Ziel hinaus und schneiden das Ergebnis am Face bzw. Body ab. Das braucht Boolean bzw. Trim.
 - **Draft:** Als eigene Operation, die Faces neigt, gemeinsam mit Offset Face und Move Face: Surfaces ersetzen, die betroffenen Edges und Vertices aus den Surfaces neu schneiden, die Topologie reparieren, wo Edges oder Faces verschwinden. Kernel fassen das als lokale Operationen zusammen. Bei Splines braucht die geneigte Seitenfläche einen Typ, den die Geometrie noch nicht hat. Alternativ ein Draft im Sweep über einen Offset des Profils.
 - **Thin Feature:** Extrude mit Wandstärke, braucht einen Offset des Profils.
