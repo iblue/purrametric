@@ -368,7 +368,7 @@ Die Namen kommen aus dem Eingangszustand, nicht aus der Arbeitskopie: `blend!` r
 
 **Mitgenommene Edges, die nicht verrundbar sind, übergeht der Blend.** Eine Referenz auf ein Face meint „alle Kanten dieses Face, die eine Kante sind“: nicht die glatten Übergänge zu einer vorhandenen Verrundung, nicht den Rand eines Sheets. Ob eine Edge glatt ist, entscheidet Phase A des Blends mit `CONVEXITY_SAMPLES`; das Feature fragt es nicht selbst, sondern markiert die Kette mit `skip_unblendable`. Eine ausdrücklich gewählte Edge, die nicht verrundbar ist, ergibt dagegen den Fehler des Blends (`SmoothEdge`, `LaminarEdge`, `SlitEdge`), weil der Anwender sie gemeint hat.
 
-**Optionen:** Ecken, Überlauf und die Reihenfolge bei gemischter Konvexität bleiben auf den Vorgaben des Blends. Ecken mit gleichen Radien werden Kugeln; Ecken mit ungleichen Radien brauchen den Setback-Patch, dessen Konstruktion `fill_patch` offen ist ([Offene Fragen im Blend](blend.md#offene-fragen)), und scheitern bis dahin mit `CornerFailed`.
+**Optionen:** Ecken, Überlauf und die Reihenfolge bei gemischter Konvexität bleiben auf den Vorgaben des Blends. Ecken mit gleichen Radien werden Kugeln, alle anderen eine [Eckfläche](geometrische-algorithmen.md#eckflache-eines-blends) mit Setbacks.
 
 `Unnamed` kann ein gültiges Feature nicht auslösen, alle übrigen Fehler von `blend!` schon.
 

@@ -490,9 +490,83 @@ end
 
 Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, die denselben Loop bauen, bekommen dieselben Zahlen, und [`Arena.diff`](arena.md#vergleichen) meldet keine Änderung, wo keine ist. Das Ausrichten liegt hier und nicht in `add_face!`, weil es Geometrie auswertet (die Periode der Surface, die Enden der PCurves), und die Topologie das nicht tut.
 
+## Eckfläche eines Blends
+
+Füllt den Ring an einer Ecke, an der Blends mit Setback enden ([B5 im Blend](blend.md#b-geometrie)), mit einer Fläche, die an jeder Seite G1 an ihren Nachbarn anschließt. Der Ring besteht aus höchstens 2k Seiten: k Querkurven, je eine Parameterlinie u = const eines Blends, und dazwischen Verbindungskurven auf den Faces, von denen jede entfällt, deren Enden zusammenfallen. Die Funktion ist auf diesen Fall zugeschnitten, nicht auf beliebige Löcher: Sie nutzt, dass Lage und Tangentialebene an jedem Punkt des Rands exakt bekannt sind, dass benachbarte Seiten an ihrem gemeinsamen Punkt dieselbe Tangentialebene haben (Blend und Träger schließen dort G1 an) und dass eine Ecke eine Kappe ist.
+
+```
+class CornerSide
+  Curve curve                   # Die Querkurve bzw. Verbindungskurve
+  f64 t0                        # Ihr Bereich im Ring
+  f64 t1
+  bool reversed                 # Der Ring durchläuft die Kurve von t1 nach t0
+  Surface neighbor              # Die Fläche jenseits der Seite: der Blend bzw. das Face, an das G1 angeschlossen wird
+  Facing facing                 # Wie die Normale von neighbor zum Material liegt; die Normale aus dem Material heraus geht ein
+  PCurve on_neighbor            # curve auf neighbor, im Parameter von curve: bei einer Querkurve die Parameterlinie, bei einer
+                                # Verbindungskurve die PCurve ihrer Kurve auf Fläche
+end
+
+class CornerPatch
+  NurbsSurface surface          # Kubisch, ein Höhenfeld über der Ebene der Ecke (siehe unten)
+  PCurve pcurves[]              # Je Seite die Kurve auf surface, im Parameter der Kurve
+  f64 deviation                 # Größte gemessene Abweichung des Rands von surface, für die Toleranz der Edges
+
+  def new(CornerSide sides[]) -> Result<CornerPatch, CornerError>
+    # Vorbedingungen: mindestens drei Seiten; jede endet höchstens die Toleranz ihrer Ecke vom Anfang der nächsten entfernt;
+    # die Ecke liegt links des Rings, von der Seite der Normalen der Nachbarn aus gesehen; an jedem Punkt, an dem zwei Seiten
+    # zusammenstoßen, haben ihre Nachbarn dieselbe Tangentialebene. Siehe Ablauf.
+  end
+end
+
+enum CornerError
+  Tilted(Vec3 at)               # Eine Normale der Definition oder eines Nachbarn am Rand ist um mehr als CORNER_MAX_TILT gegen die
+                                # Ebene der Ecke geneigt: Die Ecke ist kein Höhenfeld über ihr
+  RingNotSimple                 # Der in die Ebene projizierte Ring schneidet sich selbst
+  NotConverged                  # Der Fit erreicht die Genauigkeit nicht innerhalb von FIT_MAX_SPANS
+end
+```
+
+### Ablauf
+
+1. **Bänder.** Für jede Seite i ist C_i(s), s ∈ [0, 1], ihre Kurve in Richtung des Rings, linear auf [t0, t1] abgebildet, und N_i(s) die Normale ihres Nachbarn aus dem Material heraus bei `on_neighbor`. Das Band ist R_i(s, d) = C_i(s) + d · |C_i′(s)| · m_i(s) mit m_i = (N_i × C_i′) / |N_i × C_i′|, der Richtung in die Ecke hinein in der Tangentialebene des Nachbarn, wie [`LaneRef.inward`](orientierte-geometrie.md#methoden). Der Faktor |C_i′| gibt dem Band quer zur Seite dieselbe Länge wie entlang, passend zum Parameterraum unten.
+2. **Exakte Definition: das Patch von Kato** über ein regelmäßiges n-Eck P mit Seitenlänge 1 als Parameterraum: S(p) = Σ_i R_i(s_i(p), d_i(p)) · B_i(p) mit d_i dem Abstand von p zur Geraden der Seite i, s_i = d_{i−1} / (d_{i−1} + d_{i+1}) und B_i = Π_{j≠i} d_j² / Σ_k Π_{j≠k} d_j². Es nimmt an jeder Seite die Lage und die Tangentialebene seines Bands an: Auf der Seite i ist B_i = 1, und die quadratischen Abstände lassen die übrigen B_j dort mit ihrer ersten Ableitung verschwinden. Weil benachbarte Bänder an ihrem gemeinsamen Punkt denselben Punkt und dieselbe Tangentialebene haben, sind Lage und Tangentialebene an den Ecken des Rings stetig (Kato 1991, „Generation of N-sided surface patches with holes“; Salvi, Várady, Rockwood 2014, „Ribbon-based transfinite surfaces“). An den Ecken von P sind die B_i nur als Grenzwert definiert; ausgewertet wird dort nicht, weil die Ränder selbst aus den Kurven kommen.
+3. **Ebene der Ecke.** n ist die normierte Summe der Normalen N_i an den Anfängen aller Seiten, in der Reihenfolge der Seiten; o der Mittelwert dieser Punkte; e1, e2 ergänzen n zu einem rechtshändigen Frame (`Frame.new(o, n, x)` mit x der Richtung von o zum Anfang der ersten Seite, projiziert). Jeder Punkt X hat in der Ebene die Koordinaten (u, v) = ((X − o) · e1, (X − o) · e2) und die Höhe h = (X − o) · n.
+4. **Höhenfeld.** Gefittet wird nur die Höhe h(u, v) als kubischer Spline über dem Rechteck, das die Projektionen der Seiten (aus ihren Boxen) umfasst; die Fläche ist S(u, v) = o + u · e1 + v · e2 + h(u, v) · n. Als NURBS: die Kontrollpunkte o + ū_i · e1 + v̄_j · e2 + h_ij · n mit ū_i, v̄_j den Greville-Abszissen der Knoten, weil ein B-Spline mit Kontrollpunkten an den Greville-Abszissen lineare Funktionen exakt wiedergibt. Daten:
+   - **Inneres:** S(p) an den Knoten eines Dreiecksgitters in P, so fein, dass auf jeden Span des Fits in jeder Richtung mindestens `FIT_SAMPLES_PER_SPAN` Punkte fallen; halbiert der Fit Spans, wird das Gitter mit verfeinert.
+   - **Rand:** je Seite `FIT_SAMPLES_PER_SPAN` Punkte je Span, den sie quert: die Höhe von C_i (Lage) und die Steigung aus N_i, h_u = −(N_i · e1) / (N_i · n) und h_v = −(N_i · e2) / (N_i · n) (G1). Die Gleichungen für die Steigung werden mit L multipliziert, der Diagonale des Rechtecks, damit alle Residuen Längen sind.
+5. **Lösen** mit `LeastSquares` der [Numerik](numerik.md#kleinste-quadrate). Ein Kontrollpunkt, auf dessen Träger kein Datenpunkt fällt, wirkt nicht auf das Face; er wird danach so gesetzt, dass die zweiten Differenzen des Netzes bei ihm verschwinden, mit den übrigen als Randwerten (das Netz läuft dort linear weiter, die Fläche ist für ihre [Fortsetzung](geometrie.md#fortsetzung) glatt).
+6. **Prüfen und verfeinern** wie beim [Fit](geometrie.md#fit): Jedes Residuum, auch das der Steigung mal L, höchstens `FIT_ACCURACY`; ein Span mit einem größeren wird halbiert, und es geht bei 4 weiter. Mehr als `FIT_MAX_SPANS` Spans: `NotConverged`. Begonnen wird mit `CORNER_START_SPANS` Spans je Richtung.
+7. **Kappe prüfen.** Jede Normale N_i an den Punkten des Rands und jede Normale der Definition an den Punkten des Gitters hat mit n einen Winkel unter `CORNER_MAX_TILT`, sonst `Tilted` an dieser Stelle. Die projizierten Seiten schneiden sich nur an ihren gemeinsamen Enden (Schnitt zweier Kurven in der Ebene, siehe [Schnitt zweier Curves](#schnitt-zweier-curves)), sonst `RingNotSimple`. Diese Prüfung läuft vor dem Fit, an den Punkten des ersten Gitters, und noch einmal an denen des letzten.
+8. **PCurves:** die Projektion jeder Kurve in die Ebene, (u(t), v(t)), im Parameter der Kurve. Exakt, wo die Projektion einen Typ mit demselben Parameter ergibt (Line → Line2, NurbsCurve → NurbsCurve2 aus den projizierten Kontrollpunkten mit denselben Gewichten), sonst ein Fit mit `FIT_ACCURACY` (z. B. ein Circle, dessen Projektion eine Ellipse mit verschobenem Parameter ist). `deviation` ist das größte Residuum der Lage am Rand.
+
+Die Normale der Fläche ist S_u × S_v = n − h_u · e1 − h_v · e2 bis auf positive Faktoren, nie null und mit positiver Komponente entlang n. Das Höhenfeld ist also regulär und eindeutig über der Ebene, durch seine Bauart; Schritt 7 prüft nur, dass die exakte Definition es auch ist. Weil n aus den Normalen aus dem Material heraus gebildet ist, zeigt die Normale der Fläche ebenfalls aus dem Material heraus: Das Face bekommt `Outward`.
+
+### Warum so
+
+- **Exakte Definition, gespeichert als Fit**, wie bei der [BlendSurface](geometrie.md#blend) und der [IntersectionCurve](geometrie.md#intersectioncurve). Das Innere legt das Patch von Kato fest, nicht eine Energie: deterministisch, ohne Gewichte, und an jeder Seite mit genau der Tangentialebene des Nachbarn. Gespeichert wird eine `NurbsSurface`, für die alles gilt, was es für NURBS gibt: Fortsetzung, Box, Normalenkegel, Schnitte, Export.
+- **Ein Höhenfeld** macht den Parameterraum eindeutig und die Fläche regulär, ohne dass das geprüft werden muss, und es reduziert den Fit auf eine skalare Funktion. Eine Ecke ist eine Kappe; was kein Höhenfeld über der gemittelten Ebene ist, ist eine Ecke, die ohnehin keine glatte Eckfläche verträgt.
+- **Ein Face pro Ecke**, wie bei Kerneln.
+
+Verworfen:
+
+- **Eine n-seitige prozedurale Fläche als eigener Typ.** Ihr Parameterraum ist ein n-Eck, nicht das Rechteck, das `domain`, die Fortsetzung, die Bernstein-Formen für Box und Kegel und die PCurves voraussetzen; jede dieser Stellen bräuchte einen zweiten Weg. Die exakte Definition ist hier dieselbe Art Patch, aber nur als Ziel des Fits.
+- **Setback-Split in Vierecke** nach Várady und Rockwood. Exakt darstellbar, aber 2k Faces pro Ecke mit glatten Edges dazwischen, und G1 zwischen den inneren Vierecken verlangt eigene Konstruktionen an der Mitte.
+- **Eine Plate-Fläche mit minimaler Energie.** Das Innere hinge von einer Energie und ihren Gewichten ab, und Rand und Tangenten wären nur Nebenbedingungen einer Minimierung statt exakt vorgegebener Bänder.
+- **Das Patch von Charrot und Gregory** statt Kato. Es mischt Interpolanten an den Ecken des Rings und braucht dort verträgliche Twists, also gemischte zweite Ableitungen der Nachbarn, die bei einer Querkurve und einer Verbindungskurve nicht zueinander passen; Gregory behebt das mit rationalen Korrekturen. Kato mischt die Bänder der Seiten und braucht an den Ecken nur die gemeinsame Tangentialebene, die der Blend garantiert.
+
+### Kosten
+
+Mit n Seiten und m Spans je Richtung des Fits: Das Gitter hat etwa (`FIT_SAMPLES_PER_SPAN` · m)² Punkte, jeder kostet n Bänder (eine Auswertung von Kurve und Normale des Nachbarn je Band) und O(n²) für die B_i. Der Fit ist ein dünn besetztes Problem kleinster Quadrate mit (m + 3)² Unbekannten; bei m = 8 und n = 6 sind das etwa 4.000 Punkte, 24.000 Bänder und 121 Unbekannte, einige ms, einmal je Ecke. Allokationen: das Gitter und das System, einmal je Fit.
+
+### Konstanten
+
+| Konstante | Wert | Bedeutung | Warum dieser Wert |
+|---|---|---|---|
+| `CORNER_MAX_TILT` | 75° (5π/12) | Größter Winkel einer Normale der Ecke gegen die Normale n ihrer Ebene | Die Steigung des Höhenfelds ist der Tangens dieses Winkels, bei 75° etwa 3,7. Darüber wird der Fit steil, seine Spans müssen klein werden, und die Gleichungen für die Steigung werden schlecht konditioniert (1 / (N · n) wächst gegen unendlich). Eine Würfelecke liegt bei 54,7° (arccos(1/√3)), eine Ecke mit vier Kanten an einer flachen Pyramide darunter; eine Ecke, deren Nachbarn sich um mehr als 150° gegeneinander neigen, ist eine Schneide und keine Kappe. Hängt nicht vom Maßstab ab. |
+| `CORNER_START_SPANS` | 4 | Spans je Richtung, mit denen der Fit der Eckfläche beginnt | Eine Eckfläche ist eine glatte Kappe zwischen n ≤ 2k Seiten; vier kubische Spans geben jeder Seite und dem Inneren Freiheit, bevor die Verfeinerung nach Fehler übernimmt. Weniger hieße fast immer einen zusätzlichen Durchlauf, mehr unnötige Unbekannte bei kleinen Ecken. |
+
 ## Offene Fragen
 
 - Unterteilung entlang eines bekannten tangentialen Asts (z. B. zwei Faces, die sich entlang einer Edge aus `known` berühren): Die Normalenkegel überlappen sich dort bis zur Mindestgröße, und die Zahl der Paare wächst mit der Länge des Asts geteilt durch die Mindestgröße. Offen, wie die Umgebung des bekannten Asts aus dem Test der Kegel herausgenommen wird; bis dahin begrenzt `SUBDIVISION_MAX_PAIRS`.
 - Ob `DISTANCE_SAMPLES` reicht, insbesondere für prozedurale Typen. Eine Frage an die Tests. Für NURBS hohen Grads sorgt die Teilung der Spans dafür, dass die Annahme dieselbe bleibt wie für kubische.
 - `Curve.on_plane` für prozedurale Curves (IntersectionCurve, SurfaceCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
-- Bedarf aus dem [Blend](blend.md#b-geometrie): `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` füllt einen Ring aus Kurven mit einer NURBS-Fläche, die an jeder Seite G1 an die angegebene Fläche anschließt, für Eckflächen. Wie gefüllt wird, ist offen: Coons- bzw. Gregory-Konstruktion mit anschließendem Fit, Setback-Split in Vierecke, oder Minimierung einer Energie.
