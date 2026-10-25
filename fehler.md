@@ -47,7 +47,8 @@ enum FeatureError
   Parameter(ParameterError error)                # Die Parameter des Features passen nicht zusammen oder zum Modell
   Reference(usize index, ReferenceError error)   # Referenz Nummer index ließ sich nicht auflösen
   Operation(OperationFailure failure)            # Eine Operation ist gescheitert
-  Sketch(SketchError error)                      # Das Sketch-Feature konnte seinen Sketch nicht lösen (NotConverged, Overconstrained)
+  Sketch(SketchError error)                      # Das Sketch-Feature konnte seinen Sketch nicht lösen oder seine Regions nicht bilden,
+                                                 # oder ein Feature konnte aus den gewählten Regions keine Profile bilden
   Check(CheckFailure failure)                    # Das Ergebnis hat die Mindestgröße nicht eingehalten
   Internal(BugReport report)                     # Ein Bug im Kernel, an der Grenze gefangen
 end
@@ -244,7 +245,7 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `BooleanError.Touching` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Zwei Faces desselben Bodys berühren sich im Ergebnis ohne gemeinsame Edge, z. B. ein Hohlraum, der die Außenhaut tangential berührt | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
 | `BooleanError.IntersectionFailed` | Ein Schnitt eines Kandidatenpaars konvergiert nicht (`NotConverged`), zwei Surfaces liegen ohne Edges am Rand aufeinander (`Coincident`), oder sie berühren sich entlang einer Kurve, die niemand kennt (`Tangential`) | `CandidatePair pair`, `IntersectionError why` | ja | beide Objekte und die Stelle markieren |
 
-Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommen nur `NotConverged` und `Overconstrained` an, als `FeatureError.Sketch`, der Rest beim Bearbeiten in der UI):
+Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten) und von `regions` und `profiles`; als `FeatureError.Sketch` kommen über das Sketch-Feature `NotConverged`, `Overconstrained` und die Fehler von `regions` an, über Extrude und die anderen Features mit Profilen die von `profiles`, der Rest beim Bearbeiten in der UI):
 
 | Fehler | Wann | Trägt | Was die UI damit tut |
 |---|---|---|---|
@@ -252,10 +253,13 @@ Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketc
 | `NotConverged` | Der Solver hat keine Lösung gefunden | `Name? worst`: der Constraint mit dem größten Residuum am Ende | Constraint markieren |
 | `Unknown` | Ein Name bezeichnet kein Objekt dieses Sketches | `Name name` | Eingabe zurückweisen; ein Fehler der Anwendung |
 | `WrongEntityKind` | Die Entity hat nicht die Art, die der Constraint bzw. die Operation braucht, z. B. ein Kreis bei `Parallel` | `Name entity` | Eingabe zurückweisen |
-| `Degenerate` | Die Operation machte eine Entity entartet, z. B. `merge_points` mit beiden Enden einer Linie | `Name entity` | Operation ablehnen |
+| `Degenerate` | Die Operation machte eine Entity entartet, z. B. `merge_points` mit beiden Enden einer Linie; bei `regions` ergibt eine Entity in der gelösten Lage keine gültige Curve (Länge oder Radius unter der linearen Auflösung, Spline mit Spitze) | `Name entity` | Operation ablehnen bzw. Entity markieren |
 | `NotOnEntity` | `split`: Der Punkt liegt nicht auf der Entity | `Name point`, `Name entity` | Punkt zurückweisen |
 | `NoIntersection` | `trim` bzw. `extend`: kein Schnittpunkt mit einer anderen Entity bzw. mit `target` | `Name entity` | Operation ablehnen |
-| `PlanarOnly` | `regions` auf einem räumlichen Sketch | – | Funktion nicht anbieten |
+| `PlanarOnly` | `regions` bzw. `profiles` auf einem räumlichen Sketch | – | Funktion nicht anbieten |
+| `IntersectionFailed` | `regions`: Der Schnitt zweier Entities konvergiert nicht, oder sie berühren sich an einem Knoten bis zur zweiten Ordnung, ohne als aufliegend erkannt zu sein (siehe [Regions](sketch.md#regions)) | `Name a`, `Name b` | beide Entities markieren |
+| `Crowded` | `regions`: End- und Schnittpunkte liegen so dicht beieinander, dass sie weder ein Punkt noch getrennt sind | `Name entities[]` | Entities markieren, Punkte zusammenlegen oder trennen lassen |
+| `BelowMinimumSize` | `profiles`: Ein Stück des Rands eines Profils ist kürzer als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), z. B. weil sich zwei Linien knapp neben einem Endpunkt schneiden | `Name entities[]` | Entities markieren |
 | `SpatialOnly` | Ein Constraint, der nur räumlich gilt (`AlongZLine`, `AlongZPoints`, `ZDistance`), in einem ebenen Sketch | `Name constraint` | Constraint nicht anbieten |
 | `InvalidSpline` | `add_entity`: Grad, Knoten oder Gewichte einer Spline verletzen die [Invarianten der NURBS](nurbs.md#invarianten), z. B. ein Knoten mit Krümmungssprung | `NurbsError error` | Eingabe zurückweisen; die UI bietet nur gültige Knoten an |
 

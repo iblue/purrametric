@@ -69,7 +69,7 @@ Preis: Die x-Achse wechselt an der Schwelle zwischen „parallel zu Z“ und „
 1. **Ebene:** Bei `OnFace` die Referenz mit `One` auflösen; ist die Surface des Face keine Plane, `Parameter(NotPlanarFace)`. Treffer mit derselben Surface (Stücke eines geteilten Face) sind dieselbe Ebene.
 2. **Frame** nach der Regel oben; der Sketch bekommt ihn als `frame`. Seine Koordinaten sind die des Sketches und ändern sich dadurch nicht.
 3. **Lösen:** `sketch.solve`, ausgehend vom gespeicherten Zustand. Scheitert es, `FeatureError.Sketch` mit `NotConverged` oder `Overconstrained` (siehe [Verzeichnis](fehler.md#ungultige-operationen)).
-4. **Regions:** bei einem ebenen Sketch `regions` des gelösten Sketches.
+4. **Regions:** bei einem ebenen Sketch `regions` des gelösten Sketches ([Regions](sketch.md#regions)). Scheitert es, `FeatureError.Sketch` mit dem Fehler.
 5. **Zustand:** `ctx.state.sketches` bekommt den `SketchEntry` mit Name, gelöstem Sketch und Regions. Die World ändert sich nicht.
 6. **Benennen:** `ctx.finish!`; es gibt nichts Neues in der World, die Namen des Sketches vergibt der Sketch selbst ([Sketch im Naming](naming.md#sketch)).
 
@@ -128,7 +128,7 @@ Längen sind fertige Zahlen. Ausdrücke mit Variablen des Bauteils wertet die An
 
 1. **Regions auflösen:** Jede Referenz in `regions` wird mit `Many` aufgelöst. Alle Treffer müssen Regions desselben ebenen Sketches sein, sonst schlägt das Feature mit `Parameter(RegionsFromDifferentSketches)` fehl.
 2. **Scope auflösen:** Bei `Add`, `Remove` und `Intersect` nach den [gemeinsamen Regeln](#gemeinsame-regeln) zu einer Liste `targets`. Ohne Referenz in `scope`: `Parameter(EmptyScope)`.
-3. **Profile bilden:** Benachbarte Regions werden zu einem Profil zusammengefasst, ihr gemeinsamer Rand fällt weg. Jedes Profil ist eine Menge von Loops aus Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches. Das liefert `Sketch.profiles` (siehe [Profile für Features](sketch.md#profile-fur-features)).
+3. **Profile bilden:** Benachbarte Regions werden zu einem Profil zusammengefasst, ihr gemeinsamer Rand fällt weg. Jedes Profil ist eine Menge von Loops aus Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches. Das liefert `Sketch.profiles` (siehe [Profile für Features](sketch.md#profile-fur-features)); scheitert es, z. B. an einem Stück unter der Mindestgröße, `FeatureError.Sketch` mit dem Fehler.
 4. **Richtung:** `n` ist die z-Achse des Sketches, mit `flip` umgekehrt.
 5. **Längen:** Aus `extent` werden die Abstände `a` und `b` des Anfangs und des Endes entlang `n` berechnet, mit `a < b`:
 

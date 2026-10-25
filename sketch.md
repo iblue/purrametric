@@ -92,13 +92,8 @@ class Sketch
 
   def regions -> Result<Region[], SketchError>
     # Berechnet die geschlossenen Bereiche aus allen Entities, die keine Konstruktionsgeometrie sind, und benennt sie (siehe Naming).
-    # Nur bei ebenen Sketches, sonst PlanarOnly.
+    # Nur bei ebenen Sketches, sonst PlanarOnly. Algorithmus und die Klasse Region siehe Regions.
   end
-end
-
-class Region
-  Name name       # Siehe Sketch im Naming
-  Bound bounds[]  # Begrenzende Entities mit der Seite, auf der die Region liegt, auch die der Löcher
 end
 
 enum SketchObject
@@ -109,7 +104,7 @@ enum SketchObject
 end
 ```
 
-`Frame` ist das Koordinatensystem der [Geometrie](geometrie.md#analytische-geometrie), hier rechtshändig (`Frame.new`): z ist die Normale der Ebene, x und y die Achsen des Sketches. Den Rand von Regions liefert `profiles` (siehe [Profile für Features](#profile-fur-features)). Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
+`Frame` ist das Koordinatensystem der [Geometrie](geometrie.md#analytische-geometrie), hier rechtshändig (`Frame.new`): z ist die Normale der Ebene, x und y die Achsen des Sketches. Wie Regions entstehen, steht unter [Regions](#regions), den Rand gewählter Regions für ein Feature liefert `profiles` (siehe [Profile für Features](#profile-fur-features)). Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
 
 ### SketchPoint
 
@@ -193,7 +188,7 @@ class ControlPointSplineEntity<P>
 end
 ```
 
-Die Klassen tragen das Suffix `Entity`, weil sie Solver-Objekte mit Verweisen auf Punkte sind und nicht die unveränderlichen Kurven der [Geometrie](geometrie.md) (`Line`, `Circle`, …), in die sie für Regions und Profile übersetzt werden. Verschiedene Dinge heißen verschieden.
+Die Klassen tragen das Suffix `Entity`, weil sie Solver-Objekte mit Verweisen auf Punkte sind und nicht die unveränderlichen Kurven der [Geometrie](geometrie.md) (`Line`, `Circle`, …), in die sie für Regions und Profile übersetzt werden ([Kurven der Entities](#kurven-der-entities)). Verschiedene Dinge heißen verschieden.
 
 Bei räumlichen Sketches ist `normal` eines Kreises eine Unbekannte des Solvers (ein Einheitsvektor).
 
@@ -356,6 +351,7 @@ Warum nicht nach jedem Lösen: Rang, Nullraum und Redundanz hängen von der Stru
 | Gauß-Newton mit minimaler Norm, Gewichten, Dämpfung und Schrittweitensteuerung, generisch über eine Funktion, die Residuen und Jacobi-Matrix liefert (Callback) | Numerik |
 | Basisfunktionen eines Knotenvektors mit Ableitungen nach t, für Splines | Geometrie |
 | Schnitte von Kurven (für `trim`, `extend` und `regions`) | Geometrische Algorithmen |
+| Regions: Kurven der Entities, Graph, Zyklen, Verschachtelung, Namen; Profile | Sketch |
 | Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen, Ableitungen in zwei Stufen (Entity und Constraint), Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
 
 Der Solver der Numerik weiß nichts von Sketches. Er bekommt die Residuen über einen Callback (siehe [Callbacks](pseudocode.md#callbacks)) und kann deshalb auch für andere Gleichungssysteme verwendet werden.
@@ -419,7 +415,11 @@ enum SketchError
   Degenerate(Name entity)                             # Die Operation machte die Entity entartet, z. B. merge_points mit beiden Enden einer Linie
   NotOnEntity(Name point, Name entity)                # split: Der Punkt liegt nicht auf der Entity
   NoIntersection(Name entity)                         # trim bzw. extend: kein Schnittpunkt mit einer anderen Entity bzw. mit target
-  PlanarOnly                                          # regions auf einem räumlichen Sketch
+  PlanarOnly                                          # regions bzw. profiles auf einem räumlichen Sketch
+  IntersectionFailed(Name a, Name b)                  # regions: Der Schnitt zweier Entities konvergiert nicht, oder sie berühren sich an einem
+                                                      # Knoten bis zur zweiten Ordnung, ohne als aufliegend erkannt zu sein
+  Crowded(Name entities[])                            # regions: End- und Schnittpunkte liegen so dicht, dass sie weder ein Punkt noch getrennt sind
+  BelowMinimumSize(Name entities[])                   # profiles: Ein Stück des Rands ist kürzer als die Mindestgröße
   SpatialOnly(Name constraint)                        # Ein Constraint, der nur räumlich gilt, in einem ebenen Sketch
   InvalidSpline(NurbsError error)                     # add_entity: Grad, Knoten oder Gewichte einer Spline verletzen die Invarianten der NURBS
 end
@@ -464,6 +464,101 @@ Beim Ziehen eines Punkts kommt nichts in die History. Die Ergebnisse von `drag` 
 
 Der Kernel braucht nur den fertigen Sketch, nicht die History. Beim Verlassen des Sketches, oder wenn ein Feature neu gebaut werden muss, bekommt er den aktuellen Sketch mit seinen gelösten Koordinaten. Er löst ihn noch einmal. Weil die gelösten Koordinaten die Startwerte sind und der Solver deterministisch ist, kommt dasselbe heraus. Eine Abweichung ist ein Fehler (z. B. verschiedene Versionen).
 
+## Regions
+
+Eine Region ist ein zusammenhängendes Gebiet der Ebene, das die Entities eines ebenen Sketches begrenzen, ohne dass eine von ihnen hindurchläuft: die Fläche eines Rechtecks, jede der beiden Hälften eines Kreises, durch den eine Linie läuft, der Ring zwischen zwei Kreisen. `regions` berechnet sie aus dem gelösten Sketch, das Sketch-Feature bei jeder Regenerierung und die UI beim Bearbeiten, mit demselben Code und deshalb mit denselben Namen. Verwendet werden alle Entities außer der Konstruktionsgeometrie und den `PointEntity`.
+
+Das Verfahren ist das übliche für ein Arrangement von Kurven in der Ebene: Kurven an ihren Schnittpunkten teilen, einen ebenen Graphen bilden, an jedem Knoten die Kanten nach ihrem Winkel ordnen und die Ränder der Gebiete als Zyklen verfolgen. Jedes Gebiet liegt links seines Rands.
+
+```
+class Region
+  Name name               # Siehe Sketch im Naming
+  Bound bounds[]          # Begrenzende Entities mit der Seite, auf der die Region liegt, auch die der Löcher; sortiert wie Evidence::Bounded
+  SketchLoop loops[]      # Der Rand: zuerst die äußere Kontur gegen den Uhrzeigersinn (von +z gesehen), dann die Löcher im Uhrzeigersinn.
+                          # Ein Segment je Kante des Graphen, auch wo eine Entity an einem Knoten weiterläuft (siehe profiles).
+  Box3 box                # Box der äußeren Kontur, in Koordinaten des Sketches
+end
+```
+
+Alle Entscheidungen über Lage fallen mit der [linearen Auflösung](toleranzen.md#globale-genauigkeit) als Toleranz. Das passt zu `planar_sheet!`, das an jeder Ecke höchstens die lineare Auflösung Abstand erlaubt ([Ebenes Sheet](operationen.md#ebenes-sheet)), und liegt eine Zehnerpotenz über der [Sketch-Auflösung](toleranzen.md#globale-genauigkeit), bis auf die ein gelöster Sketch seine Constraints erfüllt: Ein Punkt mit `PointOnCurve` liegt also sicher auf seiner Kurve.
+
+### Kurven der Entities
+
+```
+class EntityCurve
+  Curve curve             # In Koordinaten des Sketches, z = 0
+  f64 t0                  # t0 < t1; bei einer geschlossenen Entity ist t1 − t0 die Periode
+  f64 t1
+  bool closed             # Kreis, Ellipse, geschlossene Spline: keine Endpunkte
+  SketchPointId? start    # Der Punkt der Entity bei t0, leer bei closed
+  SketchPointId? end      # Bei t1
+end
+
+class Sketch
+  def entity_curve(EntityId entity) -> Result<EntityCurve?, SketchError>
+    # Die Entity als Curve der Geometrie, nach der Tabelle unten. Leer bei einer PointEntity. Degenerate, wenn die Entity bei
+    # der gelösten Lage keine gültige Curve ergibt (eine Linie oder ein Radius unter der linearen Auflösung, eine Spline mit Spitze).
+    # Die Curve läuft in Richtung der Entity; auf diese Richtung bezieht sich die Seite einer Region (RegionSide).
+  end
+end
+```
+
+| Entity | Curve | Bereich und Richtung |
+|---|---|---|
+| `LineEntity` | `Line` von `start` mit der Richtung (end − start) / \|end − start\| | [0, \|end − start\|] |
+| `CircleEntity` | `Circle` um `center` mit `radius`, Frame mit z = z-Achse des Sketches und x = x-Achse des Sketches | [0, 2π], gegen den Uhrzeigersinn: das Innere liegt links |
+| `ArcEntity` | `Circle` um `center` mit dem Radius \|start − center\|, Frame mit x in Richtung start − center und z = ±z-Achse des Sketches: +z, wenn die Folge start → mid → end gegen den Uhrzeigersinn dreht ((mid − start) × (end − mid) hat positives z), sonst −z | [0, φ] mit φ dem Winkel von start nach end um das z des Frames, in (0, 2π): Der Bogen läuft von start über mid nach end |
+| `EllipseEntity` | `Ellipse` um `center`, die längere der beiden Halbachsen als `major` und x-Achse des Frames (bei gleicher Länge `axis1`), z = z-Achse des Sketches | [0, 2π], gegen den Uhrzeigersinn |
+| `EllipticalArcEntity` | wie `EllipseEntity`, aber mit z in Richtung (axis1 − center) × (axis2 − center), also gegen den Uhrzeigersinn, wie die Entity es festlegt | vom Parameter von start bis zu dem von end in Richtung steigender Parameter |
+| `ControlPointSplineEntity` | `NurbsCurve` aus den Positionen der Kontrollpunkte, `degree`, `knots` und `weights`, periodisch bei `closed` | ihr Bereich; ein `NurbsError` wird `Degenerate` |
+| `InterpolatingSplineEntity` | `NurbsCurve` aus den Kontrollpunkten der Interpolation (siehe [Offene Fragen](#offene-fragen)) | ebenso |
+
+Der Parameter eines Punkts p auf der Ellipse ist atan2((p − center) · y / b, (p − center) · x / a) mit den Achsen x, y des Frames. Kreis und Ellipse eines ebenen Sketches laufen immer gegen den Uhrzeigersinn, unabhängig davon, wie sie gezeichnet wurden. So ist die Seite einer Region an einem Kreis eindeutig ([Sketch im Naming](naming.md#sketch)).
+
+### Algorithmus
+
+```
+class Sketch
+  def regions -> Result<Region[], SketchError>
+    # Die Regions des gelösten Sketches, siehe Ablauf. Nur bei ebenen Sketches, sonst PlanarOnly. Nach Name.cmp sortiert.
+  end
+end
+```
+
+1. **Kurven:** `entity_curve` jeder Entity, die keine Konstruktionsgeometrie ist; leere fallen weg.
+2. **Schnitte:** Kandidaten sind die Paare von Kurven, deren Boxen (`Curve.box`, um die lineare Auflösung erweitert) sich überlappen, aus einem [`BoxTree`](numerik.md#raumlicher-index), nach den IDs der Entities sortiert. Für jedes Paar [`Curve.intersect_curve`](geometrische-algorithmen.md#schnitt-zweier-curves) über die beiden Bereiche mit der linearen Auflösung als Toleranz. Punkte (kreuzend oder berührend) und die Enden aufliegender Abschnitte werden Schnittpunkte mit ihrem Parameter auf beiden Kurven; aufliegende Abschnitte merkt sich Schritt 4.
+   - **Splines schneiden sich selbst:** Eine Spline wird an ihren Spans geteilt und jedes Stück so lange halbiert, bis der halbe Winkel seines [Tangentenkegels](geometrie.md#darstellung) (`tangent_cone`) unter π/2 liegt. Ein solches Stück schneidet sich nicht selbst, weil es in Richtung der Achse seines Kegels monoton läuft. Dann `intersect_curve` für jedes Paar von Stücken, ohne den gemeinsamen Endpunkt benachbarter Stücke. Wird ein Stück kürzer als die [Parameterauflösung](toleranzen.md#globale-genauigkeit), bevor der Kegel schmal genug ist, hat die Spline dort eine Spitze: `Degenerate`. Linien, Kreise, Bögen und Ellipsen schneiden sich nie selbst.
+   - **Scheitern:** Liefert ein Schnitt `IntersectionError`, schlägt `regions` mit `IntersectionFailed` für die beiden Entities fehl.
+3. **Knoten:** die Endpunkte der Kurven (ihre `SketchPointId`) und die Schnittpunkte. Liegen zwei davon höchstens die lineare Auflösung auseinander, sind sie ein Knoten (Zusammenhangskomponenten, Paare aus einem `BoxTree`). Seine Lage ist die des Sketch-Punkts mit der kleinsten ID unter ihnen, sonst die des ersten Schnittpunkts in der Reihenfolge der Paare. Ein Schnittpunkt am Ende einer Kurve wird so ihr Endpunkt, z. B. das Ende einer Linie, das mit `PointOnCurve` auf einer anderen liegt. Liegt ein Mitglied weiter als die lineare Auflösung von der Lage seines Knotens (eine Kette dicht beieinander liegender Punkte), schlägt `regions` mit `Crowded` fehl: Die Punkte sind weder einer noch getrennt.
+4. **Kanten:** Jede Kurve wird an den Parametern ihrer Knoten geteilt, nach t sortiert; jedes Stück zwischen zwei aufeinander folgenden Knoten ist eine Kante, gerichtet wie die Entity. Eine geschlossene Kurve ohne Knoten ist eine Kante ohne Knoten. Stücke, die nach Schritt 2 aufeinanderliegen (zwei Linien übereinander gezeichnet), sind eine Kante mit mehreren Entities. Ihre Richtung und ihre Curve sind die der Entity mit dem kleinsten Namen (`Name.cmp`), die übrigen merkt sie sich mit ihrer Richtung.
+5. **Brücken entfernen:** Eine Kante, die auf keinem Kreis des Graphen liegt (eine Brücke, nach Tarjan in O(Knoten + Kanten)), begrenzt kein Gebiet: Auf ihren beiden Seiten liegt dasselbe. Das sind offene Linienzüge, Enden, die über eine Ecke hinausragen, und Verbindungen zwischen zwei sonst getrennten Konturen. Alle Brücken fallen auf einmal weg; das ändert an den übrigen Kanten nichts, weil eine Kante, die auf einem Kreis liegt, das auch danach tut.
+6. **Ordnen an den Knoten:** An jedem Knoten werden die Kanten, die dort beginnen oder enden, nach dem Winkel ihrer Tangente vom Knoten weg geordnet, gegen den Uhrzeigersinn ab der x-Achse. Bei Gleichstand innerhalb der [Winkelauflösung](toleranzen.md#globale-genauigkeit) (Kurven, die sich dort berühren) entscheidet die Krümmung mit Vorzeichen: Die Kurve, die stärker nach links abbiegt, kommt zuerst. Ist auch sie gleich, liegen die Kurven bis zur zweiten Ordnung aufeinander, ohne dass Schritt 2 sie als aufliegend erkannt hat: `IntersectionFailed`.
+7. **Zyklen verfolgen:** Jede Kante hat zwei Seiten, eine in ihrer Richtung und eine dagegen. Von jeder noch nicht besuchten Seite aus, in der Reihenfolge der Kanten, wird ein Zyklus verfolgt: Am Endknoten geht es mit der Kante weiter, die im Uhrzeigersinn auf die Gegenrichtung der ankommenden folgt, also mit der, die am stärksten nach links abbiegt. Das Gebiet liegt so immer links. Eine Kante ohne Knoten ist mit jeder ihrer Seiten ein Zyklus für sich.
+8. **Orientierung:** die Fläche mit Vorzeichen jedes Zyklus, ½ ∮ (x dy − y dx), in geschlossener Form für Line, Circle und Ellipse, sonst mit der [Quadratur](numerik.md#quadratur) je Span, mit dem Ziel lineare Auflösung mal Länge des Zyklus. Positiv: Der Zyklus läuft gegen den Uhrzeigersinn und ist die äußere Kontur eines beschränkten Gebiets. Negativ: Er ist der äußere Rand einer Zusammenhangskomponente des Graphen, von außen gesehen. Jede Komponente hat genau einen solchen.
+9. **Verschachteln:** Jeder negative Zyklus ist ein Loch des kleinsten positiven Zyklus einer anderen Komponente, der ihn enthält; liegt er in keinem, begrenzt er das unbeschränkte Gebiet und fällt weg. „Enthält“ wird an einem Punkt p geprüft, der Mitte der ersten Kante des negativen Zyklus: Kandidaten sind die positiven Zyklen, deren Box p enthält. Für jeden zählt ein Strahl von p in Richtung +x seine Kreuzungen mit den Kanten des Zyklus (`intersect_curve` mit einer `Line`), mit Vorzeichen: von unten nach oben +1, von oben nach unten −1. Summe 1: enthalten, 0: nicht. Trifft der Strahl einen Knoten des Kandidaten, berührt er eine Kante nur oder schneidet er eine Kante näher als die lineare Auflösung an p, wird die Mitte der nächsten Kante des negativen Zyklus genommen; sind alle entartet, ist das ein Bug. Zwei Komponenten schneiden sich nicht, sonst wären sie nach Schritt 2 verbunden. Also liegt jeder Punkt des einen Zyklus eindeutig innerhalb oder außerhalb des anderen, und die Zyklen sind ineinander geschachtelt.
+10. **Regions:** jeder positive Zyklus mit seinen Löchern. `loops` sind die Zyklen als `SketchLoop`, ein Segment je Kante (Curve, Bereich, `reversed` für eine Seite gegen die Richtung der Kante, Name der Entity der Kante), die Ecken an den Knoten; eine Kante ohne Knoten ist ein Loop aus einem Segment ohne Ecken.
+11. **Bounds:** Für jede Kante der Loops jede ihrer Entities mit `Left`, wenn die Region in Richtung der Entity links liegt (die Seite läuft mit der Entity), sonst `Right`. Doppelte fallen weg, sortiert nach Entity (`Name.cmp`), dann Seite.
+12. **Namen** ([Sketch im Naming](naming.md#sketch)): Basis ist `Name.created(sketch.name, Region, [])`. Schlüssel jeder Region ist `Evidence::Bounded(bounds)`; Regions mit gleichen Bounds bekommen einen Rang nach ihrer `box`, lexikographisch nach (min.x, min.y, min.z, max.x, max.y, max.z), ab `FIRST_NUMBER`, und `ambiguous`, wenn zwei Boxes in allen sechs Zahlen innerhalb der linearen Auflösung übereinstimmen; sonst `NO_RANK`. Alle Regions des Sketches teilen eine `SplitGroup` aus ihren Schlüsseln und Boxes. Der Name ist `Name.linked(base, Link(Twin, sketch.name, key, group))`, wie bei [Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden), nur mit `Bounded` statt `Around`.
+
+Beispiele:
+
+| Sketch | Graph nach Schritt 5 | Regions |
+|---|---|---|
+| Rechteck aus Line 1 bis Line 4 | 4 Knoten, 4 Kanten, ein positiver und ein negativer Zyklus | eine, Bounded(Line 1 Left, …, Line 4 Left) |
+| Circle 1, Line 1 quer hindurch, über den Kreis hinaus | 2 Knoten an den Schnittpunkten; die beiden Enden der Linie außerhalb sind Brücken und fallen weg | zwei Hälften, Bounded(Circle 1 Left, Line 1 Left) und Bounded(Circle 1 Left, Line 1 Right) |
+| Circle 2 ganz in Circle 1 | zwei Komponenten aus je einer Kante ohne Knoten | der Ring Bounded(Circle 1 Left, Circle 2 Right) mit Circle 2 als Loch, die Scheibe Bounded(Circle 2 Left) |
+| Rechteck und eine Linie von einer Ecke nach außen | Die Linie ist eine Brücke | eine, wie ohne die Linie |
+| Zwei Kreise, die sich in einem Punkt berühren | ein Knoten am Berührpunkt, an dem beide Kreise geteilt sind | zwei Scheiben; sie teilen nur den Knoten, keine Kante |
+
+**Kosten** bei n Entities, k Schnittpunkten und e Kanten: O(n log n) für die Kandidaten, je Kandidatenpaar ein Schnitt (geschlossen für Linien, Kreise und Ellipsen, geschätzt etwa 1 µs; verfolgt für Splines, etwa die Kosten von [Curve × Curve](geometrische-algorithmen.md#schnitt-zweier-curves)), O(e log e) für das Ordnen an den Knoten, O(e) für das Verfolgen, für das Verschachteln je negativem Zyklus die Kandidaten nach Box und ein Strahl je Kandidat. Ein typischer Sketch mit 50 Entities braucht deutlich unter 1 ms. Allokationen: die Listen der Kurven, Schnitte, Knoten und Kanten je Aufruf; `regions` liegt in keiner inneren Schleife, wird aber nach jedem Lösen aufgerufen, nicht beim Ziehen (`drag`).
+
+Verworfen:
+
+- **Ein Strahl mit Paritätszählung für jede Region statt des Verfolgens.** Er sagt nur, ob ein Punkt in einem Gebiet liegt, nicht, welche Kanten es begrenzen; die Bounds und die Loops braucht es aber ohnehin.
+- **Regions nur aus geschlossenen Ketten von Entities mit geteilten Punkten** (ohne Schnitte). Einfacher, aber eine Linie quer durch einen Kreis ergäbe keine Hälften, und genau das zeichnen Anwender, um ein Profil zu teilen.
+- **Überlappende Entities ablehnen.** Übereinander gezeichnete Linien sind ein häufiges Versehen beim Zeichnen; als eine Kante stören sie nicht, und der kleinste Name macht das Ergebnis eindeutig.
+- **Brücken als Schlitz in der Region behalten.** `planar_sheet!` könnte sie als Edge mit beiden Lanes im selben Face anlegen, Extrude machte daraus aber eine Wand ohne Dicke.
+
 ## Profile für Features
 
 Features wie Extrude, Revolve, Sweep und Loft brauchen den Rand gewählter Regions als Loops. Dafür gibt es eine Funktion im Sketch-Modul, damit nicht jedes Feature sie neu schreibt:
@@ -473,14 +568,14 @@ class Sketch
   def profiles(Name regions[]) -> Result<SketchProfile[], SketchError>
     # Fasst benachbarte der gewählten Regions zu Profilen zusammen; ihr gemeinsamer Rand fällt weg. Pro Profil die Loops aus
     # Stücken von Entities mit ihren Ecken, in Koordinaten des Sketches: die äußere Kontur gegen den Uhrzeigersinn (von +z gesehen),
-    # Löcher im Uhrzeigersinn, die Fläche also links jedes Loops. Unknown, wenn ein Name keine Region dieses Sketches ist.
-    # Nur bei ebenen Sketches, sonst PlanarOnly.
+    # Löcher im Uhrzeigersinn, die Fläche also links jedes Loops. Siehe Ablauf. Unknown, wenn ein Name keine Region dieses Sketches
+    # ist. Nur bei ebenen Sketches, sonst PlanarOnly. Profile nach dem kleinsten Namen ihrer Regions sortiert.
   end
 end
 
 class SketchProfile
-  SketchLoop loops[]
-  Name regions[]            # Die Regions, aus denen das Profil besteht, als Quellen für die Namen der Deckel
+  SketchLoop loops[]        # Zuerst die äußere Kontur, dann die Löcher
+  Name regions[]            # Die Regions, aus denen das Profil besteht, nach Name.cmp, als Quellen für die Namen der Deckel
 end
 
 class SketchLoop
@@ -496,6 +591,20 @@ class SketchSegment
   Name entity               # Name der Entity, aus der das Stück stammt; wird der Name der Edge
 end
 ```
+
+Ablauf von `profiles`:
+
+1. **Regions:** die Regions des Sketches (`regions`) zu den Namen.
+2. **Benachbart** sind zwei gewählte Regions, wenn sie eine Kante teilen: ein Segment mit derselben Entity und demselben Bereich, gegenläufig. Verglichen wird exakt, weil beide Segmente aus derselben Kante stammen. Regions, die sich nur in einem Knoten berühren, sind nicht benachbart; zusammen ergäben sie ein Face, das sich in einem Punkt selbst berührt. Profile sind die Zusammenhangskomponenten.
+3. **Gemeinsamen Rand streichen:** Alle Segmente der Loops der Regions eines Profils; jedes, das gegenläufig auch in einer anderen Region des Profils vorkommt, fällt mit seinem Gegenstück weg. So verschwinden die Linie zwischen zwei gewählten Hälften und der Rand eines Lochs, dessen Inneres auch gewählt ist.
+4. **Loops neu verfolgen:** Die übrigen Segmente schließen sich an ihren Ecken zu Loops zusammen. Beginnen an einer Ecke mehrere (die Regions des Profils berühren sich dort außerdem in einem Punkt), geht es mit dem weiter, das am stärksten nach links abbiegt, nach derselben Ordnung wie in Schritt 6 von `regions`. Die Ecken sind dieselben Knoten, also bitgleich.
+5. **Zusammenfassen:** Folgen zwei Segmente derselben Entity an einer Ecke aufeinander, deren Bereiche dort aneinander anschließen, in derselben Richtung, und beginnt an dieser Ecke kein anderes Segment, werden sie ein Segment, und die Ecke fällt weg. So hat ein Rechteck, das eine gestrichene Linie halbiert hat, wieder vier Ecken, und ein Kreis, dessen beide Hälften gewählt sind, ist wieder ein Loop aus einem Segment ohne Ecken.
+6. **Ordnen:** Der Loop mit positiver Fläche ist die äußere Kontur, er kommt zuerst; die Löcher danach, nach ihrer ersten Ecke lexikographisch (x, dann y). Jedes Loop beginnt an der lexikographisch kleinsten Ecke, damit dieselben Regions dieselben Loops ergeben, egal in welcher Reihenfolge sie gewählt wurden.
+7. **Mindestgröße:** Ist ein Segment kürzer als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) zur linearen Auflösung (`Curve.length`), entstünde eine Edge, an der Extrude und jede spätere Operation scheitern: `BelowMinimumSize` mit den Entities der zu kurzen Segmente. Geprüft wird nur hier und nicht in `regions`, damit ein Sketch mit einer winzigen Kante seine Regions trotzdem zeigt; scheitern soll nur das Feature, das sie verwendet.
+
+Ein Profil ist zusammenhängend und hat deshalb genau eine äußere Kontur. Seine Loops schneiden sich nicht und sind richtig geschachtelt, weil sie Ränder von Gebieten des Arrangements sind; das ist die Vorbedingung von [`planar_sheet!`](operationen.md#ebenes-sheet), die es selbst nicht prüft.
+
+**Kosten:** O(s log s) bei s Segmenten der gewählten Regions für das Finden der Gegenstücke, O(s) für das Verfolgen und Zusammenfassen, je Segment eine Länge.
 
 Das Feature bringt Curves und Ecken mit dem Koordinatensystem des Sketches in den Raum und baut daraus `ProfileLoop`s für `planar_sheet!` (siehe [Extrude](features.md#ablauf)). `SketchSegment` und `ProfileSegment` spiegeln sich absichtlich: Das eine liegt im Sketch und kennt keine Topologie, das andere in den Operationen und kennt keinen Sketch.
 
