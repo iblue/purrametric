@@ -42,6 +42,12 @@ Geometrische Beziehungen ohne Verbindung in der Topologie gelten als unbekannt, 
 
 Braucht eine Operation solche Beziehungen (z. B. ein Boolean), berechnet sie sie selbst, und zwar jede Frage nur einmal (siehe unten). Das Ergebnis schreibt sie als Topologie fest; erst dann ist es eine gespeicherte Gleichheit.
 
+Benachbarte Faces auf derselben Surface sind erlaubt und müssen nicht zu einem Face verschmolzen werden, ebenso Edges, die glatt ineinander übergehen. Dass zwei Faces auf derselben Fläche liegen, ist eine solche nicht gespeicherte Beziehung. Verschmelzen ist eine eigene Operation, die das Feature aufruft, weil sie Namen vereinigt (siehe [Zusammenbauen im Boolean](boolean.md#7-zusammenbauen)).
+
+### Wann zwei Objekte zusammenfallen
+
+Zwei Objekte mit Toleranz fallen zusammen, wenn ihr Abstand höchstens die **Summe** ihrer Toleranzen ist, ihre Toleranzkugeln bzw. -schläuche sich also überschneiden. Das folgt aus der Bedeutung der Toleranz: Der wahre Punkt liegt irgendwo in der Kugel, und zwei Kugeln, die sich überschneiden, können denselben Punkt enthalten. Ein Face zählt mit der linearen Auflösung. So rechnen auch manche Kernel; andere nehmen das Maximum der beiden Toleranzen, das ist strenger.
+
 ## Nicht-Transitivität
 
 Vergleiche mit Toleranz sind nicht transitiv:
@@ -65,11 +71,11 @@ Werden a und b zu einem Vertex vereinigt, bekommt der Vertex eine Toleranz, die 
 
 ### Obergrenze
 
-Lokale Toleranzen dürfen eine Obergrenze nicht überschreiten. Würde eine Vereinigung die Toleranz darüber hinaus vergrößern, schlägt die Operation fehl, statt das Modell aufzuweichen. Ohne Obergrenze wachsen Toleranzen von Operation zu Operation, bis das Modell für keine Operation mehr brauchbar ist.
+Lokale Toleranzen dürfen `MAX_LOCAL_TOL` nicht überschreiten (siehe [Lokale Toleranzen](#lokale-toleranzen)). Würde eine Vereinigung die Toleranz darüber hinaus vergrößern, schlägt die Operation fehl, statt das Modell aufzuweichen. Ohne Obergrenze wachsen Toleranzen von Operation zu Operation, bis das Modell für keine Operation mehr brauchbar ist.
 
 ### Mindestgröße für Features
 
-Ketten wie a–b–c entstehen nur, wenn Dinge in der Größenordnung der Toleranz im Modell vorkommen. Edges, Faces und Abstände müssen deshalb deutlich größer als die Toleranz sein, als Vielfaches davon. `deep_check` meldet zu kurze Edges und zu schmale Faces als Fehler.
+Ketten wie a–b–c entstehen nur, wenn Dinge in der Größenordnung der Toleranz im Modell vorkommen. Edges, Faces und Abstände müssen deshalb deutlich größer als die Toleranz sein: Die **Mindestgröße** eines Objekts ist `MIN_FEATURE_FACTOR` mal die größte Toleranz unter ihm und seinen Rändern (bei einer Edge ihre eigene und die ihrer Vertices, bei einem Face die seiner Edges und Vertices), mindestens `MIN_FEATURE_FACTOR` mal die lineare Auflösung. Bei einem Abstand zwischen zwei Objekten zählt die größere der beiden Toleranzen. `deep_check` meldet zu kurze Edges und zu schmale Faces als Fehler; Operationen, die ein Maß unter der Mindestgröße erzeugen würden, scheitern vorher (z. B. `TooShort` beim Extrude, `BelowMinimumSize` beim Boolean).
 
 ### Gruppen gemeinsam entscheiden
 
@@ -116,6 +122,14 @@ Warum:
 - **Werte:** Die lineare Auflösung liegt etwa 10⁵-mal über der Schrittweite einer `f64`-Zahl am Rand des Modellraums. Dieser Abstand fängt angesammelte Rundungsfehler auf. Eine feinere Auflösung oder ein größerer Modellraum würde ihn verkleinern. Der Modellraum reicht für Objekte bis einige 100 m, die Auflösung für Strukturen ab etwa 1 µm.
 - **Keine absoluten Schwellen im Code:** Jede Schwelle wird aus diesen Konstanten oder aus lokalen Toleranzen abgeleitet, damit klar ist, wovon sie abhängt.
 
+## Lokale Toleranzen
+
+Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genauigkeit:
+
+| Konstante | Wert | Bedeutung | Warum dieser Wert |
+|---|---|---|---|
+| `MAX_LOCAL_TOL` | 100 × lineare Auflösung = 10⁻³ mm | [Obergrenze](#obergrenze) jeder lokalen Toleranz an Vertex und Edge | Groß genug, dass Rundung, Fits (`FIT_ACCURACY`) und Importe aus Systemen mit gröberer Auflösung darunter bleiben; darüber hinaus entstehen Toleranzen nur aus Fehlern im Modell, nicht aus der Rechnung. Kernel lassen tolerante Edges in lokalen Operationen ebenfalls bis zum Hundertfachen ihrer Auflösung zu. Hängt von der linearen Auflösung ab. |
+
 ## Genauigkeit von Näherungen
 
 | Konstante | Modul | Wert | Bedeutung |
@@ -129,10 +143,12 @@ Warum:
 | Jede Verbindung in der Topologie ist eine gespeicherte Gleichheit. Geometrische Beziehungen ohne Verbindung gelten als unbekannt. | Topologie und alles darüber |
 | Gleichheit wird einmal entschieden und als gemeinsame Topologie festgehalten. Danach wird nur noch über IDs verglichen. | Operationen |
 | Schichten ohne Topologie bekommen die Toleranz als Parameter, entscheiden damit und geben das Ergebnis zurück, ohne es sich zu merken. | Geometrische Algorithmen, Geometrie |
-| Lokale Toleranzen haben eine Obergrenze. Wird sie überschritten, schlägt die Operation fehl. | Operationen |
+| Zwei Objekte fallen zusammen, wenn ihr Abstand höchstens die Summe ihrer Toleranzen ist. | Operationen, Face-Algorithmen, geometrische Algorithmen |
+| Lokale Toleranzen haben die Obergrenze `MAX_LOCAL_TOL` = 10⁻³ mm. Wird sie überschritten, schlägt die Operation fehl. | Operationen |
 | Gruppen werden gemeinsam entschieden, unabhängig von der Reihenfolge. | Operationen, z. B. Vernähen und Import |
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
-| Edges, Faces und Abstände haben eine Mindestgröße als Vielfaches der Toleranz. `deep_check` meldet Verstöße. | Auswertung (`deep_check`) |
+| Edges, Faces und Abstände haben eine Mindestgröße von `MIN_FEATURE_FACTOR` = 10 mal ihrer Toleranz. `deep_check` meldet Verstöße, Operationen scheitern vorher. | Auswertung (`deep_check`), Operationen |
+| Benachbarte Faces auf derselben Surface sind erlaubt; verschmolzen wird nur durch eine eigene Operation. | Topologie, Operationen |
 | Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die lineare Auflösung ist. | Topologie |
 | Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Sketch-Auflösung 10⁻⁶ mm, Sketch-Zielgenauigkeit 10⁻⁸ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
 | Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |
@@ -140,10 +156,8 @@ Warum:
 
 ## Offene Fragen
 
-- Wie groß ist die Obergrenze für lokale Toleranzen, und wie groß ist der Faktor für die Mindestgröße?
 - Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
 - Winkel als Entscheidung: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)? Die Winkelauflösung ist nur die Untergrenze. Fest, oder aus einer linearen Toleranz und der Ausdehnung abgeleitet (Winkel ≈ Toleranz / Länge)?
 - Wert von `FIT_ACCURACY` (siehe [Genauigkeit von Näherungen](#genauigkeit-von-naherungen)).
 - Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
 - Gemeinsame Geometrie: Geometrie wird geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)). Offen ist, ob das eine Aussage ist: Bedeutet dasselbe Surface-Objekt an zwei Faces „liegen auf derselben Fläche“, so dass Operationen sich darauf verlassen dürfen?
-- Benachbarte Faces auf derselben Surface: Erlauben wir sie, oder müssen sie zu einem Face verschmolzen werden?

@@ -273,7 +273,7 @@ class VertexMut
   VertexId id
 
   def set_tol!(f64 tol)
-    # Setzt die lokale Toleranz. Über der Obergrenze des Toleranzmodells ist das ein Bug; Operationen prüfen vorher und scheitern.
+    # Setzt die lokale Toleranz. Über MAX_LOCAL_TOL (Toleranzmodell) ist das ein Bug; Operationen prüfen vorher und scheitern.
   end
 end
 
@@ -436,6 +436,16 @@ class World
   def merge_vertices!(VertexId keep, VertexId remove, f64 tol)
     # Ersetzt remove in allen Edges durch keep und löscht remove. tol ist die neue Toleranz von keep, die beide Points umfasst
     # (rechnet der Aufrufer, siehe Toleranz wächst beim Vereinigen im Toleranzmodell).
+  end
+
+  def merge_edges!(EdgeId keep, EdgeId remove, PCurve pcurves[], f64 tol)
+    # Vereinigt zwei Edges, die dieselbe Kurve beschreiben, z. B. eine Schnitt-Edge des Ziels mit ihrem Gegenstück im Werkzeug
+    # (siehe Zusammenbauen im Boolean). Die Lanes von remove werden Lanes von keep, in ihren Loops an derselben Stelle; remove
+    # wird gelöscht. pcurves: die neuen PCurves dieser Lanes, in der Reihenfolge von remove.lanes, im Parameter der Curve von keep.
+    # Leer, wenn beide Edges dieselbe Curve im selben Parameter haben; dann bleiben die PCurves. Laufen die Edges gegeneinander,
+    # wird direction der umgehängten Lanes umgeschaltet. tol ist die neue Toleranz von keep (rechnet der Aufrufer).
+    # Lokale Invarianten: Beide Edges haben dieselben Vertices (vorher mit merge_vertices! vereinigt), und keep hat danach
+    # höchstens zwei Lanes.
   end
 
   def add_vertex!(Point point, f64? tol, Name? name) -> VertexId
@@ -738,7 +748,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
+- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `merge_edges!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Konstanten

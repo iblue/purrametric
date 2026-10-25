@@ -217,12 +217,14 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `BlendError.CannotExtend` | `blend!`: Eine Surface oder Curve müsste verlängert werden und kann es nicht (siehe [Verlängern](geometrie.md#verlangern)) | `ExtendTarget what`, `ExtendError why` | ja | Face bzw. Edge markieren, Radius verkleinern lassen |
 | `BlendError.NoCap` | `blend!`: Am Ende der Kette kreuzt die Kontaktkurve innerhalb der Suchschranke keinen Loop des Trägers, die nächste Kante ist fast tangential | `VertexId vertex` | ja | Vertex markieren, Kante in die Kette aufnehmen lassen |
 | `BlendError.CornerFailed` | `blend!`: Eckfläche mit Setback über der Länge einer Edge, Ring schneidet sich oder Fit konvergiert nicht | `VertexId vertex` | ja | Vertex markieren, Gehrung oder kleinere Radien anbieten |
-| `BlendError.Attach` | `blend!`, Phase C: Fehler des Booleans beim Anheften (`ToleranceExceeded`, `IntersectionFailed`, `NotManifold`) | `BooleanError error` | ja | wie beim Boolean |
+| `BlendError.Attach` | `blend!`, Phase C: Fehler des Booleans beim Anheften (alle außer `OpenOperand`) | `BooleanError error` | ja | wie beim Boolean |
 | `BlendError.Unnamed` | `blend!`: Der Callback hat für ein Face keinen Namen geliefert | `BlendCell cell` | nein | – |
 | `BooleanError.OpenOperand` | `boolean!`: Ein Operand ist ein Solid mit offener Shell | `BodyId body` | ja, z. B. nach Delete Face | Body markieren |
-| `BooleanError.ToleranceExceeded` | Phase 3 des [Booleans](boolean.md#3-vertices-gruppieren): Eine Gruppe zusammenfallender Punkte bräuchte eine Toleranz über der Obergrenze | `VertexId vertices[]`, `f64 needed` | ja | Stellen markieren, Geometrie ändern lassen |
-| `BooleanError.NotManifold` | Das Ergebnis hätte Edges mit drei Lanes, z. B. aufliegende Faces, die sich nicht auflösen lassen | `EdgeId edges[]` | ja | Stellen markieren |
-| `BooleanError.IntersectionFailed` | Der Schnitt eines Face-Paars konvergiert nicht | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
+| `BooleanError.ToleranceExceeded` | Phase 4 des [Booleans](boolean.md#4-gruppieren): Eine Gruppe zusammenfallender Punkte bräuchte eine Toleranz über der Obergrenze | `Vec3 position`, `f64 needed` | ja | Stelle markieren, Geometrie ändern lassen |
+| `BooleanError.BelowMinimumSize` | Phase 4 des [Booleans](boolean.md#4-gruppieren): Zwei Vertices desselben Operanden fallen in eine Gruppe, der Operand hat ein Detail unter der Mindestgröße | `VertexId a`, `VertexId b` | ja | beide Vertices markieren |
+| `BooleanError.NotManifold` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Das Ergebnis hätte Edges mit mehr als zwei Lanes im selben Body, z. B. zwei Teile, die sich in einer Kante berühren und auch anderswo verbunden sind | `EdgeId edges[]` | ja | Stellen markieren |
+| `BooleanError.Touching` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Zwei Faces desselben Bodys berühren sich im Ergebnis ohne gemeinsame Edge, z. B. ein Hohlraum, der die Außenhaut tangential berührt | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
+| `BooleanError.IntersectionFailed` | Ein Schnitt eines Kandidatenpaars konvergiert nicht (`NotConverged`), oder zwei Surfaces liegen ohne Edges am Rand aufeinander (`Coincident`) | `CandidatePair pair`, `IntersectionError why` | ja | beide Objekte und die Stelle markieren |
 
 Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
 

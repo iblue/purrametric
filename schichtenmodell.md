@@ -199,4 +199,4 @@ Jede Schicht zeichnet auf, was sie tut: Spans für Phasen mit ihrer Dauer, Zähl
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
 - Reparatur: Sie verändert Bodies und gehört vermutlich zu den Operationen.
 - Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
-- Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Liefert `check_geometry` die gemessene Abweichung, oder gibt es dafür eine eigene Funktion?
+- Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Teilweise entschieden: Wer Geometrie erzeugt oder vergleicht, liefert die Abweichung mit (`IntersectionBranch.deviation` und `max_distance` der [geometrischen Algorithmen](geometrische-algorithmen.md#abstande)). Offen ist, ob `check_geometry` sie zusätzlich liefert.

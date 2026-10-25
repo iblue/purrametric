@@ -194,7 +194,7 @@ Der Trace liegt ganz unten und kennt keine Kurven, Flächen oder Topologie. Wert
 
 Geometrie ist unveränderlich und geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)), ein Wert hält deshalb nur einen Verweis und kopiert nichts. Ein Klon der World kostet O(1) (siehe [Arena](arena.md)); Speicher kostet er erst, wenn die World danach weiter verändert wird, weil dann die geänderten Pfade kopiert werden. Gezeichnet wird erst, wenn jemand den Trace ansieht oder schreibt (`TraceRecord.render`), nicht beim Aufzeichnen, sodass die Zeiten des Features nicht verfälscht werden.
 
-Aufruf, z. B. in Phase 2 des Booleans:
+Aufruf, z. B. in Phase 3 des Booleans:
 
 ```
 # a und b sind die FaceIds des Paars, result ist das Ergebnis ihres Schnitts.
@@ -220,9 +220,10 @@ enum Span
   PlanarSheet
   Extrude
   Boolean
-  BooleanPresort               # Phasen 1 bis 7 des Booleans
-  BooleanIntersect
-  BooleanGroupVertices
+  BooleanPresort               # Phasen 1 bis 8 des Booleans
+  BooleanEvents
+  BooleanCurves
+  BooleanGroup
   BooleanImprint
   BooleanClassify
   BooleanAssemble
@@ -250,7 +251,7 @@ Zähler zählen Arbeit, die in inneren Schleifen anfällt. Weil der Kernel deter
 
 | Zähler | Modul | Zählt |
 |---|---|---|
-| `CandidatePairs` | Operationen | Kandidatenpaare von Faces nach dem Vorsortieren (Boolean, Blend) |
+| `CandidatePairs` | Operationen | Kandidatenpaare nach dem Vorsortieren (Boolean: Vertices, Edges und Faces; Blend: Faces) |
 | `FaceIntersections` | Face-Algorithmen | Schnitte zweier Faces |
 | `Classifications` | Face-Algorithmen | Klassifikationen eines Punkts bezüglich eines Face oder Bodys |
 | `ClassifyRetries` | Face-Algorithmen | Verschiebungen des Punkts in `classify`, weil die Strecke nicht entscheidbar war (siehe [Punkt im Face](face-algorithmen.md#punkt-im-face)) |

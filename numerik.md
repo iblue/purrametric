@@ -281,6 +281,28 @@ value class Box3
 end
 ```
 
+### Räumlicher Index
+
+```
+class BoxTree
+  # Räumlicher Index über Box3 (Bounding Volume Hierarchy), z. B. über die Faces eines Bodys. Deterministisch: Der Aufbau hängt
+  # nur von den Boxen und ihrer Reihenfolge ab, und jede Abfrage liefert Indizes aufsteigend, unabhängig vom Weg durch den Baum.
+
+  def new(Box3 boxes[]) -> BoxTree
+    # Teilt rekursiv entlang der längsten Achse der Hülle am Median der Mittelpunkte (bei gleichen Mittelpunkten nach Index),
+    # bis ein Knoten höchstens BOX_TREE_LEAF Boxen hat. O(n log n).
+  end
+
+  def query(Box3 box) -> usize[]
+    # Indizes aller Boxen, die box schneiden, aufsteigend
+  end
+
+  def query_segment(Vec3 a, Vec3 b) -> usize[]
+    # Indizes aller Boxen, die die Strecke von a nach b trifft, aufsteigend
+  end
+end
+```
+
 ## Vektoren
 
 ```
@@ -362,7 +384,7 @@ Verworfen: ein `Dual` mit einer Ableitung pro Unbekannter des Systems. Jede Rech
 
 ## Konstanten
 
-Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) liegen ebenfalls hier, sind aber im Toleranzmodell beschrieben.
+Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-genauigkeit) und der [lokalen Toleranzen](toleranzen.md#lokale-toleranzen) (`MAX_LOCAL_TOL`, `MIN_FEATURE_FACTOR`) liegen ebenfalls hier, sind aber im Toleranzmodell beschrieben.
 
 | Konstante | Wert | Bedeutung |
 |---|---|---|
@@ -374,6 +396,7 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 | `NEWTON_MAX_STEPS` | offen | Höchstzahl der Schritte von Newton. Newton verdoppelt nahe der Lösung die Zahl der richtigen Stellen pro Schritt, von einem guten Startwert reichen also wenige Schritte. Die Grenze fängt schlechte Startwerte ab. |
 | `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve und der Querschnitt eines Blends (je zwei Unbekannte auf zwei Surfaces), die größten häufigen Systeme. |
 | `QUADRATURE_MAX_INTERVALS` | offen | Höchstzahl der Teilintervalle der adaptiven Quadratur |
+| `BOX_TREE_LEAF` | 4 | Höchstzahl der Boxen in einem Blatt des `BoxTree`. Eine Box im Blatt direkt zu prüfen kostet etwa so viel wie einen Knoten zu besuchen; größere Blätter sparen Knoten, prüfen aber mehr Boxen umsonst. Ein üblicher Wert, an echten Bodies nachzumessen. |
 | `DUAL_INLINE` | 16 | Ableitungen, die ein `Dual` ohne Heap trägt | Die größte häufige Gleichung ist `PointOnCurve` auf einer kubischen Spline mit 16 lokalen Unbekannten (4 Kontrollpunkte × 3 Koordinaten, Punkt, Parameter). Hängt vom Grad der Splines und von der größten Zahl der Unbekannten einer Gleichung ab. |
 
 ## Offene Fragen
