@@ -253,7 +253,7 @@ Warum nur Ähnlichkeitsabbildungen: Unter ihnen bleibt jeder analytische Typ der
 
 ```
 value class Box2
-  # Achsenparalleles Rechteck, z. B. ein Parameterbereich (u, v)
+  # Achsenparalleles Rechteck, z. B. ein Parameterbereich (u, v). min und max dürfen ±∞ sein, z. B. der Bereich einer Plane.
   Vec2 min
   Vec2 max
 

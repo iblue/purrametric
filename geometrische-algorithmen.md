@@ -32,7 +32,9 @@ extension Surface
 end
 ```
 
-Paare mit geschlossener Form liefern Line, Circle oder Ellipse als Curve. Alle anderen werden verfolgt (`traced`) und liefern eine [IntersectionCurve](geometrie.md#intersectioncurve) mit den zugehörigen IntersectionPCurves. Welche Paare eine geschlossene Form haben: offen.
+Paare mit geschlossener Form liefern Line, Circle oder Ellipse als Curve. Alle anderen werden verfolgt (`traced`, siehe [Ohne geschlossene Form](#ohne-geschlossene-form)) und liefern [IntersectionCurves](geometrie.md#intersectioncurve) mit den zugehörigen IntersectionPCurves. Welche Paare eine geschlossene Form haben: offen.
+
+Die Surfaces sind unbeschränkt (siehe [Fortsetzung](geometrie.md#fortsetzung)). Der Suchbereich darf deshalb über die Faces und über den Knotenbereich eines NURBS hinausgehen; wo der Bereich einer Surface endet, meldet das Ergebnis den Grund (`Boundary`).
 
 ### Suchbereich und Hinweise
 
@@ -87,7 +89,8 @@ end
 enum PointKind
   Touching    # Isolierter Berührpunkt, kein Ast
   Junction    # Äste laufen zusammen oder kreuzen sich, ein Ast wechselt zwischen schneidend und berührend, oder ein Gebiet beginnt
-  Boundary    # Ein Ast verlässt den Suchbereich
+  Boundary(DomainLimit? limit)  # Ein Ast verlässt den Suchbereich. limit gesetzt: Dort endet der Bereich einer Surface, aus diesem
+                                # Grund (siehe Fortsetzung in der Geometrie); leer: Dort endet nur der Suchbereich.
 end
 
 class IntersectionBranch
@@ -140,18 +143,98 @@ Regeln:
 - **Jeder Punkt hat (u, v) auf beiden Surfaces**, jeder Ast Curve und beide PCurves mit demselben Parameter. Damit hat ein Ast alles, was eine Edge mit zwei Lanes braucht, und die Face-Algorithmen müssen nicht projizieren.
 - **Ob ein Ast geschlossen ist, entscheidet das Verfolgen**, nicht der Abstand seiner Enden.
 - **Periodische Surfaces werden entrollt**: Beim Verfolgen läuft u (bzw. v) über die Naht der Parametrisierung weiter, statt zu springen. Die Guide und die PCurves eines Asts sind durchgehend (siehe [Periodische Flächen](geometrie.md#periodische-flachen)).
-- **Nahezu berührende Surfaces**: Liegen die Surfaces in einem Gebiet überall höchstens `tol` auseinander und schneiden sie sich darin nur in einer Tiefe unter `tol`, ist das Ergebnis ein `Touching`-Punkt bzw. ein Ast mit `Tangential` an der Stelle des kleinsten Abstands, kein kleiner Schnittkreis. Sonst entstünden an solchen Stellen winzige Faces.
-- **Gebiete gibt es nur, wo ihr Rand bekannt ist.** Ein Gebiet entsteht, wenn die bekannten Äste aus `known` einen geschlossenen Ring bilden und die Surfaces im Inneren aufeinanderliegen, geprüft mit [`max_distance`](#abstande); oder wo es sich exakt erkennen lässt: gleiche analytische Surfaces, gerade bzw. kreisförmige Stücke im Profil von Extrusion und Revolution, identische NURBS. Ein Gebiet, dessen Rand keine bekannte Kurve ist, wäre von der Linie berandet, an der sich die Surfaces tangential trennen, und die lässt sich nicht stabil verfolgen. Bleiben die Surfaces beim Verfolgen über eine Strecke länger als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) innerhalb von `tol`, ohne dass das ein bekannter Rand erklärt, ist das Ergebnis `Coincident` statt eines Gebiets (siehe [Boolean](boolean.md#aufliegende-gebiete)).
-- **Scheitern:** Konvergiert das Verfolgen nicht, `NotConverged` mit der Stelle. Beides sind Scheitern, keine Bugs; der Aufrufer meldet das Paar.
+- **Nahezu berührende Surfaces**: Liegen die Surfaces in einem Gebiet überall höchstens `tol` auseinander und schneiden sie sich darin nur in einer Tiefe unter `tol`, ist das Ergebnis ein `Touching`-Punkt an der Stelle des kleinsten Abstands, kein kleiner Schnittkreis (siehe [Sonderpunkte](#sonderpunkte)). Sonst entstünden an solchen Stellen winzige Faces. Äste mit `Tangential` gibt es nur aus einer geschlossenen Form oder aus `known`.
+- **Gebiete gibt es nur, wo ihr Rand bekannt ist.** Ein Gebiet entsteht, wenn die bekannten Äste aus `known` einen geschlossenen Ring bilden und die Surfaces im Inneren aufeinanderliegen, geprüft mit [`max_distance`](#abstande); oder wo es sich exakt erkennen lässt: gleiche analytische Surfaces, gerade bzw. kreisförmige Stücke im Profil von Extrusion und Revolution, identische NURBS. Ein Gebiet, dessen Rand keine bekannte Kurve ist, wäre von der Linie berandet, an der sich die Surfaces tangential trennen, und die lässt sich nicht stabil verfolgen. Liegen die Surfaces um einen Sonderpunkt im ganzen Suchbereich innerhalb von `tol` aufeinander, ohne dass das ein bekannter Rand erklärt, ist das Ergebnis `Coincident` statt eines Gebiets (siehe [Sonderpunkte](#sonderpunkte) und [Boolean](boolean.md#aufliegende-gebiete)).
+- **Scheitern:** Konvergiert das Verfolgen nicht, `NotConverged` mit der Stelle; berühren sich die Surfaces entlang einer Kurve, die niemand kennt, `Tangential`. Alle sind Scheitern, keine Bugs; der Aufrufer meldet das Paar.
 
 ```
 enum IntersectionError
   NotConverged(Vec3 near)       # Das Verfolgen bzw. der Solver findet bei near keinen Punkt
   Coincident(Vec3 near)         # Die Objekte liegen bei near aufeinander, ohne dass ein bekannter Rand das Gebiet begrenzt
+  Tangential(Vec3 near)         # Nur Surface × Surface: Die Surfaces berühren sich bei near entlang einer Kurve, die weder aus einer
+                                # geschlossenen Form noch aus known kommt (siehe Sonderpunkte)
 end
 ```
 
-Dieselben Fehler liefern [Curve × Surface](#schnitt-von-curve-und-surface) und [Curve × Curve](#schnitt-zweier-curves).
+Dieselben Fehler bis auf `Tangential` liefern [Curve × Surface](#schnitt-von-curve-und-surface) und [Curve × Curve](#schnitt-zweier-curves).
+
+### Ohne geschlossene Form
+
+Paare ohne geschlossene Form schneidet `traced`: Es findet alle Äste im Suchbereich, verfolgt sie als [IntersectionCurve](geometrie.md#intersectioncurve) und setzt das Ergebnis nach den Regeln oben zusammen. Das Verfolgen eines Asts ab einem Punkt gehört zur Definition der IntersectionCurve und liegt in der Geometrie ([Verfolgen eines Asts](geometrie.md#verfolgen-eines-asts)). Hier liegt, was mit `tol` entscheidet: wo Äste beginnen, wo sie enden und was ein Sonderpunkt ist.
+
+```
+extension Surface
+  def traced(Surface other, SearchRegion region, Hints hints, f64 tol) -> Result<SurfaceIntersection, IntersectionError>
+    # Schnitt von self (a) und other (b) ohne geschlossene Form: Suchbereich begrenzen, Form wählen, Startpunkte, Verfolgen,
+    # Sonderpunkte, Zusammensetzen (siehe unten)
+  end
+end
+```
+
+1. **Suchbereich begrenzen.** `uv_a` und `uv_b` werden auf `domain` ihrer Surface beschnitten (siehe [Fortsetzung](geometrie.md#fortsetzung)). Eine Seite, an der das geschieht, trägt den Grund der Surface. Ein Ast, der dort endet, endet in einem Punkt `Boundary(limit)` mit diesem Grund. So erfährt der Aufrufer, dass eine Fläche nicht weiter reicht und warum, z. B. der Blend, dass sich eine Lochwand vorher faltet.
+2. **Form wählen.** Ist eine der Surfaces eine Plane, ein Cylinder, eine Sphere, ein Cone oder ein Torus mit R > r, geht sie über ihren Abstand ein ([Reduktion](geometrie.md#reduktion)). Sind es beide, die mit der früheren Variante im Enum `Surface`, bei gleicher Variante a. Sonst das volle System.
+3. **Startpunkte**, so dass auf jedem Ast mindestens einer liegt (siehe unten).
+4. **Verfolgen** von jedem Startpunkt, der noch auf keinem Ast liegt.
+5. **Sonderpunkte** klassifizieren und an ihnen teilen.
+6. **Zusammensetzen** zu Punkten, Ästen und Gebieten.
+
+#### Startpunkte
+
+Abtasten kann kleine geschlossene Äste übersehen, und ein fehlender Ast ergäbe still einen ungültigen Body. Die Startpunkte kommen deshalb mit Garantie, aus einem Satz von Sederberg und Meyers (1988): Haben zwei Flächenstücke einen geschlossenen Ast gemeinsam, gibt es einen Punkt auf dem einen und einen auf dem anderen mit parallelen Normalen. Haben die Normalen zweier Stücke umgekehrt keine Richtung gemeinsam, auch nicht mit umgekehrtem Vorzeichen, hat das Paar weder geschlossene Äste noch Sonderpunkte, und jeder Ast darin kreuzt den Rand eines der beiden Stücke. So arbeitet z. B. auch das Verfahren von Hohmeyer (1991): unterteilen, bis kein Paar mehr eine Schleife haben kann, und die Startpunkte auf den Rändern suchen. Kernel suchen Startpunkte dagegen über den Schnitt zweier Dreiecksnetze und übersehen kleine Schleifen.
+
+1. **Unterteilen.** Eine Liste von Paaren (Stück von a, Stück von b) beginnt mit `uv_a` und `uv_b`. Für jedes Paar, in der Reihenfolge der Liste:
+   - Überlappen die Boxen der beiden Stücke im Raum (`Surface.box`), jede um `tol` erweitert, einander oder `region.space` nicht, fällt das Paar weg.
+   - Trennen sich die Normalenkegel (`Surface.normal_cone`), ist also der Winkel zwischen ihren Achsen und der zwischen der einen Achse und der umgedrehten anderen jeweils größer als die Summe der halben Öffnungswinkel, ist das Paar ein **Blatt**.
+   - Sind beide Stücke im Raum kleiner als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) zu `tol`, ist das Paar ein **Blatt mit Verdacht** (siehe 4).
+   - Sonst wird das Stück mit der größeren Box im Raum in seiner längeren Richtung in (u, v) halbiert, und beide neuen Paare kommen ans Ende der Liste. Mehr als `SUBDIVISION_MAX_PAIRS` Paare: `NotConverged` in der Mitte des Paars.
+2. **Ränder.** Die vier Randlinien jedes Stücks eines Blatts sind Iso-Kurven, als [Kurve auf Fläche](geometrie.md#kurve-auf-flache) mit einer `Line2`. Jede wird mit [Curve × Surface](#schnitt-von-curve-und-surface) gegen die andere Surface über deren Stück geschnitten. Durchstoß- und Berührpunkte werden Startpunkte. Ein Abschnitt, auf dem die Randlinie auf der anderen Surface liegt, wird ein Ast mit bekannter Curve, der Iso-Kurve; `Contact` folgt aus den Normalen (innerhalb der Winkelauflösung parallel: `Tangential`).
+3. **Hinweise.** Jeder Punkt aus `through` ist ein Startpunkt. Von jedem Punkt aus `near` aus sucht `IntersectionCurve.correct` einen Punkt auf beiden Surfaces; liegt er im Suchbereich, ist er ein Startpunkt.
+4. **Blätter mit Verdacht.** Im Blatt wird der kritische Punkt des Abstands der beiden Surfaces gesucht, `Newton` auf dem Gradienten von ½ · |a(u_a, v_a) − b(u_b, v_b)|², vier Unbekannte, mit dem Start in der Mitte beider Stücke. Liegen die Surfaces dort höchstens `tol` auseinander, ist der Punkt ein Kandidat für einen Sonderpunkt (siehe unten). Ein Ast, der ganz in einem Blatt liegt, ist kleiner als die Mindestgröße und wird nicht gesucht; er verletzte die Mindestgröße ohnehin.
+5. **Aufräumen.** Startpunkte, die innerhalb von `tol` auf einem Ast aus `known` liegen, fallen weg: Der Ast ist bekannt. Startpunkte, die näher als `tol` beieinander liegen, werden einer, der erste in der Reihenfolge. Zum Schluss werden die Startpunkte nach (u_a, v_a, u_b, v_b) lexikographisch sortiert, damit die Reihenfolge nicht von der Unterteilung abhängt.
+
+Teuer wird die Unterteilung nur, wo sich die Normalenkegel überlappen: an Sonderpunkten und wo sich die Surfaces fast berühren. Ein gewöhnlicher Schnitt ist nach dem ersten Paar ein Blatt und kostet acht Schnitte von Iso-Kurven.
+
+#### Verfolgen
+
+Für jeden Startpunkt in der Reihenfolge, der noch auf keinem Ast liegt:
+
+1. **Seed.** `IntersectionCurve.correct` zieht den Startpunkt exakt auf beide Surfaces, mit der Tangente n_a × n_b. Ist |n_a × n_b| dort unter der Winkelauflösung oder konvergiert der Korrektor nicht, ist der Punkt ein Kandidat für einen Sonderpunkt statt eines Seeds.
+2. **Kurve.** Eine IntersectionCurve mit diesem Seed, ohne `closed`.
+3. **Ablaufen.** Die Knoten der Führung werden in beiden Richtungen gelesen, bis der Ast endet:
+   - **Er verlässt den Suchbereich** (`uv_a`, `uv_b` oder `region.space`): Der Austrittspunkt wird mit dem Korrektor bestimmt, bei dem die Gleichung der Ebene durch die Gleichung des Rands ersetzt ist. Er wird ein Punkt `Boundary`, mit dem Grund der Seite aus Schritt 1, falls sie einen hat.
+   - **Die Kette endet** (siehe [Ende eines Asts](geometrie.md#ende-eines-asts)): mit dem Grund einer Surface ein Punkt `Boundary(limit)`; mit `Singular` ein Kandidat für einen Sonderpunkt.
+   - **Er kehrt zum Seed zurück**, nach der Regel für `closed` in der Geometrie: Die Kurve wird mit demselben Seed und `closed` neu gebaut. Ihre Knoten sind bis zum letzten Schritt dieselben.
+4. **Unterwegs.** Jeder Startpunkt, dessen Abstand zur Kurve zwischen zwei Knoten höchstens `tol` ist (`Curve.project`), liegt jetzt auf einem Ast. Jeder Punkt aus `through` ebenso, und er wird mit seinem Parameter ein Teilungspunkt. Kommt der Ast einem Ast aus `known` näher als `tol`, ohne dass dort ein Hinweispunkt liegt, wird er an der nächsten Stelle mit einem neuen Punkt `Junction` geteilt.
+
+Verfolgt wird nacheinander, nicht parallel: Parallel läuft schon der Aufrufer über die Paare, und die Reihenfolge der Startpunkte legt fest, welcher Seed einen Ast definiert.
+
+#### Sonderpunkte
+
+Kandidaten kommen aus den Blättern mit Verdacht, aus Startpunkten mit parallelen Normalen und aus Ästen, die mit `Singular` enden. Kandidaten, die näher als `tol` beieinander liegen, werden einer. Für jeden Kandidaten p:
+
+1. **Abstand.** Liegen die Surfaces bei p weiter als `tol` auseinander, ist p eine Engstelle, die keine Berührung ist und die das Verfolgen nicht auflöst: `NotConverged(p)`.
+2. **Zweite Ordnung.** In einer Orthonormalbasis der gemeinsamen Tangentialebene ist Q = σ · II_b − II_a, mit II den zweiten Fundamentalformen und σ dem Vorzeichen von n_a · n_b. Q beschreibt, wie sich die Surfaces von p weg trennen: Ihr Abstand in Richtung x ist etwa ½ · Q(x, x) · s² im Abstand s. Mit λ₁, λ₂ den Eigenwerten von Q, |λ₁| ≤ |λ₂|, bleiben die Surfaces in Richtung des Eigenvektors i bis zum Abstand w_i = √(2 · `tol` / |λ_i|) innerhalb von `tol`. D ist die halbe Diagonale von `region.space`.
+3. **Klassifikation:**
+
+| Fall | Bedeutung | Ergebnis |
+|---|---|---|
+| w₁ ≥ D und w₂ ≥ D | Die Surfaces liegen im ganzen Suchbereich innerhalb von `tol` aufeinander, ohne dass ein bekannter Rand das Gebiet begrenzt | `Coincident(p)` |
+| w₁ ≥ D, w₂ < D | Sie berühren sich entlang einer Kurve, die weder aus einer geschlossenen Form noch aus `known` kommt | `Tangential(p)` |
+| λ₁ · λ₂ > 0 | Q ist definit: Die Surfaces trennen sich in alle Richtungen, p ist ein isolierter Berührpunkt | Punkt `Touching`. Ein geschlossener Ast, dessen Box ganz in der Kugel um p mit Radius w₂ liegt, ist ein Schnitt in einer Tiefe unter `tol` und fällt weg (Regel „Nahezu berührende Surfaces“). Endet ein Ast in p, ist das ein Widerspruch: `NotConverged(p)`. |
+| λ₁ · λ₂ < 0 | Q ist indefinit: Zwei Äste kreuzen sich in p | Punkt `Junction`, siehe unten |
+
+**Kreuzung.** Die Richtungen x mit Q(x, x) = 0 sind zwei Geraden, also vier abgehende Halbäste. Entlang x wächst der Winkel zwischen den Normalen etwa wie c · s mit c = |Q · x|; das Band, in dem die Surfaces innerhalb von `tol` liegen, ist dort etwa `tol` / (c · s) breit und so breit wie der Abstand von p bei s₀ = √(`tol` / c). Für jeden Halbast, auf dem noch kein verfolgter Ast nach p läuft (zugeordnet über den kleinsten Winkel zwischen x und der Tangente am Ende des Asts), wird bei p + s₀ · x mit dem Korrektor ein Seed gesetzt und verfolgt. Auf allen vier Halbästen endet der Ast in p, mit einer Berührzone der Länge s₀ an diesem Ende (siehe [Berührzonen](geometrie.md#beruhrzonen)). Ein Ast, der p näher als `tol` passiert, ohne dort zu enden, wird an der nächsten Stelle geteilt und endet ebenfalls in p.
+
+#### Zusammensetzen
+
+- **Punkte** sind die Austrittspunkte (`Boundary`), die Sonderpunkte (`Junction`, `Touching`) und die Punkte aus `through`, mit `hint`.
+- **Äste:** Jede IntersectionCurve wird an ihren Teilungspunkten in `IntersectionBranch`es geteilt, alle mit derselben Curve und verschiedenem [t0, t1], `pcurve_a` und `pcurve_b` als `IntersectionPCurve` dieser Kurve, `Contact` immer `Transversal`. `deviation` ist das größte `JointFit.error` der Stücke des Fits über [t0, t1]. Ein geschlossener Ast ohne Teilungspunkt ist `Closed`.
+- **Bekannte Äste** aus `known` und Äste aus den Rändern (Schritt 2 der Startpunkte) kommen mit ihrer Curve dazu.
+- **Gebiete** nur nach der Regel oben, aus bekannten Rändern.
+- **Reihenfolge:** Äste in der Reihenfolge ihrer Seeds und dann nach t, Punkte in der Reihenfolge, in der sie entstehen. Alles hängt nur von a, b, `region`, `hints` und `tol` ab.
+
+Tangentiale Äste entstehen hier nicht. Ein Ast, entlang dessen sich zwei Surfaces berühren, ist numerisch schlecht konditioniert; es gibt ihn nur aus einer geschlossenen Form oder aus `known` (z. B. die Kontaktkurve eines Blends). Findet `traced` selbst eine solche Berührung, scheitert es benannt mit `Tangential`.
+
 
 ## Schnitt von Curve und Surface
 
@@ -269,6 +352,7 @@ Definiert im Modul der geometrischen Algorithmen.
 | Konstante | Wert | Bedeutung | Warum dieser Wert |
 |---|---|---|---|
 | `DISTANCE_SAMPLES` | 8 | Startwerte pro Span (pro Richtung einer Span-Fläche) für die Suche nach dem kleinsten bzw. größten Abstand | Annahme: Der Abstand zweier glatter Formen hat auf einem kubischen Span nur wenige lokale Extrema, und 8 Startwerte treffen jedes Einzugsgebiet. Hängt vom Grad der Splines ab. Zu prüfen mit den Tests (siehe [Offene Fragen](#offene-fragen)). |
+| `SUBDIVISION_MAX_PAIRS` | offen | Höchstzahl der Paare, die die Suche nach [Startpunkten](#startpunkte) für ein Paar von Surfaces anlegt | Schützt vor einer Unterteilung ohne Ende, wo sich die Normalenkegel bis zur Mindestgröße überlappen, z. B. entlang einer Berührung, die niemand kennt. Hängt davon ab, wie viele Sonderpunkte ein Schnitt realistisch hat; zu messen. |
 
 ## Erzeugen von Geometrie
 
@@ -356,8 +440,8 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 ## Offene Fragen
 
 - Welche Paare von Surfaces eine geschlossene Form haben.
-- Wie verfolgt wird: Suche nach Startpunkten, Schrittweite, Erkennen von Kreuzungen und Berührungen.
+- Unterteilung entlang eines bekannten tangentialen Asts (z. B. zwei Faces, die sich entlang einer Edge aus `known` berühren): Die Normalenkegel überlappen sich dort bis zur Mindestgröße, und die Zahl der Paare wächst mit der Länge des Asts geteilt durch die Mindestgröße. Offen, wie die Umgebung des bekannten Asts aus dem Test der Kegel herausgenommen wird; bis dahin begrenzt `SUBDIVISION_MAX_PAIRS`.
+- Normalenkegel der BlendSurface (offen in der [Geometrie](geometrie.md#offene-fragen)): Bis sie eine harte Schranke haben, ist die Vollständigkeit der Startpunkte für Paare mit einer BlendSurface nicht garantiert. Der Blend gibt seine Hinweispunkte als `through` mit, auf denen die Äste beginnen und enden, die er braucht.
 - Ob `DISTANCE_SAMPLES` reicht, insbesondere für NURBS hohen Grades und für prozedurale Typen. Eine Frage an die Tests.
 - `Curve.on_plane` für prozedurale Curves (IntersectionCurve, SurfaceCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
-- Der Suchbereich eines Schnitts geht nie über den Definitionsbereich einer Surface hinaus; wer mehr braucht, verlängert die Surface vorher ([Verlängern](geometrie.md#verlangern)). Offen ist, wie `Surface.intersect` einen Ast meldet, der am Rand des Definitionsbereichs endet, damit die Operation weiß, welche Seite sie verlängern muss (der [Blend](blend.md#c-anheften) braucht das in C2).
 - Bedarf aus dem [Blend](blend.md#b-geometrie): `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` füllt einen Ring aus Kurven mit einer NURBS-Fläche, die an jeder Seite G1 an die angegebene Fläche anschließt, für Eckflächen. Wie gefüllt wird, ist offen: Coons- bzw. Gregory-Konstruktion mit anschließendem Fit, Setback-Split in Vierecke, oder Minimierung einer Energie.

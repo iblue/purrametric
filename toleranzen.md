@@ -135,6 +135,7 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 | Konstante | Modul | Wert | Bedeutung |
 |---|---|---|---|
 | `FIT_ACCURACY` | Geometrie | offen | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt oder des Fits einer [BlendSurface](geometrie.md#blend). Geht in die Toleranz der Edge ein und sollte deshalb deutlich unter der linearen Auflösung liegen, damit ein Fit die Toleranz nicht spürbar vergrößert. |
+| `CORRECTOR_TARGET` | Geometrie | 10⁻⁸ mm | Ziel des [Korrektors](geometrie.md#verfolgen-eines-asts), der einen Punkt auf beide Surfaces eines Schnitts zieht: Newton hört auf, wenn alle Residuen darunter liegen. Drei Größenordnungen unter der linearen Auflösung, damit der Korrektor nichts von `FIT_ACCURACY` verbraucht; zwei über der Schrittweite einer `f64`-Zahl am Rand des Modellraums (etwa 10⁻¹⁰ mm), damit Newton es sicher erreicht. Hängt von der linearen Auflösung und vom Modellraum ab. |
 
 ## Entscheidungen
 

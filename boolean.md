@@ -273,7 +273,7 @@ Teil von Phase 3. Ein Face-Paar ist ein Kandidat, wenn die Abschnitte auf diesem
 
 Damit erkennt der Boolean ohne Sonderfall auch eine NURBS, die stellenweise eben ist, gegen eine Plane: Liegen die Edges des einen Operanden auf dem anderen, prüft Schritt 1 das Innere.
 
-**Nicht unterstützt** sind aufliegende Gebiete ohne Edges am Rand, z. B. eine Beule einer NURBS, die stellenweise auf einer Plane aufliegt, ohne dass dort eine Edge liegt. Das Verfolgen erkennt sie daran, dass ein `Tangential`-Ast nicht konvergiert oder die Surfaces über eine Strecke länger als die Mindestgröße innerhalb der Toleranz bleiben (`IntersectionError.Coincident`), und der Boolean scheitert mit `IntersectionFailed` an diesem Paar, statt still ein falsches Ergebnis zu liefern. Kernel brauchen für solche Fälle ebenfalls Vorgaben des Aufrufers („matched topology“). Solche Vorgaben für Faces kommen erst, wenn ein Feature sie braucht; der Mechanismus wäre derselbe wie `Hints.known` für Kurven.
+**Nicht unterstützt** sind aufliegende Gebiete ohne Edges am Rand, z. B. eine Beule einer NURBS, die stellenweise auf einer Plane aufliegt, ohne dass dort eine Edge liegt. Die [Sonderpunkte](geometrische-algorithmen.md#sonderpunkte) des Schnitts erkennen sie daran, dass die Surfaces um einen Berührpunkt im ganzen Suchbereich innerhalb der Toleranz bleiben (`IntersectionError.Coincident`) bzw. entlang einer Richtung (`Tangential`), und der Boolean scheitert mit `IntersectionFailed` an diesem Paar, statt still ein falsches Ergebnis zu liefern. Kernel brauchen für solche Fälle ebenfalls Vorgaben des Aufrufers („matched topology“). Solche Vorgaben für Faces kommen erst, wenn ein Feature sie braucht; der Mechanismus wäre derselbe wie `Hints.known` für Kurven.
 
 ## Mehrere Werkzeuge
 
@@ -326,7 +326,7 @@ enum BooleanError
   BelowMinimumSize(VertexId a, VertexId b)       # Zwei Vertices desselben Operanden fallen in eine Gruppe
   NotManifold(EdgeId edges[])                    # Das Ergebnis hätte Edges mit mehr als zwei Lanes im selben Body
   Touching(FaceId a, FaceId b)                   # Zwei Faces desselben Bodys im Ergebnis berühren sich ohne gemeinsame Edge
-  IntersectionFailed(CandidatePair pair, IntersectionError why)   # Ein Schnitt konvergiert nicht, oder zwei Surfaces liegen ohne Edges am Rand aufeinander
+  IntersectionFailed(CandidatePair pair, IntersectionError why)   # Ein Schnitt konvergiert nicht, zwei Surfaces liegen ohne Edges am Rand aufeinander oder berühren sich entlang einer unbekannten Kurve
 end
 ```
 

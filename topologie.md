@@ -259,7 +259,8 @@ class FaceMut
   FaceId id
 
   def set_surface!(move Surface surface)
-    # Tauscht die Surface des Face aus, z. B. gegen ihre Verlängerung oder ihren Offset (siehe Blend-Faces). Die PCurves der Lanes
+    # Tauscht die Surface des Face aus, z. B. gegen ihren Offset (siehe Blend-Faces). Ein Face, das wächst, braucht das nicht: Es
+    # bekommt einen größeren Ausschnitt derselben Surface (siehe Fortsetzung in der Geometrie). Die PCurves der Lanes
     # bleiben; dass sie auf der neuen Surface gelten, verantwortet der Aufrufer, check_geometry prüft es.
   end
 
@@ -605,7 +606,7 @@ Pflege, wie beim Namen:
 
 - Stücke eines geteilten Face erben `blend` (`split_face!`, `cut_hole!` und damit der Boolean).
 - Ein Offset des Face (Aushöhlen, Aufdicken) ersetzt die Surface (`FaceMut.set_surface!`) und mit ihr den Verlauf des Radius, um den Abstand verschoben (siehe [Typen](geometrie.md#typen)). `Shared<BlendSection>` ist unveränderlich, es entsteht ein neues Objekt (`set_blend!`).
-- Eine [Verlängerung](geometrie.md#verlangern) der Surface (der Blend verlängert Träger und kreuzende Flächen) ersetzt sie durch ihre Fortsetzung; `blend` und Name bleiben, die PCurves gelten weiter.
+- Wächst das Face in die [Fortsetzung](geometrie.md#fortsetzung) seiner Surface (der Blend lässt Träger und kreuzende Flächen wachsen), bleibt die Surface dieselbe; `blend`, Name und PCurves bleiben.
 - Wer die Surface eines Face durch etwas ersetzt, das kein Blend mehr ist, löscht `blend`.
 - `deep_check` prüft, dass ein Face mit `Section` genau zwei Kontakt-Edges hat, an denen die Nachbarn tangential anschließen (`CheckError.BlendContact`, siehe [Verzeichnis der Fehler](fehler.md#verzeichnis)).
 - Die Stützstellen der Verläufe liegen als Anteil der Bogenlänge vor (siehe [Blend](geometrie.md#blend)). Beim Neuanlegen auf einer anders langen Kante werden sie darauf abgebildet. Eine Kette von Blend-Faces, die sich an Vertices tangential fortsetzt, wird mit ihren Eckflächen gemeinsam entfernt und neu angelegt.

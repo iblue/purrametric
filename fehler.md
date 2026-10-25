@@ -214,7 +214,7 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `BlendError.Consumed` | `blend!`, zweite Runde: Die Edge ist in der ersten Runde vollständig verschwunden | `EdgeId edge` | ja | Edge markieren, Reihenfolge oder Radien ändern lassen |
 | `BlendError.TooBig` | `blend!`: Bei t gibt es keinen Querschnitt, weil die Kante enger gekrümmt ist als der Radius oder der Radius sich schneller ändert, als die Mitte wandert (`BlendSurfaceError.NoSection`), oder eine Kontaktkurve läuft rückwärts, weil ein Träger enger gekrümmt ist als der Radius | `EdgeId edge`, `f64 t` | ja | Stelle auf der Kante markieren, Radius verkleinern lassen |
 | `BlendError.Overflow` | `blend!`: Die Kontaktkurve überquert die scharfe Kante `crossed`, und `overflow` erlaubt keine Auflösung | `EdgeId edge`, `EdgeId crossed` | ja | Beide Kanten markieren, Klippenkante oder Kerbe erlauben lassen |
-| `BlendError.CannotExtend` | `blend!`: Eine Surface oder Curve müsste verlängert werden und kann es nicht (siehe [Verlängern](geometrie.md#verlangern)) | `ExtendTarget what`, `ExtendError why` | ja | Face bzw. Edge markieren, Radius verkleinern lassen |
+| `BlendError.CannotExtend` | `blend!`: Eine Fläche oder Kurve müsste über das Ende ihres Bereichs hinaus wachsen, z. B. weil sich die Fortsetzung eines NURBS vorher faltet (siehe [Fortsetzung](geometrie.md#fortsetzung)) | `ExtendTarget what`, `DomainLimit why` | ja | Face bzw. Edge markieren, Radius verkleinern lassen |
 | `BlendError.NoCap` | `blend!`: Am Ende der Kette kreuzt die Kontaktkurve innerhalb der Suchschranke keinen Loop des Trägers, die nächste Kante ist fast tangential | `VertexId vertex` | ja | Vertex markieren, Kante in die Kette aufnehmen lassen |
 | `BlendError.CornerFailed` | `blend!`: Eckfläche mit Setback über der Länge einer Edge, Ring schneidet sich oder Fit konvergiert nicht | `VertexId vertex` | ja | Vertex markieren, Gehrung oder kleinere Radien anbieten |
 | `BlendError.Attach` | `blend!`, Phase C: Fehler des Booleans beim Anheften (alle außer `OpenOperand`) | `BooleanError error` | ja | wie beim Boolean |
@@ -224,7 +224,7 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `BooleanError.BelowMinimumSize` | Phase 4 des [Booleans](boolean.md#4-gruppieren): Zwei Vertices desselben Operanden fallen in eine Gruppe, der Operand hat ein Detail unter der Mindestgröße | `VertexId a`, `VertexId b` | ja | beide Vertices markieren |
 | `BooleanError.NotManifold` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Das Ergebnis hätte Edges mit mehr als zwei Lanes im selben Body, z. B. zwei Teile, die sich in einer Kante berühren und auch anderswo verbunden sind | `EdgeId edges[]` | ja | Stellen markieren |
 | `BooleanError.Touching` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Zwei Faces desselben Bodys berühren sich im Ergebnis ohne gemeinsame Edge, z. B. ein Hohlraum, der die Außenhaut tangential berührt | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
-| `BooleanError.IntersectionFailed` | Ein Schnitt eines Kandidatenpaars konvergiert nicht (`NotConverged`), oder zwei Surfaces liegen ohne Edges am Rand aufeinander (`Coincident`) | `CandidatePair pair`, `IntersectionError why` | ja | beide Objekte und die Stelle markieren |
+| `BooleanError.IntersectionFailed` | Ein Schnitt eines Kandidatenpaars konvergiert nicht (`NotConverged`), zwei Surfaces liegen ohne Edges am Rand aufeinander (`Coincident`), oder sie berühren sich entlang einer Kurve, die niemand kennt (`Tangential`) | `CandidatePair pair`, `IntersectionError why` | ja | beide Objekte und die Stelle markieren |
 
 Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
 
@@ -308,7 +308,6 @@ Fehler, die nie an die Grenze kommen, weil die aufrufende Schicht sie behandelt 
 | `SolveError.NotConverged` | Newton, Gauß-Newton, Quadratur: Höchstzahl der Schritte erreicht oder kein Schritt verbessert mehr | beim Sketch `SketchError.NotConverged`; bei geometrischen Algorithmen ein neuer Startwert oder das Scheitern der Operation |
 | `SolveError.Singular` | Jacobi-Matrix bzw. Gleichungssystem singulär | ebenso |
 | `BlendSurfaceError.NoSection` | Konstruktor von `BlendSurface`: Bei t gibt es keinen Querschnitt, der beide Träger berührt (siehe [Blend in der Geometrie](geometrie.md#blend)) | `BlendError.TooBig(edge, t)` |
-| `ExtendError.Pole`, `Folds`, `Ends` | `Surface.extended` bzw. `Curve.extended`: Die Verlängerung wäre ungültig (siehe [Verlängern](geometrie.md#verlangern)) | `BlendError.CannotExtend(what, why)`, der den `ExtendError` trägt |
 
 ## Verworfene Alternativen
 

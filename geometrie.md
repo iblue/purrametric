@@ -13,6 +13,8 @@ Die Geometrie beschreibt die Form: Kurven und Flächen und ihre Auswertung in ih
 
 Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der Ebene (u, v). Welche Surface und welche Curve zu ihr gehören, ergibt sich erst aus der Topologie über ihre Lane. Ausnahme ist die [IntersectionPCurve](#intersectioncurve), die eine Seite einer Schnittkurve ist. Umgekehrt hält die [Kurve auf Fläche](#kurve-auf-flache) eine PCurve zusammen mit ihrer Surface und ist dadurch eine Curve.
 
+**Jede Surface ist unendlich.** Eine Surface ist nicht das Stück, das ein Face von ihr zeigt, sondern die ganze Fläche, definiert überall, wo sie regulär ist: Eine Plane ist die ganze Ebene, ein Cylinder der ganze Zylinder, ein NURBS setzt sich über seinen Knotenbereich hinaus fort, und prozedurale Typen reichen so weit wie ihre Bestandteile. Grenzen gibt es nur, wo die Fläche selbst endet: an einem Pol (Spitze eines Cone, Achse einer Revolution), wo sich die Fortsetzung eines NURBS falten würde, wo ein Offset seinen Brennpunkt erreicht, wo ein Blend keinen Querschnitt mehr hat. Periodische Richtungen sind geschlossen. Für Curves und PCurves gilt dasselbe. Den Bereich liefert `domain`, die Konstruktion und die Grenzen jedes Typs stehen in [Fortsetzung](#fortsetzung). Begrenzt wird erst in der Topologie: Ein Face ist ein Stück seiner Surface, eine Edge ein Stück ihrer Curve. Operationen schneiden deshalb Flächen über ihre Faces hinaus, ohne vorher etwas zu verlängern, und ein Face, das wächst, behält dieselbe Surface.
+
 ## Darstellung
 
 **Entscheidung:** `Surface`, `Curve` und `PCurve` sind geschlossene Enums mit Daten. Jede Variante ist eine eigene Klasse, die einen gemeinsamen Trait der Geometrie implementiert (`SurfaceEval`, `CurveEval`, `PCurveEval`). Die Enums implementieren den Trait ebenfalls, indem sie mit einem einzigen `match` an die Variante weitergeben.
@@ -51,18 +53,27 @@ end
 
 trait SurfaceEval
   def eval(f64 u, f64 v) -> Vec3
-    # Für alle u und v definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
+    # Für alle (u, v) in domain definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
   end
   def periods -> (f64?, f64?)
     # Periode in u und in v, leer, wenn die Richtung nicht periodisch ist. Cylinder: (2π, leer), Torus: (2π, 2π), Spindeltorus: (2π, leer), Plane: (leer, leer).
   end
-  # Weitere Methoden (Ableitungen, Normale, Parameterbereich, Pole): offen
+  def domain(Box2 within) -> Domain
+    # Der Teil von within, in dem die Fläche definiert und regulär ist, mit dem Grund an jeder Seite, an der sie endet (siehe
+    # Fortsetzung). Für den ganzen Bereich: within unbeschränkt. Z. B. für uv_box eines Face ohne Loop.
+  end
+  # Weitere Methoden (Ableitungen, Normale, Pole): offen
 end
 
 trait CurveEval
   def eval(f64 t) -> Vec3
+    # Für alle t in domain definiert
+  end
   def period -> f64?
-    # Periode einer geschlossenen Kurve (Circle, Ellipse, periodische NURBS), sonst leer
+    # Periode einer geschlossenen Kurve (Circle, Ellipse, periodische NURBS, geschlossene IntersectionCurve), sonst leer
+  end
+  def domain(f64 t0, f64 t1) -> CurveDomain
+    # Der Teil von [t0, t1], in dem die Kurve definiert und regulär ist, mit dem Grund an jedem Ende, an dem sie endet
   end
   # Weitere Methoden: offen
 end
@@ -71,6 +82,9 @@ trait PCurveEval
   def eval(f64 t) -> Vec2
   def period -> f64?
     # Periode einer geschlossenen PCurve (Circle2, Ellipse2, periodische Nurbs2), sonst leer
+  end
+  def domain(f64 t0, f64 t1) -> CurveDomain
+    # Wie bei CurveEval
   end
   def shifted(Vec2 d) -> PCurve
     # Dieselbe Kurve, um d verschoben. Für das Ausrichten auf periodischen Surfaces, siehe Periodische Flächen.
@@ -219,6 +233,113 @@ Warum so und nicht anders:
 | **Ein Fenster [u₀, u₀ + P) pro Face** | Deckt Mäntel und Kappen, aber kein Face, das sich über mehr als eine Periode erstreckt (Gewindeflanke). |
 | **Naht-Edges** | Vereinfacht Punkt im Face und Tessellierung und verteuert alles andere: Jede Schnittkurve wird an der Naht geteilt, Nahtvertices und entartete Edges an Polen tragen Namen ohne Bedeutung, die Topologie hängt davon ab, wo u = 0 liegt, und Stücke eines Kreises tauschen, wenn die Naht wandert (siehe [Topologie](topologie.md#keine-naht-edges-bei-periodischen-flachen)). |
 
+## Fortsetzung
+
+Jede Surface und jede Curve ist auf ihrem ganzen natürlichen Bereich definiert, nicht nur dort, wo ein Face oder eine Edge liegt (siehe [Klassen](#klassen)). Bei analytischen Typen ist das die Fläche bzw. Kurve selbst. Bei NURBS gehört eine Fortsetzung über den Knotenbereich hinaus zur Definition (siehe unten). Prozedurale Typen sind überall definiert, wo ihre Bestandteile es sind und ihre eigene Vorschrift gilt.
+
+Verlängern ist damit keine Operation. Ein Face, das wächst (der Deckel unter einem konkaven Blend, eine Fläche hinter einer Kerbe, später Draft und Move Face), bekommt einen größeren Ausschnitt derselben Surface: dasselbe geteilte Objekt, dieselbe Parametrisierung, alle PCurves gelten weiter, und nichts wird ersetzt. Eine Kurve, die auf einer Surface liegt, liegt nach dem Wachsen noch auf demselben Objekt, und die exakten Fälle der [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-von-curve-und-surface), die das am geteilten Objekt erkennen, greifen weiter.
+
+```
+value class Domain
+  Box2 box                      # Bereich, in dem die Surface definiert und regulär ist, innerhalb des angefragten within; Grenzen dürfen ±∞ sein
+  DomainLimit? limits[4]        # Je Seite in der Reihenfolge von SurfaceSide: warum box dort endet. Leer: Dort endet within,
+                                # oder die Richtung ist periodisch.
+end
+
+value class CurveDomain
+  f64 t0
+  f64 t1
+  DomainLimit? start            # Warum der Bereich bei t0 endet; leer: Dort endet der angefragte Bereich
+  DomainLimit? end              # Ebenso bei t1
+end
+
+enum DomainLimit
+  Pole          # Die Fläche läuft in einen Punkt zusammen: Spitze eines Cone, Pole einer Sphere, Achse einer Revolution, eines Apple oder Lemon
+  Folds         # Die Fortsetzung eines NURBS ist dahinter nicht mehr sicher regulär (siehe Regulärer Bereich)
+  Focal         # Offset: Eine Hauptkrümmung der Basis erreicht 1 / distance
+  NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger berührt, oder der Verlauf wird ≤ 0
+  Singular      # IntersectionCurve: Der Ast läuft in einen Punkt, an dem die Normalen beider Surfaces parallel werden
+end
+
+enum SurfaceSide
+  UMin
+  UMax
+  VMin
+  VMax
+end
+```
+
+Regeln:
+
+- **Kanonisch.** `domain(within)` ist der Schnitt eines festen Bereichs, der nur von der Definition abhängt, mit within. Zwei Fragen mit verschiedenem within widersprechen sich deshalb nie. Typen, die entlang eines Parameters verfolgt werden (IntersectionCurve, BlendSurface in u), verfolgen dafür höchstens bis zum Rand von within.
+- **Konservativ.** Der Bereich darf kleiner sein als der Bereich, in dem die Fläche wirklich regulär ist, nie größer.
+- **Zusammengesetzte Typen melden die Grenze ihres Bestandteils.** Eine Extrusion eines NURBS-Profils endet mit dessen `Folds`, eine IntersectionCurve, deren Ast eine Surface verlässt, mit deren Grund.
+
+| Typ | Bereich |
+|---|---|
+| Plane | unbeschränkt |
+| Cylinder | u periodisch, v unbeschränkt |
+| Cone | u periodisch, v bis zur Spitze (`Pole`) |
+| Sphere | u periodisch, v zwischen den Polen (`Pole`) |
+| Torus | R ≥ r: beide Richtungen periodisch, bei R = r mit einem Pol. R < r (Apple, Lemon): u periodisch, v zwischen den beiden Punkten auf der Achse (`Pole`) |
+| Line, Line2 | unbeschränkt |
+| Circle, Ellipse, Circle2, Ellipse2 | periodisch |
+| NurbsSurface, NurbsCurve, NurbsCurve2 | Knotenbereich und Fortsetzung bis zum regulären Bereich (`Folds`); periodische Richtungen periodisch |
+| ExtrusionSurface | in u der Bereich des Profils, in v unbeschränkt |
+| RevolutionSurface | u periodisch, v der Bereich des Profils, bis es die Achse erreicht (`Pole`) |
+| OffsetSurface, OffsetCurve | Bereich der Basis, bis eine Hauptkrümmung 1 / distance erreicht (`Focal`) |
+| SurfaceCurve | Bereich der PCurve, soweit sie im Bereich der Surface liegt |
+| IntersectionCurve | so weit der Ast reicht: bis zu einem Sonderpunkt (`Singular`) oder bis er den Bereich einer Surface verlässt; geschlossen: periodisch |
+| BlendSurface | in u, so weit die Kante definiert ist, die Kontaktpunkte im Bereich der Träger liegen und es einen Querschnitt gibt (`NoSection`); in v nach dem Querschnitt: Kreis periodisch, Gerade unbeschränkt, Kegelschnitt offen (siehe Offene Fragen) |
+
+### Fortsetzung eines NURBS
+
+Für die Seite UMax mit s = u − u_max ≥ 0 und den Ableitungen am Rand aus dem letzten Span, B(v) = S(u_max, v), D(v) = S_u(u_max, v) und E(v) = S_uu(u_max, v):
+
+```
+S(u_max + s, v) = B(v) + s · D(v) + φ(s) · E(v)
+
+φ(s) = s²/2 − s³/(6ℓ)            für 0 ≤ s ≤ ℓ
+φ(s) = ℓ²/3 + (s − ℓ) · ℓ/2       für s ≥ ℓ
+
+ℓ = EXTENSION_TRANSITION_SPANS · Breite des letzten Knotenintervalls in u
+```
+
+Die Krümmung quer zum Rand klingt über den Übergang der Länge ℓ linear auf null ab, danach läuft die Fortsetzung geradeaus, als Strahl in Richtung D + ℓ/2 · E. Eigenschaften:
+
+- **C2 an der Naht** (φ(0) = φ′(0) = 0, φ″(0) = 1) und **C2 am Ende des Übergangs** (φ″(ℓ) = 0). In der Parametrisierung, nicht nur geometrisch, damit eine PCurve, die über die Naht läuft, im Raum so glatt bleibt, wie sie in (u, v) ist.
+- **Asymptotisch linear:** Die Fortsetzung biegt beschränkt ab, um höchstens ℓ/2 · |E|, und schlingt nie.
+- **Exakt ein NURBS:** Bei nicht-rationalen NURBS ist der Übergang ein kubischer Span, der Strahl linear. Die Fortsetzung ist also selbst ein NURBS mit einem Span mehr und einem unbeschränkten Strahl, und die Algorithmen für NURBS (Boxen und Normalenkegel aus dem Kontrollnetz, Projektion, Export) gelten ohne zweiten Fall, nur der Strahl braucht eine Box in geschlossener Form.
+- **Die anderen Seiten** entsprechend: UMin mit s = u_min − u und D = −S_u (nach außen), VMin und VMax in v. **An den Ecken** werden beide Fortsetzungen angewendet; sie vertauschen, weil sie lineare Vorschriften in verschiedenen Variablen sind, das Ergebnis ist also eindeutig.
+- **Rationale NURBS** werden im Raum fortgesetzt, mit den Ableitungen der rationalen Funktion, nicht in homogenen Koordinaten: Dort könnte ein Gewicht null werden, und die Fortsetzung bekäme einen Pol. Als NURBS ist sie dann nur mit dem Gewicht w³ exakt darstellbar (dreifacher Grad in der Richtung entlang des Rands).
+- **Periodische Richtungen** werden nicht fortgesetzt.
+- **Kurven** (NurbsCurve, NurbsCurve2) entsprechend in einer Variablen.
+
+Warum so:
+
+- **Nicht C1.** Die tangentiale Fortsetzung B + s · D allein ist nur C1: Innen ist die Fläche quer zum Rand gekrümmt, die Fortsetzung nicht, die Krümmung springt an der Naht. Für einen Blend, der über die Naht rollt, ist das ein Knick: Die Mitte des Querschnitts ist Kontaktpunkt plus Radius mal Normale, ihre Ableitung enthält die Ableitung der Normale, also die Krümmung des Trägers. Springt sie, knickt der Spine und mit ihm die Blend-Fläche, gegen [Keine Knicke](#keine-knicke). Ein Rolling Ball ist nur G1, wo seine Träger G2 sind.
+- **Nicht die Taylorentwicklung** B + s · D + s²/2 · E: C2, aber das Quadrat dominiert mit wachsendem s, die Fortsetzung krümmt sich zurück und faltet sich früher als die lineare.
+- **Nicht das Polynom des letzten Spans.**
+- **Nicht weggebogen** (z. B. wie ein Trichter, der sich einer Achse anschmiegt): Das bliebe für beliebige Länge regulär, aber die Form wäre willkürlich, und Schnitte mit ihr ergäben Ergebnisse, die niemand erwartet. Ein benannter Fehler ist besser.
+
+### Regulärer Bereich
+
+**Falten lässt sich nicht verhindern.** Eine Fortsetzung, die geradeaus läuft, faltet sich, wo ihre Geraden zusammenlaufen: die Wand einer Bohrung, über ihren Rand ins Loch hinein fortgesetzt, nach etwa einem Bohrungsradius; ein Stück Kugel über einen Breitenkreis hinaus an der Spitze seines Tangentialkegels. Das ist ein Brennpunkt im Abstand von etwa 1/κ, mit κ der Krümmung des Rands in der Fläche, dasselbe wie beim Offset einer konkaven Kurve über ihren Radius hinaus, und keine Schwäche der NURBS. Deshalb ist der reguläre Bereich eine Eigenschaft der Surface, und wer weiter will, scheitert benannt.
+
+Er ist je Seite eine Länge, bis zu der die Fortsetzung sicher regulär ist (∂s × ∂v ≠ 0), einmal berechnet und gecacht ([Cache](cache.md)), deterministisch und konservativ:
+
+- **Übergang:** regulär, wenn m · (S_s × S_v) > 0 auf dem ganzen Stück, mit m der Normale am Rand in der Mitte des Spans in v. Geprüft an den Bernstein-Koeffizienten dieses Polynoms je Span in v (bei rationalen mit dem gemeinsamen positiven Nenner). Ist ein Koeffizient nicht positiv, wird das Stück in s und v halbiert, bis zur Tiefe `REGULARITY_MAX_DEPTH`; wo die Regularität dann nicht bewiesen ist, endet der Bereich am Anfang dieses Stücks in s.
+- **Strahl:** Mit S = P(v) + σ · R(v), σ = s − ℓ, ist S_σ × S_v = A + σ · C mit A = R × P′ und C = R × R′. Wegen (A + σ · C) · A = |A|² + σ · (A · C) ist die Fläche regulär für alle σ, wo A · C ≥ 0, und sonst bis σ < |A|² / (−A · C). Die Schranken für |A|² und A · C kommen aus den Bernstein-Koeffizienten je Span in v.
+- **Ecken:** Zuerst die Seiten in u über den Knotenbereich in v, dann die Seiten in v über den schon fortgesetzten Bereich in u, also mit den Ecken. Ist eine Ecke nicht regulär, wird die Seite in v entsprechend gekürzt. Die Reihenfolge ist fest, damit der Bereich eindeutig ist.
+- **Kurven:** regulär, solange die Ableitung nicht null wird. Im Übergang ist sie D + φ′(s) · E mit φ′ zwischen 0 und ℓ/2, also regulär, wenn |D|² + ℓ/2 · min(E · D, 0) > 0; der Strahl hat die feste Richtung D + ℓ/2 · E.
+
+### Was die Fortsetzung nicht entscheidet
+
+- **Wie weit eine Operation geht.** Weit draußen hat die Fortsetzung mit der entworfenen Form nichts mehr zu tun. Wie weit eine Operation Flächen wachsen lässt, entscheidet die Operation mit einer eigenen Grenze, z. B. der Blend mit `BLEND_EXTENSION_LIMIT` Streifenbreiten (siehe [Verlängern im Blend](blend.md#verlangern)), nicht die Geometrie.
+- **Die Form.** Die Fortsetzung gehört zur Darstellung: Zwei NURBS, die dasselbe Stück Fläche mit verschiedenen Knoten beschreiben, setzen sich verschieden fort, und ein NURBS, der einen Zylinder annähert, wird draußen flacher und ist kein Zylinder mehr. Deshalb erkennt der Import analytische Formen, wo er kann ([Analytisch, wenn möglich](#typen)), und Identität hängt am geteilten Objekt, nicht an der Form.
+- **Durchdringen.** Eine Fortsetzung kann weit draußen den alten Teil der eigenen Fläche durchstoßen, ohne sich lokal zu falten. Das regelt der reguläre Bereich nicht (siehe Offene Fragen).
+- **Export.** Ein Face, das in die Fortsetzung reicht, wird beim Export (z. B. nach STEP) mit einem NURBS geschrieben, der die Fortsetzung als zusätzliche Spans ausschreibt, soweit das Face sie braucht.
+
 ## Prozedurale Geometrie
 
 Prozedurale Geometrie ist durch eine Vorschrift definiert, nicht durch Kontrollpunkte: ein Schnitt zweier Surfaces, ein Offset, eine Extrusion. Sie ist exakt, wo eine NURBS-Darstellung nur angenähert wäre.
@@ -227,57 +348,99 @@ Eine prozedurale Geometrie darf die Solver der [Numerik](schichtenmodell.md#nume
 
 ### IntersectionCurve
 
-Schnittkurve zweier Surfaces. Die Definition ist der exakte Schnitt. Die Führung legt fest, welcher Ast gemeint ist und welcher Parameter zu welchem Punkt gehört. Erzeugt wird sie von den [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces) beim Verfolgen eines Asts.
+Schnittkurve zweier Surfaces. Definiert ist sie durch die beiden Surfaces und einen Startpunkt auf ihrem Schnitt: Sie ist der Ast des Schnitts durch diesen Punkt, so weit er reicht. Seine Punkte findet das [Verfolgen](#verfolgen-eines-asts), das zur Definition gehört und deshalb hier liegt. Welche Äste es gibt, wo sie beginnen und was an ihren Enden geschieht, entscheiden die [geometrischen Algorithmen](geometrische-algorithmen.md#ohne-geschlossene-form), die die Kurve erzeugen.
 
-Ausgewertet wird über einen gemeinsamen Fit von Curve und beiden PCurves, der beim ersten Auswerten gebaut und dann behalten wird ([Cache](cache.md)).
+Die Führung, also die Punkte des Asts, wächst bei Bedarf: Verfolgt wird so weit, wie jemand die Kurve auswertet, in Stücken, von denen jedes nur aus seinem Vorgänger entsteht ([Kette](cache.md#kette)). Ausgewertet wird über einen Fit von Curve und beiden PCurves, der in denselben Stücken wächst. So ist die Kurve so weit fortgesetzt, wie ihr Ast reicht (siehe [Fortsetzung](#fortsetzung)), ohne dass jemand verlängern muss, und sie bleibt dasselbe unveränderliche Objekt.
 
 ```
 class IntersectionCurve
   Surface a                     # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
   Surface b
-  Guide guide
-  f64? touch_zone_start         # Länge der Zone am Anfang, in der sich a und b berühren. Leer: Sie schneiden sich dort.
-  f64? touch_zone_end           # Ebenso am Ende
-  Cache<JointFit> fit
+  Shared<TracedBranch> branch   # Definition und Caches des Asts, in der Reihenfolge (a, b), in der er gebaut wurde; geteilt mit swapped
+  bool swapped                  # a und b sind gegenüber branch vertauscht: uv_a und uv_b werden beim Lesen getauscht
+
+  def new(Surface a, Surface b, GuidePoint seed, bool closed, Side? implicit, f64? touch_zone_start, f64? touch_zone_end) -> IntersectionCurve
+    # seed muss mit correct auf beiden Surfaces liegen. closed: Der Erzeuger hat beim Verfolgen festgestellt, dass der Ast zu seed
+    # zurückkehrt (siehe Ende eines Asts). implicit: siehe Reduktion. Die Zonen: siehe Berührzonen.
+  end
 
   def eval(f64 t) -> Vec3
-    # Punkt der Curve bei t, aus dem Fit
-    fit.get_or_build(build_fit).curve.eval(t)
+    # Punkt der Curve bei t, aus dem Stück des Fits, das t enthält
   end
 
   def uv_a(f64 t) -> Vec2
     # (u, v) auf a bei t, aus dem Fit. Grundlage der PCurve auf a.
-    fit.get_or_build(build_fit).pcurve_a.eval(t)
   end
 
   def uv_b(f64 t) -> Vec2
     # Ebenso auf b
-    fit.get_or_build(build_fit).pcurve_b.eval(t)
+  end
+
+  def domain(f64 t0, f64 t1) -> CurveDomain
+    # Der Teil von [t0, t1], über den der Ast reicht. Verfolgt dafür höchstens bis t0 bzw. t1. Endet der Ast vorher, ist der Grund
+    # Singular oder der Grund der Surface, deren Bereich er verlässt (siehe Ende eines Asts).
+  end
+
+  def period -> f64?
+    # Die Länge des Asts, wenn er geschlossen ist (closed), sonst leer
   end
 
   def exact(f64 t) -> GuidePoint
-    # Exakter Punkt des Schnitts bei t mit (u, v) auf a und auf b. Der Punkt der Führung bei t wird mit einem Solver
-    # der Numerik auf beide Surfaces gezogen, in der Ebene senkrecht zur Führung. In einer Berührzone wird stattdessen
-    # der Fußpunkt der Führung auf a genommen, weil der Schnitt dort nicht genauer als die Toleranz definiert ist.
-    # Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
+    # Exakter Punkt des Schnitts bei t: Der Punkt der Führung bei t (Guide.at) wird mit correct auf beide Surfaces gezogen, in der
+    # Ebene senkrecht zur Tangente der Führung. In einer Berührzone wird stattdessen der Fußpunkt der Führung auf a genommen, weil der
+    # Schnitt dort nicht genauer als die Toleranz definiert ist. Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
+  end
+
+  def correct(Vec3 near, Vec3 tangent, Vec2 uv_a, Vec2 uv_b) -> Result<GuidePoint, SolveError>
+    # Der Korrektor: zieht near auf beide Surfaces, in der Ebene durch near senkrecht zu tangent, mit uv_a und uv_b als Startwerten
+    # (siehe Verfolgen eines Asts). Verwendet von exact, vom Verfolgen und von den geometrischen Algorithmen für Startpunkte, damit
+    # alle denselben Punkt bitgleich gleich rechnen.
   end
 
   def swapped -> IntersectionCurve
-    # Dieselbe Kurve mit vertauschten Rollen von a und b. Parameter, Führung und Zonen bleiben gleich.
-  end
-
-  def build_fit -> JointFit
-    # Fittet Curve und beide PCurves gemeinsam durch die exakten Punkte (exact), siehe Fit unten
+    # Dieselbe Kurve mit vertauschten Rollen von a und b: dasselbe branch, swapped umgeschaltet. Parameter, Führung, Fit und Zonen
+    # bleiben bitgleich, weil sie geteilt sind und nicht neu gerechnet werden.
   end
 end
 
-class Guide
-  GuidePoint points[]           # Beim Verfolgen gefundene Punkte, geordnet entlang des Asts. uv_a und uv_b entrollt, siehe Periodische Flächen.
-  f64 params[]                  # Parameter t je Punkt, aufsteigend
+class TracedBranch
+  # Der Ast in der Reihenfolge (a, b), in der er gebaut wurde. Seine Methoden bekommen die Surfaces in dieser Reihenfolge.
+  GuidePoint seed               # Bei t = 0, exakt auf beiden Surfaces
+  bool closed
+  Side? implicit
+  f64? touch_zone_start         # Länge der Zone am Anfang des Bereichs, in der sich a und b berühren. Leer: Sie schneiden sich dort.
+  f64? touch_zone_end           # Ebenso am Ende
+  Guide guide
+  ChainCache<JointFit> fit_ahead    # Je Stück von guide.ahead ein Fit, jedes C2 an seinen Vorgänger (siehe Fit)
+  ChainCache<JointFit> fit_behind   # Ebenso für guide.behind
+end
 
-  def at(f64 t) -> GuidePoint
-    # Punkt der Führung bei t, zwischen den Punkten interpoliert. Wie interpoliert wird: offen.
+class Guide
+  # Die Punkte des Asts, wie das Verfolgen sie findet, in zwei Ketten von Stücken ab seed
+  ChainCache<GuideChunk> ahead      # In Richtung wachsender t
+  ChainCache<GuideChunk> behind     # In Richtung fallender t. Bei einem geschlossenen Ast nicht verwendet: t wird modulo period genommen.
+
+  def at(f64 t) -> GuideNode
+    # Punkt der Führung bei t: zwischen den beiden Knoten um t quintisch nach Hermite interpoliert aus Lage, Tangente und Krümmungsvektor
+    # (stetig bis zur zweiten Ableitung, lokal, also unabhängig davon, wie weit schon verfolgt ist); uv_a und uv_b kubisch nach Hermite
+    # aus ihren Ableitungen, die sich aus der Tangente über die Ableitungen der Surfaces ergeben. Nur ein Startwert für den Korrektor.
+    # Baut die Stücke bis t.
   end
+end
+
+class GuideChunk
+  GuideNode nodes[]             # In Richtung des Verfolgens; der erste ist der letzte des Vorgängers bzw. seed
+  DomainLimit? limit            # Der Ast endet in diesem Stück aus diesem Grund; es ist das letzte der Kette
+  bool closes                   # Nur bei closed: Der letzte Knoten ist seed bei t = period; es ist das letzte der Kette
+end
+
+value class GuideNode
+  f64 t                         # Länge des Polygons der Knoten ab seed, in Richtung fallender t negativ
+  Vec3 position
+  Vec3 tangent                  # Einheitstangente in Richtung wachsender t
+  Vec3 curvature                # Krümmungsvektor des Schnitts
+  Vec2 uv_a                     # Entrollt, siehe Periodische Flächen
+  Vec2 uv_b
 end
 
 value class GuidePoint
@@ -290,7 +453,7 @@ class JointFit
   NurbsCurve curve
   NurbsCurve2 pcurve_a          # Gleicher Knotenvektor und Parameter wie curve
   NurbsCurve2 pcurve_b
-  f64 error                     # Größte gemessene Abweichung des Fits vom exakten Schnitt
+  f64 error                     # Größte gemessene Abweichung dieses Stücks vom exakten Schnitt
 end
 
 class IntersectionPCurve implements PCurveEval
@@ -315,16 +478,48 @@ enum Side
 end
 ```
 
-Warum prozedural mit Fit-Cache:
+#### Verfolgen eines Asts
+
+Ein Stück der Führung entsteht aus dem letzten Knoten seines Vorgängers (beim ersten Stück aus seed) mit bis zu `GUIDE_CHUNK_STEPS` Schritten. `ahead` läuft in Richtung n_a × n_b, `behind` dagegen; n_a und n_b sind die Normalen von a und b. Ein Schritt vom Knoten k:
+
+1. **Tangente und Krümmung.** T = ±(n_a × n_b) / |n_a × n_b|. Der Krümmungsvektor des Schnitts ist κ = α · n_a + β · n_b mit α + c · β = κ_a und c · α + β = κ_b, wobei c = n_a · n_b und κ_a, κ_b die Normalkrümmungen von a und b in Richtung T sind (zweite Fundamentalform). Die Determinante des Systems ist 1 − c² = sin² des Winkels zwischen den Normalen: Je tangentialer sich die Surfaces schneiden, desto größer wird κ.
+2. **Schrittweite.** h = `MARCH_MAX_ANGLE` / |κ|, höchstens so groß, dass sich (u, v) jeder Surface in jeder Richtung um höchstens 1 / `MARCH_STEPS_PER_SPAN` der Breite des Spans ändert, in dem der Knoten liegt (Spans wie bei den [Abständen](geometrische-algorithmen.md#abstande)).
+3. **Prädiktor.** p = position + h · T + h²/2 · κ. Startwerte in (u, v) aus der Verschiebung über die Ableitungen beider Surfaces (kleinste Quadrate, eine Gleichung im Raum, zwei Unbekannte).
+4. **Korrektor** (`correct`): `Newton` der [Numerik](numerik.md#newton-fur-kleine-systeme) mit den vier Unbekannten (u_a, v_a, u_b, v_b) und den vier Gleichungen a(u_a, v_a) − b(u_b, v_b) = 0 und (a(u_a, v_a) − p) · T = 0, Ziel [`CORRECTOR_TARGET`](toleranzen.md#genauigkeit-von-naherungen), Schranken der Unbekannten aus `domain` beider Surfaces. Mit Reduktion zwei Unbekannte (siehe unten).
+5. **Annehmen oder halbieren.** Der Schritt wird halbiert und wiederholt, wenn der Korrektor nicht konvergiert, wenn er p weiter als h · `MARCH_MAX_ANGLE` verschiebt (doppelt so weit, wie die Krümmung erwarten lässt: Er hätte einen anderen Ast gefunden) oder wenn sich die Tangente am neuen Punkt um mehr als `MARCH_MAX_ANGLE` gegen T gedreht hat. Wird h dabei kleiner als `MARCH_MIN_STEP`, endet der Ast (siehe unten).
+6. **Neuer Knoten** mit t = t_k ± |neue Lage − Lage von k|, Tangente und Krümmung am neuen Punkt. In periodischen Richtungen läuft (u, v) über die Naht weiter (siehe [Periodische Flächen](#periodische-flachen)).
+
+Alles ist deterministisch: Jeder Schritt hängt nur vom vorigen Knoten und den Surfaces ab. Ein Stück, das einmal gebaut ist, ist dasselbe, gleich wie weit danach noch verfolgt wird.
+
+#### Ende eines Asts
+
+| Ereignis | Ende |
+|---|---|
+| Newton kürzt den Schritt auf den Rand von `domain` einer Surface | Der Punkt auf dem Rand wird mit dem Korrektor bestimmt, bei dem die Gleichung der Ebene durch die Randbedingung ersetzt ist (u bzw. v gleich dem Randwert). Er ist der letzte Knoten, `limit` der Grund der Surface an dieser Seite. |
+| h wird kleiner als `MARCH_MIN_STEP` | `limit` = `Singular`. Der letzte Knoten ist der kritische Punkt des Abstands der beiden Surfaces nahe dem letzten angenommenen Knoten (`Newton` auf dem Gradienten von ½ · \|a(u_a, v_a) − b(u_b, v_b)\|², vier Unbekannte), mit Tangente und Krümmung des vorigen Knotens; findet Newton ihn nicht, der letzte angenommene Knoten. Was dieser Punkt ist (Kreuzung, Berührung, Engstelle), entscheiden die geometrischen Algorithmen mit ihrer Toleranz. |
+| Bei `closed`: Ein Knoten liegt näher als die nächste Schrittweite an seed, nachdem der Ast sich weiter als zwei Schrittweiten entfernt hatte, und seine Tangente weicht um weniger als `MARCH_MAX_ANGLE` von der an seed ab | Der letzte Schritt endet exakt auf seed, sein t ist `period`, das Stück `closes`. |
+
+Ohne `closed` wird an seed nie geschlossen: Ein Ast, den der Erzeuger nur offen gesehen hat, läuft bei Bedarf weiter, auch um eine Schleife herum. Ob ein Ast geschlossen ist, steht damit in der Definition fest, statt davon abzuhängen, wie weit schon verfolgt wurde.
+
+#### Reduktion
+
+Ist eine der Surfaces eine Plane, ein Cylinder, eine Sphere, ein Cone (eine Hälfte, bis zur Spitze) oder ein Torus mit R > r, kann sie über ihren Abstand mit Vorzeichen eingehen statt über ihre Parametrisierung (`implicit`). Mit f ihrem Abstand (in geschlossener Form, Gradient der Länge 1, auf der Fläche die Normale) und s der anderen Surface löst der Korrektor nur noch zwei Unbekannte, (u, v) auf s, mit f(s(u, v)) = 0 und (s(u, v) − p) · T = 0. (u, v) auf der impliziten Fläche folgt aus dem Punkt in geschlossener Form, entrollt zum vorigen Knoten. Die Tangente ist dieselbe, n der impliziten Fläche ist der Gradient von f.
+
+Apple, Lemon und Spindeltorus gehen nicht implizit ein: Ihr Abstand ist auch auf dem jeweils anderen Teil des Torus null, der nicht zur Fläche gehört. Welche Surface implizit eingeht, wählen die geometrischen Algorithmen; es steht in der Definition, damit `swapped` dieselbe Rechnung behält.
+
+#### Warum so
 
 - **PCurves mit demselben Parameter ohne Aufwand.** Jeder exakte Punkt liefert 3D und (u, v) auf beiden Surfaces gleichzeitig. Curve und PCurves werden gemeinsam gefittet und erfüllen die [Parametrisierung der PCurve](#parametrisierung-der-pcurve) von selbst.
-- **Nur auswerten, was gebraucht wird.** Ein Fit entsteht erst beim ersten Auswerten. Wer nur die Führung braucht (z. B. die Anzeige beim Ziehen einer Verrundung), baut keinen.
-- **Weiterführen.** Die Definition bleibt erhalten. Muss eine Kurve über ihr Ende hinaus verlängert werden (z. B. bei Verrundungen), wird weiter verfolgt, und es entsteht eine längere IntersectionCurve derselben Surfaces statt eines zweiten Fits neben dem ersten.
+- **Nur auswerten, was gebraucht wird.** Ein Stück der Führung und sein Fit entstehen erst, wenn jemand dort auswertet. Ein langer Ast, von dem ein Face nur ein kleines Stück braucht, kostet nur dieses Stück.
+- **Fortgesetzt ohne Verlängern.** Braucht eine Operation die Kurve über ihre Edge hinaus (z. B. ein Blend, der über das Ende einer Kette hinausreicht), wertet sie dort aus. Es entsteht kein zweites Objekt, und alles, was auf die Kurve verweist, bleibt gültig.
+- **Gespeichert wird die Definition.** a, b, seed, closed, implicit und die Zonen legen alles fest. Führung und Fit lassen sich beim Laden bitgleich neu bauen oder als Cache mitspeichern.
 - **Schnelle Auswertung.** Nach dem ersten Zugriff kostet `eval` so viel wie ein NURBS.
 
 Preis: `eval` weicht vom exakten Schnitt um `JointFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Edge ein.
 
-**Berührzonen:** Wo sich die Surfaces berühren, sind ihre Normalen parallel und der Solver schlecht konditioniert. Ein Ast wird deshalb an jeder Stelle geteilt, an der die Surfaces sich berühren (siehe [Ergebnis](geometrische-algorithmen.md#ergebnis)), und eine Zone an seinem Ende sagt, wie weit dort nur der Fußpunkt der Führung gilt.
+#### Berührzonen
+
+Wo sich die Surfaces berühren, sind ihre Normalen parallel und der Korrektor schlecht konditioniert. Ein Ast endet deshalb an jedem Sonderpunkt (`Singular`), und eine Zone an diesem Ende sagt, wie weit dort nur der Fußpunkt der Führung gilt. Die Länge der Zone ist eine Entscheidung mit Toleranz; sie setzt der Erzeuger (siehe [Sonderpunkte](geometrische-algorithmen.md#sonderpunkte)).
 
 ### Kurve auf Fläche
 
@@ -424,56 +619,7 @@ end
 
 Die Geometrie prüft exakt (Radius > 0, 1 − distance·κ > 0). Ob ein Ergebnis „fast null“ ist und z. B. die Topologie geändert werden muss, entscheidet die Operation mit Toleranz, bevor sie den Offset baut.
 
-### Verlängern
-
-Eine Surface oder Curve über ihren Definitionsbereich hinaus fortsetzen. Gebraucht wird das vom [Blend](blend.md#verlangern) für Träger, kappende Flächen und Kanten, die nicht weit genug reichen, und später von jeder Operation, die Flächen neu schneidet (Move Face, Draft). Die Verlängerung ist ein Konstruktor mit Prüfung, wie der Offset: Der alte Bereich bleibt exakt dieselbe Fläche mit derselben Parametrisierung, alle PCurves auf ihr gelten weiter, und das Ergebnis ist ein neues, unveränderliches Objekt; das Face bekommt es mit [`FaceMut.set_surface!`](topologie.md#handles), Faces, die die alte Surface teilen, behalten sie.
-
-```
-extension Surface
-  def extended(SurfaceSide side, f64 length) -> Result<Surface, ExtendError>
-    # Dieselbe Fläche, auf der Seite side um length verlängert, im Raum gemessen entlang der Querableitung am Rand. Analytische Flächen
-    # und periodische Richtungen kommen unverändert zurück. Ungültige Verlängerungen werden nicht gebaut.
-  end
-end
-
-extension Curve
-  def extended(CurveEnd end, f64 length) -> Result<Curve, ExtendError>
-    # Entsprechend für Kurven
-  end
-end
-
-enum SurfaceSide
-  UMin
-  UMax
-  VMin
-  VMax
-end
-
-enum CurveEnd
-  Start
-  End
-end
-
-enum ExtendError
-  Pole(SurfaceSide side)                          # Die Randkurve ist zu einem Punkt entartet (Pol): keine Richtung, in die verlängert werden könnte
-  Folds(SurfaceSide side, f64 needed, f64 max)    # Die Regelgeraden der Fortsetzung kreuzen sich vor der nötigen Länge, oder ein Gewicht würde null; max ist die größte gültige Länge
-  Ends(CurveEnd end, f64 needed, f64 max)         # Eine prozedurale Kurve lässt sich nur bis max fortsetzen, weil ihr Ast oder ein Bestandteil dort endet
-end
-```
-
-| Typ | Verlängerung |
-|---|---|
-| Plane, Cylinder, Sphere, Torus; Line, Circle, Ellipse | Unverändert: unbeschränkt oder geschlossen |
-| Cone | Unverändert; über die Spitze hinaus `Pole` |
-| NurbsSurface, NurbsCurve | Ein Span wird angehängt, als **tangentiale Fortsetzung**: das Regelstück aus der Randkurve und der Querableitung dort (bei Kurven die Tangente), C1 zum Alten. Der Knoten am alten Rand bekommt die Vielfachheit p − 1, die Kontrollpunkte am Rand werden dafür umgerechnet wie beim Entfernen eines Knotens; die alte Fläche bleibt exakt. Bei rationalen Flächen geschieht die Fortsetzung in homogenen Koordinaten, damit der Übergang C1 bleibt; die Gewichte setzen sich linear fort und müssen positiv bleiben, sonst `Folds` mit der Länge, bei der eines null würde. Eine periodische Richtung wird nicht verlängert. |
-| ExtrusionSurface | In u das Profil mit `Curve.extended`; in v unverändert |
-| RevolutionSurface | In u periodisch, unverändert; in v das Profil; über die Achse hinaus `Pole` |
-| BlendSurface | In u derselbe Blend mit erweitertem [t0, t1]; Kante und Träger müssen dort definiert sein, das stellt die Operation vorher sicher. In v unbeschränkt (siehe [Blend](#blend)) |
-| OffsetSurface, OffsetCurve | Die Basis wird verlängert, dann der Offset mit der Prüfung aus `new`; ihr Scheitern ist `Folds` |
-| IntersectionCurve | Die Verfolgung läuft über das Ende der Führung hinaus auf denselben Surfaces weiter; endet der Ast, weil die Surfaces sich trennen oder eine endet: `Ends` |
-| SurfaceCurve | Die PCurve wird verlängert (`Line2` unbeschränkt, `Nurbs2` ein Span); liegt die Fortsetzung außerhalb der Surface: `Ends`. Die Operation verlängert dann erst die Surface und baut die Kurve darauf neu. |
-
-Warum die tangentiale Fortsetzung und nicht die Fortsetzung des Polynoms: Die größte gültige Länge folgt konservativ aus dem Kontrollnetz, wie die Krümmungsschranke des Offsets. Die Naht zur alten Fläche ist eine C1-Linie im Inneren des Face; das genügt [Keine Knicke](#keine-knicke), und die Verlängerung ist nie die vom Anwender entworfene Form, sondern Material, das eine Operation hinzufügt oder freilegt, und kurz.
+Der Konstruktor garantiert den Offset in `region`. Außerhalb ist er wie jede Surface fortgesetzt (siehe [Fortsetzung](#fortsetzung)): `domain` ist der Bereich der Basis, gekürzt, wo 1 − distance·κ null wird (`Focal`). Wie die Schranken der Krümmung dafür berechnet werden, ist offen (siehe [Offene Fragen](#offene-fragen)).
 
 ### Extrusion und Revolution
 
@@ -517,21 +663,23 @@ class BlendSurface implements SurfaceEval
   BlendSupport right
   Shared<BlendSection> section  # Geteilt mit Face.blend, siehe Blend-Faces in der Topologie
   Curve edge                    # Die verrundete Kante, geteilt. Legt fest, welcher Querschnitt zu welchem t gehört (siehe Definition).
-  f64 t0                        # Bereich der verrundeten Edge auf edge, für den Anteil der Bogenlänge in den Verläufen
-  f64 t1
-  Cache<SurfaceFit> fit         # NURBS-Näherung, beim ersten Auswerten gebaut, wie JointFit
+  f64 t0                        # Bereich der verrundeten Edge auf edge, für den Anteil der Bogenlänge in den Verläufen. Die Fläche
+  f64 t1                        # reicht darüber hinaus, so weit domain (siehe Fortsetzung).
+  ChainCache<SurfaceFit> fit_ahead    # NURBS-Näherung in Stücken: das erste über [t0, t1], jedes weitere über die Länge t1 − t0
+                                      # in Richtung wachsender u, C2 an seinen Vorgänger (siehe Fit)
+  ChainCache<SurfaceFit> fit_behind   # Ebenso in Richtung fallender u, das erste C2 an das erste von fit_ahead
 
   def new(BlendSupport left, BlendSupport right, Shared<BlendSection> section, Curve edge, f64 t0, f64 t1) -> Result<BlendSurface, BlendSurfaceError>
     # Prüft, dass es für jedes t in [t0, t1] einen Querschnitt gibt, der beide Träger berührt. Das scheitert, wenn sich der Radius
     # schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist als der Radius. Wie OffsetSurface.new: Ungültige
     # Blends werden nicht gebaut. Ausnahme ist ein Auslauf: An t0 oder t1 dürfen die Träger tangential sein. Der Querschnitt dort ist
     # der Grenzwert, seine Mitte S + r·n mit dem gemeinsamen Punkt S und der gemeinsamen Normale n, in geschlossener Form. Nur bei
-    # Circular; Chamfer und Conic haben dort keinen Querschnitt (siehe Definition).
+    # Circular; Chamfer und Conic haben dort keinen Querschnitt (siehe Definition). Außerhalb von [t0, t1] endet domain in u dort, wo
+    # es keinen Querschnitt mehr gibt (NoSection), die Kante endet oder ein Kontaktpunkt den Bereich seines Trägers verlässt.
   end
 
   def eval(f64 u, f64 v) -> Vec3
-    # u ist der Parameter t der Kante, v die Lage auf dem Querschnitt (siehe Definition), aus dem Fit
-    fit.get_or_build(build_fit).surface.eval(u, v)
+    # u ist der Parameter t der Kante, v die Lage auf dem Querschnitt (siehe Definition), aus dem Stück des Fits, das u enthält
   end
 
   def exact(f64 u, f64 v) -> Vec3
@@ -548,14 +696,15 @@ class BlendSurface implements SurfaceEval
     # Kontaktpunkt mit left bzw. right bei u: im Raum, auf dem Träger und auf dem Blend. Grundlage der PCurves der Kontaktkurve.
   end
 
-  def contact_pcurve(Side side) -> PCurve
-    # Die Kontaktkurve im Parameterraum des Blends: v_side(u) als Nurbs2 mit dem Parameter u, ein Fit durch die v aus contact.
+  def contact_pcurve(Side side, f64 u0, f64 u1) -> PCurve
+    # Die Kontaktkurve im Parameterraum des Blends über [u0, u1]: v_side(u) als Nurbs2 mit dem Parameter u, ein Fit durch die v aus
+    # contact. Der Bereich ist ein Parameter, weil die Fortsetzung eines Nurbs2 außerhalb seines Fits nicht mehr die Kontaktkurve ist.
     # Das Face der Verrundung ist der Ausschnitt zwischen den beiden Kontaktkurven.
   end
 
-  def build_fit -> SurfaceFit
-    # Fittet die Fläche durch die exakten Punkte, adaptiv wie der Fit einer Kurve (siehe Fit): in u über [t0, t1], in v über den
-    # Bereich, den die Kontaktkurven überstreichen. Eine Auswertung außerhalb erweitert den Fit (siehe Offene Fragen, stückweiser Fit).
+  def build_fit(SurfaceFit? previous) -> SurfaceFit?
+    # Das nächste Stück des Fits: durch die exakten Punkte, adaptiv wie der Fit einer Kurve (siehe Fit), in u über das Stück, in v
+    # über den Bereich, den die Kontaktkurven überstreichen (siehe Offene Fragen), C2 an previous. Leer, wo domain in u endet.
   end
 end
 
@@ -602,7 +751,11 @@ enum Law
   Part(Shared<Law> whole, f64 f0, f64 f1)   # Der Anteil [f0, f1] eines Verlaufs über eine Kette, siehe restricted
 
   def at(f64 fraction) -> f64
-    # Wert an der Stelle fraction der Bogenlänge der Kante, von 0 bis 1; bei Part whole.at(f0 + fraction · (f1 − f0))
+    # Wert an der Stelle fraction der Bogenlänge der Kante, von 0 bis 1; bei Part whole.at(f0 + fraction · (f1 − f0)).
+    # Außerhalb von [0, 1] fortgesetzt, damit der Blend über seine Kante hinaus reicht (siehe Fortsetzung) und dabei so glatt bleibt
+    # wie innen: Constant bleibt konstant, Linear setzt das erste bzw. letzte Stück als Gerade fort, Smooth wie eine NURBS-Kurve
+    # mit abklingender Krümmung, Part über whole. Ein konstant fortgesetzter Radius hätte am Ende einen Knick in der Ableitung und
+    # damit der Blend eine Kante. Wird der Wert ≤ 0, endet domain des Blends dort (NoSection).
   end
 
   def restricted(f64 f0, f64 f1) -> Law
@@ -622,7 +775,7 @@ value class Sample
 end
 ```
 
-Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt Fehler, die spätere Operationen verstärken, und die Definition bleibt erhalten, wenn der Blend verlängert oder sein Radius geändert wird. Der Fit-Cache macht eval nach dem ersten Zugriff so schnell wie ein NURBS.
+Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt Fehler, die spätere Operationen verstärken, und die Definition bleibt erhalten, wenn der Blend über seine Kante hinaus gebraucht oder sein Radius geändert wird. Der Fit-Cache macht eval nach dem ersten Zugriff so schnell wie ein NURBS.
 
 - **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball mit konstantem Radius zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer mit konstanten Abständen zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Mit variablem Verlauf bleibt alles ein Blend, auch zwischen zwei Planes. Die Geometrie weiß nach dem Falten nicht mehr, dass die Fläche eine Verrundung ist; das steht am Face (siehe [Blend-Faces](topologie.md#blend-faces)).
 - **Variabler Radius ist kein Sonderfall**, nicht im Typ, nicht am Face, nicht beim Offset. Nur `Law` unterscheidet konstant und variabel. Die Stützstellen liegen als Anteil der Bogenlänge vor, damit derselbe Verlauf auf eine anders lange Kante abgebildet werden kann (Direct Editing, siehe Blend-Faces). Den Anteil liefert `Curve.length` über die Quadratur der Numerik.
@@ -652,6 +805,8 @@ Selbst erzeugte NURBS (z. B. der Fit einer [IntersectionCurve](#intersectioncurv
 4. Spans mit Fehler über [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen) halbieren, weiter bei 2.
 5. Mehr als `FIT_MAX_SPANS` Spans: Abbruch mit Fehler.
 
+**In Stücken.** Die Fits prozeduraler Typen, die bei Bedarf wachsen (IntersectionCurve, BlendSurface in u), werden in Stücken gebaut, eines je Stück der Führung bzw. des Bereichs ([Kette](cache.md#kette)). Jedes Stück wird mit den Schritten oben gebaut, mit Lage, erster und zweiter Ableitung am Anfang als Nebenbedingung, gleich denen seines Vorgängers am Ende. So ist der Fit über die Stücke hinweg C2, und jedes Stück hängt nur von der Definition und seinem Vorgänger ab, nicht davon, wie weit schon ausgewertet wurde: Dieselbe Stelle hat immer dieselben Bits. Das erste Stück in Gegenrichtung schließt an das erste in Richtung an; bei einem geschlossenen Ast schließt das letzte zusätzlich an das erste an.
+
 ## Konstanten
 
 Modul: Geometrie.
@@ -661,22 +816,27 @@ Modul: Geometrie.
 | `FIT_DEGREE` | 3 | Grad selbst erzeugter Fits. Kubisch ist der kleinste Grad mit stetiger Krümmung (C²) und billig auszuwerten. |
 | `FIT_SAMPLES_PER_SPAN` | offen | Stellen pro Span, an denen der Fehler eines Fits gemessen wird. Muss reichen, damit das Maximum des Fehlers zwischen zwei Knoten nicht übersehen wird. |
 | `FIT_MAX_SPANS` | offen | Obergrenze der Spans eines Fits. Schützt vor Endlosschleifen, wenn ein Fit nicht konvergiert (z. B. in der Nähe einer Berührzone). |
+| `EXTENSION_TRANSITION_SPANS` | 1 | Länge ℓ des Übergangs der [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs), in Breiten des letzten Knotenintervalls. Der Übergang baut die Krümmung über dieselbe Strecke ab, über die die Fläche am Rand ihre Form festlegt. Kürzer hieße schnell wechselnde Krümmung (große dritte Ableitung, unruhige Fits über die Naht), länger mehr Abbiegen (der Strahl zeigt in Richtung D + ℓ/2 · E) und ein früheres Falten, wo der Rand konkav ist. Hängt von der Parametrisierung der Fläche ab, nicht von ihrer Größe. Zu prüfen mit den Tests. |
+| `REGULARITY_MAX_DEPTH` | offen | Wie oft ein Stück der Fortsetzung höchstens halbiert wird, um seine Regularität zu beweisen ([Regulärer Bereich](#regularer-bereich)). Mehr Tiefe ergibt bei stark gekrümmten Rändern einen größeren regulären Bereich und kostet Zeit; zu messen. |
+| `MARCH_MAX_ANGLE` | 0,1 rad | Größte Drehung der Tangente pro Schritt beim [Verfolgen eines Asts](#verfolgen-eines-asts). Der Prädiktor zweiter Ordnung trifft den Ast dann bis auf etwa h · θ²/6 ≈ h/600, Newton braucht wenige Schritte, und der Korrektor darf p um h · θ = h/10 verschieben, sechzigmal mehr als erwartet, bevor der Schritt als Sprung auf einen anderen Ast gilt. Ein Vollkreis bekommt etwa 63 Knoten, dicht genug für die Startknoten eines kubischen Fits. |
+| `MARCH_MIN_STEP` | 10⁻⁴ mm | Kleinste Schrittweite beim Verfolgen: `MIN_FEATURE_FACTOR` mal die lineare Auflösung, also die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) bei der kleinsten Toleranz. Ein Ast, der kürzere Schritte braucht, läuft in einen Sonderpunkt oder durch eine Engstelle unter der Mindestgröße, und Topologie darunter darf es nicht geben. Hängt von der linearen Auflösung und `MIN_FEATURE_FACTOR` ab. |
+| `MARCH_STEPS_PER_SPAN` | 2 | Mindestzahl der Schritte, mit denen das Verfolgen einen Span jeder beteiligten Surface durchquert. So liegt in jedem Span mindestens ein innerer Knoten, und eine Form innerhalb eines Spans kann nicht zwischen zwei Knoten verschwinden, deren Tangenten zufällig passen. Dieselbe Annahme wie bei [`DISTANCE_SAMPLES`](geometrische-algorithmen.md#konstanten): Auf einem kubischen Span ändert sich die Form nur wenig. Zu prüfen mit den Tests. |
+| `GUIDE_CHUNK_STEPS` | 64 | Höchstzahl der Schritte in einem Stück der Führung. Bei voller Drehung pro Schritt ist ein Stück etwa ein Vollkreis (2π / `MARCH_MAX_ANGLE` ≈ 63): Ein Schnitt von der Größe eines Face braucht ein bis zwei Stücke, und verfolgt wird höchstens ein Stück weiter als nötig. Hängt von `MARCH_MAX_ANGLE` ab. |
 
 Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen.md#genauigkeit-von-naherungen).
 
 ## Offene Fragen
 
-- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Parameterbereich, Pole).
+- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Pole).
 - NURBS: Die Festlegungen oben sind vorläufig.
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
-- Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Surface.domain -> Box2`, `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
+- Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
 - Bedarf aus der [Kurve auf Fläche](#kurve-auf-flache): die zweiten Ableitungen der Surface für die Kettenregel.
 - Bedarf aus dem [Blend](#blend): `Curve.length(f64 t0, f64 t1) -> f64`, die Bogenlänge über die Quadratur der Numerik, deterministisch, für den Anteil der Bogenlänge in den Verläufen.
 - Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
-- Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
-- Fit für den ganzen Ast oder stückweise nur für die angefragten Abschnitte? Bei langen Ästen, von denen ein Face nur ein kleines Stück braucht, spart stückweise Arbeit, ist aber aufwendiger.
-- Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
-- Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und die größte gültige Länge einer [Verlängerung](#verlangern) (`ExtendError.Folds`) berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
-- [Verlängern](#verlangern) einer `IntersectionCurve`: ob die Verfolgung fortgesetzt wird oder die Operation die Surfaces verlängert und neu schneidet. Hängt von der Verfolgung ab, die in den [geometrischen Algorithmen](geometrische-algorithmen.md#offene-fragen) offen ist.
-- [Blend](#blend): die Kontaktdefinition des Chamfers (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), weitere Arten wie konstante Sehnenbreite (eher ein eigener Querschnitt als ein Verlauf, siehe [Offene Fragen des Blends](blend.md#offene-fragen)). Der Fit der Blend-Fläche in v: ob er den Bereich zwischen den Kontaktkurven abdeckt und bei Bedarf wächst (wie der stückweise Fit oben) oder von vornherein einen Rand bekommt.
+- Bedarf aus dem [Verfolgen](#verfolgen-eines-asts) und den [Startpunkten](geometrische-algorithmen.md#startpunkte): die zweite Fundamentalform jeder Surface (Krümmung des Schnitts, Sonderpunkte); für Plane, Cylinder, Sphere, Cone und Torus mit R > r der Abstand mit Vorzeichen samt Gradient und die Umkehrung Punkt → (u, v) in geschlossener Form ([Reduktion](#reduktion)); `Surface.normal_cone(Box2 region) -> NormalCone`, Achse und halber Öffnungswinkel, konservativ: analytisch in geschlossener Form, NURBS aus dem Kontrollnetz der Ableitungen, Extrusion und Revolution aus dem Profil, Offset wie die Basis. Für die BlendSurface offen: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind.
+- Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und für die Grenze `Focal` in `domain` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird. Liegt eine Brennstelle im Inneren von within statt an einer Seite, ist der reguläre Bereich kein Rechteck; offen, wie `domain` das meldet.
+- [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs): wie die Regularität einer Ecke geprüft wird, an der beide angrenzenden Seiten unbeschränkt sind.
+- Wer prüft, dass ein Face, das in die Fortsetzung seiner Surface reicht, die eigene Surface dort nicht durchdringt, ohne sich lokal zu falten: `check_geometry` oder die Operation, die das Face wachsen lässt.
+- [Blend](#blend): die Kontaktdefinition des Chamfers (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), weitere Arten wie konstante Sehnenbreite (eher ein eigener Querschnitt als ein Verlauf, siehe [Offene Fragen des Blends](blend.md#offene-fragen)). Der Fit der Blend-Fläche in v: ob er den Bereich zwischen den Kontaktkurven abdeckt und bei Bedarf wächst (wie die Stücke in u) oder von vornherein einen Rand bekommt. Wie weit der Kegelschnitt des Querschnitts in v reicht ([Fortsetzung](#fortsetzung)).
 - Wie Blend-Faces bei importierten Modellen geometrisch erkannt werden, um [`Face.blend`](topologie.md#blend-faces) zu füllen.

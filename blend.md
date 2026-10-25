@@ -6,7 +6,7 @@ Verrundung (Fillet) und Fase (Chamfer) von Kanten, als eine Operation. Blends si
 
 1. **Erst das Sheet, der Body bleibt unberührt.** Für jede Kette von Kanten wird die Blend-Fläche gebaut, mit ihren Kontaktkurven auf den Nachbarflächen, ohne den Body zu ändern.
 2. **Alles, was das Sheet berührt, wird gegen es geschnitten.** Die Träger entlang der Kontaktkurven (ohne numerischen Schnitt), die Flächen an den Enden, Löcher und andere Features, die durch den Streifen laufen, und andere Sheets derselben Operation. Gehrungen, Kappen, Löcher unter dem Blend, Blends über Blends und Ecken mit nur teilweise verrundeten Kanten sind keine Sonderfälle, sondern Schnitte.
-3. **Flächen wachsen oder schrumpfen bis zum Sheet.** Eine Fläche, die ein Streifen anschneidet, verliert dessen Kante und bekommt den Schnitt mit dem Sheet als neuen Rand. Ihre Surface wird nur so weit verlängert, wie das nötig ist, und nie ohne Prüfung.
+3. **Flächen wachsen oder schrumpfen bis zum Sheet.** Eine Fläche, die ein Streifen anschneidet, verliert dessen Kante und bekommt den Schnitt mit dem Sheet als neuen Rand. Sie wächst dabei in die Fortsetzung ihrer Surface, nur so weit wie nötig und nie über deren regulären Bereich hinaus.
 4. **Die Auswahl ist kombinatorisch.** Welche Stücke bleiben, folgt aus der Forderung, dass jede Edge genau zwei Lanes hat, ausgehend von dem, was sicher ist.
 
 Manche Kernel dokumentieren dieselbe Struktur in drei Stufen (Blend-Sheet, Schnittdraht mit dem Body, Anheften mit dem Boolean), andere liefern das Blend-Sheet als Teilergebnis, wenn das Anheften scheitert. Ein Blend ändert den Body ganz oder gar nicht ([Fehlschläge](naming.md#fehlschlage)).
@@ -41,7 +41,7 @@ end
 
 class OverflowPolicy
   bool cliff                     # Klippenkante erlaubt: Die Kugel rollt entlang der überlaufenen Kante, die Kante bleibt. Vorgabe: ja
-  bool notch                     # Kerbe erlaubt: Der Blend läuft auf der verlängerten Fläche weiter, die Nachbarfläche wird bis zum Blend verlängert oder gekürzt. Vorgabe: ja
+  bool notch                     # Kerbe erlaubt: Der Blend läuft auf der Fortsetzung der Fläche weiter, die Nachbarfläche wächst oder schrumpft bis zum Blend. Vorgabe: ja
 end
 
 value class Setback
@@ -83,7 +83,7 @@ Der Querschnitt gilt je Kette. Die Operation teilt seine Verläufe auf die Edges
 | Querkurve | Querschnitt an einer Stelle t, die Parameterlinie u = t des Blends. Trennt Stücke einer Kette und begrenzt Blends an Eckflächen. |
 | Überlauf | Die Kontaktkurve verlässt den Träger über eine seiner scharfen Kanten, bevor die Kette endet. |
 | Klippenkante (Cliff) | Auflösung eines Überlaufs, bei der die überlaufene Kante bleibt: Die Kugel rollt an ihr entlang, die Kante wird Träger. |
-| Kerbe (Notch) | Auflösung eines Überlaufs, bei der der Blend auf der verlängerten Trägerfläche weiterläuft und die Nachbarfläche bis zum Blend verlängert oder gekürzt wird. |
+| Kerbe (Notch) | Auflösung eines Überlaufs, bei der der Blend auf der Fortsetzung der Trägerfläche weiterläuft und die Nachbarfläche bis zum Blend wächst oder schrumpft. |
 | Kappe | Das Ende eines Blends an einem Vertex mit scharfer Öffnung, an dem keine weitere Kette ansetzt: Die Flächen am Vertex schneiden den Blend ab. |
 | Auslauf (Runout) | Das Ende eines Blends an einer Stelle, an der die Öffnung der Edge `Smooth` wird: Die Kontaktpunkte fallen zusammen, der Blend endet mit Breite null in diesem Punkt. Keine Kappe, keine Ecke, keine Gehrung. |
 | Gehrung (Mitre) | Zwei oder mehr Blends gleicher Konvexität, die an einem Vertex nicht tangential zusammentreffen, schneiden sich paarweise in Kurven. Auch an Vertices, an denen scharfe Kanten unverrundet bleiben. |
@@ -157,12 +157,12 @@ Ein Trägerwechsel läuft auch über ein Face, das in einer früheren Runde als 
 
 Ist keine erlaubte Auflösung möglich, scheitert die Operation mit `Overflow(edge, e′)`. Chamfer kennt nur die Kerbe; Kernel erlauben Klippenkanten ebenfalls nur für Rolling-Ball-Querschnitte.
 
-- **Kerbe:** Das Sheet läuft auf der Surface von L weiter, über e′ hinaus. Der Streifen auf L endet an e′. C ist von jetzt an eine kreuzende Fläche und wird in Phase C bis zum Sheet verlängert oder gekürzt: gekürzt, wenn das Sheet die Fläche hinter einer Kante gleicher Konvexität trifft (die Rückwand einer schmalen Fläche verliert ihren oberen Rand), verlängert, wenn es hinter einer Kante entgegengesetzter Konvexität liegt (der Boden am Fuß einer zu niedrigen Wand wird unter den Blend verlängert). Reicht die Surface von L nicht über e′ hinaus, wird sie verlängert (siehe [Verlängern](#verlangern)). Das ist die Auflösung, die auch andere Systeme verwenden.
+- **Kerbe:** Das Sheet läuft auf der Surface von L weiter, über e′ hinaus. Der Streifen auf L endet an e′. C ist von jetzt an eine kreuzende Fläche und wächst oder schrumpft in Phase C bis zum Sheet: Sie schrumpft, wenn das Sheet die Fläche hinter einer Kante gleicher Konvexität trifft (die Rückwand einer schmalen Fläche verliert ihren oberen Rand), und wächst, wenn es hinter einer Kante entgegengesetzter Konvexität liegt (der Boden am Fuß einer zu niedrigen Wand wächst unter den Blend). Hinter e′ liegt die Kontaktkurve auf der Fortsetzung der Surface von L (siehe [Verlängern](#verlangern)). Das ist die Auflösung, die auch andere Systeme verwenden.
 - **Klippenkante:** Das Sheet wird bei t geteilt; das nächste Stück hat als Träger die Kante e′ (`BlendSupport.Curve`), der Querschnitt berührt die Kurve statt einer Fläche, die andere Seite bleibt. Die Kugel rollt entlang e′, solange die Richtung von ihrem Fußpunkt auf e′ zu ihrer Mitte zwischen den Normalen von L und C liegt, also im Luftkeil der Kante. Erreicht sie die Normale von C, berührt die Kugel C, und der Träger wechselt zu C. Das ist auch die Regel anderer Kernel: Ein Blend darf einer Kante nicht folgen, wenn er auf die Fläche dahinter rollen könnte, sonst würde ein konvexer Blend Material hinzufügen.
 
 **B3 Stücke.** Nach den Ereignissen besteht die Blend-Fläche einer Edge aus Stücken mit je festen Trägern. Jedes Stück ist ein Face des Sheets, auf einer eigenen `BlendSurface` oder einem gefalteten analytischen Typ. Benachbarte Stücke teilen eine Querkurve als Edge. Alle Stücke einer Edge heißen `Blend [Edge]` (siehe Namen).
 
-**B4 Enden.** Endet eine Kette an einem Vertex mit scharfer Öffnung, muss das Sheet so weit reichen, dass die Flächen am Vertex es in Phase C schneiden können. Wie weit, hängt von der Lage der Kappe ab: Steht sie senkrecht zur Kante (die Innenkante eines Winkelstücks, der Grat zweier Rohre auf dem Boden), ist der Kappen-Schnitt der Querschnitt am Ende, und das Sheet braucht nichts darüber hinaus; steht sie schräg (die Endkappe eines Rohrs, das ein anderes durchstößt), liegen die Hinweispunkte jenseits des Kettenendes. Deshalb wird **nur bei Bedarf** verlängert: Die Kontaktkurven werden über das Ende hinaus verfolgt, bis sie den Loop des Trägers kreuzen; diese Kreuzungen sind die Hinweispunkte der Kappe, und bis zum größeren ihrer Parameter wird das Sheet gebaut. Braucht der Schnitt in C2 mehr (die Kappe ist gekrümmt und ihr Schnitt verlässt das Sheet über die Querkurve am Ende), wird in Schritten von `BLEND_EXTENSION_STEP` Streifenbreiten nachgebaut. Für jede Verlängerung braucht die Blend-Fläche die Kurve der Edge und beide Träger jenseits ihres Bereichs; was davon dort nicht definiert ist, wird verlängert ([Verlängern](#verlangern)). Kreuzt die Kontaktkurve innerhalb von `BLEND_EXTENSION_LIMIT` Streifenbreiten keinen Loop (die nächste Kante am Vertex ist fast tangential zur Kette, die Kappe stünde fast parallel zum Sheet): `NoCap(vertex)`. Dieselbe Verlängerung bei Bedarf gilt für Gehrungen. Kernel verlängern an dieser Stelle Blend und kappende Flächen ebenso.
+**B4 Enden.** Endet eine Kette an einem Vertex mit scharfer Öffnung, muss das Sheet so weit reichen, dass die Flächen am Vertex es in Phase C schneiden können. Wie weit, hängt von der Lage der Kappe ab: Steht sie senkrecht zur Kante (die Innenkante eines Winkelstücks, der Grat zweier Rohre auf dem Boden), ist der Kappen-Schnitt der Querschnitt am Ende, und das Sheet braucht nichts darüber hinaus; steht sie schräg (die Endkappe eines Rohrs, das ein anderes durchstößt), liegen die Hinweispunkte jenseits des Kettenendes. Die Blend-Fläche reicht ohnehin über das Ende hinaus, weil Kante, Träger und Verlauf fortgesetzt sind ([Verlängern](#verlangern)); zu bestimmen ist nur, wo die Kappe sie schneidet. Dafür werden die Kontaktkurven über das Ende hinaus verfolgt, bis sie den Loop des Trägers kreuzen, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten weit; diese Kreuzungen sind die Hinweispunkte der Kappe. Kreuzt die Kontaktkurve innerhalb dieser Grenze keinen Loop (die nächste Kante am Vertex ist fast tangential zur Kette, die Kappe stünde fast parallel zum Sheet): `NoCap(vertex)`. Endet der Bereich der Blend-Fläche vorher, weil die Kante endet, ein Träger sich faltet oder es keinen Querschnitt mehr gibt: `CannotExtend(what, why)`. Dasselbe gilt für Gehrungen. Kernel verlängern an dieser Stelle Blend und kappende Flächen ebenso.
 
 **B5 Eckflächen** (Ecke nach der Tabelle in A, Querschnitte Circular oder Conic):
 
@@ -182,7 +182,7 @@ Das ist der [Boolean](boolean.md) mit den Sheets als Werkzeug und einer anderen 
 **C2 Schnitte**, in eine `IntersectionTable` wie in den Phasen [2](boolean.md#2-ereignisse) und [3](boolean.md#3-schnittkurven) des Booleans, jedes Paar einmal, parallel:
 
 - **Sheet gegen Träger:** kein numerischer Schnitt. Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve aus Phase B ist der Schnitt, mit Curve und beiden PCurves im selben Parameter.
-- **Sheet gegen kreuzende Fläche:** `Surface.intersect` der [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces) zwischen der Blend-Surface und der Surface der kreuzenden Fläche, mit dem Parameterbereich des Sheet-Stücks als Suchbereich und der Surface der kreuzenden Fläche unbeschnitten: Sie darf über ihr Face hinausreichen, denn genau das ist das Verlängern. Als `Hints.through` bekommt der Schnitt die Hinweispunkte aus B, denn dort muss der Ast beginnen und enden. Endet der Ast stattdessen am Rand des Definitionsbereichs der Surface (ein ungetrimmtes NURBS-Patch, dessen Rand auf der verlorenen Kante liegt), wird die Surface über diesen Rand um `BLEND_EXTENSION_STEP` Streifenbreiten verlängert und der Schnitt wiederholt, bis `BLEND_EXTENSION_LIMIT` erreicht ist ([Verlängern](#verlangern)); endet er am Rand des Sheets, wird das Sheet nachgebaut (B4). Konvergiert der Schnitt nicht: `IntersectionFailed`.
+- **Sheet gegen kreuzende Fläche:** `Surface.intersect` der [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces) zwischen der Blend-Surface und der Surface der kreuzenden Fläche, mit dem Suchbereich aus [Verlängern](#verlangern): das Sheet-Stück, an einem Kettenende bis `BLEND_EXTENSION_LIMIT` Streifenbreiten über das Ende hinaus, und die kreuzende Fläche bis `BLEND_EXTENSION_LIMIT` Streifenbreiten über ihr Face hinaus, denn genau dorthin wächst sie. Als `Hints.through` bekommt der Schnitt die Hinweispunkte aus B, denn dort muss der Ast beginnen und enden. Endet ein Ast, den der Blend braucht, in einem Punkt `Boundary(limit)` mit Grund (ein ungetrimmtes NURBS-Patch, dessen Fortsetzung sich vor dem Sheet faltet): `CannotExtend(what, why)`. Endet er am Rand des Suchbereichs, bevor er die Hinweispunkte verbindet: `NoCap(vertex)` an einem Kettenende, sonst `Attach(IntersectionFailed)`. Konvergiert der Schnitt nicht: `IntersectionFailed`.
 - **Sheet gegen Sheet:** ebenso, zwischen Stücken verschiedener Ketten oder verschiedener Edges, deren Boxen sich überlappen. Das sind Gehrungen, auch zwischen nicht benachbarten Blends an einer Ecke, und überlappende Streifen.
 
 **C3 Gruppen.** Wie [Phase 4 des Booleans](boolean.md#4-gruppieren): Kandidaten sind die Enden aller Schnittstücke, die Hinweispunkte, die Kreuzungen von Schnittkurven auf derselben Fläche (der Punkt, an dem eine Gehrung eine kreuzende Fläche trifft), die Vertices des Bodys im Bereich, die Auslaufpunkte und die Ecken der Eckflächen; was innerhalb der Toleranzen zusammenfällt, wird ein Vertex, dessen Toleranz alle Mitglieder umfasst, über der Obergrenze `ToleranceExceeded`. Eine Kontaktkurve, die innerhalb der Toleranz auf einer vorhandenen Kante liegt, wird dieser Kante zugeordnet statt eine neue zu werden: So verschwindet ein Face, dessen Breite genau dem Radius entspricht, sauber, statt ein Face der Breite null zu hinterlassen. Kernel scheitern an genau diesem Fall (Radius 10 am Würfel der Kante 10). Das ist eine Entscheidung über Kurven, nicht über Punkte, dieselbe wie die aufliegenden Abschnitte des Booleans ([Aufliegende Gebiete](boolean.md#aufliegende-gebiete)).
@@ -218,17 +218,23 @@ Die **Orientierung der Sheet-Stücke** steht vorher fest, aus der Konvexität: D
 
 ## Verlängern
 
-Verlängert wird nur, was ein Sheet oder ein Schnitt braucht und was dort nicht definiert ist, und nur so weit wie nötig. Analytische Flächen und Kurven sind unbeschränkt oder geschlossen und brauchen nichts. Ein NURBS-Face ist meist ein getrimmtes Stück eines größeren Patches, dessen Surface über das Face hinausreicht; dann findet `Surface.intersect` mit der unbeschnittenen Surface den Schnitt, und nichts wird verlängert. Nur wenn der Rand des Face auf dem Rand des Knotenvektors liegt (ein ungetrimmtes Patch, ein Loft genau zwischen Randkurven, ein Sweep eines Halbkreises, dessen Bereich an der Bodenlinie endet), oder der Überstand kleiner ist als nötig, wird die Surface mit `Surface.extended` über diese Seite verlängert ([Verlängern in der Geometrie](geometrie.md#verlangern)), die Kurve einer Edge mit `Curve.extended`. Wo das vorkommt:
+Verlängert wird nichts. Jede Surface und jede Curve ist über ihr Face bzw. ihre Edge hinaus definiert, auch ein NURBS über seinen Knotenbereich hinaus ([Fortsetzung](geometrie.md#fortsetzung)). Ein Face, das wächst, bekommt in C4 mit `reroute_loop!` einen größeren Ausschnitt derselben Surface; ein Sheet, das über das Ende der Kette hinausreicht, ist ein größerer Ausschnitt derselben BlendSurface, deren Kante, Träger und Verlauf ebenso fortgesetzt sind. Es entsteht kein neues Objekt, nichts wird ausgetauscht, die PCurves auf der Fläche gelten weiter, und Faces, die dieselbe Surface teilen, sehen dieselbe Fläche.
 
-| Wo | Was wird verlängert | Wie weit |
+Festzulegen bleibt, wie weit der Blend sucht:
+
+| Wo | Was wächst | Wie weit gesucht wird |
 |---|---|---|
-| Sheet über das Ende der Kette hinaus (B4), schräge Kappe oder Gehrung | Kurve der Edge und beide Träger | bis zu den Hinweispunkten, dann in Schritten |
+| Sheet über das Ende der Kette hinaus (B4), schräge Kappe oder Gehrung | das Sheet, mit Kante und Trägern als Bestandteilen | bis zu den Hinweispunkten der Kappe, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
 | Kerbe (B2) | der Träger L über e′ hinaus | bis zur Kontaktkurve, höchstens eine Streifenbreite senkrecht zu e′ |
-| Kreuzende Fläche, die wächst (C2, C4): Deckel unter einem konkaven Blend, Lochwand unter einem konkaven Blend, Wand eines Vorsprungs unter einem konvexen Blend, Fläche hinter einer Kerbe | ihre Surface über die verlorene Kante hinaus | bis der Schnitt die Hinweispunkte erreicht, in Schritten |
+| Kreuzende Fläche, die wächst (C2, C4): Deckel unter einem konkaven Blend, Lochwand unter einem konkaven Blend, Wand eines Vorsprungs unter einem konvexen Blend, Fläche hinter einer Kerbe | ihr Face über die verlorene Kante hinaus | bis der Schnitt die Hinweispunkte verbindet, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
 
-Eine kreuzende Fläche, die schrumpft (jede Kappe eines konvexen Blends, jede Lochwand unter einem konvexen Blend), braucht nie eine Verlängerung: Der Schnitt liegt in ihrem alten Face.
+Eine kreuzende Fläche, die schrumpft (jede Kappe eines konvexen Blends, jede Lochwand unter einem konvexen Blend), wächst nie: Der Schnitt liegt in ihrem alten Face.
 
-Die Verlängerung ist ein Konstruktor mit Prüfung, wie der Offset ([Verlängern in der Geometrie](geometrie.md#verlangern)): Der alte Bereich bleibt exakt und mit derselben Parametrisierung erhalten, alle PCurves auf der Fläche gelten weiter, und das Face bekommt die verlängerte Surface als neues, unveränderliches Objekt (`FaceMut.set_surface!`); Faces, die die alte Surface teilen, behalten sie. Die Form des Anhangs ist die **tangentiale Fortsetzung**, C1 zum Alten. Sie kann nur auf berechenbare Arten entarten: am Pol, durch Faltung und bei prozeduralen Kurven am Ende ihres Asts. Das meldet `ExtendError`, und die Operation scheitert mit `CannotExtend(what, why)`. Die Verlängerung ist nie die vom Anwender entworfene Form, sondern Material, das der Blend hinzufügt oder freilegt, und kurz.
+**Suchbereich.** Für eine kreuzende Fläche die `uv_box` ihres Face, auf jeder Seite um die Parameterlänge erweitert, die dort `BLEND_EXTENSION_LIMIT` Streifenbreiten im Raum entspricht (die Streifenbreite geteilt durch die kleinste Länge der Ableitung quer zum Rand, konservativ); für das Sheet an einem Kettenende in u bis dorthin, wo die Bogenlänge der Kante jenseits des Endes `BLEND_EXTENSION_LIMIT` Streifenbreiten erreicht. Im Raum begrenzt die Box des Streifens, um dieselbe Länge erweitert. Die geometrischen Algorithmen beschneiden den Suchbereich auf `domain` und melden, wo das einen Ast beendet ([Ohne geschlossene Form](geometrische-algorithmen.md#ohne-geschlossene-form)).
+
+**Scheitern.** Endet der Bereich einer Fläche oder Kurve, bevor der Blend hat, was er braucht (eine NURBS-Fortsetzung faltet sich, ein Pol, die Kante endet in einem Sonderpunkt, kein Querschnitt mehr), scheitert er mit `CannotExtend(what, why)`, mit dem Grund aus `DomainLimit`. Das geschieht nur, wenn ein Ast oder eine Kontaktkurve, die der Blend braucht, dort endet: Eine Fläche, die sich weit draußen faltet, stört nicht, solange der Schnitt vorher liegt.
+
+Die Form der Fortsetzung legt die Geometrie fest: C2 mit abklingender Krümmung. Die Fortsetzung ist nie die vom Anwender entworfene Form, sondern Material, das der Blend hinzufügt oder freilegt, und kurz.
 
 ## Beispiel: Innenkante eines Winkelstücks
 
@@ -243,7 +249,7 @@ L-Profil in der xy-Ebene, Dicke t, extrudiert in z von 0 bis d. Die Innenkante E
 - **C6:** `add_face!` für B mit den Lanes K_W, A1, K_F, A0 und `blend = Section(Circular(r))`, Name `Blend [E]`; `remove_face!` für S_W und S_F löscht E und kaskadierend V0, V1. Die neuen Edges und Vertices bekommen ihre Namen am Ende des Features aus den Faces.
 - **D:** W′ hat die Breite b − t − r, F′ a − t − r; liegt eine unter der Mindestgröße: `FaceTooNarrow`.
 
-Acht Faces werden neun: W′, F′, B, zwei größere Deckel, vier unveränderte. Stünde Cap0 schräg zu E, lägen die Hinweispunkte jenseits von z = 0, das Sheet würde bis dorthin gebaut und das Reststück jenseits von A0 in C5 entfernt, weil es an A0 keinen Partner findet. Wäre Cap0 ein ungetrimmtes Patch, dessen Bereich an den Kanten zu W und F endet, läge die ausgefüllte Ecke jenseits von zwei Seiten seines Knotenvektors, und C2 verlängerte es über beide, je um einen Schritt, bevor der Schnitt A0 die Hinweispunkte erreicht.
+Acht Faces werden neun: W′, F′, B, zwei größere Deckel, vier unveränderte. Stünde Cap0 schräg zu E, lägen die Hinweispunkte jenseits von z = 0, das Sheet würde bis dorthin gebaut und das Reststück jenseits von A0 in C5 entfernt, weil es an A0 keinen Partner findet. Wäre Cap0 ein ungetrimmtes Patch, dessen Bereich an den Kanten zu W und F endet, läge die ausgefüllte Ecke jenseits von zwei Seiten seines Knotenvektors, in der Fortsetzung seiner Surface an der Ecke beider Seiten. C2 fände A0 dort ohne weiteren Schritt, und Cap0 wüchse in C4 hinein; nur wenn sich die Fortsetzung vorher faltete, schlüge der Blend mit `CannotExtend` fehl.
 
 ## Topologie-Methoden
 
@@ -251,11 +257,10 @@ Acht Faces werden neun: W′, F′, B, zwei größere Deckel, vier unveränderte
 |---|---|
 | `split_edge!`, `add_vertex!`, `add_edge!`, `split_face!`, `cut_hole!`, `join_loops!` | C4 |
 | `reroute_loop!` | C4, kreuzende Flächen neu beranden |
-| `FaceMut.set_surface!` | B4, C2, Verlängern |
 | `merge_vertices!`, `VertexMut.set_tol!`, `EdgeMut.set_tol!` | C3 |
 | `add_face!` mit `blend`, `remove_face!`, `regroup_shells!` | C6 |
 
-`reroute_loop!`, `blend` an `add_face!` und `FaceMut.set_surface!` sind für den Blend hinzugekommen ([World](topologie.md#world), [Handles](topologie.md#handles)). Alles andere braucht auch der Boolean.
+`reroute_loop!` und `blend` an `add_face!` sind für den Blend hinzugekommen ([World](topologie.md#world), [Handles](topologie.md#handles)). Alles andere braucht auch der Boolean.
 
 ## Namen
 
@@ -287,8 +292,8 @@ Was ein Blend können muss, und wo das Verfahren es erledigt. Alle Fälle ohne F
 - **Vertices mit vier und mehr Kanten und teilweiser Verrundung ablehnen.** Die Regel schützt eine Eckflächen-Konstruktion, die wir dort gar nicht anwenden; mit Gehrungssemantik ist der Vertex ein Schnitt wie jeder andere, und das Ergebnis entspricht dem, was der Anwender erwartet: Die scharfe Kante läuft hoch, bis die Blends der Nachbarn sie abschneiden.
 - **Auslauf als Fehler.** Ein Blend, der auf Breite null ausläuft, ist die exakte Verrundung an einer Stelle, an der die Faces tangential werden; die Fläche bleibt regulär, nur ihr Ausschnitt endet spitz, wie jedes Face an einem Vertex. Ein Fehler zwänge den Anwender, ein Kreuzgewölbe gleicher Radien künstlich zu verstimmen.
 - **Immer Gehrung an Ecken.** Einfacher, aber jede Verrundung mit drei Kanten an einer Ecke hätte Knicke. Die Kugel ist exakt und billig, der Setback-Patch ist der Preis für ungleiche Radien.
-- **Sheet immer um eine feste Länge über das Ende hinaus bauen.** Erzwingt die Verlängerung von Trägern und Kurven, die niemand braucht, und scheitert damit an NURBS-Trägern, obwohl die Kappe senkrecht steht. Verlängern nur bei Bedarf macht die Länge zu etwas Gemessenem und die Schranke zur Ausnahme.
-- **Polynomiale Fortsetzung beim Verlängern.** Setzt fort, was die Fläche „tut“, aber ein Polynom vom Grad p wächst wie s^p: Bei stark gekrümmtem Endspan faltet es sich schnell, und bei rationalen Gewichten kann der extrapolierte Nenner null werden. Kann als Option dazukommen, falls die Krümmungsstetigkeit an der Naht gebraucht wird.
+- **Verlängern als neues Objekt**, das das Face mit `set_surface!` bekommt, mit Verlängerung in Schritten, bis der Schnitt reicht. Faces und Kurven, die die alte Surface teilen, sähen danach eine andere Fläche als das gewachsene Face; die exakten Fälle, die am geteilten Objekt erkennen, dass eine Kurve auf einer Fläche liegt, griffen nicht mehr; jede Operation müsste die Ersetzungen einsammeln und eintragen; und eine Blend-Fläche, deren Kante eine Schnittkurve auf einem NURBS-Träger ist, bräuchte eine Kette von Verlängerungen über ihre Bestandteile. Mit der [Fortsetzung](geometrie.md#fortsetzung) als Teil jeder Fläche fällt das alles weg.
+- **Polynomiale Fortsetzung.** Siehe [Fortsetzung](geometrie.md#fortsetzung-eines-nurbs): Ein Polynom vom Grad p wächst wie s^p und faltet oder schlingt sich schnell.
 - **Verlängerung als eigenes Face** mit glatter Edge zur alten Fläche. Hält die Originalgeometrie unberührt, erzeugt aber an jedem Deckel ein Face und eine Edge, die der Anwender nicht angefordert hat, und das wandert in alle Namen.
 - **Fast tangentiale Ketten fortsetzen** (Winkel bis etwa 5°). Die Blends passen am Vertex nicht aufeinander, der Fehler wandert in die Toleranz der Edge. Bei uns wählt das Feature die Kette, und die Operation verrundet, was tangential ist.
 - **Spring Curves abtasten und als Punkte gegen Faces testen** statt sie in (u, v) gegen die Loops zu schneiden. Übersieht kurze Überläufe zwischen zwei Stützstellen.
@@ -300,8 +305,7 @@ Modul: Blend (Operationen).
 
 | Konstante | Wert | Bedeutung | Begründung |
 |---|---|---|---|
-| `BLEND_EXTENSION_STEP` | 1 | Schritt, um den ein Sheet, ein Träger, eine kreuzende Fläche oder eine Kurve verlängert wird, wenn ein Schnitt mehr braucht, als Vielfaches der Streifenbreite | Alles, was ein Sheet trifft, liegt innerhalb einer Streifenbreite vom Streifen; ein Schritt deckt deshalb jede senkrechte und mäßig schräge Kappe ab, der zweite die schrägen. Kleinere Schritte vervielfachen nur die Schnitte. |
-| `BLEND_EXTENSION_LIMIT` | 2 | Höchste Gesamtverlängerung, als Vielfaches der Streifenbreite | Eine Kappe, deren Ebene um 60° von der Querschnittsebene abweicht (also 30° zur Kante), braucht tan 60° ≈ 1,7 Breiten; eine noch schrägere Kappe steht fast parallel zum Sheet, ihr Schnitt ist schlecht konditioniert, und die nächste Kante gehört dann in die Kette. |
+| `BLEND_EXTENSION_LIMIT` | 2 | Wie weit ein Sheet über das Ende seiner Kette und eine kreuzende Fläche über ihr Face hinaus gesucht werden, als Vielfaches der Streifenbreite (siehe [Verlängern](#verlangern)) | Alles, was ein Sheet trifft, liegt innerhalb einer Streifenbreite vom Streifen; das deckt jede senkrechte und mäßig schräge Kappe ab. Für schräge: Eine Kappe, deren Ebene um 60° von der Querschnittsebene abweicht (also 30° zur Kante), braucht tan 60° ≈ 1,7 Breiten; eine noch schrägere Kappe steht fast parallel zum Sheet, ihr Schnitt ist schlecht konditioniert, und die nächste Kante gehört dann in die Kette. |
 | `SETBACK_MARGIN` | 0,1 | Zuschlag auf den berechneten Setback, als Anteil der Streifenbreite | Ohne Zuschlag läge die Querkurve genau durch den Schnittpunkt der Kontaktkurven, und die Verbindungskurve der Eckfläche hätte die Länge null; ein Zehntel ist unauffällig und gibt dem Fit einen Rand. |
 | `CONVEXITY_SAMPLES` | 8 | Stützstellen je Edge für die Öffnung, zusätzlich zu den Knoten einer NURBS-Kurve | Die Öffnung ist zwischen G1-Flächen glatt; zwei Nullstellen zwischen benachbarten Stützstellen hießen, dass die Faces innerhalb eines Achtels der Kante zweimal tangential werden, und ein Blend dazwischen läge unter der Mindestgröße. Der Solver verfeinert zwischen den Stützstellen. |
 
@@ -322,7 +326,7 @@ enum BlendError
   # Phase B
   TooBig(EdgeId edge, f64 t)              # Kein Querschnitt bei t oder Kontaktkurve läuft rückwärts
   Overflow(EdgeId edge, EdgeId crossed)   # Überlauf über crossed ohne erlaubte Auflösung
-  CannotExtend(ExtendTarget what, ExtendError why) # Eine Surface oder Curve müsste verlängert werden und kann es nicht; why trägt Seite und Ursache
+  CannotExtend(ExtendTarget what, DomainLimit why) # Eine Fläche oder Kurve müsste über das Ende ihres Bereichs hinaus wachsen; why: warum er dort endet
   NoCap(VertexId vertex)                  # Die Kontaktkurve kreuzt innerhalb der Suchschranke keinen Loop des Trägers
   CornerFailed(VertexId vertex)           # Setback über der Länge einer Edge, Ring der Eckfläche schneidet sich, Fit konvergiert nicht
   # Phase C
@@ -336,7 +340,7 @@ enum ExtendTarget
 end
 ```
 
-Alle außer `Unnamed` sind Scheitern, keine Bugs: Sie hängen vom Modell ab. Das Feature übersetzt IDs in Namen und markiert die Stelle (siehe [Verzeichnis der Fehler](fehler.md#ungultige-operationen)). `BlendSurfaceError.NoSection` des Konstruktors wird zu `TooBig`; `ExtendError` reist in `CannotExtend` mit ([Intern](fehler.md#intern)).
+Alle außer `Unnamed` sind Scheitern, keine Bugs: Sie hängen vom Modell ab. Das Feature übersetzt IDs in Namen und markiert die Stelle (siehe [Verzeichnis der Fehler](fehler.md#ungultige-operationen)). `BlendSurfaceError.NoSection` des Konstruktors wird zu `TooBig`. Den Grund in `CannotExtend` liefert `Boundary(limit)` eines Schnitts bzw. `domain` der Fläche oder Kurve ([Fortsetzung](geometrie.md#fortsetzung)); jenseits des Kettenendes wird so auch ein fehlender Querschnitt (`NoSection`) zu `CannotExtend` statt `TooBig`.
 
 ## Bedarf an die Schichten darunter
 
@@ -347,10 +351,10 @@ Was `blend!` von den anderen Schichten braucht und wo es steht. Offen ist davon 
 | [Boolean](boolean.md) (gleiche Schicht) | Phasen 1 bis 8 für das Anheften; Zuordnung einer neuen Kurve zu einer vorhandenen Edge, auf der sie innerhalb der Toleranz liegt (C3) | [Phasen](boolean.md#phasen), [Aufliegende Gebiete](boolean.md#aufliegende-gebiete) |
 | [Auswertung](auswertung.md) | Breite eines Face als größte einbeschriebene Breite; Taille als eigene Prüfung | [Prüfung](auswertung.md#prufung) |
 | [Face-Algorithmen](face-algorithmen.md) | `EdgeRef.convexity`: die Öffnung, entschieden mit der Winkelauflösung; `FaceRef.crossings`: PCurve gegen die Loops, mit Richtung des Übergangs, periodisch | [Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge), [PCurve gegen die Loops](face-algorithmen.md#pcurve-gegen-die-loops) |
-| [Topologie](topologie.md) | `reroute_loop!`; `add_face!` mit `blend`; `FaceMut.set_surface!` für die Verlängerung | [World](topologie.md#world), [Handles](topologie.md#handles) |
-| [Geometrische Algorithmen](geometrische-algorithmen.md) | `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` für Eckflächen, je Seite die Kurve und die Fläche, an die G1 anzuschließen ist; `Surface.intersect` meldet einen Ast, der am Rand des Definitionsbereichs endet | **offen**: [Offene Fragen](geometrische-algorithmen.md#offene-fragen) |
-| [Geometrie](geometrie.md) | `BlendSurface` über die Kontaktpunkte hinaus definiert, v als Lage auf dem Querschnitt, Kontaktkurven als PCurves (`contact_pcurve`), Auslauf im Konstruktor, Normale von der Mitte weg, `BlendSupport.Curve`, `BlendSection.restricted` mit `Law.Part` und `Law.min`, `BlendSurfaceError` statt `BlendError`; `Surface.extended`, `Curve.extended`, `ExtendError` | [Blend](geometrie.md#blend), [Verlängern](geometrie.md#verlangern) |
-| [Fehler](fehler.md) | `OperationKind.Blend`; alle Varianten von `BlendError` im Verzeichnis; `BlendSurfaceError` und `ExtendError` als interne Fehler | [Verzeichnis](fehler.md#ungultige-operationen), [Intern](fehler.md#intern) |
+| [Topologie](topologie.md) | `reroute_loop!`; `add_face!` mit `blend` | [World](topologie.md#world), [Handles](topologie.md#handles) |
+| [Geometrische Algorithmen](geometrische-algorithmen.md) | `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` für Eckflächen, je Seite die Kurve und die Fläche, an die G1 anzuschließen ist; `Surface.intersect` meldet einen Ast, der am Rand des Bereichs einer Surface endet, als `Boundary(limit)` (festgelegt in [Ohne geschlossene Form](geometrische-algorithmen.md#ohne-geschlossene-form)) | **offen**: [Offene Fragen](geometrische-algorithmen.md#offene-fragen) |
+| [Geometrie](geometrie.md) | `BlendSurface` über die Kontaktpunkte hinaus definiert, v als Lage auf dem Querschnitt, Kontaktkurven als PCurves (`contact_pcurve`), Auslauf im Konstruktor, Normale von der Mitte weg, `BlendSupport.Curve`, `BlendSection.restricted` mit `Law.Part` und `Law.min`, `BlendSurfaceError` statt `BlendError`; Fortsetzung jeder Surface und Curve mit `domain` und `DomainLimit`, `Law` über [0, 1] hinaus, `contact_pcurve` über einen Bereich | [Blend](geometrie.md#blend), [Fortsetzung](geometrie.md#fortsetzung) |
+| [Fehler](fehler.md) | `OperationKind.Blend`; alle Varianten von `BlendError` im Verzeichnis; `BlendSurfaceError` als interner Fehler | [Verzeichnis](fehler.md#ungultige-operationen), [Intern](fehler.md#intern) |
 
 ## Offene Fragen
 

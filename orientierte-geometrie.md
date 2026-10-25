@@ -92,7 +92,6 @@ Noch nicht in den Traits der [Geometrie](geometrie.md#offene-fragen):
 | Methode | Wofür |
 |---|---|
 | `Surface.normal(f64 u, f64 v) -> Vec3` | `FaceRef.normal`, `LaneRef.inward`; an Polen als Grenzwert (siehe [Pole](geometrie.md#pole)) |
-| `Surface.domain -> Box2` | `uv_box` eines Face ohne Loop; in periodischen Richtungen eine Periode |
 | `Curve.derivative(f64 t) -> Vec3` | `tangent` |
 | `PCurve.derivative(f64 t) -> Vec2` | `uv_tangent` |
 | `PCurve.box(f64 t0, f64 t1) -> Box2` | `uv_box` |
