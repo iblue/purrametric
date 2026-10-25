@@ -2,7 +2,7 @@
 
 Ein Feature übersetzt seine Parameter in Aufrufe von [Operationen](operationen.md). Es löst dafür Referenzen auf das Modell auf und vergibt die Namen der neuen Objekte. Bauteil, Feature-Historie, Regenerierung, Referenzen und Namen stehen in [Historie und Topological Naming](naming.md). Zur Einordnung in die Schichten siehe [Schichtenmodell](schichtenmodell.md#features).
 
-Beschrieben sind die Features Extrude, Boolean und Fillet.
+Beschrieben sind die Features Sketch, Extrude, Boolean und Fillet.
 
 ## Gemeinsame Regeln
 
@@ -13,6 +13,69 @@ Beschrieben sind die Features Extrude, Boolean und Fillet.
 **Werkzeuge werden kopiert, wenn sie mehrmals gebraucht werden.** `boolean!` verbraucht seine Werkzeuge. Braucht ein Feature dasselbe Werkzeug für mehrere Ziele, verwendet es für alle außer dem letzten eine Kopie aus [`World.copy_body!`](topologie.md#world) und für das letzte das Original. Kopien tragen die Namen des Originals; landen Faces derselben Kopiervorlage in mehreren Bodies, unterscheidet sie das [Benennen am Ende des Features](naming.md#gleichnamige-objekte-unterscheiden).
 
 **Fehler der Operationen** werden zu `FeatureError.Operation`, die IDs übersetzt das Feature in Namen (siehe [Was zurückkommt](fehler.md#was-zuruckkommt)). Fehler, die ein gültiges Feature nicht auslösen kann, sind Bugs (`ImpossibleFailure`).
+
+## Sketch
+
+Legt einen Sketch in eine Ebene, löst ihn und stellt ihn mit seinen Regions in den Zustand. Das Bearbeiten des Sketches (Entities, Constraints, Ziehen) steht im [Sketch](sketch.md); das Feature bestimmt nur, wo er liegt, und löst ihn beim Regenerieren.
+
+```
+class SketchFeature implements Feature
+  Name name                    # z. B. Sketch 1, zugleich Sketch.name
+  bool suppressed
+  SketchPlacement placement
+  bool flip                    # Normale umkehren: Der Sketch schaut von der anderen Seite auf seine Ebene
+  Sketch sketch                # Punkte, Entities und Constraints in Koordinaten des Sketches, wie die Anwendung sie bearbeitet hat;
+                               # frame setzt regenerate
+
+  def references -> &Reference[]
+    # Bei OnFace das Face, sonst keine
+  end
+
+  def regenerate(mut Regeneration ctx) -> Result<(), FeatureError>
+    # Siehe Ablauf
+  end
+end
+
+enum SketchPlacement
+  Base(BasePlane plane)        # Eine der drei Grundebenen durch den Weltursprung
+  OnFace(Reference face)       # Ein ebenes Face, aufgelöst mit Need One
+end
+
+enum BasePlane
+  Top                          # Normale Z, x = X, y = Y
+  Front                        # Normale −Y, x = X, y = Z
+  Right                        # Normale X, x = Y, y = Z
+end
+```
+
+**Die Grundebenen sind Werte, keine Objekte.** Sie ändern sich nie und brauchen deshalb weder Referenz noch Namen. Ihre Frames folgen aus derselben Regel wie die eines Face (unten); die Tabelle ist das Ergebnis, kein zweiter Fall. Ebenen aus Referenzen (versetzt, durch drei Punkte) wären eine weitere Variante von `SketchPlacement` (siehe [Offene Fragen](#offene-fragen)).
+
+### Frame eines Sketches
+
+Mit n der Normale der Ebene und q einem Punkt in ihr:
+
+1. **Ursprung** ist die Projektion des Weltursprungs auf die Ebene, (q · n) · n.
+2. **x-Achse:** Liegt n parallel zu Z, die Projektion von X auf die Ebene, sonst die Richtung Z × n, die waagerechte Richtung in der Ebene. Parallel nach der Regel für Richtungen im [Toleranzmodell](toleranzen.md#entscheidungen): |Z × n| mal L höchstens die lineare Auflösung, mit L der Diagonale der Box des Face (bei Grundebenen exakt).
+3. **Frame** = `Frame.new(Ursprung, n, x)`, rechtshändig, y = n × x.
+
+n ist bei `Base` die Normale aus der Tabelle, bei `OnFace` die Normale des Face (`FaceRef.normal`, aus dem Material heraus), mit `flip` jeweils umgekehrt. Für Top, Front und Right ergibt die Regel genau die Achsen der Tabelle: Z × (−Y) = X, Z × X = Y.
+
+Warum so, wie es z. B. auch Onshape macht: Der Frame hängt nur von der Ebene ab, nicht davon, wo das Face in ihr liegt oder wie seine Surface parametrisiert ist. Wandert das Face in seiner Ebene, weil ein Maß sich ändert, bleibt der Sketch stehen, und eine Bohrung, die zum Ursprung bemaßt ist, bleibt, wo sie war. Verworfen: **der Frame der Plane des Face**. Er hängt davon ab, wie die Plane entstanden ist, bei einer Seitenfläche vom Startpunkt und der Richtung einer Linie im Sketch darunter; zeichnet der Anwender die Linie andersherum, dreht sich der Sketch auf dem Face. **Bezüge des Anwenders** (Ursprung an einem Vertex, x entlang einer Edge): am stabilsten bei passender Wahl, aber zwei Referenzen mehr, die verloren gehen können; als Option über die Regel hier hinaus (siehe [Offene Fragen](#offene-fragen)).
+
+Preis: Die x-Achse wechselt an der Schwelle zwischen „parallel zu Z“ und „geneigt“: Ein Face, das um mehr als die Toleranz geneigt ist, bekommt seine x-Achse entlang der Neigungsachse, statt entlang der Projektion von X. Das ist stetig, solange die Neigung bleibt; nur ein Face, dessen Neigung über die Schwelle wandert, dreht seinen Sketch. Der Frame bestimmt auch das [Koordinatensystem der Lage](naming.md#koordinatensystem-der-lage) im Naming.
+
+### Ablauf
+
+1. **Ebene:** Bei `OnFace` die Referenz mit `One` auflösen; ist die Surface des Face keine Plane, `Parameter(NotPlanarFace)`. Treffer mit derselben Surface (Stücke eines geteilten Face) sind dieselbe Ebene.
+2. **Frame** nach der Regel oben; der Sketch bekommt ihn als `frame`. Seine Koordinaten sind die des Sketches und ändern sich dadurch nicht.
+3. **Lösen:** `sketch.solve`, ausgehend vom gespeicherten Zustand. Scheitert es, `FeatureError.Sketch` mit `NotConverged` oder `Overconstrained` (siehe [Verzeichnis](fehler.md#ungultige-operationen)).
+4. **Regions:** bei einem ebenen Sketch `regions` des gelösten Sketches.
+5. **Zustand:** `ctx.state.sketches` bekommt den `SketchEntry` mit Name, gelöstem Sketch und Regions. Die World ändert sich nicht.
+6. **Benennen:** `ctx.finish!`; es gibt nichts Neues in der World, die Namen des Sketches vergibt der Sketch selbst ([Sketch im Naming](naming.md#sketch)).
+
+Das Feature schreibt den gelösten Sketch nicht in sich zurück: Ein Feature ist Beschreibung und wird beim Regenerieren nicht verändert ([Bauteil](naming.md#bauteil)). Den Startwert für das nächste Lösen hält die Anwendung aktuell, wenn sie bearbeitet.
+
+**Kosten:** das Lösen ([Solver](sketch.md#solver)), dazu eine Box des Face für die Schwelle in Schritt 2, O(Lanes des Face).
 
 ## Extrude
 
@@ -329,4 +392,5 @@ Fillet 1 auf dem Quader aus dem [Beispiel](#beispiel-quader) mit einem Set: `tar
 - Richtung, die nicht senkrecht zum Sketch steht, z. B. entlang einer gewählten Edge. `extrude!` kann das bereits, das Feature bräuchte eine Referenz dafür.
 - Draft und Thin Feature.
 - Regions aus räumlichen Sketches gibt es nicht. Ob Extrude auch Kurven eines räumlichen Sketches zu einem Sheet extrudiert, ist offen.
+- Sketch: Ebenen aus Referenzen (versetzt zu einem Face, durch drei Vertices, senkrecht zu einer Edge) als weitere Varianten von `SketchPlacement`; ein ausgerichteter Sketch mit Ursprung an einem Vertex und x entlang einer Edge; Ableitungen aus dem Modell (Convert, Offset von Edges), deren Namen im [Naming](naming.md#sketch) stehen, beim Regenerieren auflösen und in die Ebene abbilden.
 - Fillet: variabler Radius (ein Set als Kette mit einem Verlauf über die Bogenlänge), Conic, die Optionen des Blends (Ecken als Gehrung, Klippenkanten, Setbacks), Chamfer als eigenes Feature mit dem Token `Chamfer` auf demselben Ablauf.

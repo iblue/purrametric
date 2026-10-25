@@ -457,7 +457,7 @@ Warum Bounding Boxes und nicht der Parameterraum der Surface: Im Parameterraum f
 
 ### Koordinatensystem der Lage
 
-Die Bounding Boxes einer Gruppe werden im Koordinatensystem des Sketches berechnet, der unter allen Sketches, die im Namen `base` vorkommen, den kleinsten Namen hat, also die kleinste Nummer (`Name.smallest_sketch`). Kommt kein Sketch vor (z. B. bei importierten Faces), gilt das Weltkoordinatensystem.
+Die Bounding Boxes einer Gruppe werden im Koordinatensystem des Sketches ([Frame eines Sketches](features.md#frame-eines-sketches)) berechnet, der unter allen Sketches, die im Namen `base` vorkommen, den kleinsten Namen hat, also die kleinste Nummer (`Name.smallest_sketch`). Kommt kein Sketch vor (z. B. bei importierten Faces), gilt das Weltkoordinatensystem.
 
 Warum: Dreht der Anwender die Ebene eines Sketches oder kehrt ihre Normale um, dreht sich die Gruppe mit ihr. Im Weltkoordinatensystem tauschten dabei links und rechts, im Koordinatensystem des Sketches nicht. Warum der kleinste Sketch: Welche Sketches in einem Namen vorkommen, ändert sich nicht, wenn Teile neue Glieder bekommen, das Koordinatensystem bleibt also dasselbe.
 
@@ -1156,7 +1156,6 @@ Zeit:
 - `PersistentMap` braucht ein eigenes Dokument wie die [Arena](arena.md), mit Messungen, insbesondere zu den Bitmasken-Knoten und den Kosten pro Feature.
 - Wie die Bounding Box für den Abgleich genau berechnet wird, sodass sie bitgenau reproduzierbar und billig ist.
 - Feature-Pattern: wie die Instanzen regenerieren und ihre Namen zu Kopien werden, im Einzelnen.
-- Wie Ursprung und x-Achse eines Sketches auf einem Face bestimmt werden, sodass sie Änderungen am Face überdauern. Davon hängt auch das [Koordinatensystem der Lage](#koordinatensystem-der-lage) ab.
 - Referenzen auf abgeleitete Geometrie, die keine Topologie ist (Achse eines Zylinders, Pol einer Kugel, Mittelpunkt eines Kreises): als Referenz auf das Face bzw. die Edge plus die Art der Ableitung.
 - Assemblies: Referenzen über Bauteile hinweg.
 - Ob Operationen unabhängig von der Reihenfolge ihrer Eingaben sein müssen. Davon hängt ab, ob bei Ambiguous-Objekten mit bitgleichen Bounding Boxes eine Änderung am Modell, die ihre Anlegereihenfolge vertauscht, über die Reihenfolge der Treffer ein Ergebnis ändern kann (siehe [Gleichnamige Objekte unterscheiden](#gleichnamige-objekte-unterscheiden)). Sonst brauchen sie eine weitere geometrische Unterscheidung, oder das Feature schlägt fehl.

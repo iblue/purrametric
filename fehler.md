@@ -47,6 +47,7 @@ enum FeatureError
   Parameter(ParameterError error)                # Die Parameter des Features passen nicht zusammen oder zum Modell
   Reference(usize index, ReferenceError error)   # Referenz Nummer index ließ sich nicht auflösen
   Operation(OperationFailure failure)            # Eine Operation ist gescheitert
+  Sketch(SketchError error)                      # Das Sketch-Feature konnte seinen Sketch nicht lösen (NotConverged, Overconstrained)
   Check(CheckFailure failure)                    # Das Ergebnis hat die Mindestgröße nicht eingehalten
   Internal(BugReport report)                     # Ein Bug im Kernel, an der Grenze gefangen
 end
@@ -184,6 +185,7 @@ Am Feature (Schicht Features):
 | `ParameterError.RegionsFromDifferentSketches` | Extrude: Die aufgelösten Regions liegen in mehr als einem Sketch | `Name sketches[]` | Sketches nennen, Regions neu wählen lassen |
 | `ParameterError.EndOnWrongSide` | Extrude mit `UpToVertex`: Der Vertex liegt nicht auf der Seite, in die extrudiert wird, oder in der Ebene | `Name vertex`, `f64 distance` (mit Vorzeichen, in Richtung der Seite) | Vertex markieren, Richtung umkehren anbieten |
 | `ParameterError.LengthNotPositive` | Extrude: `Blind(length)` bzw. `Symmetric(length)` mit `length` ≤ 0; Fillet: `radius` ≤ 0 in einem Set | `f64 length` | Eingabe zurückweisen |
+| `ParameterError.NotPlanarFace` | Sketch mit `OnFace`: Die Surface des Face ist keine Plane | `Name face` | Face markieren, ein ebenes wählen lassen |
 | `ParameterError.EmptyScope` | Extrude mit `Add`, `Remove` oder `Intersect` ohne Referenz im Scope | – | Scope wählen lassen |
 | `ParameterError.NotSolid` | Extrude mit Scope, Boolean: Ein aufgelöster Body ist ein Sheet, der Boolean verarbeitet nur Solids | `Name body` | Body markieren, abwählen lassen |
 | `ParameterError.NoContact` | Extrude mit `Add`: Ein Werkzeug berührt keinen Body des Scope oder nur in einer Kante oder einem Punkt und bliebe ein eigener Body | `Name regions[]`: die Regions der Profile, deren Werkzeug getrennt bleibt | Regions markieren, Scope erweitern oder „neuer Body“ anbieten |
@@ -236,7 +238,7 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `BooleanError.Touching` | Phase 7 des [Booleans](boolean.md#7-zusammenbauen): Zwei Faces desselben Bodys berühren sich im Ergebnis ohne gemeinsame Edge, z. B. ein Hohlraum, der die Außenhaut tangential berührt | `FaceId a`, `FaceId b` | ja | beide Faces markieren |
 | `BooleanError.IntersectionFailed` | Ein Schnitt eines Kandidatenpaars konvergiert nicht (`NotConverged`), zwei Surfaces liegen ohne Edges am Rand aufeinander (`Coincident`), oder sie berühren sich entlang einer Kurve, die niemand kennt (`Tangential`) | `CandidatePair pair`, `IntersectionError why` | ja | beide Objekte und die Stelle markieren |
 
-Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommt nur `NotConverged` und `Overconstrained` an, der Rest beim Bearbeiten in der UI):
+Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketch.md#bearbeiten); über das Sketch-Feature kommen nur `NotConverged` und `Overconstrained` an, als `FeatureError.Sketch`, der Rest beim Bearbeiten in der UI):
 
 | Fehler | Wann | Trägt | Was die UI damit tut |
 |---|---|---|---|
