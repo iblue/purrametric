@@ -197,7 +197,7 @@ Was `planar_sheet!` und `extrude!` voraussetzen, aber noch nicht spezifiziert is
 |---|---|
 | [Topologie](topologie.md#anlegen) | Die Methoden zum Anlegen: `World.new`, `add_body!`, `add_shell!`, `add_vertex!`, `add_edge!`, `add_face!`, dazu `remove_body!` für das Sheet |
 | [Geometrische Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie) | `Curve.extrude` liefert neben der Surface die PCurves ihrer Ränder mit dem Parameter der jeweiligen Curve (`Extruded`). `Curve.on_plane(Plane)` liefert zu einer Curve in einer Ebene die PCurve. |
-| [Geometrie](geometrie.md#offene-fragen) | `transformed(Transform)` für Curve und Surface. Eine verschobene Plane behält ihre Parametrisierung. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen. |
+| [Geometrie](geometrie.md#analytische-geometrie) | `transformed(Transform)` für Curve und Surface, mit derselben Parametrisierung; `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge; `Plane` mit einem Frame. Festgelegt. |
 | [Orientierte Geometrie](schichtenmodell.md#orientierte-geometrie) | `FaceRef.normal` |
 | [Sketch](sketch.md#profile-fur-features) | `Sketch.profiles`: der Rand gewählter Regions als Loops aus Stücken von Entities mit Ecken, benachbarte Regions zu Profilen zusammengefasst |
 

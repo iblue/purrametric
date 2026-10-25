@@ -55,6 +55,12 @@ trait SurfaceEval
   def eval(f64 u, f64 v) -> Vec3
     # Für alle (u, v) in domain definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
   end
+  def derivatives(f64 u, f64 v, usize order) -> SurfaceDerivatives
+    # Punkt und alle partiellen Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER) in einem Aufruf
+  end
+  def normal(f64 u, f64 v) -> Vec3
+    # Einheitsnormale in Richtung S_u × S_v; an einem Pol der Grenzwert (siehe Pole)
+  end
   def periods -> (f64?, f64?)
     # Periode in u und in v, leer, wenn die Richtung nicht periodisch ist. Cylinder: (2π, leer), Torus: (2π, 2π), Spindeltorus: (2π, leer), Plane: (leer, leer).
   end
@@ -62,12 +68,28 @@ trait SurfaceEval
     # Der Teil von within, in dem die Fläche definiert und regulär ist, mit dem Grund an jeder Seite, an der sie endet (siehe
     # Fortsetzung). Für den ganzen Bereich: within unbeschränkt. Z. B. für uv_box eines Face ohne Loop.
   end
-  # Weitere Methoden (Ableitungen, Normale, Pole): offen
+  def box(Box2 region) -> Box3
+    # Box im Raum, die das Bild von region sicher enthält: konservativ und deterministisch
+  end
+  def normal_cone(Box2 region) -> NormalCone
+    # Kegel, der alle Normalen über region sicher enthält: konservativ und deterministisch
+  end
+  def spans(Box2 region) -> (f64[], f64[])
+    # Grenzen der Spans in u und in v, die region schneiden, aufsteigend, mit den Rändern von region (Spans siehe Abstände in den
+    # geometrischen Algorithmen)
+  end
+  def transformed(Transform t) -> Surface
+    # Das Bild unter t, mit derselben Parametrisierung: eval(u, v) des Ergebnisses ist t.apply_point(eval(u, v)). Nur starre
+    # Bewegungen (t.scale gleich 1 bis auf die Parameterauflösung), auch mit Spiegelung; Skalierung ist offen (siehe Offene Fragen).
+  end
 end
 
 trait CurveEval
   def eval(f64 t) -> Vec3
     # Für alle t in domain definiert
+  end
+  def derivatives(f64 t, usize order) -> CurveDerivatives
+    # Punkt und Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER)
   end
   def period -> f64?
     # Periode einer geschlossenen Kurve (Circle, Ellipse, periodische NURBS, geschlossene IntersectionCurve), sonst leer
@@ -75,21 +97,98 @@ trait CurveEval
   def domain(f64 t0, f64 t1) -> CurveDomain
     # Der Teil von [t0, t1], in dem die Kurve definiert und regulär ist, mit dem Grund an jedem Ende, an dem sie endet
   end
-  # Weitere Methoden: offen
+  def box(f64 t0, f64 t1) -> Box3
+    # Konservativ und deterministisch, wie bei SurfaceEval
+  end
+  def spans(f64 t0, f64 t1) -> f64[]
+    # Grenzen der Spans in [t0, t1], aufsteigend, mit t0 und t1
+  end
+  def length(f64 t0, f64 t1) -> Result<f64, SolveError>
+    # Bogenlänge über [t0, t1]; in geschlossener Form, wo es eine gibt, sonst mit der Quadratur der Numerik, je Span, mit dem Ziel
+    # Parameterauflösung mal Länge der Sehnen. Deterministisch.
+  end
+  def transformed(Transform t) -> Curve
+    # Wie bei SurfaceEval
+  end
 end
 
 trait PCurveEval
   def eval(f64 t) -> Vec2
+  def derivatives(f64 t, usize order) -> PCurveDerivatives
   def period -> f64?
     # Periode einer geschlossenen PCurve (Circle2, Ellipse2, periodische Nurbs2), sonst leer
   end
   def domain(f64 t0, f64 t1) -> CurveDomain
     # Wie bei CurveEval
   end
+  def box(f64 t0, f64 t1) -> Box2
+    # Konservativ und deterministisch
+  end
+  def spans(f64 t0, f64 t1) -> f64[]
   def shifted(Vec2 d) -> PCurve
     # Dieselbe Kurve, um d verschoben. Für das Ausrichten auf periodischen Surfaces, siehe Periodische Flächen.
   end
-  # Weitere Methoden: offen
+end
+
+value class SurfaceDerivatives
+  usize order
+  Vec3 values[DERIVATIVE_SLOTS]     # ∂^(i+j)S / ∂u^i ∂v^j für i + j ≤ order, nach i + j und dann nach fallendem i geordnet:
+                                    # (0,0), (1,0), (0,1), (2,0), (1,1), (0,2), (3,0), (2,1), (1,2), (0,3)
+
+  def at(usize i, usize j) -> Vec3
+    # Die Ableitung i-mal nach u, j-mal nach v. i + j ≤ order, sonst Bug.
+  end
+
+  def normal -> Vec3?
+    # S_u × S_v normiert; leer, wo das Produkt verschwindet (an einem Pol liefert SurfaceEval.normal den Grenzwert)
+  end
+
+  def fundamental_forms -> FundamentalForms?
+    # Ab order 2: erste und zweite Fundamentalform zur Normale oben; leer, wo die Normale leer ist
+  end
+end
+
+value class FundamentalForms
+  f64 e                         # S_u · S_u
+  f64 f                         # S_u · S_v
+  f64 g                         # S_v · S_v
+  f64 l                         # S_uu · n
+  f64 m                         # S_uv · n
+  f64 n                         # S_vv · n
+
+  def normal_curvature(Vec2 direction) -> f64
+    # Normalkrümmung in Richtung direction = (du, dv): (l du² + 2 m du dv + n dv²) / (e du² + 2 f du dv + g dv²)
+  end
+end
+
+value class CurveDerivatives
+  usize order
+  Vec3 values[MAX_DERIVATIVE_ORDER + 1]   # C, C′, C″, C‴ bis order
+
+  def at(usize k) -> Vec3
+    # Die k-te Ableitung, k ≤ order, sonst Bug
+  end
+
+  def curvature -> Vec3?
+    # Ab order 2: Krümmungsvektor (C″ − (C″ · T) T) / |C′|² mit T = C′ / |C′|; leer, wo C′ verschwindet
+  end
+end
+
+value class PCurveDerivatives
+  usize order
+  Vec2 values[MAX_DERIVATIVE_ORDER + 1]
+
+  def at(usize k) -> Vec2
+end
+
+value class NormalCone
+  Vec3 axis                     # Einheitsvektor
+  f64 half_angle                # Von 0 bis π; π heißt: keine Aussage
+
+  def separated?(NormalCone other) -> bool
+    # Weder eine Richtung von self noch ihr Gegenteil liegt in other: Der Winkel zwischen axis und other.axis und der zwischen axis
+    # und −other.axis sind beide größer als half_angle + other.half_angle. Für die Startpunkte der geometrischen Algorithmen.
+  end
 end
 ```
 
@@ -342,6 +441,128 @@ Er ist je Seite eine Länge, bis zu der die Fortsetzung sicher regulär ist (∂
 - **Durchdringen.** Eine Fortsetzung kann weit draußen den alten Teil der eigenen Fläche durchstoßen, ohne sich lokal zu falten. Das regelt der reguläre Bereich nicht (siehe Offene Fragen).
 - **Export.** Ein Face, das in die Fortsetzung reicht, wird beim Export (z. B. nach STEP) mit einem NURBS geschrieben, der die Fortsetzung als zusätzliche Spans ausschreibt, soweit das Face sie braucht.
 
+## Analytische Geometrie
+
+Die analytischen Typen sind klein und werden kopiert (siehe [Unveränderlich und geteilt](#unveranderlich-und-geteilt)). Ihre Lage im Raum trägt ein Koordinatensystem:
+
+```
+value class Frame
+  Vec3 origin
+  Vec3 x                        # Einheitsvektoren, paarweise senkrecht
+  Vec3 y
+  Vec3 z
+  bool mirrored                 # z = −(x × y), linkshändig: nach einer Spiegelung
+
+  def new(Vec3 origin, Vec3 z, Vec3 x_hint) -> Frame?
+    # Rechtshändig: z normiert, x = x_hint ohne seinen Anteil entlang z, normiert, y = z × x. Leer, wenn x_hint parallel zu z ist
+    # (innerhalb der Winkelauflösung).
+  end
+
+  def transformed(Transform t) -> Frame
+    # origin mit apply_point, die Achsen mit apply_vector; mirrored umgeschaltet, wenn t.mirror?. Nur starre Bewegungen.
+  end
+
+  def local(Vec3 p) -> Vec3
+    # Die Koordinaten von p in diesem Frame: ((p − origin) · x, (p − origin) · y, (p − origin) · z)
+  end
+end
+
+value class Frame2
+  Vec2 origin
+  Vec2 x                        # Einheitsvektoren, senkrecht
+  Vec2 y                        # x um +90° oder −90° gedreht: Ein Kreis kann in (u, v) im Uhrzeigersinn laufen
+end
+```
+
+Alle drei Achsen werden gespeichert, nicht aus zweien berechnet: So hat ein transformiertes Frame genau die Bits, die die Transformation liefert, und eine gespiegelte Fläche behält ihre Parametrisierung. Dafür darf ein Frame linkshändig sein (`mirrored`). Die Normale ist immer S_u × S_v; in den Formeln unten ist σ = 1 und bei `mirrored` σ = −1.
+
+Kurz: c_u = cos u, s_u = sin u, ebenso für v und t, und r(u) = c_u · x + s_u · y die radiale Richtung.
+
+### Flächen
+
+| Typ | Attribute | S(u, v) | S_u, S_v | Normale |
+|---|---|---|---|---|
+| Plane | `Frame frame` | o + u · x + v · y | x, y | σ · z |
+| Cylinder | `Frame frame`, `f64 radius` (> 0) | o + ρ · r(u) + v · z, ρ = radius | ρ · r′(u), z | σ · r(u) |
+| Cone | `Frame frame`, `f64 radius` (≥ 0, bei v = 0), `f64 half_angle` α (0 < α < π/2) | o + ρ(v) · r(u) + v · cos α · z, ρ(v) = radius + v · sin α | ρ(v) · r′(u), sin α · r(u) + cos α · z | σ · (cos α · r(u) − sin α · z) |
+| Sphere | `Frame frame`, `f64 radius` (> 0) | o + ρ · (c_v · r(u) + s_v · z) | ρ c_v · r′(u), ρ · (−s_v · r(u) + c_v · z) | σ · (c_v · r(u) + s_v · z) |
+| Torus | `Frame frame`, `f64 major` R, `f64 minor` r (> 0), R > −r und R ≠ 0 (das wäre eine Sphere) | o + (R + r c_v) · r(u) + r s_v · z | (R + r c_v) · r′(u), r · (−s_v · r(u) + c_v · z) | σ · (c_v · r(u) + s_v · z) |
+
+Mit r′(u) = −s_u · x + c_u · y. Die höheren Ableitungen folgen in geschlossener Form durch Ableiten der Formeln (r″ = −r, Ableitungen von c_v und s_v entsprechend); bei Plane und Cylinder sind die meisten null.
+
+| Typ | Perioden | Bereich (`domain`) | Parameter |
+|---|---|---|---|
+| Plane | keine | unbeschränkt | u, v Bogenlänge |
+| Cylinder | (2π, leer) | v unbeschränkt | u Winkel, v Bogenlänge entlang der Achse |
+| Cone | (2π, leer) | v > −radius / sin α, an der Spitze `Pole` | u Winkel, v Bogenlänge entlang der Mantellinie |
+| Sphere | (2π, leer) | v ∈ [−π/2, π/2], beide Enden `Pole` | u Länge, v Breite |
+| Torus, R > r | (2π, 2π) | unbeschränkt | u Winkel um die Achse, v Winkel um den Kreis des Rohrs |
+| Torus, R = r | (2π, 2π) | unbeschränkt, Pol bei v = π | ebenso |
+| Torus, \|R\| < r (Apple bei R > 0, Lemon bei R < 0) | (2π, leer) | v ∈ (−v_a, v_a) mit cos v_a = −R / r, an beiden Enden `Pole` | ebenso; im Bereich ist R + r c_v > 0 |
+
+Warum diese Parametrisierungen: **u ist der Winkel, v die Bogenlänge**, wo die Fläche eine gerade Richtung hat. Davon gehen die Faltungen von [`PCurve.on`](geometrische-algorithmen.md#erzeugen-von-geometrie) aus (eine `Line2` mit konstantem v auf einem Cylinder ist ein Circle, eine mit Steigung 1 in v eine Line), und eine verschobene oder gedrehte Fläche behält ihre Parametrisierung, wie [Extrude](operationen.md#bedarf-an-die-schichten-darunter) es braucht. Die Normale zeigt bei rechtshändigem Frame nach außen, vom Inneren der Fläche weg. An den Polen sind die Formeln der Normale stetig und liefern den Grenzwert: bei der Sphere ±σ · z, an der Spitze des Cone die Normale der Mantellinie, die nur von u abhängt.
+
+**Boxen** kommen aus den Extremen in geschlossener Form und sind bis auf den Torus exakt:
+
+- **Bogen** eines Kreises mit Radius ρ über [u0, u1]: die Endpunkte und je Achse k des Raums die Punkte bei u = atan2(y_k, x_k) und u + π, soweit sie in [u0, u1] liegen.
+- **Cylinder, Cone:** Bei festem u ist S linear in v, die Extreme liegen also auf den Rändern v0 und v1: die Box der beiden Bögen dort.
+- **Sphere:** die Ecken, die Extreme der vier Randbögen und die sechs Punkte o ± radius · e_k (e_k die Achsen des Raums), soweit ihr (u, v) in region liegt.
+- **Torus:** konservativ die Box der beiden Bögen mit Radius min und max von R + r c_v über [v0, v1], erweitert um [min, max] von r s_v entlang z.
+- **Plane:** die vier Ecken.
+
+**Normalenkegel:** Plane: Achse σ · z, Öffnung 0. Cylinder: Achse σ · r(u_m) in der Mitte u_m von [u0, u1], halber Winkel (u1 − u0) / 2; ab u1 − u0 ≥ π die Achse z mit halbem Winkel π/2. Cone: ebenso mit der Normale bei u_m und dem Winkel zu den Normalen bei u0 und u1; ab u1 − u0 ≥ π die Achse −σ · z mit halbem Winkel π/2 − α. Sphere und Torus haben dieselbe Abbildung (u, v) → Normale; der Winkel zwischen der Normale in der Mitte von region und jeder anderen ist nach der Dreiecksungleichung höchstens (v1 − v0) / 2 + (u1 − u0) / 2 · max cos v über [v0, v1], das ist der halbe Winkel.
+
+**Spans** sind bei Winkeln die Viertel der Periode, bei Bogenlängen der ganze Bereich (eine Plane hat einen Span).
+
+**`transformed`** wendet die Transformation auf das Frame an, alle anderen Attribute bleiben. Weil u und v am Frame hängen, behält die Fläche ihre Parametrisierung; eine Spiegelung kehrt über σ die Normale um, und die Operation, die spiegelt, dreht deshalb die Shells um.
+
+#### Abstand und Umkehrung
+
+Für die [Reduktion](#reduktion) beim Verfolgen und für Projektionen in geschlossener Form:
+
+```
+trait AnalyticSurface
+  def signed_distance(Vec3 p) -> (f64, Vec3)
+    # Abstand von p zur Fläche mit Vorzeichen (positiv auf der Seite der Normale) und sein Gradient, ein Einheitsvektor. Glatt in der
+    # Nähe der Fläche; die Stellen, an denen er es nicht ist, nennt die Tabelle.
+  end
+
+  def uv_of(Vec3 p, Vec2 near) -> Vec2
+    # (u, v) des Fußpunkts von p, periodische Richtungen um Vielfache der Periode so verschoben, dass sie near am nächsten liegen
+    # (entrollt, siehe Periodische Flächen)
+  end
+end
+```
+
+Mit (a, b, h) = `frame.local(p)` und ρ_p = √(a² + b²) dem Abstand von der Achse:
+
+| Typ | Abstand | (u, v) | Nicht glatt |
+|---|---|---|---|
+| Plane | σ · h | (a, b) | nirgends |
+| Cylinder | σ · (ρ_p − radius) | (atan2(b, a), h) | auf der Achse, im Abstand radius von der Fläche |
+| Cone | σ · ((ρ_p − radius) · cos α − h · sin α) | (atan2(b, a), (ρ_p − radius) · sin α + h · cos α) | an der Spitze und auf der Achse; gilt nur für Punkte, deren Fußpunkt auf der Hälfte des Cone liegt |
+| Sphere | σ · (\|p − o\| − radius) | (atan2(b, a), atan2(h, ρ_p)) | im Mittelpunkt |
+| Torus, R > r | σ · (√((ρ_p − R)² + h²) − r) | (atan2(b, a), atan2(h, ρ_p − R)) | auf dem Mittelkreis des Rohrs und auf der Achse |
+
+Torus mit \|R\| ≤ r implementiert `AnalyticSurface` nicht: Sein Abstand ist auch auf dem Teil des Torus null, der nicht zur Fläche gehört.
+
+### Kurven
+
+| Typ | Attribute | C(t) | C′(t) | Periode | Länge über [t0, t1] |
+|---|---|---|---|---|---|
+| Line | `Vec3 origin`, `Vec3 direction` (Einheitsvektor) | origin + t · direction | direction | keine | t1 − t0 |
+| Circle | `Frame frame`, `f64 radius` (> 0) | o + radius · r(t) | radius · r′(t) | 2π | radius · (t1 − t0) |
+| Ellipse | `Frame frame`, `f64 major` a, `f64 minor` b (a ≥ b > 0) | o + a c_t · x + b s_t · y | −a s_t · x + b c_t · y | 2π | Quadratur |
+| Line2 | `Vec2 origin`, `Vec2 direction` (≠ 0, beliebige Länge) | origin + t · direction | direction | keine | |
+| Circle2 | `Frame2 frame`, `f64 radius` | o + radius · (c_t · x + s_t · y) | | 2π | |
+| Ellipse2 | `Frame2 frame`, `f64 major`, `f64 minor` | o + a c_t · x + b s_t · y | | 2π | |
+
+- **Line hat eine Richtung der Länge 1, Line2 nicht.** Der Parameter einer Line im Raum ist frei, also die Bogenlänge. Eine PCurve muss den Parameter ihrer Edge übernehmen, und dafür muss ihre Geschwindigkeit wählbar sein, z. B. die Line2 einer Helix auf einem Cylinder.
+- **`Frame2` darf linkshändig sein**, damit ein Kreis, dessen Achse gegen die Normale der Plane zeigt, in (u, v) im Uhrzeigersinn läuft und trotzdem den Parameter des Kreises im Raum behält.
+- **Boxen** exakt aus den Extremen wie bei den Bögen oben: bei der Ellipse je Achse k bei t = atan2(b · y_k, a · x_k) und t + π.
+- **Bereich:** Line und Line2 unbeschränkt, die anderen periodisch.
+- **Spans:** Viertel der Periode, bei Line und Line2 der ganze Bereich.
+
 ## Prozedurale Geometrie
 
 Prozedurale Geometrie ist durch eine Vorschrift definiert, nicht durch Kontrollpunkte: ein Schnitt zweier Surfaces, ein Offset, eine Extrusion. Sie ist exakt, wo eine NURBS-Darstellung nur angenähert wäre.
@@ -505,7 +726,7 @@ Ohne `closed` wird an seed nie geschlossen: Ein Ast, den der Erzeuger nur offen 
 
 #### Reduktion
 
-Ist eine der Surfaces eine Plane, ein Cylinder, eine Sphere, ein Cone (eine Hälfte, bis zur Spitze) oder ein Torus mit R > r, kann sie über ihren Abstand mit Vorzeichen eingehen statt über ihre Parametrisierung (`implicit`). Mit f ihrem Abstand (in geschlossener Form, Gradient der Länge 1, auf der Fläche die Normale) und s der anderen Surface löst der Korrektor nur noch zwei Unbekannte, (u, v) auf s, mit f(s(u, v)) = 0 und (s(u, v) − p) · T = 0. (u, v) auf der impliziten Fläche folgt aus dem Punkt in geschlossener Form, entrollt zum vorigen Knoten. Die Tangente ist dieselbe, n der impliziten Fläche ist der Gradient von f.
+Ist eine der Surfaces eine Plane, ein Cylinder, eine Sphere, ein Cone (eine Hälfte, bis zur Spitze) oder ein Torus mit R > r, kann sie über ihren Abstand mit Vorzeichen eingehen statt über ihre Parametrisierung (`implicit`, siehe [Abstand und Umkehrung](#abstand-und-umkehrung)). Mit f ihrem Abstand (in geschlossener Form, Gradient der Länge 1, auf der Fläche die Normale) und s der anderen Surface löst der Korrektor nur noch zwei Unbekannte, (u, v) auf s, mit f(s(u, v)) = 0 und (s(u, v) − p) · T = 0. (u, v) auf der impliziten Fläche folgt aus dem Punkt in geschlossener Form, entrollt zum vorigen Knoten. Die Tangente ist dieselbe, n der impliziten Fläche ist der Gradient von f.
 
 Apple, Lemon und Spindeltorus gehen nicht implizit ein: Ihr Abstand ist auch auf dem jeweils anderen Teil des Torus null, der nicht zur Fläche gehört. Welche Surface implizit eingeht, wählen die geometrischen Algorithmen; es steht in der Definition, damit `swapped` dieselbe Rechnung behält.
 
@@ -536,8 +757,9 @@ class SurfaceCurve implements CurveEval
     surface.eval(pcurve.eval(t))
   end
 
-  def derivative(f64 t) -> Vec3
-    # Kettenregel: S_u·u' + S_v·v'. Die zweite Ableitung braucht die zweiten Ableitungen der Surface.
+  def derivatives(f64 t, usize order) -> CurveDerivatives
+    # Kettenregel aus den Ableitungen der PCurve und der Surface bis order: C′ = S_u·u′ + S_v·v′, die höheren Ordnungen ebenso
+    # (Formel von Faà di Bruno)
   end
 
   def period -> f64?
@@ -817,6 +1039,8 @@ Modul: Geometrie.
 
 | Konstante | Wert | Bedeutung |
 |---|---|---|
+| `MAX_DERIVATIVE_ORDER` | 3 | Höchste Ordnung der Ableitungen, die `derivatives` liefert. Gebraucht wird die zweite überall (Krümmung, Fundamentalformen, Newton auf kritischen Punkten, Fits mit C2-Anschluss), die dritte für die zweite Ableitung eines Offsets, die die Ableitung der Normale seiner Basis enthält, und für `G3` im Sketch. |
+| `DERIVATIVE_SLOTS` | 10 | Anzahl der partiellen Ableitungen einer Fläche bis `MAX_DERIVATIVE_ORDER`: (o + 1)(o + 2) / 2 mit o = `MAX_DERIVATIVE_ORDER`. Folgt aus ihr. |
 | `FIT_DEGREE` | 3 | Grad selbst erzeugter Fits. Kubisch ist der kleinste Grad mit stetiger Krümmung (C²) und billig auszuwerten. |
 | `FIT_SAMPLES_PER_SPAN` | offen | Stellen pro Span, an denen der Fehler eines Fits gemessen wird. Muss reichen, damit das Maximum des Fehlers zwischen zwei Knoten nicht übersehen wird. |
 | `FIT_MAX_SPANS` | offen | Obergrenze der Spans eines Fits. Schützt vor Endlosschleifen, wenn ein Fit nicht konvergiert (z. B. in der Nähe einer Berührzone). |
@@ -831,15 +1055,11 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 
 ## Offene Fragen
 
-- Attribute und Methoden der einzelnen Typen und was im Trait `SurfaceEval`, `CurveEval` bzw. `PCurveEval` steht (Ableitungen, Normale, Pole).
-- NURBS: Die Festlegungen oben sind vorläufig.
-- Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
-- Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
-- Bedarf aus der [Kurve auf Fläche](#kurve-auf-flache): die zweiten Ableitungen der Surface für die Kettenregel.
+- NURBS: Die Festlegungen sind vorläufig. Attribute und die Methoden der Traits für NurbsSurface, NurbsCurve und NurbsCurve2 (Auswertung und Ableitungen über de Boor, Boxen und Normalenkegel aus dem Kontrollnetz), nächster Schritt.
+- Die Methoden der Traits (`derivatives`, `normal`, `box`, `normal_cone`, `spans`, `length`, `transformed`) für die prozeduralen Typen: wie ExtrusionSurface, RevolutionSurface, OffsetSurface, SurfaceCurve, OffsetCurve, IntersectionCurve und BlendSurface sie aus ihren Bestandteilen bzw. ihrem Fit liefern.
+- Skalierung in `transformed`: Unter einer Skalierung um s ändern sich die Längenparameter (u und v der Plane, v von Cylinder und Cone), und jede PCurve auf der Fläche müsste umgerechnet werden; auf Cylinder und Cone ungleich in u und v, sodass aus einem Circle2 ein Ellipse2 würde. Offen, bis ein Feature (z. B. Scale) es braucht.
 - Bedarf aus dem [Sketch](sketch.md#ableitungen): die Basisfunktionen eines Knotenvektors an einer Stelle t mit ihren Ableitungen nach t bis zur dritten, für die Ableitungen einer Spline nach ihren Kontrollpunkten.
-- Bedarf aus dem [Blend](#blend): `Curve.length(f64 t0, f64 t1) -> f64`, die Bogenlänge über die Quadratur der Numerik, deterministisch, für den Anteil der Bogenlänge in den Verläufen.
-- Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
-- Bedarf aus dem [Verfolgen](#verfolgen-eines-asts) und den [Startpunkten](geometrische-algorithmen.md#startpunkte): die zweite Fundamentalform jeder Surface (Krümmung des Schnitts, Sonderpunkte); für Plane, Cylinder, Sphere, Cone und Torus mit R > r der Abstand mit Vorzeichen samt Gradient und die Umkehrung Punkt → (u, v) in geschlossener Form ([Reduktion](#reduktion)); `Surface.normal_cone(Box2 region) -> NormalCone`, Achse und halber Öffnungswinkel, konservativ: analytisch in geschlossener Form, NURBS aus dem Kontrollnetz der Ableitungen, Extrusion und Revolution aus dem Profil, Offset wie die Basis. Für die BlendSurface offen: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind.
+- `normal_cone` der BlendSurface: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind. Für die übrigen prozeduralen Typen liegt der Weg nahe: Extrusion und Revolution aus dem Profil, Offset wie die Basis.
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und für die Grenze `Focal` in `domain` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird. Liegt eine Brennstelle im Inneren von within statt an einer Seite, ist der reguläre Bereich kein Rechteck; offen, wie `domain` das meldet.
 - [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs): wie die Regularität einer Ecke geprüft wird, an der beide angrenzenden Seiten unbeschränkt sind.
 - Wer prüft, dass ein Face, das in die Fortsetzung seiner Surface reicht, die eigene Surface dort nicht durchdringt, ohne sich lokal zu falten: `check_geometry` oder die Operation, die das Face wachsen lässt.

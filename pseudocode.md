@@ -103,7 +103,7 @@ class Newton
 end
 
 # Aufruf: Nullstelle des Abstands eines Punkts p zur Kurve c entlang einer Richtung d
-Newton.solve(|t| ((c.eval(t) - p).dot(d), c.derivative(t).dot(d)), t0)
+Newton.solve(|t| ((c.eval(t) - p).dot(d), c.derivatives(t, 1).at(1).dot(d)), t0)
 ```
 
 Eine Methode kann auch direkt mit ihrem Namen übergeben werden, z. B. `fit.get_or_build(build_fit)`.

@@ -30,11 +30,11 @@ end
 
 extension LaneRef
   def tangent(f64 t) -> Vec3
-    # Tangente der Curve in Laufrichtung der Lane: curve.derivative(t), bei Against negiert
+    # Tangente der Curve in Laufrichtung der Lane: curve.derivatives(t, 1).at(1), bei Against negiert
   end
 
   def uv_tangent(f64 t) -> Vec2
-    # Tangente der PCurve so, dass das Face in (u, v) links liegt: pcurve.derivative(t), bei Against negiert, bei Inward noch einmal
+    # Tangente der PCurve so, dass das Face in (u, v) links liegt: pcurve.derivatives(t, 1).at(1), bei Against negiert, bei Inward noch einmal
   end
 
   def inward(f64 t) -> Vec3
@@ -57,7 +57,7 @@ extension EdgeRef
   end
 
   def tangent(f64 t) -> Vec3
-    # curve.derivative(t), in Richtung der Edge, also steigender Parameter, ohne Orientierung
+    # curve.derivatives(t, 1).at(1), in Richtung der Edge, also steigender Parameter, ohne Orientierung
   end
 end
 
@@ -87,14 +87,7 @@ Warum `uv_tangent` bei `Inward` noch einmal negiert wird: Die Normale der Surfac
 
 ## Bedarf an die Geometrie
 
-Noch nicht in den Traits der [Geometrie](geometrie.md#offene-fragen):
-
-| Methode | Wofür |
-|---|---|
-| `Surface.normal(f64 u, f64 v) -> Vec3` | `FaceRef.normal`, `LaneRef.inward`; an Polen als Grenzwert (siehe [Pole](geometrie.md#pole)) |
-| `Curve.derivative(f64 t) -> Vec3` | `tangent` |
-| `PCurve.derivative(f64 t) -> Vec2` | `uv_tangent` |
-| `PCurve.box(f64 t0, f64 t1) -> Box2` | `uv_box` |
+Alles, was die orientierte Geometrie von der [Geometrie](geometrie.md#darstellung) braucht, steht in deren Traits: `Surface.normal` (an Polen als Grenzwert) für `FaceRef.normal` und `LaneRef.inward`, `Curve.derivatives` für `tangent`, `PCurve.derivatives` für `uv_tangent` und `PCurve.box` für `uv_box`.
 
 ## Offene Fragen
 
