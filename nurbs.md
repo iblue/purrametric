@@ -286,6 +286,22 @@ Die Hüllen beim Unterteilen sind ineinander geschachtelt: Die Box eines Teilber
 
 Wie die Box schrumpft der Kegel mit dem Bereich: Auf einem kleinen Stück einer regulären Fläche liegen die Koeffizienten nahe beieinander.
 
+## Tangentenkegel
+
+`tangent_cone(t0, t1)` einer `NurbsCurve` (für die Normalenkegel von [Extrusion und Revolution](geometrie.md#methoden-der-prozeduralen-typen), auch über den Fit einer IntersectionCurve), nach demselben Muster wie der Normalenkegel:
+
+1. **Stücke** wie bei der Box, jede Bernstein-Form auf ihren Teil zugeschnitten.
+2. **Koeffizienten der Ableitung** je Stück, ohne konstante positive Faktoren:
+   - **nicht rational:** C′ hat den Grad a − 1 mit den Koeffizienten P_{k+1} − P_k.
+   - **rational:** C′ = (w H′ − w′ H) / w² mit H den homogenen Punkten. Der Zähler hat den Grad 2a − 1, seine Koeffizienten aus dem Produkt der Bernstein-Polynome wie beim Normalenkegel, und dieselbe Richtung wie C′, weil w² positiv ist.
+   - **Übergang der Fortsetzung:** C′ = ±(D + φ′(s) · E) mit φ′ von 0 bis ℓ/2 monoton, also eine konvexe Kombination von D und D + ℓ/2 · E: diese beiden als Koeffizienten.
+   - **Strahl:** die feste Richtung ±(D + ℓ/2 · E).
+   
+   Das Vorzeichen ist an der Seite Max positiv, an der Seite Min negativ, weil s dort gegen t läuft.
+3. **Kegel aus den Koeffizienten** und **Zusammensetzen** wie beim Normalenkegel (`NormalBuffer.cone`, `NormalCone.merged`). Warum das stimmt: C′ ist an jeder Stelle eine Summe der Koeffizienten mit nicht negativen Gewichten.
+
+Kosten: wie die Box, eine Bernstein-Form je Stück im Puffer und O(Grad²) für die Koeffizienten des rationalen Zählers, ohne Allokation.
+
 ## Spans
 
 `spans` liefert die Grenzen der Stücke, die den Bereich schneiden, mit den Rändern des Bereichs. Ein Knotenintervall wird dabei in m = max(1, ⌈(p − 1) / (`SPAN_REFERENCE_DEGREE` − 1)⌉) gleiche Teile geteilt, ein Übergang ist ein Span, ein Strahl ein Span bis zum Rand des Bereichs. Bei Flächen gilt das je Richtung mit dem Grad dieser Richtung.

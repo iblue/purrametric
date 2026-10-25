@@ -56,7 +56,8 @@ trait SurfaceEval
     # Für alle (u, v) in domain definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
   end
   def derivatives(f64 u, f64 v, usize order) -> SurfaceDerivatives
-    # Punkt und alle partiellen Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER) in einem Aufruf
+    # Punkt und alle partiellen Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER, bei OffsetSurface höchstens
+    # MAX_DERIVATIVE_ORDER − 1, siehe Methoden der prozeduralen Typen) in einem Aufruf
   end
   def normal(f64 u, f64 v) -> Vec3
     # Einheitsnormale in Richtung S_u × S_v; an einem Pol der Grenzwert (siehe Pole)
@@ -89,10 +90,15 @@ trait CurveEval
     # Für alle t in domain definiert
   end
   def derivatives(f64 t, usize order) -> CurveDerivatives
-    # Punkt und Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER)
+    # Punkt und Ableitungen bis order (höchstens MAX_DERIVATIVE_ORDER, bei OffsetCurve höchstens MAX_DERIVATIVE_ORDER − 1, bei
+    # SurfaceCurve höchstens so viel wie ihre Surface)
   end
   def period -> f64?
     # Periode einer geschlossenen Kurve (Circle, Ellipse, periodische NURBS, geschlossene IntersectionCurve), sonst leer
+  end
+  def tangent_cone(f64 t0, f64 t1) -> NormalCone
+    # Kegel, der alle Richtungen von C′ über [t0, t1] sicher enthält: konservativ und deterministisch. Für die Normalenkegel von
+    # Extrusion und Revolution, deren Normalen aus den Tangenten ihres Profils folgen.
   end
   def domain(f64 t0, f64 t1) -> CurveDomain
     # Der Teil von [t0, t1], in dem die Kurve definiert und regulär ist, mit dem Grund an jedem Ende, an dem sie endet
@@ -182,6 +188,7 @@ value class PCurveDerivatives
 end
 
 value class NormalCone
+  # Kegel von Richtungen: meist Normalen einer Surface, bei tangent_cone Tangenten einer Curve
   Vec3 axis                     # Einheitsvektor
   f64 half_angle                # Von 0 bis π; π heißt: keine Aussage
 
@@ -195,6 +202,14 @@ value class NormalCone
     # self; umgekehrt other. Sonst ist der halbe Winkel h = (γ + half_angle + other.half_angle) / 2, und die Achse wird von axis um
     # h − half_angle in der Ebene beider Achsen zu other.axis gedreht. Ist h mindestens π, eine der beiden Aussagen π oder liegen die
     # Achsen entgegengesetzt (γ = π bis auf die Winkelauflösung), π. Für Typen, deren Kegel aus Stücken entsteht (z. B. NURBS).
+  end
+
+  def projected(Vec3 d) -> NormalCone
+    # Kegel der Richtungen, die die Richtungen von self bei der Projektion auf die Ebene senkrecht zum Einheitsvektor d annehmen.
+    # Mit γ dem Winkel zwischen axis und d: Enthält self d oder −d (half_angle ≥ γ oder half_angle ≥ π − γ), π. Sonst ist die Achse
+    # die Projektion von axis, normiert, und der halbe Winkel δ mit sin δ = sin(half_angle) / sin γ, vergrößert um die
+    # Winkelauflösung: Von d aus gesehen erscheint der Kegel unter diesem Winkel (rechtwinkliges sphärisches Dreieck aus d, axis und
+    # dem Berührpunkt des Großkreises durch d). Für Extrusion und Revolution.
   end
 end
 ```
@@ -240,7 +255,7 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 
 Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
 
-Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse windschiefen Linie), Rotationsellipsoid und elliptischer Zylinder. Sie werden als Extrusion bzw. Revolution dargestellt.
+Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse windschiefen Linie), Rotationsellipsoid und elliptischer Zylinder. Sie werden als Extrusion bzw. Revolution dargestellt; das Hyperboloid als Revolution seines Meridians, einer Hyperbel, weil das Profil einer Revolution in einer Ebene durch die Achse liegt (siehe [Extrusion und Revolution](#extrusion-und-revolution)).
 
 **Keine Parabel und Hyperbel.** Sie entstehen als Schnitt einer Plane mit einem Cone und sind bei uns eine [IntersectionCurve](#intersectioncurve), also exakt, nur ohne eigenen Typ. Manche Kernel haben sie ebenfalls nicht; andere haben sie, weil STEP sie hat. Beim Import werden beide exakt als rationale NURBS vom Grad 2 dargestellt, es geht nichts verloren. Ein analytischer Typ ist teuer, weil jede Paarung mit jedem anderen analytischen Typ eine geschlossene Form für Schnitt, PCurve und Projektion braucht; mit fünf analytischen Surfaces sind das 15 Paare, mit sechs 21. Analytische Typen bleiben deshalb auf die beschränkt, die Algorithmen erkennen müssen (Bohrungen, Wellen, ebene Flächen) oder die Skizzen liefern (Ellipse).
 
@@ -582,6 +597,7 @@ Torus mit \|R\| ≤ r implementiert `AnalyticSurface` nicht: Sein Abstand ist au
 - **Line hat eine Richtung der Länge 1, Line2 nicht.** Der Parameter einer Line im Raum ist frei, also die Bogenlänge. Eine PCurve muss den Parameter ihrer Edge übernehmen, und dafür muss ihre Geschwindigkeit wählbar sein, z. B. die Line2 einer Helix auf einem Cylinder.
 - **`Frame2` darf linkshändig sein**, damit ein Kreis, dessen Achse gegen die Normale der Plane zeigt, in (u, v) im Uhrzeigersinn läuft und trotzdem den Parameter des Kreises im Raum behält.
 - **Boxen** exakt aus den Extremen wie bei den Bögen oben: bei der Ellipse je Achse k bei t = atan2(b · y_k, a · x_k) und t + π.
+- **Tangentenkegel:** Line: Achse direction, halber Winkel 0. Circle: Achse r′(t_m) in der Mitte t_m von [t0, t1], halber Winkel (t1 − t0) / 2. Ellipse: Der Winkel ψ(t) der Tangente in der Ebene der Ellipse, atan2(b · c_t, −a · s_t) entrollt, wächst monoton mit t; Achse die Tangente beim mittleren Winkel (ψ(t0) + ψ(t1)) / 2, halber Winkel (ψ(t1) − ψ(t0)) / 2. Ab einem halben Winkel von π/2 bei beiden: Achse z, halber Winkel π/2, weil alle Tangenten in der Ebene liegen. Jeweils um die Winkelauflösung vergrößert.
 - **Bereich:** Line und Line2 unbeschränkt, die anderen periodisch.
 - **Spans:** Viertel der Periode, bei Line und Line2 der ganze Bereich.
 
@@ -599,10 +615,12 @@ Die Führung, also die Punkte des Asts, wächst bei Bedarf: Verfolgt wird so wei
 
 ```
 class IntersectionCurve
-  Surface a                     # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
-  Surface b
+  Surface a                     # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt). Im Raum der World: die Surface aus branch,
+  Surface b                     # mit placement transformiert (bei placement = Identität dasselbe Objekt)
   Shared<TracedBranch> branch   # Definition und Caches des Asts, in der Reihenfolge (a, b), in der er gebaut wurde; geteilt mit swapped
+                                # und mit transformierten Kopien
   bool swapped                  # a und b sind gegenüber branch vertauscht: uv_a und uv_b werden beim Lesen getauscht
+  Transform placement           # Starre Bewegung vom Raum, in dem branch verfolgt wurde, in die World; Identität, außer nach transformed
 
   def new(Surface a, Surface b, GuidePoint seed, bool closed, Side? implicit, f64? touch_zone_start, f64? touch_zone_end) -> IntersectionCurve
     # seed muss mit correct auf beiden Surfaces liegen. closed: Der Erzeuger hat beim Verfolgen festgestellt, dass der Ast zu seed
@@ -649,7 +667,9 @@ class IntersectionCurve
 end
 
 class TracedBranch
-  # Der Ast in der Reihenfolge (a, b), in der er gebaut wurde. Seine Methoden bekommen die Surfaces in dieser Reihenfolge.
+  # Der Ast in der Reihenfolge (a, b), in der er gebaut wurde, im Raum, in dem er verfolgt wurde
+  Surface a                     # Die Surfaces, auf denen verfolgt wird; geteilt mit IntersectionCurve, solange placement die Identität ist
+  Surface b
   GuidePoint seed               # Bei t = 0, exakt auf beiden Surfaces
   bool closed
   Side? implicit
@@ -829,15 +849,17 @@ class OffsetSurface implements SurfaceEval
 end
 
 class OffsetCurve implements CurveEval
-  Curve base
-  Vec3 plane_normal             # Ebene, in der versetzt wird (z. B. die Ebene senkrecht zur Richtung einer Extrusion)
-  f64 distance
+  Curve base                    # Liegt in einer Ebene senkrecht zu plane_normal, innerhalb der linearen Auflösung (Vorbedingung)
+  Vec3 plane_normal             # Einheitsnormale der Ebene, in der versetzt wird (z. B. die Richtung einer Extrusion)
+  f64 distance                  # Positiv: nach links, von der Seite von plane_normal aus gesehen, wie die Region links eines Loops
 
   def new(Curve base, Vec3 plane_normal, f64 distance, f64 t0, f64 t1) -> Result<OffsetCurve, OffsetError>
-    # Wie bei OffsetSurface, mit der Krümmung von base in der Ebene im Bereich [t0, t1]
+    # Wie bei OffsetSurface, mit der Krümmung von base in der Ebene im Bereich [t0, t1]: 1 − distance · κ > 0 mit κ der Krümmung mit
+    # Vorzeichen, positiv, wo base nach links dreht
   end
 
   def eval(f64 t) -> Vec3
+    # base(t) + distance · m(t) mit m = (plane_normal × base′(t)) / |plane_normal × base′(t)|, der Richtung nach links
   end
 end
 
@@ -871,8 +893,13 @@ Der Konstruktor garantiert den Offset in `region`. Außerhalb ist er wie jede Su
 
 ```
 class ExtrusionSurface implements SurfaceEval
-  Curve profile                 # Beliebige Curve, auch prozedural
-  Vec3 direction
+  Curve profile                 # Beliebige Curve mit einem Tangentenkegel, auch prozedural, aber keine SurfaceCurve (siehe unten)
+  Vec3 direction                # Einheitsvektor, v ist die Bogenlänge entlang direction
+
+  def new(Curve profile, Vec3 direction) -> ExtrusionSurface
+    # Vorbedingung: profile′ × direction ≠ 0 überall in domain des Profils, die Fläche ist also regulär. Die Erzeuger erfüllen sie,
+    # weil sie ebene Profile entlang einer Richtung außerhalb ihrer Ebene extrudieren (Extrude scheitert sonst mit TooShort).
+  end
 
   def eval(f64 u, f64 v) -> Vec3
     # profile(u) + v · direction
@@ -880,15 +907,17 @@ class ExtrusionSurface implements SurfaceEval
 end
 
 class RevolutionSurface implements SurfaceEval
-  Curve profile                 # Beliebige Curve, auch prozedural
-  Vec3 axis_origin
-  Vec3 axis_direction
+  Curve profile                 # Liegt in der Halbebene, die frame.x und frame.z aufspannen (Vorbedingung), keine SurfaceCurve
+  Frame frame                   # origin auf der Achse, z die Achse, x zeigt in die Halbebene des Profils
 
   def eval(f64 u, f64 v) -> Vec3
-    # profile(v), um die Achse um den Winkel u gedreht
+    # profile(v), um die Achse um den Winkel u gedreht: o + ρ(v) · r(u) + h(v) · z mit ρ(v) = (profile(v) − o) · x, dem Abstand von
+    # der Achse, und h(v) = (profile(v) − o) · z, der Höhe (r(u) siehe Analytische Geometrie)
   end
 end
 ```
+
+**Das Profil einer Revolution liegt in einer Ebene durch die Achse.** Dann ist die Fläche durch ihren Meridian (ρ(v), h(v)) bestimmt, ihre Formeln sind die des Torus mit einem allgemeinen Meridian statt eines Kreises, und regulär ist sie überall, wo das Profil es ist und die Achse nicht erreicht. Ein Profil außerhalb einer solchen Ebene (die windschiefe Linie des Hyperboloids) ersetzt `Curve.revolve` durch seinen Meridian, die Kurve aus Abstand und Höhe, bei einer Linie eine Hyperbel, exakt als rationale NURBS vom Grad 2. Verworfen: allgemeine Profile. Ihre Fläche ist dort singulär, wo die Tangente des Profils in Umfangsrichtung zeigt (eine zur Achse senkrechte windschiefe Linie ergibt einen Kreis, entlang dessen S_u ∥ S_v), und für ihren Normalenkegel gäbe es keine Schranke aus dem Tangentenkegel des Profils. Der Frame trägt alle drei Achsen, damit die Revolution unter einer Spiegelung ihre Parametrisierung behält, wie die analytischen Typen ([Frame](#analytische-geometrie)).
 
 Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils exakt als NURBS darstellbar wäre:
 
@@ -911,9 +940,8 @@ class BlendSurface implements SurfaceEval
   Curve edge                    # Die verrundete Kante, geteilt. Legt fest, welcher Querschnitt zu welchem t gehört (siehe Definition).
   f64 t0                        # Bereich der verrundeten Edge auf edge, für den Anteil der Bogenlänge in den Verläufen. Die Fläche
   f64 t1                        # reicht darüber hinaus, so weit domain (siehe Fortsetzung).
-  ChainCache<SurfaceFit> fit_ahead    # NURBS-Näherung in Stücken: das erste über [t0, t1], jedes weitere über die Länge t1 − t0
-                                      # in Richtung wachsender u, C2 an seinen Vorgänger (siehe Fit)
-  ChainCache<SurfaceFit> fit_behind   # Ebenso in Richtung fallender u, das erste C2 an das erste von fit_ahead
+  Shared<BlendFits> fits        # NURBS-Näherung in Stücken, geteilt mit transformierten Kopien
+  Transform placement           # Starre Bewegung vom Raum der Definition (left, right, edge) in die World; Identität, außer nach transformed
 
   def new(BlendSupport left, BlendSupport right, Shared<BlendSection> section, Curve edge, f64 t0, f64 t1) -> Result<BlendSurface, BlendSurfaceError>
     # Prüft, dass es für jedes t in [t0, t1] einen Querschnitt gibt, der beide Träger berührt. Das scheitert, wenn sich der Radius
@@ -959,6 +987,13 @@ end
 enum BlendSupport
   Surface(Surface surface)      # Der Querschnitt berührt die Fläche tangential; der Normalfall, die beiden Nachbarflächen der Kante
   Curve(Curve curve)            # Klippenkante: Der Querschnitt berührt die Kurve, die Kugel rollt an ihr entlang (siehe Überlauf im Blend)
+end
+
+class BlendFits
+  # Die Stücke des Fits einer BlendSurface, im Raum ihrer Definition
+  ChainCache<SurfaceFit> ahead  # Das erste über [t0, t1], jedes weitere über die Länge t1 − t0 in Richtung wachsender u, C2 an seinen
+                                # Vorgänger (siehe Fit)
+  ChainCache<SurfaceFit> behind # Ebenso in Richtung fallender u, das erste C2 an das erste von ahead
 end
 
 class SurfaceFit
@@ -1035,6 +1070,128 @@ Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt 
 
 Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein. Dazu die Bogenlänge der Kante für die Verläufe, eine Quadratur pro exaktem Punkt, die nur beim Bauen des Fits und bei Prüfungen anfällt.
 
+### Methoden der prozeduralen Typen
+
+Die Traits versprechen für jeden Typ dasselbe: Ableitungen bis `MAX_DERIVATIVE_ORDER`, Boxen und Kegel, die das Bild eines Bereichs sicher enthalten, Spans, auf die sich die Konstanten pro Span beziehen, und `transformed` mit derselben Parametrisierung. Die prozeduralen Typen erfüllen das nach diesen Regeln:
+
+1. **Zusammengesetzte Typen rechnen aus ihren Bestandteilen.** Extrusion, Revolution, Offset, Kurve auf Fläche und OffsetCurve rufen die Methoden ihrer Bestandteile und setzen das Ergebnis in geschlossener Form zusammen: Ableitungen mit der Kettenregel, Boxen und Kegel mit Schranken, die konservativ sind, wenn die der Bestandteile es sind. Es wird nicht abgetastet.
+2. **Typen mit Fit rechnen aus dem Fit.** IntersectionCurve und BlendSurface werten über ihren Fit aus (`eval`). Alle Methoden gelten deshalb für den Fit: Ableitungen, Normale, Box, Kegel, Spans und Länge kommen aus den NURBS seiner Stücke ([NURBS](nurbs.md)). Box und Kegel sind damit harte Schranken für genau die Geometrie, die jeder Algorithmus sieht, auch der Korrektor beim Verfolgen, und die Garantie der [Startpunkte](geometrische-algorithmen.md#startpunkte) gilt auch für Paare mit einer BlendSurface. Vom exakten Schnitt bzw. Blend weicht der Fit um sein gemessenes `error` ab, höchstens `FIT_ACCURACY`; das trägt die Toleranz der Edges. Verworfen: der Kegel aus den exakten Normalen entlang des Querschnitts. Er wäre eine Schranke für eine Fläche, die niemand auswertet, und hart wäre er nur mit Schranken der Krümmung der Träger, die es für prozedurale Träger nicht gibt.
+3. **Der Bereich liegt im Bereich der Fläche.** Vorbedingung jeder Methode mit Bereich ist, dass er in `domain` liegt; der Aufrufer beschneidet ihn vorher, wie die [geometrischen Algorithmen](geometrische-algorithmen.md#ohne-geschlossene-form) beim Suchbereich. Bestandteile werden nur in ihrem Bereich gefragt.
+4. **Unbeschränkt heißt: keine Aussage, ohne zu verfolgen.** Reicht ein Bereich in einer Richtung, die verfolgt wird (IntersectionCurve, BlendSurface in u), ins Unendliche, ist die Box unbeschränkt und der halbe Winkel des Kegels π; es wird nicht verfolgt. Bei zusammengesetzten Typen entscheidet der Bestandteil, z. B. liefert der Strahl der Fortsetzung eines NURBS eine unbeschränkte Box.
+5. **Feste Reihenfolge.** Boxen und Kegel mehrerer Stücke werden in der Reihenfolge ihrer Parameter vereinigt (`Box3.union`, `NormalCone.merged`), damit dasselbe Ergebnis dieselben Bits hat ([Determinismus](numerik.md#determinismus)).
+6. **Ordnung der Ableitungen.** Ein Offset enthält die Normale seiner Basis, seine Ableitung der Ordnung k also die der Basis bis k + 1. OffsetSurface und OffsetCurve liefern deshalb höchstens `MAX_DERIVATIVE_ORDER` − 1, eine Kurve auf Fläche höchstens so viel wie ihre Surface. Gebraucht wird höchstens die zweite (Krümmung, Fundamentalformen, Führung einer IntersectionCurve, C2-Anschluss der Fits); die dritte braucht nur der Constraint `G3` im Sketch, und der wirkt auf Entities, nie auf Offsets. Eine höhere Anfrage ist ein Bug.
+7. **`transformed` verfolgt nicht neu.** Zusammengesetzte Typen transformieren ihre Bestandteile. Typen mit Fit behalten Definition, Führung und Fit und bekommen eine Transformation `placement` dazu. Neu verfolgt ergäbe sich der Parameter t einer IntersectionCurve (die Länge des Polygons der Führung) aus anderen Rundungen anders, und die Parameter der Edges und ihrer PCurves passten nicht mehr. Die Normale bleibt S_u × S_v der transformierten Fläche; unter einer Spiegelung kehrt sie sich deshalb gegenüber dem Bild der alten Normale um, wie bei den analytischen Typen.
+
+Mit C das Profil bzw. die Basis, P = C(u) ihr Punkt, C′, C″ ihre Ableitungen, gilt im Einzelnen:
+
+#### ExtrusionSurface
+
+S(u, v) = P(u) + v · d mit d = `direction`.
+
+| Methode | Vorschrift |
+|---|---|
+| `derivatives` | Die i-te Ableitung nach u ist C^(i)(u) für i ≥ 1, die erste nach v ist d, alle gemischten und alle höheren nach v sind null. Ein Aufruf `profile.derivatives(u, order)`. |
+| `normal` | (C′ × d) / \|C′ × d\| |
+| `periods` | (`profile.period`, leer) |
+| `box` | B = `profile.box(u0, u1)`; je Koordinate k [B.min_k + min(v0 d_k, v1 d_k), B.max_k + max(v0 d_k, v1 d_k)]. Das ist die Minkowski-Summe der Box mit der Strecke von v0 · d bis v1 · d, exakt für die Box des Profils. |
+| `normal_cone` | Die Normale ist C′ × d, hängt nur von der Komponente von C′ senkrecht zu d ab und ist diese um 90° um d gedreht. Also: c = `profile.tangent_cone(u0, u1).projected(d)`, Achse c.axis × d, halber Winkel der von c. |
+| `spans` | (`profile.spans(u0, u1)`, [v0, v1]): in v ein Span wie bei einer Plane |
+| `transformed` | `ExtrusionSurface(profile.transformed(t), t.apply_vector(d))` |
+
+Die Vorbedingung C′ × d ≠ 0 schließt ein, dass `profile.tangent_cone` d nicht enthält, solange der Bereich klein genug ist; enthält ein großer Bereich d, ist der Kegel π, und die Unterteilung der Startpunkte halbiert ihn, bis er es nicht mehr tut. Kosten: die des Profils plus O(1).
+
+#### RevolutionSurface
+
+S(u, v) = o + ρ(v) · r(u) + h(v) · z mit ρ(v) = (C(v) − o) · x und h(v) = (C(v) − o) · z, alles im Frame der Revolution. Ausgewertet wird über ρ und h, also über die Projektion des Profils in die Ebene von x und z; Abweichungen des Profils aus dieser Ebene bis zur linearen Auflösung (Rundung) gehen nicht ein.
+
+| Methode | Vorschrift |
+|---|---|
+| `derivatives` | S mit i Ableitungen nach u und j nach v: ρ^(j) · r^(i)(u) für i ≥ 1, ρ^(j) · r(u) + h^(j) · z für i = 0 (bei j = 0 plus o), mit ρ^(j) = C^(j) · x, h^(j) = C^(j) · z für j ≥ 1 und r^(i) aus r″ = −r. Ein Aufruf `profile.derivatives(v, order)`. |
+| `normal` | S_u × S_v = ρ · σ · (h′ · r(u) − ρ′ · z), also σ · (h′ · r(u) − ρ′ · z) / \|(ρ′, h′)\|. Die Formel gilt auch auf der Achse (ρ = 0), wo S_u verschwindet: Sie ist der Grenzwert und hängt dort von u ab, wie an der Spitze eines Cone. |
+| `periods` | (2π, `profile.period`) |
+| `box` | Die Box `profile.box(v0, v1)` mit ihren acht Ecken in Koordinaten des Frames (`frame.local`) ergibt [ρ_min, ρ_max] (die Koordinate x, unten bei 0 abgeschnitten) und [h_min, h_max] (die Koordinate z). Bei festem u ist S linear in ρ und h, die Extreme liegen also auf den vier Bögen mit Radius ρ_min bzw. ρ_max in Höhe h_min bzw. h_max über [u0, u1]; ihre Boxen nach der Regel für [Bögen](#flachen), vereinigt. |
+| `normal_cone` | Die Normale bei u ist die Normale des Meridians bei u = 0, um u um z gedreht. Meridian: τ = `profile.tangent_cone(v0, v1).projected(y)` ist der Kegel seiner Tangenten in der Ebene von x und z, ν = y × τ (Achse y × τ.axis, gleicher halber Winkel β) der seiner Normalen; das gilt für σ = 1 und σ = −1, weil beide Seiten S_u × S_v sind. Drehung: Eine Drehung um z um den Winkel φ bewegt eine Richtung n um höchstens φ · sin∠(n, z). Für u1 − u0 < π ist die Achse ν.axis um u_m gedreht, u_m die Mitte von [u0, u1], und der halbe Winkel β + (u1 − u0) / 2 · s mit s = 1, wenn der Kegel ν eine Richtung senkrecht zu z enthält, sonst dem größeren Sinus der Winkel seines Rands zu z. Für u1 − u0 ≥ π: Liegt ν ganz auf einer Seite der Ebene senkrecht zu z, die Achse ±z dieser Seite mit dem größten Winkel von ν zu ihr als halbem Winkel, sonst π. Ab einem halben Winkel von π: π. |
+| `spans` | (die Viertel der Periode in [u0, u1] mit den Rändern, `profile.spans(v0, v1)`) |
+| `transformed` | `RevolutionSurface(profile.transformed(t), frame.transformed(t))`. ρ und h bleiben unter einer starren Bewegung gleich, also auch die Parametrisierung. |
+
+Kosten: die des Profils plus O(1), bei der Box vier Bögen.
+
+#### OffsetSurface
+
+O(u, v) = B(u, v) + d · n(u, v) mit B der Basis, n ihrer Normale und d = `distance`.
+
+| Methode | Vorschrift |
+|---|---|
+| `derivatives` | O mit Ableitungen (i, j) ist B_(i,j) + d · n_(i,j), bis zur Ordnung `MAX_DERIVATIVE_ORDER` − 1, aus einem Aufruf `base.derivatives(u, v, order + 1)`. Die Ableitungen von n: N = B_u × B_v und seine Ableitungen nach der Produktregel aus denen von B_u und B_v; mit L = \|N\| und n = N / L, für x, y je eine der Variablen u, v: L_x = n · N_x, n_x = (N_x − L_x · n) / L, L_xy = n_y · N_x + n · N_xy, n_xy = (N_xy − L_xy · n − L_x · n_y − L_y · n_x) / L. Das folgt aus N = L · n durch zweimaliges Ableiten und n · n_x = 0. |
+| `normal` | `base.normal(u, v)`. Mit κ₁, κ₂ den Hauptkrümmungen ist O_u × O_v = (1 − d κ₁)(1 − d κ₂) · N, und beide Faktoren sind positiv, weil der Konstruktor das in seinem Bereich prüft und `domain` dort endet, wo einer null wird (`Focal`). An einem Pol der Basis ist die Normale der Grenzwert der Basis. |
+| `periods` | `base.periods` |
+| `box` | `base.box(region)`, vergrößert um d mal die Box der Richtungen im Kegel c = `base.normal_cone(region)`: je Achse e_k des Raums mit γ_k = ∠(c.axis, e_k) liegt n · e_k in [cos(min(π, γ_k + α)), cos(max(0, γ_k − α))] mit α = c.half_angle, bei d < 0 mit vertauschten Grenzen. Exakt für den Kegel und schmaler als die Vergrößerung um \|d\| in jede Richtung, wo die Basis flach ist. |
+| `normal_cone` | `base.normal_cone(region)`: dieselben Normalen |
+| `spans` | `base.spans(region)` |
+| `transformed` | `OffsetSurface(base.transformed(t), t.mirror? ? −d : d)`: Unter einer Spiegelung zeigt die Normale der gespiegelten Basis gegen das Bild der alten Normale, ohne Vorzeichenwechsel läge der Offset auf der anderen Seite. |
+
+Kosten: die der Basis mit einer Ordnung mehr, plus O(Ordnung²) Kreuzprodukte für N und seine Ableitungen.
+
+#### OffsetCurve
+
+C(t) = B(t) + d · m(t) mit m = M / \|M\|, M = p × B′, p = `plane_normal`. Weil B in der Ebene senkrecht zu p liegt, ist m′ = −κ · B′ mit κ der Krümmung mit Vorzeichen, also C′ = (1 − d κ) · B′, ein positives Vielfaches von B′ im Bereich, den der Konstruktor prüft.
+
+| Methode | Vorschrift |
+|---|---|
+| `derivatives` | C^(k) = B^(k) + d · m^(k) bis `MAX_DERIVATIVE_ORDER` − 1, mit M^(k) = p × B^(k+1) und denselben Formeln für die Normierung wie bei der OffsetSurface in einer Variablen; ein Aufruf `base.derivatives(t, order + 1)` |
+| `tangent_cone` | `base.tangent_cone(t0, t1)`: C′ hat die Richtung von B′ |
+| `period` | `base.period` |
+| `box` | `base.box(t0, t1)`, je Achse e_k um \|d\| · √(1 − (p · e_k)²) vergrößert: m ist ein Einheitsvektor senkrecht zu p, seine Komponente entlang e_k ist höchstens so groß |
+| `spans` | `base.spans(t0, t1)` |
+| `length` | Quadratur wie im Trait |
+| `transformed` | `OffsetCurve(base.transformed(t), t.apply_vector(p), t.mirror? ? −d : d)`, aus demselben Grund wie bei der OffsetSurface |
+
+#### SurfaceCurve
+
+C(t) = S(c(t)) mit S der Surface und c = (u, v) der PCurve.
+
+| Methode | Vorschrift |
+|---|---|
+| `derivatives` | Kettenregel bis zur Ordnung 3, aus `pcurve.derivatives(t, order)` und `surface.derivatives(c(t), order)`: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ + S_v v″; C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) + S_vv v′ v″) + S_u u‴ + S_v v‴ |
+| `tangent_cone` | keine Aussage (π): C′ mischt die Richtungen der Surface mit denen der PCurve, und die Traits liefern keine Schranken für die Ableitungen einer Surface über einem Bereich. Eine Kurve auf Fläche ist deshalb kein Profil einer Extrusion oder Revolution; als Profil kommen Kurven aus Sketches, ihre Offsets und Schnittkurven. |
+| `period`, `box` | siehe [Kurve auf Fläche](#kurve-auf-flache) |
+| `spans` | Die Spans der PCurve, jeder in so viele gleiche Teile geteilt, wie die Box der PCurve über ihm Spans der Surface schneidet, das Maximum über u und v. Sonst läge eine `Line2`, die viele Spans einer NURBS-Fläche quert, in einem einzigen Span, und die Annahmen pro Span (z. B. [`DISTANCE_SAMPLES`](geometrische-algorithmen.md#konstanten)) gälten nicht. |
+| `length` | Quadratur wie im Trait |
+| `transformed` | `SurfaceCurve(surface.transformed(t), pcurve)` |
+
+#### IntersectionCurve und IntersectionPCurve
+
+Das **Stück** zu t ist das Stück des Fits (`JointFit`), dessen Bereich t enthält; auf der Grenze zweier Stücke das näher an seed, bei einem geschlossenen Ast mit t modulo `period`. Das Stück wird gebaut, wenn es noch nicht da ist (Regel 4 gilt für unbeschränkte Bereiche).
+
+| Methode | Vorschrift |
+|---|---|
+| `eval`, `derivatives` | `curve.derivatives` des Stücks; Punkt mit `placement.apply_point`, Ableitungen mit `apply_vector` |
+| `tangent_cone` | `tangent_cone` der Kurven der Stücke über [t0, t1], vereinigt, Achse mit `placement.apply_vector` |
+| `box` | `box` der Kurven der Stücke über [t0, t1], vereinigt; ist placement nicht die Identität, die Box der acht Ecken nach `placement.apply_point` |
+| `spans` | die Knoten der Stücke in [t0, t1] mit den Grenzen der Stücke und den Rändern |
+| `length` | Summe von `curve.length` der Stücke, in der Reihenfolge der Stücke |
+| `transformed` | Dasselbe `branch` und `swapped`, `placement.then(t)`, a und b mit `transformed(t)` |
+| `exact`, `correct` | im Raum von `branch` mit dessen Surfaces: Lage und Tangente mit `placement.inverse` dorthin, das Ergebnis mit `placement` zurück; (u, v) bleiben, weil transformierte Surfaces ihre Parametrisierung behalten |
+
+`IntersectionPCurve` liest aus demselben Stück `pcurve_a` bzw. `pcurve_b`: `derivatives` von dort (in Ordnung 0 plus `shift`), `box` vereinigt über die Stücke und um `shift` verschoben, `period`, `domain` und `spans` wie die Kurve, `shifted` mit demselben `curve` und `shift + d`. placement geht nicht ein, weil (u, v) unter einer Transformation gleich bleiben.
+
+#### BlendSurface
+
+Das **Stück** zu u ist das Stück aus `fits`, dessen Bereich u enthält, auf der Grenze das näher an [t0, t1].
+
+| Methode | Vorschrift |
+|---|---|
+| `eval`, `derivatives` | `surface.derivatives` des Stücks, mit placement wie bei der IntersectionCurve |
+| `normal` | `surface.normal` des Stücks, mit `placement.apply_normal`, bei `placement.mirror?` negiert (S_u × S_v, Regel 7) |
+| `periods` | in u die Periode der Kante, wenn sie geschlossen ist und [t0, t1] eine Periode umfasst, sonst leer; in v die des Fits in v (siehe [Offene Fragen](#offene-fragen)) |
+| `box` | `box` der Flächen der Stücke über region, vereinigt, mit placement wie bei der IntersectionCurve |
+| `normal_cone` | `normal_cone` der Flächen der Stücke über region, vereinigt, Achse mit `placement.apply_normal`, bei Spiegelung negiert |
+| `spans` | die Knoten der Stücke in region mit ihren Grenzen |
+| `transformed` | Dieselben left, right, section, edge, t0, t1 und `fits`, `placement.then(t)`. Wer die Träger oder die Kante im Raum der World braucht, nimmt sie mit `transformed(placement)`. |
+| `exact`, `contact` | im Raum der Definition, das Ergebnis im Raum mit placement |
+
+Ist placement die Identität, entfallen alle Transformationen; das ist eine Optimierung mit demselben Ergebnis. Kosten der Typen mit Fit: die NURBS der Stücke, die der Bereich berührt (bei der Box die Bernstein-Form je Span in einem vorab angelegten Puffer, ohne Allokation, siehe [Box der NURBS](nurbs.md#box)), plus beim ersten Zugriff der Bau der fehlenden Stücke. Eine Transformation kostet acht `apply_point` je Box.
+
 ## NURBS
 
 Allgemeine rationale B-Splines bis zum Grad `MAX_NURBS_DEGREE` (11); nicht rational ist ein Merkmal mit schnellem Pfad, kein eigener Typ. Offene Richtungen sind geklemmt, periodische haben einen Knotenvektor über eine Periode, über den die Kontrollpunkte umlaufen. Jede NURBS ist C2 ([Keine Krümmungssprünge](#keine-krummungssprunge)). Klassen, Invarianten, Auswertung, Boxen, Normalenkegel, Spans und Kosten stehen in [NURBS](nurbs.md).
@@ -1073,9 +1230,7 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 
 ## Offene Fragen
 
-- Die Methoden der Traits (`derivatives`, `normal`, `box`, `normal_cone`, `spans`, `length`, `transformed`) für die prozeduralen Typen: wie ExtrusionSurface, RevolutionSurface, OffsetSurface, SurfaceCurve, OffsetCurve, IntersectionCurve und BlendSurface sie aus ihren Bestandteilen bzw. ihrem Fit liefern.
 - Skalierung in `transformed`: Unter einer Skalierung um s ändern sich die Längenparameter (u und v der Plane, v von Cylinder und Cone), und jede PCurve auf der Fläche müsste umgerechnet werden; auf Cylinder und Cone ungleich in u und v, sodass aus einem Circle2 ein Ellipse2 würde. Offen, bis ein Feature (z. B. Scale) es braucht.
-- `normal_cone` der BlendSurface: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind. Für die übrigen prozeduralen Typen liegt der Weg nahe: Extrusion und Revolution aus dem Profil, Offset wie die Basis.
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und für die Grenze `Focal` in `domain` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird. Liegt eine Brennstelle im Inneren von within statt an einer Seite, ist der reguläre Bereich kein Rechteck; offen, wie `domain` das meldet.
 - [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs): wie die Regularität einer Ecke geprüft wird, an der beide angrenzenden Seiten unbeschränkt sind.
 - Wer prüft, dass ein Face, das in die Fortsetzung seiner Surface reicht, die eigene Surface dort nicht durchdringt, ohne sich lokal zu falten: `check_geometry` oder die Operation, die das Face wachsen lässt.

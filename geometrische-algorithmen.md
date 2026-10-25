@@ -162,7 +162,7 @@ Dieselben Fehler bis auf `Tangential` liefern [Curve × Surface](#schnitt-von-cu
 
 Die meisten Paare mit geschlossener Form lassen sich auf den Schnitt zweier Kurven in einer Ebene zurückführen ([Curve × Curve](#schnitt-zweier-curves)). Sie bilden zwei Familien, dazu kommen einige Sonderfälle. Jeder Arm des `match`, für dessen Paar eine davon in Frage kommt, prüft zuerst die Lage, in dieser Reihenfolge: gleiche Drehachse, parallele Richtung, Sonderfälle. Passt keine, ruft er `traced`.
 
-**Gleiche Drehachse.** Rotationsflächen sind Cylinder, Cone, Sphere, Torus, eine RevolutionSurface, deren Profil in einer Ebene durch die Achse liegt, und eine Plane senkrecht zur Achse. Eine Sphere hat jede Achse durch ihren Mittelpunkt, eine Plane jede Achse senkrecht zu ihr; zwei Spheres liegen also immer auf der Geraden durch ihre Mittelpunkte, eine Plane und eine Sphere auf der Normale durch den Mittelpunkt. Haben zwei Rotationsflächen dieselbe Achse, werden ihre Profile in eine gemeinsame Halbebene durch die Achse gedreht (Cylinder und Cone: eine Gerade, Sphere: ein Halbkreis, Torus: ein Kreis, Plane: eine Gerade senkrecht zur Achse, RevolutionSurface: ihr Profil) und dort geschnitten:
+**Gleiche Drehachse.** Rotationsflächen sind Cylinder, Cone, Sphere, Torus, eine RevolutionSurface (ihr Profil liegt immer in einer Ebene durch die Achse, siehe [Extrusion und Revolution](geometrie.md#extrusion-und-revolution)) und eine Plane senkrecht zur Achse. Eine Sphere hat jede Achse durch ihren Mittelpunkt, eine Plane jede Achse senkrecht zu ihr; zwei Spheres liegen also immer auf der Geraden durch ihre Mittelpunkte, eine Plane und eine Sphere auf der Normale durch den Mittelpunkt. Haben zwei Rotationsflächen dieselbe Achse, werden ihre Profile in eine gemeinsame Halbebene durch die Achse gedreht (Cylinder und Cone: eine Gerade, Sphere: ein Halbkreis, Torus: ein Kreis, Plane: eine Gerade senkrecht zur Achse, RevolutionSurface: ihr Profil) und dort geschnitten:
 
 | Schnitt der Profile | Ergebnis |
 |---|---|
@@ -421,7 +421,10 @@ extension Curve
   end
 
   def revolve(Vec3 axis_origin, Vec3 axis_direction, f64 tol) -> Surface
-    # Plane, Cylinder, Cone, Sphere oder Torus, wenn die Form innerhalb von tol einer ist, sonst RevolutionSurface
+    # Plane, Cylinder, Cone, Sphere oder Torus, wenn die Form innerhalb von tol einer ist, sonst RevolutionSurface mit einem Frame,
+    # dessen x in die Halbebene des Profils zeigt. Vorbedingung: Die Curve liegt innerhalb von tol in einer Ebene durch die Achse,
+    # oder sie ist eine Line; eine zur Achse windschiefe Line wird durch ihren Meridian ersetzt, eine Hyperbel als rationale NURBS
+    # vom Grad 2 (siehe Extrusion und Revolution in der Geometrie).
   end
 end
 
@@ -490,7 +493,6 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 ## Offene Fragen
 
 - Unterteilung entlang eines bekannten tangentialen Asts (z. B. zwei Faces, die sich entlang einer Edge aus `known` berühren): Die Normalenkegel überlappen sich dort bis zur Mindestgröße, und die Zahl der Paare wächst mit der Länge des Asts geteilt durch die Mindestgröße. Offen, wie die Umgebung des bekannten Asts aus dem Test der Kegel herausgenommen wird; bis dahin begrenzt `SUBDIVISION_MAX_PAIRS`.
-- Normalenkegel der BlendSurface (offen in der [Geometrie](geometrie.md#offene-fragen)): Bis sie eine harte Schranke haben, ist die Vollständigkeit der Startpunkte für Paare mit einer BlendSurface nicht garantiert. Der Blend gibt seine Hinweispunkte als `through` mit, auf denen die Äste beginnen und enden, die er braucht.
 - Ob `DISTANCE_SAMPLES` reicht, insbesondere für prozedurale Typen. Eine Frage an die Tests. Für NURBS hohen Grads sorgt die Teilung der Spans dafür, dass die Annahme dieselbe bleibt wie für kubische.
 - `Curve.on_plane` für prozedurale Curves (IntersectionCurve, SurfaceCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
 - Bedarf aus dem [Blend](blend.md#b-geometrie): `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` füllt einen Ring aus Kurven mit einer NURBS-Fläche, die an jeder Seite G1 an die angegebene Fläche anschließt, für Eckflächen. Wie gefüllt wird, ist offen: Coons- bzw. Gregory-Konstruktion mit anschließendem Fit, Setback-Split in Vierecke, oder Minimierung einer Energie.
