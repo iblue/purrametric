@@ -124,11 +124,37 @@ Die Invarianten der Topologie gelten auf zwei Ebenen:
 | Art | Beispiele | Gilt |
 |---|---|---|
 | Lokal | Jede Beziehung ist in beide Richtungen eingetragen. Kein Verweis zeigt auf ein gelöschtes Objekt. Eine Edge hat höchstens zwei Lanes. In einem Loop endet jede Lane an dem Vertex, an dem die nächste beginnt. | nach jeder Methode der World |
-| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen. Jede Shell hat Faces. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
+| Global | Jede Edge hat eine oder zwei Lanes, jeder Vertex mindestens eine Edge. Hat eine Edge zwei Lanes, ist eine `Along` und eine `Against`. Die Shells eines Solids sind geschlossen. Für jede Shell gilt die [Euler-Poincaré-Formel](#euler-poincare). Jeder Body, jedes Face, jede Edge und jeder Vertex hat einen Namen. Jede Shell hat Faces. Jedes Objekt ist von den Bodies aus erreichbar. | am Ende jeder Operation, geprüft mit `check_topology` |
 
 Die lokalen Invarianten hält jede Methode selbst ein. Ein Verstoß ist ein Bug: Die Methode bricht ab (`Bug.raise` mit `LocalInvariant`), und die [Fehlergrenze](fehler.md#die-grenze) fängt den Abbruch am Feature, wie bei einem Zugriff auf eine gelöschte ID. Die globalen Invarianten kann keine Operation zwischendurch einhalten: Beim Anlegen gibt es Edges, deren Faces noch fehlen, und ein Boolean hat mitten im Ablauf offene Shells. Sie gelten erst für das Ergebnis.
 
 **Entscheidung:** Solange der Kernel in der Entwicklung ist, prüft `check_topology` vollständig, O(World), nach jeder Operation. Das kostet bei 20.000 Faces etwa 5 bis 20 ms pro Operation und bei einer Regenerierung über 300 Features Sekunden, und das ist in dieser Phase gewollt: Jeder Fehler fällt an der Operation auf, die ihn macht. Später wird gelockert, ohne die Schnittstelle zu ändern: am Ende jedes Features eine Prüfung über [`Arena.diff`](arena.md#vergleichen) in O(Änderungen), für neue und geänderte Objekte (Lanes pro Edge, `Along` und `Against`, Edges pro Vertex, Namen, Erreichbarkeit nach oben: Face → Shell → Body lebt) und für gelöschte Objekte (ihre Kinder sind gelöscht oder umgehängt); unveränderte Objekte haben unveränderte Eltern und Kinder und bleiben per Induktion gültig. Die vollständige Prüfung bleibt dann für Debug-Build, Import und `deep_check` auf Anforderung.
+
+### Euler-Poincaré
+
+Die klassische Form V − E + F − R = 2 (S − G) setzt voraus, dass jedes Face eine Scheibe ist, ggf. mit Löchern (R innere Loops). Ohne [Naht-Edges](#keine-naht-edges-bei-periodischen-flachen) gilt das nicht: Der Mantel eines Zylinders ist ein Ring mit zwei Loops, Kugel und Torus sind ein Face ohne Loop, und Ring-Edges haben keinen Vertex. Deshalb gilt die Formel in allgemeiner Form, pro Shell:
+
+V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G − B
+
+| Größe | Bedeutung |
+|---|---|
+| V | Vertices der Shell |
+| E | Edges der Shell mit Vertices. Ring-Edges zählen nicht. |
+| L_f | Loops des Face f |
+| g_f | Genus des Face f, siehe unten |
+| G | Genus der Shell: die Anzahl der Löcher, die durch sie hindurchgehen, z. B. 0 für Würfel und Zylinder, 1 für Torus und Rohr |
+| B | Anzahl der Ränder: 0 bei einer geschlossenen Shell; bei einem Sheet die geschlossenen Ketten aus Edges mit nur einer Lane (eine Ring-Edge mit einer Lane ist eine Kette für sich) |
+
+Woher die Summanden kommen: Die Euler-Charakteristik ist die Summe über die offenen Stücke, aus denen eine Fläche besteht. Ein Vertex trägt 1 bei, eine Edge zwischen zwei Vertices −1 (eine offene Strecke), eine Ring-Edge 0 (ein Kreis), das Innere eines Face 2 − 2 g_f − L_f (eine Fläche vom Genus g_f mit L_f Rändern). Bei Faces, die Scheiben sind, ergibt das die klassische Form.
+
+**Genus eines Face.** g_f ist 0, außer die Surface ist in beiden Richtungen periodisch (`Surface.periods` liefert zwei Perioden, z. B. der Torus, nicht der Spindeltorus). Dort ist g_f = 1, wenn kein Loop des Face um die Fläche windet (`Loop.winding` ist für alle (0, 0)), sonst 0: Der ganze Torus und ein Torus mit einem Loch haben Genus 1, ein Band zwischen zwei Meridianen hat Genus 0. Grund: Auf dem Torus begrenzt jeder geschlossene Loop ohne Windung eine Scheibe, und erst ein Loop, der windet, schneidet den Henkel durch.
+
+**Was `check_topology` prüft.** `Loop.winding` liest die PCurves, ist also nicht rein kombinatorisch. `check_topology` prüft deshalb ohne g_f, mit χ′ = V − E + Σ_f (2 − L_f) + B:
+
+1. **χ′ ist gerade.** Das gilt unabhängig von g_f, weil 2 g_f gerade ist.
+2. **χ′ ≤ 2 + 2 T,** mit T der Anzahl der Faces der Shell auf Surfaces, die in beiden Richtungen periodisch sind. Das folgt aus G ≥ 0 und g_f ≤ 1. Bei T = 0, also bei fast allen Shells, ist das genau G = (2 − χ′) / 2 ≥ 0. Für T liest `check_topology` nur `Surface.periods`, eine Eigenschaft der gespeicherten Daten, keine Auswertung.
+
+Ein Verstoß ist `CheckError.EulerPoincare` (siehe [Verzeichnis der Fehler](fehler.md#kernel-bugs)). Die vollständige Formel mit g_f prüft `deep_check` über `Shell.genus`, das auch den Genus für die [Tests](testen.md#snapshot) liefert.
 
 ### Löschen
 
@@ -482,6 +508,11 @@ class Shell
   def closedness(World world) -> Closedness
     # Prüft alle Edges der Faces dieser Shell. Closed, wenn jede genau zwei Lanes hat, sonst Open.
   end
+
+  def genus(World world) -> Result<usize, i64>
+    # Genus G der Shell aus der Euler-Poincaré-Formel, mit dem Genus jedes Face aus Loop.winding (siehe Euler-Poincaré).
+    # Fehler mit der linken Seite der Formel, wenn sie kein G ≥ 0 ergibt. Nicht gespeichert, wie closedness.
+  end
 end
 
 enum Closedness
@@ -733,7 +764,7 @@ Zum besseren Verständnis einige Beispiele verschiedener Topologien mit diversen
 
 Periodische Flächen (Zylinder, Kegel, Kugel, Torus) werden ohne Naht-Edges modelliert (siehe [Keine Naht-Edges bei periodischen Flächen](#keine-naht-edges-bei-periodischen-flachen)).
 
-Zur Kontrolle der Gültigkeit einer dient die Euler-Formel V − E + F = 2 − 2g. Dabei ist V die Anzahl der Vertices, E die Anzahl der Edges, F die Anzahl der Faces und g die Anzahl der Löcher, die durch den Körper hindurchgehen (Genus, z. B. 0 für Würfel und Zylinder, 1 für Torus). Die Formel gilt für eine geschlossene Shell, deren Faces jeweils genau einen Loop haben und keine Löcher besitzen. Das trifft auf den Würfel zu, nicht auf Körper mit Ring-Edges oder Faces ohne Loop.
+Zur Kontrolle steht bei jedem Beispiel die [Euler-Poincaré-Formel](#euler-poincare) V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G für jede Shell. Ring-Edges zählen in E nicht.
 
 Jedes Beispiel ist eine World mit einem Body, außer dem letzten.
 
@@ -749,7 +780,7 @@ Jedes Beispiel ist eine World mit einem Body, außer dem letzten.
 8 Vertices
 ```
 
-Keine Sonderfälle: Jede Edge trennt zwei verschiedene Faces und hat zwei Vertices. V − E + F = 8 − 12 + 6 = 2.
+Keine Sonderfälle: Jede Edge trennt zwei verschiedene Faces und hat zwei Vertices. 8 − 12 + 6 · (2 − 1) = 2, also G = 0. Bei Faces mit einem Loop ist das die klassische Form V − E + F = 2.
 
 ### Zylinder
 
@@ -763,7 +794,7 @@ Keine Sonderfälle: Jede Edge trennt zwei verschiedene Faces und hat zwei Vertic
 0 Vertices
 ```
 
-Keine künstliche Edge, dafür braucht man Edges ohne Vertex (Ring-Edges) und ein Face mit mehreren Loops, die nicht „äußerer Rand + Loch“ sind.
+Keine künstliche Edge, dafür braucht man Edges ohne Vertex (Ring-Edges) und ein Face mit mehreren Loops, die nicht „äußerer Rand + Loch“ sind. 0 − 0 + (2 − 2) + 2 · (2 − 1) = 2, also G = 0.
 
 ### Torus
 
@@ -777,7 +808,7 @@ Keine künstliche Edge, dafür braucht man Edges ohne Vertex (Ring-Edges) und ei
 0 Vertices
 ```
 
-Das Face hat keinen Rand.
+Das Face hat keinen Rand. Die Surface ist in beiden Richtungen periodisch, und kein Loop windet, also g_f = 1: 0 − 0 + (2 − 0 − 2) = 0, also G = 1.
 
 ### Kugel
 
@@ -790,6 +821,8 @@ Das Face hat keinen Rand.
 0 Edges
 0 Vertices
 ```
+
+Die Sphere ist nur in u periodisch, also g_f = 0: 0 − 0 + (2 − 0) = 2, also G = 0.
 
 ### Hohler Würfel
 
@@ -805,7 +838,7 @@ Ein Würfel mit einem würfelförmigen Hohlraum in der Mitte.
 16 Vertices
 ```
 
-Der Hohlraum ist kein eigener Body, sondern eine innere Shell desselben Bodys.
+Der Hohlraum ist kein eigener Body, sondern eine innere Shell desselben Bodys. Für jede Shell 8 − 12 + 6 = 2, also G = 0.
 
 ### Zylinder, von einem Zylinder zerteilt
 
@@ -821,7 +854,7 @@ Ein Zylinder mit Radius r wird von einem quer dazu liegenden, dickeren Zylinder 
 0 Vertices
 ```
 
-Aus einem Body sind also zwei geworden; sie liegen in derselben World, und kein Objekt wurde dafür kopiert. Die Schnittkurve ist eine geschlossene Raumkurve ohne Ecken und daher eine Ring-Edge ohne Vertex.
+Aus einem Body sind also zwei geworden; sie liegen in derselben World, und kein Objekt wurde dafür kopiert. Die Schnittkurve ist eine geschlossene Raumkurve ohne Ecken und daher eine Ring-Edge ohne Vertex. Für jede Shell 0 − 0 + (2 − 1) + (2 − 2) + (2 − 1) = 2, also G = 0.
 
 ## Keine Naht-Edges bei periodischen Flächen
 

@@ -260,6 +260,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `SameDirection` | Beide Lanes einer Edge sind `Along` oder beide `Against` | `Name edge` |
 | `VertexWithoutEdges` | Ein Vertex ohne Edge | `Name vertex` |
 | `OpenShell` | Eine Shell eines Solids ist offen | `Name faces[]` der Faces mit Rand-Edges |
+| `EulerPoincare` | `check_topology`: Für eine Shell ist χ′ ungerade oder größer als 2 + 2 T; `deep_check`: `Shell.genus` ergibt kein G ≥ 0 (siehe [Euler-Poincaré](topologie.md#euler-poincare)) | `Name body`, `i64 characteristic` (χ′ bzw. die linke Seite der Formel), `usize doubly_periodic` (T) |
 | `Unreachable` | Ein Objekt in einer Arena, das von keinem Body aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
 | `Unnamed` | Ein Face, eine Edge oder ein Vertex ohne Namen | `TopologyKind kind`, `u32 index` |
 | `BlendContact` | Ein Face mit `blend = Section` hat nicht genau zwei Kontakt-Edges, an denen die Nachbarn tangential anschließen (siehe [Blend-Faces](topologie.md#blend-faces)) | `Name face` |

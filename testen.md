@@ -29,8 +29,7 @@ Woran ein Test erkennt, ob ein Teil richtig gebaut ist, von hart nach weich. Die
 Gilt für jedes gebaute Teil in jeder Suite, ohne dass ein Test es angibt:
 
 - Kein Feature bricht mit einem Bug ab (`FeatureError.Internal`, siehe [Fehler](fehler.md#zwei-arten)).
-- `deep_check` jedes Bodys ist leer (siehe [Prüfung](auswertung.md#prufung)).
-- Die Euler-Poincaré-Formel V − E + F − R = 2 (S − G) gilt für jeden Body, mit R der Anzahl der inneren Loops, S der Shells und G dem Genus (siehe [Beispiele in der Topologie](topologie.md#beispiele)). Sie ist eine kombinatorische Invariante und kann später in `check_topology` wandern.
+- `deep_check` jedes Bodys ist leer (siehe [Prüfung](auswertung.md#prufung)). Das schließt die [Euler-Poincaré-Formel](topologie.md#euler-poincare) jeder Shell ein.
 
 Allein diese Prüfung fängt die meisten Bugs eines Kernels: Ein falsch gebautes Teil ist fast immer auch ein ungültiges.
 
@@ -326,7 +325,7 @@ class BodySnapshot
   usize faces
   usize edges
   usize vertices
-  usize genus
+  usize genus                  # Summe von Shell.genus über die Shells
   bool solid                   # Solid oder Sheet
   f64 volume                   # 0 bei Sheets
   f64 area
@@ -455,4 +454,3 @@ Modul: `Testing`. Die Werte sind vorläufig und werden an den ersten Läufen der
 - In welcher Einheit die STL des Datensatzes vorliegen (sie stammen aus den STEP des ABC-Datensatzes); vor dem Vergleich muss die Einheit zum FeatureScript passen.
 - Ob das eigene Dateiformat (offen, siehe [Offene Fragen im Schichtenmodell](schichtenmodell.md#offene-fragen)) auch für die Referenzen der Part-Tests (`Expectation.Shape`) taugt oder ob dafür ein eigenes, kleineres Format gebraucht wird.
 - Die Abstände zwischen Bodies sind in der [Auswertung](auswertung.md#abstande) erst skizziert; `ShapeCheck.distance` braucht den Abstand eines Punkts von einem Body.
-- Ob die Euler-Poincaré-Formel in `check_topology` gehört.

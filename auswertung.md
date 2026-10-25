@@ -163,8 +163,8 @@ Skizze, noch nicht ausgearbeitet: kürzester Abstand zwischen zwei Bodies, einem
 ```
 def deep_check(World world, BodyId? body) -> CheckFailure?
   # Die vollständige Prüfung eines Bodys oder der ganzen World: check_topology (Topologie), check_geometry (geometrische Algorithmen,
-  # mit der Kette der PCurves jedes Loops), die Mindestgröße von Edges und Faces (Toleranzmodell) und die Kontakt-Edges der Blend-Faces
-  # (Topologie). Alle Verstöße, nicht nur der erste.
+  # mit der Kette der PCurves jedes Loops), die Mindestgröße von Edges und Faces (Toleranzmodell), die Kontakt-Edges der Blend-Faces
+  # (Topologie) und die vollständige Euler-Poincaré-Formel jeder Shell über Shell.genus (Topologie). Alle Verstöße, nicht nur der erste.
   # Siehe Prüfung im Schichtenmodell und CheckError im Verzeichnis der Fehler.
 end
 ```
