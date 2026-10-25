@@ -103,7 +103,7 @@ Die Unit Tests prüfen das Nötigste jeder Komponente: den Normalfall jeder öff
 | [Topologie](topologie.md) | Navigation, Änderungen, `check_topology` | genau, rein kombinatorisch; auch zufällige Folgen von Änderungen, nach denen jede Invariante gelten muss |
 | [Sketch](sketch.md) | Solver, Regions, Profile, [Ableitungen](sketch.md#ableitungen) | Residuen unter der Sketch-Auflösung; Regions und Profile genau; jede Ableitung beider Stufen an zufälligen Lagen gegen zentrale Differenzenquotienten |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte, Projektionen, `check_geometry` | Residuen; Vollständigkeit gegen eine Referenzimplementierung durch Unterteilung |
-| [Geometrie](geometrie.md) | Auswertung jeder Kurve und Fläche | gegen die geschlossene Formel; Ableitungen gegen Differenzenquotienten |
+| [Geometrie](geometrie.md) | Auswertung jeder Kurve und Fläche; bei NURBS zusätzlich Boxen, Normalenkegel, Konstruktor und Spans ([Tests der NURBS](nurbs.md#tests)) | gegen die geschlossene Formel; Ableitungen gegen Differenzenquotienten; Boxen und Normalenkegel gegen eine dichte Abtastung |
 | [Numerik](numerik.md) | Solver, lineare Algebra, Quadratur | Funktionen mit bekannten Nullstellen und Integralen; die Anzahl der Schritte ist deterministisch und wird genau geprüft |
 | [Namen](naming.md), [Arena](arena.md), [Cache](cache.md) | wie in den Dokumenten beschrieben, z. B. [Tests der Arena](arena.md#tests) | genau |
 

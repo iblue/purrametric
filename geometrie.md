@@ -189,6 +189,13 @@ value class NormalCone
     # Weder eine Richtung von self noch ihr Gegenteil liegt in other: Der Winkel zwischen axis und other.axis und der zwischen axis
     # und −other.axis sind beide größer als half_angle + other.half_angle. Für die Startpunkte der geometrischen Algorithmen.
   end
+
+  def merged(NormalCone other) -> NormalCone
+    # Der kleinste Kegel, der beide enthält. Mit γ dem Winkel zwischen den Achsen: Liegt other in self (γ + other.half_angle ≤ half_angle),
+    # self; umgekehrt other. Sonst ist der halbe Winkel h = (γ + half_angle + other.half_angle) / 2, und die Achse wird von axis um
+    # h − half_angle in der Ebene beider Achsen zu other.axis gedreht. Ist h mindestens π, eine der beiden Aussagen π oder liegen die
+    # Achsen entgegengesetzt (γ = π bis auf die Winkelauflösung), π. Für Typen, deren Kegel aus Stücken entsteht (z. B. NURBS).
+  end
 end
 ```
 
@@ -282,9 +289,22 @@ Ein [Cache](cache.md) an einem Geometrie-Objekt ist erlaubt, wenn er kein Ergebn
 
 ### Keine Knicke
 
-**Jede Surface und jede Curve ist G1.** Ein Knick wird immer als Edge dargestellt, nie innerhalb einer Geometrie. Ein importierter NURBS mit Knick (Knoten der Vielfachheit p, siehe [NURBS](#nurbs)) wird beim Import an der Knickstelle in mehrere Faces bzw. Edges geteilt.
+**Jede Surface und jede Curve ist G1.** Ein Knick wird immer als Edge dargestellt, nie innerhalb einer Geometrie. Ein importierter NURBS mit Knick (Knoten der Vielfachheit p, siehe [NURBS](nurbs.md#invarianten)) wird beim Import an der Knickstelle in mehrere Faces bzw. Edges geteilt.
 
 Warum: Die Normale ist dann überall definiert, außer an Polen. Offsets haben keine Lücken oder Überlappungen an Knicken, und Algorithmen brauchen keine Sonderfälle für Knicke innerhalb einer Fläche.
+
+### Keine Krümmungssprünge
+
+**Jede NURBS ist C2 in ihrer Parametrisierung, im Inneren und an der Naht einer periodischen Richtung.** Ein Übergang, an dem nur die Tangente stetig ist und die Krümmung springt, wird wie ein Knick als Edge dargestellt, mit der Konvexität `Smooth`. Innere Knoten haben deshalb höchstens die Vielfachheit p − 2 ([Invarianten der NURBS](nurbs.md#invarianten)). Analytische Typen sind ohnehin glatt. Prozedurale Typen erben die Stetigkeit ihrer Bestandteile: Extrusion, Revolution und Kurve auf Fläche über C2-Bestandteilen sind C2. Offset und Blend rechnen mit der Normale ihrer Träger und verlieren eine Ordnung; über einer NURBS sind sie an deren Knotenlinien nur C1. Ihr Fit konvergiert dort trotzdem (siehe unten), braucht aber mehr Spans.
+
+Warum:
+
+- **An der Naht zwingend.** Es gibt keine [Naht-Edges](topologie.md#keine-naht-edges-bei-periodischen-flachen). Ein Krümmungssprung an der Naht ließe sich nicht in die Topologie verschieben, und weil die Lage der Naht (u = 0) willkürlich ist, hinge ein Ergebnis davon ab, wo die Parametrisierung beginnt.
+- **Fits konvergieren.** Ein Blend über einem Träger, der nur C1 ist, ist in seiner Parametrisierung nur C0: Seine Mitte ist Kontaktpunkt plus Radius mal Normale, ihre Ableitung enthält die Krümmung des Trägers, und springt die, springt die Geschwindigkeit des Spines. Der Fehler eines C2-Fits fällt dort beim Halbieren der Spans nur wie h, der Fit braucht sehr viele Spans oder bricht mit `FIT_MAX_SPANS` ab. Über einem C2-Träger ist der Blend C1, und der Fehler fällt wie h². Für Offsets gilt dasselbe.
+- **Verfolgen.** Die Führung einer [IntersectionCurve](#intersectioncurve) interpoliert aus dem Krümmungsvektor an ihren Knoten. An einem Krümmungssprung einer der Surfaces ist er nicht eindeutig.
+- **Dieselbe Regel wie die [Fortsetzung](#fortsetzung-eines-nurbs)**, die aus demselben Grund C2 ist.
+
+Preis: Daten, die nur C1 sind, z. B. kubische NURBS mit doppelten Knoten aus einem Import, werden an diesen Knoten geteilt, wenn sich die Knoten nicht innerhalb der linearen Auflösung entfernen lassen. Splines im [Sketch](sketch.md#entity) unterliegen derselben Regel. Der Blend behandelt eine glatte Edge ohnehin als [Trägerwechsel](blend.md#b-geometrie); in den Operationen ändert sich dadurch nichts.
 
 ### Pole
 
@@ -355,7 +375,8 @@ value class CurveDomain
 end
 
 enum DomainLimit
-  Pole          # Die Fläche läuft in einen Punkt zusammen: Spitze eines Cone, Pole einer Sphere, Achse einer Revolution, eines Apple oder Lemon
+  Pole          # Die Fläche läuft in einen Punkt zusammen: Spitze eines Cone, Pole einer Sphere, Achse einer Revolution, eines Apple oder Lemon,
+                # Reihe von Kontrollpunkten eines NURBS, die ein Punkt ist
   Folds         # Die Fortsetzung eines NURBS ist dahinter nicht mehr sicher regulär (siehe Regulärer Bereich)
   Focal         # Offset: Eine Hauptkrümmung der Basis erreicht 1 / distance
   NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger berührt, oder der Verlauf wird ≤ 0
@@ -385,7 +406,7 @@ Regeln:
 | Torus | R ≥ r: beide Richtungen periodisch, bei R = r mit einem Pol. R < r (Apple, Lemon): u periodisch, v zwischen den beiden Punkten auf der Achse (`Pole`) |
 | Line, Line2 | unbeschränkt |
 | Circle, Ellipse, Circle2, Ellipse2 | periodisch |
-| NurbsSurface, NurbsCurve, NurbsCurve2 | Knotenbereich und Fortsetzung bis zum regulären Bereich (`Folds`); periodische Richtungen periodisch |
+| NurbsSurface, NurbsCurve, NurbsCurve2 | Knotenbereich und Fortsetzung bis zum regulären Bereich (`Folds`); periodische Richtungen periodisch; an einer Seite mit Pol endet der Bereich dort (`Pole`) |
 | ExtrusionSurface | in u der Bereich des Profils, in v unbeschränkt |
 | RevolutionSurface | u periodisch, v der Bereich des Profils, bis es die Achse erreicht (`Pole`) |
 | OffsetSurface, OffsetCurve | Bereich der Basis, bis eine Hauptkrümmung 1 / distance erreicht (`Focal`) |
@@ -413,12 +434,13 @@ Die Krümmung quer zum Rand klingt über den Übergang der Länge ℓ linear auf
 - **Exakt ein NURBS:** Bei nicht-rationalen NURBS ist der Übergang ein kubischer Span, der Strahl linear. Die Fortsetzung ist also selbst ein NURBS mit einem Span mehr und einem unbeschränkten Strahl, und die Algorithmen für NURBS (Boxen und Normalenkegel aus dem Kontrollnetz, Projektion, Export) gelten ohne zweiten Fall, nur der Strahl braucht eine Box in geschlossener Form.
 - **Die anderen Seiten** entsprechend: UMin mit s = u_min − u und D = −S_u (nach außen), VMin und VMax in v. **An den Ecken** werden beide Fortsetzungen angewendet; sie vertauschen, weil sie lineare Vorschriften in verschiedenen Variablen sind, das Ergebnis ist also eindeutig.
 - **Rationale NURBS** werden im Raum fortgesetzt, mit den Ableitungen der rationalen Funktion, nicht in homogenen Koordinaten: Dort könnte ein Gewicht null werden, und die Fortsetzung bekäme einen Pol. Als NURBS ist sie dann nur mit dem Gewicht w³ exakt darstellbar (dreifacher Grad in der Richtung entlang des Rands).
-- **Periodische Richtungen** werden nicht fortgesetzt.
+- **Periodische Richtungen** werden nicht fortgesetzt, ebenso wenig eine Seite mit Pol.
 - **Kurven** (NurbsCurve, NurbsCurve2) entsprechend in einer Variablen.
+- **Auswertung, Boxen und Normalenkegel** der Fortsetzung stehen in [NURBS](nurbs.md#fortsetzung).
 
 Warum so:
 
-- **Nicht C1.** Die tangentiale Fortsetzung B + s · D allein ist nur C1: Innen ist die Fläche quer zum Rand gekrümmt, die Fortsetzung nicht, die Krümmung springt an der Naht. Für einen Blend, der über die Naht rollt, ist das ein Knick: Die Mitte des Querschnitts ist Kontaktpunkt plus Radius mal Normale, ihre Ableitung enthält die Ableitung der Normale, also die Krümmung des Trägers. Springt sie, knickt der Spine und mit ihm die Blend-Fläche, gegen [Keine Knicke](#keine-knicke). Ein Rolling Ball ist nur G1, wo seine Träger G2 sind.
+- **Nicht C1.** Die tangentiale Fortsetzung B + s · D allein ist nur C1: Innen ist die Fläche quer zum Rand gekrümmt, die Fortsetzung nicht, die Krümmung springt an der Naht, gegen [Keine Krümmungssprünge](#keine-krummungssprunge). Ein Blend, der über die Naht rollt, knickt dabei nicht: Die Richtung seines Spines ist n₁ × n₂ der beiden um den Radius versetzten Träger, und deren Normalen sind die der Träger, laufen also stetig weiter. Aber die Mitte des Querschnitts ist Kontaktpunkt plus Radius mal Normale, ihre Ableitung enthält die Ableitung der Normale, also die Krümmung des Trägers. Springt sie, springt die Geschwindigkeit des Spines, die Blend-Fläche ist in u nur C0 parametrisiert, und ihr Fit, der C2 ist, konvergiert dort nur langsam.
 - **Nicht die Taylorentwicklung** B + s · D + s²/2 · E: C2, aber das Quadrat dominiert mit wachsendem s, die Fortsetzung krümmt sich zurück und faltet sich früher als die lineare.
 - **Nicht das Polynom des letzten Spans.**
 - **Nicht weggebogen** (z. B. wie ein Trichter, der sich einer Achse anschmiegt): Das bliebe für beliebige Länge regulär, aber die Form wäre willkürlich, und Schnitte mit ihr ergäben Ergebnisse, die niemand erwartet. Ein benannter Fehler ist besser.
@@ -1015,15 +1037,11 @@ Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens 
 
 ## NURBS
 
-**Vorläufig, nicht abschließend entschieden.**
-
-- Allgemeine rationale B-Splines, beliebiger Grad. Der Import bringt beliebige Grade mit. Nicht-rational (alle Gewichte gleich) ist ein Merkmal mit schnellem Pfad, kein eigener Typ.
-- Nur geklemmte Knotenvektoren (Endknoten mit Vielfachheit p + 1). Periodische Kurven und Flächen sind geklemmt mit einer Markierung „periodisch“, aus der `periods` bzw. `period` die Länge des Knotenbereichs liefert; `eval` nimmt den Parameter modulo der Periode in den Knotenbereich. Die Markierung ist nötig, weil es keine [Naht-Edges](topologie.md#keine-naht-edges-bei-periodischen-flachen) gibt (siehe [Periodische Flächen](#periodische-flachen)).
-- Knoten innerhalb des Knotenvektors haben eine Vielfachheit < p, sonst wäre dort ein Knick (siehe [Keine Knicke](#keine-knicke)).
+Allgemeine rationale B-Splines bis zum Grad `MAX_NURBS_DEGREE` (11); nicht rational ist ein Merkmal mit schnellem Pfad, kein eigener Typ. Offene Richtungen sind geklemmt, periodische haben einen Knotenvektor über eine Periode, über den die Kontrollpunkte umlaufen. Jede NURBS ist C2 ([Keine Krümmungssprünge](#keine-krummungssprunge)). Klassen, Invarianten, Auswertung, Boxen, Normalenkegel, Spans und Kosten stehen in [NURBS](nurbs.md).
 
 ### Fit
 
-Selbst erzeugte NURBS (z. B. der Fit einer [IntersectionCurve](#intersectioncurve)) haben den Grad `FIT_DEGREE` und werden adaptiv gebaut:
+Selbst erzeugte NURBS (z. B. der Fit einer [IntersectionCurve](#intersectioncurve)) haben den Grad `FIT_DEGREE`, einfache Knoten und keine Gewichte, erfüllen also die [Invarianten der NURBS](nurbs.md#invarianten) durch ihre Bauart. Sie werden adaptiv gebaut:
 
 1. Startknoten an den Punkten der Führung.
 2. Kleinste Quadrate auf die exakten Punkte (Solver der Numerik).
@@ -1042,23 +1060,21 @@ Modul: Geometrie.
 | `MAX_DERIVATIVE_ORDER` | 3 | Höchste Ordnung der Ableitungen, die `derivatives` liefert. Gebraucht wird die zweite überall (Krümmung, Fundamentalformen, Newton auf kritischen Punkten, Fits mit C2-Anschluss), die dritte für die zweite Ableitung eines Offsets, die die Ableitung der Normale seiner Basis enthält, und für `G3` im Sketch. |
 | `DERIVATIVE_SLOTS` | 10 | Anzahl der partiellen Ableitungen einer Fläche bis `MAX_DERIVATIVE_ORDER`: (o + 1)(o + 2) / 2 mit o = `MAX_DERIVATIVE_ORDER`. Folgt aus ihr. |
 | `FIT_DEGREE` | 3 | Grad selbst erzeugter Fits. Kubisch ist der kleinste Grad mit stetiger Krümmung (C²) und billig auszuwerten. |
-| `FIT_SAMPLES_PER_SPAN` | offen | Stellen pro Span, an denen der Fehler eines Fits gemessen wird. Muss reichen, damit das Maximum des Fehlers zwischen zwei Knoten nicht übersehen wird. |
-| `FIT_MAX_SPANS` | offen | Obergrenze der Spans eines Fits. Schützt vor Endlosschleifen, wenn ein Fit nicht konvergiert (z. B. in der Nähe einer Berührzone). |
+| `FIT_SAMPLES_PER_SPAN` | 8 | Stellen pro Span, an denen der Fehler eines Fits gemessen wird. Dieselbe Annahme wie bei [`DISTANCE_SAMPLES`](geometrische-algorithmen.md#konstanten): Der Fehler ist auf einem kubischen Span eine glatte Funktion mit wenigen Extrema, und 8 Stellen treffen jedes. Das gemessene Maximum kann das wahre zwischen zwei Stellen unterschätzen; das trägt der Abstand von `FIT_ACCURACY` zur linearen Auflösung (Faktor 10), unter die keine Toleranz einer Edge fällt. Zu prüfen mit den Tests. |
+| `FIT_MAX_SPANS` | 4.096 | Obergrenze der Spans eines Fits je Stück und Richtung. Schützt vor Endlosschleifen, wenn ein Fit nicht konvergiert (z. B. in der Nähe einer Berührzone). Bemessen am größten glatten Fall: Ein Stück der Führung ist höchstens etwa ein Vollkreis (`GUIDE_CHUNK_STEPS`), und ein Vollkreis vom Radius R braucht mit einem kubischen Spline bei der Genauigkeit A etwa 2π · (5R / (384 A))^(1/4) Spans (Fehlerschranke der kubischen Spline-Interpolation 5/384 · h⁴ · \|C⁗\| mit \|C⁗\| = 1/R³). Mit R am Rand des [Modellraums](toleranzen.md#globale-genauigkeit) (5·10⁵ mm) und A = `FIT_ACCURACY` sind das etwa 1.800; die Grenze lässt das Doppelte als Reserve für schwankende Krümmung. Hängt von `FIT_ACCURACY`, dem Modellraum und `FIT_DEGREE` ab. |
 | `EXTENSION_TRANSITION_SPANS` | 1 | Länge ℓ des Übergangs der [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs), in Breiten des letzten Knotenintervalls. Der Übergang baut die Krümmung über dieselbe Strecke ab, über die die Fläche am Rand ihre Form festlegt. Kürzer hieße schnell wechselnde Krümmung (große dritte Ableitung, unruhige Fits über die Naht), länger mehr Abbiegen (der Strahl zeigt in Richtung D + ℓ/2 · E) und ein früheres Falten, wo der Rand konkav ist. Hängt von der Parametrisierung der Fläche ab, nicht von ihrer Größe. Zu prüfen mit den Tests. |
 | `REGULARITY_MAX_DEPTH` | offen | Wie oft ein Stück der Fortsetzung höchstens halbiert wird, um seine Regularität zu beweisen ([Regulärer Bereich](#regularer-bereich)). Mehr Tiefe ergibt bei stark gekrümmten Rändern einen größeren regulären Bereich und kostet Zeit; zu messen. |
 | `MARCH_MAX_ANGLE` | 0,1 rad | Größte Drehung der Tangente pro Schritt beim [Verfolgen eines Asts](#verfolgen-eines-asts). Der Prädiktor zweiter Ordnung trifft den Ast dann bis auf etwa h · θ²/6 ≈ h/600, Newton braucht wenige Schritte, und der Korrektor darf p um h · θ = h/10 verschieben, sechzigmal mehr als erwartet, bevor der Schritt als Sprung auf einen anderen Ast gilt. Ein Vollkreis bekommt etwa 63 Knoten, dicht genug für die Startknoten eines kubischen Fits. |
 | `MARCH_MIN_STEP` | 10⁻⁴ mm | Kleinste Schrittweite beim Verfolgen: `MIN_FEATURE_FACTOR` mal die lineare Auflösung, also die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) bei der kleinsten Toleranz. Ein Ast, der kürzere Schritte braucht, läuft in einen Sonderpunkt oder durch eine Engstelle unter der Mindestgröße, und Topologie darunter darf es nicht geben. Hängt von der linearen Auflösung und `MIN_FEATURE_FACTOR` ab. |
-| `MARCH_STEPS_PER_SPAN` | 2 | Mindestzahl der Schritte, mit denen das Verfolgen einen Span jeder beteiligten Surface durchquert. So liegt in jedem Span mindestens ein innerer Knoten, und eine Form innerhalb eines Spans kann nicht zwischen zwei Knoten verschwinden, deren Tangenten zufällig passen. Dieselbe Annahme wie bei [`DISTANCE_SAMPLES`](geometrische-algorithmen.md#konstanten): Auf einem kubischen Span ändert sich die Form nur wenig. Zu prüfen mit den Tests. |
+| `MARCH_STEPS_PER_SPAN` | 2 | Mindestzahl der Schritte, mit denen das Verfolgen einen Span jeder beteiligten Surface durchquert. So liegt in jedem Span mindestens ein innerer Knoten, und eine Form innerhalb eines Spans kann nicht zwischen zwei Knoten verschwinden, deren Tangenten zufällig passen. Dieselbe Annahme wie bei [`DISTANCE_SAMPLES`](geometrische-algorithmen.md#konstanten): Auf einem kubischen Span ändert sich die Form nur wenig; NURBS höheren Grads liefern entsprechend kürzere Spans ([Spans der NURBS](nurbs.md#spans)). Zu prüfen mit den Tests. |
 | `GUIDE_CHUNK_STEPS` | 64 | Höchstzahl der Schritte in einem Stück der Führung. Bei voller Drehung pro Schritt ist ein Stück etwa ein Vollkreis (2π / `MARCH_MAX_ANGLE` ≈ 63): Ein Schnitt von der Größe eines Face braucht ein bis zwei Stücke, und verfolgt wird höchstens ein Stück weiter als nötig. Hängt von `MARCH_MAX_ANGLE` ab. |
 
 Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen.md#genauigkeit-von-naherungen).
 
 ## Offene Fragen
 
-- NURBS: Die Festlegungen sind vorläufig. Attribute und die Methoden der Traits für NurbsSurface, NurbsCurve und NurbsCurve2 (Auswertung und Ableitungen über de Boor, Boxen und Normalenkegel aus dem Kontrollnetz), nächster Schritt.
 - Die Methoden der Traits (`derivatives`, `normal`, `box`, `normal_cone`, `spans`, `length`, `transformed`) für die prozeduralen Typen: wie ExtrusionSurface, RevolutionSurface, OffsetSurface, SurfaceCurve, OffsetCurve, IntersectionCurve und BlendSurface sie aus ihren Bestandteilen bzw. ihrem Fit liefern.
 - Skalierung in `transformed`: Unter einer Skalierung um s ändern sich die Längenparameter (u und v der Plane, v von Cylinder und Cone), und jede PCurve auf der Fläche müsste umgerechnet werden; auf Cylinder und Cone ungleich in u und v, sodass aus einem Circle2 ein Ellipse2 würde. Offen, bis ein Feature (z. B. Scale) es braucht.
-- Bedarf aus dem [Sketch](sketch.md#ableitungen): die Basisfunktionen eines Knotenvektors an einer Stelle t mit ihren Ableitungen nach t bis zur dritten, für die Ableitungen einer Spline nach ihren Kontrollpunkten.
 - `normal_cone` der BlendSurface: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind. Für die übrigen prozeduralen Typen liegt der Weg nahe: Extrusion und Revolution aus dem Profil, Offset wie die Basis.
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und für die Grenze `Focal` in `domain` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird. Liegt eine Brennstelle im Inneren von within statt an einer Seite, ist der reguläre Bereich kein Rechteck; offen, wie `domain` das meldet.
 - [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs): wie die Regularität einer Ecke geprüft wird, an der beide angrenzenden Seiten unbeschränkt sind.

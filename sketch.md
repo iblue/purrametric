@@ -185,9 +185,9 @@ class InterpolatingSplineEntity<P>
 end
 
 class ControlPointSplineEntity<P>
-  P control_points[]       # Kontrollpunkte sind gewöhnliche Sketch-Punkte
-  u32 degree
-  f64 knots[]
+  P control_points[]       # Kontrollpunkte sind gewöhnliche Sketch-Punkte; bei closed laufen sie um (auf den letzten folgt der erste)
+  u32 degree               # 1 bis MAX_NURBS_DEGREE, bei closed mindestens 3
+  f64 knots[]              # Offen: vollständig und geklemmt; closed: eine Periode (siehe NURBS)
   f64 weights[]            # Leer: nicht rational
   bool closed
 end
@@ -201,7 +201,9 @@ Ein Bogen hat statt einer Normale den Punkt `mid`. `start`, `mid` und `end` lieg
 
 Bei Ellipse und Ellipsenbogen sind beide Halbachsen Punkte. So lassen sich beide gleich behandeln, z. B. `HorizontalPoints(center, axis2)` oder `PointPointDistance(center, axis2, …)` für die Länge der zweiten Halbachse. Welche Halbachse die längere ist, ist nicht festgelegt, deshalb heißen sie `axis1` und `axis2` statt groß und klein.
 
-`ControlPointSplineEntity`: Knoten und Gewichte sind feste Daten, keine Unbekannten des Solvers. Nur die Kontrollpunkte bewegen sich.
+`ControlPointSplineEntity`: Knoten und Gewichte sind feste Daten, keine Unbekannten des Solvers. Nur die Kontrollpunkte bewegen sich. Grad, Knoten und Gewichte erfüllen die [Invarianten der NURBS](nurbs.md#invarianten), insbesondere C2: Innere Knoten haben höchstens die Vielfachheit `degree` − 2 ([Keine Krümmungssprünge](geometrie.md#keine-krummungssprunge)). `add_entity` prüft das mit `KnotVector.new` und `check_weights` und meldet sonst `InvalidSpline`. Eine Spline mit Knick oder Krümmungssprung sind zwei Splines, die an einem gemeinsamen Punkt enden. Die Regularität hängt von den Kontrollpunkten ab und damit von der Lösung; fallen Kontrollpunkte so zusammen, dass die Spline eine Spitze bekommt, meldet die Übersetzung in eine `NurbsCurve` für Regions und Profile `Degenerate`.
+
+Verworfen: **Splines, die nur C1 sind, beim Übersetzen an den Knoten teilen.** Die Entity hätte dann keine einzelne Curve mehr, Schnitte und Regions bräuchten eine zusammengesetzte Kurve, und die gibt es mit Absicht nicht ([Bewusst nicht vorhanden](geometrie.md#bewusst-nicht-vorhanden)).
 
 Implizite Gleichungen, die der Solver für jede Entity selbst erzwingt, ohne dass ein Constraint nötig ist:
 
@@ -314,7 +316,7 @@ Die Jacobi-Matrix entsteht aus expliziten Ableitungen in zwei Stufen, die über 
 
 1. **Jede Art von Entity** liefert an einer Stelle t ihre Werte C(t), C′(t), C″(t) und C‴(t), so weit eine Gleichung sie braucht, und deren Ableitungen nach den eigenen Unbekannten und nach t. Das ist einmal pro Art geschrieben:
    - `LineEntity`, `EllipseEntity`, `EllipticalArcEntity`: linear in ihren Punkten, für feste t.
-   - `ControlPointSplineEntity`: C(t) = Σ N_i(t) · P_i, also ∂C/∂P_i = N_i(t) und ebenso für die Ableitungen nach t. Die Basisfunktionen N_i mit ihren Ableitungen nach t liefert die [Geometrie](geometrie.md#offene-fragen); bei Gewichten kommt die Quotientenregel dazu. Knoten und Gewichte sind keine Unbekannten.
+   - `ControlPointSplineEntity`: C(t) = Σ N_i(t) · P_i, also ∂C/∂P_i = N_i(t) und ebenso für die Ableitungen nach t. Die Basisfunktionen N_i mit ihren Ableitungen nach t liefert `KnotVector.basis` der [NURBS](nurbs.md#klassen), bei `closed` mit umlaufenden Indizes; bei Gewichten kommt die Quotientenregel dazu. Knoten und Gewichte sind keine Unbekannten.
    - `InterpolatingSplineEntity`: über ihre Kontrollpunkte, die aus den Punkten folgen, durch die sie läuft (siehe Offene Fragen).
    - `CircleEntity`, `ArcEntity`: nichtlinear (Winkel, Normale), mit kurzen Formeln.
 2. **Jeder Constraint und jede implizite Gleichung** liefert sein Residuum als Funktion der Werte, die er verwendet (Punkte, Radien, Normalen, C, C′, C″, C‴ an einer Stelle), mit den Ableitungen danach. Das ist einmal pro Constraint geschrieben.
@@ -419,6 +421,7 @@ enum SketchError
   NoIntersection(Name entity)                         # trim bzw. extend: kein Schnittpunkt mit einer anderen Entity bzw. mit target
   PlanarOnly                                          # regions auf einem räumlichen Sketch
   SpatialOnly(Name constraint)                        # Ein Constraint, der nur räumlich gilt, in einem ebenen Sketch
+  InvalidSpline(NurbsError error)                     # add_entity: Grad, Knoten oder Gewichte einer Spline verletzen die Invarianten der NURBS
 end
 ```
 

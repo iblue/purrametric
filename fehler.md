@@ -239,6 +239,7 @@ Sketch (`SketchError`, zurückgegeben von jeder Methode unter [Bearbeiten](sketc
 | `NoIntersection` | `trim` bzw. `extend`: kein Schnittpunkt mit einer anderen Entity bzw. mit `target` | `Name entity` | Operation ablehnen |
 | `PlanarOnly` | `regions` auf einem räumlichen Sketch | – | Funktion nicht anbieten |
 | `SpatialOnly` | Ein Constraint, der nur räumlich gilt (`AlongZLine`, `AlongZPoints`, `ZDistance`), in einem ebenen Sketch | `Name constraint` | Constraint nicht anbieten |
+| `InvalidSpline` | `add_entity`: Grad, Knoten oder Gewichte einer Spline verletzen die [Invarianten der NURBS](nurbs.md#invarianten), z. B. ein Knoten mit Krümmungssprung | `NurbsError error` | Eingabe zurückweisen; die UI bietet nur gültige Knoten an |
 
 ### Kernel-Bugs
 
@@ -308,6 +309,7 @@ Fehler, die nie an die Grenze kommen, weil die aufrufende Schicht sie behandelt 
 | `SolveError.NotConverged` | Newton, Gauß-Newton, Quadratur: Höchstzahl der Schritte erreicht oder kein Schritt verbessert mehr | beim Sketch `SketchError.NotConverged`; bei geometrischen Algorithmen ein neuer Startwert oder das Scheitern der Operation |
 | `SolveError.Singular` | Jacobi-Matrix bzw. Gleichungssystem singulär | ebenso |
 | `BlendSurfaceError.NoSection` | Konstruktor von `BlendSurface`: Bei t gibt es keinen Querschnitt, der beide Träger berührt (siehe [Blend in der Geometrie](geometrie.md#blend)) | `BlendError.TooBig(edge, t)` |
+| `NurbsError` | Konstruktor von `KnotVector`, `NurbsCurve`, `NurbsCurve2` oder `NurbsSurface`: eine [Invariante der NURBS](nurbs.md#invarianten) verletzt | beim Sketch `SketchError.InvalidSpline` bzw. `Degenerate` (`Singular` nach dem Lösen); bei einem Fit nur `Singular` möglich, das Scheitern des Fits und damit des prozeduralen Typs, der ihn baut; alle anderen Varianten schließt die Bauart der Fits aus und sind dort ein Bug |
 
 ## Verworfene Alternativen
 

@@ -393,7 +393,7 @@ end
 
 **Größter Abstand:** dieselben Startwerte, von jedem aus lokal maximiert (Newton auf der Ableitung des Abstands, an jedem Punkt mit `project` gemessen); das Ergebnis ist das größte Maximum. Das ist kein Beweis: Eine Abweichung, die schmaler als der Abstand der Startwerte ist und deren Einzugsgebiet keinen trifft, bleibt unentdeckt. Aber es ist deterministisch, und weil jede Frage nur einmal gestellt wird, widerspricht sich kein Teil einer Operation.
 
-**Spans** sind bei NURBS die Knotenintervalle, bei analytischen Curves ein Viertel ihrer Periode bzw. bei einer Line der ganze Bereich, bei Surfaces das Produkt der Spans beider Richtungen (eine Plane hat eine Span-Fläche), bei prozeduralen Typen die Spans ihres Fits bzw. ihrer Basis.
+**Spans** sind bei NURBS die Knotenintervalle, bei einem Grad über `SPAN_REFERENCE_DEGREE` gleichmäßig geteilt, dazu die Stücke der Fortsetzung (siehe [Spans der NURBS](nurbs.md#spans)), bei analytischen Curves ein Viertel ihrer Periode bzw. bei einer Line der ganze Bereich, bei Surfaces das Produkt der Spans beider Richtungen (eine Plane hat eine Span-Fläche), bei prozeduralen Typen die Spans ihres Fits bzw. ihrer Basis.
 
 ### Konstanten
 
@@ -401,7 +401,7 @@ Definiert im Modul der geometrischen Algorithmen.
 
 | Konstante | Wert | Bedeutung | Warum dieser Wert |
 |---|---|---|---|
-| `DISTANCE_SAMPLES` | 8 | Startwerte pro Span (pro Richtung einer Span-Fläche) für die Suche nach dem kleinsten bzw. größten Abstand | Annahme: Der Abstand zweier glatter Formen hat auf einem kubischen Span nur wenige lokale Extrema, und 8 Startwerte treffen jedes Einzugsgebiet. Hängt vom Grad der Splines ab. Zu prüfen mit den Tests (siehe [Offene Fragen](#offene-fragen)). |
+| `DISTANCE_SAMPLES` | 8 | Startwerte pro Span (pro Richtung einer Span-Fläche) für die Suche nach dem kleinsten bzw. größten Abstand | Annahme: Der Abstand zweier glatter Formen hat auf einem kubischen Span nur wenige lokale Extrema, und 8 Startwerte treffen jedes Einzugsgebiet. NURBS höheren Grads teilen ihre Knotenintervalle so, dass ein Span im Mittel nicht mehr Extrema hat als ein kubischer ([Spans der NURBS](nurbs.md#spans)); der Wert gilt deshalb für jeden Grad. Zu prüfen mit den Tests (siehe [Offene Fragen](#offene-fragen)). |
 | `SUBDIVISION_MAX_PAIRS` | offen | Höchstzahl der Paare, die die Suche nach [Startpunkten](#startpunkte) für ein Paar von Surfaces anlegt | Schützt vor einer Unterteilung ohne Ende, wo sich die Normalenkegel bis zur Mindestgröße überlappen, z. B. entlang einer Berührung, die niemand kennt. Hängt davon ab, wie viele Sonderpunkte ein Schnitt realistisch hat; zu messen. |
 
 ## Erzeugen von Geometrie
@@ -491,6 +491,6 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 
 - Unterteilung entlang eines bekannten tangentialen Asts (z. B. zwei Faces, die sich entlang einer Edge aus `known` berühren): Die Normalenkegel überlappen sich dort bis zur Mindestgröße, und die Zahl der Paare wächst mit der Länge des Asts geteilt durch die Mindestgröße. Offen, wie die Umgebung des bekannten Asts aus dem Test der Kegel herausgenommen wird; bis dahin begrenzt `SUBDIVISION_MAX_PAIRS`.
 - Normalenkegel der BlendSurface (offen in der [Geometrie](geometrie.md#offene-fragen)): Bis sie eine harte Schranke haben, ist die Vollständigkeit der Startpunkte für Paare mit einer BlendSurface nicht garantiert. Der Blend gibt seine Hinweispunkte als `through` mit, auf denen die Äste beginnen und enden, die er braucht.
-- Ob `DISTANCE_SAMPLES` reicht, insbesondere für NURBS hohen Grades und für prozedurale Typen. Eine Frage an die Tests.
+- Ob `DISTANCE_SAMPLES` reicht, insbesondere für prozedurale Typen. Eine Frage an die Tests. Für NURBS hohen Grads sorgt die Teilung der Spans dafür, dass die Annahme dieselbe bleibt wie für kubische.
 - `Curve.on_plane` für prozedurale Curves (IntersectionCurve, SurfaceCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
 - Bedarf aus dem [Blend](blend.md#b-geometrie): `fill_patch(PatchSide sides[]) -> Result<NurbsSurface, FillError>` füllt einen Ring aus Kurven mit einer NURBS-Fläche, die an jeder Seite G1 an die angegebene Fläche anschließt, für Eckflächen. Wie gefüllt wird, ist offen: Coons- bzw. Gregory-Konstruktion mit anschließendem Fit, Setback-Split in Vierecke, oder Minimierung einer Energie.

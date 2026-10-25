@@ -134,7 +134,7 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 
 | Konstante | Modul | Wert | Bedeutung |
 |---|---|---|---|
-| `FIT_ACCURACY` | Geometrie | offen | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt oder des Fits einer [BlendSurface](geometrie.md#blend). Geht in die Toleranz der Edge ein und sollte deshalb deutlich unter der linearen Auflösung liegen, damit ein Fit die Toleranz nicht spürbar vergrößert. |
+| `FIT_ACCURACY` | Geometrie | 10⁻⁶ mm | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt oder des Fits einer [BlendSurface](geometrie.md#blend). Geht in die Toleranz der Edge ein und liegt deshalb ein Zehntel unter der linearen Auflösung, wie die Sketch-Auflösung: Weil keine Toleranz unter die lineare Auflösung fällt, vergrößert ein Fit die Toleranz einer Edge nicht, auch wenn das an `FIT_SAMPLES_PER_SPAN` Stellen gemessene Maximum das wahre unterschätzt. Feiner ginge auf Kosten der Spans (bei einem kubischen Fit etwa das 1,8-Fache je Zehnerpotenz, weil der Fehler wie h⁴ fällt), gröber würde die Toleranz an jeder Schnitt- und Kontakt-Edge spürbar. Zwei Größenordnungen über `CORRECTOR_TARGET`, damit die exakten Punkte, gegen die gemessen wird, genau genug sind. Hängt von der linearen Auflösung ab. |
 | `CORRECTOR_TARGET` | Geometrie | 10⁻⁸ mm | Ziel des [Korrektors](geometrie.md#verfolgen-eines-asts), der einen Punkt auf beide Surfaces eines Schnitts zieht: Newton hört auf, wenn alle Residuen darunter liegen. Drei Größenordnungen unter der linearen Auflösung, damit der Korrektor nichts von `FIT_ACCURACY` verbraucht; zwei über der Schrittweite einer `f64`-Zahl am Rand des Modellraums (etwa 10⁻¹⁰ mm), damit Newton es sicher erreicht. Hängt von der linearen Auflösung und vom Modellraum ab. |
 
 ## Entscheidungen
@@ -159,6 +159,5 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 ## Offene Fragen
 
 - Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
-- Wert von `FIT_ACCURACY` (siehe [Genauigkeit von Näherungen](#genauigkeit-von-naherungen)).
 - Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
 - Gemeinsame Geometrie: Geometrie wird geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)). Offen ist, ob das eine Aussage ist: Bedeutet dasselbe Surface-Objekt an zwei Faces „liegen auf derselben Fläche“, so dass Operationen sich darauf verlassen dürfen?

@@ -127,7 +127,7 @@ extension BodyRef
 end
 ```
 
-`Surface.box(Box2 region)` und `Curve.box(f64 t0, f64 t1)` liefert die [Geometrie](geometrie.md#offene-fragen): bei analytischen Typen aus den Extremen (die Pole und Scheitel einer Kugel innerhalb des Bereichs), bei NURBS aus den Kontrollpunkten der Spans, die der Bereich berührt (konvexe Hülle), bei prozeduralen Typen aus dem Fit bzw. der Basis. Keine Abtastung, keine Konstante: Die Box hängt nur von den gespeicherten Daten ab.
+`Surface.box(Box2 region)` und `Curve.box(f64 t0, f64 t1)` liefert die [Geometrie](geometrie.md#offene-fragen): bei analytischen Typen aus den Extremen (die Pole und Scheitel einer Kugel innerhalb des Bereichs), bei NURBS aus den Kontrollpunkten der Bernstein-Form der Stücke, die der Bereich berührt (konvexe Hülle, siehe [Box der NURBS](nurbs.md#box)), bei prozeduralen Typen aus dem Fit bzw. der Basis. Keine Abtastung, keine Konstante: Die Box hängt nur von den gespeicherten Daten ab.
 
 ## Massen
 
