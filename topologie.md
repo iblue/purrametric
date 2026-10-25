@@ -408,19 +408,27 @@ class World
 
   def regroup_shells!(BodyId body) -> ShellId[]
     # Setzt die Shells des Bodys aus dem Zusammenhang seiner Faces neu zusammen: Faces, die über Edges verbunden sind, bilden eine
-    # Shell. Welche davon die äußere ist und welche Hohlräume sind, entscheidet der Aufrufer geometrisch und ordnet mit move_shell!.
+    # Shell. Welche davon die äußere ist und welche Hohlräume sind, entscheidet der Aufrufer geometrisch und ordnet mit move_shell!
+    # und set_outer_shell!. Ablauf siehe Abläufe der Änderungen.
   end
 
-  def split_edge!(EdgeId edge, f64 t) -> (EdgeId, EdgeId, VertexId)
-    # Teilt die Edge bei t: Die erste behält die ID und endet bei t, die zweite ist neu und beginnt bei t, der neue Vertex liegt bei
-    # curve(t) mit der Toleranz der Edge. Beide Lanes werden geteilt, ihre PCurves über denselben Parameter, und in ihren Loops durch
-    # je zwei Lanes ersetzt. Beide Stücke tragen den Namen des Originals (siehe Namen).
+  def set_outer_shell!(ShellId shell)
+    # Macht shell zur ersten Shell ihres Bodys, also zur äußeren; die Reihenfolge der übrigen bleibt
   end
 
-  def split_face!(FaceId face, LaneSpec path[], LoopId inner_to_new[]) -> (FaceId, FaceId)
-    # Teilt das Face entlang einer Kette von Edges (angelegt, noch ohne Lanes in diesem Face), die an zwei Vertices desselben Loops
-    # beginnt und endet. Der Loop wird an den beiden Vertices in zwei Bögen geteilt: Das Face behält die ID, den einen Bogen und die
-    # Kette entgegen path; das neue Face bekommt den anderen Bogen und die Kette in Richtung path, sodass es links von path liegt.
+  def split_edge!(EdgeId edge, f64 t, VertexId vertex) -> EdgeId?
+    # Teilt die Edge bei t am Vertex vertex, den der Aufrufer angelegt oder gewählt hat (die Topologie wertet curve(t) nicht aus).
+    # Vorbedingung: t0 < t < t1. Die Edge behält die ID und endet bei t, die neue Edge beginnt bei t und wird zurückgegeben. Jede Lane
+    # wird in ihrem Loop durch zwei Lanes mit derselben PCurve ersetzt. Eine Ring-Edge wird stattdessen eine geschlossene Edge, die bei
+    # vertex beginnt und endet, über [t, t + (t1 − t0)]; Rückgabe leer. Beide Stücke tragen den Namen des Originals (siehe Namen).
+  end
+
+  def split_face!(FaceId face, LaneId at_start, LaneId at_end, LaneSpec path[], LoopId inner_to_new[]) -> FaceId
+    # Teilt das Face entlang einer Kette von Edges (angelegt, noch ohne Lanes), die an zwei Vertices desselben Loops beginnt und endet.
+    # at_start und at_end sind die Lanes dieses Loops, die am Anfang bzw. am Ende von path beginnen; der Aufrufer wählt sie, weil ein
+    # Vertex mehrmals im Loop vorkommen kann, und dann ist es eine geometrische Frage, zwischen welchen Lanes die Kette ansetzt.
+    # Das Face behält die ID, den Bogen von at_start bis vor at_end und die Kette entgegen path; das neue Face bekommt den Bogen von
+    # at_end bis vor at_start und die Kette in Richtung path, sodass es links von path liegt. Rückgabe: das neue Face.
     # inner_to_new: die inneren Loops, die ins neue Face fallen (entscheidet der Aufrufer geometrisch). Beide tragen Namen und blend des Originals.
   end
 
@@ -438,9 +446,10 @@ class World
     # Beide Stücke tragen Namen und blend des Originals.
   end
 
-  def join_loops!(FaceId face, LaneSpec path[])
+  def join_loops!(FaceId face, LaneId at_start, LaneId at_end, LaneSpec path[])
     # Eine Kette von einem Loop des Face zu einem anderen (z. B. vom Rand zu einem Loch): Die beiden Loops werden mit der Kette in
     # beiden Richtungen zu einem Loop verbunden (ein Schlitz, beide Lanes jeder neuen Edge im selben Face). Das Face bleibt eines.
+    # at_start ist die Lane des ersten Loops, die am Anfang von path beginnt, at_end die des zweiten, die am Ende beginnt (wie bei split_face!).
   end
 
   def reroute_loop!(FaceId face, LaneId from, LaneId to, LaneSpec path[])
@@ -456,12 +465,13 @@ class World
     # (rechnet der Aufrufer, siehe Toleranz wächst beim Vereinigen im Toleranzmodell).
   end
 
-  def merge_edges!(EdgeId keep, EdgeId remove, PCurve pcurves[], f64 tol)
+  def merge_edges!(EdgeId keep, EdgeId remove, bool opposite, PCurve pcurves[], f64 tol)
     # Vereinigt zwei Edges, die dieselbe Kurve beschreiben, z. B. eine Schnitt-Edge des Ziels mit ihrem Gegenstück im Werkzeug
     # (siehe Zusammenbauen im Boolean). Die Lanes von remove werden Lanes von keep, in ihren Loops an derselben Stelle; remove
     # wird gelöscht. pcurves: die neuen PCurves dieser Lanes, in der Reihenfolge von remove.lanes, im Parameter der Curve von keep.
-    # Leer, wenn beide Edges dieselbe Curve im selben Parameter haben; dann bleiben die PCurves. Laufen die Edges gegeneinander,
-    # wird direction der umgehängten Lanes umgeschaltet. tol ist die neue Toleranz von keep (rechnet der Aufrufer).
+    # Leer, wenn beide Edges dieselbe Curve im selben Parameter haben; dann bleiben die PCurves. opposite: Die Edges laufen
+    # gegeneinander, direction der umgehängten Lanes wird umgeschaltet. Ein Parameter und keine Ableitung aus den Vertices, weil
+    # Ring-Edges und geschlossene Edges keine Richtung aus ihren Vertices haben. tol ist die neue Toleranz von keep (rechnet der Aufrufer).
     # Lokale Invarianten: Beide Edges haben dieselben Vertices (vorher mit merge_vertices! vereinigt), und keep hat danach
     # höchstens zwei Lanes.
   end
@@ -546,6 +556,113 @@ Verworfen:
 
 - **`cut_hole!` behalten und eine eigene Methode für windende Ringe.** Zwei Verträge für dieselbe kombinatorische Änderung, und jeder Aufrufer müsste nach der Windungszahl verzweigen, obwohl die Topologie den Unterschied selbst kennt. „Loch im Uhrzeigersinn“ und „Insel“ beschreiben nur den Fall mit Windungszahl 0; auf einem Zylindermantel gibt es kein Innen.
 - **Den Ring über eine zusätzliche Edge mit einem Loop verbinden**, damit er zu einer Kette von Rand zu Rand wird. Das wäre eine Naht-Edge mit Vertices ohne Bedeutung im Modell des Anwenders, genau das, was [Keine Naht-Edges](#keine-naht-edges-bei-periodischen-flachen) vermeidet.
+
+#### Abläufe der Änderungen
+
+Die Methoden der World, die Topologie umbauen, Schritt für Schritt. Jede hält die lokalen [Invarianten](#invarianten) ein; ihre Vorbedingungen sind Teil des Vertrags, ein Verstoß ist ein Bug (`LocalInvariant`). Alle sind kombinatorisch: Was eine geometrische Entscheidung braucht (welche Loops in welches Stück fallen, an welcher Stelle eines Loops eine Kette ansetzt, welche Shell die äußere ist, welche Toleranz ein Vertex bekommt), gibt der Aufrufer als Parameter mit. Ausnahme sind die Windungszahlen in `cut_ring!`, die aus den Endpunkten der PCurves gelesen werden (siehe [Faces teilen](#faces-teilen)).
+
+**Interne Bausteine.** Das Topologie-Modul hat drei private Schritte, aus denen sich die Methoden zusammensetzen:
+
+| Baustein | Was | Kosten |
+|---|---|---|
+| `new_lane(LoopId loop, usize at, LaneSpec spec) -> LaneId` | Legt eine Lane an, trägt sie in `edge.lanes` ein (eine dritte Lane ist ein Bug) und an der Stelle `at` in `loop.lanes` | O(Länge des Loops) für das Einfügen |
+| `drop_lane(LaneId lane, bool cascade)` | Trägt die Lane aus `edge.lanes` und `loop.lanes` aus und löscht sie. Mit `cascade` wird eine Edge ohne Lanes gelöscht (aus `vertex.edges` ihrer Vertices ausgetragen) und ein Vertex ohne Edges ebenso | O(Länge des Loops) |
+| `position(LoopId loop, LaneId lane) -> usize` | Die Stelle der Lane in ihrem Loop, gesucht | O(Länge des Loops) |
+
+Ein Bogen eines Loops von Lane a bis vor Lane b ist die Folge `loop.lanes` ab `position(a)` zyklisch bis vor `position(b)`, leer, wenn a = b.
+
+**`split_edge!(edge, t, vertex)`**, Edge E von A nach B über [t0, t1]:
+
+1. Vorbedingung: t0 < t < t1 nach der Parameterauflösung, `vertex` ist kein Vertex von E.
+2. **Edge mit Vertices:** E2 = `add_edge!(E.curve, t, t1, vertex, B, E.tol, E.name)`. E bekommt t1 = t und `end` = vertex; in `B.edges` wird E durch E2 ersetzt, in `vertex.edges` kommen E und E2 dazu.
+3. Für jede Lane L von E, in der Reihenfolge von `E.lanes`: eine Lane L2 von E2 mit derselben direction und derselben PCurve (dasselbe Objekt; die PCurve ist über den ganzen Parameter definiert, die Lane nutzt den Bereich ihrer Edge). Bei `Along` kommt L2 im Loop direkt nach L, weil der Loop A → vertex → B läuft; bei `Against` direkt vor L.
+4. **Ring-Edge** (ohne Vertices, t1 − t0 die Periode): E bekommt den Bereich [t, t + (t1 − t0)] und `start` = `end` = vertex, `vertex.edges` bekommt E einmal. Keine neue Edge, keine neue Lane: Ein Loop aus einer Lane bleibt geschlossen. t liegt in [t0, t1); einen Parameter außerhalb holt der Aufrufer vorher um Vielfache der Periode in den Bereich.
+5. Rückgabe E2 bzw. leer.
+
+Eine Edge, die an einem Vertex beginnt und endet (geschlossene Edge), steht in dessen `edges` einmal. Für die [Euler-Poincaré-Formel](#euler-poincare) zählt sie als Edge mit Vertex; aus der Ring-Edge (0) werden ein Vertex und eine Edge (1 − 1 = 0), aus einer Edge mit Vertices ein Vertex und eine Edge mehr. Kosten: O(Länge der beiden Loops), eine neue Edge und zwei Lanes.
+
+**`split_face!(face, at_start, at_end, path, inner_to_new)`**, mit K dem Loop von `at_start`, S und T dem Anfang und Ende von path:
+
+1. Vorbedingungen: `at_end` liegt in K, K gehört zu face; `at_start` beginnt bei S, `at_end` bei T; path ist eine Kette (jede Lane endet, wo die nächste beginnt), alle Edges von path sind ohne Lanes; `inner_to_new` sind Loops von face außer K. S = T ist erlaubt (eine Kette, die den Loop in einem Vertex berührt); mit `at_start` = `at_end` ist der erste Bogen dann leer.
+2. Bogen₁ = K von `at_start` bis vor `at_end` (S → T), Bogen₂ = K von `at_end` bis vor `at_start` (T → S).
+3. Neues Face F2 mit `shell`, `surface`, `facing`, `name` und `blend` von face, ohne Loops, und ein neuer Loop K2 darin.
+4. K2 = path (neue Lanes in Richtung der LaneSpecs) + Bogen₂ (dieselben Lanes, `lane.loop` = K2).
+5. K = Bogen₁ + path rückwärts (neue Lanes: die LaneSpecs in umgekehrter Reihenfolge, direction umgeschaltet, dieselbe PCurve).
+6. Jeder Loop aus `inner_to_new` wechselt zu F2 (`loop.face`, beide `face.loops`).
+7. Rückgabe F2.
+
+Jede Edge von path hat danach zwei Lanes, `Along` in einem Face und `Against` im anderen. Euler-Poincaré bleibt erfüllt: Eine Kette aus k Edges mit k − 1 neuen inneren Vertices ändert V − E um −1, das neue Face mit seinem Loop ändert Σ (2 − L) um +1. Kosten: O(Länge von K + Länge von path + Anzahl in `inner_to_new`), Allokationen für F2, K2 und 2 · Länge von path Lanes.
+
+**`cut_ring!(face, ring, loops_to_new)`:**
+
+1. Vorbedingungen wie in der Signatur; die Edges von ring sind ohne Lanes.
+2. **Trennt der Ring?** Nicht genau dann, wenn `face.surface.periods` zwei Perioden hat, kein Loop von face windet und ring windet (Windungszahlen aus den Endpunkten der PCurves, wie `Loop.winding`).
+3. **Trennt nicht:** zwei neue Loops in face, einer mit den Lanes von ring, einer mit ring rückwärts (wie Schritt 5 von `split_face!`). Rückgabe leer.
+4. **Trennt:** neues Face F2 wie bei `split_face!` mit einem Loop aus ring; face bekommt einen neuen Loop aus ring rückwärts; die Loops aus `loops_to_new` wechseln zu F2. Rückgabe F2.
+
+Kosten siehe [Faces teilen](#faces-teilen).
+
+**`join_loops!(face, at_start, at_end, path)`**, mit K1 dem Loop von `at_start`, K2 dem von `at_end`:
+
+1. Vorbedingungen: K1 ≠ K2, beide in face; `at_start` beginnt am Anfang S von path, `at_end` am Ende T; path ist eine Kette aus Edges ohne Lanes.
+2. K1 wird: K1 ab `at_start` zyklisch ganz herum (zurück bei S) + path + K2 ab `at_end` ganz herum (zurück bei T) + path rückwärts. Die Lanes von K2 wechseln zu K1, die Lanes von path werden neu angelegt.
+3. K2 wird aus `face.loops` ausgetragen und gelöscht.
+
+Die Edges von path liegen danach als Schlitz im Face, beide Lanes im selben Loop (siehe [Beide Lanes einer Edge im selben Face](#beide-lanes-einer-edge-im-selben-face)). Euler-Poincaré: V − E ändert sich um −1, Σ (2 − L) um +1. S und T kommen in K1 nun zweimal vor; eine spätere Kette, die dort ansetzt, braucht deshalb `at_start` bzw. `at_end`. Kosten: O(Länge von K1 + K2 + path).
+
+**`reroute_loop!(face, from, to, path)`**, mit K dem Loop von `from`:
+
+1. Vorbedingungen: `to` liegt in K, K gehört zu face; path beginnt am Start-Vertex von `from` und endet am End-Vertex von `to`; jede Edge von path hat höchstens eine Lane.
+2. Die Lanes von `from` bis `to` (zyklisch, einschließlich) werden mit `drop_lane(lane, cascade = true)` gelöscht, in der Reihenfolge des Loops.
+3. An ihrer Stelle werden die Lanes von path eingefügt.
+
+Kosten: O(Länge von K + Länge von path).
+
+**`merge_vertices!(keep, remove, tol)`:**
+
+1. Vorbedingung: keep ≠ remove.
+2. Für jede Edge e in `remove.edges`: `start` bzw. `end` = keep, wo es remove war; e kommt in `keep.edges`, wenn sie dort noch nicht steht. Eine Edge zwischen keep und remove wird dabei eine geschlossene Edge an keep; dass ihre Kurve geschlossen ist, verantwortet der Aufrufer (der Boolean scheitert vorher mit `BelowMinimumSize`).
+3. remove wird gelöscht. keep bekommt `tol`, leer, wenn `tol` die lineare Auflösung nicht übersteigt, und behält seinen Namen.
+
+Lanes ändern sich nicht, sie verweisen über ihre Edge auf Vertices. Kosten: O(Edges von remove · Edges von keep).
+
+**`merge_edges!(keep, remove, opposite, pcurves, tol)`:**
+
+1. Vorbedingungen: keep und remove haben dieselben Vertices (bei `opposite` vertauscht) oder sind beide Ring-Edges; zusammen haben sie höchstens zwei Lanes; `pcurves` ist leer oder hat so viele Einträge wie `remove.lanes`; leer nur, wenn beide Edges dieselbe Curve und denselben Bereich haben und nicht `opposite` sind.
+2. Für jede Lane L von remove: `L.edge` = keep, bei `opposite` direction umgeschaltet, bei nicht leerem `pcurves` die PCurve ersetzt; L kommt in `keep.lanes`. Die Stelle von L in ihrem Loop ändert sich nicht.
+3. remove wird aus `vertex.edges` ihrer Vertices ausgetragen und gelöscht. keep bekommt `tol` wie bei `merge_vertices!`.
+
+Kosten: O(1) bis auf das Austragen aus `vertex.edges`.
+
+**`move_face!(face, to)`:** `face.shell` = to. Die Zugehörigkeit zu einer Shell steht nur am Face (siehe [Shell](#shell)), also O(1). Dass danach Edges zwei Shells verbinden, ist ein erlaubter Zwischenzustand, den `regroup_shells!` auflöst.
+
+**`move_shell!(shell, to)`:** aus `shells` des alten Bodys ausgetragen, hinten in `to.shells` eingetragen, `shell.body` = to. Ein Body ohne Shells bleibt stehen; ihn löscht der Aufrufer mit `remove_body!`. **`set_outer_shell!(shell)`:** shell wird an die erste Stelle von `shells` ihres Bodys gerückt, die übrigen behalten ihre Reihenfolge. Beide O(Shells des Bodys).
+
+**`regroup_shells!(body)`:**
+
+1. Die Faces aller Shells des Bodys, in einem Durchlauf über `world.faces` mit `face.shell` in `body.shells`, in der Reihenfolge ihrer IDs.
+2. Zusammenhangskomponenten über Edges: Für jede Lane jedes Face wird das Face der Partner-Lane mit ihm vereinigt (Union-Find über die Positionen in der Liste aus Schritt 1). Eine Edge mit einer Lane verbindet nichts.
+3. Die Komponenten werden nach ihrem kleinsten FaceId geordnet.
+4. **Shells wiederverwenden:** Für jede bisherige Shell in der Reihenfolge von `body.shells` bekommt die Komponente, die ihr kleinstes Face enthält, diese Shell, wenn sie noch keine hat. Komponenten ohne Shell bekommen eine neue (`add_shell!(body)`). Bisherige Shells ohne Komponente werden gelöscht.
+5. Jedes Face bekommt die Shell seiner Komponente. Rückgabe: die Shells in der Reihenfolge der Komponenten.
+
+Warum wiederverwenden: Eine Shell, die nur Faces verloren oder dazubekommen hat, behält ihre ID, und [`Arena.diff`](arena.md#vergleichen) meldet sie als geändert statt als gelöscht und neu. Kosten: O(Faces der World) für den Durchlauf, wie `ShellRef.faces`, und O(Lanes des Bodys · α) für Union-Find; eine Allokation für die Liste der Faces und eine für Union-Find.
+
+**`remove_face!(face)`:**
+
+1. Für jeden Loop in `face.loops`, für jede seiner Lanes in Reihenfolge: `drop_lane(lane, cascade = false)`; die Edge merkt sich die Methode, wenn sie danach keine Lane mehr hat.
+2. Die Loops und das Face werden gelöscht.
+3. Die gemerkten Edges ohne Lanes werden gelöscht, in der Reihenfolge, in der sie anfielen, dann die Vertices, die dadurch keine Edge mehr haben.
+
+Die Shell bleibt, auch wenn sie leer wird; leere Shells räumt `regroup_shells!` auf, bzw. der Aufrufer mit `remove_body!`. Erst die Lanes, dann die Edges: So wird eine Edge, deren beide Lanes im selben Face liegen (Schlitz), einmal gelöscht und nicht zweimal angefasst. Kosten: O(Lanes des Face · Länge des Loops) für das Austragen.
+
+**`remove_body!(body)`:** die Faces aller Shells des Bodys (ein Durchlauf über `world.faces`) mit `remove_face!` in der Reihenfolge ihrer IDs, dann die Shells, dann der Body. Kosten: O(Faces der World + Lanes des Bodys).
+
+**`copy_body!(body)`:** Die Faces des Bodys in der Reihenfolge ihrer IDs, daraus die Edges und Vertices in der Reihenfolge, in der sie beim Durchlaufen der Loops zuerst vorkommen. Dann werden angelegt: der Body, seine Shells in derselben Reihenfolge, die Vertices, die Edges (mit den neuen Vertices) und die Faces mit `add_face!`, wobei jede `LaneSpec` die neue Edge, dieselbe direction und dieselbe PCurve trägt. Kosten siehe [Kopieren eines Bodys](#kopieren-eines-bodys).
+
+**`reverse_shell!(shell)`:** siehe [Wie umgedreht wird](#wie-umgedreht-wird). Kosten: O(Faces der World) für die Faces der Shell, O(Lanes der Shell) für das Umdrehen.
+
+Die Reihenfolgen sind überall fest, damit dieselbe Folge von Aufrufen dieselben IDs vergibt ([Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)).
 
 ### Body
 
@@ -805,7 +922,6 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_ring!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `merge_edges!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Konstanten
