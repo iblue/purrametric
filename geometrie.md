@@ -250,7 +250,7 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 | Offset von Plane, Cylinder, Cone, Sphere, Torus | derselbe Typ, versetzt bzw. mit geändertem Radius |
 | Offset von Line, Circle in einer Ebene | Line bzw. Circle |
 | Offset einer Extrusion bzw. Revolution | Extrusion bzw. Revolution des versetzten Profils |
-| Offset eines Blends mit kreisförmigem Querschnitt um t | Blend zwischen den um t versetzten Nachbarn mit dem um t verringerten Verlauf des Radius, dieselben Mitten |
+| Offset eines Blends mit kreisförmigem Querschnitt um d | Blend zwischen den um d von der Mitte weg versetzten Nachbarn mit dem um d vergrößerten Verlauf des Radius, dieselben Mitten |
 | Offset eines Offsets | Offset der Basis um die Summe |
 
 Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
@@ -394,8 +394,8 @@ enum DomainLimit
                 # Reihe von Kontrollpunkten eines NURBS, die ein Punkt ist
   Folds         # Die Fortsetzung eines NURBS ist dahinter nicht mehr sicher regulär (siehe Regulärer Bereich)
   Focal         # Offset: Eine Hauptkrümmung der Basis erreicht 1 / distance
-  NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger berührt, oder der Verlauf wird ≤ 0; beim Kegelschnitt
-                # in v jenseits der Kontaktpunkte
+  NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger auf den Seiten center berührt, die beiden Lösungen
+                # an einem Träger Curve fallen zusammen, oder der Verlauf wird ≤ 0; beim Kegelschnitt in v jenseits der Kontaktpunkte
   Singular      # IntersectionCurve: Der Ast läuft in einen Punkt, an dem die Normalen beider Surfaces parallel werden
 end
 
@@ -929,7 +929,7 @@ Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils 
 
 Die Fläche einer Verrundung oder Fase zwischen zwei Trägern: meist den beiden Nachbarflächen der Kante, an einer Klippenkante eine Kante (siehe `BlendSupport`). Die Operation, die sie in den Body einbaut, steht in [Blend](blend.md). Die Definition ist exakt, die Auswertung läuft wie bei der [IntersectionCurve](#intersectioncurve) über einen Fit, der beim ersten Auswerten gebaut wird. So machen es Kernel auch.
 
-**Definition:** Zu jedem Parameter t der verrundeten Kante gehört ein Querschnitt. Seine Mitte liegt in der Ebene senkrecht zur Kante bei `edge(t)`, seine Größe gibt der Verlauf des Querschnitts an der Stelle von t vor (siehe Verläufe unten). Beim kreisförmigen Querschnitt ist das die Kugel mit Radius r(t), die beide Nachbarn berührt. Die Fläche ist die Einhüllende dieser Kugeln, eine Kanalfläche: Jeder Querschnitt ist der Bogen des Kreises, in dem benachbarte Kugeln ineinander übergehen, zwischen den beiden Kontaktpunkten. Bei konstantem Radius steht dieser Kreis senkrecht auf der Bahn der Mitte, bei variablem Radius ist er dagegen gekippt, umso stärker, je schneller sich r ändert. Die Kontaktpunkte liegen exakt auf diesem Kreis, und die Fläche schließt dort tangential an die Nachbarn an. Der konstante Radius ist der Sonderfall mit konstantem Verlauf, nicht umgekehrt.
+**Definition:** Zu jedem Parameter t der verrundeten Kante gehört ein Querschnitt. Seine Mitte liegt in der Ebene senkrecht zur Kante bei `edge(t)`, seine Größe gibt der Verlauf des Querschnitts an der Stelle von t vor (siehe Verläufe unten). Beim kreisförmigen Querschnitt ist das die Kugel mit Radius r(t), die beide Nachbarn berührt. Davon gibt es in der Ebene senkrecht zur Kante vier, eine in jedem der vier Keile, in die die beiden Träger den Raum an der Kante teilen; gemeint ist die, deren Mitte auf der Seite `center` jedes Trägers liegt (siehe `BlendSupport` und Seite der Mitte unten). Die Fläche ist die Einhüllende dieser Kugeln, eine Kanalfläche: Jeder Querschnitt ist der Bogen des Kreises, in dem benachbarte Kugeln ineinander übergehen, zwischen den beiden Kontaktpunkten. Bei konstantem Radius steht dieser Kreis senkrecht auf der Bahn der Mitte, bei variablem Radius ist er dagegen gekippt, umso stärker, je schneller sich r ändert. Die Kontaktpunkte liegen exakt auf diesem Kreis, und die Fläche schließt dort tangential an die Nachbarn an. Der konstante Radius ist der Sonderfall mit konstantem Verlauf, nicht umgekehrt.
 
 **Die Fläche reicht über die Kontaktpunkte hinaus.** Der Querschnitt bei t ist der volle Kreis bzw. die über die Kontaktpunkte hinaus fortgesetzte Gerade, nicht nur das Stück zwischen den Kontaktpunkten, und v misst die Lage darauf unabhängig von den Kontaktpunkten: v = 0 am Schulterpunkt, dem Punkt des Querschnitts, der der Kante am nächsten liegt; beim Kreis ist v der Winkel um die Mitte, beim Chamfer der Abstand auf der Geraden, beim Kegelschnitt sein rationaler Bézier-Parameter, um ½ verschoben. Die Kontaktkurven sind PCurves v_left(u) < 0 < v_right(u) auf dem Blend (`contact_pcurve`), das Face der Verrundung ist der Ausschnitt dazwischen. Warum: Am Auslauf einer Kante, wo die Träger tangential werden (siehe [Blend](blend.md#b-geometrie)), fallen die Kontaktpunkte zusammen. Der Kreis um die Mitte bleibt dort ein Kreis mit Radius r, die Fläche bleibt regulär, und nur der Ausschnitt zieht sich auf einen Punkt zusammen, wie jedes Face an einem Vertex. Liefe v von Kontakt zu Kontakt, hätte die Fläche dort einen Pol. Chamfer und Conic können nicht auslaufen: Die Gerade hält den Abstand ihrer Kontaktpunkte und läge am Auslauf auf den Trägern, der Kegelschnitt zieht sich mit seinen Kontrollpunkten auf einen Punkt zusammen. Die Operation lehnt beide an einem Auslauf ab. Der Kegelschnitt reicht deshalb genau von Kontakt zu Kontakt, v von −½ bis ½: Er braucht keine Fortsetzung für einen Auslauf, und fortgesetzt liefe ein hyperbolischer Kegelschnitt (rho über ½) bei einem Parameter in einen Pol, der von rho und damit von u abhängt, sodass der Bereich kein Rechteck wäre.
 
@@ -945,8 +945,10 @@ class BlendSurface implements SurfaceEval
   Transform placement           # Starre Bewegung vom Raum der Definition (left, right, edge) in die World; Identität, außer nach transformed
 
   def new(BlendSupport left, BlendSupport right, Shared<BlendSection> section, Curve edge, f64 t0, f64 t1) -> Result<BlendSurface, BlendSurfaceError>
-    # Prüft, dass es für jedes t in [t0, t1] einen Querschnitt gibt, der beide Träger berührt. Das scheitert, wenn sich der Radius
-    # schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist als der Radius. Wie OffsetSurface.new: Ungültige
+    # Vorbedingung: Höchstens einer von left und right ist ein Träger Curve.
+    # Prüft, dass es für jedes t in [t0, t1] einen Querschnitt gibt, der beide Träger berührt, mit der Mitte auf den Seiten center
+    # beider Träger. Das scheitert, wenn sich der Radius schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist
+    # als der Radius; bei einem Träger Curve auch, wenn die beiden Lösungen zusammenfallen (siehe BlendSupport). Wie OffsetSurface.new: Ungültige
     # Blends werden nicht gebaut. Ausnahme ist ein Auslauf: An t0 oder t1 dürfen die Träger tangential sein. Der Querschnitt dort ist
     # der Grenzwert, seine Mitte S + r·n mit dem gemeinsamen Punkt S und der gemeinsamen Normale n, in geschlossener Form. Nur bei
     # Circular; Chamfer und Conic haben dort keinen Querschnitt (siehe Definition). Außerhalb von [t0, t1] endet domain in u dort, wo
@@ -960,8 +962,10 @@ class BlendSurface implements SurfaceEval
 
   def exact(f64 u, f64 v) -> Vec3
     # Exakter Punkt über den Solver der Numerik: vier Unbekannte, (u, v) auf left und auf right, vier Gleichungen: Kontaktpunkt plus
-    # Normale mal Radius ergibt auf beiden Seiten dieselbe Mitte, und die Mitte liegt in der Ebene senkrecht zur Kante bei u. Bei einem
-    # Träger Curve ist der Kontaktpunkt ein Punkt der Kurve und die Mitte liegt im Abstand r senkrecht zu ihr, eine Unbekannte weniger.
+    # σ · Radius · Normale ergibt auf beiden Seiten dieselbe Mitte, mit σ = 1 bei center Positive und σ = −1 bei Negative, und die Mitte
+    # liegt in der Ebene senkrecht zur Kante bei u. Die Vorzeichen wählen eine der vier Lösungen, unabhängig vom Startwert. Bei einem
+    # Träger Curve ist der Kontaktpunkt ein Punkt der Kurve und die Mitte liegt im Abstand r senkrecht zu ihr, eine Unbekannte weniger;
+    # von den beiden Lösungen gilt die mit dem Drehsinn aus Turn.
     # Die Ableitung der Mitte nach u folgt aus demselben System nach dem Satz über implizite Funktionen: Mit F(x, u) = 0 dem System
     # und x seiner Lösung ist dx/du = −F_x⁻¹ · F_u, F_x die Jacobi-Matrix des letzten Newton-Schritts, F_u aus den Ableitungen der Kante
     # und des Verlaufs. dx/du legt die Ebene des Querschnitts fest (siehe Definition).
@@ -970,11 +974,11 @@ class BlendSurface implements SurfaceEval
     # mit ihrer Führung. Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
   end
 
-  def contact(f64 u, Side side) -> ContactPoint
+  def contact(f64 u, SupportSide side) -> ContactPoint
     # Kontaktpunkt mit left bzw. right bei u: im Raum, auf dem Träger und auf dem Blend. Grundlage der PCurves der Kontaktkurve.
   end
 
-  def contact_pcurve(Side side, f64 u0, f64 u1) -> PCurve
+  def contact_pcurve(SupportSide side, f64 u0, f64 u1) -> PCurve
     # Die Kontaktkurve im Parameterraum des Blends über [u0, u1]: v_side(u) als Nurbs2 mit dem Parameter u, ein Fit durch die v aus
     # contact. Der Bereich ist ein Parameter, weil die Fortsetzung eines Nurbs2 außerhalb seines Fits nicht mehr die Kontaktkurve ist.
     # Das Face der Verrundung ist der Ausschnitt zwischen den beiden Kontaktkurven.
@@ -987,8 +991,34 @@ class BlendSurface implements SurfaceEval
 end
 
 enum BlendSupport
-  Surface(Surface surface)      # Der Querschnitt berührt die Fläche tangential; der Normalfall, die beiden Nachbarflächen der Kante
-  Curve(Curve curve)            # Klippenkante: Der Querschnitt berührt die Kurve, die Kugel rollt an ihr entlang (siehe Überlauf im Blend)
+  # Invariante: center ist über den ganzen Bereich der BlendSurface konstant, auch über [t0, t1] hinaus. Hergestellt von der Operation:
+  # Sie teilt jede Edge an ihren Auslaufpunkten, sodass ihre Konvexität einheitlich ist, und legt bei jedem Trägerwechsel ein neues
+  # Stück mit neuer BlendSurface an (siehe Blend, Phasen A und B). Die Mitte kann die Seite eines Trägers nicht wechseln, ohne durch
+  # ihn hindurchzugehen, also ohne dass r null wird.
+  Surface(Surface surface, NormalSide center)
+    # Der Querschnitt berührt die Fläche tangential; der Normalfall, die beiden Nachbarflächen der Kante.
+    # center: Seite von surface, auf der die Mitte des Querschnitts liegt, relativ zur Normale von surface
+  Curve(Curve curve, Turn center)
+    # Klippenkante: Der Querschnitt berührt die Kurve, die Kugel rollt an ihr entlang (siehe Überlauf im Blend).
+    # center: Drehsinn von der Normale n des anderen Trägers zur Richtung vom Fußpunkt P auf curve zur Mitte M, um die Tangente T
+    # der Kante: Positive, wenn (n × (M − P)) · T > 0
+end
+
+enum NormalSide
+  Positive                      # Die Mitte liegt auf der Seite, zu der die Normale der Surface zeigt
+  Negative                      # Die Mitte liegt auf der Gegenseite
+end
+
+enum Turn
+  Positive                      # Rechte-Hand-Regel um die Tangente der Kante
+  Negative
+end
+
+enum SupportSide
+  # Welcher Träger einer BlendSurface gemeint ist (siehe Normale und Sinn von v). Ein eigener Typ statt Side (A, B) der
+  # IntersectionCurve, weil left und right eine Bedeutung haben (die Richtung von v), A und B nur eine Reihenfolge.
+  Left
+  Right
 end
 
 class BlendFits
@@ -1068,8 +1098,9 @@ Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt 
 - **Variabler Radius ist kein Sonderfall**, nicht im Typ, nicht am Face, nicht beim Offset. Nur `Law` unterscheidet konstant und variabel. Die Stützstellen liegen als Anteil der Bogenlänge vor, damit derselbe Verlauf auf eine anders lange Kante abgebildet werden kann (Direct Editing, siehe Blend-Faces). Den Anteil liefert `Curve.length` über die Quadratur der Numerik.
 - **Kontaktkurven.** Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine [Kurve auf Fläche](#kurve-auf-flache) des Blends mit der PCurve aus `contact_pcurve`; die PCurve auf dem Träger ist ein Fit mit demselben Parameter u durch die `uv` aus `contact`. Am Auslauf enden beide PCurves auf dem Blend im selben Punkt (u, 0).
 - **Normale und Sinn von v.** Mit T der Tangente der Kante (steigendes u) und e der Normale des Querschnitts im Schulterpunkt, zur Kante hin, wächst v in Richtung e × T; `right` ist der Träger auf dieser Seite, `left` der andere. Dann ist ∂u × ∂v im Schulterpunkt e: Die Normale der Fläche zeigt von der Mitte des Querschnitts weg, zur verrundeten Kante hin. Die Operation leitet daraus das Facing ab, konvex `Outward`, konkav `Inward` (siehe [C5 im Blend](blend.md#c-anheften)).
+- **Seite der Mitte.** Welche der vier Kugeln gemeint ist, steht in der Surface selbst (`BlendSupport.center`), weil `exact`, der Fit und `check_geometry` sie ohne Topologie auswerten und die Normale eines Trägers aus seiner Parametrisierung kommt, nicht aus dem `facing` seines Face. Die Operation setzt die Seiten aus Konvexität und `facing` ([B1 im Blend](blend.md#b-geometrie)). Bei einem Träger `Curve` liegen die beiden möglichen Mitten auf dem Kreis mit Radius r um den Fußpunkt P und auf dem Offset des anderen Trägers, spiegelbildlich zur Geraden durch P in Richtung von dessen Normale n; das Vorzeichen von (n × (M − P)) · T trennt sie genau. Fallen sie zusammen (M − P parallel zu n), endet der Querschnitt (`NoSection`). Dieselben Seiten bestimmen beim Chamfer und beim Kegelschnitt, auf welcher Seite der Kante die Kontaktpunkte liegen: Der Kontaktpunkt auf einem Träger liegt auf der Seite, auf der die Mitte bezüglich des anderen Trägers liegt. Beim Kreis zwischen ebenen Trägern folgt das aus σ_B · n_B · (C_A − E) = r · (1 − σ_A σ_B cos θ) ≥ 0 mit C_A dem Kontaktpunkt auf A, E dem Punkt der Kante und θ dem Winkel zwischen den Normalen, gleich null nur, wo die Träger tangential sind. `transformed` ändert die Seiten nicht: Die Träger bleiben im Raum der Definition, `placement` bildet erst das Ergebnis ab, auch unter einer Spiegelung. Kosten: ein Byte pro Träger, keine Rechnung. Verworfen: die Seite am Face (`Face.blend`), denn dann wäre die Surface nicht mehr in sich vollständig, `exact`, Fit und Prüfung bräuchten die Topologie, und geteilte Geometrie hätte keine eindeutige Bedeutung; die Mitte, die der Kante am nächsten liegt, denn bei zwei senkrechten Planes liegen alle vier Mitten im Abstand r√2 von der Kante; nur Stetigkeit (Newton vom vorigen Querschnitt aus), denn `exact` wird an beliebigem u aufgerufen und der Fit beginnt bei t0 ohne Vorgänger, sodass die Lösung von der Reihenfolge der Aufrufe abhinge, was weder deterministisch ist noch zum [Cache](cache.md) passt; ein Vorzeichen am Radius, denn ein Bit für zwei Träger unterscheidet nur zwei der vier Keile.
 - **Eckflächen**, wo drei oder mehr Verrundungen zusammenlaufen, sind NURBS: getrimmte Höhenfelder, gefittet an ein n-seitiges Patch (siehe [Eckfläche eines Blends](geometrische-algorithmen.md#eckflache-eines-blends)). Kernel haben dafür einen eigenen prozeduralen Typ mit n-seitigem Parameterraum.
-- **Offset** eines Blends mit kreisförmigem Querschnitt um t ist der Blend zwischen den um t versetzten Nachbarn mit dem um t verringerten Verlauf des Radius, exakt: Die Mitten bleiben dieselben, weil der Abstand zu den versetzten Nachbarn um t kleiner ist, und die Einhüllende der um t kleineren Kugeln ist der Offset der Kanalfläche. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
+- **Offset** eines Blends mit kreisförmigem Querschnitt um d, entlang seiner Normale wie jeder Offset, also von der Mitte weg: der Blend zwischen den Nachbarn, jeder um d von der Mitte weg versetzt (ein Träger mit `center` σ um −σ · d entlang seiner Normale), mit dem um d vergrößerten Verlauf des Radius und denselben Seiten `center`, exakt: Die Mitten bleiben dieselben, weil der Abstand zu den versetzten Nachbarn um d größer ist, und die Einhüllende der um d größeren Kugeln ist der Offset der Kanalfläche. Ein negatives d verkleinert den Radius; wo r + d nicht positiv ist, endet der Bereich (`NoSection`). Die Seiten bleiben, weil die Mitte im Abstand r + d auf derselben Seite jedes versetzten Trägers liegt. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
 - **Deterministisch**, weil der Solver der Numerik und der Fit es sind.
 
 **Darstellung des Fits.** Gefittet werden nicht Punkte der Fläche, sondern die Kurven, die den Querschnitt über u beschreiben; in v wird der Querschnitt in geschlossener Form ausgewertet. Mit M(u), X(u), Y(u) usw. den Kurven eines `SectionFit`:
