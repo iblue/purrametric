@@ -10,9 +10,21 @@ Alle Bezeichner im Code sind englisch: Klassennamen, Varianten von Enums, Rollen
 
 # Arbeitsweise
 
-Interaktiv und in kleinen Schritten arbeiten; nach jedem Schritt Rückmeldung abwarten. Keine großen Vorgriffe: nur das umsetzen, was im aktuellen Schritt besprochen wurde. Entscheidungen und offene Fragen explizit festhalten. Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
+Eine Aufgabe vollständig bearbeiten, auch wenn sie mehrere Dokumente berührt, und erst am Ende berichten. Vorher nur fragen, wenn eine Entscheidung die Architektur prägt und mehrere gleichwertige Lösungen hat. Nichts umsetzen, was nicht zur Aufgabe gehört; was dabei auffällt, am Ende melden. Entscheidungen mit Begründung und verworfenen Alternativen festhalten. Wo etwas unklar ist, eine begründete Entscheidung treffen statt eine offene Frage zu notieren.
+
+Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
 
 Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
+
+# Architektur
+
+**Kohäsion und Kopplung:** Jedes Modul hat genau eine Aufgabe und enthält keinen Typ, der ein Konzept einer höheren Schicht benennt. Gekoppelt wird über Daten, IDs, unveränderliche Werte und Interfaces, die die untere Schicht definiert.
+
+**Verträge:** Jede Methode nennt ihre Vorbedingungen (verletzt = Bug), Nachbedingungen und die Arten ihres Scheiterns (`Result`). Jede Klasse nennt ihre Invarianten und wer sie herstellt.
+
+**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine [realistische World](arena.md#realistische-world). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
+
+**Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet.
 
 # Fachbegriffe
 
