@@ -79,7 +79,7 @@ Die einzelnen Features: siehe [Features](features.md). Bauteil, Feature-Historie
 
 Name im Code: `Operations`. Siehe [Operationen](operationen.md).
 
-Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein ebenes Sheet und einen Vektor. Sie sind `!`-Methoden der [World](topologie.md#world), die IDs bekommen und die IDs der neuen Objekte zurückgeben (siehe [Zugriff](topologie.md#zugriff)).
+Alles, was Bodies erzeugt oder verändert, z. B. Boolean, Verrundung, Aushöhlen, Extrusion, Aufdicken, Import. Bausteine, die mehrere Operationen brauchen (Punkte zu Vertices gruppieren, Edges teilen, Ketten in ein Face einfügen), liegen im Modul `Imprint` derselben Schicht ([Einprägen](einpraegen.md)); es kennt keine Operation, die Operationen kennen es. Aushöhlen heißt im Code nicht `Shell`, sondern z. B. `Hollow`, damit es nicht mit dem Topologie-Objekt Shell verwechselt wird. Operationen dürfen die Auswertung als Werkzeug verwenden. Operationen kennen weder Feature-Historie noch Referenzen: Sie bekommen alles als fertige Parameter, z. B. Extrude ein ebenes Sheet und einen Vektor. Sie sind `!`-Methoden der [World](topologie.md#world), die IDs bekommen und die IDs der neuen Objekte zurückgeben (siehe [Zugriff](topologie.md#zugriff)).
 
 ## Auswertung
 

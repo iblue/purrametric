@@ -4,7 +4,34 @@ Name im Code: `FaceAlgorithms`. Schnitte und Klassifikation unter Berücksichtig
 
 Die Algorithmen hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `world.face(f).classify(uv)`. Toleranzen bekommen sie von den Objekten (`tol` an Edge und Vertex) oder als Parameter; was sie entscheiden, merken sie sich nicht (siehe [Toleranzen in den Schichten](toleranzen.md#toleranzen-in-den-schichten)).
 
-Ausgearbeitet sind der Punkt im Face mit dem inneren Punkt eines Face, die Konvexität einer Edge, der Schnitt einer PCurve mit den Loops, die Schnitte von Vertices, Edges und Faces für den [Boolean](boolean.md), der Schnitt zweier Faces und der Punkt im Body.
+Ausgearbeitet sind der Punkt im Face mit dem inneren Punkt eines Face, die Konvexität einer Edge, der Schnitt einer PCurve mit den Loops, die Schnitte von Vertices und Edges mit einem Face, der Schnitt zweier Faces und der Punkt im Body. Gebraucht werden sie vom [Boolean](boolean.md), vom [Blend](blend.md) und vom [Einprägen](einpraegen.md), das beide verwenden. Die Algorithmen für ein Face gelten auch für ein Face, das noch nicht angelegt ist ([Angelegte und geplante Faces](#angelegte-und-geplante-faces)).
+
+## Angelegte und geplante Faces
+
+Der Blend teilt und klassifiziert seine Sheet-Stücke, bevor er sie als Faces anlegt ([Geplante Faces](topologie.md#geplante-faces)). Damit es jeden Algorithmus trotzdem nur einmal gibt, lesen die Algorithmen ein Face über ein Interface:
+
+```
+trait FaceSource
+  # Was die Face-Algorithmen von einem Face lesen. Implementiert von FaceRef (ein angelegtes Face) und FaceSpecRef (ein FaceSpec
+  # mit der World, auf deren Edges seine Lanes verweisen).
+  def world -> &World
+  def surface -> &Surface
+  def facing -> Facing
+  def loop_count -> usize
+  def lane_count(usize loop) -> usize
+  def lane_edge(LanePos lane) -> EdgeRef
+  def lane_direction(LanePos lane) -> Direction
+  def lane_pcurve(LanePos lane) -> &PCurve
+  def uv_tangent(LanePos lane, f64 t) -> Vec2     # Wie LaneRef.uv_tangent der orientierten Geometrie: das Face liegt links
+  def uv_box -> Box2                              # Wie FaceRef.uv_box der orientierten Geometrie
+end
+```
+
+Alle Methoden dieses Dokuments, die unten an `FaceRef` stehen, sind über `FaceSource` geschrieben und stehen ebenso an `FaceSpecRef`: `classify`, `classify_against`, `inner_point`, `crossings`, `VertexRef.on_face`, `EdgeRef.intersect_face`, `intersect` und `coincidence`, die beiden letzten für jede Kombination aus `FaceRef` und `FaceSpecRef`. Ausgenommen sind `EdgeRef.convexity`, das die zwei angelegten Faces einer Edge braucht, und `BodyRef.classify`, das über die Faces eines Bodys läuft. Generisch übergeben (siehe [Kosten von Callbacks](schichtenmodell.md#kosten-von-callbacks)), also ohne dynamischen Aufruf in den Schleifen über die Lanes; ein `FaceSpecRef` liest seine Lanes direkt aus den `LaneSpec`, ein `FaceRef` über die Arena.
+
+Wo ein Ergebnis eine Lane nennt (`Containment.Boundary`, `LaneSpan`, `EdgeFaceSection.along`), nennt es ihre Stelle im Face (`LanePos`), nicht ihre ID, weil ein geplantes Face keine LaneIds hat. Bei einem `FaceRef` ist es die Lane `lanes[index]` im Loop `loops[loop]` des Face.
+
+Verworfen: **eigene Methoden für geplante Faces neben denen für angelegte**, z. B. `on_spec` neben `on_face`. Zwei Implementierungen desselben Algorithmus können sich widersprechen, und der Blend fragte dann an einem Sheet-Stück anders als an einem Face.
 
 ## Punkt im Face
 
@@ -18,7 +45,7 @@ end
 enum Containment
   Inside
   Outside
-  Boundary(LaneId lane, f64 t)   # Auf dem Rand innerhalb der Toleranz der Edge, mit der Lane und dem Parameter der Stelle
+  Boundary(LanePos lane, f64 t)  # Auf dem Rand innerhalb der Toleranz der Edge, mit der Stelle der Lane und dem Parameter der Stelle
 end
 ```
 
@@ -53,7 +80,7 @@ Ob ein Punkt auf dem Rand liegt, wird im Raum entschieden, nicht in (u, v), weil
 
 1. x = `surface(uv)`, einmal pro Aufruf ausgewertet. Auf periodischen Surfaces ist x für alle Verschiebungen derselbe Punkt; Kopien der Loops braucht dieser Schritt deshalb nicht.
 2. Für jede Lane des Face: Liegt x nicht in der Box der Curve ihrer Edge (`Curve.box` über [t0, t1]), erweitert um die Toleranz der Edge, ist sie kein Kandidat. Das kostet keine Auswertung der Surface und schließt fast alle Lanes aus.
-3. Für die übrigen: `Curve.project` von x auf die Curve ([Abstände](geometrische-algorithmen.md#abstande)). Ist der Abstand höchstens die Toleranz der Edge: `Boundary(lane, t)`. Treffen mehrere Lanes (an einem Vertex), gilt die mit dem kleinsten Abstand, bei gleichem Abstand die erste in der Reihenfolge der Loops und Lanes.
+3. Für die übrigen: `Curve.project` von x auf die Curve ([Abstände](geometrische-algorithmen.md#abstande)). Ist der Abstand höchstens die Toleranz der Edge: `Boundary` mit der Stelle der Lane und t. Treffen mehrere Lanes (an einem Vertex), gilt die mit dem kleinsten Abstand, bei gleichem Abstand die erste in der Reihenfolge der Loops und Lanes.
 
 ### Gegen Loops, die es noch nicht gibt
 
@@ -62,14 +89,14 @@ extension FaceRef
   def classify_against(LoopSpec loops[], Vec2 uv) -> Containment
     # Wie classify, aber gegen die Region, die loops auf der Surface dieses Face und mit seinem facing beranden würden, statt gegen
     # die Loops des Face. Vorbedingungen: Die Edges von loops sind angelegt; jeder Loop ist eine Kette, die PCurves sind mit
-    # align_loop ausgerichtet. loops darf leer sein, dann ist jeder Punkt Inside.
+    # align_loop ausgerichtet. loops darf leer sein, dann ist jeder Punkt Inside. Ebenso an FaceSpecRef.
   end
 end
 ```
 
 Gebraucht, bevor ein Face geteilt wird: Welche Loops in welches Stück fallen, entscheidet der Aufrufer, bevor es die Stücke gibt. Für [`cut_ring!`](topologie.md#faces-teilen) gegen den Ring allein, für `split_face!` gegen den Loop, den das neue Face bekommt (die Kette in Richtung `path` und den Bogen des geteilten Loops), jeweils an einem Punkt jedes vorhandenen Loops, der Mitte seiner ersten Lane. `Inside` heißt: Der Loop fällt ins neue Face.
 
-Der Algorithmus ist derselbe wie beim [Punkt im Face](#punkt-im-face), Schritte 1 bis 5. Nur die Lanes kommen aus den `LaneSpec` statt aus den Loops des Face: Edge und Toleranz für den Rand im Raum aus `LaneSpec.edge`, die PCurve aus `LaneSpec.pcurve`, die Richtung in (u, v) aus [`FaceRef.spec_uv_tangent`](orientierte-geometrie.md#methoden), damit die Vorzeichenregel an einer Stelle bleibt. `classify` ist `classify_against` mit den Loops des Face. Beide teilen eine Implementierung, die die Lanes über eine generische Quelle liest (Generics, keine Kopie der Loops und kein dynamischer Aufruf in der Schleife über die Lanes). Kosten wie `classify`: O(Lanes × Verschiebungen um Perioden), keine Allokation.
+Der Algorithmus ist derselbe wie beim [Punkt im Face](#punkt-im-face), Schritte 1 bis 5: `classify` eines `FaceSource`, das Surface und `facing` von diesem Face nimmt und die Lanes aus loops, ohne die Loops zu kopieren. Edge und Toleranz für den Rand im Raum kommen aus `LaneSpec.edge`, die PCurve aus `LaneSpec.pcurve`, die Richtung in (u, v) aus [`spec_uv_tangent`](orientierte-geometrie.md#methoden), damit die Vorzeichenregel an einer Stelle bleibt. `classify` ist `classify_against` mit den Loops des Face. Kosten wie `classify`: O(Lanes × Verschiebungen um Perioden), keine Allokation.
 
 ### Innerer Punkt
 
@@ -124,7 +151,7 @@ Entlang einer Edge zwischen G1-Flächen ist die Öffnung eine glatte Funktion vo
 
 ## PCurve gegen die Loops
 
-Wo eine Kurve im Parameterraum eines Face dessen Rand trifft, und in welche Richtung. Der [Blend](blend.md#b-geometrie) verfolgt damit die Kontaktkurven auf den Trägern, [Edge gegen Face](#vertices-und-edges-gegen-den-anderen-operanden) beschneidet damit die aufliegenden Abschnitte, der [innere Punkt](#innerer-punkt) teilt damit eine Linie.
+Wo eine Kurve im Parameterraum eines Face dessen Rand trifft, und in welche Richtung. Der [Blend](blend.md#b-geometrie) verfolgt damit die Kontaktkurven auf den Trägern, [Edge gegen Face](#vertices-und-edges-gegen-ein-face) beschneidet damit die aufliegenden Abschnitte, der [innere Punkt](#innerer-punkt) teilt damit eine Linie.
 
 ```
 extension FaceRef
@@ -144,7 +171,7 @@ value class Crossing
 end
 
 value class LaneSpan
-  LaneId lane
+  LanePos lane
   f64 lane_t0           # Parameter der Edge, wo die PCurve auf diese Lane trifft
   f64 lane_t1           # Wo sie sie verlässt; gleich lane_t0 bei einem Treffer in einem Punkt
 end
@@ -167,9 +194,9 @@ end
 
 Für die Verfolgung im Blend zählen nur `Entering` und `Leaving`; Kernel behandeln einen Rand, den die Kurve nur streift („merely grazed“), ebenso.
 
-## Vertices und Edges gegen den anderen Operanden
+## Vertices und Edges gegen ein Face
 
-Die Fragen niedriger Dimension, die der [Boolean](boolean.md#2-ereignisse) vor dem Schnitt zweier Faces stellt. Jede verwendet die Summe der Toleranzen der beiden Objekte ([Wann zwei Objekte zusammenfallen](toleranzen.md#wann-zwei-objekte-zusammenfallen)); ein Face zählt mit der linearen Auflösung. Jede liefert nur, was im **Inneren** beider Objekte liegt: Ein Treffer am Ende einer Edge (innerhalb der Toleranz ihres Vertex) oder auf dem Rand eines Face (`Boundary`) gehört der Frage niedrigerer Dimension, die mit mindestens derselben Toleranz fragt und ihn deshalb findet. So hat jede Stelle genau eine Quelle.
+Die Fragen niedriger Dimension, die der [Boolean](boolean.md#2-ereignisse) und der [Blend](blend.md#c2-schnitte) vor dem Schnitt zweier Faces stellen. Jede verwendet die Summe der Toleranzen der beiden Objekte ([Wann zwei Objekte zusammenfallen](toleranzen.md#wann-zwei-objekte-zusammenfallen)); ein Face zählt mit der linearen Auflösung. Jede liefert nur, was im **Inneren** beider Objekte liegt: Ein Treffer am Ende einer Edge (innerhalb der Toleranz ihres Vertex) oder auf dem Rand eines Face (`Boundary`) gehört der Frage niedrigerer Dimension, die mit mindestens derselben Toleranz fragt und ihn deshalb findet. So hat jede Stelle genau eine Quelle.
 
 ```
 extension VertexRef
@@ -213,7 +240,7 @@ class EdgeFaceSection
   f64 t1
   PCurve pcurve                     # Die Curve der Edge auf der Surface des Face, im Parameter der Curve
   f64 deviation
-  LaneId? along                     # Die Lane des Face, auf deren Edge der Abschnitt liegt; leer im Inneren des Face
+  LanePos? along                    # Die Lane des Face, auf deren Edge der Abschnitt liegt; leer im Inneren des Face
 end
 ```
 

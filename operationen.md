@@ -2,7 +2,7 @@
 
 Name im Code: `Operations`. Operationen erzeugen und verändern Bodies in einer [World](topologie.md#world). Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie sind `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück. Die World, auf der sie laufen, ist die Arbeitskopie des Features; der Eingangszustand bleibt unverändert (siehe [Zugriff](topologie.md#zugriff)).
 
-Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) und der [Blend](blend.md) (Verrundung und Fase) haben eigene Dokumente.
+Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) und der [Blend](blend.md) (Verrundung und Fase) haben eigene Dokumente, ebenso die Bausteine, die beide verwenden ([Einprägen](einpraegen.md)).
 
 ## Namen
 

@@ -39,7 +39,7 @@ Ein Ausschnitt des Debug-Logs, der Textform eines Traces (`TraceRecord.log`):
      0.215 ms  T0  Operations      ││┬ BlendGeometry
      0.220 ms  T3  Geometry        │││  BlendSurface an Edge 41: Torus R=20 r=2
      ...
-     3.871 ms  T0  Operations      ││┬ BlendAttach
+     3.871 ms  T0  Operations      ││┬ BlendSew
      3.902 ms  T5  FaceAlgorithms  │││┬ Slot 17
      3.950 ms  T5  FaceAlgorithms  ││││  Schnitt Face 12 × Face 88: 2 Kurven, 1 Berührpunkt
 ```
@@ -231,7 +231,7 @@ enum Span
   Blend
   BlendDefinition              # Phasen A bis D des Blends
   BlendGeometry
-  BlendAttach
+  BlendSew
   BlendCheck
   # Auswertung
   Tessellation
@@ -251,7 +251,7 @@ Zähler zählen Arbeit, die in inneren Schleifen anfällt. Weil der Kernel deter
 
 | Zähler | Modul | Zählt |
 |---|---|---|
-| `CandidatePairs` | Operationen | Kandidatenpaare nach dem Vorsortieren (Boolean: Vertices, Edges und Faces; Blend: Faces) |
+| `CandidatePairs` | Operationen | Kandidatenpaare nach dem Vorsortieren (Boolean: Vertices, Edges und Faces; Blend: Sheet-Stücke gegen Vertices, Edges und Faces und gegeneinander) |
 | `FaceIntersections` | Face-Algorithmen | Schnitte zweier Faces |
 | `Classifications` | Face-Algorithmen | Klassifikationen eines Punkts bezüglich eines Face oder Bodys |
 | `ClassifyRetries` | Face-Algorithmen | Verschiebungen des Punkts in `classify`, weil die Strecke nicht entscheidbar war (siehe [Punkt im Face](face-algorithmen.md#punkt-im-face)) |

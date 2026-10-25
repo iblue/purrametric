@@ -214,7 +214,7 @@ world.lane_mut!(l).set_pcurve!(p)
 | Lesend, z. B. `LaneRef` | nur lesen | Speichert keine Daten des Objekts, sondern schlägt bei jedem Zugriff in der World nach. |
 | Schreibend, z. B. `LaneMut` | lesen und schreiben | Exklusiv: Solange er existiert, gibt es keinen anderen Handle auf diese World. Seine Setter gehören zum Topologie-Modul und halten die World konsistent. |
 
-Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`BodyRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`). Die Handles der Topologie beantworten kombinatorische Fragen (Verweisen folgen, `direction` lesen). Was Geometrie in der Orientierung der Lane oder des Face auswertet (Punkte, Tangenten, Normalen), steht in der [orientierten Geometrie](orientierte-geometrie.md) als Extensions derselben Handles.
+Es gibt je einen lesenden und einen schreibenden Handle pro Objektart (`BodyRef`, `ShellRef`, `FaceRef`, `LoopRef`, `LaneRef`, `EdgeRef`, `VertexRef` und entsprechend `…Mut`). Dazu kommt der lesende Handle `FaceSpecRef` für ein [geplantes Face](#geplante-faces), den `world.face_spec(spec)` liefert: Er hält die World und eine Reference auf den `FaceSpec`, damit die Face-Algorithmen ein geplantes Face behandeln können wie ein angelegtes. Die Handles der Topologie beantworten kombinatorische Fragen (Verweisen folgen, `direction` lesen). Was Geometrie in der Orientierung der Lane oder des Face auswertet (Punkte, Tangenten, Normalen), steht in der [orientierten Geometrie](orientierte-geometrie.md) als Extensions derselben Handles.
 
 ```
 class LaneRef
@@ -406,6 +406,12 @@ class World
     # Löscht das Face kaskadierend: Loops, Lanes (ausgetragen aus edge.lanes), dann Edges ohne Lanes und Vertices ohne Edges
   end
 
+  def remove_edge!(EdgeId edge)
+    # Löscht eine Edge, die keine Lane hat, und danach ihre Vertices, wenn sie keine Edges mehr haben. Vorbedingung: edge hat keine
+    # Lanes (sonst Bug, LocalInvariant). Für Edges, die eine Operation angelegt und dann nicht gebraucht hat, z. B. Randkurven eines
+    # Sheets, dessen Stück nicht angelegt wird (siehe Zusammenbauen im Blend). Kosten: O(Edges ihrer Vertices).
+  end
+
   def move_face!(FaceId face, ShellId to)
     # Hängt das Face in eine andere Shell um (face.shell). Für das Zusammenbauen im Boolean.
   end
@@ -461,7 +467,10 @@ class World
     # path, das am Start-Vertex von from beginnt und am End-Vertex von to endet. Die Edges von path sind angelegt. Die ersetzten Lanes
     # werden gelöscht und aus edge.lanes ausgetragen; ihre Edges bleiben, solange sie eine Lane haben, sonst werden sie mit ihren
     # Vertices ohne Edges gelöscht (siehe Löschen). Kombinatorisch: Ob das Face dabei wächst oder schrumpft, weiß der Aufrufer.
-    # Für das Neuberanden kreuzender Flächen im Blend (siehe C4 im Blend).
+    # Ist die Folge der ganze Loop (to ist die Lane vor from, bei einem Loop aus einer Lane from = to), ist path eine geschlossene
+    # Kette, die den Loop ersetzt, auch eine einzelne Ring-Edge; sie muss keinen Vertex des alten Loops berühren, aber auch keinen
+    # Vertex eines anderen Loops von face.
+    # Für das Neuberanden kreuzender Flächen im Blend (siehe C5 im Blend).
   end
 
   def merge_vertices!(VertexId keep, VertexId remove, f64 tol)
@@ -522,6 +531,50 @@ end
 
 `LoopSpec` und `LaneSpec` beschreiben einen Loop, bevor er angelegt ist. Sie enthalten keine IDs von Loops und Lanes, weil es diese erst nach `add_face!` gibt.
 
+#### Geplante Faces
+
+Manche Operationen müssen ein Face teilen und klassifizieren, bevor feststeht, ob es angelegt wird. Der [Blend](blend.md#das-sheet) wählt die Stücke seiner Sheets erst aus, nachdem sie an allen Schnittkurven geteilt sind; lägen sie vorher als Faces in der World, hätte eine Edge zwischen dem Rest eines Trägers und einem Sheet-Stück zwischendurch drei Lanes. Dafür gibt es das Face als Wert:
+
+```
+value class LanePos
+  # Die Stelle einer Lane in den Loops eines Face oder FaceSpec: loops[loop].lanes[index]. Gilt, solange das Face unverändert ist.
+  usize loop
+  usize index
+end
+
+class FaceSpec
+  # Ein Face, bevor es angelegt ist: die Daten, die add_face! außer Shell, Name und blend bekommt.
+  # Invariante wie bei einem angelegten Face (siehe Invarianten): In jedem Loop endet jede Lane an dem Vertex, an dem die nächste
+  # beginnt; ein Loop aus einer Lane ist nur mit einer Ring-Edge erlaubt. Hergestellt vom Aufrufer beim Bauen und von den Methoden
+  # unten, die sie erhalten.
+  Surface surface
+  Facing facing
+  LoopSpec loops[]
+
+  def split(LanePos at_start, LanePos at_end, LaneSpec path[], usize inner_to_new[]) -> (FaceSpec, FaceSpec)
+    # Wie split_face!: path beginnt am Anfang der Lane at_start und endet am Anfang der Lane at_end, beide im selben Loop K.
+    # Erstes Ergebnis: der Bogen von at_start bis vor at_end mit path rückwärts, und die übrigen Loops außer inner_to_new.
+    # Zweites Ergebnis: der Bogen von at_end bis vor at_start mit path, und die Loops inner_to_new (Indizes in loops).
+  end
+
+  def join_loops(LanePos at_start, LanePos at_end, LaneSpec path[]) -> FaceSpec
+    # Wie join_loops!: at_start und at_end liegen in zwei verschiedenen Loops, die mit path in beiden Richtungen zu einem werden.
+  end
+
+  def cut_ring(LoopSpec ring, usize loops_to_new[]) -> (FaceSpec, FaceSpec?)
+    # Wie cut_ring!, mit derselben Regel, wann der Ring nicht trennt (aus surface.periods und den Windungszahlen der PCurves).
+    # Trennt er, ist das zweite Ergebnis das Stück links von ring mit den Loops loops_to_new; sonst ist es leer, und das erste
+    # Ergebnis hat ring in beiden Richtungen als zwei Loops.
+  end
+end
+```
+
+Die Methoden haben dieselben Vorbedingungen und dieselben Ergebnisse wie die gleichnamigen Methoden der World ([Faces teilen](#faces-teilen), [Abläufe der Änderungen](#ablaufe-der-anderungen)), nur ohne IDs: Sie arbeiten auf Folgen von `LaneSpec` statt auf Lanes in Arenas und verändern keine Edge. Beide Varianten teilen deshalb eine Implementierung der Bögen und Loops, die über eine generische Quelle für die Lanes liest. Für die Klassifikation braucht ein FaceSpec die World (die Edges, auf die seine Lanes verweisen); dafür gibt es den Handle `FaceSpecRef` (siehe [Handles](#handles)).
+
+**Kosten:** wie bei der World O(Lanes des Loops + Länge von path + Anzahl der umgehängten Loops), aber ohne Schreibvorgänge in der Arena; Allokationen für die zwei neuen Werte und ihre Loops.
+
+Verworfen: **die Stücke als Faces anlegen und die überzähligen später löschen.** Dann müssten die Sheet-Stücke eigene Kopien der Kontaktkurven bekommen und am Ende mit `merge_edges!` vereinigt werden, wie die Operanden des Booleans, und der Blend bräuchte eine zweite Auswahl auf den Faces. Mit dem FaceSpec wird jedes Stück, das bleibt, genau einmal angelegt.
+
 #### Kopieren eines Bodys
 
 `copy_body!` ist die einzige Methode, die Topologie vervielfältigt. Sie ist rein kombinatorisch: Jedes Objekt wird einmal angehängt, eine Tabelle von alter auf neue ID pro Objektart schreibt die Verweise um. Dass die Kopie dieselben Namen trägt wie das Original, ist innerhalb eines Features erlaubt, wie beim Sheet in Extrude: Eine Kopie ist ein Werkzeug, das verbraucht wird, oder ihre Faces landen in einem anderen Body, und gleichnamige Objekte unterscheidet der Feature-Layer am Ende des Features ([Gleichnamige Objekte unterscheiden](naming.md#gleichnamige-objekte-unterscheiden)). Bleiben Original und Kopie unverändert im Zustand, ist das ein Bug (`DuplicateName`); kein Feature tut das, weil es dann keinen Grund für die Kopie gäbe.
@@ -532,7 +585,7 @@ Verworfen: Geometrie mitkopieren. Geometrie ist unveränderlich und geteilt ([Un
 
 #### Faces teilen
 
-Eine Operation, die Kurven in ein Face einprägt (Boolean, Blend), legt die Edges an und fügt sie dann Kette für Kette mit einer von drei Methoden in das Face ein. Welche, folgt allein daraus, wo die Kette beginnt und endet:
+Eine Operation, die Kurven in ein Face einprägt (Boolean, Blend), legt die Edges an und fügt sie dann Kette für Kette mit einer von drei Methoden in das Face ein. Welche, folgt allein daraus, wo die Kette beginnt und endet. Die Reihenfolge der Ketten und die geometrischen Entscheidungen dazu stehen einmal im Modul [Einprägen](einpraegen.md#ketten-in-ein-face-einfugen), das beide Operationen verwenden:
 
 | Kette | Methode | Ergebnis |
 |---|---|---|
@@ -616,11 +669,11 @@ Die Edges von path liegen danach als Schlitz im Face, beide Lanes im selben Loop
 
 **`reroute_loop!(face, from, to, path)`**, mit K dem Loop von `from`:
 
-1. Vorbedingungen: `to` liegt in K, K gehört zu face; path beginnt am Start-Vertex von `from` und endet am End-Vertex von `to`; jede Edge von path hat höchstens eine Lane.
+1. Vorbedingungen: `to` liegt in K, K gehört zu face; path beginnt am Start-Vertex von `from` und endet am End-Vertex von `to`, oder, wenn die Folge der ganze Loop ist, path ist eine geschlossene Kette; jede Edge von path hat höchstens eine Lane.
 2. Die Lanes von `from` bis `to` (zyklisch, einschließlich) werden mit `drop_lane(lane, cascade = true)` gelöscht, in der Reihenfolge des Loops.
-3. An ihrer Stelle werden die Lanes von path eingefügt.
+3. An ihrer Stelle werden die Lanes von path eingefügt. War die Folge der ganze Loop, sind die Lanes von path der neue Inhalt von K.
 
-Kosten: O(Länge von K + Länge von path).
+Die lokalen Invarianten hält `reroute_loop!` ein; die [Euler-Poincaré-Formel](#euler-poincare) der Shell gilt erst wieder, wenn die Operation auch die Faces auf der anderen Seite der ersetzten Lanes umgebaut hat (im Blend: wenn die Streifen gelöscht und die Sheet-Stücke angelegt sind). `check_topology` prüft sie am Ende der Operation. Kosten: O(Länge von K + Länge von path).
 
 **`merge_vertices!(keep, remove, tol)`:**
 
@@ -855,7 +908,7 @@ class Edge
 end
 ```
 
-`smooth` ist eine gespeicherte Gleichheit der Tangentialebenen, wie ein gemeinsamer Vertex eine gespeicherte Gleichheit von Punkten ist ([Toleranzmodell](toleranzen.md#gleichheit-wird-in-der-topologie-gespeichert)). Eine neue Edge hat `smooth = false`; die Operation setzt es mit `EdgeMut.set_smooth!`, wo sie den tangentialen Anschluss selbst gebaut hat (Kontaktkurven und Eckflächen im [Blend](blend.md#c-anheften), Seitenkanten zwischen tangentialen Stücken eines Profils in [Extrude](operationen.md#extrude), Schnitt-Edges tangentialer Stücke im [Boolean](boolean.md#7-zusammenbauen)). [`EdgeRef.convexity`](face-algorithmen.md#konvexitat-einer-edge) liefert dann `Smooth`, ohne Geometrie auszuwerten. `split_edge!` gibt es an beide Stücke weiter, `merge_edges!` behält das von keep, `copy_body!` kopiert es. Kosten: ein Byte im Verschnitt der Edge, die Größe ändert sich nicht.
+`smooth` ist eine gespeicherte Gleichheit der Tangentialebenen, wie ein gemeinsamer Vertex eine gespeicherte Gleichheit von Punkten ist ([Toleranzmodell](toleranzen.md#gleichheit-wird-in-der-topologie-gespeichert)). Eine neue Edge hat `smooth = false`; die Operation setzt es mit `EdgeMut.set_smooth!`, wo sie den tangentialen Anschluss selbst gebaut hat (Kontaktkurven und Eckflächen im [Blend](blend.md#c7-zusammenbauen), Seitenkanten zwischen tangentialen Stücken eines Profils in [Extrude](operationen.md#extrude), Schnitt-Edges tangentialer Stücke im [Boolean](boolean.md#7-zusammenbauen)). [`EdgeRef.convexity`](face-algorithmen.md#konvexitat-einer-edge) liefert dann `Smooth`, ohne Geometrie auszuwerten. `split_edge!` gibt es an beide Stücke weiter, `merge_edges!` behält das von keep, `copy_body!` kopiert es. Kosten: ein Byte im Verschnitt der Edge, die Größe ändert sich nicht.
 
 Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ring-Edge sind `start` und `end` beide leer. Zur Bedeutung von `tol` siehe [Toleranzmodell](toleranzen.md).
 

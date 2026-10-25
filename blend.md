@@ -1,6 +1,6 @@
 # Blend
 
-Verrundung (Fillet) und Fase (Chamfer) von Kanten, als eine Operation. Blends sind neben dem Boolean die Operation, an der Kernel scheitern: Blends, die nicht bauen, die falsch bauen, die Geometrie verschwinden lassen, Ecken, die nicht schließen, Kappen, die ins Leere laufen. Dieses Dokument legt ein Verfahren fest, das in jedem Fall entweder ein gültiges Ergebnis liefert oder mit einer benannten Ursache an einer benannten Stelle scheitert, und es zählt die Fälle auf, die ohne Fehler bauen müssen ([Fälle](#falle)). Die Geometrie der Blend-Fläche steht in der [Geometrie](geometrie.md#blend), das Attribut am Face in der [Topologie](topologie.md#blend-faces).
+Verrundung (Fillet) und Fase (Chamfer) von Kanten, als eine Operation. Blends sind die Operation, an der Kernel am häufigsten scheitern: Blends, die nicht bauen, die falsch bauen, die Geometrie verschwinden lassen, Ecken, die nicht schließen, Kappen, die ins Leere laufen. Dieses Dokument legt ein Verfahren fest, das in jedem Fall entweder ein gültiges Ergebnis liefert oder mit einer benannten Ursache an einer benannten Stelle scheitert, und es zählt die Fälle auf, die ohne Fehler bauen müssen ([Fälle](#falle)). Die Geometrie der Blend-Fläche steht in der [Geometrie](geometrie.md#blend), das Attribut am Face in der [Topologie](topologie.md#blend-faces).
 
 **Grundsatz:** Ein Blend ist ein Sheet, das in den Body eingenäht wird. Vier Regeln tragen das Verfahren:
 
@@ -9,7 +9,7 @@ Verrundung (Fillet) und Fase (Chamfer) von Kanten, als eine Operation. Blends si
 3. **Flächen wachsen oder schrumpfen bis zum Sheet.** Eine Fläche, die ein Streifen anschneidet, verliert dessen Kante und bekommt den Schnitt mit dem Sheet als neuen Rand. Sie wächst dabei in die Fortsetzung ihrer Surface, nur so weit wie nötig und nie über deren regulären Bereich hinaus.
 4. **Die Auswahl ist kombinatorisch.** Welche Stücke bleiben, folgt aus der Forderung, dass jede Edge genau zwei Lanes hat, ausgehend von dem, was sicher ist.
 
-Manche Kernel dokumentieren dieselbe Struktur in drei Stufen (Blend-Sheet, Schnittdraht mit dem Body, Anheften mit dem Boolean), andere liefern das Blend-Sheet als Teilergebnis, wenn das Anheften scheitert. Ein Blend ändert den Body ganz oder gar nicht ([Fehlschläge](naming.md#fehlschlage)).
+Manche Kernel dokumentieren dieselbe Struktur in drei Stufen (Blend-Sheet, Schnittdraht mit dem Body, Anheften), andere liefern das Blend-Sheet als Teilergebnis, wenn das Anheften scheitert. Hier wird das Sheet direkt in den Body eingenäht ([C Einnähen](#c-einnahen)); dafür verwendet der Blend dieselben Bausteine wie der Boolean ([Einprägen](einpraegen.md)), aber nicht den Boolean. Ein Blend ändert den Body ganz oder gar nicht ([Fehlschläge](naming.md#fehlschlage)).
 
 ## Aufruf
 
@@ -81,8 +81,9 @@ Der Querschnitt gilt je Kette. Die Operation teilt seine Verläufe auf die Edges
 | Träger (Support) | Die Fläche oder Kante, an der der Querschnitt anliegt. Zu Beginn die zwei Faces der Edge; wechselt, wenn die Kontaktkurve eine glatte Kante überquert oder bei einer Klippenkante. |
 | Kontaktkurve (Spring Curve) | Kurve, entlang der der Blend seinen Träger berührt. Auf dem Blend eine PCurve (`contact_pcurve`, siehe [Geometrie](geometrie.md#blend)), auf dem Träger eine PCurve mit demselben Parameter aus `contact`. |
 | Streifen | Das Stück eines Trägers zwischen der verrundeten Edge und der Kontaktkurve. Wird entfernt und durch den Blend ersetzt. |
+| Keil | Das Gebiet zwischen Streifen und Sheet: bei einem konvexen Blend Material, das wegfällt, bei einem konkaven Luft, die Material wird. Was von einer Fläche im Keil liegt, geht verloren. |
 | Streifenbreite | Abstand von der verrundeten Edge zur Kontaktkurve entlang des Trägers, an einer Stelle t die größere der beiden Seiten, für eine Kette das Maximum über die Kette. Alles, was ein Sheet trifft, liegt innerhalb einer Streifenbreite vom Streifen; sie ist das Maß für jede Verlängerung. Nicht die Sehne zwischen den Kontaktpunkten: Die bleibt bei einer spitzen Kante unter dem doppelten Radius, während die Streifenbreite beliebig groß wird. |
-| Sheet | Die Blend-Flächen einer Kette mit ihren Kontaktkurven, bevor sie im Body sind. Geometrie und geplante Loops, noch keine Topologie. |
+| Sheet | Die Stücke der Blend-Flächen aller Ketten einer Runde mit ihren Randkurven, bevor sie im Body sind: Ergebnis von Phase B, ohne Topologie (siehe [Das Sheet](#das-sheet)). Phase C legt die Randkurven als Edges an, die Stücke erst ganz am Ende als Faces. |
 | Querkurve | Querschnitt an einer Stelle t, die Parameterlinie u = t des Blends. Trennt Stücke einer Kette und begrenzt Blends an Eckflächen. |
 | Überlauf | Die Kontaktkurve verlässt den Träger über eine seiner scharfen Kanten, bevor die Kette endet. |
 | Klippenkante (Cliff) | Auflösung eines Überlaufs, bei der die überlaufene Kante bleibt: Die Kugel rollt an ihr entlang, die Kante wird Träger. |
@@ -92,8 +93,8 @@ Der Querschnitt gilt je Kette. Die Operation teilt seine Verläufe auf die Edges
 | Gehrung (Mitre) | Zwei oder mehr Blends gleicher Konvexität, die an einem Vertex nicht tangential zusammentreffen, schneiden sich paarweise in Kurven. Auch an Vertices, an denen scharfe Kanten unverrundet bleiben. |
 | Eckfläche | Fläche an einem Vertex, an dem alle Kanten verrundet werden, mindestens drei, und die Ecke glatt sein soll. |
 | Setback | Abstand vom Vertex, an dem ein Blend mit einer Querkurve endet, damit die Eckfläche Platz hat. |
-| Kreuzende Fläche | Jede Fläche, die für ein Sheet nicht Träger ist und den Streifen oder das Sheet trifft: die Flächen an einem Ende, ein Loch, ein Schlitz, eine Nut, ein Vorsprung, ein anderer Blend. Eine Fläche kann für ein Sheet Träger und für ein anderes kreuzende Fläche sein. |
-| Hinweispunkt | Punkt, an dem eine Kante einer kreuzenden Fläche eine Kontaktkurve kreuzt. Dort beginnt oder endet der Schnitt der Fläche mit dem Sheet; die Verfolgung in Phase B kennt ihn, der Schnitt in Phase C bekommt ihn als `Hints.through`. |
+| Kreuzende Fläche | Jede Fläche, die kein Streifen ist und an einen Streifen grenzt: die Flächen an einem Ende, die Wand eines Lochs, eines Schlitzes, einer Nut oder eines Vorsprungs, ein anderer Blend. Sie wird bis zum Sheet gekürzt oder wächst bis zu ihm ([C5](#c5-neu-beranden)). Eine Fläche kann für ein Sheet Träger und für ein anderes kreuzende Fläche sein. |
+| Hinweispunkt | Punkt, an dem eine Kontaktkurve den Loop ihres Trägers kreuzt, also eine Kante einer kreuzenden Fläche. Dort beginnt oder endet der Schnitt dieser Fläche mit dem Sheet. Phase B findet ihn beim Verfolgen der Kontaktkurve, er wird eine Ecke des Sheets, und der Schnitt in Phase C bekommt ihn als `Hints.through`. |
 
 ## Phasen
 
@@ -101,7 +102,7 @@ Der Querschnitt gilt je Kette. Die Operation teilt seine Verläufe auf die Edges
 |---|---|---|---|
 | A Definition | Edges prüfen, Öffnung, Auslaufpunkte, Ketten bilden, Graph der Ketten und Vertices, Vertices klassifizieren, Runden festlegen | Operation, Face-Algorithmen | lesend |
 | B Geometrie | je Kette die Blend-Flächen bauen, Kontaktkurven auf den Trägern verfolgen, Trägerwechsel und Überläufe auflösen, Enden, Eckflächen; dann Abgleich der Ketten | Geometrie, geometrische Algorithmen | lesend, je Kette unabhängig, Abgleich danach |
-| C Anheften | Sheets gegen den Body und gegeneinander schneiden, Gruppen bilden, einprägen, Stücke auswählen, zusammenbauen | wie der Boolean | C2 lesend parallel, Rest sequentiell |
+| C Einnähen | Rand des Sheets anlegen, Sheets gegen den Body und gegeneinander schneiden, Gruppen bilden, Träger einprägen, kreuzende Flächen neu beranden, Sheet-Stücke auswählen, zusammenbauen | Operation, [Einprägen](einpraegen.md), Face-Algorithmen | C2 lesend parallel, Rest sequentiell |
 | D Prüfen | `check_topology`, in der Entwicklung `deep_check` | Topologie, Auswertung | |
 
 **Runden.** Treffen Ketten verschiedener Konvexität an einem Vertex zusammen, ohne dort auszulaufen, oder überlappen sich ihre Streifen, läuft die Operation in zwei Runden: erst alle Ketten der einen Konvexität durch B, C und D, dann die der anderen auf dem Ergebnis. Die zweite Runde sieht die Blend-Flächen der ersten als gewöhnliche Faces mit glatten Kanten und rollt über sie, wie über jede glatte Kante. Welche Konvexität zuerst kommt, sagt `order`. Das ist nötig, weil eine Ecke gemischter Konvexität kein eindeutiges Ergebnis hat: Manche Kernel verweigern sie in einem Schritt und verlangen die Reihenfolge vom Aufrufer, andere bieten die Reihenfolge als Option an. Ohne gemischte Konvexität gibt es eine Runde, und alle Ketten werden gemeinsam angeheftet.
@@ -113,7 +114,7 @@ Die erste Runde verändert die Edges der zweiten: Die Kappe eines Blends der ers
 Für jede angegebene Edge:
 
 1. **Zwei Lanes mit verschiedenen Faces.** Eine Edge am Rand eines Sheets hat eine Lane: `LaminarEdge`. Eine Edge, deren beide Lanes zum selben Face gehören (ein Schlitz), hat keine zwei Träger: `SlitEdge`. Gehört die Edge zu einer Kette mit `skip_unblendable`, wird sie stattdessen aus der Kette entfernt, ebenso bei `SmoothEdge` in Schritt 2; eine Kette ohne Edges entfällt. Das ist dieselbe Prüfung wie für ausdrücklich gewählte Edges, nur mit anderer Folge, damit das Feature nicht selbst entscheiden muss, ob eine Edge glatt ist.
-2. **Öffnung entlang der Edge.** Ist die Edge als glatt gespeichert (`Edge.smooth`), `SmoothEdge`, ohne zu messen. Sonst `EdgeRef.convexity(t)` an `CONVEXITY_SAMPLES` gleichverteilten Stützstellen über [t0, t1], bei einer NURBS-Kurve zusätzlich an ihren Knoten. **Als null gilt die Öffnung**, wo ihr Winkel mal r höchstens die Toleranz der Edge ist, mit r der Größe des Querschnitts an dieser Stelle (Radius bzw. größerer Abstand): Dort liegen die Kontaktpunkte näher als die Toleranz beieinander, der Blend hat keine Breite. Die Winkelauflösung allein reichte nicht, weil gefittete Träger nur bis auf ihren Fit tangential werden (siehe [Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge)). Die Öffnung ist entlang einer G1-Kante zwischen G1-Flächen eine glatte Funktion von t; zwischen Stützstellen mit verschiedenem Vorzeichen und bei einem lokalen Minimum des Betrags verfeinert der Solver der Numerik die Nullstelle bzw. das Minimum. Drei Ergebnisse: Überall `Smooth`: Es gibt nichts zu verrunden, `SmoothEdge`. Eine Nullstelle im Inneren, ob mit Vorzeichenwechsel (die Edge wechselt von konvex zu konkav) oder als Berührung (die Faces werden in einem Punkt tangential und öffnen sich wieder): ein **Auslaufpunkt**. Die Edge wird dort geteilt (Phase A merkt sich t, Phase C4 führt `split_edge!` aus), beide Teile sind eigene Edges der Kette mit je einheitlicher Konvexität, und beide enden dort mit Auslauf. `Smooth` genau an einem Ende: Auslauf an diesem Vertex. Kernel verlangen einheitliche Konvexität („uniform convexity“) und lehnen den Wechsel ab; bei uns ist er ein Auslauf wie jeder andere. Auslaufen kann nur `Circular`: Bei `Chamfer` halten die Kontaktkurven ihren Abstand, die Fase hätte am Auslauf keine Tiefe und läge auf den Trägern; bei `Conic` zieht sich der Kegelschnitt mit seinen Kontaktpunkten auf einen Punkt zusammen, die Fläche hätte einen Pol ([Geometrie](geometrie.md#blend)). Für beide ist eine Nullstelle der Öffnung `CannotRunOut(edge, t)`; Kernel melden dort für jeden Querschnitt „edge ending at a point tangency“.
+2. **Öffnung entlang der Edge.** Ist die Edge als glatt gespeichert (`Edge.smooth`), `SmoothEdge`, ohne zu messen. Sonst `EdgeRef.convexity(t)` an `CONVEXITY_SAMPLES` gleichverteilten Stützstellen über [t0, t1], bei einer NURBS-Kurve zusätzlich an ihren Knoten. **Als null gilt die Öffnung**, wo ihr Winkel mal r höchstens die Toleranz der Edge ist, mit r der Größe des Querschnitts an dieser Stelle (Radius bzw. größerer Abstand): Dort liegen die Kontaktpunkte näher als die Toleranz beieinander, der Blend hat keine Breite. Die Winkelauflösung allein reichte nicht, weil gefittete Träger nur bis auf ihren Fit tangential werden (siehe [Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge)). Die Öffnung ist entlang einer G1-Kante zwischen G1-Flächen eine glatte Funktion von t; zwischen Stützstellen mit verschiedenem Vorzeichen und bei einem lokalen Minimum des Betrags verfeinert der Solver der Numerik die Nullstelle bzw. das Minimum. Drei Ergebnisse: Überall `Smooth`: Es gibt nichts zu verrunden, `SmoothEdge`. Eine Nullstelle im Inneren, ob mit Vorzeichenwechsel (die Edge wechselt von konvex zu konkav) oder als Berührung (die Faces werden in einem Punkt tangential und öffnen sich wieder): ein **Auslaufpunkt**. Die Edge wird dort geteilt (Phase A merkt sich t, C1 führt `split_edge!` aus), beide Teile sind eigene Edges der Kette mit je einheitlicher Konvexität, und beide enden dort mit Auslauf. `Smooth` genau an einem Ende: Auslauf an diesem Vertex. Kernel verlangen einheitliche Konvexität („uniform convexity“) und lehnen den Wechsel ab; bei uns ist er ein Auslauf wie jeder andere. Auslaufen kann nur `Circular`: Bei `Chamfer` halten die Kontaktkurven ihren Abstand, die Fase hätte am Auslauf keine Tiefe und läge auf den Trägern; bei `Conic` zieht sich der Kegelschnitt mit seinen Kontaktpunkten auf einen Punkt zusammen, die Fläche hätte einen Pol ([Geometrie](geometrie.md#blend)). Für beide ist eine Nullstelle der Öffnung `CannotRunOut(edge, t)`; Kernel melden dort für jeden Querschnitt „edge ending at a point tangency“.
 3. **Querschnitt passt zur Edge.** Das Minimum jedes Verlaufs über die Kette liegt über der [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), sonst `TooSmall`. Das Minimum eines `Smooth`-Verlaufs liegt nicht an einer Stützstelle, der Spline kann dazwischen unterschwingen; geprüft wird die Schranke aus seinem Kontrollpolygon. Ein Radius 0 am Ende einer Kette, wie ihn Kernel erlauben, ist ausgeschlossen: Er erzeugt einen Pol in der Blend-Fläche. Ein Auslauf ist etwas anderes: Dort bleibt der Radius, nur die Breite geht gegen null, und die Fläche bleibt regulär (siehe B).
 
 **Ketten.** Übergebene Ketten, die sich an einem Vertex ineinander fortsetzen (dieselben Bedingungen wie unten für eine weitere Edge: Tangente, Faces, Konvexität), werden vereinigt, mit oder ohne `propagate`. So kann der Aufrufer jede Edge als eigene Kette übergeben, und die Operation stellt die Frage „tangential?“ als einzige ([Jede Frage nur einmal stellen](toleranzen.md#jede-frage-nur-einmal-stellen)). Mit `propagate` wird jede Kette außerdem an beiden Enden fortgesetzt, solange am Vertex genau eine weitere Edge ansetzt, die nicht zur Kette gehört und die folgende Bedingungen erfüllt: Ihre Tangente setzt die der Kette fort (siehe unten), ihre beiden Faces sind die Faces der Kette oder setzen sie tangential fort, und ihre Konvexität ist dieselbe. Alle übrigen Edges am Vertex müssen `Smooth` sein; sie sind dann Trägerwechsel, kein Ende. Ohne diese Bedingungen endet die Kette am Vertex. **Am Auslauf endet die Kette immer**, auch wenn eine Edge tangential weiterführt: Ein Blend, der durch einen Auslaufpunkt hindurchliefe, wäre ein Face, das sich in einem Punkt auf Breite null zusammenzieht, und das ist kein Face, sondern zwei (im Kreuzgewölbe sind die beiden Hälften einer Gratellipse tangential, und trotzdem zwei Ketten). Setzt eine Kette sich in eine Edge einer anderen Kette fort, werden die Ketten vereinigt, wenn ihre Querschnitte am Vertex übereinstimmen, sonst `ChainConflict`. **Tangential** heißt nach der Regel für Richtungen im [Toleranzmodell](toleranzen.md#entscheidungen): Der Winkel zwischen den beiden Tangenten am Vertex mal L ist höchstens die Toleranz des Vertex, mit L = r / cos(φ/2) dem Abstand der Mitte des Querschnitts von der Kante, r der Größe des Querschnitts am Vertex (Radius bzw. der größere Abstand des Chamfers) und φ der Öffnung dort. Um diesen Hebel versetzen sich die Querschnitte der beiden Blends gegeneinander, wenn die Tangenten um den Winkel abweichen; innerhalb der Toleranz passen sie also aufeinander. Untergrenze ist die Winkelauflösung. Eine feste Winkelschwelle entschiede bei großen Radien zu grob und bei kleinen zu fein, und die Winkelauflösung allein (10⁻¹¹ rad) verwürfe Übergänge, die im Sketch tangential gelöst sind, aber nur bis auf die Sketch-Auflösung. Eine Edge, die nur fast tangential anschließt, wird nicht fortgesetzt, weil die beiden Blends an ihr nicht aufeinanderpassen. Was der Anwender als Kette meint, wählt das Feature, nicht die Operation.
@@ -170,9 +171,9 @@ Ist keine erlaubte Auflösung möglich, scheitert die Operation mit `Overflow(ed
 - **Kerbe:** Das Sheet läuft auf der Surface von L weiter, über e′ hinaus. Der Streifen auf L endet an e′. C ist von jetzt an eine kreuzende Fläche und wächst oder schrumpft in Phase C bis zum Sheet: Sie schrumpft, wenn das Sheet die Fläche hinter einer Kante gleicher Konvexität trifft (die Rückwand einer schmalen Fläche verliert ihren oberen Rand), und wächst, wenn es hinter einer Kante entgegengesetzter Konvexität liegt (der Boden am Fuß einer zu niedrigen Wand wächst unter den Blend). Hinter e′ liegt die Kontaktkurve auf der Fortsetzung der Surface von L (siehe [Verlängern](#verlangern)). Das ist die Auflösung, die auch andere Systeme verwenden.
 - **Klippenkante:** Das Sheet wird bei t geteilt; das nächste Stück hat als Träger die Kante e′ (`BlendSupport.Curve`), der Querschnitt berührt die Kurve statt einer Fläche, die andere Seite bleibt. Der Drehsinn `center` des neuen Trägers wird bei t aus der Mitte M des vorigen Stücks abgelesen, dem Fußpunkt P auf e′ und der Normale des anderen Trägers ([BlendSupport](geometrie.md#blend)): Die Mitte läuft stetig weiter, und ein Face, aus dessen `facing` die Seite folgen könnte, gibt es für eine Kurve nicht. Die Kugel rollt entlang e′, solange die Richtung von ihrem Fußpunkt auf e′ zu ihrer Mitte zwischen den Normalen von L und C liegt, also im Luftkeil der Kante. Erreicht sie die Normale von C, berührt die Kugel C, und der Träger wechselt zu C. Das ist auch die Regel anderer Kernel: Ein Blend darf einer Kante nicht folgen, wenn er auf die Fläche dahinter rollen könnte, sonst würde ein konvexer Blend Material hinzufügen.
 
-**B3 Stücke.** Nach den Ereignissen besteht die Blend-Fläche einer Edge aus Stücken mit je festen Trägern. Jedes Stück ist ein Face des Sheets, auf einer eigenen `BlendSurface` oder einem gefalteten analytischen Typ. Benachbarte Stücke teilen eine Querkurve als Edge. Alle Stücke einer Edge heißen `Blend [Edge]` (siehe Namen).
+**B3 Stücke.** Nach den Ereignissen besteht die Blend-Fläche einer Edge aus Stücken mit je festen Trägern. Jedes Stück wird ein `SheetPiece` des Sheets (siehe [Das Sheet](#das-sheet)), auf einer eigenen `BlendSurface` oder einem gefalteten analytischen Typ. Benachbarte Stücke teilen eine Querkurve als Edge. Alle Stücke einer Edge heißen `Blend [Edge]` (siehe Namen).
 
-**B4 Enden.** Endet eine Kette an einem Vertex mit scharfer Öffnung, muss das Sheet so weit reichen, dass die Flächen am Vertex es in Phase C schneiden können. Wie weit, hängt von der Lage der Kappe ab: Steht sie senkrecht zur Kante (die Innenkante eines Winkelstücks, der Grat zweier Rohre auf dem Boden), ist der Kappen-Schnitt der Querschnitt am Ende, und das Sheet braucht nichts darüber hinaus; steht sie schräg (die Endkappe eines Rohrs, das ein anderes durchstößt), liegen die Hinweispunkte jenseits des Kettenendes. Die Blend-Fläche reicht ohnehin über das Ende hinaus, weil Kante, Träger und Verlauf fortgesetzt sind ([Verlängern](#verlangern)); zu bestimmen ist nur, wo die Kappe sie schneidet. Dafür werden die Kontaktkurven über das Ende hinaus verfolgt, bis sie den Loop des Trägers kreuzen, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten weit; diese Kreuzungen sind die Hinweispunkte der Kappe. Kreuzt die Kontaktkurve innerhalb dieser Grenze keinen Loop (die nächste Kante am Vertex ist fast tangential zur Kette, die Kappe stünde fast parallel zum Sheet): `NoCap(vertex)`. Endet der Bereich der Blend-Fläche vorher, weil die Kante endet, ein Träger sich faltet oder es keinen Querschnitt mehr gibt: `CannotExtend(what, why)`. Dasselbe gilt für Gehrungen. Kernel verlängern an dieser Stelle Blend und kappende Flächen ebenso.
+**B4 Enden.** Endet eine Kette an einem Vertex mit scharfer Öffnung, muss das Sheet so weit reichen, dass die Flächen am Vertex es in Phase C schneiden können. Es reicht deshalb an jeder Kappe und Gehrung `BLEND_EXTENSION_LIMIT` Streifenbreiten über das Kettenende hinaus, mit einer Querkurve `Free` als Ende, oder bis dorthin, wo der Bereich der Blend-Fläche vorher endet. Auch wenn die Kappe senkrecht zur Kante steht (die Innenkante eines Winkelstücks, der Grat zweier Rohre auf dem Boden) und der Kappen-Schnitt der Querschnitt am Ende ist: So liegt jeder Schnitt im Inneren des Sheets und nicht auf seinem Rand, und das Stück jenseits der Kappe fällt in C6 weg. Steht die Kappe schräg (die Endkappe eines Rohrs, das ein anderes durchstößt), liegen die Hinweispunkte jenseits des Kettenendes. Die Blend-Fläche reicht ohnehin über das Ende hinaus, weil Kante, Träger und Verlauf fortgesetzt sind ([Verlängern](#verlangern)); zu bestimmen ist nur, wo die Kappe sie schneidet. Dafür werden die Kontaktkurven über das Ende hinaus verfolgt, bis sie den Loop des Trägers kreuzen, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten weit; diese Kreuzungen sind die Hinweispunkte der Kappe. Kreuzt die Kontaktkurve innerhalb dieser Grenze keinen Loop (die nächste Kante am Vertex ist fast tangential zur Kette, die Kappe stünde fast parallel zum Sheet): `NoCap(vertex)`. Endet der Bereich der Blend-Fläche vor den Hinweispunkten, weil die Kante endet, ein Träger sich faltet oder es keinen Querschnitt mehr gibt: `CannotExtend(what, why)`. Dasselbe gilt für Gehrungen. Kernel verlängern an dieser Stelle Blend und kappende Flächen ebenso.
 
 **B5 Eckflächen** (Ecke nach der Tabelle in A, Querschnitte Circular oder Conic):
 
@@ -181,46 +182,239 @@ Ist keine erlaubte Auflösung möglich, scheitert die Operation mit `Overflow(ed
 
 Eckflächen heißen `Corner [Vertex]` und tragen `BlendKind.Corner`. Bei einer Gehrung entsteht keine Eckfläche; die Sheets schneiden sich paarweise in Phase C. Bei einer regelmäßigen Pyramide mit gleichen Radien treffen sich die Gehrungen aller Seitenkanten in einem Punkt auf der Achse; bei einer unregelmäßigen tun sie das nicht, und zwischen zwei Dreifachpunkten bleibt ein kurzer First aus dem Schnitt zweier nicht benachbarter Sheets. Beides ergibt sich aus den Schnitten, ohne Regel. Bei verschiedenen Radien endet die Gehrung auf der Kontaktkurve des kleineren Blends, der Rest ist Kappe am größeren.
 
-**B6 Abgleich der Ketten.** Nach B1 bis B5 werden die Kontaktkurven aller Ketten je Träger gegeneinander geschnitten, in (u, v). Kreuzen sich zwei Kontaktkurven verschiedener Ketten auf demselben Face, überlappen sich ihre Streifen, auch wenn keine die verrundete Edge der anderen überquert (zwei Edges einer schmalen Fläche, beide verrundet, mit Radien zwischen der halben und der ganzen Breite; die beiden Grate zweier Rohre über dem Scheitel des größeren, wenn die Radien nahe beieinander liegen). Gleiche Konvexität: Phase C schneidet die Sheets, Kerbe zwischen Blends. Verschiedene: Rundenaufteilung, zurück zu A. Dieser Schritt ist der einzige in B, der die Ketten gemeinsam sieht.
+**B6 Abgleich der Ketten.** Nach B1 bis B5 werden die Kontaktkurven aller Ketten je Träger gegeneinander geschnitten, in (u, v). Kreuzen sich zwei Kontaktkurven verschiedener Ketten auf demselben Face, überlappen sich ihre Streifen, auch wenn keine die verrundete Edge der anderen überquert (zwei Edges einer schmalen Fläche, beide verrundet, mit Radien zwischen der halben und der ganzen Breite; die beiden Grate zweier Rohre über dem Scheitel des größeren, wenn die Radien nahe beieinander liegen). Jede Kreuzung wird eine Ecke beider Kontaktkurven ([Das Sheet](#das-sheet)); an ihr beginnt der Schnitt der beiden Sheets. Gleiche Konvexität: Phase C schneidet die Sheets, Kerbe zwischen Blends. Verschiedene: Rundenaufteilung, zurück zu A. Dieser Schritt ist der einzige in B, der die Ketten gemeinsam sieht.
 
-### C Anheften
+### Das Sheet
 
-Das ist der [Boolean](boolean.md) mit den Sheets als Werkzeug und einer anderen Auswahl. Alle Sheets einer Runde werden gemeinsam angeheftet.
+Was Phase B für eine Runde liefert und Phase C einnäht: alle Stücke aller Ketten mit ihren Randkurven, noch ohne Topologie. Bis hierhin ist der Body unverändert.
 
-**C1 Kandidaten.** Für jedes Sheet-Face die Bounding Box aus Surface und Parameterbereich, für jedes Face des Bodys die Box aus der [Auswertung](auswertung.md#bounding-boxes), räumlicher Index wie in [Phase 1 des Booleans](boolean.md#1-vorsortieren). Kandidaten sind alle Paare (Sheet-Face, Face des Bodys) mit überlappenden Boxen, alle Paare von Sheet-Faces verschiedener Ketten oder verschiedener Edges mit überlappenden Boxen, und immer: die Träger jedes Stücks und alle Faces an den Vertices, an denen Ketten mit Kappe oder Gehrung enden.
+```
+class Sheet
+  SheetPiece pieces[]           # Die Stücke jeder Edge (B3) und die Eckflächen (B5), nach Ketten, dann Edges, dann Stücken geordnet
+  SheetCurve curves[]           # Die Randkurven aller Stücke, jede einmal; benachbarte Stücke teilen sie
+  SheetCorner corners[]         # Die Enden der Randkurven, jede Stelle einmal
+end
 
-**C2 Schnitte**, in eine `IntersectionTable` wie in den Phasen [2](boolean.md#2-ereignisse) und [3](boolean.md#3-schnittkurven) des Booleans, jedes Paar einmal, parallel:
+class SheetPiece
+  BlendCell cell                # Woraus das Stück stammt, für Namen und Fehler
+  Surface surface               # BlendSurface, ein gefalteter analytischer Typ oder das CornerPatch einer Eckfläche
+  Facing facing                 # Aus der Konvexität, siehe unten
+  BlendKind blend               # Section mit dem Anteil des Querschnitts dieser Edge, bzw. Corner
+  SheetLoop loops[]             # Der Rand in Durchlaufrichtung, das Stück liegt links, von der Seite seiner Normale gesehen, wie bei
+                                # einem Loop. Ein Loop, außer an einer geschlossenen Kette: dort zwei, je Seite ein Ring.
+end
 
-- **Sheet gegen Träger:** kein numerischer Schnitt. Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve aus Phase B ist der Schnitt, mit Curve und beiden PCurves im selben Parameter.
-- **Sheet gegen kreuzende Fläche:** `Surface.intersect` der [geometrischen Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces) zwischen der Blend-Surface und der Surface der kreuzenden Fläche, mit dem Suchbereich aus [Verlängern](#verlangern): das Sheet-Stück, an einem Kettenende bis `BLEND_EXTENSION_LIMIT` Streifenbreiten über das Ende hinaus, und die kreuzende Fläche bis `BLEND_EXTENSION_LIMIT` Streifenbreiten über ihr Face hinaus, denn genau dorthin wächst sie. Als `Hints.through` bekommt der Schnitt die Hinweispunkte aus B, denn dort muss der Ast beginnen und enden. Endet ein Ast, den der Blend braucht, in einem Punkt `Boundary(limit)` mit Grund (ein ungetrimmtes NURBS-Patch, dessen Fortsetzung sich vor dem Sheet faltet): `CannotExtend(what, why)`. Ein Ende auf dem Rand des Sheet-Stücks selbst ist kein solches: Beim Kegelschnitt endet der Bereich der Blend-Fläche in v an den Kontaktkurven (`NoSection`, siehe [Blend in der Geometrie](geometrie.md#blend)), und ein Ast, der dort ankommt, verlässt das Sheet-Stück, wie er es an einer Kontaktkurve eines Kreises auch täte. Endet er am Rand des Suchbereichs, bevor er die Hinweispunkte verbindet: `NoCap(vertex)` an einem Kettenende, sonst `Attach(IntersectionFailed)`. Konvergiert der Schnitt nicht: `IntersectionFailed`.
-- **Sheet gegen Sheet:** ebenso, zwischen Stücken verschiedener Ketten oder verschiedener Edges, deren Boxen sich überlappen. Das sind Gehrungen, auch zwischen nicht benachbarten Blends an einer Ecke, und überlappende Streifen.
+class SheetLoop
+  SheetUse uses[]
+end
 
-**C3 Gruppen.** Wie [Phase 4 des Booleans](boolean.md#4-gruppieren): Kandidaten sind die Enden aller Schnittstücke, die Hinweispunkte, die Kreuzungen von Schnittkurven auf derselben Fläche (der Punkt, an dem eine Gehrung eine kreuzende Fläche trifft), die Vertices des Bodys im Bereich, die Auslaufpunkte und die Ecken der Eckflächen; was innerhalb der Toleranzen zusammenfällt, wird ein Vertex, dessen Toleranz alle Mitglieder umfasst, über der Obergrenze `ToleranceExceeded`. Eine Kontaktkurve, die innerhalb der Toleranz auf einer vorhandenen Kante liegt, wird dieser Kante zugeordnet statt eine neue zu werden: So verschwindet ein Face, dessen Breite genau dem Radius entspricht, sauber, statt ein Face der Breite null zu hinterlassen. Kernel scheitern an genau diesem Fall (Radius 10 am Würfel der Kante 10). Das ist eine Entscheidung über Kurven, nicht über Punkte, dieselbe wie die aufliegenden Abschnitte des Booleans ([Aufliegende Gebiete](boolean.md#aufliegende-gebiete)).
+value class SheetUse
+  usize curve                   # Index in curves
+  Direction direction           # Along: Der Loop durchläuft die Curve in Richtung steigender Parameter
+  PCurve pcurve                 # Die Curve auf surface dieses Stücks, im Parameter der Curve
+end
 
-**C4 Einprägen.** Das allgemeine Einprägen des Booleans ([Phase 5](boolean.md#5-einpragen)), nicht nur „Streifen und Rest“, denn Streifen überlappen sich, Löcher unterbrechen Kontaktkurven, und eine Fläche kann zugleich Träger und kreuzende Fläche sein:
+class SheetCurve
+  Curve curve
+  f64 t0
+  f64 t1
+  usize? start                  # Ecke am Anfang, Index in corners; beide leer bei einer geschlossenen Kurve ohne Ecke
+  usize? end
+  f64 tol                       # Größte Abweichung zwischen curve und ihren PCurves, aus den Fits, mindestens die lineare Auflösung
+  SheetCurveKind kind
+end
 
-1. **Edges teilen.** Vorhandene Edges an den Gruppen, die auf ihnen liegen, mit `split_edge!` am Vertex der Gruppe: die Kanten der Loops an den Hinweispunkten, die Edges an den Auslaufpunkten aus A.
-2. **Neue Edges anlegen** mit `add_edge!`: Kontaktkurven, Schnitte mit kreuzenden Flächen, Gehrungen, Querkurven, Verbindungskurven der Eckflächen, mit den Vertices der Gruppen.
-3. **Faces des Bodys teilen** entlang aller Ketten neuer Edges, die durch sie laufen, in der Reihenfolge von [Phase 5 des Booleans](boolean.md#5-einpragen): eine Kette von einem Loop zu einem anderen mit `join_loops!` (ein Loch, das die Kontaktkurve unterbricht: erst die Verbindung vom Rand zum Loch, dann die Teilung), eine Kette von Rand zu Rand mit `split_face!`, eine geschlossene Kette, die keinen Loop berührt, mit `cut_ring!`, ob mit Windungszahl 0 oder nicht (die Kontaktkurve eines Rings auf einem Zylinder, siehe [Faces teilen](topologie.md#faces-teilen)). Welche Loops in welches Stück fallen und an welcher Stelle eines Loops eine Kette ansetzt, entscheidet der Blend wie der Boolean (`classify_against` der Face-Algorithmen, die Tangenten in (u, v) an einem mehrfach besuchten Vertex). Ein Träger zerfällt so in Streifen (ein Stück je Blend, der ihn berührt, und Stücke, die zu zwei Streifen gehören, wo diese sich überlappen) und Rest; eine kreuzende Fläche in die Stücke, die der Schnitt mit dem Sheet trennt.
-4. **Kreuzende Flächen neu beranden.** Jede Kante eines Streifens, die nicht die verrundete Edge und nicht eine Kontaktkurve ist, gehört auf ihrer anderen Seite entweder zu einem anderen Streifen (dann verschwindet sie mit beiden, und die Lücke schließt in Schritt 6 eine Gehrung) oder zu einer kreuzenden Fläche C: der Bogen eines Lochs, die Kante einer Nut, die Kante zur Fläche am Ende der Kette, die überlaufene Kante e′ bei einer Kerbe. Diese Kante geht mit dem Streifen verloren und hinterlässt im Loop von C eine Lücke zwischen zwei Hinweispunkten. Geschlossen wird sie mit `reroute_loop!` durch die Kette von Schnittstücken aus C2, die auf C zwischen denselben Punkten läuft: der Schnitt von C mit dem Sheet, an einer Gehrung der Schnitt mit dem einen Sheet bis zum Gehrungspunkt und dann der mit dem anderen. Ob C dabei kleiner wird (ein Loch unter einem konvexen Blend endet tiefer, der Deckel eines Quaders verliert seine Ecke) oder größer (ein Loch im Boden unter einem konkaven Blend wächst durch den Blend hindurch, der Deckel eines Winkelstücks bekommt die ausgefüllte Ecke dazu), entscheidet die Lage der Schnittkurve, nicht eine Fallunterscheidung. Ergibt das Neuberanden eine leere oder umgestülpte Region (die Schnittkurve liegt jenseits des gegenüberliegenden Rands von C, z. B. der Boden eines Sacklochs, das flacher ist als der Blend), ist C **verbraucht** und wird gelöscht, mit allen Faces, die nur noch über verbrauchte Faces mit dem Body verbunden sind. Das ist auch die Regel anderer Kernel, Topologie zu löschen, die der Blend vollständig überdeckt, mit dem Unterschied, dass bei uns ein Loch, das den Blend erreicht, immer erhalten bleibt und sich auf der Blend-Fläche öffnet.
-5. **Sheets teilen** entlang aller Schnittkurven aus C2, die durch sie laufen, mit denselben Regeln in (u, v) des Sheets, noch auf den geplanten Loops.
-6. Die Lücken aus Schritt 4, deren andere Seite ein Streifen war, haben nach Schritt 5 ihre Gehrungskurven; sie entstehen beim Zusammenbau als Edges zwischen Sheet-Stücken.
+enum SheetCurveKind
+  Contact(FaceId support, PCurve on_support)
+    # Der Blend berührt das Face support entlang der Kurve tangential: eine Kontaktkurve (B2) oder die Verbindungskurve einer
+    # Eckfläche (B5). on_support im Parameter der Curve. Die Kurve liegt im Face support, ihre Enden auf seinem Rand oder im Inneren.
+  OnEdge(EdgeId edge)
+    # Die Kurve ist ein Stück einer vorhandenen Edge, im Parameter von deren Curve: an einer Klippenkante (B2) und dort, wo eine
+    # Kontaktkurve innerhalb der Toleranz auf einer Kante ihres Trägers liegt (crossings meldet dann einen Treffer mit t1 > t0).
+  Cross
+    # Querkurve, eine Parameterlinie u = const des Blends: zwischen zwei Stücken derselben Kette und zwischen Blend und Eckfläche
+  Free
+    # Rand, der an kein Face des Bodys grenzt: das Ende eines Sheets jenseits einer Kappe oder Gehrung (B4) und das Stück einer
+    # Kontaktkurve, auf dem sie ihren Träger verlassen hat (über einem Loch, jenseits einer Kerbe, jenseits eines Kettenendes).
+    # Ein Stück, das an einer solchen Kurve liegt, bleibt nie (C6).
+end
 
-**C5 Auswahl.** Welche Stücke bleiben, ergibt sich kombinatorisch aus der Forderung, dass jede Edge am Ende genau zwei Lanes entgegengesetzter Laufrichtung hat. Sicher ist:
+class SheetCorner
+  Vec3 position
+  f64 tol                       # Abweichung der Kurven, die hier enden, mindestens die lineare Auflösung
+  CornerOn on
+end
 
-- Die **Streifen** der Träger gehen weg (sie enthalten die verrundete Edge).
-- Der **Rest jedes Trägers** und jede **neu berandete kreuzende Fläche** bleiben.
+enum CornerOn
+  Nothing                       # Liegt auf keinem Objekt des Bodys: Ecke am Rand der Verlängerung, Kreuzung zweier Kontaktkurven
+                                # verschiedener Ketten im Inneren eines Face (B6), Berührpunkt einer Kugelecke (B5)
+  Vertex(VertexId vertex)       # Ein Vertex des Bodys: Auslauf an einem Vertex, Kreuzung einer Kontaktkurve durch einen Vertex ihres Trägers
+  Edge(EdgeId edge, f64 t)      # Im Inneren einer Edge des Bodys: ein Hinweispunkt (B2, B4) oder ein Auslaufpunkt auf der verrundeten Edge (A)
+end
+```
 
-Von dort wird über die Edges weitergegeben, bis nichts mehr zu entscheiden ist, wie in [Phase 6 des Booleans](boolean.md#6-klassifizieren):
+**So entstehen die Randkurven.** Die Kontaktkurven aus B2 werden an jeder ihrer Kreuzungen mit dem Loop des Trägers geteilt (an Hinweispunkten, an Trägerwechseln, wo sie ihren Träger verlassen oder auf eine Kante aufliegen) und an jeder Kreuzung mit der Kontaktkurve einer anderen Kette (B6). Jedes Stück bekommt seine Art: `Contact` im Träger, `OnEdge` auf einer Kante, `Free` außerhalb. Liegt eine Kontaktkurve über einen Vertex hinweg auf dem Rand, wird sie auch dort geteilt, damit jedes Stück `OnEdge` auf genau einer Edge liegt. Eine Kontaktkurve, die auf einer vorhandenen Kante liegt, wird diese Kante, statt eine neue zu werden: So verschwindet ein Face, dessen Breite genau dem Radius entspricht, sauber, statt ein Face der Breite null zu hinterlassen. Kernel scheitern an genau diesem Fall (Radius 10 am Würfel der Kante 10). Das ist eine Entscheidung über Kurven, nicht über Punkte, und sie fällt einmal, in B2.
 
-- Ein bleibendes Stück verlangt an jeder seiner Edges genau eine Partner-Lane mit entgegengesetzter Laufrichtung. Gibt es unter den noch offenen Lanes der Edge genau eine solche, bleibt deren Stück. Am Rest eines Trägers ist das das Sheet-Stück an der Kontaktkurve; an einer neu berandeten Fläche das Sheet-Stück auf der Seite, auf der die Richtungen passen; an einer Gehrung das Stück des anderen Sheets. Zwei Stücke derselben Surface auf beiden Seiten einer Kurve durchlaufen sie gegenläufig, deshalb passt immer nur eines von beiden.
-- Ein Stück, an dessen Edge alle anderen Lanes zu entfernten Stücken gehören, wird entfernt. So gehen weg: das Sheet-Stück innerhalb eines Lochs (Luft auf beiden Seiten), das Stück unter einem Vorsprung, der bis zum Blend verlängert wurde (Material auf beiden Seiten), die Stücke jenseits einer Gehrung, die in den Keil des anderen Blends ragen, und die Verlängerung eines Sheets jenseits seiner Kappe.
-- Bleibt ein Sheet-Stück unentschieden, weil es nur an unentschiedene Stücke grenzt, entscheidet ein Punkt-im-Body-Test gegen den Body **vor** der Operation an einem inneren Punkt beider Seiten: Ein Stück eines konvexen Blends bleibt, wenn beide Seiten im Material lagen (es trennt bleibendes von entferntem Material), eines konkaven, wenn beide in der Luft lagen. Löcher und Vorsprünge entscheidet immer die Weitergabe, weil sie an kreuzenden Flächen liegen; der Test ist nur für Inseln aus Sheet-Stücken zwischen Gehrungen.
-- Bleibt eine Kante mit einer oder drei Lanes, ist das Ergebnis nicht mannigfaltig: `NotManifold`.
+**Orientierung.** Die Normale einer `BlendSurface` zeigt von der Mitte des Querschnitts weg, zur verrundeten Kante hin ([Normale und Sinn von v](geometrie.md#blend)). Bei einem konvexen Blend liegt das Material auf der Seite der Mitte, also `facing = Outward`; bei einem konkaven auf der Seite der Kante, also `Inward`. Bei einem gefalteten Typ folgt das Facing aus demselben Vergleich mit dessen Normale; eine Eckfläche hat `Outward` (B5). Die Richtungen der Loops folgen aus dem Facing.
 
-Die **Orientierung der Sheet-Stücke** steht vorher fest, aus der Konvexität: Die Normale einer `BlendSurface` zeigt von der Mitte des Querschnitts weg, zur verrundeten Kante hin ([Normale und Sinn von v](geometrie.md#blend)). Bei einem konvexen Blend liegt das Material auf der Seite der Mitte, also `facing = Outward`; bei einem konkaven auf der Seite der Kante, also `Inward`. Bei einem gefalteten Cylinder oder Torus folgt das Facing aus demselben Vergleich mit dessen Normale. Die Laufrichtungen der Lanes ergeben sich dann aus dem Facing und der Richtung der Edges ([Invarianten](topologie.md#invarianten)).
+**Der Keil** eines Stücks ist das Gebiet zwischen dem Streifen und dem Stück: bei einem konvexen Blend das Material, das wegfällt, bei einem konkaven die Luft, die Material wird. Die **Seite der Kante** eines Stücks ist die Seite, auf der sein Keil liegt: die Richtung seiner orientierten Normale bei einem konvexen Blend, die Gegenrichtung bei einem konkaven. Ketten einer Runde haben dieselbe Konvexität, also gilt für alle Stücke einer Runde dieselbe Regel.
 
-**C6 Zusammenbauen.** Die bleibenden Sheet-Stücke werden mit `add_face!` in die Shell des Trägers gelegt (Träger beider Seiten liegen immer in derselben Shell, weil sie eine Edge teilen), mit `blend = Section` und dem Anteil des Querschnitts ihrer Edge, Eckflächen mit `Corner` ([`add_face!`](topologie.md#world)); die PCurves der Lanes hat `align_loop` der [geometrischen Algorithmen](geometrische-algorithmen.md#ausrichten-eines-loops) ausgerichtet. Streifen, verworfene Sheet-Stücke und verbrauchte Faces werden mit `remove_face!` gelöscht, die verrundeten Edges damit und kaskadierend die Vertices ohne Edges ([Löschen](topologie.md#loschen)); ein Auslauf-Vertex behält seine Kontaktkurven und bleibt. `regroup_shells!` ordnet, falls eine Shell zerfallen ist, was nur bei verbrauchten Faces geht. **Glatte Edges:** Mit `EdgeMut.set_smooth!` werden als glatt festgehalten: jede Kontaktkurve an einem Träger, der eine Fläche ist (an einer Klippenkante berührt der Blend eine Kurve, und die Edge bleibt scharf), jede Querkurve zwischen zwei Stücken desselben Blends oder zwischen den Blends tangential anschließender Edges einer Kette, und jede Edge zwischen einer Eckfläche und ihren Nachbarn (Kugel oder [Eckfläche](geometrische-algorithmen.md#eckflache-eines-blends)). Gehrungen, Kappen und die Schnitte mit kreuzenden Flächen bleiben scharf. Dann die Namen (unten).
+### C Einnähen
+
+Phase C näht das Sheet in den Body ein. Was sich am Body ändert, folgt aus den vier Regeln am Anfang:
+
+- Jeder Träger verliert seinen **Streifen** und hat danach die Kontaktkurve als Rand.
+- Jede **kreuzende Fläche** verliert, was von ihr im Keil liegt, und wächst, wo ihr bis zum Sheet etwas fehlt. In beiden Fällen ersetzt der Schnitt mit dem Sheet den Teil ihres Rands, der am Streifen lag. Kanten zwischen zwei kreuzenden Flächen enden danach am Sheet: gekürzt, wo sie das Sheet durchstoßen, verlängert, wo sie vorher im Streifen endeten.
+- Was danach nur noch über verlorene Faces mit dem Body verbunden ist, ist **verbraucht**.
+- Vom Sheet bleiben die Stücke, die die entstandenen Ränder schließen.
+
+Die Sheet-Stücke werden erst in C7 Faces. Bis dahin sind sie [geplante Faces](topologie.md#geplante-faces) (`FaceSpec`). Ihre Randkurven sind dagegen ab C1 Edges der World: So teilen Body und Sheet dieselben Edges, und die [Face-Algorithmen](face-algorithmen.md#angelegte-und-geplante-faces) klassifizieren an einem Sheet-Stück wie an einem Face. Geschrieben wird in die Arbeitskopie der World; scheitert der Blend, wird sie verworfen ([Fehlschläge](naming.md#fehlschlage)).
+
+| Schritt | Was | Bausteine | Parallel |
+|---|---|---|---|
+| C1 Rand anlegen | Ecken und Randkurven des Sheets als Vertices und Edges, Edges des Bodys an den Ecken teilen, Sheet-Stücke als FaceSpec | `add_vertex!`, `add_edge!`, [`split_edges!`](einpraegen.md#edges-teilen) | sequentiell |
+| C2 Schnitte | erst Ereignisse niedriger Dimension, dann Schnittkurven Sheet × Face, ihre Kreuzungen, Sheet × Sheet | Face-Algorithmen, [geometrische Algorithmen](geometrische-algorithmen.md) | lesend, Ergebnisse in fester Reihenfolge |
+| C3 Gruppen | alle Punkte zu Vertices | [Punkte gruppieren](einpraegen.md#punkte-gruppieren) | sequentiell |
+| C4 Einprägen | Edges an den Gruppen teilen, Träger an ihren Kontaktkurven teilen, Streifen bestimmen | `split_edges!`, [`imprint_face!`](einpraegen.md#ketten-in-ein-face-einfugen) | sequentiell |
+| C5 Neu beranden | kreuzende Flächen bis zum Sheet kürzen oder wachsen lassen, verlorene Faces bestimmen | `reroute_loop!` | sequentiell |
+| C6 Sheet-Stücke auswählen | Sheet-Stücke an ihren Schnitten teilen, die bleibenden kombinatorisch wählen | `imprint_spec` | sequentiell |
+| C7 Zusammenbauen | verlorene Faces löschen, Sheet-Stücke anlegen, Reste löschen, glatte Edges | `remove_face!`, `add_face!`, `remove_edge!` | sequentiell |
+
+Alle Ketten einer Runde werden gemeinsam eingenäht. Alle geometrischen Antworten der Phase stehen in einer Tabelle, jede Frage genau einmal ([Jede Frage nur einmal stellen](toleranzen.md#jede-frage-nur-einmal-stellen)):
+
+```
+class SewTable
+  SewPoint points[]             # Alle Punkte: die Ecken des Sheets (gleicher Index wie Sheet.corners), dann die Punkte aus C2
+  SewCut cuts[]                 # Die Schnittkurven aus C2
+  PointGroups groups            # C3, über points und die vorhandenen Vertices in ihrer Nähe
+end
+
+class SewPoint
+  Vec3 position
+  f64 tol
+  SewCarrier on[]               # Wo der Punkt liegt; meist zwei Träger, z. B. eine Edge des Bodys und das Innere eines Sheet-Stücks
+end
+
+enum SewCarrier
+  OnVertex(VertexId vertex)                      # Ein Vertex: des Bodys oder einer Ecke des Sheets (C1)
+  OnEdge(EdgeId edge, f64 t)                     # Im Inneren einer Edge: des Bodys oder einer Randkurve des Sheets
+  Beyond(VertexId vertex, EdgeId edge, f64 t)    # Auf der Fortsetzung von edge über ihren Vertex vertex hinaus, bei t
+  OnPiece(usize piece, Vec2 uv)                  # Im Inneren eines Sheet-Stücks, Index in Sheet.pieces
+  OnFace(FaceId face, Vec2 uv)                   # Auf der Surface eines Face des Bodys, im Face oder in ihrer Fortsetzung
+end
+
+class SewCut
+  usize piece                   # Das Sheet-Stück, auf dem der Schnitt liegt
+  SewOther other                # Womit es geschnitten ist
+  Curve curve
+  PCurve on_piece               # Auf der Surface des Stücks, im Parameter von curve
+  PCurve on_other               # Auf der Surface von other
+  f64 t0
+  f64 t1
+  BranchEnds ends               # Index in points
+  Contact contact
+  f64 deviation                 # Aus dem Ast, siehe Ergebnis in den geometrischen Algorithmen
+  DomainLimit? limit            # Gesetzt, wenn der Ast hier an einem Ende des Bereichs einer Surface endet (Boundary(limit))
+end
+
+enum SewOther
+  Face(FaceId face)             # Ein Face des Bodys, das für das Stück nicht Träger ist
+  Piece(usize piece)            # Ein Sheet-Stück einer anderen Kette oder einer anderen Edge
+end
+```
+
+#### C1 Rand anlegen
+
+1. **Ecken:** Für jede Ecke des Sheets ein Vertex, bei `CornerOn.Vertex` der vorhandene, sonst `add_vertex!` an ihrer Lage mit ihrer Toleranz.
+2. **Edges des Bodys teilen:** [`split_edges!`](einpraegen.md#edges-teilen) an jeder Ecke mit `CornerOn.Edge`, mit ihrem Vertex: die Kanten der Träger an den Hinweispunkten, die verrundeten Edges an den Auslaufpunkten aus A, die Enden der Stücke `OnEdge`. Das stellt keine neue geometrische Frage: Die Stellen hat B2 bestimmt, und die Edges des Bodys und die Randkurven des Sheets teilen sich danach die Vertices.
+3. **Randkurven:** Für jede Kurve `OnEdge` das Stück der vorhandenen Edge zwischen ihren Ecken, nach Schritt 2 eine ganze Edge. Für jede andere `add_edge!(curve, t0, t1, start, end, tol)` mit den Vertices ihrer Ecken; ohne Ecken eine Ring-Edge.
+4. **Sheet-Stücke:** je Stück ein `FaceSpec` mit seiner Surface, seinem Facing und je `SheetLoop` einem `LoopSpec` aus den Edges der Kurven, mit `direction` und `pcurve` aus `SheetUse`, ausgerichtet mit [`align_loop`](geometrische-algorithmen.md#ausrichten-eines-loops).
+
+Kosten: O(Kurven + Ecken), je Kurve eine Edge, je Ecke ein Vertex oder ein Teilen.
+
+#### C2 Schnitte
+
+**Kandidaten.** Die Boxen der Sheet-Stücke aus ihrer Surface über die `uv_box` ihres FaceSpec, um die Streifenbreite ihrer Kette erweitert, weil kreuzende Flächen bis zum Sheet wachsen. Die Boxen der Faces, Edges und Vertices des Bodys aus der [Auswertung](auswertung.md#bounding-boxes), die der Randkurven des Sheets aus `Curve.box`, alle in einem [`BoxTree`](numerik.md#raumlicher-index). Kandidaten sind die Paare mit überlappenden Boxen, nach Art und dann nach Index sortiert, und immer die Faces an den Vertices, an denen Ketten mit Kappe oder Gehrung enden. Nie gefragt werden die Träger eines Stücks und ihre Edges und Vertices: Sie berühren das Stück nur entlang der Kontaktkurve, tangential, und wo ihre Kanten die Kontaktkurve kreuzen, liegen schon die Ecken aus B2. Ebenso wenig die verrundeten Edges.
+
+**Ereignisse**, jedes Paar einmal, parallel, jedes Ergebnis in seinem Platz:
+
+| Paar | Frage | Punkt mit den Trägern |
+|---|---|---|
+| Vertex des Bodys × Sheet-Stück | [`VertexRef.on_face`](face-algorithmen.md#vertices-und-edges-gegen-ein-face) mit dem `FaceSpecRef` des Stücks | `OnVertex`, `OnPiece` |
+| Edge des Bodys × Sheet-Stück | `EdgeRef.intersect_face` mit dem `FaceSpecRef` des Stücks | `OnEdge`, `OnPiece` an jedem Durchstoß- und Berührpunkt. Ein Abschnitt (die Edge liegt im Inneren des Stücks auf ihm) ist nicht unterstützt: `IntersectionFailed` mit `Coincident` |
+| Fortsetzung einer Edge des Bodys × Sheet-Stück | [`Curve.intersect_surface`](geometrische-algorithmen.md#schnitt-von-curve-und-surface) der Curve der Edge jenseits ihres Vertex v, bis `BLEND_EXTENSION_LIMIT` Streifenbreiten weit, über die `uv_box` des Stücks; Punkte mit `classify` im Stück, `Inside` bleibt | `Beyond(v, edge, t)`, `OnPiece`. Gefragt nur für Edges, deren Vertex v auf einem Träger des Stücks liegt und die selbst nicht im Loop dieses Trägers liegen: die Kanten, die vom Träger weg führen und wachsen müssen, wenn v im Streifen liegt |
+| Randkurve des Sheets (`Cross`, `Free`) × Face des Bodys | `Curve.intersect_surface` mit der Surface des Face über ihre `uv_box`, erweitert wie der Suchbereich in [Verlängern](#verlangern); nicht im Face beschnitten, weil das Face bis dorthin wachsen kann | `OnEdge`, `OnFace` |
+| Randkurve des Sheets × Sheet-Stück einer anderen Kette oder Edge | `EdgeRef.intersect_face` mit dem `FaceSpecRef` des Stücks. Für eine Kontaktkurve auf einem Face F nur, wenn F nicht auch Träger des anderen Stücks ist; sonst ist die Stelle die Kreuzung der beiden Kontaktkurven aus B6, schon eine Ecke | `OnEdge`, `OnPiece` |
+
+Jede Frage liefert nur, was im Inneren beider Objekte liegt ([Vertices und Edges gegen ein Face](face-algorithmen.md#vertices-und-edges-gegen-ein-face)); ein Treffer am Ende einer Edge oder auf dem Rand des Stücks gehört der Frage niedrigerer Dimension oder ist schon eine Ecke. So hat jede Stelle genau eine Quelle. Eine Kontaktkurve trifft ein Face, das nicht ihr Träger ist, nur auf dem Rand des Trägers; dort liegen die Ecken aus B2, und sie wird nicht gegen Faces gefragt.
+
+**Schnittkurven**, in dieser Reihenfolge, jede Stufe parallel über ihre Paare:
+
+1. **Sheet-Stück × Face des Bodys,** für jedes Kandidatenpaar, bei dem das Face nicht Träger des Stücks ist: [`Surface.intersect`](geometrische-algorithmen.md#schnitt-zweier-surfaces) der beiden Surfaces mit der `SearchRegion` aus der `uv_box` des Stücks und der des Face, erweitert nach [Verlängern](#verlangern). `Hints.through` sind alle Punkte, die auf beiden liegen: die Ecken des Sheets auf Edges oder Vertices dieses Face, die Ereignisse auf seinen Edges und deren Fortsetzungen und die Ereignisse der Randkurven des Stücks auf diesem Face. Die Äste sind an ihnen geteilt; ein Teilstück bleibt, wenn `classify` des Stücks an seiner Mitte `Inside` liefert. Im Face wird nicht beschnitten, weil das Face bis zum Sheet wachsen kann. Enden ohne Hinweis (`Junction`, `Touching`, `Boundary`) werden neue Punkte mit `OnPiece` und `OnFace`. Ein Ende `Boundary(limit)` wird im Schnitt vermerkt; der Blend scheitert daran erst, wenn er diesen Schnitt in C5 braucht, mit `CannotExtend`. Zwischen Sheet und Träger gibt es keinen numerischen Schnitt: Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert, und die Kontaktkurve ist der Schnitt.
+2. **Kreuzungen auf einem Face:** Für jedes Face des Bodys und jedes Paar seiner Schnitte aus Stufe 1 von verschiedenen Ketten oder Edges [`Curve.intersect_curve`](geometrische-algorithmen.md#schnitt-zweier-curves) der beiden Kurven. Jede Kreuzung ist ein Punkt auf drei Flächen (zwei Sheet-Stücken und dem Face), z. B. dort, wo eine Gehrung auf eine Kappe trifft; beide Schnitte werden dort geteilt. **Im Keil des anderen:** Von den vier Teilen an einer Kreuzung T der Schnitte von S_i und S_j fällt jedes Teil von S_i weg, das von T aus auf die Seite der Kante von S_j läuft (Tangente in T mal Normale von S_j, nach der Regel in [Das Sheet](#das-sheet), positiv), und ebenso umgekehrt. Es liegt im Keil von S_j, also in Material, das wegfällt, bzw. in Luft, die Material wird. Die Entscheidung ist lokal und braucht keine neue geometrische Frage, nur eine Tangente und eine Normale.
+3. **Sheet-Stück × Sheet-Stück,** für Stücke verschiedener Ketten oder verschiedener Edges mit überlappenden Boxen, die keine Querkurve teilen: [`intersect`](face-algorithmen.md#schnitt-zweier-faces) der beiden `FaceSpecRef`, beschnitten in beiden Stücken. `through` sind die Kreuzungen der Kontaktkurven aus B6, die Ereignisse der Randkurven des einen auf dem anderen und die Kreuzungen aus Stufe 2. Das sind Gehrungen, auch zwischen nicht benachbarten Blends an einer Ecke, und Kerben zwischen überlappenden Streifen.
+
+Liefert ein Schnitt einen Fehler: `IntersectionFailed` mit dem Sheet-Stück, dem Partner und dem Grund.
+
+#### C3 Gruppen
+
+[`PointGroups.new`](einpraegen.md#punkte-gruppieren) über alle Punkte der Tabelle, dazu die vorhandenen Vertices des Bodys, deren Box (um ihre Toleranz erweitert) die Box eines Punkts trifft. `vertex` eines Mitglieds ist sein Träger `OnVertex`, falls es einen hat. `owner` ist 0 für die Vertices des Bodys vor der Operation und leer für die Vertices, die der Blend in C1 angelegt hat: Zwei Vertices des Bodys in einer Gruppe heißen, dass der Body ein Detail unter der Mindestgröße hat; zwei Ecken des Sheets dürfen zusammenfallen. `links` braucht es nicht: Die Enden der Schnitte sind schon Punkte der Tabelle, und Punkte auf demselben Vertex verbindet `vertex`.
+
+Danach je Gruppe: Hat sie mehrere Vertices, werden die übrigen mit `merge_vertices!` in den, der bleibt, vereinigt, mit der Toleranz der Gruppe; hat sie einen, bekommt er die Toleranz der Gruppe (`VertexMut.set_tol!`). Hat sie keinen und endet an ihr ein Schnitt, liegt sie mit `OnEdge` auf einer Edge oder mit `Beyond` auf der Fortsetzung einer Edge, bekommt sie einen mit `add_vertex!`. Eine Gruppe nur aus Berührpunkten bekommt keinen; sie wird in C6 geprüft.
+
+Scheitern: `ToleranceExceeded`, `BelowMinimumSize` aus der Gruppierung.
+
+#### C4 Einprägen
+
+1. **Edges teilen:** [`split_edges!`](einpraegen.md#edges-teilen) an jeder Gruppe, die mit `OnEdge` auf einer Edge liegt, Edges des Bodys wie Randkurven des Sheets. Die Loops der Sheet-Stücke werden mit `FaceSpec.with_pieces` nachgeführt. `Beyond` teilt nichts; der Punkt liegt jenseits der Edge.
+2. **Träger einprägen:** Für jedes Face, das Träger ist, [`imprint_face!`](einpraegen.md#ketten-in-ein-face-einfugen) mit den Edges der Kurven `Contact` auf diesem Face, mit `on_support` als PCurve. Die Reihenfolge der Ketten, die Ansatzstellen und welche Löcher in welches Stück fallen, entscheidet das Einprägen; ein Loch, das die Kontaktkurve unterbricht, wird so zuerst mit dem Rand verbunden, dann wird geteilt.
+3. **Streifen:** Die Streifen einer Kette sind die Stücke ihrer Träger, die von einer verrundeten Edge der Kette aus erreichbar sind, ohne eine Kontaktkurve dieser Kette zu überqueren und ohne ein Face zu betreten, das kein Träger der Kette ist. Ein Stück kann Streifen zweier Ketten sein, wo sich ihre Streifen überlappen. Nach einem Trägerwechsel reicht der Streifen über die glatte Kante in den nächsten Träger.
+
+#### C5 Neu beranden
+
+Eine **Streifen-Lane** ist eine Lane eines Face, das kein Streifen ist, auf einer Edge, deren andere Lane zu einem Streifen gehört; ausgenommen sind die Randkurven des Sheets (`Contact`, `OnEdge`), denn die werden der neue Rand. Eine **kreuzende Fläche** ist ein Face mit mindestens einer Streifen-Lane. Eine **Lücke** ist eine zusammenhängende Folge von Streifen-Lanes in einem Loop einer kreuzenden Fläche, die sich nicht verlängern lässt; besteht der ganze Loop aus Streifen-Lanes, ist er eine Lücke ohne Enden.
+
+Für jede kreuzende Fläche C, nach ID, und jede ihrer Lücken, nach der Stelle im Face:
+
+1. **Anker** an jedem Ende p der Lücke, in dieser Reihenfolge:
+   1. Liegt p auf dem Sheet (seine Gruppe hat eine Ecke des Sheets oder einen Träger auf einem Sheet-Stück oder einer Randkurve), ist p der Anker. Das ist der Hinweispunkt, an dem die Kontaktkurve den Rand von C erreicht.
+   2. Sonst wird von p aus im Loop von der Lücke weg gegangen, Lane für Lane, bis zum ersten Vertex auf dem Sheet; er ist der Anker, und die Lanes bis zu ihm gehören zur Lücke. C wird dort gekürzt, wo eine ihrer Kanten das Sheet durchstößt (die Wand einer Tasche, die tiefer ist als der Blend). Der Weg endet erfolglos, wenn er das andere Ende der Lücke erreicht.
+   3. Sonst, wenn es für die Edge e der ersten Lane hinter der Lücke einen Punkt `Beyond(p, e, t)` gibt, ist dieser Punkt der Anker: C wächst. Die Kante e wird über p hinaus verlängert, mit einer Edge auf der Curve von e von p bis zum Anker, die C und das Face auf der anderen Seite von e teilen (die Wand eines Vorsprungs im Streifen eines konvexen Blends wächst bis zum Sheet hinunter).
+   4. Sonst ist C **verbraucht**: Der Blend überdeckt die Fläche vollständig (die Wand eines Sacklochs, das flacher ist als der Blend).
+
+   Eine Lücke ohne Enden hat keine Anker; ihr Weg ist geschlossen (Schritt 2).
+2. **Weg:** die Schnitte auf C (aus C2, Stufe 1, nach dem Wegfall in Stufe 2), als Graph über ihre Gruppen. Gesucht ist der Weg von Anker zu Anker, bei einer Lücke ohne Enden ein geschlossener Weg, der keinen Vertex der übrigen Loops berührt. Gibt es keinen oder mehr als einen: `Unclosed(C)`. Endet ein Schnitt auf dem Weg mit `limit`: `CannotExtend(Face(C), limit)`. Ob C dabei kleiner wird (ein Loch unter einem konvexen Blend endet tiefer, der Deckel eines Quaders verliert seine Ecke) oder größer (ein Loch im Boden unter einem konkaven Blend wächst durch den Blend hindurch, der Deckel eines Winkelstücks bekommt die ausgefüllte Ecke dazu), entscheidet die Lage des Wegs, nicht eine Fallunterscheidung.
+3. **Gültig:** Berührt der Weg einen Vertex von C, der nicht zur Lücke gehört, bricht der Blend in einen anderen Teil des Rands von C ein: `Breakthrough(C)`. Liegt die Mitte seiner ersten Edge bezüglich der übrigen Loops von C nicht `Inside` ([`classify_against`](face-algorithmen.md#gegen-loops-die-es-noch-nicht-gibt)), liegt der Schnitt jenseits eines anderen Rands, z. B. unter dem Boden eines Sacklochs: C ist verbraucht.
+4. **Ersetzen:** Die Schnitte des Wegs werden Edges (`add_edge!` zwischen den Vertices ihrer Gruppen, die Curve geteilt, nicht kopiert, mit `deviation` als Toleranz, mindestens der linearen Auflösung), ebenso die Verlängerungen aus Schritt 1.3, jede nur einmal, auch wenn zwei Faces sie brauchen. Dann [`reroute_loop!`](topologie.md#world) von der ersten bis zur letzten Lane der Lücke mit dem Weg, bei einer Lücke ohne Enden über den ganzen Loop. Die PCurves auf C sind `on_other` der Schnitte; die Verlängerung einer Edge bekommt die PCurve der Lane von e in C, die über den ganzen Parameter der Curve definiert ist.
+
+Kernel löschen Topologie, die der Blend vollständig überdeckt; bei uns bleibt ein Loch, das den Blend erreicht, immer erhalten und öffnet sich auf der Blend-Fläche.
+
+**Verlorene Faces** sind die Streifen, die verbrauchten Faces und jedes Face, das danach an einer Edge an ein verlorenes Face grenzt, wo diese Edge weder eine Randkurve des Sheets noch eine Edge eines Wegs ist, wiederholt, bis keines mehr dazukommt: so der Boden eines Sacklochs, das nur an seinen verbrauchten Wänden hing. Erreicht das ein Face, das an einer Randkurve des Sheets oder einem Weg liegt, widersprechen sich zwei Entscheidungen: `Unclosed` für dieses Face.
+
+Kosten: je kreuzende Fläche O(Lanes) für die Lücken und die Gänge entlang des Loops, ein `classify_against` je Weg und ein `reroute_loop!` je Lücke.
+
+#### C6 Sheet-Stücke auswählen
+
+1. **Teilen:** Die Schnitte zwischen Sheet-Stücken (C2, Stufe 3) werden Edges wie in C5. Jedes Sheet-Stück wird mit [`imprint_spec`](einpraegen.md#ketten-in-ein-face-einfugen) an den Edges der Wege, die auf ihm liegen, und an seinen Schnitten mit anderen Stücken geteilt, mit `on_piece` als PCurve. Schnitte, die in keinem Weg vorkommen, teilen nichts.
+2. **Auswählen.** Am Ende hat jede Edge genau zwei Lanes entgegengesetzter Laufrichtung. Die Lanes einer Edge sind die der Faces des Bodys, die nicht verloren sind, und die geplanten der Stücke aus Schritt 1, die noch nicht entfernt sind. Zwei Stücke derselben Surface auf beiden Seiten einer Kurve durchlaufen sie gegenläufig, deshalb passt an einer Edge immer nur eines von beiden. Entschieden wird so:
+   - Ein Stück an einer Kurve `Free` wird entfernt: Dort grenzt es an nichts.
+   - An einem Schnitt von S_i mit S_j wird von den beiden Teilen von S_i das entfernt, das von der Edge aus auf der Seite der Kante von S_j liegt (die Richtung ins Stück hinein, senkrecht zur Edge in seiner Tangentialebene, an der Mitte der Edge, mal Normale von S_j, positiv): Es liegt im Keil von S_j. Dieselbe lokale Regel wie in C2, Stufe 2.
+   - Eine Edge mit genau einer Lane des Bodys verlangt genau ein Stück mit entgegengesetzter Laufrichtung. Gibt es unter den übrigen Stücken an ihr genau eines, bleibt es. Am Rest eines Trägers ist das das Stück an der Kontaktkurve, an einer neu berandeten Fläche das Stück auf der Seite, auf der die Richtungen passen, an einer Gehrung das Stück des anderen Sheets.
+   - Ein Stück, das bleibt, verlangt dasselbe an jeder seiner Edges. Ein Stück, an dessen Edge kein Partner mehr möglich ist (keine Lane des Bodys, alle übrigen Stücke dort entfernt oder gleich gerichtet), wird entfernt. So gehen weg: das Stück über einem Loch (seine Kontaktkurve dort ist `Free`), das Stück unter einem Vorsprung, dessen Wände bis zum Sheet gewachsen sind (die Wände haben das Stück daneben als Partner), die Stücke jenseits einer Gehrung und die Verlängerung jenseits einer Kappe.
+   - Wiederholt, bis sich nichts mehr ändert. Bleibt ein Stück unentschieden oder eine Edge mit einer oder drei Lanes, ist das Ergebnis nicht mannigfaltig: `NotManifold` mit den Stellen.
+3. **Prüfen:** Ein Berührpunkt oder ein tangentialer Schnitt zwischen einem bleibenden Stück und einem Face des Bodys, das nicht verloren ist, ohne gemeinsame Edge: `Touching`. Ein Schnitt, der in keinem Weg vorkommt und dessen Mitte im bleibenden Rest seines Face (`classify` nach C5) und in einem bleibenden Stück liegt: Die Flächen des Ergebnisses durchdringen sich, der Blend bricht in ein Feature ein, das nicht an den Streifen grenzt (z. B. eine Bohrung dicht unter der Kante, parallel zu ihr): `Breakthrough` für das Face.
+
+Kosten: O(Stücke + Edges) für die Weitergabe, jede Lane einmal betrachtet; die Tests an den Schnitten zwischen Stücken kosten je eine Auswertung der Normale. Verworfen: der Punkt-im-Body-Test gegen den Body vor der Operation für Stücke, die nur an unentschiedene Stücke grenzen. Ein Stück im Keil eines anderen Blends liegt bei einem konvexen Blend auf beiden Seiten im alten Material, ebenso wie ein Stück, das bleibt; der Test kann die beiden nicht unterscheiden. Die Regel am Schnitt entscheidet sie lokal.
+
+#### C7 Zusammenbauen
+
+1. **Löschen:** `remove_face!` für jedes verlorene Face. Die verrundeten Edges verlieren damit ihre letzten Lanes und werden gelöscht, kaskadierend die Vertices ohne Edges ([Löschen](topologie.md#loschen)); ein Auslauf-Vertex behält seine Kontaktkurven und bleibt. Erst löschen, dann anlegen: Sonst hätte eine Kontaktkurve zwischendurch drei Lanes (Streifen, Rest des Trägers, Sheet-Stück).
+2. **Anlegen:** jedes bleibende Stück mit `add_face!` in die Shell eines Face, an dessen Edge es liegt (Träger beider Seiten liegen in derselben Shell, weil sie eine Edge teilen), mit `blend` aus seinem `SheetPiece` und seinen Loops; ein Stück, das nur an andere Stücke grenzt (eine Eckfläche), in die Shell eines Nachbarn. Den Namen liefert der Callback (siehe [Namen](#namen)).
+3. **Reste:** `remove_edge!` für jede Edge, die der Blend angelegt hat (Randkurven, Schnitte, Verlängerungen) und die keine Lane bekommen hat.
+4. **Glatte Edges:** Mit `EdgeMut.set_smooth!` werden als glatt festgehalten: jede Kurve `Contact` (an einer Klippenkante berührt der Blend eine Kurve, und die Edge bleibt scharf), jede Querkurve zwischen zwei Stücken desselben Blends oder zwischen den Blends tangential anschließender Edges einer Kette, jede Edge zwischen einer Eckfläche und ihren Nachbarn (Kugel oder [Eckfläche](geometrische-algorithmen.md#eckflache-eines-blends)) und jede Verlängerung einer Edge, die selbst glatt ist. Gehrungen, Kappen und die Schnitte mit kreuzenden Flächen bleiben scharf.
+5. **Shells:** `regroup_shells!`, falls eine Shell zerfallen ist, was nur mit verbrauchten Faces geht.
+
+Dann die Namen ([Namen](#namen)).
 
 ### D Prüfen
 
@@ -228,15 +422,16 @@ Die **Orientierung der Sheet-Stücke** steht vorher fest, aus der Konvexität: D
 
 ## Verlängern
 
-Verlängert wird nichts. Jede Surface und jede Curve ist über ihr Face bzw. ihre Edge hinaus definiert, auch ein NURBS über seinen Knotenbereich hinaus ([Fortsetzung](geometrie.md#fortsetzung)). Ein Face, das wächst, bekommt in C4 mit `reroute_loop!` einen größeren Ausschnitt derselben Surface; ein Sheet, das über das Ende der Kette hinausreicht, ist ein größerer Ausschnitt derselben BlendSurface, deren Kante, Träger und Verlauf ebenso fortgesetzt sind. Es entsteht kein neues Objekt, nichts wird ausgetauscht, die PCurves auf der Fläche gelten weiter, und Faces, die dieselbe Surface teilen, sehen dieselbe Fläche.
+Verlängert wird nichts. Jede Surface und jede Curve ist über ihr Face bzw. ihre Edge hinaus definiert, auch ein NURBS über seinen Knotenbereich hinaus ([Fortsetzung](geometrie.md#fortsetzung)). Ein Face, das wächst, bekommt in C5 mit `reroute_loop!` einen größeren Ausschnitt derselben Surface; ein Sheet, das über das Ende der Kette hinausreicht, ist ein größerer Ausschnitt derselben BlendSurface, deren Kante, Träger und Verlauf ebenso fortgesetzt sind. Es entsteht kein neues Objekt, nichts wird ausgetauscht, die PCurves auf der Fläche gelten weiter, und Faces, die dieselbe Surface teilen, sehen dieselbe Fläche.
 
 Festzulegen bleibt, wie weit der Blend sucht:
 
 | Wo | Was wächst | Wie weit gesucht wird |
 |---|---|---|
-| Sheet über das Ende der Kette hinaus (B4), schräge Kappe oder Gehrung | das Sheet, mit Kante und Trägern als Bestandteilen | bis zu den Hinweispunkten der Kappe, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
+| Sheet über das Ende der Kette hinaus (B4), Kappe oder Gehrung | das Sheet, mit Kante und Trägern als Bestandteilen | `BLEND_EXTENSION_LIMIT` Streifenbreiten, die Hinweispunkte der Kappe liegen darin |
 | Kerbe (B2) | der Träger L über e′ hinaus | bis zur Kontaktkurve, höchstens eine Streifenbreite senkrecht zu e′ |
-| Kreuzende Fläche, die wächst (C2, C4): Deckel unter einem konkaven Blend, Lochwand unter einem konkaven Blend, Wand eines Vorsprungs unter einem konvexen Blend, Fläche hinter einer Kerbe | ihr Face über die verlorene Kante hinaus | bis der Schnitt die Hinweispunkte verbindet, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
+| Kreuzende Fläche, die wächst (C2, C5): Deckel unter einem konkaven Blend, Lochwand unter einem konkaven Blend, Wand eines Vorsprungs unter einem konvexen Blend, Fläche hinter einer Kerbe | ihr Face über die verlorene Kante hinaus | bis der Schnitt die Anker verbindet ([C5](#c5-neu-beranden)), höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
+| Kante zwischen zwei kreuzenden Flächen, die an einem Vertex im Streifen endet (C2, C5): die Kante zwischen zwei Wänden eines Vorsprungs | ihre Curve über den Vertex hinaus | bis zum Sheet, höchstens `BLEND_EXTENSION_LIMIT` Streifenbreiten |
 
 Eine kreuzende Fläche, die schrumpft (jede Kappe eines konvexen Blends, jede Lochwand unter einem konvexen Blend), wächst nie: Der Schnitt liegt in ihrem alten Face.
 
@@ -251,32 +446,36 @@ Die Form der Fortsetzung legt die Geometrie fest: C2 mit abklingender Krümmung.
 L-Profil in der xy-Ebene, Dicke t, extrudiert in z von 0 bis d. Die Innenkante E = W ∩ F zwischen der Innenseite des Steges W (Ebene x = t) und der Innenseite des Bodens F (Ebene y = t) ist konkav; ihre Vertices V0 und V1 liegen auf den Deckeln Cap0 (z = 0) und Cap1 (z = d), je mit drei Edges: E und die beiden konvexen Kanten W ∩ Cap bzw. F ∩ Cap. Aufruf mit `Circular(Constant(r))`, r kleiner als beide Schenkel.
 
 - **A:** E hat zwei Lanes in W und F; Öffnung konkav, konstant; r über der Mindestgröße. Keine tangentiale Fortsetzung an V0, V1 → Kette [E], beide Vertices k = 1 mit scharfer Öffnung → Ende. Eine Runde.
-- **B:** `BlendSurface(W, F, Circular(r), E, 0, d)`, beide Seiten der Mitte nach B1 in der Luft (konkav), faltet zum Cylinder mit Achse (t+r, t+r, z). Die Kontaktkurven sind die Linien y = t+r auf W und x = t+r auf F; gegen die Loops verfolgt treffen sie nur W ∩ Cap0, W ∩ Cap1 bzw. F ∩ Cap0, F ∩ Cap1, bei z = 0 und z = d, also am Kettenende. Die Deckel stehen senkrecht zu E: Die Hinweispunkte P_W0 = (t, t+r, 0), P_F0 = (t+r, t, 0), P_W1, P_F1 liegen bei den Parametern der Enden, das Sheet wird nicht verlängert.
-- **C1, C2:** Kandidaten W, F, Cap0, Cap1. Sheet × W und Sheet × F sind die Kontaktkurven. Sheet × Cap0 ist Plane × Cylinder in geschlossener Form, der Viertelbogen A0 um (t+r, t+r, 0) von P_W0 nach P_F0, mit beiden Punkten als `Hints.through`; ebenso A1.
-- **C3:** Die Enden der Bögen fallen mit den Hinweispunkten zusammen: vier neue Vertices. V0, V1 bleiben vorerst.
-- **C4:** `split_edge!` der vier Deckelkanten an den Hinweispunkten; `add_edge!` für K_W (P_W0 → P_W1), K_F, A0, A1; `split_face!` teilt W in den Streifen S_W (t ≤ y ≤ t+r) und den Rest W′, F in S_F und F′. S_W verliert die Stücke V0–P_W0 und V1–P_W1 der Deckelkanten, deren andere Seite Cap0 bzw. Cap1 ist: `reroute_loop!` ersetzt im Loop von Cap0 die Lanes P_W0 → V0 → P_F0 durch A0; Cap0 wird größer, der konkave Blend füllt die Innenecke des Deckels. Das Sheet wird entlang A0 und A1 in das Mittelstück B und, falls es verlängert worden wäre, Reststücke geteilt; hier gibt es keine.
-- **C5:** S_W, S_F weg; W′, F′, Cap0, Cap1 bleiben. W′ verlangt an K_W den Partner B, F′ an K_F ebenso; Cap0 verlangt an A0 ein Stück mit entgegengesetzter Richtung, das ist B. Alle Edges haben zwei Lanes. `facing` von B ist `Inward` (konkav).
-- **C6:** `add_face!` für B mit den Lanes K_W, A1, K_F, A0 und `blend = Section(Circular(r))`, Name `Blend [E]`; `remove_face!` für S_W und S_F löscht E und kaskadierend V0, V1. Die neuen Edges und Vertices bekommen ihre Namen am Ende des Features aus den Faces.
+- **B:** `BlendSurface(W, F, Circular(r), E, 0, d)`, beide Seiten der Mitte nach B1 in der Luft (konkav), faltet zum Cylinder mit Achse (t+r, t+r, z). Die Kontaktkurven sind die Linien y = t+r auf W und x = t+r auf F; gegen die Loops verfolgt treffen sie nur W ∩ Cap0, W ∩ Cap1 bzw. F ∩ Cap0, F ∩ Cap1, bei z = 0 und z = d, also am Kettenende. Die Hinweispunkte sind P_W0 = (t, t+r, 0), P_F0 = (t+r, t, 0), P_W1, P_F1. Das Sheet ist ein Stück B über z ∈ [−2r, d + 2r] (Streifenbreite r, `BLEND_EXTENSION_LIMIT` = 2), mit acht Randkurven: K_W von P_W0 nach P_W1 (`Contact(W)`), K_F (`Contact(F)`), die vier Fortsetzungen der Kontaktkurven jenseits der Hinweispunkte und die beiden Querkurven bei z = −2r und z = d + 2r (alle `Free`). Acht Ecken: die vier Hinweispunkte (`CornerOn.Edge` auf den Deckelkanten) und die vier Ecken der Verlängerung (`Nothing`). `facing` von B ist `Inward` (konkav).
+- **C1:** Vier neue Vertices an den Hinweispunkten, `split_edges!` der vier Deckelkanten dort, vier Vertices an den Ecken der Verlängerung; Edges für K_W, K_F und die sechs Kurven `Free`; B als FaceSpec mit einem Loop aus acht Lanes.
+- **C2:** Kandidaten sind Cap0 und Cap1; W und F sind Träger und werden nicht gefragt. Ereignisse gibt es keine: Die Deckelkanten kreuzen den Rand von B an seinen Ecken, und die Kurven `Free` treffen die Deckel nur in ihren Endpunkten. B × Cap0 ist Plane × Cylinder in geschlossener Form, der Kreis bei z = 0, an P_W0 und P_F0 geteilt (`Hints.through`); der Viertelbogen A0 um (t+r, t+r, 0) liegt in B, der Rest des Kreises außerhalb und fällt weg. Ebenso A1.
+- **C3:** Die Enden der Bögen gehören zu den Gruppen der Hinweispunkte; neue Vertices gibt es keine. V0, V1 bleiben vorerst.
+- **C4:** `imprint_face!(W, [K_W])`: K_W beginnt und endet auf dem Loop von W, also `split_face!`, W zerfällt in den Streifen S_W (t ≤ y ≤ t+r, an E) und den Rest W′. Ebenso F in S_F und F′.
+- **C5:** Cap0 hat zwei Streifen-Lanes, die Stücke P_W0 → V0 und V0 → P_F0 der Deckelkanten, deren andere Seite S_W bzw. S_F ist: eine Lücke von P_W0 nach P_F0. Beide Enden liegen auf dem Sheet, sie sind die Anker. Der Weg ist A0. `add_edge!` für A0, `reroute_loop!` ersetzt im Loop von Cap0 die Lanes P_W0 → V0 → P_F0 durch A0; Cap0 wird größer, der konkave Blend füllt die Innenecke des Deckels. Ebenso Cap1 mit A1. Verloren sind S_W und S_F.
+- **C6:** `imprint_spec(B, [A0, A1])` teilt B in das Mittelstück B_m und die beiden Verlängerungen. Die Verlängerungen liegen an Kurven `Free` und werden entfernt. W′ verlangt an K_W ein Stück mit entgegengesetzter Richtung, das ist B_m; ebenso F′ an K_F, Cap0 an A0 und Cap1 an A1. Alle Edges haben zwei Lanes.
+- **C7:** `remove_face!` für S_W und S_F löscht E, die Stücke der Deckelkanten an V0 und V1 und kaskadierend V0, V1. `add_face!` für B_m mit den Lanes K_W, A1, K_F, A0 und `blend = Section(Circular(r))`, Name `Blend [E]`. `remove_edge!` für die sechs Kurven `Free` und mit ihnen die vier Ecken der Verlängerung. K_W und K_F werden glatt. Die neuen Edges und Vertices bekommen ihre Namen am Ende des Features aus den Faces.
 - **D:** W′ hat die Breite b − t − r, F′ a − t − r; liegt eine unter der Mindestgröße: `FaceTooNarrow`.
 
-Acht Faces werden neun: W′, F′, B, zwei größere Deckel, vier unveränderte. Stünde Cap0 schräg zu E, lägen die Hinweispunkte jenseits von z = 0, das Sheet würde bis dorthin gebaut und das Reststück jenseits von A0 in C5 entfernt, weil es an A0 keinen Partner findet. Wäre Cap0 ein ungetrimmtes Patch, dessen Bereich an den Kanten zu W und F endet, läge die ausgefüllte Ecke jenseits von zwei Seiten seines Knotenvektors, in der Fortsetzung seiner Surface an der Ecke beider Seiten. C2 fände A0 dort ohne weiteren Schritt, und Cap0 wüchse in C4 hinein; nur wenn sich die Fortsetzung vorher faltete, schlüge der Blend mit `CannotExtend` fehl.
+Acht Faces werden neun: W′, F′, B_m, zwei größere Deckel, vier unveränderte. Stünde Cap0 schräg zu E, lägen die Hinweispunkte jenseits von z = 0, und der Bogen A0 wäre ein Stück einer Ellipse; sonst ändert sich nichts. Wäre Cap0 ein ungetrimmtes Patch, dessen Bereich an den Kanten zu W und F endet, läge die ausgefüllte Ecke jenseits von zwei Seiten seines Knotenvektors, in der Fortsetzung seiner Surface an der Ecke beider Seiten. C2 fände A0 dort ohne weiteren Schritt, und Cap0 wüchse in C5 hinein; nur wenn sich die Fortsetzung vorher faltete, endete A0 mit `Boundary(limit)`, und der Blend schlüge in C5 mit `CannotExtend` fehl.
 
 ## Topologie-Methoden
 
-| Methode | Phase |
+| Methode | Schritt |
 |---|---|
-| `split_edge!`, `add_vertex!`, `add_edge!`, `split_face!`, `cut_ring!`, `join_loops!` | C4 |
-| `reroute_loop!` | C4, kreuzende Flächen neu beranden |
-| `merge_vertices!`, `VertexMut.set_tol!`, `EdgeMut.set_tol!` | C3 |
-| `add_face!` mit `blend`, `remove_face!`, `regroup_shells!` | C6 |
+| `add_vertex!`, `add_edge!`, `split_edge!` (über `split_edges!` des [Einprägens](einpraegen.md#edges-teilen)) | C1, C3, C4 |
+| `merge_vertices!`, `VertexMut.set_tol!` | C3 |
+| `split_face!`, `cut_ring!`, `join_loops!` (über `imprint_face!` des [Einprägens](einpraegen.md#ketten-in-ein-face-einfugen)) | C4 |
+| `reroute_loop!` | C5 |
+| `FaceSpec.split`, `join_loops`, `cut_ring` (über `imprint_spec`) | C6 |
+| `remove_face!`, `add_face!` mit `blend`, `remove_edge!`, `EdgeMut.set_smooth!`, `regroup_shells!` | C7 |
 
-`reroute_loop!` und `blend` an `add_face!` sind für den Blend hinzugekommen ([World](topologie.md#world), [Handles](topologie.md#handles)). Alles andere braucht auch der Boolean.
+`reroute_loop!` (auch über einen ganzen Loop), `remove_edge!`, `FaceSpec` und `blend` an `add_face!` sind für den Blend hinzugekommen ([World](topologie.md#world), [Geplante Faces](topologie.md#geplante-faces), [Handles](topologie.md#handles)).
 
 ## Namen
 
 Neue Faces: `Blend [Edge]` für jedes Stück der Blend-Fläche einer Edge, auch nach Trägerwechsel, Klippenkante oder Teilung durch ein Loch (Stücke mit demselben Namen unterscheidet das Feature am Ende als Twins, siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)), `Corner [Vertex]` für Eckflächen. Die beiden Teile einer am Auslaufpunkt geteilten Edge zählen als eine Edge der Spezifikation; ihre Blend-Stücke heißen gleich. Alle Stücke von Trägern und kreuzenden Flächen tragen den Namen ihres Originals ([Namen an den Objekten](naming.md#namen-an-den-objekten)). Neue Edges (Kontaktkurven, Querkurven, Gehrungen, Kappen, Schnitte mit kreuzenden Flächen) und Vertices bekommen ihre Namen am Ende des Features aus den Faces, an denen sie liegen; ein Auslauf-Vertex behält seinen. Der Callback liefert nur Namen für `BlendCell`; fehlt einer: `Unnamed`.
 
-**Die IDs in `BlendCell` sind Objekte des Bodys vor der Operation.** Der Callback läuft in C6, nachdem die verrundeten Edges gelöscht sind; das Feature schlägt die Namen deshalb im Eingangszustand nach, und das geht nur mit IDs, die es dort gibt. Für die beiden Fälle, in denen ein Blend-Face an einem Objekt entsteht, das die Operation selbst angelegt hat, gilt:
+**Die IDs in `BlendCell` sind Objekte des Bodys vor der Operation.** Der Callback läuft in C7, nachdem die verrundeten Edges gelöscht sind; das Feature schlägt die Namen deshalb im Eingangszustand nach, und das geht nur mit IDs, die es dort gibt. Für die beiden Fälle, in denen ein Blend-Face an einem Objekt entsteht, das die Operation selbst angelegt hat, gilt:
 
 - **Eckfläche der zweiten Runde:** Der gemischte Knoten wurde in Phase A am ursprünglichen Vertex klassifiziert, auch wenn die erste Runde ihn gelöscht und an seiner Stelle neue Vertices angelegt hat. `Corner` nennt diesen ursprünglichen Vertex.
 - **Abgetrenntes Stück einer Edge der Spezifikation:** Trennt die erste Runde mit `split_edge!` ein Stück ab, das eine neue ID bekommt, meldet sein Blend-Stück die Edge der Spezifikation, aus der es stammt, über die Abbildung der Runden (siehe [Phasen](#phasen)).
@@ -288,21 +487,23 @@ Was ein Blend können muss, und wo das Verfahren es erledigt. Alle Fälle ohne F
 
 | Fall | Behandlung | Phase | Woher |
 |---|---|---|---|
-| Eine Edge zwischen zwei Faces, zwei Enden an Dreikant-Vertices (Innenkante eines Winkelstücks) | Kappe durch den Deckel, siehe [Beispiel](#beispiel-innenkante-eines-winkelstucks) | B4, C4 | Grundfall |
+| Eine Edge zwischen zwei Faces, zwei Enden an Dreikant-Vertices (Innenkante eines Winkelstücks) | Kappe durch den Deckel, siehe [Beispiel](#beispiel-innenkante-eines-winkelstucks) | B4, C5 | Grundfall |
 | Ring-Edge (Deckel eines Zylinders), geschlossene Kette | Keine Enden, Sheet periodisch, Kontaktkurven geschlossen mit Windungszahl, mit `cut_ring!` in die Träger eingeprägt, keine Naht ([Periodische Flächen](geometrie.md#periodische-flachen)) | B, C4 | Kernel scheitern an der Nahtkante der geschlossenen Edge |
 | Kette tangential anschließender Edges | Ketten in A, Querkurven an den Vertices, Stücke schließen G1 an | A, B | Standard in allen Kerneln |
 | Grat zweier Rohrbögen (Halbkreise, entlang Teilkreisen gesweept, verschiedene Radien) auf einer Bodenebene | Träger sind Tori, die Kante eine IntersectionCurve, Öffnung variabel aber nie `Smooth` (innere Tangentialität zweier Rohre mit Achsen in der Bodenebene ist nur auf dem Boden möglich); Kontaktkurven periodisch verfolgt; der Grat kommt am Boden senkrecht an, Kappe durch den Boden ohne Verlängerung; Boden wächst | A, B2, C4 | Testfall dieser Architektur |
 | Grat endet an der schrägen Endkappe des durchstoßenden Rohrs | Hinweispunkte jenseits des Kettenendes, Sheet bis dorthin gebaut, Kappe eine Plane | B4, C2 | Testfall dieser Architektur |
 | Grat zweier Rohre mit fast gleichen Radien | Blend wird am Scheitel schmaler als die Mindestgröße, ohne auszulaufen: Taille, `deep_check` | D | Testfall dieser Architektur |
-| Loch unterbricht die Kontaktkurve | `join_loops!` vom Rand zum Loch, dann `split_face!` | C4 | Boolean, Phase 5 |
+| Loch unterbricht die Kontaktkurve | `join_loops!` vom Rand zum Loch, dann `split_face!` ([Ketten in ein Face einfügen](einpraegen.md#ketten-in-ein-face-einfugen)) | C4 | Architektur |
 | Radius knapp unter der Breite | Restface unter der Mindestgröße: `FaceTooNarrow` | D | Onshape „small faces that shrink“ |
 | Edge der zweiten Runde verschwindet in der ersten vollständig | `Consumed(edge)` | Runden | Architektur |
 | Ende, dessen nächste Kante fast tangential zur Kette steht | Die Kontaktkurve kreuzt den Loop erst jenseits der Suchschranke: `NoCap(vertex)`; die Kante gehört in die Kette, das wählt das Feature | B4 | |
 | Chamfer an einer Ecke | Gehrung, drei Ebenen treffen sich in einem Punkt | C | |
+| Bohrung dicht unter der Kante, die nicht an den Streifen grenzt (z. B. parallel zur Kante) und in die der Blend einbricht | `Breakthrough(face)` | C5, C6 | Architektur: Die Lochwand ist keine kreuzende Fläche; ihren Einbruch aufzulösen bräuchte eine Klassifikation nach innen und außen statt des Neuberandens |
 
 ## Verworfene Alternativen
 
 - **Blend als Boolean mit einem Keil-Körper.** Der Keil zwischen Streifen und Sheet als Solid, konvex abgezogen, konkav vereinigt. Scheitert am Loch unter einem konkaven Blend: Die Vereinigung füllt das Loch. Das Neuberanden kreuzender Flächen ist die Regel, die Kernel („notch“) tatsächlich anwenden, und sie ist für beide Konvexitäten dieselbe.
+- **Das Sheet mit dem Boolean anheften.** Der Boolean wählt nach innen und außen bezüglich eines Werkzeugs, ein Sheet hat kein Innen, und die Auswahl wäre ohnehin eine eigene. Er prägt jeden Operanden für sich ein und vereinigt die Edges erst nach der Auswahl; die Sheet-Stücke bräuchten dafür eigene Kopien der Kontaktkurven, die danach wieder zu vereinigen wären. Und das Neuberanden kreuzender Flächen (ein Loch wächst durch den Blend, eine Kante wird bis zum Sheet verlängert) ist keine Frage von innen und außen. Gemeinsam haben beide Operationen nur die Bausteine im [Einprägen](einpraegen.md).
 - **Edges nacheinander verrunden.** Jeder Blend ein eigener Schnitt. Dann hängt das Ergebnis an jeder Ecke von der Reihenfolge ab, und Gehrungen gleicher Konvexität wären Sonderfälle. Gemeinsames Anheften je Runde macht die Reihenfolge nur dort sichtbar, wo sie es sein muss: bei gemischter Konvexität.
 - **Teilergebnisse.** Verletzt [Fehlschläge](naming.md#fehlschlage) und hinterließe ein Modell, in dem eine Referenz auf eine Edge stillschweigend ins Leere geht.
 - **Vertices mit vier und mehr Kanten und teilweiser Verrundung ablehnen.** Die Regel schützt eine Eckflächen-Konstruktion, die wir dort gar nicht anwenden; mit Gehrungssemantik ist der Vertex ein Schnitt wie jeder andere, und das Ergebnis entspricht dem, was der Anwender erwartet: Die scharfe Kante läuft hoch, bis die Blends der Nachbarn sie abschneiden.
@@ -313,7 +514,7 @@ Was ein Blend können muss, und wo das Verfahren es erledigt. Alle Fälle ohne F
 - **Verlängerung als eigenes Face** mit glatter Edge zur alten Fläche. Hält die Originalgeometrie unberührt, erzeugt aber an jedem Deckel ein Face und eine Edge, die der Anwender nicht angefordert hat, und das wandert in alle Namen.
 - **Fast tangentiale Ketten fortsetzen** (Winkel bis etwa 5°). Die Blends passen am Vertex nicht aufeinander, der Fehler wandert in die Toleranz der Edge. Bei uns wählt das Feature die Kette, und die Operation verrundet, was tangential ist.
 - **Spring Curves abtasten und als Punkte gegen Faces testen** statt sie in (u, v) gegen die Loops zu schneiden. Übersieht kurze Überläufe zwischen zwei Stützstellen.
-- **Punkt-im-Body-Test für jedes Sheet-Stück** statt der kombinatorischen Auswahl. Der Test gegen den alten Body kann die Regel „ein Loch bleibt offen“ nicht ausdrücken: Über einem Loch ist auf beiden Seiten des Sheets Luft, und trotzdem geht das Stück weg, weil die Lochwand durch den Blend hindurch wächst. Die Weitergabe über die Lanes trägt diese Entscheidung von der Lochwand zum Sheet.
+- **Punkt-im-Body-Test für jedes Sheet-Stück** statt der kombinatorischen Auswahl. Der Test gegen den alten Body kann die Regel „ein Loch bleibt offen“ nicht ausdrücken: Über einem Loch ist auf beiden Seiten des Sheets Luft, und trotzdem geht das Stück weg, weil die Lochwand durch den Blend hindurch wächst. Die Weitergabe über die Lanes trägt diese Entscheidung von der Lochwand zum Sheet. Auch für die Stücke zwischen zwei Gehrungen taugt er nicht: Ein Stück im Keil eines anderen Blends liegt auf beiden Seiten im alten Material, genau wie ein Stück, das bleibt. Dort entscheidet die lokale Regel am Schnitt der beiden Sheets ([C6](#c6-sheet-stucke-auswahlen)).
 
 ## Konstanten
 
@@ -346,8 +547,24 @@ enum BlendError
   NoCap(VertexId vertex)                  # Die Kontaktkurve kreuzt innerhalb der Suchschranke keinen Loop des Trägers
   CornerFailed(VertexId vertex)           # Setback über der Länge einer Edge, oder CornerPatch.new scheitert (Ecke zu steil, Ring schneidet sich, Fit konvergiert nicht)
   # Phase C
-  Attach(BooleanError error)              # Wie beim Boolean; OpenOperand kommt nicht vor
-  Unnamed(BlendCell cell)                 # Der Callback hat für ein Face keinen Namen geliefert
+  IntersectionFailed(BlendCell sheet, SewPartner other, IntersectionError why)
+                                          # C2: Ein Schnitt konvergiert nicht, oder eine Edge des Bodys liegt im Inneren eines Sheet-Stücks auf ihm
+  ToleranceExceeded(Vec3 position, f64 needed)   # C3: Eine Gruppe bräuchte eine Toleranz über MAX_LOCAL_TOL
+  BelowMinimumSize(VertexId a, VertexId b)       # C3: Zwei Vertices des Bodys fallen in eine Gruppe
+  Unclosed(FaceId face)                   # C5: Für eine Lücke im Rand der kreuzenden Fläche gibt es keinen oder mehr als einen Weg
+                                          # über die Schnitte mit dem Sheet, oder das Face wäre zugleich verloren und neu berandet
+  Breakthrough(FaceId face)               # C5, C6: Der Blend bricht in einen Teil des Rands von face ein, der nicht am Streifen liegt
+  NotManifold(Vec3 at[])                  # C6: Nach der Auswahl hätten Edges eine oder drei Lanes; at: die Mitten dieser Edges
+  Touching(FaceId face, BlendCell sheet)  # C6: Ein bleibendes Sheet-Stück berührt ein bleibendes Face ohne gemeinsame Edge
+  Unnamed(BlendCell cell)                 # C7: Der Callback hat für ein Face keinen Namen geliefert
+end
+
+enum SewPartner
+  # Womit ein Sheet-Stück in C2 geschnitten wurde, für die Meldung
+  Face(FaceId face)
+  Edge(EdgeId edge)
+  Vertex(VertexId vertex)
+  Sheet(BlendCell cell)                   # Ein Stück eines anderen Sheets bzw. einer anderen Edge
 end
 
 enum ExtendTarget
@@ -356,7 +573,7 @@ enum ExtendTarget
 end
 ```
 
-Alle außer `Unnamed` sind Scheitern, keine Bugs: Sie hängen vom Modell ab. Das Feature übersetzt IDs in Namen und markiert die Stelle (siehe [Verzeichnis der Fehler](fehler.md#ungultige-operationen)). `BlendSurfaceError.NoSection` des Konstruktors wird zu `TooBig`. Den Grund in `CannotExtend` liefert `Boundary(limit)` eines Schnitts bzw. `domain` der Fläche oder Kurve ([Fortsetzung](geometrie.md#fortsetzung)); jenseits des Kettenendes wird so auch ein fehlender Querschnitt (`NoSection`) zu `CannotExtend` statt `TooBig`.
+Alle außer `Unnamed` sind Scheitern, keine Bugs: Sie hängen vom Modell ab. Das Feature übersetzt IDs in Namen und markiert die Stelle; die Faces in `Unclosed`, `Breakthrough` und `Touching` können Stücke sein, die der Blend in C4 geteilt hat, und tragen den Namen ihres Originals. `NotManifold` nennt Lagen statt Edges, weil die betroffenen Edges meist neu sind und noch keinen Namen haben (siehe [Verzeichnis der Fehler](fehler.md#ungultige-operationen)). `BlendSurfaceError.NoSection` des Konstruktors wird zu `TooBig`. Den Grund in `CannotExtend` liefert `Boundary(limit)` eines Schnitts bzw. `domain` der Fläche oder Kurve ([Fortsetzung](geometrie.md#fortsetzung)); jenseits des Kettenendes wird so auch ein fehlender Querschnitt (`NoSection`) zu `CannotExtend` statt `TooBig`.
 
 ## Bedarf an die Schichten darunter
 
@@ -364,11 +581,11 @@ Was `blend!` von den anderen Schichten braucht und wo es steht.
 
 | Schicht bzw. Dokument | Was | Wo |
 |---|---|---|
-| [Boolean](boolean.md) (gleiche Schicht) | Phasen 1 bis 8 für das Anheften; Zuordnung einer neuen Kurve zu einer vorhandenen Edge, auf der sie innerhalb der Toleranz liegt (C3) | [Phasen](boolean.md#phasen), [Aufliegende Gebiete](boolean.md#aufliegende-gebiete) |
+| [Einprägen](einpraegen.md) (gleiche Schicht) | `PointGroups` (C3); `split_edges!` und `FaceSpec.with_pieces` (C1, C4); `imprint_face!` (C4); `imprint_spec` (C6) | [Punkte gruppieren](einpraegen.md#punkte-gruppieren), [Edges teilen](einpraegen.md#edges-teilen), [Ketten in ein Face einfügen](einpraegen.md#ketten-in-ein-face-einfugen) |
 | [Auswertung](auswertung.md) | Breite eines Face als größte einbeschriebene Breite; Taille als eigene Prüfung | [Prüfung](auswertung.md#prufung) |
-| [Face-Algorithmen](face-algorithmen.md) | `EdgeRef.convexity`: die Öffnung, `Smooth` aus `Edge.smooth`, sonst gemessen; `FaceRef.crossings`: PCurve gegen die Loops, mit Richtung des Übergangs, periodisch; `FaceRef.classify_against` für das Teilen in C4 | [Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge), [PCurve gegen die Loops](face-algorithmen.md#pcurve-gegen-die-loops) |
-| [Topologie](topologie.md) | `reroute_loop!`; `add_face!` mit `blend`; `Edge.smooth` mit `EdgeMut.set_smooth!` | [World](topologie.md#world), [Handles](topologie.md#handles) |
-| [Geometrische Algorithmen](geometrische-algorithmen.md) | `CornerPatch.new(CornerSide sides[]) -> Result<CornerPatch, CornerError>` für Eckflächen, je Seite die Kurve, der Nachbar und die Kurve auf ihm; `Surface.intersect` meldet einen Ast, der am Rand des Bereichs einer Surface endet, als `Boundary(limit)` | [Eckfläche eines Blends](geometrische-algorithmen.md#eckflache-eines-blends), [Ohne geschlossene Form](geometrische-algorithmen.md#ohne-geschlossene-form) |
+| [Face-Algorithmen](face-algorithmen.md) | `EdgeRef.convexity`: die Öffnung, `Smooth` aus `Edge.smooth`, sonst gemessen; `FaceRef.crossings`: PCurve gegen die Loops, mit Richtung des Übergangs, periodisch; `FaceSource` mit `FaceSpecRef`, damit `classify`, `classify_against`, `VertexRef.on_face`, `EdgeRef.intersect_face` und `intersect` auch für Sheet-Stücke gelten (C2, C5, C6) | [Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge), [PCurve gegen die Loops](face-algorithmen.md#pcurve-gegen-die-loops), [Angelegte und geplante Faces](face-algorithmen.md#angelegte-und-geplante-faces) |
+| [Topologie](topologie.md) | `reroute_loop!`, auch über einen ganzen Loop; `remove_edge!`; `FaceSpec` mit `split`, `join_loops`, `cut_ring` und der Handle `FaceSpecRef`; `add_face!` mit `blend`; `Edge.smooth` mit `EdgeMut.set_smooth!` | [World](topologie.md#world), [Geplante Faces](topologie.md#geplante-faces), [Handles](topologie.md#handles) |
+| [Geometrische Algorithmen](geometrische-algorithmen.md) | `CornerPatch.new(CornerSide sides[]) -> Result<CornerPatch, CornerError>` für Eckflächen, je Seite die Kurve, der Nachbar und die Kurve auf ihm; `Surface.intersect` meldet einen Ast, der am Rand des Bereichs einer Surface endet, als `Boundary(limit)`; `Curve.intersect_surface` für die Fortsetzungen von Edges und die Randkurven des Sheets; `Curve.intersect_curve` für die Kreuzungen zweier Schnitte auf einem Face (C2) | [Eckfläche eines Blends](geometrische-algorithmen.md#eckflache-eines-blends), [Ohne geschlossene Form](geometrische-algorithmen.md#ohne-geschlossene-form), [Curve und Surface](geometrische-algorithmen.md#schnitt-von-curve-und-surface), [zwei Curves](geometrische-algorithmen.md#schnitt-zweier-curves) |
 | [Geometrie](geometrie.md) | `BlendSurface` über die Kontaktpunkte hinaus definiert, v als Lage auf dem Querschnitt, Kontaktkurven als PCurves (`contact_pcurve`), Auslauf im Konstruktor, Normale von der Mitte weg, `BlendSupport.Curve`, die Seite der Mitte je Träger (`NormalSide`, `Turn`), `BlendSection.restricted` mit `Law.Part` und `Law.min`, `BlendSurfaceError` statt `BlendError`; Fortsetzung jeder Surface und Curve mit `domain` und `DomainLimit`, `Law` über [0, 1] hinaus, `contact_pcurve` über einen Bereich | [Blend](geometrie.md#blend), [Fortsetzung](geometrie.md#fortsetzung) |
 | [Fehler](fehler.md) | `OperationKind.Blend`; alle Varianten von `BlendError` im Verzeichnis; `BlendSurfaceError` als interner Fehler | [Verzeichnis](fehler.md#ungultige-operationen), [Intern](fehler.md#intern) |
 
@@ -380,7 +597,7 @@ Was `blend!` von den anderen Schichten braucht und wo es steht.
 - **Haltelinie:** Der Radius folgt einer Kurve auf einem Träger, die zur Kontaktkurve wird. Ein weiterer Verlauf, implizit definiert.
 - **Konstante Sehnenbreite** als eigener Querschnitt (siehe [Geometrie](geometrie.md#offene-fragen)).
 - **Reparatur statt Scheitern** bei einem Spine, der enger gekrümmt ist als der Radius: Kernel flicken den Selbstschnitt mit Pflastern. Zunächst `TooBig`.
-- **Leistung:** Kosten der Verfolgung in (u, v) bei Trägern mit vielen Loops. Die `IntersectionTable` wird beim Ziehen des Radius nicht wiederverwendet, weil alle Blend-Flächen neu sind (siehe [Leistung im Boolean](boolean.md#leistung)).
+- **Leistung:** Kosten der Verfolgung in (u, v) bei Trägern mit vielen Loops. Die `SewTable` wird beim Ziehen des Radius nicht wiederverwendet: Alle Blend-Flächen sind neu, und ein [Cache](cache.md) dürfte nur bei bitgleichen Eingaben treffen.
 - **Dreiflächen-Verrundung (Full Round):** Der Radius ergibt sich aus drei Flächen, die mittlere wird ersetzt. Ein eigener Weg in Phase B, Phase C unverändert.
 - **Sweep entlang eines Pfads** als Flächentyp (offen in der [Geometrie](geometrie.md#typen)): Ein Kreis entlang eines Pfads ist dieselbe Kanalfläche wie der Blend mit konstantem Verlauf und könnte dessen Maschinerie teilen.
 - **Toleranzen am Auslauf-Vertex:** acht und mehr Kontaktkurven enden in einem Punkt, alle tangential zur selben Ebene; ob die Toleranz des Vertex aus den Fits der Kontaktkurven dort wächst.

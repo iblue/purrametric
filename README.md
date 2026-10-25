@@ -10,6 +10,7 @@ Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basi
 - [Operationen](operationen.md)
 - [Boolean](boolean.md)
 - [Blend](blend.md)
+- [Einprägen](einpraegen.md)
 - [Auswertung](auswertung.md)
 - [Face-Algorithmen](face-algorithmen.md)
 - [Orientierte Geometrie](orientierte-geometrie.md)

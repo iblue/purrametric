@@ -33,6 +33,15 @@ extension FaceRef
   end
 end
 
+extension FaceSpecRef
+  # Dieselben Methoden für ein geplantes Face (siehe Geplante Faces in der Topologie), mit surface und facing des FaceSpec:
+  # normal, point, uv_box (über die PCurves seiner LaneSpecs) und spec_uv_tangent, das hier auch für die eigenen Lanes gilt.
+  def normal(Vec2 uv) -> Vec3
+  def point(Vec2 uv) -> Vec3
+  def uv_box -> Box2
+  def spec_uv_tangent(LaneSpec lane, f64 t) -> Vec2
+end
+
 extension LaneRef
   def tangent(f64 t) -> Vec3
     # Tangente der Curve in Laufrichtung der Lane: curve.derivatives(t, 1).at(1), bei Against negiert

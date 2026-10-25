@@ -28,11 +28,11 @@ end
 
 `overlaps` sagt dem Feature, ob ein Werkzeug gewirkt hat, ohne dass es eine eigene geometrische Frage stellt: Ein Werkzeug, das ein Teil nur von außen berührt, entfernt bei `Subtract` nichts, und das Feature meldet das als Fehler (siehe [Ohne Wirkung ist ein Fehler](features.md#gemeinsame-regeln)). Bei `Unite` reicht es dafür nicht: Ein Werkzeug, das auf einem Face aufsitzt, teilt kein Volumen und wird trotzdem vereinigt; dort erkennt das Feature die Wirkung an den Namen der Bodies.
 
-Operanden sind zunächst Solids. Sheets als Werkzeug (Trim, Split Body, End Condition „Up to Face“) folgen auf demselben Gerüst; die Phasen ändern sich dafür nicht, nur die Auswahl in Phase 7. Der erste Verwender mit einem Sheet als Werkzeug ist der [Blend](blend.md#c-anheften), der seine Blend-Flächen mit den Phasen 1 bis 8 und einer eigenen, kombinatorischen Auswahl anheftet.
+Operanden sind zunächst Solids. Sheets als Werkzeug (Trim, Split Body, End Condition „Up to Face“) folgen auf demselben Gerüst; die Phasen ändern sich dafür nicht, nur die Auswahl in Phase 7.
 
 ## Grundsätze
 
-Das Gerüst ist das klassische. Weil beide Operanden in derselben [World](topologie.md#world) liegen, wird nichts kopiert: Faces des Werkzeugs wandern durch Umhängen ins Ergebnis. Vier Entscheidungen prägen die Phasen:
+Das Gerüst ist das klassische. Gruppieren und Einprägen stehen als Bausteine im Modul [Einprägen](einpraegen.md), das auch der [Blend](blend.md) verwendet. Weil beide Operanden in derselben [World](topologie.md#world) liegen, wird nichts kopiert: Faces des Werkzeugs wandern durch Umhängen ins Ergebnis. Vier Entscheidungen prägen die Phasen:
 
 - **Niedrige Dimensionen zuerst.** Verglichen wird in der Reihenfolge Vertex–Vertex, Vertex–Edge, Edge–Edge, Vertex–Face, Edge–Face, zuletzt Face–Face. Eine Edge liegt an zwei Faces; wird sie einmal gegen das Face des anderen Operanden geschnitten und übernehmen beide Faces dieses Ergebnis, können sich die beiden Schnittkurven an der Edge nicht widersprechen. Würde jedes Face-Paar seine Schnittkurve selbst an den eigenen Loops beschneiden, wäre derselbe Punkt zweimal unabhängig gerechnet ([Jede Frage nur einmal stellen](toleranzen.md#jede-frage-nur-einmal-stellen)).
 - **Erst sammeln, dann einmal entscheiden.** Alle geometrischen Antworten landen in der Tabelle der Operation; entschieden wird danach einmal für alle ([Gruppen gemeinsam entscheiden](toleranzen.md#gruppen-gemeinsam-entscheiden)). Kernel teilen dagegen nach jeder Stufe und vergleichen die Stücke neu, weil kürzere Stücke jetzt zusammenfallen können. Das ist hier nicht nötig: Jede Edge wird als Ganzes mit allen ihren Schnittpunkten und aufliegenden Abschnitten geschnitten, das Teilen stellt keine neue geometrische Frage.
@@ -46,8 +46,8 @@ Das Gerüst ist das klassische. Weil beide Operanden in derselben [World](topolo
 | 1 Vorsortieren | Kandidatenpaare von Vertices, Edges und Faces über Bounding Boxes und einen räumlichen Index | Auswertung | lesend |
 | 2 Ereignisse | Vertex–Vertex bis Edge–Face: Punkte und aufliegende Abschnitte | Face-Algorithmen | lesend, Ergebnisse in fester Reihenfolge |
 | 3 Schnittkurven | Face–Face, Stücke enden auf Ereignissen; aufliegende Faces | Face-Algorithmen | lesend, Ergebnisse in fester Reihenfolge |
-| 4 Gruppieren | alle Punkte einmal zu Gruppen, Lage und Toleranz jeder Gruppe | Operation | sequentiell |
-| 5 Einprägen | jeder Operand für sich: Vertices, Edges teilen, Schnitt-Edges anlegen, Faces teilen | Topologie-Methoden | ein Schreiber pro Operand |
+| 4 Gruppieren | alle Punkte einmal zu Gruppen, Lage und Toleranz jeder Gruppe | [Einprägen](einpraegen.md#punkte-gruppieren) | sequentiell |
+| 5 Einprägen | jeder Operand für sich: Vertices, Edges teilen, Schnitt-Edges anlegen, Faces teilen | [Einprägen](einpraegen.md), Topologie-Methoden | ein Schreiber pro Operand |
 | 6 Klassifizieren | jedes Gebiet innen, außen oder aufliegend, lokal an den Schnitt-Edges | Face-Algorithmen, Operation | lesend, dann Weitergabe |
 | 7 Zusammenbauen | Stücke nach `op` auswählen, die Operanden entlang der Schnitt-Edges zusammenfügen, Shells und Bodies | Topologie-Methoden | sequentiell |
 | 8 Prüfen | `check_topology` | Topologie | |
@@ -64,8 +64,7 @@ class IntersectionTable
   CoincidentSection sections[]      # Phase 2: aufliegende Stücke von Edges
   CutPiece pieces[]                 # Phase 3: Stücke von Schnittkurven, die in beiden Faces liegen
   CoincidentFaces coincident[]      # Phase 3: aufliegende Face-Paare
-  Group groups[]                    # Phase 4
-  usize group_of_event[]            # Phase 4: die Gruppe jedes Ereignisses, gleicher Index wie events
+  PointGroups groups                # Phase 4; Mitglieder sind erst die Ereignisse (gleicher Index wie events), dann die Vertices
 end
 ```
 
@@ -127,7 +126,7 @@ enum SectionPartner
 end
 ```
 
-Jedes Paar aus Phase 1 bis auf `FaceFace` wird genau einmal beantwortet, parallel, jedes Ergebnis in seinem Platz (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Die Fragen sind die der [Face-Algorithmen](face-algorithmen.md#vertices-und-edges-gegen-den-anderen-operanden), alle mit der Summe der Toleranzen ([Wann zwei Objekte zusammenfallen](toleranzen.md#wann-zwei-objekte-zusammenfallen)):
+Jedes Paar aus Phase 1 bis auf `FaceFace` wird genau einmal beantwortet, parallel, jedes Ergebnis in seinem Platz (siehe [Nebenläufigkeit](schichtenmodell.md#nebenlaufigkeit)). Die Fragen sind die der [Face-Algorithmen](face-algorithmen.md#vertices-und-edges-gegen-ein-face), alle mit der Summe der Toleranzen ([Wann zwei Objekte zusammenfallen](toleranzen.md#wann-zwei-objekte-zusammenfallen)):
 
 | Paar | Frage | Ergebnis |
 |---|---|---|
@@ -186,30 +185,15 @@ Für jedes Paar `FaceFace`, parallel:
 
 ### 4 Gruppieren
 
-```
-enum GroupMember
-  Event(usize event)                # Index in events
-  Vertex(VertexId vertex)           # Ein vorhandener Vertex eines Operanden
-end
+Alle Punkte werden einmal zu Gruppen zusammengefasst, mit [`PointGroups.new`](einpraegen.md#punkte-gruppieren) des Einprägens. Dort stehen die Regeln: verbunden über die Summe der Toleranzen, Lage, Toleranz, Scheitern. Der Boolean legt nur die Mitglieder fest:
 
-class Group
-  GroupMember members[]
-  Vec3 position
-  f64 tol
-  VertexId? target_vertex           # Der Vertex des Ziels in der Gruppe, falls einer
-  VertexId? tool_vertex             # Ebenso des Werkzeugs
-end
-```
+- **Ereignisse**, in der Reihenfolge von `events`, mit ihrer Lage und Toleranz, ohne Vertex.
+- **Vorhandene Vertices** beider Operanden, deren Box die um ihre Toleranz erweiterte Box eines Ereignisses trifft (aus dem Index von Phase 1), nach ID, mit `owner` 0 für das Ziel und 1 für das Werkzeug. Ein vorhandener Vertex, der kein Ereignis trägt, kann trotzdem nah an einem liegen, z. B. das Ende einer Edge, die das andere Face knapp neben ihrem Vertex durchstößt.
+- **links:** jedes Ereignis mit den Vertices, die es als `OnVertex` trägt. Die Enden der Abschnitte und Stücke sind schon Ereignisse.
 
-Mitglieder sind alle Ereignisse und die vorhandenen Vertices beider Operanden, deren Box die um ihre Toleranz erweiterte Box eines Ereignisses trifft (aus dem Index von Phase 1). Ein vorhandener Vertex, der kein Ereignis trägt, kann trotzdem nah an einem liegen, z. B. das Ende einer Edge, die das andere Face knapp neben ihrem Vertex durchstößt.
+Daraus folgt: Die Lage einer Gruppe ist die ihres Vertex im Ziel, sonst im Werkzeug ([Vorhandene Geometrie bleibt, wo sie ist](#grundsatze)); zwei Vertices desselben Operanden in einer Gruppe sind `BelowMinimumSize`, eine zu große Toleranz `ToleranceExceeded` (aus `GroupError`). Der Vertex des Ziels bzw. des Werkzeugs einer Gruppe ist ihr Mitglied mit `owner` 0 bzw. 1, falls es eines gibt.
 
-1. **Verbunden ohne Abstand:** Mitglieder, die denselben Vertex tragen (als `OnVertex` oder als `Vertex`), und die Enden jedes Abschnitts und Stücks mit ihren Ereignissen. Das ist schon festgelegt und wird nicht gemessen.
-2. **Verbunden über den Abstand:** Zwei Mitglieder gehören zusammen, wenn ihr Abstand höchstens die Summe ihrer Toleranzen ist, die Toleranzkugeln sich also überschneiden. So rechnen auch manche Kernel; andere nehmen das Maximum, das ist strenger. Die Summe passt zur Bedeutung der Toleranz im [Toleranzmodell](toleranzen.md#topologie-sagt-dass-toleranz-sagt-wie-genau): Der Point liegt irgendwo in seiner Kugel. Die Paare kommen aus einem `BoxTree` über die Boxen der Mitglieder, jede um ihre Toleranz erweitert.
-3. **Gruppen** sind die Zusammenhangskomponenten, durchnummeriert nach dem kleinsten Index ihrer Mitglieder (Ereignisse vor Vertices, Vertices nach ID).
-4. **Lage:** Hat die Gruppe einen Vertex des Ziels, ist es dessen Point; sonst der des Werkzeugs; ohne Vertex der Mittelwert der Mitglieder, in der Reihenfolge der Mitglieder summiert.
-5. **Toleranz:** das Maximum über die Mitglieder von Abstand zur Lage plus Toleranz des Mitglieds, mindestens die lineare Auflösung.
-6. **Scheitern:** Liegt die Toleranz über `MAX_LOCAL_TOL`, `ToleranceExceeded`. Enthält die Gruppe zwei Vertices desselben Operanden, `BelowMinimumSize` (siehe [Grundsätze](#grundsatze)).
-7. **Unbenutzte Gruppen fallen weg.** Eine Gruppe, an der weder ein eingeprägtes Stück noch ein Abschnitt endet, wird verworfen. Sie teilt keine Edge und hinterlässt keinen Vertex.
+**Unbenutzte Gruppen fallen weg.** Eine Gruppe, an der weder ein eingeprägtes Stück noch ein Abschnitt endet, wird verworfen. Sie teilt keine Edge und hinterlässt keinen Vertex.
 
 ### 5 Einprägen
 
@@ -218,15 +202,10 @@ Jeder Operand wird für sich eingeprägt; er bekommt eigene Vertices und eigene 
 Für jeden Operanden:
 
 1. **Vertices:** Für jede Gruppe der vorhandene Vertex dieses Operanden, sonst `add_vertex!` an der Lage der Gruppe mit ihrer Toleranz.
-2. **Edges teilen:** Jede Edge an den Gruppen, die sie mit `OnEdge` tragen, nach t sortiert, mit `split_edge!` am Vertex der Gruppe aus Schritt 1; ein Ereignis auf einer Ring-Edge macht sie zu einer geschlossenen Edge mit diesem Vertex, das nächste teilt sie wie jede andere. Eine Gruppe, die einen Vertex dieser Edge enthält, teilt sie nicht; sie ist schon ihr Ende. Mehrere Ereignisse auf derselben Edge, die zusammenfallen, sind nach Phase 4 eine Gruppe und teilen einmal, beim t des ersten Mitglieds auf dieser Edge.
+2. **Edges teilen:** [`split_edges!`](einpraegen.md#edges-teilen) an jeder Gruppe, die eine Edge dieses Operanden mit `OnEdge` trägt, mit dem Vertex der Gruppe aus Schritt 1, beim t des ersten Mitglieds auf dieser Edge. Mehrere Ereignisse auf derselben Edge, die zusammenfallen, sind nach Phase 4 eine Gruppe und teilen einmal; eine Gruppe, die einen Vertex dieser Edge enthält, teilt sie nicht.
 3. **Schnitt-Edges:** Jedes eingeprägte `CutPiece` wird eine Edge zwischen den Vertices seiner Gruppen (`add_edge!`), mit der Toleranz `deviation`, mindestens der linearen Auflösung. Die Curve wird zwischen den Edges beider Operanden geteilt, nicht kopiert.
 4. **Abschnitte:** Ein Abschnitt `OnFace` auf einem Face dieses Operanden wird eine Edge dieses Operanden mit der Curve des Abschnitts. Liegt der Abschnitt auf einer eigenen Edge, ist er nach Schritt 2 ein Stück von ihr; es kommt keine neue Edge dazu.
-5. **Faces teilen:** Jedes Face, durch das Ketten aus Schritt 3 und 4 laufen, Kette für Kette nach [Faces teilen](topologie.md#faces-teilen) der Topologie, in dieser Reihenfolge:
-   1. Ketten von einem Loop zu einem anderen mit `join_loops!`, bis jede verbleibende offene Kette an einem einzigen Loop beginnt und endet. Ein Loch, das eine Schnittkurve unterbricht, wird so zuerst mit dem Rand verbunden.
-   2. Ketten von Rand zu Rand mit `split_face!`.
-   3. Geschlossene Ketten, die keinen Loop berühren, mit `cut_ring!`, unabhängig von ihrer Windungszahl: ein Loch in einem Deckel ebenso wie der Kreis, in dem eine Ebene einen Zylindermantel quer schneidet.
-
-   Welche vorhandenen Loops in welches Stück fallen, entscheidet der Boolean mit [`classify_against`](face-algorithmen.md#gegen-loops-die-es-noch-nicht-gibt) der Face-Algorithmen und gibt es den Methoden mit. Ebenso, an welcher Stelle eines Loops eine Kette ansetzt (`at_start`, `at_end`): Kommt ihr Vertex nur einmal im Loop vor, ist es die Lane, die dort beginnt. Kommt er mehrmals vor (nach `join_loops!` oder wo sich mehrere Ketten in einem Vertex des Rands treffen), ist es die Stelle, an der die Tangente der Kette in (u, v) (`FaceRef.spec_uv_tangent`) im Winkel zwischen der beginnenden Lane und der umgekehrten endenden Lane liegt (`LaneRef.uv_tangent`), gegen den Uhrzeigersinn von der beginnenden aus, also auf der Seite des Face; bei Gleichstand innerhalb der Winkelauflösung entscheidet die Krümmung der Kurven in (u, v). Nach jeder Teilung liegt jede verbleibende Kette ganz in einem der beiden Stücke, weil sich die Ketten eines Face nur in Vertices treffen; in welchem, entscheidet derselbe Test an der Mitte ihrer ersten Edge.
+5. **Faces teilen:** [`imprint_face!`](einpraegen.md#ketten-in-ein-face-einfugen) für jedes Face, durch das Edges aus Schritt 3 und 4 laufen, mit diesen Edges und ihren PCurves auf diesem Face (`pcurve_target` bzw. `pcurve_tool` des Stücks, die PCurve des Abschnitts). Das Einprägen fügt sie Kette für Kette ein, zuerst Ketten von einem Loop zu einem anderen (ein Loch, das eine Schnittkurve unterbricht, wird so zuerst mit dem Rand verbunden), dann Ketten von Rand zu Rand, dann geschlossene Ketten wie das Loch in einem Deckel oder der Kreis, in dem eine Ebene einen Zylindermantel quer schneidet; es entscheidet auch, an welcher Stelle eines Loops eine Kette ansetzt und welche Loops in welches Stück fallen.
 
 Danach liegt jedes Face-Stück ganz innerhalb oder ganz außerhalb des anderen Bodys oder ganz auf ihm. Alle Stücke tragen den Namen des Originals (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)); unterschieden werden sie am Ende des Features. Der Boolean merkt sich zu jeder Schnitt-Edge ihr Gegenstück im anderen Operanden (dasselbe `CutPiece` bzw. derselbe Abschnitt) und zu jedem Vertex den der Gruppe im anderen.
 
@@ -317,7 +296,7 @@ Geschätzt, nicht gemessen: mit der [realistischen World](arena.md#realistische-
 
 Ein Cut oder Extrude an einem großen Teil reicht damit für eine Vorschau mit einem Bild pro Boolean. Teuer sind die verfolgten Schnitte in Phase 3, und die laufen parallel; die sequentiellen Phasen bleiben auch im großen Fall unter 50 ms.
 
-**Die Tabelle wird zwischen Vorschau-Bildern nicht wiederverwendet.** Ein [Cache](cache.md) darf kein Ergebnis ändern; ein Treffer wäre also nur erlaubt, wenn Surfaces, Suchbereich, Hints und Toleranz bitgenau gleich sind. Beim Ziehen trifft das fast nie zu: Bewegt sich das Werkzeug, sind alle seine Surfaces neu; ändert sich nur die Tiefe, sind die Seitenflächen dieselben Ebenen, aber ihr Suchbereich ist größer. Was nur vom Ziel abhängt (die Boxen), ist zu billig, um es zu cachen. Dasselbe gilt für den Blend beim Ziehen des Radius: Alle Blend-Flächen sind neu.
+**Die Tabelle wird zwischen Vorschau-Bildern nicht wiederverwendet.** Ein [Cache](cache.md) darf kein Ergebnis ändern; ein Treffer wäre also nur erlaubt, wenn Surfaces, Suchbereich, Hints und Toleranz bitgenau gleich sind. Beim Ziehen trifft das fast nie zu: Bewegt sich das Werkzeug, sind alle seine Surfaces neu; ändert sich nur die Tiefe, sind die Seitenflächen dieselben Ebenen, aber ihr Suchbereich ist größer. Was nur vom Ziel abhängt (die Boxen), ist zu billig, um es zu cachen.
 
 **Ziele für die Tests**, zu prüfen, sobald es Code gibt (siehe [Tests](testen.md)): ein kleines Werkzeug gegen 20.000 Faces in weniger als einem Bild bei 30 Bildern pro Sekunde, 20.000 gegen 20.000 Faces in weniger als einer Sekunde. Werden sie verfehlt, wird zuerst gemessen; erst dann kommen ein Cache für die Boxen oder eine gemeinsame Tabelle für mehrere Werkzeuge.
 
@@ -327,7 +306,7 @@ Der Boolean braucht Methoden der World, die in der [Topologie](topologie.md#worl
 
 | Methode | Phase |
 |---|---|
-| `add_vertex!`, `split_edge!`, `merge_vertices!`, `add_edge!`, `split_face!`, `cut_ring!`, `join_loops!` | 5 |
+| `add_vertex!`, `merge_vertices!`, `add_edge!`; `split_edge!` über `split_edges!`, `split_face!`, `cut_ring!` und `join_loops!` über `imprint_face!` des [Einprägens](einpraegen.md) | 5 |
 | `remove_face!`, `reverse_shell!`, `merge_vertices!`, `merge_edges!`, `move_face!`, `regroup_shells!`, `move_shell!`, `set_outer_shell!`, `add_body!`, `remove_body!`, `VertexMut.set_tol!`, `EdgeMut.set_tol!` | 7 |
 
 ## Namen
@@ -355,9 +334,10 @@ Was der Boolean von den anderen Schichten braucht und wo es steht.
 
 | Schicht bzw. Dokument | Was | Wo |
 |---|---|---|
+| [Einprägen](einpraegen.md) (gleiche Schicht) | `PointGroups` (Phase 4), `split_edges!` und `imprint_face!` (Phase 5) | [Punkte gruppieren](einpraegen.md#punkte-gruppieren), [Edges teilen](einpraegen.md#edges-teilen), [Ketten in ein Face einfügen](einpraegen.md#ketten-in-ein-face-einfugen) |
 | [Auswertung](auswertung.md) | Boxen für Vertices, Edges und Faces | [Bounding Boxes](auswertung.md#bounding-boxes) |
-| [Face-Algorithmen](face-algorithmen.md) | `VertexRef.on_edge`, `VertexRef.on_face`, `EdgeRef.intersect_edge`, `EdgeRef.intersect_face` mit Abschnitten und `along`; `FaceRef.intersect` mit Hinweispunkten und bekannten Ästen; `FaceRef.coincidence`; `LaneRef.inward` und die Konvexität für den Keil; `FaceRef.classify_against` für das Teilen in Phase 5; `FaceRef.inner_point`; `BodyRef.classify` mit `FaceIndex` | [Vertices und Edges gegen den anderen Operanden](face-algorithmen.md#vertices-und-edges-gegen-den-anderen-operanden), [Schnitt zweier Faces](face-algorithmen.md#schnitt-zweier-faces), [Innerer Punkt](face-algorithmen.md#innerer-punkt), [Punkt im Body](face-algorithmen.md#punkt-im-body) |
-| [Numerik](numerik.md) | `BoxTree` für die Kandidatenpaare in Phase 1 und die Gruppen in Phase 4 | [Räumlicher Index](numerik.md#raumlicher-index) |
+| [Face-Algorithmen](face-algorithmen.md) | `VertexRef.on_edge`, `VertexRef.on_face`, `EdgeRef.intersect_edge`, `EdgeRef.intersect_face` mit Abschnitten und `along`; `FaceRef.intersect` mit Hinweispunkten und bekannten Ästen; `FaceRef.coincidence`; `LaneRef.inward` und die Konvexität für den Keil; `FaceRef.classify_against` für das Teilen in Phase 5; `FaceRef.inner_point`; `BodyRef.classify` mit `FaceIndex` | [Vertices und Edges gegen den anderen Operanden](face-algorithmen.md#vertices-und-edges-gegen-ein-face), [Schnitt zweier Faces](face-algorithmen.md#schnitt-zweier-faces), [Innerer Punkt](face-algorithmen.md#innerer-punkt), [Punkt im Body](face-algorithmen.md#punkt-im-body) |
+| [Numerik](numerik.md) | `BoxTree` für die Kandidatenpaare in Phase 1 | [Räumlicher Index](numerik.md#raumlicher-index) |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Curve × Curve und Curve × Surface mit aufliegenden Abschnitten; `Hints.known`; Hinweispunkte als Punkte mit `hint`, Äste dort geteilt; `IntersectionBranch.deviation`; `IntersectionError`; Projektion und größter Abstand mit `DISTANCE_SAMPLES`; `CoincidentRegion` ohne Abbildung der Parameterräume | [Schnitt zweier Surfaces](geometrische-algorithmen.md#schnitt-zweier-surfaces), [Curve und Surface](geometrische-algorithmen.md#schnitt-von-curve-und-surface), [zwei Curves](geometrische-algorithmen.md#schnitt-zweier-curves), [Abstände](geometrische-algorithmen.md#abstande) |
 | [Topologie](topologie.md) | Die Methoden der World mit ihren Abläufen, insbesondere `split_edge!` an einem gegebenen Vertex, `split_face!` und `join_loops!` mit `at_start` und `at_end`, `merge_edges!` mit `opposite`, `set_outer_shell!` | [World](topologie.md#world), [Abläufe der Änderungen](topologie.md#ablaufe-der-anderungen) |
 | [Toleranzmodell](toleranzen.md) | Summe der Toleranzen; `MAX_LOCAL_TOL`; `MIN_FEATURE_FACTOR`; benachbarte Faces auf derselben Surface sind erlaubt | [Wann zwei Objekte zusammenfallen](toleranzen.md#wann-zwei-objekte-zusammenfallen), [Lokale Toleranzen](toleranzen.md#lokale-toleranzen) |
