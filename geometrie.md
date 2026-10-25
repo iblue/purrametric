@@ -52,7 +52,7 @@ trait SurfaceEval
     # Für alle u und v definiert. In einer periodischen Richtung wiederholt sich die Fläche, siehe Periodische Flächen.
   end
   def periods -> (f64?, f64?)
-    # Periode in u und in v, leer, wenn die Richtung nicht periodisch ist. Cylinder: (2π, leer), Torus: (2π, 2π), Plane: (leer, leer).
+    # Periode in u und in v, leer, wenn die Richtung nicht periodisch ist. Cylinder: (2π, leer), Torus: (2π, 2π), Spindeltorus: (2π, leer), Plane: (leer, leer).
   end
   # Weitere Methoden (Ableitungen, Normale, Parameterbereich, Pole): offen
 end
@@ -82,7 +82,7 @@ Warum:
 - **Operationen auf zwei Objekten**: Ein Schnitt hängt vom Typ beider Partner ab. Mit dem Enum steht die Unterscheidung an einer Stelle, jedes ungeordnete Paar ist einmal implementiert (siehe [Geometrische Algorithmen](geometrische-algorithmen.md#schnitt-zweier-surfaces)).
 - **Vollständigkeit**: Bei einem `match` ohne Platzhalter meldet der Compiler jede Stelle, die einen neuen Typ noch nicht behandelt.
 
-Verworfen: **offener Trait** für Fremdtypen. Ein Typ, der nur auswerten kann, aber nicht durch Schnitte, Booleans und Verrundungen geht, wäre ein halber Typ.
+Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lassen die Anwendung Callbacks für unbekannte Typen registrieren (Foreign Geometry), andere werten Kurven und Flächen aus symbolischen Ausdrücken aus (Laws). Beides gibt es, weil die Kunden dieser Kernel den Kernel nicht ändern können. Wir sind unser eigener Kunde: Ein neuer Typ ist eine neue Variante mit allem, was dazugehört. Gegen einen offenen Trait sprechen drei Dinge. Callbacks brechen den [Determinismus](numerik.md#determinismus), weil wir die Mathematik der Anwendung nicht kontrollieren. Boxen, Krümmungsschranken für Offsets, Perioden und Pole bekämen nur generische Näherungen statt der Garantien, die die Traits versprechen. Und ein Modell mit Fremdgeometrie wäre ohne die Anwendung nicht ladbar. Formeln ließen sich deterministisch auswerten, aber jede Fläche, die wir brauchen, beschreiben wir besser als Typ mit benannten Parametern als durch einen Ausdruck.
 
 ## Typen
 
@@ -109,6 +109,39 @@ Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mi
 
 Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse windschiefen Linie), Rotationsellipsoid und elliptischer Zylinder. Sie werden als Extrusion bzw. Revolution dargestellt.
 
+**Keine Parabel und Hyperbel.** Sie entstehen als Schnitt einer Plane mit einem Cone und sind bei uns eine [IntersectionCurve](#intersectioncurve), also exakt, nur ohne eigenen Typ. Manche Kernel haben sie ebenfalls nicht; andere haben sie, weil STEP sie hat. Beim Import werden beide exakt als rationale NURBS vom Grad 2 dargestellt, es geht nichts verloren. Ein analytischer Typ ist teuer, weil jede Paarung mit jedem anderen analytischen Typ eine geschlossene Form für Schnitt, PCurve und Projektion braucht; mit fünf analytischen Surfaces sind das 15 Paare, mit sechs 21. Analytische Typen bleiben deshalb auf die beschränkt, die Algorithmen erkennen müssen (Bohrungen, Wellen, ebene Flächen) oder die Skizzen liefern (Ellipse).
+
+**Der Torus schließt Apple und Lemon ein.** Ein Torus entsteht, wenn ein Kreis mit Radius r um eine Achse im Abstand R von seinem Mittelpunkt rotiert. Ist R kleiner als r, schneidet der Kreis die Achse, und die Fläche durchdringt sich selbst, aber nur in den zwei Punkten auf der Achse. Sie zerfällt in zwei Teile: den äußeren (Apple, von der Hälfte des Kreises, die von der Achse weg zeigt) und den inneren (Lemon, von der Hälfte, die über die Achse hinausragt). Mathematisch heißt das Ganze Spindeltorus. In v ist die Fläche dann nicht periodisch, sondern auf diesen Bogen beschränkt, dessen Enden die beiden [Pole](#pole) auf der Achse sind, wie bei der Sphere, die nur in u periodisch ist.
+
+| Fall | Form | Wo er entsteht |
+|---|---|---|
+| R > r | Ring | Verrundung einer Bohrungskante |
+| R = r | Ring, dessen Loch sich zu einem Punkt schließt | Grenzfall, der Punkt ist ein Pol |
+| 0 < R < r | Apple | Verrundeter Stift: Radius 10, Verrundung 8 ergibt R = 2, r = 8. Ebenso ein Offset nach außen, der r über R hebt, also Aushöhlen oder Aufdicken |
+| R < 0 und \|R\| < r | Lemon | Revolve eines Bogens, dessen Kreis die Achse schneidet: Spindel, Knauf, Linse |
+
+Der verrundete Stift ist der wichtige Fall: Jede Verrundung einer konvexen Kreiskante mit einem Radius über der Hälfte des Kantenradius ist ein Apple. Ein Torus, der nur R > r könnte, wäre für Verrundungen unbrauchbar.
+
+## Vergleich mit anderen Kerneln
+
+PCurves: Manche Kernel speichern sie nur als 2D-B-Curves und nur, wo nötig; andere speichern 2D-B-Splines, explizit oder implizit berechnet; wieder andere haben die volle 2D-Familie. Unsere fünf Varianten liegen dazwischen. Eine analytische Kurve auf einer gekrümmten analytischen Fläche hat meist keine analytische PCurve: Die Ellipse aus Plane ∩ Cylinder ist auf dem Cylinder eine Sinuskurve in (u, v). Dort wird mit `Nurbs2` gefittet, mit demselben Parameter (siehe [Parametrisierung der PCurve](#parametrisierung-der-pcurve)), wie bei anderen Kerneln.
+
+Ein prozeduraler Typ ist billig (eval, Ableitungen, Normale, Box, Perioden, `transformed`, eine Offset-Regel; Schnitte laufen generisch über den Tracer), ein analytischer teuer (siehe oben). Deshalb wenig analytisch, exakt prozedural.
+
+### Bewusst nicht vorhanden
+
+| Typ | Warum nicht |
+|---|---|
+| Bézier | Sonderfall von NURBS mit einem Span |
+| Trimmed Curve, Composite Curve | Die Edge trägt `t0` und `t1`, eine Kette ist eine Kette von Edges. Wegen [Keine Knicke](#keine-knicke) ist jeder Knick ohnehin eine Edge |
+| Rechteckig beschnittene Fläche | Das Face begrenzt über seine Loops |
+| Polyline | Kette von Line-Edges, aus demselben Grund |
+| Parabel, Hyperbel | IntersectionCurve von Plane und Cone, siehe [Typen](#typen) |
+| Helix | `Line2` auf einem Cylinder oder Cone, geplant als Kurve auf Fläche, siehe [Offene Fragen](#offene-fragen) |
+| Elliptischer Cylinder und Cone | Extrusion einer Ellipse bzw. NURBS |
+| Fremdgeometrie, Formeln | Siehe [Darstellung](#darstellung) |
+| Polygonnetz als Face-Geometrie | Ein anderes Modell ohne (u, v). Facettenmodelle bleiben außerhalb des Kernels |
+
 ## Invarianten
 
 ### Unveränderlich und geteilt
@@ -129,7 +162,7 @@ Warum: Die Normale ist dann überall definiert, außer an Polen. Offsets haben k
 
 ### Pole
 
-Eine Surface kennt ihre Pole (z. B. die Pole einer Sphere, die Spitze eines Cone, eine zu einem Punkt zusammengezogene Reihe von Kontrollpunkten eines NURBS) und liefert dort die Normale als Grenzwert, statt sie numerisch aus einer Ableitung der Länge null zu berechnen.
+Eine Surface kennt ihre Pole (z. B. die Pole einer Sphere, die Spitze eines Cone, die beiden Punkte eines Spindeltorus auf der Achse, eine zu einem Punkt zusammengezogene Reihe von Kontrollpunkten eines NURBS) und liefert dort die Normale als Grenzwert, statt sie numerisch aus einer Ableitung der Länge null zu berechnen.
 
 ## Parametrisierung der PCurve
 
@@ -406,4 +439,5 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
 - Wie Surfaces über ihren Definitionsbereich hinaus verlängert werden (ein NURBS ist außerhalb seines Knotenvektors nicht definiert).
+- Kurve auf Fläche: eine prozedurale Curve, die als Surface ∘ PCurve definiert ist, für Helices, Projektionen auf Faces und die Kontaktkurven von Verrundungen. Andere Kernel haben sie ebenfalls (siehe [Vergleich mit anderen Kerneln](#vergleich-mit-anderen-kerneln)).
 - Verrundungen: eine `BlendSurface` (Querschnitt kreisförmig, konisch, G2, Fase; Radius konstant, variabel, Sehnenbreite) mit eigener Definition des Spines, weil der Spine bei variablem Radius kein Schnitt zweier fester Offsets ist. Analytische Fälle bleiben analytische Typen. Dass ein Face eine Verrundung ist, steht dann nicht in der Geometrie, sondern z. B. als `BlendInfo` am Face, für Direct Editing. Bei importierten Modellen wird es geometrisch erkannt.
