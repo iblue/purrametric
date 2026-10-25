@@ -399,7 +399,6 @@ Weitere Konstanten, die NURBS betreffen, stehen bei ihrem Verfahren: `EXTENSION_
 
 ## Offene Fragen
 
-- **`REGULARITY_MAX_DEPTH`** hat noch keinen Wert (siehe [Konstanten der Geometrie](geometrie.md#konstanten)); die Prüfung im Konstruktor verwendet dieselbe Grenze.
 - **Cache der Bernstein-Stücke:** ob der Tracer dieselben Intervalle so oft anfragt, dass ein Cache sich trotz des Speichers lohnt. Zu messen, sobald es Code gibt.
 - **Import:** Pole einrasten, Knoten entfernen oder an ihnen teilen, wo Daten nicht C2 sind, Grade über `MAX_NURBS_DEGREE` nähern, Revolutionen erkennen, die als rationale NURBS vom Grad 2 mit doppelten Knoten kommen (sie sind geometrisch glatt, aber nicht C2 parametrisiert, und werden zur `RevolutionSurface`). Das gehört zum Import, der noch keinen Platz hat ([Schichtenmodell](schichtenmodell.md#offene-fragen)).
 

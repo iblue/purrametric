@@ -109,7 +109,7 @@ enum SketchObject
 end
 ```
 
-`Frame` ist noch nicht spezifiziert. Den Rand von Regions liefert `profiles` (siehe [Profile für Features](#profile-fur-features)). Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
+`Frame` ist das Koordinatensystem der [Geometrie](geometrie.md#analytische-geometrie), hier rechtshändig (`Frame.new`): z ist die Normale der Ebene, x und y die Achsen des Sketches. Den Rand von Regions liefert `profiles` (siehe [Profile für Features](#profile-fur-features)). Die Methoden zum Bearbeiten stehen unter [Bearbeiten](#bearbeiten).
 
 ### SketchPoint
 
