@@ -4,7 +4,7 @@ Name im Code: `FaceAlgorithms`. Schnitte und Klassifikation unter Berücksichtig
 
 Die Algorithmen hängen als [Extensions](pseudocode.md#extensions) an den [Handles](topologie.md#handles) der Topologie, z. B. `world.face(f).classify(uv)`. Toleranzen bekommen sie von den Objekten (`tol` an Edge und Vertex) oder als Parameter; was sie entscheiden, merken sie sich nicht (siehe [Toleranzen in den Schichten](toleranzen.md#toleranzen-in-den-schichten)).
 
-Bisher ausgearbeitet ist der Punkt-im-Face-Test. Schnitt zweier Faces und Punkt im Body sind skizziert.
+Bisher ausgearbeitet sind der Punkt-im-Face-Test und die Konvexität einer Edge. Der Schnitt einer PCurve mit den Loops, der Schnitt zweier Faces und der Punkt im Body sind skizziert.
 
 ## Punkt im Face
 
@@ -47,9 +47,64 @@ Beispiele, mit P = 2π:
 
 Verworfen: ein Strahl von `uv` ins Unendliche mit Paritätszählung. Auf geschlossenen Flächen gibt es kein Unendlich, und an den Polen einer Kugel endet der Parameterbereich, ohne dass dort ein Loop liegt; dann müsste bekannt sein, ob der Pol zum Face gehört, und das ist dieselbe Frage noch einmal.
 
+## Konvexität einer Edge
+
+```
+extension EdgeRef
+  def convexity(f64 t) -> Convexity
+    # Öffnung der Edge bei t: konvex, konkav oder tangential, entschieden mit der Winkelauflösung, siehe Algorithmus
+  end
+end
+
+enum Convexity
+  Convex(f64 angle)    # Die Faces knicken nach außen; angle ist der Winkel zwischen den Normalen, 0 < angle ≤ π
+  Concave(f64 angle)   # Die Faces knicken nach innen (Hohlkante)
+  Smooth               # Die Normalen stimmen innerhalb der Winkelauflösung überein
+end
+```
+
+Voraussetzung ist eine Edge mit zwei Lanes in verschiedenen Faces. Für eine Rand-Edge eines Sheets oder einen Schlitz ist die Öffnung nicht definiert; der Aufrufer schließt beide vorher aus (der [Blend](blend.md#a-definition) mit `LaminarEdge` und `SlitEdge`). Die [orientierte Geometrie](orientierte-geometrie.md#was-nicht-hierher-gehort) weist die Entscheidung hierher, weil sie eine Toleranz braucht.
+
+Algorithmus, mit den Lanes a und b der Edge:
+
+1. n_a und n_b sind die Normalen der beiden Faces bei t: `FaceRef.normal` an `pcurve(t)` der jeweiligen Lane ([orientierte Geometrie](orientierte-geometrie.md#methoden)), also aus dem Material heraus.
+2. angle ist der Winkel zwischen n_a und n_b aus dem Skalarprodukt, in [0, π]. Liegt er unter der [Winkelauflösung](toleranzen.md#globale-genauigkeit): `Smooth`.
+3. Das Vorzeichen kommt aus `LaneRef.inward` der Lane a, der Richtung in das Face von a hinein, senkrecht zur Edge. Zeigt sie gegen n_b (Skalarprodukt negativ), liegt das Face von a unter der Tangentialebene von b: `Convex(angle)`. Zeigt sie mit n_b: `Concave(angle)`. Mit b statt a kommt dasselbe heraus.
+
+Beispiele: Kante eines Würfels zwischen Deckel (n_a = +z) und Seite (n_b = +x), `inward` des Deckels ist −x, Skalarprodukt −1: konvex, π/2. Innenkante eines Winkelstücks zwischen Steg (x = t, n = +x) und Boden (y = t, n = +y), `inward` des Stegs vom Boden weg ist +y, Skalarprodukt +1: konkav, π/2. Winkel π ist eine Schneide (konvex) oder ein Schlitz im Material (konkav), beide gültig.
+
+Entlang einer Edge zwischen G1-Flächen ist die Öffnung eine glatte Funktion von t. Wo sie das Vorzeichen wechselt oder null berührt, läuft ein Blend aus; an wie vielen Stellen geprüft wird, entscheidet der Aufrufer (`CONVEXITY_SAMPLES` im [Blend](blend.md#a-definition)).
+
+## PCurve gegen die Loops
+
+Skizze, noch nicht ausgearbeitet: Wo eine Kurve im Parameterraum eines Face dessen Rand kreuzt, und in welche Richtung. Der [Blend](blend.md#b-geometrie) verfolgt damit die Kontaktkurven auf den Trägern, der [Schnitt zweier Faces](#schnitt-zweier-faces) beschneidet damit die Äste.
+
+```
+extension FaceRef
+  def crossings(PCurve pcurve, f64 t0, f64 t1) -> Crossing[]
+    # Alle Stellen in [t0, t1], an denen pcurve eine Lane des Face trifft, nach t aufsteigend, mit der Richtung des Übergangs
+  end
+end
+
+value class Crossing
+  f64 t                # Parameter der PCurve
+  LaneId lane          # Die getroffene Lane
+  f64 lane_t           # Parameter der Edge an der Stelle
+  Transition kind
+end
+
+enum Transition
+  Entering             # Von außen ins Face
+  Leaving              # Aus dem Face hinaus
+  Touching             # Berührung ohne Seitenwechsel; für eine Verfolgung kein Ereignis
+end
+```
+
+Curve × Curve in (u, v) aus den [geometrischen Algorithmen](geometrische-algorithmen.md#offene-fragen) zwischen der PCurve und den PCurves aller Lanes, auf periodischen Surfaces mit den Verschiebungen um Vielfache der Perioden wie beim [Punkt im Face](#punkt-im-face). Die Richtung folgt aus dem Vorzeichen des Kreuzprodukts von `uv_tangent` der Lane und der Tangente der PCurve: Das Face liegt links der Lane, eine Kreuzung von rechts nach links ist `Entering`. Ein Treffer in einem Vertex zählt einmal; seine Richtung ergibt sich aus den Seiten, auf denen die PCurve kurz vor und kurz nach dem Vertex liegt (`classify` an zwei Punkten). Die Toleranz ist die der getroffenen Edge, im Raum gemessen wie bei `Boundary`.
+
 ## Schnitt zweier Faces
 
-Skizze, noch nicht ausgearbeitet: `FaceRef.intersect(FaceRef other, f64 tol) -> FaceIntersection` ruft [`Surface.intersect`](geometrische-algorithmen.md#schnitt-zweier-surfaces) mit einer `SearchRegion` aus den (u, v)-Bereichen beider Faces (entrollt, siehe [Periodische Flächen](geometrie.md#periodische-flachen)) und ihren Bereichen im Raum. Jeder Ast des Ergebnisses wird an den Loops beider Faces beschnitten: Schnittpunkte der PCurve des Asts mit den PCurves der Lanes (Curve × Curve in (u, v)), dazwischen `classify` an einem Punkt in der Mitte jedes Stücks. Übrig bleiben die Stücke, die in beiden Faces liegen, mit ihren Parameterbereichen; Punkte und Gebiete ebenso. Die Toleranz ist das Maximum der Toleranzen der beteiligten Edges und der linearen Auflösung.
+Skizze, noch nicht ausgearbeitet: `FaceRef.intersect(FaceRef other, f64 tol) -> FaceIntersection` ruft [`Surface.intersect`](geometrische-algorithmen.md#schnitt-zweier-surfaces) mit einer `SearchRegion` aus den (u, v)-Bereichen beider Faces (entrollt, siehe [Periodische Flächen](geometrie.md#periodische-flachen)) und ihren Bereichen im Raum. Jeder Ast des Ergebnisses wird an den Loops beider Faces beschnitten: `crossings` der PCurve des Asts mit den Lanes, dazwischen `classify` an einem Punkt in der Mitte jedes Stücks. Übrig bleiben die Stücke, die in beiden Faces liegen, mit ihren Parameterbereichen; Punkte und Gebiete ebenso. Die Toleranz ist das Maximum der Toleranzen der beteiligten Edges und der linearen Auflösung.
 
 ## Punkt im Body
 
@@ -66,6 +121,7 @@ Definiert im Modul der Face-Algorithmen.
 
 ## Offene Fragen
 
-- Schnitt zweier Faces und Punkt im Body sind nur skizziert; Ergebnis-Typen und Toleranzen fehlen.
+- Schnitt zweier Faces, PCurve gegen die Loops und Punkt im Body sind nur skizziert; Ergebnis-Typen und Toleranzen fehlen.
+- `crossings` mit einer PCurve, die ein Stück weit auf einer Lane liegt (eine Kontaktkurve genau auf einer vorhandenen Kante, siehe [C3 im Blend](blend.md#c-anheften)): ein aufliegender Abschnitt statt einer Kreuzung, wie bei Curve × Curve.
 - Wie die Toleranz einer Edge für `Boundary` von (u, v) in den Raum umgerechnet wird, ohne für jeden Kandidaten `surface` auszuwerten (z. B. über eine Schranke der Ableitungen der Surface).
 - Caches für Faces, die oft klassifiziert werden (Tessellierung, Boolean): z. B. die (u, v)-Bereiche der Loops, siehe die offene Frage zu abgeleiteten Daten im [Schichtenmodell](schichtenmodell.md#offene-fragen).

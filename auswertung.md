@@ -169,9 +169,15 @@ def deep_check(World world, BodyId? body) -> CheckFailure?
 end
 ```
 
+Die Mindestgröße eines Face ([Toleranzmodell](toleranzen.md#mindestgrosse-fur-features)) wird an zwei Maßen geprüft, beide im Raum gemessen:
+
+- **Breite** (`FaceTooNarrow`): die größte einbeschriebene Breite, also der doppelte größte Abstand, den ein Punkt des Face von seinem Rand hat. Ein Streifen, der schmaler ist als die Mindestgröße, fällt durch; ein Face, das an einem Vertex spitz zuläuft (ein Dreieck, das Ende eines Blends an einer Kugel-Ecke oder an einem Auslauf), nicht, denn jedes Face ist an einem Vertex schmal.
+- **Taille** (`Waist`): zwei Edges desselben Face, die keinen Vertex teilen, kommen sich näher als die Mindestgröße. Das fängt Faces, die in der Mitte eingeschnürt sind, aber an beiden Enden breit, z. B. den Blend über den Grat zweier Rohre mit fast gleichen Radien (siehe [D im Blend](blend.md#d-prufen)).
+
 ## Offene Fragen
 
 - Abstände sind nur skizziert.
+- Wie die einbeschriebene Breite und die Taille berechnet werden: z. B. über die Tessellierung (größter Abstand eines Netzpunkts vom Rand) bzw. über die paarweisen Abstände der Edges eines Face, mit Bounding Boxes vorsortiert.
 - Wie ein `Name` über eine Prozessgrenze reist (JSON): als lesbarer Text aus `to_text` oder als Index in eine Knotentabelle je Zustand. Gehört zur Schnittstelle, nicht zur Auswertung.
 - Ob die Anwendung Punkte zweier Faces an einer gemeinsamen Edge verschweißt (ein Punkt statt zwei) oder getrennt lässt; das Netz lässt beides zu.
 - Die Ordnung der Gauß-Regel auf Dreiecken (siehe [Offene Fragen der Numerik](numerik.md#offene-fragen)).

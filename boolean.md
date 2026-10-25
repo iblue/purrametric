@@ -18,7 +18,7 @@ extension World
 end
 ```
 
-Operanden sind zunächst Solids. Sheets als Werkzeug (Trim, Split Body, End Condition „Up to Face“) folgen auf demselben Gerüst; die Phasen ändern sich dafür nicht, nur die Auswahl in Phase 6.
+Operanden sind zunächst Solids. Sheets als Werkzeug (Trim, Split Body, End Condition „Up to Face“) folgen auf demselben Gerüst; die Phasen ändern sich dafür nicht, nur die Auswahl in Phase 6. Der erste Verwender mit einem Sheet als Werkzeug ist der [Blend](blend.md#c-anheften), der seine Blend-Flächen mit den Phasen 1 bis 7 und einer eigenen, kombinatorischen Auswahl anheftet.
 
 ## Phasen
 
@@ -113,7 +113,7 @@ Alle vier sind Scheitern, keine Bugs: Sie hängen vom Modell ab. Das Feature üb
 
 ## Offene Fragen
 
-- **Phase 3 und 4** zuerst: die Regeln für Gruppen (welche Abstände zählen, wie Edges und Vertices beider Operanden einbezogen werden, wie die Toleranz der Gruppe berechnet wird), das Einprägen mit den Sonderfällen (Kette endet auf einem Vertex, auf einer Edge, im Inneren eines Face bei einem Berührpunkt).
+- **Phase 3 und 4** zuerst: die Regeln für Gruppen (welche Abstände zählen, wie Edges und Vertices beider Operanden einbezogen werden, wie die Toleranz der Gruppe berechnet wird), die Zuordnung eines Schnittstücks zu einer vorhandenen Edge, auf der es innerhalb der Toleranz liegt (eine Entscheidung über Kurven, nicht über Punkte; der [Blend](blend.md#c-anheften) braucht sie in C3 für Kontaktkurven, die auf vorhandenen Kanten liegen), das Einprägen mit den Sonderfällen (Kette endet auf einem Vertex, auf einer Edge, im Inneren eines Face bei einem Berührpunkt).
 - **Aufliegende Faces** (Phase 2, 5, 6): Erkennen über die Gebiete der `SurfaceIntersection`, Abbildung zwischen den Parameterräumen, Auflösen zu einem Face.
 - **Phase 5**: Wahl des Prüfpunkts je Gebiet, Behandlung von Gebieten ohne Schnitt-Edge (ein Werkzeug ganz im Ziel: alle Faces des Werkzeugs sind ein Gebiet).
 - **Sheets als Werkzeug** und als Ziel (Trim, Split).

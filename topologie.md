@@ -228,6 +228,20 @@ class LaneMut
   end
 end
 
+class FaceMut
+  &mut World world
+  FaceId id
+
+  def set_surface!(move Surface surface)
+    # Tauscht die Surface des Face aus, z. B. gegen ihre Verlängerung oder ihren Offset (siehe Blend-Faces). Die PCurves der Lanes
+    # bleiben; dass sie auf der neuen Surface gelten, verantwortet der Aufrufer, check_geometry prüft es.
+  end
+
+  def set_blend!(BlendKind? blend)
+    # Setzt oder löscht das Attribut, siehe Blend-Faces
+  end
+end
+
 class VertexMut
   &mut World world
   VertexId id
@@ -385,6 +399,14 @@ class World
     # beiden Richtungen zu einem Loop verbunden (ein Schlitz, beide Lanes jeder neuen Edge im selben Face). Das Face bleibt eines.
   end
 
+  def reroute_loop!(FaceId face, LaneId from, LaneId to, LaneSpec path[])
+    # Ersetzt im Loop von face die zusammenhängende Folge von Lanes von from bis to (beide einschließlich, in Durchlaufrichtung) durch
+    # path, das am Start-Vertex von from beginnt und am End-Vertex von to endet. Die Edges von path sind angelegt. Die ersetzten Lanes
+    # werden gelöscht und aus edge.lanes ausgetragen; ihre Edges bleiben, solange sie eine Lane haben, sonst werden sie mit ihren
+    # Vertices ohne Edges gelöscht (siehe Löschen). Kombinatorisch: Ob das Face dabei wächst oder schrumpft, weiß der Aufrufer.
+    # Für das Neuberanden kreuzender Flächen im Blend (siehe C4 im Blend).
+  end
+
   def merge_vertices!(VertexId keep, VertexId remove, f64 tol)
     # Ersetzt remove in allen Edges durch keep und löscht remove. tol ist die neue Toleranz von keep, die beide Points umfasst
     # (rechnet der Aufrufer, siehe Toleranz wächst beim Vereinigen im Toleranzmodell).
@@ -399,8 +421,9 @@ class World
     # name leer: wie bei add_vertex!.
   end
 
-  def add_face!(ShellId shell, Surface surface, Facing facing, Name name, LoopSpec loops[]) -> FaceId
+  def add_face!(ShellId shell, Surface surface, Facing facing, Name name, BlendKind? blend, LoopSpec loops[]) -> FaceId
     # Neues Face mit seinen Loops und Lanes in shell (face.shell). Jede Lane wird in edge.lanes ihrer Edge eingetragen.
+    # blend ist leer, außer die Operation legt ein Blend-Face an (siehe Blend-Faces).
     # Die PCurves der Lanes hat der Aufrufer mit align_loop ausgerichtet (siehe Periodische Flächen in der Geometrie); add_face!
     # prüft das nicht, check_geometry tut es.
     # Prüft die lokalen Invarianten: Keine Edge bekommt eine dritte Lane, und in jedem Loop endet jede Lane an dem Vertex,
@@ -535,12 +558,13 @@ Die Richtungen „gegen den Uhrzeigersinn“ und „im Uhrzeigersinn“ gelten, 
 
 Ob ein Face eine Verrundung oder Fase ist, steht nicht in seiner Geometrie, weil analytische Fälle analytische Typen bleiben (siehe [Analytisch, wenn möglich](geometrie.md#typen)): Der Cylinder einer Verrundung ist derselbe Typ wie der einer Bohrung. Der Name sagt, welches Feature das Face erzeugt hat, aber nicht, mit welchem Querschnitt, und bei importierten Modellen gar nichts. Direct Editing braucht beides: Beim Verschieben eines Face werden die angrenzenden Blends entfernt, die Nachbarn verlängert und neu geschnitten, das Face verschoben und die Blends auf den neuen Kanten mit demselben Querschnitt neu angelegt. Deshalb trägt jedes Blend-Face `blend`.
 
-Aus der Geometrie wäre das nur mit Toleranz zu erkennen. Für solche Entscheidungen gilt [Einmal entscheiden, topologisch festhalten](toleranzen.md#einmal-entscheiden-topologisch-festhalten): Die Operation, die den Blend baut, setzt `blend` an jedem Face, das sie erzeugt, `Section` an den Flächen entlang der Kanten und `Corner` an den Eckflächen. Bei importierten Modellen füllt ein geometrisches Erkennen das Attribut einmal (offen, siehe [Geometrie](geometrie.md#offene-fragen)). Manche Kernel erkennen Blends auf Anfrage, andere hängen Attribute an die Faces. Wir tun das Zweite und brauchen das Erste nur für den Import.
+Aus der Geometrie wäre das nur mit Toleranz zu erkennen. Für solche Entscheidungen gilt [Einmal entscheiden, topologisch festhalten](toleranzen.md#einmal-entscheiden-topologisch-festhalten): Die Operation, die den Blend baut ([Blend](blend.md)), gibt `blend` jedem Face, das sie erzeugt, beim Anlegen mit (`add_face!`), `Section` den Flächen entlang der Kanten und `Corner` den Eckflächen. Bei importierten Modellen füllt ein geometrisches Erkennen das Attribut einmal (offen, siehe [Geometrie](geometrie.md#offene-fragen)). Manche Kernel erkennen Blends auf Anfrage, andere hängen Attribute an die Faces. Wir tun das Zweite und brauchen das Erste nur für den Import.
 
 Pflege, wie beim Namen:
 
 - Stücke eines geteilten Face erben `blend` (`split_face!`, `cut_hole!` und damit der Boolean).
-- Ein Offset des Face (Aushöhlen, Aufdicken) ersetzt die Surface und mit ihr den Verlauf des Radius, um den Abstand verschoben (siehe [Typen](geometrie.md#typen)). `Shared<BlendSection>` ist unveränderlich, es entsteht ein neues Objekt.
+- Ein Offset des Face (Aushöhlen, Aufdicken) ersetzt die Surface (`FaceMut.set_surface!`) und mit ihr den Verlauf des Radius, um den Abstand verschoben (siehe [Typen](geometrie.md#typen)). `Shared<BlendSection>` ist unveränderlich, es entsteht ein neues Objekt (`set_blend!`).
+- Eine [Verlängerung](geometrie.md#verlangern) der Surface (der Blend verlängert Träger und kreuzende Flächen) ersetzt sie durch ihre Fortsetzung; `blend` und Name bleiben, die PCurves gelten weiter.
 - Wer die Surface eines Face durch etwas ersetzt, das kein Blend mehr ist, löscht `blend`.
 - `deep_check` prüft, dass ein Face mit `Section` genau zwei Kontakt-Edges hat, an denen die Nachbarn tangential anschließen (`CheckError.BlendContact`, siehe [Verzeichnis der Fehler](fehler.md#verzeichnis)).
 - Die Stützstellen der Verläufe liegen als Anteil der Bogenlänge vor (siehe [Blend](geometrie.md#blend)). Beim Neuanlegen auf einer anders langen Kante werden sie darauf abgebildet. Eine Kette von Blend-Faces, die sich an Vertices tangential fortsetzt, wird mit ihren Eckflächen gemeinsam entfernt und neu angelegt.
@@ -683,7 +707,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden der World für den [Boolean](boolean.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `merge_vertices!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
+- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Konstanten

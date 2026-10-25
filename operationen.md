@@ -2,7 +2,7 @@
 
 Name im Code: `Operations`. Operationen erzeugen und verändern Bodies in einer [World](topologie.md#world). Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie sind `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück. Die World, auf der sie laufen, ist die Arbeitskopie des Features; der Eingangszustand bleibt unverändert (siehe [Zugriff](topologie.md#zugriff)).
 
-Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) hat ein eigenes Dokument.
+Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) und der [Blend](blend.md) (Verrundung und Fase) haben eigene Dokumente.
 
 ## Namen
 
@@ -207,7 +207,7 @@ Was `planar_sheet!` und `extrude!` voraussetzen, aber noch nicht spezifiziert is
 - **End Conditions „Up to Face“, „Up to Next“, „Through All“:** Kernel extrudieren über das Ziel hinaus und schneiden das Ergebnis am Face bzw. Body ab. Das braucht Boolean bzw. Trim.
 - **Draft:** Als eigene Operation, die Faces neigt, gemeinsam mit Offset Face und Move Face: Surfaces ersetzen, die betroffenen Edges und Vertices aus den Surfaces neu schneiden, die Topologie reparieren, wo Edges oder Faces verschwinden. Kernel fassen das als lokale Operationen zusammen. Bei Splines braucht die geneigte Seitenfläche einen Typ, den die Geometrie noch nicht hat. Alternativ ein Draft im Sweep über einen Offset des Profils.
 - **Thin Feature:** Extrude mit Wandstärke, braucht einen Offset des Profils.
-- **Direct Editing:** Eine Operation, die Faces verschiebt (nicht `World.move_face!`, das ein Face in eine andere Shell umhängt), mit der Vorgabe, ob angrenzende Blends mitgezogen oder entfernt und neu angelegt werden, und eine Operation, die eine Kette von Blend-Faces entfernt und die Nachbarn neu schneidet. Beide stützen sich auf [`Face.blend`](topologie.md#blend-faces). Kommt mit Verrundung und Move Face.
+- **Direct Editing:** Eine Operation, die Faces verschiebt (nicht `World.move_face!`, das ein Face in eine andere Shell umhängt), mit der Vorgabe, ob angrenzende Blends mitgezogen oder entfernt und neu angelegt werden, und eine Operation, die eine Kette von Blend-Faces entfernt und die Nachbarn neu schneidet. Beide stützen sich auf [`Face.blend`](topologie.md#blend-faces) und auf das [Verlängern](geometrie.md#verlangern) von Surfaces. Kommt mit Move Face; die Verrundung steht in [Blend](blend.md).
 - **Offene Profile:** Ein offenes Profil ergibt ein Sheet. Es lässt sich nicht als Sheet übergeben, und Wire Bodies gibt es nicht (siehe [Topologie](topologie.md#nur-mannigfaltige-solids-und-sheets)). Es braucht eine eigene Form der Eingabe, z. B. eine Kette von `ProfileSegment`.
 - **Allgemeinere Profile:** Sheets aus mehreren Faces oder auf gekrümmten Surfaces, z. B. ein Face eines Bodys. Dann kann sich das Ergebnis selbst durchdringen.
 - **Revolve und Sweep entlang eines Pfads** auf demselben Produkt. Bei Revolve wird ein Vertex auf der Achse zu einem Punkt statt zu einer Seitenkante.

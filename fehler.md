@@ -62,6 +62,7 @@ enum OperationKind
   PlanarSheet
   Extrude
   Boolean
+  Blend
   # Wächst mit den Operationen
 end
 
@@ -188,7 +189,8 @@ Am Feature (Schicht Features):
 | `ReferenceError.NotSingle` | `Need One`, aber die Treffer haben verschiedene Geometrie | `Name hits[]` | Treffer markieren, einen wählen lassen |
 | `ReorderError.DependsOn` | `Part.move!`: Das Feature stünde vor einem Feature, auf das es verweist | `Name feature` | Verschieben ablehnen, das Feature nennen |
 | `CheckFailure` mit `CheckError.EdgeTooShort` | `deep_check`: Eine Edge des Ergebnisses ist kürzer als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features) | `Name edge`, `f64 length` | Edge markieren, Maß zeigen |
-| `CheckFailure` mit `CheckError.FaceTooNarrow` | `deep_check`: Ein Face des Ergebnisses ist schmaler als die Mindestgröße | `Name face`, `f64 width` | Face markieren |
+| `CheckFailure` mit `CheckError.FaceTooNarrow` | `deep_check`: Ein Face des Ergebnisses ist schmaler als die Mindestgröße. Die Breite ist die größte einbeschriebene Breite; ein Face, das an einem Vertex spitz zuläuft, ist nicht schmal (siehe [Prüfung](auswertung.md#prufung)) | `Name face`, `f64 width` | Face markieren |
+| `CheckFailure` mit `CheckError.Waist` | `deep_check`: Zwei Edges eines Face, die keinen Vertex teilen, kommen sich näher als die Mindestgröße (Taille), z. B. der Blend über den Grat zweier Rohre mit fast gleichen Radien | `Name face`, `Name edges[]`, `f64 distance` | Face und Edges markieren, Maß zeigen |
 
 `Reference`-Fehler gehören zu `FeatureError.Reference(index, …)`, `index` ist die Nummer der Referenz in `Feature.references`. Die Mindestgröße ist ein Scheitern und kein Bug, weil sie vom Modell abhängt: Ein Maß, das ein Face zu einem Streifen macht, muss der Anwender ändern.
 
@@ -201,7 +203,20 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `SweepError.TooShort` | `extrude!`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
 | `SweepError.Unnamed` | `extrude!`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
 | `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
-| `BlendError.NoSection` | Konstruktor von `BlendSurface`: Bei t gibt es keinen Querschnitt, der beide Nachbarn berührt, z. B. weil sich der Radius schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist als der Radius | `f64 t` | ja, sobald Verrundung und Fase da sind | Stelle auf der Kante markieren, Radius verkleinern lassen |
+| `BlendError.LaminarEdge` | `blend!`: Die Edge hat nur eine Lane (Rand eines Sheets) | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.SlitEdge` | `blend!`: Beide Lanes der Edge liegen im selben Face (Schlitz), es gibt keine zwei Träger | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.SmoothEdge` | `blend!`: Die Faces sind entlang der ganzen Edge tangential, nichts zu verrunden | `EdgeId edge` | ja | Edge markieren, abwählen lassen |
+| `BlendError.CannotRunOut` | `blend!`: Chamfer oder Conic an einer Edge, deren Öffnung bei t `Smooth` wird; die Fase hätte dort keine Tiefe, der Kegelschnitt einen Pol (siehe [Blend in der Geometrie](geometrie.md#blend)) | `EdgeId edge`, `f64 t` | ja | Stelle markieren, Circular anbieten |
+| `BlendError.TooSmall` | `blend!`: Das Minimum eines Verlaufs liegt unter der Mindestgröße | `EdgeId edge` | ja | Radius bzw. Abstand vergrößern lassen |
+| `BlendError.ChainConflict` | `blend!`: Zwei Ketten setzen sich am Vertex tangential ineinander fort, mit verschiedenen Querschnitten | `VertexId vertex` | ja | Vertex markieren, Querschnitte angleichen lassen |
+| `BlendError.Consumed` | `blend!`, zweite Runde: Die Edge ist in der ersten Runde vollständig verschwunden | `EdgeId edge` | ja | Edge markieren, Reihenfolge oder Radien ändern lassen |
+| `BlendError.TooBig` | `blend!`: Bei t gibt es keinen Querschnitt, weil die Kante enger gekrümmt ist als der Radius oder der Radius sich schneller ändert, als die Mitte wandert (`BlendSurfaceError.NoSection`), oder eine Kontaktkurve läuft rückwärts, weil ein Träger enger gekrümmt ist als der Radius | `EdgeId edge`, `f64 t` | ja | Stelle auf der Kante markieren, Radius verkleinern lassen |
+| `BlendError.Overflow` | `blend!`: Die Kontaktkurve überquert die scharfe Kante `crossed`, und `overflow` erlaubt keine Auflösung | `EdgeId edge`, `EdgeId crossed` | ja | Beide Kanten markieren, Klippenkante oder Kerbe erlauben lassen |
+| `BlendError.CannotExtend` | `blend!`: Eine Surface oder Curve müsste verlängert werden und kann es nicht (siehe [Verlängern](geometrie.md#verlangern)) | `ExtendTarget what`, `ExtendError why` | ja | Face bzw. Edge markieren, Radius verkleinern lassen |
+| `BlendError.NoCap` | `blend!`: Am Ende der Kette kreuzt die Kontaktkurve innerhalb der Suchschranke keinen Loop des Trägers, die nächste Kante ist fast tangential | `VertexId vertex` | ja | Vertex markieren, Kante in die Kette aufnehmen lassen |
+| `BlendError.CornerFailed` | `blend!`: Eckfläche mit Setback über der Länge einer Edge, Ring schneidet sich oder Fit konvergiert nicht | `VertexId vertex` | ja | Vertex markieren, Gehrung oder kleinere Radien anbieten |
+| `BlendError.Attach` | `blend!`, Phase C: Fehler des Booleans beim Anheften (`ToleranceExceeded`, `IntersectionFailed`, `NotManifold`) | `BooleanError error` | ja | wie beim Boolean |
+| `BlendError.Unnamed` | `blend!`: Der Callback hat für ein Face keinen Namen geliefert | `BlendCell cell` | nein | – |
 | `BooleanError.OpenOperand` | `boolean!`: Ein Operand ist ein Solid mit offener Shell | `BodyId body` | ja, z. B. nach Delete Face | Body markieren |
 | `BooleanError.ToleranceExceeded` | Phase 3 des [Booleans](boolean.md#3-vertices-gruppieren): Eine Gruppe zusammenfallender Punkte bräuchte eine Toleranz über der Obergrenze | `VertexId vertices[]`, `f64 needed` | ja | Stellen markieren, Geometrie ändern lassen |
 | `BooleanError.NotManifold` | Das Ergebnis hätte Edges mit drei Lanes, z. B. aufliegende Faces, die sich nicht auflösen lassen | `EdgeId edges[]` | ja | Stellen markieren |
@@ -235,7 +250,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `ImpossibleFailure(OperationError)` | Eine Operation meldet ein Scheitern, das das aufrufende Feature nach seinen Invarianten ausschließt (im Verzeichnis „über Feature: nein“) | das Scheitern | Features |
 | `Unspecified` | Abbruch ohne `BugPayload`: Index außerhalb eines Arrays, Division durch 0, `expect` in einer unteren Schicht | – | jedes |
 
-`CheckError`, die Bugs sind (alle außer `EdgeTooShort` und `FaceTooNarrow`):
+`CheckError`, die Bugs sind (alle außer `EdgeTooShort`, `FaceTooNarrow` und `Waist`):
 
 | `CheckError` | Was verletzt ist | Trägt |
 |---|---|---|
@@ -287,6 +302,8 @@ Fehler, die nie an die Grenze kommen, weil die aufrufende Schicht sie behandelt 
 |---|---|---|
 | `SolveError.NotConverged` | Newton, Gauß-Newton, Quadratur: Höchstzahl der Schritte erreicht oder kein Schritt verbessert mehr | beim Sketch `SketchError.NotConverged`; bei geometrischen Algorithmen ein neuer Startwert oder das Scheitern der Operation |
 | `SolveError.Singular` | Jacobi-Matrix bzw. Gleichungssystem singulär | ebenso |
+| `BlendSurfaceError.NoSection` | Konstruktor von `BlendSurface`: Bei t gibt es keinen Querschnitt, der beide Träger berührt (siehe [Blend in der Geometrie](geometrie.md#blend)) | `BlendError.TooBig(edge, t)` |
+| `ExtendError.Pole`, `Folds`, `Ends` | `Surface.extended` bzw. `Curve.extended`: Die Verlängerung wäre ungültig (siehe [Verlängern](geometrie.md#verlangern)) | `BlendError.CannotExtend(what, why)`, der den `ExtendError` trägt |
 
 ## Verworfene Alternativen
 
