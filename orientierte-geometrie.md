@@ -98,7 +98,7 @@ Warum `uv_tangent` bei `Inward` noch einmal negiert wird: Die Normale der Surfac
 | Was | Wohin | Warum |
 |---|---|---|
 | `LaneRef.start_vertex`, `end_vertex`, `partner`, `next`, `previous` | [Topologie](topologie.md#handles) | kombinatorisch: Verweisen folgen und `direction` lesen, ohne Geometrie auszuwerten |
-| Konvexität einer Edge (konvex, konkav, tangential aus den Normalen beider Faces und `inward`) | Face-Algorithmen | entscheidet mit der Winkelauflösung |
+| Konvexität einer Edge (konvex, konkav, tangential aus den Normalen beider Faces und `inward`) | Face-Algorithmen | entscheidet mit der Winkelauflösung, wenn die Edge nicht als glatt gespeichert ist |
 | Bounding Box im Raum, Massen, Tessellierung | Auswertung | zusammengesetzte Auswertungen, nicht ein Vorzeichen |
 
 ## Bedarf an die Geometrie

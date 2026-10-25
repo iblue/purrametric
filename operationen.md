@@ -59,7 +59,7 @@ Extrude ist ein Sweep: Ein Profil wird entlang einer Leitkurve bewegt. Jedes Obj
 | Edge | Edge (unten bzw. oben) | Face (Seitenfläche) |
 | Face | Face (Deckel) | das Volumen, kein eigenes Objekt |
 
-Jede Zelle wird direkt angelegt, mit Verbindungen, die aus der Tabelle folgen: Die Seitenfläche einer Edge wird von ihrer unteren und oberen Kopie und den Seitenkanten ihrer zwei Vertices begrenzt. Es wird nichts gesucht und nichts geometrisch entschieden, außer einmal die Richtung (siehe [Orientierung](#orientierung)). Die Kosten sind proportional zur Größe des Profils.
+Jede Zelle wird direkt angelegt, mit Verbindungen, die aus der Tabelle folgen: Die Seitenfläche einer Edge wird von ihrer unteren und oberen Kopie und den Seitenkanten ihrer zwei Vertices begrenzt. Es wird nichts gesucht und nichts geometrisch entschieden, außer einmal die Richtung und je Vertex, ob seine Seitenkante glatt ist (siehe [Orientierung](#orientierung)). Die Kosten sind proportional zur Größe des Profils.
 
 Kernel bauen Extrude und Revolve auf demselben Produkt auf (`BRepSweep`) und unterscheiden sie nur in der Geometrie. Revolve passt in dasselbe Schema: Die Leitkurve ist ein Bogen, bei 360° eine Ring-Edge ohne Vertices. Dann gibt es keine Deckel, und die Seitenkanten sind Ring-Edges. Ausgearbeitet ist bisher nur Extrude.
 
@@ -113,6 +113,9 @@ extension World
     end
     for v in vertices
       rail[v] = self.add_edge!(Line von v.point in Richtung vector, 0, |vector|, bottom_vertex[v], top_vertex[v], v.tol, name(Rail(v)))
+      if die beiden Edges des Profils an v schließen tangential an (siehe Orientierung)
+        self.edge_mut!(rail[v]).set_smooth!(true)
+      end
     end
 
     # Deckel: Einer behält die Orientierung des Profils, der andere wird umgedreht (siehe Orientierung)
@@ -157,7 +160,9 @@ Welche dieser Fehler ein gültiges Feature auslösen kann (nur `TooShort`) und w
 
 ### Orientierung
 
-Die einzige geometrische Entscheidung ist, auf welcher Seite des Profils `vector` liegt: `up` ist wahr, wenn `vector` zur Seite der Normale des Faces zeigt. Liegt `vector` zu nahe an der Ebene, ist die Höhe kleiner als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), und `extrude!` schlägt mit `TooShort` fehl. Alles Weitere folgt kombinatorisch:
+**Glatte Seitenkanten.** Schließen die beiden Edges des Profils an einem Vertex tangential an, sind auch ihre Seitenflächen entlang der Seitenkante tangential, und `extrude!` hält das mit `set_smooth!` fest (siehe [Edge](topologie.md#edge)). Tangential nach der Regel für Richtungen im [Toleranzmodell](toleranzen.md#entscheidungen): Der Winkel zwischen den Tangenten der beiden Edges am Vertex mal der Länge der kürzeren der beiden ist höchstens die Toleranz des Vertex. Ein Sketch mit einem Constraint `Tangent` löst bis auf die Sketch-Auflösung, der Winkel ist also etwa Sketch-Auflösung durch Länge, und das Produkt bleibt ein Zehntel der linearen Auflösung, gleich wie lang die Stücke sind; von Hand nur fast tangential gezeichnete Stücke bleiben scharf. Das ist die zweite Entscheidung mit Toleranz in `extrude!`.
+
+Die einzige Entscheidung über die Orientierung ist, auf welcher Seite des Profils `vector` liegt: `up` ist wahr, wenn `vector` zur Seite der Normale des Faces zeigt. Liegt `vector` zu nahe an der Ebene, ist die Höhe kleiner als die [Mindestgröße](toleranzen.md#mindestgrosse-fur-features), und `extrude!` schlägt mit `TooShort` fehl. Alles Weitere folgt kombinatorisch:
 
 | | `up` | nicht `up` |
 |---|---|---|

@@ -150,6 +150,7 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 | Jede geometrische Frage wird pro Operation nur einmal gestellt. | Operationen, Face-Algorithmen |
 | Edges, Faces und Abstände haben eine Mindestgröße von `MIN_FEATURE_FACTOR` = 10 mal ihrer Toleranz. `deep_check` meldet Verstöße, Operationen scheitern vorher. | Auswertung (`deep_check`), Operationen |
 | Benachbarte Faces auf derselben Surface sind erlaubt; verschmolzen wird nur durch eine eigene Operation. | Topologie, Operationen |
+| Dass zwei Faces entlang einer Edge tangential anschließen, hält die Operation fest, die den Anschluss baut (`Edge.smooth`); gemessen wird es nicht, weil gefittete Anschlüsse nur bis auf den Fit tangential sind. | Topologie, Operationen, Face-Algorithmen ([Konvexität einer Edge](face-algorithmen.md#konvexitat-einer-edge)) |
 | Vertex und Edge haben eine eigene Toleranz `tol`, die beim Vereinigen wächst. Sie ist nur gesetzt, wenn sie größer als die lineare Auflösung ist. | Topologie |
 | Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Sketch-Auflösung 10⁻⁶ mm, Sketch-Zielgenauigkeit 10⁻⁸ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
 | Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |

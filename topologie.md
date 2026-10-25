@@ -283,6 +283,10 @@ class EdgeMut
   EdgeId id
 
   def set_tol!(f64 tol)
+
+  def set_smooth!(bool smooth)
+    # Hält fest, dass die beiden Faces entlang der Edge tangential anschließen (siehe Edge)
+  end
 end
 
 class ShellRef
@@ -574,7 +578,7 @@ Ein Bogen eines Loops von Lane a bis vor Lane b ist die Folge `loop.lanes` ab `p
 **`split_edge!(edge, t, vertex)`**, Edge E von A nach B über [t0, t1]:
 
 1. Vorbedingung: t0 < t < t1 nach der Parameterauflösung, `vertex` ist kein Vertex von E.
-2. **Edge mit Vertices:** E2 = `add_edge!(E.curve, t, t1, vertex, B, E.tol, E.name)`. E bekommt t1 = t und `end` = vertex; in `B.edges` wird E durch E2 ersetzt, in `vertex.edges` kommen E und E2 dazu.
+2. **Edge mit Vertices:** E2 = `add_edge!(E.curve, t, t1, vertex, B, E.tol, E.name)` mit `smooth` von E. E bekommt t1 = t und `end` = vertex; in `B.edges` wird E durch E2 ersetzt, in `vertex.edges` kommen E und E2 dazu.
 3. Für jede Lane L von E, in der Reihenfolge von `E.lanes`: eine Lane L2 von E2 mit derselben direction und derselben PCurve (dasselbe Objekt; die PCurve ist über den ganzen Parameter definiert, die Lane nutzt den Bereich ihrer Edge). Bei `Along` kommt L2 im Loop direkt nach L, weil der Loop A → vertex → B läuft; bei `Against` direkt vor L.
 4. **Ring-Edge** (ohne Vertices, t1 − t0 die Periode): E bekommt den Bereich [t, t + (t1 − t0)] und `start` = `end` = vertex, `vertex.edges` bekommt E einmal. Keine neue Edge, keine neue Lane: Ein Loop aus einer Lane bleibt geschlossen. t liegt in [t0, t1); einen Parameter außerhalb holt der Aufrufer vorher um Vielfache der Periode in den Bereich.
 5. Rückgabe E2 bzw. leer.
@@ -846,9 +850,12 @@ class Edge
   f64 t0               # Parameter von curve am Anfang der Edge
   f64 t1               # Parameter von curve am Ende der Edge, t0 < t1
   f64? tol             # Lokale Toleranz, leer = lineare Auflösung (siehe Toleranzmodell)
+  bool smooth          # Die beiden Faces schließen entlang der ganzen Edge tangential an (G1); setzt die Operation, die es weiß
   Name? name           # Leer nur innerhalb des Features, das die Edge anlegt; am Ende vergeben, siehe Namen
 end
 ```
+
+`smooth` ist eine gespeicherte Gleichheit der Tangentialebenen, wie ein gemeinsamer Vertex eine gespeicherte Gleichheit von Punkten ist ([Toleranzmodell](toleranzen.md#gleichheit-wird-in-der-topologie-gespeichert)). Eine neue Edge hat `smooth = false`; die Operation setzt es mit `EdgeMut.set_smooth!`, wo sie den tangentialen Anschluss selbst gebaut hat (Kontaktkurven und Eckflächen im [Blend](blend.md#c-anheften), Seitenkanten zwischen tangentialen Stücken eines Profils in [Extrude](operationen.md#extrude), Schnitt-Edges tangentialer Stücke im [Boolean](boolean.md#7-zusammenbauen)). [`EdgeRef.convexity`](face-algorithmen.md#konvexitat-einer-edge) liefert dann `Smooth`, ohne Geometrie auszuwerten. `split_edge!` gibt es an beide Stücke weiter, `merge_edges!` behält das von keep, `copy_body!` kopiert es. Kosten: ein Byte im Verschnitt der Edge, die Größe ändert sich nicht.
 
 Die Edge läuft immer in Richtung steigender Parameter ihrer Kurve. Bei einer Ring-Edge sind `start` und `end` beide leer. Zur Bedeutung von `tol` siehe [Toleranzmodell](toleranzen.md).
 

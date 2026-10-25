@@ -96,14 +96,14 @@ Kein Abstand vom Rand als Konstante: Die Mitte des längsten Stücks liegt so we
 ```
 extension EdgeRef
   def convexity(f64 t) -> Convexity
-    # Öffnung der Edge bei t: konvex, konkav oder tangential, entschieden mit der Winkelauflösung, siehe Algorithmus
+    # Öffnung der Edge bei t: konvex, konkav oder tangential, siehe Algorithmus
   end
 end
 
 enum Convexity
   Convex(f64 angle)    # Die Faces knicken nach außen; angle ist der Winkel zwischen den Normalen, 0 < angle ≤ π
   Concave(f64 angle)   # Die Faces knicken nach innen (Hohlkante)
-  Smooth               # Die Normalen stimmen innerhalb der Winkelauflösung überein
+  Smooth               # Die Edge ist als glatt gespeichert (Edge.smooth), oder die Normalen stimmen innerhalb der Winkelauflösung überein
 end
 ```
 
@@ -111,13 +111,16 @@ Voraussetzung ist eine Edge mit zwei Lanes in verschiedenen Faces. Für eine Ran
 
 Algorithmus, mit den Lanes a und b der Edge:
 
+0. Ist die Edge als glatt gespeichert (`Edge.smooth`, siehe [Topologie](topologie.md#edge)), `Smooth`, ohne Geometrie auszuwerten.
 1. n_a und n_b sind die Normalen der beiden Faces bei t: `FaceRef.normal` an `pcurve(t)` der jeweiligen Lane ([orientierte Geometrie](orientierte-geometrie.md#methoden)), also aus dem Material heraus.
 2. angle ist der Winkel zwischen n_a und n_b aus dem Skalarprodukt, in [0, π]. Liegt er unter der [Winkelauflösung](toleranzen.md#globale-genauigkeit): `Smooth`.
 3. Das Vorzeichen kommt aus `LaneRef.inward` der Lane a, der Richtung in das Face von a hinein, senkrecht zur Edge. Zeigt sie gegen n_b (Skalarprodukt negativ), liegt das Face von a unter der Tangentialebene von b: `Convex(angle)`. Zeigt sie mit n_b: `Concave(angle)`. Mit b statt a kommt dasselbe heraus.
 
 Beispiele: Kante eines Würfels zwischen Deckel (n_a = +z) und Seite (n_b = +x), `inward` des Deckels ist −x, Skalarprodukt −1: konvex, π/2. Innenkante eines Winkelstücks zwischen Steg (x = t, n = +x) und Boden (y = t, n = +y), `inward` des Stegs vom Boden weg ist +y, Skalarprodukt +1: konkav, π/2. Winkel π ist eine Schneide (konvex) oder ein Schlitz im Material (konkav), beide gültig.
 
-Entlang einer Edge zwischen G1-Flächen ist die Öffnung eine glatte Funktion von t. Wo sie das Vorzeichen wechselt oder null berührt, läuft ein Blend aus; an wie vielen Stellen geprüft wird, entscheidet der Aufrufer (`CONVEXITY_SAMPLES` im [Blend](blend.md#a-definition)).
+Entlang einer Edge zwischen G1-Flächen ist die Öffnung eine glatte Funktion von t. Wo sie das Vorzeichen wechselt oder null berührt, läuft ein Blend aus; an wie vielen Stellen geprüft wird und ab wann ein kleiner Winkel als null gilt, entscheidet der Aufrufer mit seiner eigenen Länge (`CONVEXITY_SAMPLES` und der Querschnitt im [Blend](blend.md#a-definition)).
+
+**Glatt entlang der ganzen Edge wird gespeichert, nicht gemessen.** Ob zwei Faces entlang einer Edge tangential anschließen, weiß die Operation, die die Edge anlegt: der Blend an seinen Kontaktkurven, Extrude an einer Seitenkante zwischen tangential anschließenden Stücken des Profils. Sie hält es in `Edge.smooth` fest ([Einmal entscheiden, topologisch festhalten](toleranzen.md#einmal-entscheiden-topologisch-festhalten)). Gemessen ließe es sich nicht verlässlich: Gefittete Flächen (Blend, Eckfläche, Schnittkurven auf NURBS) schließen nur bis auf ihren Fit an, ihre Normalen weichen am Rand um etwa `FIT_ACCURACY` geteilt durch die Länge eines Spans ab, bei Spans von 10 mm also um 10⁻⁷ rad und damit um das Zehntausendfache der Winkelauflösung. Eine Schwelle aus Winkel mal Länge nach der Regel für Richtungen hätte keine passende Länge: Die Länge der Edge machte lange glatte Edges scharf, und die Länge eines Spans kennt nur die Fläche selbst. Verworfen deshalb: **jede Schwelle auf dem gemessenen Winkel für die ganze Edge.** Der Preis ist, dass eine Edge, deren Glätte keine Operation festgehalten hat (z. B. aus einem Import, bevor ihn ein Erkennen ergänzt), als konvex oder konkav mit sehr kleinem Winkel gilt; das ist die Regel des Toleranzmodells, dass nicht Gespeichertes unbekannt ist ([Was nicht gespeichert ist](toleranzen.md#was-nicht-gespeichert-ist)).
 
 ## PCurve gegen die Loops
 
