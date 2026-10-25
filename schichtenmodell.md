@@ -188,7 +188,11 @@ Verworfen: Parallelität der Anwendung überlassen (ein Bauteil pro Thread). Ein
 
 ## Fehler
 
-Zwei Arten, eine Grenze. Ein *Scheitern* (die Geometrie kann es nicht, die Eingabe passt nicht, eine Referenz ist verloren) ist ein `Result` und Teil jeder Signatur. Ein *Bug* (verletzte Invariante, ungültige ID, Face ohne Namen) ist nie Teil einer Signatur: Er bricht ab, und die Grenze am Feature fängt den Abbruch, schreibt eine Reproduktionsdatei und meldet `FeatureError.Internal`. In beiden Fällen ist der Zustand vor dem Feature unversehrt, weil ein Feature auf einem Klon der World arbeitet und der Eingangszustand nie geschrieben wird. Fehler sind Werte mit Daten, keine Texte; alle Fehler mit ihrer Bedeutung stehen im [Verzeichnis](fehler.md#verzeichnis). Siehe [Fehler](fehler.md). Das Modul `Errors` liegt ganz unten neben Arena und Cache.
+Zwei Arten, eine Grenze. Ein *Scheitern* (die Geometrie kann es nicht, die Eingabe passt nicht, eine Referenz ist verloren) ist ein `Result` und Teil jeder Signatur. Ein *Bug* (verletzte Invariante, ungültige ID, Face ohne Namen) ist nie Teil einer Signatur: Er bricht ab, und die Grenze am Feature fängt den Abbruch, schreibt eine Reproduktionsdatei und meldet `FeatureError.Internal`. In beiden Fällen ist der Zustand vor dem Feature unversehrt, weil ein Feature auf einem Klon der World arbeitet und der Eingangszustand nie geschrieben wird. Fehler sind Werte mit Daten, keine Texte; alle Fehler mit ihrer Bedeutung stehen im [Verzeichnis](fehler.md#verzeichnis). Siehe [Fehler](fehler.md). Das Modul `Errors` liegt ganz unten neben Arena, Cache und Trace.
+
+## Trace
+
+Jede Schicht zeichnet auf, was sie tut: Spans für Phasen mit ihrer Dauer, Zähler für Arbeit in inneren Schleifen (z. B. Schritte von Newton) und auf der höchsten Stufe Ereignisse mit Geometrie (z. B. eine Schnittkurve). Daraus entstehen das Debug-Log, der Visualizer und die Zeiten und Zähler der [Tests](testen.md#performance). Der Kernel liest den Trace nie, um etwas zu entscheiden, also ändert er kein Ergebnis. Parallele Phasen zeichnen pro Platz auf und werden in Index-Reihenfolge zusammengesetzt wie ihre Ergebnisse. Das Modul `Trace` liegt ganz unten; Werte, die gezeichnet werden, implementiert die Schicht, zu der sie gehören. Siehe [Trace](trace.md).
 
 ## Offene Fragen
 

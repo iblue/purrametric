@@ -150,6 +150,8 @@ Weil der Kernel deterministisch rechnet (siehe [Determinismus](numerik.md#determ
 
 Gespeichert wird im eigenen Dateiformat (offen, siehe [Offene Fragen im Schichtenmodell](schichtenmodell.md#offene-fragen)), Namen als Knotentabelle wie unter [Speicherung in der Datei](naming.md#speicherung-in-der-datei).
 
+Einen [Trace](trace.md) enthält die Datei nicht: Weil der Kernel deterministisch rechnet, entsteht er beim Nachstellen mit der Stufe `Full` genau so, wie er beim Anwender entstanden wäre. Nach dem Beheben wird die Datei zum Regressionstest (siehe [Part-Tests](testen.md#part-tests)).
+
 ```
 trait BugSink
   # Von der Anwendung beim Anlegen des Bauteils gesetzt (Part.sink). Schreibt eine Reproduktionsdatei und gibt ihre Nummer zurück.

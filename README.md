@@ -20,9 +20,11 @@ Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basi
 - [Numerik](numerik.md)
 - [Toleranzmodell](toleranzen.md)
 - [Fehler](fehler.md)
+- [Trace](trace.md)
 
 Allgemein:
 
+- [Tests](testen.md)
 - [Arena](arena.md)
 - [Cache](cache.md)
 - [Pseudocode](pseudocode.md)

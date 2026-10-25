@@ -54,12 +54,15 @@ class Part
   NameCounters counters        # Nächste Nummer pro Art von Feature
   State? states[]              # Cache: states[i] ist der Zustand nach features[i], leer, wenn noch nicht berechnet
   BugSink sink                 # Schreibt die Reproduktionsdatei bei einem Bug im Kernel, von der Anwendung gesetzt (siehe Fehler)
+  TraceLevel trace_level       # Stufe des Traces für jedes Feature, anfangs Off (siehe Trace)
+  TraceSink? trace_sink        # Bekommt den Trace jedes Features, von der Anwendung gesetzt. Leer: Es wird nicht aufgezeichnet.
   u64 revision                 # Zählt jede Änderung an features, für den Tausch nach einem Neubau der Familie
 
   def regenerate!(usize from) -> Result<(), FeatureFailure>
     # Berechnet features[from] bis vor die Rollback-Marke neu, ersetzt den Cache und führt die Referenzen nach (siehe Nachführen).
     # Hält beim ersten Fehlschlag an. Jedes Feature läuft in Bug.guard: Ein Bug im Kernel wird gefangen, über sink aufgezeichnet
     # und als FeatureError.Internal gemeldet, die Zustände ab dem Feature werden geleert (siehe Fehler, Die Grenze).
+    # Jedes Feature wird mit trace_level aufgezeichnet und an trace_sink gegeben (siehe Trace, An der Grenze).
   end
 
   def preview(usize from) -> Result<State, FeatureFailure>
