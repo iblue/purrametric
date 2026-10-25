@@ -308,11 +308,22 @@ Die Parameter des Solvers sind Konstanten im Code, keine Zahlen, die in den Algo
 
 Die Genauigkeiten (Sketch-Auflösung, Sketch-Zielgenauigkeit) stehen im [Toleranzmodell](toleranzen.md#globale-genauigkeit).
 
-### Exakte Ableitungen
+### Ableitungen
 
-Jede Gleichung wird einmal geschrieben, generisch über einen Zahlentyp. Mit `f64` ausgewertet liefert sie das Residuum, mit Dual Numbers (Forward-Mode Automatic Differentiation) zusätzlich die exakten Ableitungen nach ihren Unbekannten. Es gibt keine numerischen Differenzen und keine von Hand abgeleiteten Formeln, die vom Residuum abweichen könnten. Die Unbekannten einer Gleichung werden dafür lokal nummeriert, und ein `Dual` trägt nur deren Ableitungen (siehe [Lokale Unbekannte](numerik.md#lokale-unbekannte)); die Ableitungen gehen in die Zeile der dünn besetzten Jacobi-Matrix.
+Die Jacobi-Matrix entsteht aus expliziten Ableitungen in zwei Stufen, die über die Kettenregel zusammenkommen. Von Hand pro Kombination aus Constraint und Entity abzuleiten, wäre zu viel: `Tangent`, `CurvatureContinuous` und `G3` gibt es für jedes Paar von Kurvenarten.
 
-Das gilt auch für Gleichungen entlang von Kurven, z. B. `PointOnCurve` auf einer Spline: Die Auswertung der Kurve muss dafür ebenfalls generisch über den Zahlentyp sein.
+1. **Jede Art von Entity** liefert an einer Stelle t ihre Werte C(t), C′(t), C″(t) und C‴(t), so weit eine Gleichung sie braucht, und deren Ableitungen nach den eigenen Unbekannten und nach t. Das ist einmal pro Art geschrieben:
+   - `LineEntity`, `EllipseEntity`, `EllipticalArcEntity`: linear in ihren Punkten, für feste t.
+   - `ControlPointSplineEntity`: C(t) = Σ N_i(t) · P_i, also ∂C/∂P_i = N_i(t) und ebenso für die Ableitungen nach t. Die Basisfunktionen N_i mit ihren Ableitungen nach t liefert die [Geometrie](geometrie.md#offene-fragen); bei Gewichten kommt die Quotientenregel dazu. Knoten und Gewichte sind keine Unbekannten.
+   - `InterpolatingSplineEntity`: über ihre Kontrollpunkte, die aus den Punkten folgen, durch die sie läuft (siehe Offene Fragen).
+   - `CircleEntity`, `ArcEntity`: nichtlinear (Winkel, Normale), mit kurzen Formeln.
+2. **Jeder Constraint und jede implizite Gleichung** liefert sein Residuum als Funktion der Werte, die er verwendet (Punkte, Radien, Normalen, C, C′, C″, C‴ an einer Stelle), mit den Ableitungen danach. Das ist einmal pro Constraint geschrieben.
+
+Die Zeile der Jacobi-Matrix ist das Produkt beider Stufen, eingetragen bei den Unbekannten der Entities, die die Gleichung berührt. Eine neue Art von Entity kostet eine Stufe 1, ein neuer Constraint eine Stufe 2, und Kombinationen kosten nichts. Gleichungssysteme z. B. von FreeCAD (PlaneGCS) schreiben die Gradienten ebenfalls von Hand pro Constraint.
+
+Dass jede Ableitung zu ihrem Residuum passt, prüfen die Tests: Jede Stufe 1 und jede Stufe 2 wird an zufälligen Lagen gegen zentrale Differenzenquotienten geprüft (siehe [Unit Tests](testen.md#unit-tests)). Im Solver gibt es keine Differenzenquotienten, weil die [Analyse](#analyse) den Rang aus der Jacobi-Matrix bestimmt und dafür genaue Ableitungen braucht.
+
+Verworfen: **Dual Numbers** (Forward-Mode Automatic Differentiation). Sie gäben die Ableitungen aus derselben Formel wie das Residuum, hätten aber einen eigenen Zahlentyp durch Numerik und Geometrie gezogen, und die Geometrie rechnet ihre Ableitungen ohnehin explizit (siehe [Ableitungen in der Numerik](numerik.md#ableitungen)).
 
 ### Formulierung einzelner Gleichungen
 
@@ -339,12 +350,11 @@ Warum nicht nach jedem Lösen: Rang, Nullraum und Redundanz hängen von der Stru
 
 | Teil | Crate |
 |---|---|
-| Dual Numbers, generischer Zahlentyp | Numerik |
 | Dichte und dünn besetzte lineare Algebra (Cholesky, QR mit Pivotisierung, Householder) | Numerik |
 | Gauß-Newton mit minimaler Norm, Gewichten, Dämpfung und Schrittweitensteuerung, generisch über eine Funktion, die Residuen und Jacobi-Matrix liefert (Callback) | Numerik |
-| Auswertung von Kurven, generisch über den Zahlentyp | Geometrie |
+| Basisfunktionen eines Knotenvektors mit Ableitungen nach t, für Splines | Geometrie |
 | Schnitte von Kurven (für `trim`, `extend` und `regions`) | Geometrische Algorithmen |
-| Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen und je Gleichung lokal nummerieren, Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
+| Gleichungssystem aus dem Sketch aufbauen: Unbekannte zuordnen, Ableitungen in zwei Stufen (Entity und Constraint), Residuen je Constraint und Entity, Gewichte beim Ziehen, Analyse auf Punkte und Constraints zurückführen | Sketch |
 
 Der Solver der Numerik weiß nichts von Sketches. Er bekommt die Residuen über einen Callback (siehe [Callbacks](pseudocode.md#callbacks)) und kann deshalb auch für andere Gleichungssysteme verwendet werden.
 
@@ -506,6 +516,7 @@ Nach dem Anlegen sind es gewöhnliche Entities und Constraints, die einzeln bear
 
 ## Offene Fragen
 
+- Wie eine `InterpolatingSplineEntity` parametrisiert ist. Bei festen Knoten sind ihre Kontrollpunkte linear in den Punkten, durch die sie läuft, und ihre Ableitungen nach den Punkten folgen aus den Basisfunktionen und der Lösung des Interpolationssystems. Hängen die Knoten von den Abständen der Punkte ab (Sehnenlänge, bei Interpolation üblich), ist die Abbildung nichtlinear, und die Ableitung muss die Knoten mitnehmen.
 - Wie `split`, `trim` und `extend` mit Constraints und IDs umgehen, siehe [Trim, Split und Extend](#trim-split-und-extend).
 - Ob `remove_entity` Punkte löscht, die danach von nichts mehr verwendet werden.
 - Weitere Operationen wie Spiegeln, Verschieben, Kopieren, Offset.

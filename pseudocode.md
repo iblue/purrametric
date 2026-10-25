@@ -151,7 +151,7 @@ value class Vec3
 end
 ```
 
-Eine Value Class ist klein und liegt nicht auf dem Heap. Ihre Werte werden bei jeder Übergabe und Zuweisung kopiert, `mut` und `move` kommen bei ihnen nicht vor. Dasselbe gilt für die intrinsischen Datentypen (`f64`, `u32`, `bool`, …). In Rust entspricht das einem Typ mit `Copy`. Eine generische Value Class ist nur dann ein Wert, wenn ihre Typparameter es sind: `Vec3<f64>` wird kopiert, `Vec3<Dual>` nicht, weil `Dual` ein Array beliebiger Länge enthält.
+Eine Value Class ist klein und liegt nicht auf dem Heap. Ihre Werte werden bei jeder Übergabe und Zuweisung kopiert, `mut` und `move` kommen bei ihnen nicht vor. Dasselbe gilt für die intrinsischen Datentypen (`f64`, `u32`, `bool`, …). In Rust entspricht das einem Typ mit `Copy`. Eine generische Value Class ist nur dann ein Wert, wenn ihre Typparameter es sind.
 
 ### Rückgabewerte
 
@@ -180,8 +180,7 @@ Geometrie wird über `Shared<T>` in den Varianten ihrer Enums geteilt (siehe [Un
 | `(A, B)` | Tupel aus einem Wert vom Typ `A` und einem vom Typ `B` | `Fn(f64) -> (f64, f64)` |
 | `Fn(A) -> R` | Callback, siehe [Callbacks](#callbacks) | `Fn() -> T build` |
 | `Name<A, B>` | Generische Klasse mit den Typparametern `A` und `B` | `class Arena<I, T>`, Verwendung: `Arena<FaceId, Face> faces` |
-| `Name<N: Trait>` | Typparameter, der den Trait implementieren muss | `Vec3<N: Number>` |
-| `Name<N = f64>` | Typparameter mit Vorgabe. `Vec3` ohne Typparameter heißt dann `Vec3<f64>`. | `value class Vec3<N: Number = f64>` |
+| `Name<N: Trait>` | Typparameter, der den Trait implementieren muss | `class Arena<I: Id, T>` |
 | `Self` | In einem Trait: der Typ, der ihn implementiert | `def +(Self other) -> Self` |
 | `Result<T, E>` | Entweder ein Wert vom Typ `T` oder ein Fehler vom Typ `E` | `Result<OffsetSurface, OffsetError>` |
 | `&T` | Rückgabetyp: Reference in `self`, siehe [Rückgabewerte](#ruckgabewerte). Attribut: geborgt, siehe [Attribute](#attribute). | `def get(I id) -> &T` |

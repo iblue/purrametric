@@ -2,9 +2,9 @@
 
 Name im Code: `Numerics`.
 
-Allgemeine numerische Grundlagen ohne Bezug zu CAD: Solver, lineare Algebra, Vektoren, Transformationen, Boxen und der Zahlentyp. Die Numerik weiß nichts von Kurven, Flächen, Topologie oder Sketches. Was sie rechnen soll, bekommt sie über [Callbacks](pseudocode.md#callbacks). Zur Einordnung in die Schichten siehe [Schichtenmodell](schichtenmodell.md#numerik).
+Allgemeine numerische Grundlagen ohne Bezug zu CAD: Solver, lineare Algebra, Vektoren, Transformationen und Boxen. Die Numerik weiß nichts von Kurven, Flächen, Topologie oder Sketches. Was sie rechnen soll, bekommt sie über [Callbacks](pseudocode.md#callbacks). Zur Einordnung in die Schichten siehe [Schichtenmodell](schichtenmodell.md#numerik).
 
-Die Abschnitte stehen von oben nach unten: Die Solver verwenden die lineare Algebra, diese die Vektoren, alles den Zahlentyp.
+Die Abschnitte stehen von oben nach unten: Die Solver verwenden die lineare Algebra, diese die Vektoren.
 
 ## Determinismus
 
@@ -306,35 +306,35 @@ end
 ## Vektoren
 
 ```
-value class Vec2<N: Number = f64>
-  N x
-  N y
+value class Vec2
+  f64 x
+  f64 y
 
   def +(Vec2 other) -> Vec2
   def -(Vec2 other) -> Vec2
-  def *(N factor) -> Vec2
-  def dot(Vec2 other) -> N
-  def cross(Vec2 other) -> N
+  def *(f64 factor) -> Vec2
+  def dot(Vec2 other) -> f64
+  def cross(Vec2 other) -> f64
     # z-Komponente des Kreuzprodukts, positiv, wenn other links von self liegt
   end
-  def length -> N
+  def length -> f64
   def normalized -> Vec2?
     # Leer, wenn die Länge 0 ist
   end
 end
 
-value class Vec3<N: Number = f64>
-  N x
-  N y
-  N z
+value class Vec3
+  f64 x
+  f64 y
+  f64 z
 
   def +(Vec3 other) -> Vec3
   def -(Vec3 other) -> Vec3
-  def *(N factor) -> Vec3
-  def dot(Vec3 other) -> N
+  def *(f64 factor) -> Vec3
+  def dot(Vec3 other) -> f64
   def cross(Vec3 other) -> Vec3
-  def length -> N
-  def dist(Vec3 other) -> N
+  def length -> f64
+  def dist(Vec3 other) -> f64
   def normalized -> Vec3?
     # Leer, wenn die Länge 0 ist
   end
@@ -343,44 +343,19 @@ end
 
 Punkte und Richtungen haben denselben Typ. Ob ein `Vec3` ein Punkt oder eine Richtung ist, entscheidet die Verwendung, z. B. `Transform.apply_point` bzw. `apply_vector`.
 
-Die Vektoren sind generisch über den Zahlentyp, damit dieselbe Auswertung mit `f64` und mit `Dual` läuft (siehe [Exakte Ableitungen](sketch.md#exakte-ableitungen)). `Vec3` ohne Typparameter heißt `Vec3<f64>`.
+## Ableitungen
 
-## Zahlentyp
+**Entscheidung:** Ableitungen werden explizit berechnet, mit Formeln, die zu jedem Typ bzw. jeder Gleichung von Hand geschrieben sind: in der [Geometrie](geometrie.md#darstellung) je Kurven- und Flächentyp, im [Sketch](sketch.md#ableitungen) in zwei Stufen. Die Numerik bietet keine Automatic Differentiation an, und alle Zahlen sind `f64`.
 
-```
-trait Number
-  # Was eine Zahl können muss, damit Auswertungen generisch geschrieben werden können
-  def +(Self other) -> Self
-  def -(Self other) -> Self
-  def *(Self other) -> Self
-  def /(Self other) -> Self
-  def sqrt -> Self
-  def sin -> Self
-  def cos -> Self
-  def atan2(Self x) -> Self
-  def value -> f64
-    # Der Wert ohne Ableitungen
-  end
-end
+Verworfen: **Automatic Differentiation mit Dual Numbers** (Forward Mode), bei der jede Zahl ihre Ableitungen mitträgt und die Ableitung aus derselben Formel entsteht wie der Wert.
 
-class Dual implements Number
-  # Zahl mit Ableitungen nach den Unbekannten der Gleichung, die gerade ausgewertet wird (Forward-Mode Automatic Differentiation)
-  f64 value
-  f64 derivatives[]             # Eine Ableitung pro lokaler Unbekannter. Bis DUAL_INLINE Stück im Objekt ohne Heap, siehe Lokale Unbekannte.
+- Die Geometrie braucht fast überall zweite Ableitungen (Krümmung des Schnitts, zweite Fundamentalform, Newton auf kritischen Punkten, Fits mit C2-Anschluss) und für die Basis eines Offsets dritte. Mit Dual Numbers hieße das verschachtelte Duals, deren Aufwand mit der Zahl der Variablen quadratisch wächst.
+- Explizite Formeln sind schneller: Bei analytischen Typen sind es wenige Zeilen, NURBS haben eigene Algorithmen (Ableitungen aus de Boor in einem Durchlauf). Die Auswertung ist die innerste Schleife des Kernels.
+- Generischer Code über einen Zahlentyp zöge `Vec3<N>` durch die ganze Geometrie, mit einer Kopie pro Zahlentyp (Monomorphization), und jede Verzweigung (`atan2`, Pole, die Wahl des Spans) müsste für beide Zahlentypen richtig sein.
+- Wo eine Größe die Lösung eines Gleichungssystems ist (z. B. die Mitte eines Querschnitts im [Blend](geometrie.md#blend)), ist die Ableitung durch die Iterationen hindurch die falsche; richtig ist der Satz über implizite Funktionen mit der Jacobi-Matrix, die der Solver ohnehin hat.
+- Nur an einer Stelle hätten Dual Numbers alle Ableitungen geliefert, im Sketch. Ein Mechanismus für eine Stelle lohnt nicht, und der Sketch kommt mit zwei Stufen expliziter Ableitungen aus.
 
-  def variable(f64 value, usize index, usize count) -> Dual
-    # Lokale Unbekannte Nummer index von count: Ableitung 1 an Stelle index, sonst 0
-  end
-end
-```
-
-`f64` implementiert `Number` ebenfalls. Die Rechenregeln von `Dual` sind die der Ableitung, z. B. (a, a') · (b, b') = (a·b, a'·b + a·b').
-
-### Lokale Unbekannte
-
-Ein `Dual` trägt nicht eine Ableitung pro Unbekannter des ganzen Systems, sondern pro Unbekannter der Gleichung, die gerade ausgewertet wird. Der Aufrufer (z. B. der [Sketch](sketch.md#exakte-ableitungen)) sammelt vor der Auswertung die Unbekannten der Gleichung, nummeriert sie lokal von 0 an, baut daraus die Variablen mit `Dual.variable` und trägt die Ableitungen danach in die Zeile der dünn besetzten Jacobi-Matrix ein. Eine Gleichung hängt von wenigen Unbekannten ab: `Parallel` zweier Linien von 8 Koordinaten, `PointOnCurve` auf einer kubischen Spline von 16 (4 Kontrollpunkte × 3 Koordinaten, der Punkt, der Parameter). Bis `DUAL_INLINE` Ableitungen liegen im `Dual` selbst, ohne Heap; mehr (z. B. eine Interpolationsspline, deren Kurve von allen ihren Punkten abhängt) liegen auf dem Heap. Die Jacobi-Matrix kostet so O(Gleichungen × lokale Unbekannte) statt O(Gleichungen × Unbekannte), bei 1.000 Gleichungen und 500 Unbekannten etwa 60-mal weniger, und keine Rechenoperation alloziert.
-
-Verworfen: ein `Dual` mit einer Ableitung pro Unbekannter des Systems. Jede Rechenoperation kostete O(Unbekannte) und eine Allokation, die Jacobi-Matrix O(Gleichungen × Unbekannte): bei 500 Unbekannten und 1.000 Gleichungen à 20 Operationen 10⁷ Flops und 20.000 Allokationen pro Aufbau, zehnmal pro Lösen, dreißigmal pro Sekunde beim Ziehen.
+Der Vorteil der Dual Numbers, dass die Ableitung nie von der Formel des Werts abweicht, geht an die Tests: Jede explizite Ableitung wird gegen zentrale Differenzenquotienten geprüft (siehe [Unit Tests](testen.md#unit-tests)). Im Code werden keine Differenzenquotienten verwendet.
 
 ## Konstanten
 
@@ -397,7 +372,6 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 | `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve und der Querschnitt eines Blends (je zwei Unbekannte auf zwei Surfaces), die größten häufigen Systeme. |
 | `QUADRATURE_MAX_INTERVALS` | offen | Höchstzahl der Teilintervalle der adaptiven Quadratur |
 | `BOX_TREE_LEAF` | 4 | Höchstzahl der Boxen in einem Blatt des `BoxTree`. Eine Box im Blatt direkt zu prüfen kostet etwa so viel wie einen Knoten zu besuchen; größere Blätter sparen Knoten, prüfen aber mehr Boxen umsonst. Ein üblicher Wert, an echten Bodies nachzumessen. |
-| `DUAL_INLINE` | 16 | Ableitungen, die ein `Dual` ohne Heap trägt | Die größte häufige Gleichung ist `PointOnCurve` auf einer kubischen Spline mit 16 lokalen Unbekannten (4 Kontrollpunkte × 3 Koordinaten, Punkt, Parameter). Hängt vom Grad der Splines und von der größten Zahl der Unbekannten einer Gleichung ab. |
 
 ## Offene Fragen
 

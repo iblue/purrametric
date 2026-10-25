@@ -101,7 +101,7 @@ Die Unit Tests prüfen das Nötigste jeder Komponente: den Normalfall jeder öff
 | [Auswertung](auswertung.md) | Massen und Tessellierung von Körpern, die sich ausrechnen lassen | Volumen, Fläche, Schwerpunkt und Trägheit analytisch; Abweichung des Netzes höchstens `chord` |
 | [Face-Algorithmen](face-algorithmen.md) | `classify`, Schnitt zweier Faces | gegen eine Referenzimplementierung, z. B. die Klassifikation über ein feines Netz |
 | [Topologie](topologie.md) | Navigation, Änderungen, `check_topology` | genau, rein kombinatorisch; auch zufällige Folgen von Änderungen, nach denen jede Invariante gelten muss |
-| [Sketch](sketch.md) | Solver, Regions, Profile | Residuen unter der Sketch-Auflösung; Regions und Profile genau |
+| [Sketch](sketch.md) | Solver, Regions, Profile, [Ableitungen](sketch.md#ableitungen) | Residuen unter der Sketch-Auflösung; Regions und Profile genau; jede Ableitung beider Stufen an zufälligen Lagen gegen zentrale Differenzenquotienten |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Schnitte, Projektionen, `check_geometry` | Residuen; Vollständigkeit gegen eine Referenzimplementierung durch Unterteilung |
 | [Geometrie](geometrie.md) | Auswertung jeder Kurve und Fläche | gegen die geschlossene Formel; Ableitungen gegen Differenzenquotienten |
 | [Numerik](numerik.md) | Solver, lineare Algebra, Quadratur | Funktionen mit bekannten Nullstellen und Integralen; die Anzahl der Schritte ist deterministisch und wird genau geprüft |

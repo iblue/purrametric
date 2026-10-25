@@ -93,6 +93,8 @@ trait PCurveEval
 end
 ```
 
+**Entscheidung:** Ableitungen berechnet jeder Typ explizit, mit seinen eigenen Formeln: analytische Typen in geschlossener Form, NURBS über de Boor, zusammengesetzte Typen mit der Kettenregel aus ihren Bestandteilen, IntersectionCurve und BlendSurface aus ihrem Fit. Keine Automatic Differentiation (siehe [Ableitungen in der Numerik](numerik.md#ableitungen)); jede Ableitung wird in den Tests gegen Differenzenquotienten geprüft.
+
 Gespeichert, von der Topologie referenziert und an die oberen Schichten weitergegeben wird immer das Enum. Der Trait vereinheitlicht nur die Methoden, die ein einzelnes Objekt betreffen.
 
 Warum:
@@ -686,7 +688,9 @@ class BlendSurface implements SurfaceEval
     # Exakter Punkt über den Solver der Numerik: vier Unbekannte, (u, v) auf left und auf right, vier Gleichungen: Kontaktpunkt plus
     # Normale mal Radius ergibt auf beiden Seiten dieselbe Mitte, und die Mitte liegt in der Ebene senkrecht zur Kante bei u. Bei einem
     # Träger Curve ist der Kontaktpunkt ein Punkt der Kurve und die Mitte liegt im Abstand r senkrecht zu ihr, eine Unbekannte weniger.
-    # Die Ableitung der Mitte nach u kommt über Duals aus demselben System und legt die Ebene des Querschnitts fest (siehe Definition).
+    # Die Ableitung der Mitte nach u folgt aus demselben System nach dem Satz über implizite Funktionen: Mit F(x, u) = 0 dem System
+    # und x seiner Lösung ist dx/du = −F_x⁻¹ · F_u, F_x die Jacobi-Matrix des letzten Newton-Schritts, F_u aus den Ableitungen der Kante
+    # und des Verlaufs. dx/du legt die Ebene des Querschnitts fest (siehe Definition).
     # Dann der Punkt bei v auf dem Querschnitt. Am Auslauf ist das System singulär, weil die Träger tangential sind; dort gilt die
     # geschlossene Form der Mitte, und der Fit läuft mit der Führung des vorigen Querschnitts darauf zu, wie die IntersectionCurve
     # mit ihrer Führung. Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
@@ -832,6 +836,7 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
 - Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
 - Bedarf aus der [Kurve auf Fläche](#kurve-auf-flache): die zweiten Ableitungen der Surface für die Kettenregel.
+- Bedarf aus dem [Sketch](sketch.md#ableitungen): die Basisfunktionen eines Knotenvektors an einer Stelle t mit ihren Ableitungen nach t bis zur dritten, für die Ableitungen einer Spline nach ihren Kontrollpunkten.
 - Bedarf aus dem [Blend](#blend): `Curve.length(f64 t0, f64 t1) -> f64`, die Bogenlänge über die Quadratur der Numerik, deterministisch, für den Anteil der Bogenlänge in den Verläufen.
 - Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
 - Bedarf aus dem [Verfolgen](#verfolgen-eines-asts) und den [Startpunkten](geometrische-algorithmen.md#startpunkte): die zweite Fundamentalform jeder Surface (Krümmung des Schnitts, Sonderpunkte); für Plane, Cylinder, Sphere, Cone und Torus mit R > r der Abstand mit Vorzeichen samt Gradient und die Umkehrung Punkt → (u, v) in geschlossener Form ([Reduktion](#reduktion)); `Surface.normal_cone(Box2 region) -> NormalCone`, Achse und halber Öffnungswinkel, konservativ: analytisch in geschlossener Form, NURBS aus dem Kontrollnetz der Ableitungen, Extrusion und Revolution aus dem Profil, Offset wie die Basis. Für die BlendSurface offen: aus den Normalen entlang des Querschnitts, oder aus dem Fit, dessen Normalen aber keine harte Schranke sind.
