@@ -106,14 +106,14 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 | Revolution einer Linie | Plane, Cylinder oder Cone, je nach Lage zur Achse |
 | Revolution eines Kreisbogens mit Mittelpunkt auf der Achse | Sphere |
 | Revolution eines Kreisbogens mit Mittelpunkt in einer Ebene mit der Achse | Torus |
-| Rolling Ball zwischen zwei Planes | Cylinder |
-| Rolling Ball an einer Kreiskante um eine Achse (Plane, Cylinder, Cone, Sphere, Torus um dieselbe Achse) | Torus, auch Apple; Sphere, wenn die Kugelmitte auf der Achse liegt |
-| Chamfer zwischen zwei Planes | Plane |
-| Chamfer an einer Kreiskante um eine Achse | Cone |
+| Rolling Ball mit konstantem Radius zwischen zwei Planes | Cylinder |
+| Rolling Ball mit konstantem Radius an einer Kreiskante um eine Achse (Plane, Cylinder, Cone, Sphere, Torus um dieselbe Achse) | Torus, auch Apple; Sphere, wenn die Kugelmitte auf der Achse liegt |
+| Chamfer mit konstanten Abständen zwischen zwei Planes | Plane |
+| Chamfer mit konstanten Abständen an einer Kreiskante um eine Achse | Cone |
 | Offset von Plane, Cylinder, Cone, Sphere, Torus | derselbe Typ, versetzt bzw. mit geändertem Radius |
 | Offset von Line, Circle in einer Ebene | Line bzw. Circle |
 | Offset einer Extrusion bzw. Revolution | Extrusion bzw. Revolution des versetzten Profils |
-| Offset eines Blends mit kreisförmigem Querschnitt um t | Blend zwischen den um t versetzten Nachbarn mit Radius r − t und demselben Spine |
+| Offset eines Blends mit kreisförmigem Querschnitt um t | Blend zwischen den um t versetzten Nachbarn mit dem um t verringerten Verlauf des Radius, dieselben Mitten |
 | Offset eines Offsets | Offset der Basis um die Summe |
 
 Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
@@ -159,7 +159,7 @@ Ein prozeduraler Typ ist billig (eval, Ableitungen, Normale, Box, Perioden, `tra
 
 **Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über die World austauschen (z. B. `world.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über die World, die ihre Invarianten prüfen kann.
 
-**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Kurve auf Fläche auf ihre Surface, eine Extrusion auf ihr Profil, ein Blend auf seine beiden Nachbarn, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Kurve auf Fläche auf ihre Surface, eine Extrusion auf ihr Profil, ein Blend auf seine beiden Nachbarn und seine Kante, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
 
 **Entscheidung:** Geteilt wird innerhalb der Enums. Jede Variante, die Daten auf dem Heap hat (NURBS und alle prozeduralen Typen), trägt ihre Klasse als [`Shared<T>`](pseudocode.md#attribute). Die analytischen Varianten sind klein und werden kopiert. `IntersectionPCurve` verweist selbst nur geteilt auf ihre IntersectionCurve und braucht deshalb kein `Shared`. Ein `Surface`, `Curve` oder `PCurve` zu klonen ist damit immer billig, und Attribute und Parameter schreiben einfach den Enum-Typ (z. B. `Surface surface`), ohne `Shared`. Methoden, deren Ergebnis auf `self` verweist (z. B. `offset`, `extrude`, `intersect`), klonen dafür `self`.
 
@@ -454,24 +454,36 @@ Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils 
 
 ### Blend
 
-Die Fläche einer Verrundung oder Fase zwischen zwei Nachbarflächen. Die Definition ist exakt (die Kugel, die auf beiden Nachbarn rollt, bzw. der Querschnitt, der an beiden anliegt), die Auswertung läuft wie bei der [IntersectionCurve](#intersectioncurve) über einen Fit, der beim ersten Auswerten gebaut wird. So machen es Kernel auch.
+Die Fläche einer Verrundung oder Fase zwischen zwei Nachbarflächen. Die Definition ist exakt, die Auswertung läuft wie bei der [IntersectionCurve](#intersectioncurve) über einen Fit, der beim ersten Auswerten gebaut wird. So machen es Kernel auch.
+
+**Definition:** Zu jedem Parameter t der verrundeten Kante gehört ein Querschnitt. Seine Mitte liegt in der Ebene senkrecht zur Kante bei `edge(t)`, seine Größe gibt der Verlauf des Querschnitts an der Stelle von t vor (siehe Verläufe unten). Beim kreisförmigen Querschnitt ist das die Kugel mit Radius r(t), die beide Nachbarn berührt. Die Fläche ist die Einhüllende dieser Kugeln, eine Kanalfläche: Jeder Querschnitt ist der Bogen des Kreises, in dem benachbarte Kugeln ineinander übergehen, zwischen den beiden Kontaktpunkten. Bei konstantem Radius steht dieser Kreis senkrecht auf der Bahn der Mitte, bei variablem Radius ist er dagegen gekippt, umso stärker, je schneller sich r ändert. Die Kontaktpunkte liegen exakt auf diesem Kreis, und die Fläche schließt dort tangential an die Nachbarn an. Der konstante Radius ist der Sonderfall mit konstantem Verlauf, nicht umgekehrt.
 
 ```
 class BlendSurface implements SurfaceEval
   Surface left                  # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
   Surface right
-  BlendSection section
-  Spine spine                   # Lage des Querschnitts entlang der Kante, siehe unten
+  Shared<BlendSection> section  # Geteilt mit Face.blend, siehe Blend-Faces in der Topologie
+  Curve edge                    # Die verrundete Kante, geteilt. Legt fest, welcher Querschnitt zu welchem t gehört (siehe Definition).
+  f64 t0                        # Bereich der verrundeten Edge auf edge, für den Anteil der Bogenlänge in den Verläufen
+  f64 t1
   Cache<SurfaceFit> fit         # NURBS-Näherung, beim ersten Auswerten gebaut, wie JointFit
 
+  def new(Surface left, Surface right, Shared<BlendSection> section, Curve edge, f64 t0, f64 t1) -> Result<BlendSurface, BlendError>
+    # Prüft, dass es für jedes t in [t0, t1] einen Querschnitt gibt, der beide Nachbarn berührt. Das scheitert, wenn sich der Radius
+    # schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist als der Radius. Wie OffsetSurface.new: Ungültige
+    # Blends werden nicht gebaut.
+  end
+
   def eval(f64 u, f64 v) -> Vec3
-    # u entlang des Spines, v quer durch den Querschnitt von left (v = 0) nach right (v = 1), aus dem Fit
+    # u ist der Parameter t der Kante, v läuft quer durch den Querschnitt von left (v = 0) nach right (v = 1), aus dem Fit
     fit.get_or_build(build_fit).surface.eval(u, v)
   end
 
   def exact(f64 u, f64 v) -> Vec3
-    # Exakter Punkt über den Solver der Numerik: Lage von Kugel bzw. Querschnitt bei u, dann der Punkt bei v darauf.
-    # Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
+    # Exakter Punkt über den Solver der Numerik: vier Unbekannte, (u, v) auf left und auf right, vier Gleichungen: Kontaktpunkt plus
+    # Normale mal Radius ergibt auf beiden Seiten dieselbe Mitte, und die Mitte liegt in der Ebene senkrecht zur Kante bei u. Die
+    # Ableitung der Mitte nach u kommt über Duals aus demselben System und legt die Ebene des Querschnitts fest (siehe Definition).
+    # Dann der Punkt bei v auf dem Bogen zwischen den Kontaktpunkten. Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
   end
 
   def contact(f64 u, Side side) -> ContactPoint
@@ -494,27 +506,46 @@ value class ContactPoint
 end
 
 enum BlendSection
-  Circular(f64 radius)          # Rolling Ball: Kreisbogen, tangential an beide Nachbarn
-  Chamfer(f64 left, f64 right)  # Gerade zwischen den Kontaktpunkten in den Abständen left und right von der Kante, eine Regelfläche
-  Conic(f64 radius, f64 rho)    # Kegelschnitt durch dieselben Kontaktpunkte wie Circular, rho steuert die Fülle von flach bis voll
+  Circular(Law radius)          # Rolling Ball: Kreisbogen, tangential an beide Nachbarn
+  Chamfer(Law left, Law right)  # Gerade zwischen den Kontaktpunkten in den Abständen left und right von der Kante, eine Regelfläche
+  Conic(Law radius, Law rho)    # Kegelschnitt durch dieselben Kontaktpunkte wie Circular, rho steuert die Fülle von flach bis voll
   Curvature                     # G2 zu beiden Nachbarn, offen
 end
 
-class Spine
-  # Offen. Bei konstantem Radius die IntersectionCurve der beiden um radius versetzten Nachbarn (die Bahn der Kugelmitte).
-  # Bei variablem Radius und beim Chamfer eine eigene Definition, siehe Offene Fragen.
+enum BlendError
+  NoSection(f64 t)              # Bei t gibt es keinen Querschnitt, der beide Nachbarn berührt
+end
+```
+
+**Verläufe:** Jeder Parameter eines Querschnitts ist ein Verlauf entlang der Kante. Der Anwender gibt Stützstellen mit Werten an, die Position als Anteil der Kantenlänge, und die Art des Übergangs dazwischen. Kernel definieren den Radius ebenfalls als Law über der Definitionskurve; bei uns ist es eine geschlossene Menge von Verläufen statt einer Ausdruckssprache (siehe [Darstellung](#darstellung)).
+
+```
+enum Law
+  Constant(f64 value)
+  Linear(Sample samples[])      # Stückweise linear zwischen den Stützstellen
+  Smooth(Sample samples[])      # Kubischer Spline durch die Stützstellen, C²
+
+  def at(f64 fraction) -> f64
+    # Wert an der Stelle fraction der Bogenlänge der Kante, von 0 bis 1
+  end
+end
+
+value class Sample
+  f64 at                        # Anteil der Bogenlänge der Kante, von 0 bis 1
+  f64 value
 end
 ```
 
 Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt Fehler, die spätere Operationen verstärken, und die Definition bleibt erhalten, wenn der Blend verlängert oder sein Radius geändert wird. Der Fit-Cache macht eval nach dem ersten Zugriff so schnell wie ein NURBS.
 
-- **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Die Geometrie weiß dann nicht mehr, dass die Fläche eine Verrundung ist, siehe Offene Fragen.
+- **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball mit konstantem Radius zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer mit konstanten Abständen zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Mit variablem Verlauf bleibt alles ein Blend, auch zwischen zwei Planes. Die Geometrie weiß nach dem Falten nicht mehr, dass die Fläche eine Verrundung ist; das steht am Face (siehe [Blend-Faces](topologie.md#blend-faces)).
+- **Variabler Radius ist kein Sonderfall**, nicht im Typ, nicht am Face, nicht beim Offset. Nur `Law` unterscheidet konstant und variabel. Die Stützstellen liegen als Anteil der Bogenlänge vor, damit derselbe Verlauf auf eine anders lange Kante abgebildet werden kann (Direct Editing, siehe Blend-Faces). Den Anteil liefert `Curve.length` über die Quadratur der Numerik.
 - **Kontaktkurven.** Blend und Nachbar berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine [Kurve auf Fläche](#kurve-auf-flache) des Blends mit der `Line2` v = 0 bzw. v = 1. Die PCurve auf dem Nachbarn ist ein Fit mit demselben Parameter durch die (u, v) aus `contact`.
 - **Eckflächen**, wo drei oder mehr Verrundungen zusammenlaufen, sind NURBS, wie bei anderen Kerneln.
-- **Offset** eines Blends mit kreisförmigem Querschnitt um t ist der Blend zwischen den um t versetzten Nachbarn mit Radius r − t und demselben Spine, exakt. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
+- **Offset** eines Blends mit kreisförmigem Querschnitt um t ist der Blend zwischen den um t versetzten Nachbarn mit dem um t verringerten Verlauf des Radius, exakt: Die Mitten bleiben dieselben, weil der Abstand zu den versetzten Nachbarn um t kleiner ist, und die Einhüllende der um t kleineren Kugeln ist der Offset der Kanalfläche. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
 - **Deterministisch**, weil der Solver der Numerik und der Fit es sind.
 
-Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein.
+Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein. Dazu die Bogenlänge der Kante für die Verläufe, eine Quadratur pro exaktem Punkt, die nur beim Bauen des Fits und bei Prüfungen anfällt.
 
 ## NURBS
 
@@ -553,11 +584,12 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
 - Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Surface.domain -> Box2`, `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
 - Bedarf aus der [Kurve auf Fläche](#kurve-auf-flache): die zweiten Ableitungen der Surface für die Kettenregel.
+- Bedarf aus dem [Blend](#blend): `Curve.length(f64 t0, f64 t1) -> f64`, die Bogenlänge über die Quadratur der Numerik, deterministisch, für den Anteil der Bogenlänge in den Verläufen.
 - Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
 - Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
 - Fit für den ganzen Ast oder stückweise nur für die angefragten Abschnitte? Bei langen Ästen, von denen ein Face nur ein kleines Stück braucht, spart stückweise Arbeit, ist aber aufwendiger.
 - Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
 - Wie Surfaces über ihren Definitionsbereich hinaus verlängert werden (ein NURBS ist außerhalb seines Knotenvektors nicht definiert).
-- [Blend](#blend): die Definition des Spines bei variablem Radius (dort ist er kein Schnitt zweier fester Offsets) und beim Chamfer (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), variabler Radius als Verlauf entlang des Spines, Sehnenbreite statt Radius. Wird mit der Verrundungsoperation ausgearbeitet.
-- Dass ein Face eine Verrundung ist, steht nicht in der Geometrie, weil analytische Fälle analytische Typen bleiben. Wo es stattdessen steht (z. B. als `BlendInfo` am Face, für Direct Editing) und wie es bei importierten Modellen geometrisch erkannt wird: offen.
+- [Blend](#blend): die Kontaktdefinition des Chamfers (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), weitere Arten wie konstante Sehnenbreite (eher ein eigener Querschnitt als ein Verlauf), die Kette über mehrere Kanten (ein Verlauf über die Kette, je Kante ein Blend mit seinem Anteil). Wird mit der Verrundungsoperation ausgearbeitet.
+- Wie Blend-Faces bei importierten Modellen geometrisch erkannt werden, um [`Face.blend`](topologie.md#blend-faces) zu füllen.

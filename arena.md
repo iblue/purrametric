@@ -246,13 +246,13 @@ Geschätzt aus den Klassen der [Topologie](topologie.md#klassen), so wie Rust si
 
 | Objekt | Größe | Anzahl pro Face |
 |---|---|---|
-| Face | ≈ 128 Byte | 1 |
+| Face | ≈ 144 Byte | 1 |
 | Loop | ≈ 48 Byte (32 mit Heap-Array) | ≈ 1,2 |
 | Lane | ≈ 72 Byte | ≈ 5 |
 | Edge | ≈ 152 Byte (168 mit Heap-Array) | ≈ 2,5 |
 | Vertex | ≈ 64 Byte | ≈ 1,6 |
 
-Die Anzahlen sind Annahmen für typische mechanische Teile: Jedes Face hat im Schnitt etwa 5 Edges, jede Edge 2 Lanes, und an den meisten Vertices treffen sich 3 Edges (das ergäbe 1,67 Vertices pro Face, gemessen wurde mit 1,6). Mit der Euler-Formel V − E + F = 2 allein passen sie nicht zusammen, erst mit den inneren Loops (Euler-Poincaré: V − E + F − R = 2 (S − G), R ≈ 0,2 pro Face) und einigen Löchern. Zusammen sind das etwa 1,06 KB pro Face. Typische Teile haben 100 bis 2.000 Faces, komplexe Guss- oder Formteile 10.000 bis 50.000.
+Die Anzahlen sind Annahmen für typische mechanische Teile: Jedes Face hat im Schnitt etwa 5 Edges, jede Edge 2 Lanes, und an den meisten Vertices treffen sich 3 Edges (das ergäbe 1,67 Vertices pro Face, gemessen wurde mit 1,6). Mit der Euler-Formel V − E + F = 2 allein passen sie nicht zusammen, erst mit den inneren Loops (Euler-Poincaré: V − E + F − R = 2 (S − G), R ≈ 0,2 pro Face) und einigen Löchern. Zusammen sind das etwa 1,08 KB pro Face. Typische Teile haben 100 bis 2.000 Faces, komplexe Guss- oder Formteile 10.000 bis 50.000.
 
 ## Messungen
 
@@ -356,7 +356,7 @@ Jeder Sprung im Baum ist ein Ladevorgang, dessen Adresse erst feststeht, wenn de
 - **Zähler pro Version:** Zwei Versionen derselben Basis vergeben dieselbe ID für verschiedene Objekte.
 - **Zähler der Familie ohne Blöcke:** Threads, die gleichzeitig anhängen, streiten sich bei jedem `insert` um den Zähler, und ihre IDs verzahnen sich, sodass jedes neue Blatt nur zum Teil gefüllt ist (gemessen oben).
 - **Tag in jedem Kind** (ein Kind weiß selbst, ob es Blatt oder Knoten ist): Ein Kind ist dann 16 statt 8 Byte groß, obwohl alle Kinder eines Knotens dieselbe Art haben. Kostet 16 bis 21 % Speicher pro Feature und ein Drittel der Lesegeschwindigkeit.
-- **`u64`-IDs gegen die Erschöpfung:** nie erschöpft und ohne Mechanik, aber ein Face hat mit seinen Loops, Lanes, Edges und Vertices etwa 31 IDs, also +124 Byte auf etwa 1.060, +12 % Speicher der Topologie, dauerhaft. Bleibt die Alternative, falls der [Neubau der Familie](naming.md#neubau-der-familie) sich als störend erweist.
+- **`u64`-IDs gegen die Erschöpfung:** nie erschöpft und ohne Mechanik, aber ein Face hat mit seinen Loops, Lanes, Edges und Vertices etwa 31 IDs, also +124 Byte auf etwa 1.080, +11 % Speicher der Topologie, dauerhaft. Bleibt die Alternative, falls der [Neubau der Familie](naming.md#neubau-der-familie) sich als störend erweist.
 - **Zähler nach einer verworfenen Vorschau zurücksetzen:** Die Anwendung hält den Zustand einer Vorschau, bis der nächste berechnet ist, sonst flackert die Anzeige. Die nächste Vorschau bekäme dieselben IDs für andere Objekte, und zwei lebende Versionen derselben Familie widersprächen sich. Solange IDs den Kernel nicht verlassen, wäre das nur ein innerer Widerspruch, aber „eine ID wird nie zweimal vergeben“ ist die Regel, die die Arena einfach macht, und sie wird nicht aufgeweicht. Zurücksetzen nur, wenn der Block der verworfenen Version der oberste ist, scheitert aus demselben Grund: Die nächste Vorschau holt IDs, bevor die alte verworfen ist.
 
 ## Rust-Implementierung

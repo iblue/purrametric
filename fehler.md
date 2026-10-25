@@ -69,6 +69,7 @@ enum OperationError
   Profile(ProfileError error)
   Sweep(SweepError error)
   Offset(OffsetError error)
+  Blend(BlendError error)
   Boolean(BooleanError error)
   # Wächst mit den Operationen
 end
@@ -93,7 +94,7 @@ value class BugId
 end
 ```
 
-`ParameterError`, `ReferenceError`, `ProfileError`, `SweepError`, `OffsetError`, `CheckError`, `BugKind` und `Module` stehen im [Verzeichnis](#verzeichnis). `FeatureFailure`, `FeatureError`, `OperationFailure` und `CheckFailure` gehören zur Schicht Features, `BugReport`, `BugKind`, `Module` und `BugId` zum Modul `Errors`, `OperationKind` und `OperationError` zu den Operationen.
+`ParameterError`, `ReferenceError`, `ProfileError`, `SweepError`, `OffsetError`, `BlendError`, `CheckError`, `BugKind` und `Module` stehen im [Verzeichnis](#verzeichnis). `FeatureFailure`, `FeatureError`, `OperationFailure` und `CheckFailure` gehören zur Schicht Features, `BugReport`, `BugKind`, `Module` und `BugId` zum Modul `Errors`, `OperationKind` und `OperationError` zu den Operationen.
 
 ## Die Grenze
 
@@ -200,6 +201,7 @@ Operationen (`FeatureError.Operation`, Fehler der Operation in `OperationFailure
 | `SweepError.TooShort` | `extrude!`: Die Höhe von `vector` über der Ebene liegt unter der Mindestgröße, weil die Länge zu klein ist oder `vector` fast in der Ebene liegt | `f64 height` | ja | Länge bzw. Richtung ändern lassen |
 | `SweepError.Unnamed` | `extrude!`: Der Callback hat für ein Face keinen Namen geliefert | `SweepCell cell` | nein | – |
 | `OffsetError.TooCurved` | Konstruktor von `OffsetSurface` bzw. `OffsetCurve`: 1 − distance·κ ≤ 0 an einer Stelle | `Vec2 uv` (bei Kurven u = t) | ja, sobald Thicken, Offset Face o. Ä. da sind | Stelle im Raum markieren (`position` aus `uv`), Abstand verkleinern lassen |
+| `BlendError.NoSection` | Konstruktor von `BlendSurface`: Bei t gibt es keinen Querschnitt, der beide Nachbarn berührt, z. B. weil sich der Radius schneller ändert, als die Mitte wandert, oder die Kante stärker gekrümmt ist als der Radius | `f64 t` | ja, sobald Verrundung und Fase da sind | Stelle auf der Kante markieren, Radius verkleinern lassen |
 | `BooleanError.OpenOperand` | `boolean!`: Ein Operand ist ein Solid mit offener Shell | `BodyId body` | ja, z. B. nach Delete Face | Body markieren |
 | `BooleanError.ToleranceExceeded` | Phase 3 des [Booleans](boolean.md#3-vertices-gruppieren): Eine Gruppe zusammenfallender Punkte bräuchte eine Toleranz über der Obergrenze | `VertexId vertices[]`, `f64 needed` | ja | Stellen markieren, Geometrie ändern lassen |
 | `BooleanError.NotManifold` | Das Ergebnis hätte Edges mit drei Lanes, z. B. aufliegende Faces, die sich nicht auflösen lassen | `EdgeId edges[]` | ja | Stellen markieren |
@@ -243,6 +245,7 @@ Alle kommen als `FeatureError.Internal(BugReport)` mit `BugReport.kind`:
 | `OpenShell` | Eine Shell eines Solids ist offen | `Name faces[]` der Faces mit Rand-Edges |
 | `Unreachable` | Ein Objekt in einer Arena, das von keinem Body aus erreichbar ist (Fehler in einer Löschkaskade) | `TopologyKind kind`, `u32 index` |
 | `Unnamed` | Ein Face, eine Edge oder ein Vertex ohne Namen | `TopologyKind kind`, `u32 index` |
+| `BlendContact` | Ein Face mit `blend = Section` hat nicht genau zwei Kontakt-Edges, an denen die Nachbarn tangential anschließen (siehe [Blend-Faces](topologie.md#blend-faces)) | `Name face` |
 | `EdgeOffTolerance` | `check_geometry`: Surface ∘ PCurve einer Lane weicht beim selben Parameter weiter als `tol` von der Curve ab | `Name edge`, `f64 deviation`, `f64 tol` |
 | `VertexOffTolerance` | `check_geometry`: Der Point eines Vertex liegt weiter als `tol` vom Ende einer seiner Curves | `Name vertex`, `f64 deviation`, `f64 tol` |
 

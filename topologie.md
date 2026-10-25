@@ -372,12 +372,12 @@ class World
     # Teilt das Face entlang einer Kette von Edges (angelegt, noch ohne Lanes in diesem Face), die an zwei Vertices desselben Loops
     # beginnt und endet. Der Loop wird an den beiden Vertices in zwei Bögen geteilt: Das Face behält die ID, den einen Bogen und die
     # Kette entgegen path; das neue Face bekommt den anderen Bogen und die Kette in Richtung path, sodass es links von path liegt.
-    # inner_to_new: die inneren Loops, die ins neue Face fallen (entscheidet der Aufrufer geometrisch). Beide tragen den Namen des Originals.
+    # inner_to_new: die inneren Loops, die ins neue Face fallen (entscheidet der Aufrufer geometrisch). Beide tragen Namen und blend des Originals.
   end
 
   def cut_hole!(FaceId face, LoopSpec ring, LoopId inner_to_island[]) -> (FaceId outer, FaceId island)
     # Eine geschlossene Kette im Inneren des Face: Das Face bekommt sie als Loch (Loop im Uhrzeigersinn), ein neues Face (die Insel)
-    # bekommt sie als äußeren Loop (gegen den Uhrzeigersinn). inner_to_island: innere Loops, die in die Insel fallen.
+    # bekommt sie als äußeren Loop (gegen den Uhrzeigersinn). inner_to_island: innere Loops, die in die Insel fallen. Beide tragen Namen und blend des Originals.
   end
 
   def join_loops!(FaceId face, LaneSpec path[])
@@ -486,6 +486,12 @@ class Face
   Surface surface
   Facing facing     # In welche Richtung die Normale der Surface zeigt, siehe unten. Wird nie allein geändert, nur über World.reverse_shell!
   Name name         # Siehe Namen
+  BlendKind? blend  # Leer, wenn das Face keine Verrundung oder Fase ist, siehe Blend-Faces
+end
+
+enum BlendKind
+  Section(Shared<BlendSection> section)   # Verrundung oder Fase entlang einer Kante, mit Querschnitt und Verläufen (siehe Blend in der Geometrie)
+  Corner                                  # Eckfläche, an der drei oder mehr Blends zusammenlaufen
 end
 
 enum Facing
@@ -524,6 +530,28 @@ Weil periodische Flächen keine Naht-Edges haben, gibt es nicht immer einen äu�
 | Ebene mit Loch | 1 äußerer Loop gegen den Uhrzeigersinn, 1 Loch im Uhrzeigersinn | Der Bereich innerhalb des äußeren Loops ohne das Loch |
 
 Die Richtungen „gegen den Uhrzeigersinn“ und „im Uhrzeigersinn“ gelten, wenn man aus Richtung der Normale des Faces auf die Fläche schaut.
+
+#### Blend-Faces
+
+Ob ein Face eine Verrundung oder Fase ist, steht nicht in seiner Geometrie, weil analytische Fälle analytische Typen bleiben (siehe [Analytisch, wenn möglich](geometrie.md#typen)): Der Cylinder einer Verrundung ist derselbe Typ wie der einer Bohrung. Der Name sagt, welches Feature das Face erzeugt hat, aber nicht, mit welchem Querschnitt, und bei importierten Modellen gar nichts. Direct Editing braucht beides: Beim Verschieben eines Face werden die angrenzenden Blends entfernt, die Nachbarn verlängert und neu geschnitten, das Face verschoben und die Blends auf den neuen Kanten mit demselben Querschnitt neu angelegt. Deshalb trägt jedes Blend-Face `blend`.
+
+Aus der Geometrie wäre das nur mit Toleranz zu erkennen. Für solche Entscheidungen gilt [Einmal entscheiden, topologisch festhalten](toleranzen.md#einmal-entscheiden-topologisch-festhalten): Die Operation, die den Blend baut, setzt `blend` an jedem Face, das sie erzeugt, `Section` an den Flächen entlang der Kanten und `Corner` an den Eckflächen. Bei importierten Modellen füllt ein geometrisches Erkennen das Attribut einmal (offen, siehe [Geometrie](geometrie.md#offene-fragen)). Manche Kernel erkennen Blends auf Anfrage, andere hängen Attribute an die Faces. Wir tun das Zweite und brauchen das Erste nur für den Import.
+
+Pflege, wie beim Namen:
+
+- Stücke eines geteilten Face erben `blend` (`split_face!`, `cut_hole!` und damit der Boolean).
+- Ein Offset des Face (Aushöhlen, Aufdicken) ersetzt die Surface und mit ihr den Verlauf des Radius, um den Abstand verschoben (siehe [Typen](geometrie.md#typen)). `Shared<BlendSection>` ist unveränderlich, es entsteht ein neues Objekt.
+- Wer die Surface eines Face durch etwas ersetzt, das kein Blend mehr ist, löscht `blend`.
+- `deep_check` prüft, dass ein Face mit `Section` genau zwei Kontakt-Edges hat, an denen die Nachbarn tangential anschließen (`CheckError.BlendContact`, siehe [Verzeichnis der Fehler](fehler.md#verzeichnis)).
+- Die Stützstellen der Verläufe liegen als Anteil der Bogenlänge vor (siehe [Blend](geometrie.md#blend)). Beim Neuanlegen auf einer anders langen Kante werden sie darauf abgebildet. Eine Kette von Blend-Faces, die sich an Vertices tangential fortsetzt, wird mit ihren Eckflächen gemeinsam entfernt und neu angelegt.
+
+Kosten: `BlendKind?` ist Tag plus Pointer, 16 Byte pro Face. Bei einem prozeduralen Blend zeigen `BlendSurface.section` und `Face.blend` auf dasselbe Objekt, beim gefalteten Cylinder oder Torus hat das Face sein eigenes.
+
+Verworfen:
+
+- **Nur der Name.** Scheitert am Import und zwänge die Operation, in die Feature-Schicht zu greifen, die unter ihr nichts zu suchen hat.
+- **Nur Erkennen auf Anfrage.** Wiederholt dieselbe Toleranzentscheidung bei jedem Verschieben, und sie kann kippen, etwa wenn ein Radius nach einem Offset knapp an einer Schranke liegt.
+- **Den Blend-Typ auch für analytische Fälle behalten**, damit die Geometrie es weiß. Die Verrundung verlöre alle Schnitte in geschlossener Form, und Bohrung und Verrundung wären verschiedene Typen für dieselbe Form.
 
 ### Loop
 

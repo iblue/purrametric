@@ -372,7 +372,7 @@ Modul: Numerik. Die Konstanten der [globalen Genauigkeit](toleranzen.md#globale-
 | `GN_MAX_SHRINKS` | 30 | Höchstzahl der Verkleinerungen eines Schritts. Danach (0,5³⁰ ≈ 10⁻⁹) ändert der Schritt praktisch nichts mehr. |
 | `SPARSE_THRESHOLD` | 200 | Anzahl der Unbekannten, ab der dünn besetzt gerechnet wird |
 | `NEWTON_MAX_STEPS` | offen | Höchstzahl der Schritte von Newton. Newton verdoppelt nahe der Lösung die Zahl der richtigen Stellen pro Schritt, von einem guten Startwert reichen also wenige Schritte. Die Grenze fängt schlechte Startwerte ab. |
-| `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve, das größte häufige System. |
+| `SMALL_SYSTEM` | 4 | Größte Zahl von Unbekannten, die ohne Heap gerechnet wird. 4 ist der Punkt einer IntersectionCurve und der Querschnitt eines Blends (je zwei Unbekannte auf zwei Surfaces), die größten häufigen Systeme. |
 | `QUADRATURE_MAX_INTERVALS` | offen | Höchstzahl der Teilintervalle der adaptiven Quadratur |
 | `DUAL_INLINE` | 16 | Ableitungen, die ein `Dual` ohne Heap trägt | Die größte häufige Gleichung ist `PointOnCurve` auf einer kubischen Spline mit 16 lokalen Unbekannten (4 Kontrollpunkte × 3 Koordinaten, Punkt, Parameter). Hängt vom Grad der Splines und von der größten Zahl der Unbekannten einer Gleichung ab. |
 
