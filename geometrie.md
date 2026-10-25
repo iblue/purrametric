@@ -27,6 +27,7 @@ enum Surface
   Nurbs(Shared<NurbsSurface>)
   Extrusion(Shared<ExtrusionSurface>)
   Revolution(Shared<RevolutionSurface>)
+  Blend(Shared<BlendSurface>)
   Offset(Shared<OffsetSurface>)
 end
 
@@ -92,7 +93,7 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 
 | Klasse | Analytisch | NURBS | Prozedural |
 |---|---|---|---|
-| Surface | Plane, Cylinder, Cone, Sphere, Torus | NurbsSurface | ExtrusionSurface, RevolutionSurface, OffsetSurface |
+| Surface | Plane, Cylinder, Cone, Sphere, Torus | NurbsSurface | ExtrusionSurface, RevolutionSurface, BlendSurface, OffsetSurface |
 | Curve | Line, Circle, Ellipse | NurbsCurve | IntersectionCurve, SurfaceCurve, OffsetCurve |
 | PCurve | Line2, Circle2, Ellipse2 | NurbsCurve2 | IntersectionPCurve |
 
@@ -105,9 +106,15 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 | Revolution einer Linie | Plane, Cylinder oder Cone, je nach Lage zur Achse |
 | Revolution eines Kreisbogens mit Mittelpunkt auf der Achse | Sphere |
 | Revolution eines Kreisbogens mit Mittelpunkt in einer Ebene mit der Achse | Torus |
+| Rolling Ball zwischen zwei Planes | Cylinder |
+| Rolling Ball an einer Kreiskante um eine Achse (Plane, Cylinder, Cone, Sphere, Torus um dieselbe Achse) | Torus, auch Apple; Sphere, wenn die Kugelmitte auf der Achse liegt |
+| Chamfer zwischen zwei Planes | Plane |
+| Chamfer an einer Kreiskante um eine Achse | Cone |
 | Offset von Plane, Cylinder, Cone, Sphere, Torus | derselbe Typ, versetzt bzw. mit geändertem Radius |
 | Offset von Line, Circle in einer Ebene | Line bzw. Circle |
 | Offset einer Extrusion bzw. Revolution | Extrusion bzw. Revolution des versetzten Profils |
+| Offset eines Blends mit kreisförmigem Querschnitt um t | Blend zwischen den um t versetzten Nachbarn mit Radius r − t und demselben Spine |
+| Offset eines Offsets | Offset der Basis um die Summe |
 
 Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
 
@@ -152,7 +159,7 @@ Ein prozeduraler Typ ist billig (eval, Ableitungen, Normale, Box, Perioden, `tra
 
 **Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über die World austauschen (z. B. `world.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über die World, die ihre Invarianten prüfen kann.
 
-**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Kurve auf Fläche auf ihre Surface, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Kurve auf Fläche auf ihre Surface, eine Extrusion auf ihr Profil, ein Blend auf seine beiden Nachbarn, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
 
 **Entscheidung:** Geteilt wird innerhalb der Enums. Jede Variante, die Daten auf dem Heap hat (NURBS und alle prozeduralen Typen), trägt ihre Klasse als [`Shared<T>`](pseudocode.md#attribute). Die analytischen Varianten sind klein und werden kopiert. `IntersectionPCurve` verweist selbst nur geteilt auf ihre IntersectionCurve und braucht deshalb kein `Shared`. Ein `Surface`, `Curve` oder `PCurve` zu klonen ist damit immer billig, und Attribute und Parameter schreiben einfach den Enum-Typ (z. B. `Surface surface`), ohne `Shared`. Methoden, deren Ergebnis auf `self` verweist (z. B. `offset`, `extrude`, `intersect`), klonen dafür `self`.
 
@@ -366,10 +373,11 @@ Verworfen:
 
 ```
 class OffsetSurface implements SurfaceEval
-  Shared<NurbsSurface> base     # Offsets anderer Typen sind analytisch oder Extrusion bzw. Revolution, siehe Typen
+  Surface base                  # Nur Typen, deren Offset nicht im eigenen Typ darstellbar ist: NURBS, Blend mit Chamfer-Querschnitt,
+                                # später Sweep entlang eines gekrümmten Pfads. Alles andere wird gefaltet, siehe Typen.
   f64 distance                  # Entlang der Normale von base, negativ: gegen die Normale
 
-  def new(Shared<NurbsSurface> base, f64 distance, Box2 region) -> Result<OffsetSurface, OffsetError>
+  def new(Surface base, f64 distance, Box2 region) -> Result<OffsetSurface, OffsetError>
     # Prüft die Krümmung von base in region (dem Parameterbereich, in dem der Offset gebraucht wird).
     # Ist 1 − distance·κ für eine Hauptkrümmung κ irgendwo ≤ 0, wird kein Offset gebaut.
   end
@@ -398,13 +406,13 @@ end
 
 extension Surface
   def offset(f64 distance, Box2 region) -> Result<Surface, OffsetError>
-    # Analytisch, wenn möglich (siehe Typen), sonst OffsetSurface.
-    # Bei Cylinder, Sphere, Torus usw. ist ein Radius ≤ 0 ein Fehler.
+    # Gefaltet, wenn möglich (siehe Typen): analytische Typen, Extrusion, Revolution, Blend mit kreisförmigem Querschnitt und Offset
+    # bleiben ihr Typ. Sonst OffsetSurface. Bei Cylinder, Sphere, Torus und Blend ist ein Radius ≤ 0 ein Fehler.
   end
 end
 ```
 
-**Offsets werden nie angenähert.** Der Offset eines NURBS ist im Allgemeinen kein NURBS (die Normale enthält eine Wurzel). Eine Annäherung durch Abtasten und Fitten schwingt in der Nähe hoher Krümmung und erzeugt Spitzen, die spätere Operationen verstärken. Die exakte Auswertung hat diese Fehler nicht.
+**Offsets werden nie angenähert.** Der Offset eines NURBS ist im Allgemeinen kein NURBS (die Normale enthält eine Wurzel). Woher Offsets von Blends und Sweeps kommen: vom Aushöhlen und Aufdicken eines Gehäuses mit Verrundungen und Freiformflächen. Die Innenwand ist dort der Offset von allem, was außen ist. Eine Annäherung durch Abtasten und Fitten schwingt in der Nähe hoher Krümmung und erzeugt Spitzen, die spätere Operationen verstärken. Die exakte Auswertung hat diese Fehler nicht.
 
 **Ungültige Offsets werden nicht gebaut.** Es gibt drei Ursachen:
 
@@ -443,6 +451,70 @@ Warum ein eigener Typ, obwohl die Extrusion bzw. Revolution eines NURBS-Profils 
 
 - Profile, die keine NURBS sind (IntersectionCurve, OffsetCurve), wären sonst nur angenähert.
 - Algorithmen werden zu 2D-Problemen: Die Projektion auf eine Revolution ist die Projektion auf das Profil in der Meridianebene, der Schnitt einer Extrusion mit einer Ebene ist das verschobene Profil.
+
+### Blend
+
+Die Fläche einer Verrundung oder Fase zwischen zwei Nachbarflächen. Die Definition ist exakt (die Kugel, die auf beiden Nachbarn rollt, bzw. der Querschnitt, der an beiden anliegt), die Auswertung läuft wie bei der [IntersectionCurve](#intersectioncurve) über einen Fit, der beim ersten Auswerten gebaut wird. So machen es Kernel auch.
+
+```
+class BlendSurface implements SurfaceEval
+  Surface left                  # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
+  Surface right
+  BlendSection section
+  Spine spine                   # Lage des Querschnitts entlang der Kante, siehe unten
+  Cache<SurfaceFit> fit         # NURBS-Näherung, beim ersten Auswerten gebaut, wie JointFit
+
+  def eval(f64 u, f64 v) -> Vec3
+    # u entlang des Spines, v quer durch den Querschnitt von left (v = 0) nach right (v = 1), aus dem Fit
+    fit.get_or_build(build_fit).surface.eval(u, v)
+  end
+
+  def exact(f64 u, f64 v) -> Vec3
+    # Exakter Punkt über den Solver der Numerik: Lage von Kugel bzw. Querschnitt bei u, dann der Punkt bei v darauf.
+    # Für Prüfungen (z. B. check_geometry) und zum Bauen des Fits.
+  end
+
+  def contact(f64 u, Side side) -> ContactPoint
+    # Kontaktpunkt mit left bzw. right bei u, mit (u, v) auf dem Nachbarn. Grundlage der PCurve der Kontaktkurve auf dem Nachbarn.
+  end
+
+  def build_fit -> SurfaceFit
+    # Fittet die Fläche durch die exakten Punkte, adaptiv wie der Fit einer Kurve (siehe Fit)
+  end
+end
+
+class SurfaceFit
+  NurbsSurface surface
+  f64 error                     # Größte gemessene Abweichung des Fits von der exakten Fläche
+end
+
+value class ContactPoint
+  Vec3 position
+  Vec2 uv                       # Auf dem Nachbarn
+end
+
+enum BlendSection
+  Circular(f64 radius)          # Rolling Ball: Kreisbogen, tangential an beide Nachbarn
+  Chamfer(f64 left, f64 right)  # Gerade zwischen den Kontaktpunkten in den Abständen left und right von der Kante, eine Regelfläche
+  Conic(f64 radius, f64 rho)    # Kegelschnitt durch dieselben Kontaktpunkte wie Circular, rho steuert die Fülle von flach bis voll
+  Curvature                     # G2 zu beiden Nachbarn, offen
+end
+
+class Spine
+  # Offen. Bei konstantem Radius die IntersectionCurve der beiden um radius versetzten Nachbarn (die Bahn der Kugelmitte).
+  # Bei variablem Radius und beim Chamfer eine eigene Definition, siehe Offene Fragen.
+end
+```
+
+Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt Fehler, die spätere Operationen verstärken, und die Definition bleibt erhalten, wenn der Blend verlängert oder sein Radius geändert wird. Der Fit-Cache macht eval nach dem ersten Zugriff so schnell wie ein NURBS.
+
+- **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Die Geometrie weiß dann nicht mehr, dass die Fläche eine Verrundung ist, siehe Offene Fragen.
+- **Kontaktkurven.** Blend und Nachbar berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine [Kurve auf Fläche](#kurve-auf-flache) des Blends mit der `Line2` v = 0 bzw. v = 1. Die PCurve auf dem Nachbarn ist ein Fit mit demselben Parameter durch die (u, v) aus `contact`.
+- **Eckflächen**, wo drei oder mehr Verrundungen zusammenlaufen, sind NURBS, wie bei anderen Kerneln.
+- **Offset** eines Blends mit kreisförmigem Querschnitt um t ist der Blend zwischen den um t versetzten Nachbarn mit Radius r − t und demselben Spine, exakt. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
+- **Deterministisch**, weil der Solver der Numerik und der Fit es sind.
+
+Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein.
 
 ## NURBS
 
@@ -487,4 +559,5 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
 - Wie Surfaces über ihren Definitionsbereich hinaus verlängert werden (ein NURBS ist außerhalb seines Knotenvektors nicht definiert).
-- Verrundungen: eine `BlendSurface` (Querschnitt kreisförmig, konisch, G2, Fase; Radius konstant, variabel, Sehnenbreite) mit eigener Definition des Spines, weil der Spine bei variablem Radius kein Schnitt zweier fester Offsets ist. Analytische Fälle bleiben analytische Typen. Dass ein Face eine Verrundung ist, steht dann nicht in der Geometrie, sondern z. B. als `BlendInfo` am Face, für Direct Editing. Bei importierten Modellen wird es geometrisch erkannt.
+- [Blend](#blend): die Definition des Spines bei variablem Radius (dort ist er kein Schnitt zweier fester Offsets) und beim Chamfer (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), variabler Radius als Verlauf entlang des Spines, Sehnenbreite statt Radius. Wird mit der Verrundungsoperation ausgearbeitet.
+- Dass ein Face eine Verrundung ist, steht nicht in der Geometrie, weil analytische Fälle analytische Typen bleiben. Wo es stattdessen steht (z. B. als `BlendInfo` am Face, für Direct Editing) und wie es bei importierten Modellen geometrisch erkannt wird: offen.

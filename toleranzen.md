@@ -120,7 +120,7 @@ Warum:
 
 | Konstante | Modul | Wert | Bedeutung |
 |---|---|---|---|
-| `FIT_ACCURACY` | Geometrie | offen | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt. Geht in die Toleranz der Edge ein und sollte deshalb deutlich unter der linearen Auflösung liegen, damit ein Fit die Toleranz nicht spürbar vergrößert. |
+| `FIT_ACCURACY` | Geometrie | offen | Höchste Abweichung eines Fits von der exakten Geometrie, z. B. des Fits einer [IntersectionCurve](geometrie.md#intersectioncurve) vom exakten Schnitt oder des Fits einer [BlendSurface](geometrie.md#blend). Geht in die Toleranz der Edge ein und sollte deshalb deutlich unter der linearen Auflösung liegen, damit ein Fit die Toleranz nicht spürbar vergrößert. |
 
 ## Entscheidungen
 
