@@ -26,6 +26,11 @@ extension FaceRef
     # (u, v)-Bereich des Face: Vereinigung der Boxen der PCurves seiner Lanes über ihre Bereiche [t0, t1], entrollt
     # (siehe Periodische Flächen in der Geometrie). Ohne Loop der Definitionsbereich der Surface. Für SearchRegion und Tessellierung.
   end
+
+  def spec_uv_tangent(LaneSpec lane, f64 t) -> Vec2
+    # Wie LaneRef.uv_tangent für eine Lane, die erst noch in dieses Face eingefügt wird: mit lane.direction, lane.pcurve und dem
+    # facing dieses Face. Für den Punkt-im-Face-Test gegen Loops, die es noch nicht gibt (classify_against der Face-Algorithmen).
+  end
 end
 
 extension LaneRef
@@ -74,6 +79,8 @@ end
 ```
 
 ## Vorzeichen
+
+`spec_uv_tangent` folgt der Spalte `uv_tangent`, mit dem `facing` des Face und der `direction` der `LaneSpec`.
 
 | `facing` | `direction` | `tangent` | `normal` | `uv_tangent` | `normal_curvature` |
 |---|---|---|---|---|---|

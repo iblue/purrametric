@@ -212,7 +212,12 @@ Für jeden Operanden:
 2. **Edges teilen:** Jede Edge an den Gruppen, die sie mit `OnEdge` tragen, nach t sortiert, mit `split_edge!`. Der Vertex, den `split_edge!` anlegt, wird mit `merge_vertices!` in den Vertex der Gruppe überführt. Eine Gruppe, die einen Vertex dieser Edge enthält, teilt sie nicht; sie ist schon ihr Ende. Mehrere Ereignisse auf derselben Edge, die zusammenfallen, sind nach Phase 4 eine Gruppe und teilen einmal, beim t des ersten Mitglieds auf dieser Edge.
 3. **Schnitt-Edges:** Jedes eingeprägte `CutPiece` wird eine Edge zwischen den Vertices seiner Gruppen (`add_edge!`), mit der Toleranz `deviation`, mindestens der linearen Auflösung. Die Curve wird zwischen den Edges beider Operanden geteilt, nicht kopiert.
 4. **Abschnitte:** Ein Abschnitt `OnFace` auf einem Face dieses Operanden wird eine Edge dieses Operanden mit der Curve des Abschnitts. Liegt der Abschnitt auf einer eigenen Edge, ist er nach Schritt 2 ein Stück von ihr; es kommt keine neue Edge dazu.
-5. **Faces teilen:** Jedes Face, durch das Ketten aus Schritt 3 und 4 laufen, mit `split_face!` (Kette von Rand zu Rand), `cut_hole!` (geschlossene Kette im Inneren) oder `join_loops!` (Kette von einem Loop zu einem anderen). Welche inneren Loops in welches Stück fallen, entscheidet der Boolean mit `classify` der Face-Algorithmen und gibt es den Methoden mit.
+5. **Faces teilen:** Jedes Face, durch das Ketten aus Schritt 3 und 4 laufen, Kette für Kette nach [Faces teilen](topologie.md#faces-teilen) der Topologie, in dieser Reihenfolge:
+   1. Ketten von einem Loop zu einem anderen mit `join_loops!`, bis jede verbleibende offene Kette an einem einzigen Loop beginnt und endet. Ein Loch, das eine Schnittkurve unterbricht, wird so zuerst mit dem Rand verbunden.
+   2. Ketten von Rand zu Rand mit `split_face!`.
+   3. Geschlossene Ketten, die keinen Loop berühren, mit `cut_ring!`, unabhängig von ihrer Windungszahl: ein Loch in einem Deckel ebenso wie der Kreis, in dem eine Ebene einen Zylindermantel quer schneidet.
+
+   Welche vorhandenen Loops in welches Stück fallen, entscheidet der Boolean mit [`classify_against`](face-algorithmen.md#gegen-loops-die-es-noch-nicht-gibt) der Face-Algorithmen und gibt es den Methoden mit. Nach jeder Teilung liegt jede verbleibende Kette ganz in einem der beiden Stücke, weil sich die Ketten eines Face nur in Vertices treffen; in welchem, entscheidet derselbe Test an der Mitte ihrer ersten Edge.
 
 Danach liegt jedes Face-Stück ganz innerhalb oder ganz außerhalb des anderen Bodys oder ganz auf ihm. Alle Stücke tragen den Namen des Originals (siehe [Namen an den Objekten](naming.md#namen-an-den-objekten)); unterschieden werden sie am Ende des Features. Der Boolean merkt sich zu jeder Schnitt-Edge ihr Gegenstück im anderen Operanden (dasselbe `CutPiece` bzw. derselbe Abschnitt) und zu jedem Vertex den der Gruppe im anderen.
 
@@ -310,7 +315,7 @@ Der Boolean braucht Methoden der World, die in der [Topologie](topologie.md#worl
 
 | Methode | Phase |
 |---|---|
-| `add_vertex!`, `split_edge!`, `merge_vertices!`, `add_edge!`, `split_face!`, `cut_hole!`, `join_loops!` | 5 |
+| `add_vertex!`, `split_edge!`, `merge_vertices!`, `add_edge!`, `split_face!`, `cut_ring!`, `join_loops!` | 5 |
 | `remove_face!`, `reverse_shell!`, `merge_vertices!`, `merge_edges!` (neu), `move_face!`, `regroup_shells!`, `move_shell!`, `add_body!`, `remove_body!`, `VertexMut.set_tol!`, `EdgeMut.set_tol!` | 7 |
 
 ## Namen
@@ -339,7 +344,7 @@ Was der Boolean von den anderen Schichten braucht und wo es steht.
 | Schicht bzw. Dokument | Was | Wo |
 |---|---|---|
 | [Auswertung](auswertung.md) | Boxen für Vertices, Edges und Faces | [Bounding Boxes](auswertung.md#bounding-boxes) |
-| [Face-Algorithmen](face-algorithmen.md) | `VertexRef.on_edge`, `VertexRef.on_face`, `EdgeRef.intersect_edge`, `EdgeRef.intersect_face` mit Abschnitten und `along`; `FaceRef.intersect` mit Hinweispunkten und bekannten Ästen; `FaceRef.coincidence`; `LaneRef.inward` und die Konvexität für den Keil; `FaceRef.inner_point`; `BodyRef.classify` mit `FaceIndex` | [Vertices und Edges gegen den anderen Operanden](face-algorithmen.md#vertices-und-edges-gegen-den-anderen-operanden), [Schnitt zweier Faces](face-algorithmen.md#schnitt-zweier-faces), [Innerer Punkt](face-algorithmen.md#innerer-punkt), [Punkt im Body](face-algorithmen.md#punkt-im-body) |
+| [Face-Algorithmen](face-algorithmen.md) | `VertexRef.on_edge`, `VertexRef.on_face`, `EdgeRef.intersect_edge`, `EdgeRef.intersect_face` mit Abschnitten und `along`; `FaceRef.intersect` mit Hinweispunkten und bekannten Ästen; `FaceRef.coincidence`; `LaneRef.inward` und die Konvexität für den Keil; `FaceRef.classify_against` für das Teilen in Phase 5; `FaceRef.inner_point`; `BodyRef.classify` mit `FaceIndex` | [Vertices und Edges gegen den anderen Operanden](face-algorithmen.md#vertices-und-edges-gegen-den-anderen-operanden), [Schnitt zweier Faces](face-algorithmen.md#schnitt-zweier-faces), [Innerer Punkt](face-algorithmen.md#innerer-punkt), [Punkt im Body](face-algorithmen.md#punkt-im-body) |
 | [Numerik](numerik.md) | `BoxTree` für die Kandidatenpaare in Phase 1 und die Gruppen in Phase 4 | [Räumlicher Index](numerik.md#raumlicher-index) |
 | [Geometrische Algorithmen](geometrische-algorithmen.md) | Curve × Curve und Curve × Surface mit aufliegenden Abschnitten; `Hints.known`; Hinweispunkte als Punkte mit `hint`, Äste dort geteilt; `IntersectionBranch.deviation`; `IntersectionError`; Projektion und größter Abstand mit `DISTANCE_SAMPLES`; `CoincidentRegion` ohne Abbildung der Parameterräume | [Schnitt zweier Surfaces](geometrische-algorithmen.md#schnitt-zweier-surfaces), [Curve und Surface](geometrische-algorithmen.md#schnitt-von-curve-und-surface), [zwei Curves](geometrische-algorithmen.md#schnitt-zweier-curves), [Abstände](geometrische-algorithmen.md#abstande) |
 | [Topologie](topologie.md) | `merge_edges!` | [World](topologie.md#world) |

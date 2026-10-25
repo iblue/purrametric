@@ -55,6 +55,22 @@ Ob ein Punkt auf dem Rand liegt, wird im Raum entschieden, nicht in (u, v), weil
 2. Für jede Lane des Face: Liegt x nicht in der Box der Curve ihrer Edge (`Curve.box` über [t0, t1]), erweitert um die Toleranz der Edge, ist sie kein Kandidat. Das kostet keine Auswertung der Surface und schließt fast alle Lanes aus.
 3. Für die übrigen: `Curve.project` von x auf die Curve ([Abstände](geometrische-algorithmen.md#abstande)). Ist der Abstand höchstens die Toleranz der Edge: `Boundary(lane, t)`. Treffen mehrere Lanes (an einem Vertex), gilt die mit dem kleinsten Abstand, bei gleichem Abstand die erste in der Reihenfolge der Loops und Lanes.
 
+### Gegen Loops, die es noch nicht gibt
+
+```
+extension FaceRef
+  def classify_against(LoopSpec loops[], Vec2 uv) -> Containment
+    # Wie classify, aber gegen die Region, die loops auf der Surface dieses Face und mit seinem facing beranden würden, statt gegen
+    # die Loops des Face. Vorbedingungen: Die Edges von loops sind angelegt; jeder Loop ist eine Kette, die PCurves sind mit
+    # align_loop ausgerichtet. loops darf leer sein, dann ist jeder Punkt Inside.
+  end
+end
+```
+
+Gebraucht, bevor ein Face geteilt wird: Welche Loops in welches Stück fallen, entscheidet der Aufrufer, bevor es die Stücke gibt. Für [`cut_ring!`](topologie.md#faces-teilen) gegen den Ring allein, für `split_face!` gegen den Loop, den das neue Face bekommt (die Kette in Richtung `path` und den Bogen des geteilten Loops), jeweils an einem Punkt jedes vorhandenen Loops, der Mitte seiner ersten Lane. `Inside` heißt: Der Loop fällt ins neue Face.
+
+Der Algorithmus ist derselbe wie beim [Punkt im Face](#punkt-im-face), Schritte 1 bis 5. Nur die Lanes kommen aus den `LaneSpec` statt aus den Loops des Face: Edge und Toleranz für den Rand im Raum aus `LaneSpec.edge`, die PCurve aus `LaneSpec.pcurve`, die Richtung in (u, v) aus [`FaceRef.spec_uv_tangent`](orientierte-geometrie.md#methoden), damit die Vorzeichenregel an einer Stelle bleibt. `classify` ist `classify_against` mit den Loops des Face. Beide teilen eine Implementierung, die die Lanes über eine generische Quelle liest (Generics, keine Kopie der Loops und kein dynamischer Aufruf in der Schleife über die Lanes). Kosten wie `classify`: O(Lanes × Verschiebungen um Perioden), keine Allokation.
+
 ### Innerer Punkt
 
 ```

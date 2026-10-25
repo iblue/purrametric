@@ -416,9 +416,18 @@ class World
     # inner_to_new: die inneren Loops, die ins neue Face fallen (entscheidet der Aufrufer geometrisch). Beide tragen Namen und blend des Originals.
   end
 
-  def cut_hole!(FaceId face, LoopSpec ring, LoopId inner_to_island[]) -> (FaceId outer, FaceId island)
-    # Eine geschlossene Kette im Inneren des Face: Das Face bekommt sie als Loch (Loop im Uhrzeigersinn), ein neues Face (die Insel)
-    # bekommt sie als äußeren Loop (gegen den Uhrzeigersinn). inner_to_island: innere Loops, die in die Insel fallen. Beide tragen Namen und blend des Originals.
+  def cut_ring!(FaceId face, LoopSpec ring, LoopId loops_to_new[]) -> FaceId?
+    # Fügt eine geschlossene Kette von Edges (angelegt, noch ohne Lanes in diesem Face) in das Face ein, die keinen Vertex eines
+    # Loops des Face berührt, mit beliebiger Windungszahl. Eine einzelne Ring-Edge ist eine solche Kette. Siehe Faces teilen.
+    # Vorbedingungen: In ring endet jede Lane an dem Vertex, an dem die nächste beginnt; die PCurves sind mit align_loop
+    # ausgerichtet; loops_to_new ist eine Teilmenge der Loops von face.
+    # Trennt der Ring das Face, entsteht ein neues Face links von ring (in Laufrichtung, von der Seite der Normale des Face
+    # gesehen) mit ring und den Loops loops_to_new; face behält die ID, ring in Gegenrichtung und die übrigen Loops.
+    # Rückgabe: das neue Face. Welche Loops ins neue Face fallen, entscheidet der Aufrufer geometrisch.
+    # Der Ring trennt nicht genau dann, wenn die Surface in beiden Richtungen periodisch ist, kein Loop des Face windet und ring
+    # windet (Windungszahlen aus den Endpunkten der PCurves, wie Loop.winding). Dann bekommt face ring in beiden Richtungen als
+    # zwei Loops, beide Lanes jeder Edge im selben Face; loops_to_new ist leer (lokale Invariante), Rückgabe leer.
+    # Beide Stücke tragen Namen und blend des Originals.
   end
 
   def join_loops!(FaceId face, LaneSpec path[])
@@ -490,6 +499,37 @@ end
 ```
 
 `LoopSpec` und `LaneSpec` beschreiben einen Loop, bevor er angelegt ist. Sie enthalten keine IDs von Loops und Lanes, weil es diese erst nach `add_face!` gibt.
+
+#### Faces teilen
+
+Eine Operation, die Kurven in ein Face einprägt (Boolean, Blend), legt die Edges an und fügt sie dann Kette für Kette mit einer von drei Methoden in das Face ein. Welche, folgt allein daraus, wo die Kette beginnt und endet:
+
+| Kette | Methode | Ergebnis |
+|---|---|---|
+| von einem Vertex eines Loops zu einem Vertex desselben Loops | `split_face!` | zwei Faces, der Loop in zwei Bögen geteilt |
+| von einem Loop zu einem anderen Loop | `join_loops!` | ein Face, die beiden Loops zu einem verbunden |
+| geschlossen, ohne einen Loop zu berühren | `cut_ring!` | zwei Faces, oder ein Face, wenn der Ring nicht trennt (siehe unten) |
+
+**Ein Ring, unabhängig von seiner Windungszahl.** Die Region eines Face ist allein durch die Richtung seiner Loops bestimmt: Das Face liegt links von jeder Lane (siehe [Loops](#loops)). `cut_ring!` beschreibt deshalb nur, welches Face links vom Ring liegt, nicht, ob er ein Loch ist. Damit sind drei Fälle eine Methode:
+
+| Ring | Beispiel | Ergebnis |
+|---|---|---|
+| Windungszahl 0 | ein Loch in einer Ebene, eine Kappe auf einer Kugel, der Kreis, an dem ein dünner Zylinder seitlich durch einen Zylindermantel stößt | trennt: Das neue Face ist die umschlossene Scheibe oder ihr Rest, je nach Richtung des Rings |
+| Windungszahl ≠ 0 auf einem Face, das nicht in beiden Richtungen periodisch ist oder einen windenden Loop hat | ein Kreis um einen Zylindermantel, ein Ring um das Band einer Verrundung (Torus) | trennt: zwei Bänder |
+| Windungszahl ≠ 0 auf einem Face vom Genus 1 (in beiden Richtungen periodisch, kein Loop windet) | ein Meridian auf einem ganzen Torus | trennt nicht: Das Face wird ein Band mit dem Ring als zwei Loops |
+
+Ob der Ring trennt, ist eine Eigenschaft der gespeicherten Daten (`Surface.periods` und die Windungszahlen aus den Endpunkten der PCurves), keine Entscheidung mit Toleranz; `cut_ring!` stellt es deshalb selbst fest. Auf dem Torus vom Genus 1 begrenzt ein Ring ohne Windung eine Scheibe, und erst ein windender Ring schneidet den Henkel durch (siehe [Genus eines Face](#euler-poincare)); auf einem Face vom Genus 0 berandet jeder Ring, der keinen Loop berührt, eine Seite. Die [Euler-Poincaré-Formel](#euler-poincare) bleibt in allen drei Fällen erfüllt, weil ein Schnitt entlang eines Kreises die Euler-Charakteristik nicht ändert: Der Ring trägt V − E = 0 bei (eine geschlossene Kette hat so viele Vertices wie Edges, eine Ring-Edge zählt nicht), und Σ_f (2 − L_f − 2 g_f) bleibt gleich. Bei Windungszahl 0 werden aus 2 − L − 2g die Summanden 2 − (k + 1) für die Scheibe mit k übernommenen Loops und 2 − (L − k + 1) − 2g für den Rest, zusammen dasselbe; zwei Bänder aus einem Band haben je 2 − 2 − 0 = 0 wie vorher das eine; das Face vom Genus 1 (2 − 0 − 2 = 0) wird ein Band (2 − 2 − 0 = 0).
+
+**Welche Loops ins neue Face fallen**, entscheidet der Aufrufer geometrisch, wie bei `split_face!`: mit [`FaceRef.classify_against`](face-algorithmen.md#gegen-loops-die-es-noch-nicht-gibt) an einem Punkt jedes vorhandenen Loops gegen den Ring allein. Liegt der Punkt links vom Ring, gehört der Loop in `loops_to_new`.
+
+**Kosten:** O(Lanes des Face) für die Windungszahlen, gelesen aus den Endpunkten der PCurves ohne Auswertung einer Surface, und O(Lanes von `ring` + Lanes der Loops in `loops_to_new`) für das Anlegen und Umhängen. Allokationen nur für den neuen Loop bzw. die neuen Loops und ihre Lanes.
+
+**Beispiel: Zylinder, obere Hälfte abgezogen.** Ein Zylinder mit Radius r und Höhe h (Mantel mit den Loops unten in +u und oben in −u, siehe [Punkt im Face](face-algorithmen.md#punkt-im-face)), davon abgezogen ein Quader, der alles oberhalb von z = h/2 enthält. Die Unterseite des Quaders schneidet den Mantel im Kreis bei z = h/2, einer Ring-Edge ohne Vertex mit Windungszahl 1. Der Boolean ruft `cut_ring!(mantel, ring, [oberer Loop])` mit dem Ring in +u auf: Links davon liegt das obere Band, es bekommt den Ring und den oberen Kreis; der Mantel behält den unteren Kreis und den Ring in −u. Auf der Unterseite des Quaders hat derselbe Kreis Windungszahl 0 und trennt mit `cut_ring!` die Scheibe ab. Nach der Auswahl bleiben Deckel unten, unteres Band und Scheibe: 3 Faces, 4 Loops, 4 Lanes, 2 Ring-Edges, 0 Vertices, für die Shell 0 − 0 + (2 − 1) + (2 − 2) + (2 − 1) = 2, also G = 0.
+
+Verworfen:
+
+- **`cut_hole!` behalten und eine eigene Methode für windende Ringe.** Zwei Verträge für dieselbe kombinatorische Änderung, und jeder Aufrufer müsste nach der Windungszahl verzweigen, obwohl die Topologie den Unterschied selbst kennt. „Loch im Uhrzeigersinn“ und „Insel“ beschreiben nur den Fall mit Windungszahl 0; auf einem Zylindermantel gibt es kein Innen.
+- **Den Ring über eine zusätzliche Edge mit einem Loop verbinden**, damit er zu einer Kette von Rand zu Rand wird. Das wäre eine Naht-Edge mit Vertices ohne Bedeutung im Modell des Anwenders, genau das, was [Keine Naht-Edges](#keine-naht-edges-bei-periodischen-flachen) vermeidet.
 
 ### Body
 
@@ -604,7 +644,7 @@ Aus der Geometrie wäre das nur mit Toleranz zu erkennen. Für solche Entscheidu
 
 Pflege, wie beim Namen:
 
-- Stücke eines geteilten Face erben `blend` (`split_face!`, `cut_hole!` und damit der Boolean).
+- Stücke eines geteilten Face erben `blend` (`split_face!`, `cut_ring!` und damit der Boolean).
 - Ein Offset des Face (Aushöhlen, Aufdicken) ersetzt die Surface (`FaceMut.set_surface!`) und mit ihr den Verlauf des Radius, um den Abstand verschoben (siehe [Typen](geometrie.md#typen)). `Shared<BlendSection>` ist unveränderlich, es entsteht ein neues Objekt (`set_blend!`).
 - Wächst das Face in die [Fortsetzung](geometrie.md#fortsetzung) seiner Surface (der Blend lässt Träger und kreuzende Flächen wachsen), bleibt die Surface dieselbe; `blend`, Name und PCurves bleiben.
 - Wer die Surface eines Face durch etwas ersetzt, das kein Blend mehr ist, löscht `blend`.
@@ -749,7 +789,7 @@ Den Vorteil beim Punkt-im-Face-Test übernimmt in purrametric die [orientierte G
 
 ## Offene Fragen zu den Klassen
 
-- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_hole!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `merge_edges!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
+- Die Methoden der World für den [Boolean](boolean.md) und den [Blend](blend.md) (`split_edge!`, `split_face!`, `cut_ring!`, `join_loops!`, `reroute_loop!`, `merge_vertices!`, `merge_edges!`, `move_face!`, `regroup_shells!`, `remove_face!`) sind mit ihrer Bedeutung festgelegt, ihre Abläufe (welche Loops wie umgebaut werden, Reihenfolge der Kaskaden) noch nicht ausgeschrieben.
 - Erkennen von Handles, die über eine Änderung hinweg verwendet werden: Compiler oder Versionszähler. Wird mit der Programmiersprache entschieden.
 
 ## Konstanten
