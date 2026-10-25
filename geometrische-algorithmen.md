@@ -32,7 +32,7 @@ extension Surface
 end
 ```
 
-Paare mit geschlossener Form liefern Line, Circle oder Ellipse als Curve. Alle anderen werden verfolgt (`traced`, siehe [Ohne geschlossene Form](#ohne-geschlossene-form)) und liefern [IntersectionCurves](geometrie.md#intersectioncurve) mit den zugehörigen IntersectionPCurves. Welche Paare eine geschlossene Form haben: offen.
+Paare mit geschlossener Form liefern Line, Circle oder Ellipse als Curve (siehe [Geschlossene Formen](#geschlossene-formen)). Alle anderen werden verfolgt (`traced`, siehe [Ohne geschlossene Form](#ohne-geschlossene-form)) und liefern [IntersectionCurves](geometrie.md#intersectioncurve) mit den zugehörigen IntersectionPCurves.
 
 Die Surfaces sind unbeschränkt (siehe [Fortsetzung](geometrie.md#fortsetzung)). Der Suchbereich darf deshalb über die Faces und über den Knotenbereich eines NURBS hinausgehen; wo der Bereich einer Surface endet, meldet das Ergebnis den Grund (`Boundary`).
 
@@ -157,6 +157,56 @@ end
 ```
 
 Dieselben Fehler bis auf `Tangential` liefern [Curve × Surface](#schnitt-von-curve-und-surface) und [Curve × Curve](#schnitt-zweier-curves).
+
+### Geschlossene Formen
+
+Die meisten Paare mit geschlossener Form lassen sich auf den Schnitt zweier Kurven in einer Ebene zurückführen ([Curve × Curve](#schnitt-zweier-curves)). Sie bilden zwei Familien, dazu kommen einige Sonderfälle. Jeder Arm des `match`, für dessen Paar eine davon in Frage kommt, prüft zuerst die Lage, in dieser Reihenfolge: gleiche Drehachse, parallele Richtung, Sonderfälle. Passt keine, ruft er `traced`.
+
+**Gleiche Drehachse.** Rotationsflächen sind Cylinder, Cone, Sphere, Torus, eine RevolutionSurface, deren Profil in einer Ebene durch die Achse liegt, und eine Plane senkrecht zur Achse. Eine Sphere hat jede Achse durch ihren Mittelpunkt, eine Plane jede Achse senkrecht zu ihr; zwei Spheres liegen also immer auf der Geraden durch ihre Mittelpunkte, eine Plane und eine Sphere auf der Normale durch den Mittelpunkt. Haben zwei Rotationsflächen dieselbe Achse, werden ihre Profile in eine gemeinsame Halbebene durch die Achse gedreht (Cylinder und Cone: eine Gerade, Sphere: ein Halbkreis, Torus: ein Kreis, Plane: eine Gerade senkrecht zur Achse, RevolutionSurface: ihr Profil) und dort geschnitten:
+
+| Schnitt der Profile | Ergebnis |
+|---|---|
+| Kreuzung im Abstand ρ > 0 von der Achse | ein Circle um die Achse mit Radius ρ, `Transversal` |
+| Berührung im Abstand ρ > 0 | ein Circle, `Tangential` |
+| Schnitt auf der Achse | ein Punkt |
+| aufliegender Abschnitt | ein aufliegendes Gebiet, berandet von den Circles an den Enden des Abschnitts |
+
+**Parallele Richtung.** Gerade Flächen sind die Plane (mit jeder Richtung in ihr), der Cylinder (mit seiner Achse) und die ExtrusionSurface (mit ihrer Richtung). Haben zwei davon dieselbe Richtung, werden ihre Profile längs der Richtung in eine gemeinsame Ebene senkrecht dazu projiziert (Plane: eine Gerade, Cylinder: ein Kreis, Extrusion: ihr Profil) und dort geschnitten. Jede Kreuzung ergibt eine Line in Richtung der Extrusion, jede Berührung eine Line mit `Tangential`, jeder aufliegende Abschnitt ein aufliegendes Gebiet zwischen zwei Lines. Die Projektion ist affin, also exakt für Line, Circle (er wird eine Ellipse, wenn das Profil schräg steht), Ellipse und NURBS. Ein prozedurales Profil (IntersectionCurve, OffsetCurve, SurfaceCurve) wird nicht projiziert; das Paar wird verfolgt.
+
+**Sonderfälle:**
+
+| Paar | Lage | Ergebnis |
+|---|---|---|
+| Plane × Plane | nicht parallel | eine Line in Richtung n_a × n_b; parallel: kein Schnitt, oder bei einem Abstand bis `tol` aufliegend |
+| Plane × Cylinder | schräg zur Achse | eine Ellipse: Mittelpunkt der Schnittpunkt von Achse und Plane, kleine Halbachse der Radius in Richtung Achse × Normale der Plane, große Halbachse der Radius geteilt durch den Kosinus des Winkels zwischen Achse und Normale |
+| Plane × Cone | schräg zur Achse, nicht durch die Spitze | ein Kegelschnitt: Ellipse in geschlossener Form; Parabel und Hyperbel als IntersectionCurve, deren Seed die geschlossene Form liefert (der Scheitel des Asts auf der Hälfte des Cone), sodass keine Startpunkte gesucht werden |
+| Plane × Cone | durch die Spitze | null, eine (`Tangential`) oder zwei Mantellinien als Lines, die an der Spitze in einem Punkt `Junction` enden; oder nur die Spitze als Punkt `Touching` |
+| Plane × ExtrusionSurface | senkrecht zur Richtung | das Profil, verschoben in die Plane (`transformed`) |
+| Plane × Rotationsfläche | die Achse liegt in der Plane | das Profil, in die beiden Halbebenen der Plane gedreht (`transformed`): bei Cone und Cylinder Mantellinien, bei Sphere ein Großkreis, bei Torus zwei Kreise |
+| Cone × Cone | gemeinsame Spitze | die gemeinsamen Mantellinien: die Richtungen, die mit beiden Achsen den halben Öffnungswinkel ihres Cone bilden, zwei Kreise auf der Einheitskugel, also null, eine (`Tangential`) oder zwei; sie enden an der Spitze in einem Punkt `Junction` |
+| Cylinder × Cylinder | gleicher Radius, Achsen schneiden sich in O, nicht parallel | Mit d₁ und d₂ den Richtungen der Achsen liegt jeder gemeinsame Punkt p in einer der Ebenen (p − O) · (d₁ − d₂) = 0 und (p − O) · (d₁ + d₂) = 0, weil sein Abstand zu beiden Achsen gleich ist. Der Schnitt ist also zweimal Plane × Cylinder mit dem ersten Cylinder: zwei Ellipsen. Sie kreuzen sich in O ± r · (d₁ × d₂) / \|d₁ × d₂\|, wo sich die Cylinder berühren; das sind zwei Punkte `Junction`, und jede Ellipse wird dort in zwei Äste geteilt. |
+
+Welche Familie für welches Paar in Frage kommt (D: gleiche Drehachse, P: parallele Richtung, S: Sonderfall, –: nur verfolgt):
+
+| | Plane | Cylinder | Cone | Sphere | Torus | Extrusion | Revolution |
+|---|---|---|---|---|---|---|---|
+| **Plane** | S | D, P, S | D, S | D | D, S | P, S | D, S |
+| **Cylinder** | | D, P, S | D | D | D | P | D |
+| **Cone** | | | D, S | D | D | – | D |
+| **Sphere** | | | | D | D | – | D |
+| **Torus** | | | | | D | – | D |
+| **Extrusion** | | | | | | P | – |
+| **Revolution** | | | | | | | D |
+
+Alle Paare mit NurbsSurface, OffsetSurface oder BlendSurface werden verfolgt. Offsets analytischer Typen, Extrusionen und Revolutionen sind schon zu ihrem Typ gefaltet (siehe [Typen](geometrie.md#typen)) und fallen unter die Tabelle.
+
+Regeln für alle geschlossenen Formen:
+
+- **Dieselben Regeln wie beim Verfolgen** ([Ergebnis](#ergebnis)): Die Äste werden auf den Suchbereich zugeschnitten und enden dort in Punkten `Boundary`; sie werden an jedem Punkt aus `through` geteilt; ein Ast, der mit einem Ast aus `known` zusammenfällt, wird durch diesen ersetzt; Surfaces, die sich in einer Tiefe unter `tol` schneiden, ergeben einen einzigen Ast bzw. Punkt mit `Tangential` bzw. `Touching` an der Stelle des kleinsten Abstands, z. B. eine Line statt zweier Lines dicht nebeneinander, wenn eine Plane einen Cylinder fast tangential anschneidet.
+- **Tangentiale Äste kommen von hier.** `traced` erzeugt keine (siehe [Zusammensetzen](#zusammensetzen)); jede Berührung entlang einer Kurve, z. B. ein Cylinder auf einer Plane, stammt aus einer geschlossenen Form oder aus `known`.
+- **Liegen die Surfaces im ganzen Suchbereich aufeinander** (dieselbe Plane, koaxiale Cylinder mit gleichem Radius), ist das Ergebnis ein aufliegendes Gebiet ohne Rand; begrenzt wird es vom Aufrufer mit seinen Edges.
+- **PCurves** haben den Parameter der Curve. Exakt sind sie, wo die Curve eine Parameterlinie der Surface ist (ein Circle der gleichen Drehachse ist eine `Line2` mit konstantem v, eine Line der parallelen Richtung eine `Line2` mit konstantem u, eine Mantellinie eine `Line2` mit konstantem u) oder auf einer Plane liegt (`Curve.on_plane`, affin). Sonst sind sie ein Fit mit `FIT_ACCURACY`, z. B. eine Ellipse auf einem Cylinder, die in (u, v) eine Wellenlinie ist. `deviation` ist die lineare Auflösung, bzw. der Fehler des Fits, wo eine PCurve gefittet ist.
+- **Lagen werden mit `tol` entschieden.** Zwei Richtungen gelten als parallel bzw. senkrecht, wenn sie über die Ausdehnung des Suchbereichs höchstens `tol` voneinander abweichen: Winkel (bzw. Abweichung von 90°) mal Diagonale von `region.space` höchstens `tol`. Zwei Achsen sind dieselbe, wenn sie parallel sind und ihr Abstand höchstens `tol` ist; ebenso schneiden sich zwei Achsen, liegt ein Mittelpunkt auf einer Achse, haben zwei Cones dieselbe Spitze, sind zwei Radien gleich, wenn der Abstand bzw. die Differenz höchstens `tol` ist (siehe [Entscheidungen im Toleranzmodell](toleranzen.md#entscheidungen)).
 
 ### Ohne geschlossene Form
 
@@ -408,7 +458,7 @@ end
 
 `Extruded` liefert alles, was [Extrude](operationen.md#extrude) für eine Seitenfläche braucht. Wer die Surface baut, kennt ihre Parametrisierung und damit die PCurves exakt. Ein späteres Projizieren wäre langsamer und nur genähert. `normal_reversed` sagt, wie die Normale der gewählten Surface zur Richtung von Curve und `vector` liegt. Bei einer `ExtrusionSurface` ist es immer `false`, bei einer Plane hängt es von ihren Achsen ab.
 
-Ab wann zwei Richtungen als gleich gelten, ist offen (siehe [Offene Fragen im Toleranzmodell](toleranzen.md#offene-fragen)).
+Ab wann zwei Richtungen als gleich gelten, steht in den [Entscheidungen im Toleranzmodell](toleranzen.md#entscheidungen): wenn sie über die Ausdehnung der Form höchstens `tol` voneinander abweichen.
 
 ## Ausrichten eines Loops
 
@@ -439,7 +489,6 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 
 ## Offene Fragen
 
-- Welche Paare von Surfaces eine geschlossene Form haben.
 - Unterteilung entlang eines bekannten tangentialen Asts (z. B. zwei Faces, die sich entlang einer Edge aus `known` berühren): Die Normalenkegel überlappen sich dort bis zur Mindestgröße, und die Zahl der Paare wächst mit der Länge des Asts geteilt durch die Mindestgröße. Offen, wie die Umgebung des bekannten Asts aus dem Test der Kegel herausgenommen wird; bis dahin begrenzt `SUBDIVISION_MAX_PAIRS`.
 - Normalenkegel der BlendSurface (offen in der [Geometrie](geometrie.md#offene-fragen)): Bis sie eine harte Schranke haben, ist die Vollständigkeit der Startpunkte für Paare mit einer BlendSurface nicht garantiert. Der Blend gibt seine Hinweispunkte als `through` mit, auf denen die Äste beginnen und enden, die er braucht.
 - Ob `DISTANCE_SAMPLES` reicht, insbesondere für NURBS hohen Grades und für prozedurale Typen. Eine Frage an die Tests.

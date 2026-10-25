@@ -154,11 +154,11 @@ Feste Konstanten in der [Numerik](numerik.md#konstanten), wie die globale Genaui
 | Die globale Genauigkeit besteht aus festen Konstanten in der Numerik: Einheit mm und rad, Modellraum ±5·10⁵ mm, lineare Auflösung 10⁻⁵ mm, Sketch-Auflösung 10⁻⁶ mm, Sketch-Zielgenauigkeit 10⁻⁸ mm, Winkelauflösung 10⁻¹¹ rad, Parameterauflösung 10⁻¹² relativ. | alle Schichten |
 | Andere Einheiten und Koordinaten außerhalb des Modellraums werden an der Grenze des Kernels umgerechnet bzw. verschoben. | Import, Export, API |
 | Schwellen im Code werden aus der globalen Genauigkeit oder lokalen Toleranzen abgeleitet, nie als absolute Zahl geschrieben. | alle Schichten |
+| Zwei Richtungen gelten als gleich (parallel, senkrecht, koaxial), wenn sie über die Ausdehnung des Bereichs, in dem es darauf ankommt, höchstens um die Toleranz voneinander abweichen: Winkel mal Länge höchstens `tol`, z. B. die Diagonale des Suchbereichs eines Schnitts oder die Länge der Kurve, die extrudiert wird. Ein fester Winkel entschiede bei langen Teilen zu grob und bei kleinen zu fein. Die Winkelauflösung ist die Untergrenze. | geometrische Algorithmen ([Geschlossene Formen](geometrische-algorithmen.md#geschlossene-formen), [Erzeugen von Geometrie](geometrische-algorithmen.md#erzeugen-von-geometrie)) |
 
 ## Offene Fragen
 
 - Braucht auch das Face eine Toleranz, oder reichen Vertex und Edge?
-- Winkel als Entscheidung: Ab wann gelten zwei Richtungen oder Normalen als gleich (z. B. für tangentiale Übergänge)? Die Winkelauflösung ist nur die Untergrenze. Fest, oder aus einer linearen Toleranz und der Ausdehnung abgeleitet (Winkel ≈ Toleranz / Länge)?
 - Wert von `FIT_ACCURACY` (siehe [Genauigkeit von Näherungen](#genauigkeit-von-naherungen)).
 - Wo wird exakt gerechnet (exakte oder adaptive Prädikate), und wo genügt Gleitkomma?
 - Gemeinsame Geometrie: Geometrie wird geteilt (siehe [Unveränderlich und geteilt](geometrie.md#unveranderlich-und-geteilt)). Offen ist, ob das eine Aussage ist: Bedeutet dasselbe Surface-Objekt an zwei Faces „liegen auf derselben Fläche“, so dass Operationen sich darauf verlassen dürfen?
