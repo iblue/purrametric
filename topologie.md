@@ -62,7 +62,7 @@ Die zwei Lanes einer Edge d체rfen zum selben Face und sogar zum selben Loop geh�
 
 ## Projektion ohne Imprint
 
-Wird eine Kurve auf Faces projiziert, ohne sie einzupr채gen, ist das Ergebnis ein `Curve`-Objekt und kein Body. Dadurch kommt der Kernel ohne Wire Bodies aus.
+Wird eine Kurve auf Faces projiziert, ohne sie einzupr채gen, ist das Ergebnis ein `Curve`-Objekt und kein Body, n채mlich eine [Kurve auf Fl채che](geometrie.md#kurve-auf-flache) je getroffenem Face. Dadurch kommt der Kernel ohne Wire Bodies aus.
 
 ## Topologische Entscheidungen sind kombinatorisch
 

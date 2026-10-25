@@ -11,7 +11,7 @@ Die Geometrie beschreibt die Form: Kurven und Flächen und ihre Auswertung in ih
 | PCurve | t → (u, v) | Kurve im Parameterraum einer Surface, derart dass Surface(PCurve(t)) = Curve(t) für jedes t im Bereich [`t0`, `t1`] der Edge, innerhalb der Toleranz der Edge (siehe [Parametrisierung der PCurve](#parametrisierung-der-pcurve)). Die Surface ist die des Faces der Lane, die Curve die der Edge der Lane. | Lane |
 | Point | (x, y, z) | Punkt im Raum | Vertex |
 
-Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der Ebene (u, v). Welche Surface und welche Curve zu ihr gehören, ergibt sich erst aus der Topologie über ihre Lane. Ausnahme ist die [IntersectionPCurve](#intersectioncurve), die eine Seite einer Schnittkurve ist.
+Die PCurve selbst kennt weder Surface noch Curve, sie ist nur eine Kurve in der Ebene (u, v). Welche Surface und welche Curve zu ihr gehören, ergibt sich erst aus der Topologie über ihre Lane. Ausnahme ist die [IntersectionPCurve](#intersectioncurve), die eine Seite einer Schnittkurve ist. Umgekehrt hält die [Kurve auf Fläche](#kurve-auf-flache) eine PCurve zusammen mit ihrer Surface und ist dadurch eine Curve.
 
 ## Darstellung
 
@@ -36,6 +36,7 @@ enum Curve
   Ellipse(Ellipse)
   Nurbs(Shared<NurbsCurve>)
   Intersection(Shared<IntersectionCurve>)
+  OnSurface(Shared<SurfaceCurve>)
   Offset(Shared<OffsetCurve>)
 end
 
@@ -67,6 +68,9 @@ end
 
 trait PCurveEval
   def eval(f64 t) -> Vec2
+  def period -> f64?
+    # Periode einer geschlossenen PCurve (Circle2, Ellipse2, periodische Nurbs2), sonst leer
+  end
   def shifted(Vec2 d) -> PCurve
     # Dieselbe Kurve, um d verschoben. Für das Ausrichten auf periodischen Surfaces, siehe Periodische Flächen.
   end
@@ -89,7 +93,7 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 | Klasse | Analytisch | NURBS | Prozedural |
 |---|---|---|---|
 | Surface | Plane, Cylinder, Cone, Sphere, Torus | NurbsSurface | ExtrusionSurface, RevolutionSurface, OffsetSurface |
-| Curve | Line, Circle, Ellipse | NurbsCurve | IntersectionCurve, OffsetCurve |
+| Curve | Line, Circle, Ellipse | NurbsCurve | IntersectionCurve, SurfaceCurve, OffsetCurve |
 | PCurve | Line2, Circle2, Ellipse2 | NurbsCurve2 | IntersectionPCurve |
 
 **Regel: Analytisch, wenn möglich.** Ist das Ergebnis einer Konstruktion ein analytischer Typ, wird es als dieser Typ erzeugt, nie als NURBS oder prozedural. Dieselbe Form ergibt so immer denselben Typ, und Algorithmen, die nach einem Typ fragen (z. B. Schnitte in geschlossener Form, Erkennen von Bohrungen), finden ihn. Beispiele:
@@ -137,7 +141,7 @@ Ein prozeduraler Typ ist billig (eval, Ableitungen, Normale, Box, Perioden, `tra
 | Rechteckig beschnittene Fläche | Das Face begrenzt über seine Loops |
 | Polyline | Kette von Line-Edges, aus demselben Grund |
 | Parabel, Hyperbel | IntersectionCurve von Plane und Cone, siehe [Typen](#typen) |
-| Helix | `Line2` auf einem Cylinder oder Cone, geplant als Kurve auf Fläche, siehe [Offene Fragen](#offene-fragen) |
+| Helix | `Line2` auf einem Cylinder oder Cone, siehe [Kurve auf Fläche](#kurve-auf-flache) |
 | Elliptischer Cylinder und Cone | Extrusion einer Ellipse bzw. NURBS |
 | Fremdgeometrie, Formeln | Siehe [Darstellung](#darstellung) |
 | Polygonnetz als Face-Geometrie | Ein anderes Modell ohne (u, v). Facettenmodelle bleiben außerhalb des Kernels |
@@ -148,7 +152,7 @@ Ein prozeduraler Typ ist billig (eval, Ableitungen, Normale, Box, Perioden, `tra
 
 **Geometrie-Objekte sind unveränderlich.** Ändern heißt: ein neues Objekt bauen und es über die World austauschen (z. B. `world.lane_mut!(l).set_pcurve!(p)`). So läuft jede Änderung über die World, die ihre Invarianten prüfen kann.
 
-**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
+**Geometrie wird geteilt.** Ein Geometrie-Objekt kann von mehreren Stellen verwendet werden, z. B. von mehreren Topologie-Objekten oder von anderer Geometrie: Eine IntersectionCurve verweist auf ihre zwei Surfaces, eine Kurve auf Fläche auf ihre Surface, eine Extrusion auf ihr Profil, ein Offset auf seine Basis. Geteilt wird über Referenzen, nicht über Kopien. Weil die Objekte unveränderlich sind, ist das gefahrlos.
 
 **Entscheidung:** Geteilt wird innerhalb der Enums. Jede Variante, die Daten auf dem Heap hat (NURBS und alle prozeduralen Typen), trägt ihre Klasse als [`Shared<T>`](pseudocode.md#attribute). Die analytischen Varianten sind klein und werden kopiert. `IntersectionPCurve` verweist selbst nur geteilt auf ihre IntersectionCurve und braucht deshalb kein `Shared`. Ein `Surface`, `Curve` oder `PCurve` zu klonen ist damit immer billig, und Attribute und Parameter schreiben einfach den Enum-Typ (z. B. `Surface surface`), ohne `Shared`. Methoden, deren Ergebnis auf `self` verweist (z. B. `offset`, `extrude`, `intersect`), klonen dafür `self`.
 
@@ -315,6 +319,49 @@ Preis: `eval` weicht vom exakten Schnitt um `JointFit.error` ab, höchstens um [
 
 **Berührzonen:** Wo sich die Surfaces berühren, sind ihre Normalen parallel und der Solver schlecht konditioniert. Ein Ast wird deshalb an jeder Stelle geteilt, an der die Surfaces sich berühren (siehe [Ergebnis](geometrische-algorithmen.md#ergebnis)), und eine Zone an seinem Ende sagt, wie weit dort nur der Fußpunkt der Führung gilt.
 
+### Kurve auf Fläche
+
+Eine Curve, die durch eine PCurve auf einer Surface definiert ist: `surface(pcurve(t))`. Sie liegt exakt auf ihrer Surface. Kernel nennen das SP-Curve, STEP `pcurve`.
+
+```
+class SurfaceCurve implements CurveEval
+  Surface surface               # Geteilt, nicht kopiert (siehe Unveränderlich und geteilt)
+  PCurve pcurve                 # In (u, v) von surface, entrollt (siehe Periodische Flächen)
+
+  def eval(f64 t) -> Vec3
+    surface.eval(pcurve.eval(t))
+  end
+
+  def derivative(f64 t) -> Vec3
+    # Kettenregel: S_u·u' + S_v·v'. Die zweite Ableitung braucht die zweiten Ableitungen der Surface.
+  end
+
+  def period -> f64?
+    # Die Periode der PCurve, wenn sie geschlossen ist, sonst leer
+  end
+
+  def box(f64 t0, f64 t1) -> Box3
+    # surface.box(pcurve.box(t0, t1)), konservativ
+  end
+end
+```
+
+**Die Lane auf der definierenden Surface trägt die PCurve selbst.** Sie erfüllt die [Parametrisierung der PCurve](#parametrisierung-der-pcurve) exakt, mit Fehler null. Die PCurve der Lane auf der anderen Seite der Edge liefert, wer die Edge erzeugt: exakt, wenn die andere Surface die Kurve ebenfalls als Parameterlinie enthält (die beiden Stücke eines geteilten Face haben dieselbe Surface, ein Sweep entlang einer Helix hat die Helix als Parameterlinie), sonst als Fit mit demselben Parameter aus den bekannten (u, v) auf der anderen Surface, wie bei der IntersectionCurve.
+
+Wofür:
+
+- **Helix.** Eine `Line2` auf einem Cylinder. Das ist kein Fit, sondern exakt: eval ist der Cylinder an einer linear laufenden Stelle, die Geschwindigkeit ist konstant, die Bogenlänge linear im Parameter. Dank der unbeschränkten Parameter sind fünf Windungen u von 0 bis 10π ohne Teilung an einer Naht. Dieselbe Konstruktion liefert die konische Spirale als `Line2` auf einem Cone, die Helix mit variabler Steigung als `Nurbs2` auf dem Cylinder und die zum Ring gebogene Feder als `Line2` auf einem Torus. Gewinde und Federn sind Sweeps entlang solcher Kurven.
+- **Projektion auf ein Face.** Split Face, Project Curve, Wrap: Die Projektion einer Skizze auf eine gekrümmte Surface ergibt eine PCurve (im Allgemeinen ein `Nurbs2`-Fit), und die Kurve liegt dann exakt auf dem Face. Wie genau die Projektion ist, ist eine Toleranz der Operation, kein Fehler der Geometrie. Eine Projektion ohne Einprägen ist ein `Curve`-Objekt und kein Body (siehe [Topologie](topologie.md#projektion-ohne-imprint)).
+- **Kontaktkurven von Verrundungen.** Blend und Nachbarfläche berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine Parameterlinie des Blends, siehe [Offene Fragen](#offene-fragen).
+- **Import.** Eine Edge, deren 3D-Kurve nicht innerhalb der Toleranz zu ihren PCurves passt (Kernel erlauben das), wird als Kurve auf Fläche einer Seite neu definiert. Diese Seite ist dann exakt, die andere bekommt einen Fit, und die Toleranz der Edge wächst nur um den Fehler des Fits. Damit stellt der Import die Parametrisierung der PCurve her, ohne die 3D-Kurve zu fitten.
+
+**Analytisch, wenn möglich** gilt auch hier: `PCurve.on` in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie) faltet eine `Line2` auf einer Plane zur Line, eine `Line2` mit konstantem v auf einem Cylinder zum Circle usw. Eine Kurve auf Fläche hat deshalb nie eine Plane als Surface.
+
+Verworfen:
+
+- **Eigener Typ Helix.** Er brächte wenig: Das Erkennen ist ein zweistufiges `match` (OnSurface, dann Line2 auf Cylinder), und Schnitte einer Helix mit Flächen sind ohnehin transzendent, also numerisch. Die Kurve auf Fläche deckt dazu Spiralen, variable Steigung und gebogene Federn ohne weitere Typen ab.
+- **3D-Kurve fitten.** Dann wäre das Gewinde eine Näherung und die PCurve der Helix auf dem Cylinder ein Fit einer Geraden.
+
 ### Offset
 
 ```
@@ -433,11 +480,11 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - NURBS: Die Festlegungen oben sind vorläufig.
 - Bedarf aus [Extrude](operationen.md#bedarf-an-die-schichten-darunter): `transformed(Transform)` für Curve und Surface, wobei eine verschobene Plane ihre Parametrisierung behält. `Line` mit Startpunkt, Richtung und Parameter in Bogenlänge. `Plane` mit Ursprung und zwei orthonormalen Achsen.
 - Bedarf aus der [orientierten Geometrie](orientierte-geometrie.md#bedarf-an-die-geometrie): `Surface.normal(u, v)` (an Polen als Grenzwert), `Surface.domain -> Box2`, `Curve.derivative(t)`, `PCurve.derivative(t)`, `PCurve.box(t0, t1) -> Box2`.
+- Bedarf aus der [Kurve auf Fläche](#kurve-auf-flache): die zweiten Ableitungen der Surface für die Kettenregel.
 - Bedarf aus der [Auswertung](auswertung.md): `Curve.second_derivative(t)` für Tangente und Krümmung der Netzkanten; `Surface.box(Box2 region) -> Box3` und `Curve.box(f64 t0, f64 t1) -> Box3` als konservative, deterministische Boxen aus Extremen (analytisch) bzw. Kontrollpunkten der berührten Spans (NURBS) bzw. Fit oder Basis (prozedural).
 - Wird der Fit einer IntersectionCurve gespeichert oder beim Laden neu gebaut? Dank Determinismus geht beides. Gespeichert werden muss mindestens die Führung.
 - Fit für den ganzen Ast oder stückweise nur für die angefragten Abschnitte? Bei langen Ästen, von denen ein Face nur ein kleines Stück braucht, spart stückweise Arbeit, ist aber aufwendiger.
 - Wie die Führung zwischen ihren Punkten interpoliert (`Guide.at`).
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird.
 - Wie Surfaces über ihren Definitionsbereich hinaus verlängert werden (ein NURBS ist außerhalb seines Knotenvektors nicht definiert).
-- Kurve auf Fläche: eine prozedurale Curve, die als Surface ∘ PCurve definiert ist, für Helices, Projektionen auf Faces und die Kontaktkurven von Verrundungen. Andere Kernel haben sie ebenfalls (siehe [Vergleich mit anderen Kerneln](#vergleich-mit-anderen-kerneln)).
 - Verrundungen: eine `BlendSurface` (Querschnitt kreisförmig, konisch, G2, Fase; Radius konstant, variabel, Sehnenbreite) mit eigener Definition des Spines, weil der Spine bei variablem Radius kein Schnitt zweier fester Offsets ist. Analytische Fälle bleiben analytische Typen. Dass ein Face eine Verrundung ist, steht dann nicht in der Geometrie, sondern z. B. als `BlendInfo` am Face, für Direct Editing. Bei importierten Modellen wird es geometrisch erkannt.

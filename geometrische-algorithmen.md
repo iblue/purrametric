@@ -157,7 +157,24 @@ extension Curve
     # Plane, Cylinder, Cone, Sphere oder Torus, wenn die Form innerhalb von tol einer ist, sonst RevolutionSurface
   end
 end
+
+extension PCurve
+  def on(Surface surface, f64 tol) -> Curve
+    # Die Curve, die diese PCurve auf surface beschreibt, mit demselben Parameter. Spiegel von Curve.on_plane.
+    # Analytisch, wenn möglich, sonst eine Kurve auf Fläche (siehe Tabelle)
+  end
+end
 ```
+
+| PCurve | Surface | Curve |
+|---|---|---|
+| Line2, Circle2, Ellipse2, Nurbs2 | Plane | Line, Circle, Ellipse, NurbsCurve: exakt, weil die Abbildung affin ist |
+| Line2 mit konstantem v | Cylinder, Cone, Sphere, Torus | Circle |
+| Line2 mit konstantem u | Cylinder, Cone | Line |
+| Line2 mit konstantem u | Sphere, Torus | Circle |
+| alles andere | alle | [SurfaceCurve](geometrie.md#kurve-auf-flache) |
+
+Gefaltet wird nur, wenn auch der Parameter passt, z. B. eine `Line2`, die in v mit Steigung 1 läuft, wo v die Bogenlänge ist, oder in u mit Steigung 1, wo u der Winkel ist. Eine Helix (`Line2` mit Steigung in u und v) wird nie gefaltet.
 
 ```
 class Extruded
@@ -211,5 +228,5 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 - Wann ein Gebiet, das innerhalb der Toleranz aufeinanderliegt, zu einem Punkt bzw. einem Ast zusammengezogen wird und wann es ein Gebiet bleibt. Die Regel für nahezu berührende Surfaces oben ist ein Spezialfall davon.
 - Ergebnisse von Curve × Curve und Curve × Surface: gleiches Muster (Punkte, aufliegende Abschnitte), noch nicht ausgearbeitet.
 - Projektion eines Punkts auf Curve und Surface.
-- `Curve.on_plane` für prozedurale Curves (IntersectionCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
+- `Curve.on_plane` für prozedurale Curves (IntersectionCurve, SurfaceCurve, OffsetCurve): Es gibt keinen prozeduralen Typ von PCurve außer der IntersectionPCurve.
 - Was für die Verlängerung über den Definitionsbereich einer Surface gilt, wenn der Suchbereich darüber hinausgeht (siehe [Offene Fragen der Geometrie](geometrie.md#offene-fragen)).
