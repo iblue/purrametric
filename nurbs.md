@@ -6,7 +6,7 @@ Wer NURBS erzeugt und mit welchem Grad:
 
 | Erzeuger | Grad |
 |---|---|
-| [Fits](geometrie.md#fit): `IntersectionCurve` (`JointFit`), `BlendSurface` (`SurfaceFit`), PCurves wie `contact_pcurve` oder die Ellipse auf einem Cylinder | `FIT_DEGREE` (3) |
+| [Fits](geometrie.md#fit): `IntersectionCurve` (`JointFit`), `BlendSurface` (`SectionFit`), PCurves wie `contact_pcurve` oder die Ellipse auf einem Cylinder | `FIT_DEGREE` (3) |
 | `fill_patch` für Eckflächen des [Blends](blend.md#offene-fragen) | noch offen, voraussichtlich ein Fit mit `FIT_DEGREE` |
 | [`Curve.on_plane`](geometrische-algorithmen.md#erzeugen-von-geometrie) | Grad der Eingabe |
 | Splines im [Sketch](sketch.md#entity) | 1 bis `MAX_NURBS_DEGREE` |

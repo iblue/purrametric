@@ -394,7 +394,8 @@ enum DomainLimit
                 # Reihe von Kontrollpunkten eines NURBS, die ein Punkt ist
   Folds         # Die Fortsetzung eines NURBS ist dahinter nicht mehr sicher regulär (siehe Regulärer Bereich)
   Focal         # Offset: Eine Hauptkrümmung der Basis erreicht 1 / distance
-  NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger berührt, oder der Verlauf wird ≤ 0
+  NoSection     # BlendSurface: Es gibt keinen Querschnitt mehr, der beide Träger berührt, oder der Verlauf wird ≤ 0; beim Kegelschnitt
+                # in v jenseits der Kontaktpunkte
   Singular      # IntersectionCurve: Der Ast läuft in einen Punkt, an dem die Normalen beider Surfaces parallel werden
 end
 
@@ -427,7 +428,7 @@ Regeln:
 | OffsetSurface, OffsetCurve | Bereich der Basis, bis eine Hauptkrümmung 1 / distance erreicht (`Focal`) |
 | SurfaceCurve | Bereich der PCurve, soweit sie im Bereich der Surface liegt |
 | IntersectionCurve | so weit der Ast reicht: bis zu einem Sonderpunkt (`Singular`) oder bis er den Bereich einer Surface verlässt; geschlossen: periodisch |
-| BlendSurface | in u, so weit die Kante definiert ist, die Kontaktpunkte im Bereich der Träger liegen und es einen Querschnitt gibt (`NoSection`); in v nach dem Querschnitt: Kreis periodisch, Gerade unbeschränkt, Kegelschnitt offen (siehe Offene Fragen) |
+| BlendSurface | in u, so weit die Kante definiert ist, die Kontaktpunkte im Bereich der Träger liegen und es einen Querschnitt gibt (`NoSection`); in v nach dem Querschnitt: Kreis periodisch, Gerade unbeschränkt, Kegelschnitt von Kontakt zu Kontakt (v ∈ [−½, ½], dahinter `NoSection`) |
 
 ### Fortsetzung eines NURBS
 
@@ -930,7 +931,7 @@ Die Fläche einer Verrundung oder Fase zwischen zwei Trägern: meist den beiden 
 
 **Definition:** Zu jedem Parameter t der verrundeten Kante gehört ein Querschnitt. Seine Mitte liegt in der Ebene senkrecht zur Kante bei `edge(t)`, seine Größe gibt der Verlauf des Querschnitts an der Stelle von t vor (siehe Verläufe unten). Beim kreisförmigen Querschnitt ist das die Kugel mit Radius r(t), die beide Nachbarn berührt. Die Fläche ist die Einhüllende dieser Kugeln, eine Kanalfläche: Jeder Querschnitt ist der Bogen des Kreises, in dem benachbarte Kugeln ineinander übergehen, zwischen den beiden Kontaktpunkten. Bei konstantem Radius steht dieser Kreis senkrecht auf der Bahn der Mitte, bei variablem Radius ist er dagegen gekippt, umso stärker, je schneller sich r ändert. Die Kontaktpunkte liegen exakt auf diesem Kreis, und die Fläche schließt dort tangential an die Nachbarn an. Der konstante Radius ist der Sonderfall mit konstantem Verlauf, nicht umgekehrt.
 
-**Die Fläche reicht über die Kontaktpunkte hinaus.** Der Querschnitt bei t ist der volle Kreis bzw. die über die Kontaktpunkte hinaus fortgesetzte Gerade oder der fortgesetzte Kegelschnitt, nicht nur das Stück zwischen den Kontaktpunkten, und v misst die Lage darauf unabhängig von den Kontaktpunkten: v = 0 am Schulterpunkt, dem Punkt des Querschnitts, der der Kante am nächsten liegt; beim Kreis ist v der Winkel um die Mitte, beim Chamfer der Abstand auf der Geraden, beim Kegelschnitt sein rationaler Bézier-Parameter, um ½ verschoben. Die Kontaktkurven sind PCurves v_left(u) < 0 < v_right(u) auf dem Blend (`contact_pcurve`), das Face der Verrundung ist der Ausschnitt dazwischen. Warum: Am Auslauf einer Kante, wo die Träger tangential werden (siehe [Blend](blend.md#b-geometrie)), fallen die Kontaktpunkte zusammen. Der Kreis um die Mitte bleibt dort ein Kreis mit Radius r, die Fläche bleibt regulär, und nur der Ausschnitt zieht sich auf einen Punkt zusammen, wie jedes Face an einem Vertex. Liefe v von Kontakt zu Kontakt, hätte die Fläche dort einen Pol. Chamfer und Conic können nicht auslaufen: Die Gerade hält den Abstand ihrer Kontaktpunkte und läge am Auslauf auf den Trägern, der Kegelschnitt zieht sich mit seinen Kontrollpunkten auf einen Punkt zusammen. Die Operation lehnt beide an einem Auslauf ab.
+**Die Fläche reicht über die Kontaktpunkte hinaus.** Der Querschnitt bei t ist der volle Kreis bzw. die über die Kontaktpunkte hinaus fortgesetzte Gerade, nicht nur das Stück zwischen den Kontaktpunkten, und v misst die Lage darauf unabhängig von den Kontaktpunkten: v = 0 am Schulterpunkt, dem Punkt des Querschnitts, der der Kante am nächsten liegt; beim Kreis ist v der Winkel um die Mitte, beim Chamfer der Abstand auf der Geraden, beim Kegelschnitt sein rationaler Bézier-Parameter, um ½ verschoben. Die Kontaktkurven sind PCurves v_left(u) < 0 < v_right(u) auf dem Blend (`contact_pcurve`), das Face der Verrundung ist der Ausschnitt dazwischen. Warum: Am Auslauf einer Kante, wo die Träger tangential werden (siehe [Blend](blend.md#b-geometrie)), fallen die Kontaktpunkte zusammen. Der Kreis um die Mitte bleibt dort ein Kreis mit Radius r, die Fläche bleibt regulär, und nur der Ausschnitt zieht sich auf einen Punkt zusammen, wie jedes Face an einem Vertex. Liefe v von Kontakt zu Kontakt, hätte die Fläche dort einen Pol. Chamfer und Conic können nicht auslaufen: Die Gerade hält den Abstand ihrer Kontaktpunkte und läge am Auslauf auf den Trägern, der Kegelschnitt zieht sich mit seinen Kontrollpunkten auf einen Punkt zusammen. Die Operation lehnt beide an einem Auslauf ab. Der Kegelschnitt reicht deshalb genau von Kontakt zu Kontakt, v von −½ bis ½: Er braucht keine Fortsetzung für einen Auslauf, und fortgesetzt liefe ein hyperbolischer Kegelschnitt (rho über ½) bei einem Parameter in einen Pol, der von rho und damit von u abhängt, sodass der Bereich kein Rechteck wäre.
 
 ```
 class BlendSurface implements SurfaceEval
@@ -953,7 +954,8 @@ class BlendSurface implements SurfaceEval
   end
 
   def eval(f64 u, f64 v) -> Vec3
-    # u ist der Parameter t der Kante, v die Lage auf dem Querschnitt (siehe Definition), aus dem Stück des Fits, das u enthält
+    # u ist der Parameter t der Kante, v die Lage auf dem Querschnitt (siehe Definition): die Kurven des Stücks des Fits, das u
+    # enthält, bei u ausgewertet, und der Querschnitt in v in geschlossener Form (siehe Darstellung des Fits)
   end
 
   def exact(f64 u, f64 v) -> Vec3
@@ -978,9 +980,9 @@ class BlendSurface implements SurfaceEval
     # Das Face der Verrundung ist der Ausschnitt zwischen den beiden Kontaktkurven.
   end
 
-  def build_fit(SurfaceFit? previous) -> SurfaceFit?
-    # Das nächste Stück des Fits: durch die exakten Punkte, adaptiv wie der Fit einer Kurve (siehe Fit), in u über das Stück, in v
-    # über den Bereich, den die Kontaktkurven überstreichen (siehe Offene Fragen), C2 an previous. Leer, wo domain in u endet.
+  def build_fit(SectionFit? previous) -> SectionFit?
+    # Das nächste Stück des Fits: die Kurven des Querschnitts in u durch die exakten Querschnitte, adaptiv wie der Fit einer Kurve
+    # (siehe Fit), über das Stück, C2 an previous. Leer, wo domain in u endet. Siehe Darstellung des Fits.
   end
 end
 
@@ -991,14 +993,16 @@ end
 
 class BlendFits
   # Die Stücke des Fits einer BlendSurface, im Raum ihrer Definition
-  ChainCache<SurfaceFit> ahead  # Das erste über [t0, t1], jedes weitere über die Länge t1 − t0 in Richtung wachsender u, C2 an seinen
+  ChainCache<SectionFit> ahead  # Das erste über [t0, t1], jedes weitere über die Länge t1 − t0 in Richtung wachsender u, C2 an seinen
                                 # Vorgänger (siehe Fit)
-  ChainCache<SurfaceFit> behind # Ebenso in Richtung fallender u, das erste C2 an das erste von ahead
+  ChainCache<SectionFit> behind # Ebenso in Richtung fallender u, das erste C2 an das erste von ahead
 end
 
-class SurfaceFit
-  NurbsSurface surface
-  f64 error                     # Größte gemessene Abweichung des Fits von der exakten Fläche
+class SectionFit
+  # Ein Stück des Fits: die Kurven, die den Querschnitt über u beschreiben, kubisch, auf einem gemeinsamen Knotenvektor
+  NurbsCurve curves[]           # Circular: (M, X, Y); Chamfer: (M, X); Conic: (L, H, R), siehe Darstellung des Fits
+  f64 weight[]                  # Nur Conic: Kontrollwerte des Gewichts w(u) als kubischer Spline auf demselben Knotenvektor, alle positiv
+  f64 error                     # Größte gemessene Abweichung der Fläche des Fits von der exakten Fläche
 end
 
 value class ContactPoint
@@ -1068,14 +1072,38 @@ Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt 
 - **Offset** eines Blends mit kreisförmigem Querschnitt um t ist der Blend zwischen den um t versetzten Nachbarn mit dem um t verringerten Verlauf des Radius, exakt: Die Mitten bleiben dieselben, weil der Abstand zu den versetzten Nachbarn um t kleiner ist, und die Einhüllende der um t kleineren Kugeln ist der Offset der Kanalfläche. Der Offset eines Chamfers ist keine Regelfläche mehr und wird eine OffsetSurface mit dem Blend als Basis.
 - **Deterministisch**, weil der Solver der Numerik und der Fit es sind.
 
-Preis: eval weicht von der exakten Fläche um `SurfaceFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein. Dazu die Bogenlänge der Kante für die Verläufe, eine Quadratur pro exaktem Punkt, die nur beim Bauen des Fits und bei Prüfungen anfällt.
+**Darstellung des Fits.** Gefittet werden nicht Punkte der Fläche, sondern die Kurven, die den Querschnitt über u beschreiben; in v wird der Querschnitt in geschlossener Form ausgewertet. Mit M(u), X(u), Y(u) usw. den Kurven eines `SectionFit`:
+
+| Querschnitt | Fläche | Kurven | Bereich in v |
+|---|---|---|---|
+| `Circular` | S = M + cos v · X + sin v · Y | M die Mitte des Querschnitts, X der Radius-Vektor zum Schulterpunkt, Y der Radius-Vektor um 90° weiter in der Ebene des Kreises, in Richtung wachsender v (siehe Normale und Sinn von v) | periodisch, 2π |
+| `Chamfer` | S = M + v · X | M der Schulterpunkt, X die Einheitsrichtung der Geraden in Richtung wachsender v | unbeschränkt |
+| `Conic` | S = ((1 − s)² · L + 2 s (1 − s) · H + s² · R) / ((1 − s)² + 2 s (1 − s) · w + s²) mit s = v + ½ | L und R die Kontaktpunkte links und rechts, H = w · K mit K dem Schnittpunkt der Tangenten der Träger in der Ebene des Querschnitts und w = rho / (1 − rho) | [−½, ½] |
+
+Warum so und nicht als NURBS-Fläche über (u, v):
+
+- **Kein Bereich in v zu wählen.** Eine Fläche als Fit braucht einen Bereich und Knoten in v, die über alle Stücke in u gleich bleiben müssen, damit die Stücke C2 aneinander anschließen; ein Bereich, der die Kontaktkurven überall enthält, ließe sich nicht vorab und nicht kanonisch festlegen, weil die Kurve nur so weit gebaut wird, wie jemand auswertet. Mit Kurven über u entfällt die Frage: Der Querschnitt ist in v exakt, über jeden Winkel und jede Länge.
+- **Billiger.** Pro Stelle in u ein exakter Querschnitt (ein Newton-System für die Mitte), statt eines Rasters exakter Punkte in u und v. Gespeichert werden drei kubische Kurven statt eines Netzes, das in v so viele Spans bräuchte, wie der Winkel des Querschnitts verlangt (etwa 19 je Radiant bei r = 10 mm und `FIT_ACCURACY`).
+- **Exakt in v.** Der Kreis bleibt ein Kreis mit konstantem Radius über v, auch am Auslauf; nur die Lage, Größe und Neigung des Querschnitts über u ist gefittet.
+
+Der **Fehler** eines Stücks wird an `FIT_SAMPLES_PER_SPAN` Stellen je Span in u gegen den exakten Querschnitt gemessen: bei `Circular` als |ΔM| + √(|ΔX|² + |ΔY|²), eine Schranke über alle v, weil |cos v · a + sin v · b| ≤ √(|a|² + |b|²); bei `Chamfer` als |ΔM| + v_max · |ΔX| mit v_max dem doppelten größten Abstand eines Kontaktpunkts vom Schulterpunkt im Stück, weil der Fehler mit v wächst und niemand den Blend weiter als den Querschnitt zwischen den Kontakten braucht; bei `Conic` als Abstand der Fläche vom exakten Kegelschnitt an `FIT_SAMPLES_PER_SPAN` Stellen in s. Ein Kontrollwert von w, der nicht positiv ist, gilt wie ein zu großer Fehler: Der Span wird halbiert.
+
+**Boxen und Normalenkegel** kommen aus derselben Fläche in Bernstein-Form, je Span in u und Stück in v, und werden mit den Funktionen der [NURBS](nurbs.md#box) auf diesem Stück berechnet (`PatchBuffer`, `NormalBuffer.cone`). Die Form ist exakt die ausgewertete Fläche, also eine harte Schranke:
+
+- **`Circular`:** Ein Bogen über [v0, v1] mit θ = v1 − v0 ≤ π/2 und m seiner Mitte ist ein rationaler quadratischer Bézier-Bogen mit den Kontrollpunkten (cos v0, sin v0), (cos m, sin m) / cos(θ/2) und (cos v1, sin v1) und den Gewichten 1, cos(θ/2), 1. Mit P_i der i-ten Bézier-Kontrollpunkte von M, X, Y im Span in u sind die homogenen Kontrollpunkte der Fläche (M_i + cos v0 · X_i + sin v0 · Y_i, 1), (cos(θ/2) · M_i + cos m · X_i + sin m · Y_i, cos(θ/2)) und (M_i + cos v1 · X_i + sin v1 · Y_i, 1): rational vom Grad (3, 2), alle Gewichte positiv. Ein Bereich in v wird an den Vierteln der Periode in Stücke geteilt; die Parametrisierung des Bézier-Bogens ist nicht der Winkel, aber Bild und Normalen sind dieselben, und mehr brauchen Box und Kegel nicht.
+- **`Chamfer`:** linear in v, die Kontrollpunkte M_i + v0 · X_i und M_i + v1 · X_i, Grad (3, 1); ein unbeschränkter Bereich in v ergibt eine unbeschränkte Box und den Kegel π, wie der Strahl einer NURBS.
+- **`Conic`:** die homogenen Kontrollpunkte (L_i, 1), (H_i, w_i), (R_i, 1), Grad (3, 2) über s, alle Gewichte positiv. Gefittet wird deshalb der homogene Mittelpunkt H = w · K und nicht K: Getrennt gefittet wäre w · K ein Produkt zweier kubischer Splines vom Grad 6 in u.
+
+Die **Ableitungen** folgen aus den Formeln der Tabelle: nach u aus den Ableitungen der Kurven (und von w), nach v in geschlossener Form (bei `Circular` die Ableitungen von cos und sin, bei `Conic` die einer rationalen Funktion in s).
+
+Preis: eval weicht von der exakten Fläche um `SectionFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein. Dazu die Bogenlänge der Kante für die Verläufe, eine Quadratur pro exaktem Punkt, die nur beim Bauen des Fits und bei Prüfungen anfällt.
 
 ### Methoden der prozeduralen Typen
 
 Die Traits versprechen für jeden Typ dasselbe: Ableitungen bis `MAX_DERIVATIVE_ORDER`, Boxen und Kegel, die das Bild eines Bereichs sicher enthalten, Spans, auf die sich die Konstanten pro Span beziehen, und `transformed` mit derselben Parametrisierung. Die prozeduralen Typen erfüllen das nach diesen Regeln:
 
 1. **Zusammengesetzte Typen rechnen aus ihren Bestandteilen.** Extrusion, Revolution, Offset, Kurve auf Fläche und OffsetCurve rufen die Methoden ihrer Bestandteile und setzen das Ergebnis in geschlossener Form zusammen: Ableitungen mit der Kettenregel, Boxen und Kegel mit Schranken, die konservativ sind, wenn die der Bestandteile es sind. Es wird nicht abgetastet.
-2. **Typen mit Fit rechnen aus dem Fit.** IntersectionCurve und BlendSurface werten über ihren Fit aus (`eval`). Alle Methoden gelten deshalb für den Fit: Ableitungen, Normale, Box, Kegel, Spans und Länge kommen aus den NURBS seiner Stücke ([NURBS](nurbs.md)). Box und Kegel sind damit harte Schranken für genau die Geometrie, die jeder Algorithmus sieht, auch der Korrektor beim Verfolgen, und die Garantie der [Startpunkte](geometrische-algorithmen.md#startpunkte) gilt auch für Paare mit einer BlendSurface. Vom exakten Schnitt bzw. Blend weicht der Fit um sein gemessenes `error` ab, höchstens `FIT_ACCURACY`; das trägt die Toleranz der Edges. Verworfen: der Kegel aus den exakten Normalen entlang des Querschnitts. Er wäre eine Schranke für eine Fläche, die niemand auswertet, und hart wäre er nur mit Schranken der Krümmung der Träger, die es für prozedurale Träger nicht gibt.
+2. **Typen mit Fit rechnen aus dem Fit.** IntersectionCurve und BlendSurface werten über ihren Fit aus (`eval`). Alle Methoden gelten deshalb für den Fit: Ableitungen, Normale, Box, Kegel, Spans und Länge kommen aus den NURBS seiner Stücke ([NURBS](nurbs.md)), bei der BlendSurface aus den gefitteten Kurven des Querschnitts und seiner Formel in v ([Darstellung des Fits](#blend)). Box und Kegel sind damit harte Schranken für genau die Geometrie, die jeder Algorithmus sieht, auch der Korrektor beim Verfolgen, und die Garantie der [Startpunkte](geometrische-algorithmen.md#startpunkte) gilt auch für Paare mit einer BlendSurface. Vom exakten Schnitt bzw. Blend weicht der Fit um sein gemessenes `error` ab, höchstens `FIT_ACCURACY`; das trägt die Toleranz der Edges. Verworfen: der Kegel aus den exakten Normalen entlang des Querschnitts. Er wäre eine Schranke für eine Fläche, die niemand auswertet, und hart wäre er nur mit Schranken der Krümmung der Träger, die es für prozedurale Träger nicht gibt.
 3. **Der Bereich liegt im Bereich der Fläche.** Vorbedingung jeder Methode mit Bereich ist, dass er in `domain` liegt; der Aufrufer beschneidet ihn vorher, wie die [geometrischen Algorithmen](geometrische-algorithmen.md#ohne-geschlossene-form) beim Suchbereich. Bestandteile werden nur in ihrem Bereich gefragt.
 4. **Unbeschränkt heißt: keine Aussage, ohne zu verfolgen.** Reicht ein Bereich in einer Richtung, die verfolgt wird (IntersectionCurve, BlendSurface in u), ins Unendliche, ist die Box unbeschränkt und der halbe Winkel des Kegels π; es wird nicht verfolgt. Bei zusammengesetzten Typen entscheidet der Bestandteil, z. B. liefert der Strahl der Fortsetzung eines NURBS eine unbeschränkte Box.
 5. **Feste Reihenfolge.** Boxen und Kegel mehrerer Stücke werden in der Reihenfolge ihrer Parameter vereinigt (`Box3.union`, `NormalCone.merged`), damit dasselbe Ergebnis dieselben Bits hat ([Determinismus](numerik.md#determinismus)).
@@ -1181,12 +1209,12 @@ Das **Stück** zu u ist das Stück aus `fits`, dessen Bereich u enthält, auf de
 
 | Methode | Vorschrift |
 |---|---|
-| `eval`, `derivatives` | `surface.derivatives` des Stücks, mit placement wie bei der IntersectionCurve |
-| `normal` | `surface.normal` des Stücks, mit `placement.apply_normal`, bei `placement.mirror?` negiert (S_u × S_v, Regel 7) |
-| `periods` | in u die Periode der Kante, wenn sie geschlossen ist und [t0, t1] eine Periode umfasst, sonst leer; in v die des Fits in v (siehe [Offene Fragen](#offene-fragen)) |
-| `box` | `box` der Flächen der Stücke über region, vereinigt, mit placement wie bei der IntersectionCurve |
-| `normal_cone` | `normal_cone` der Flächen der Stücke über region, vereinigt, Achse mit `placement.apply_normal`, bei Spiegelung negiert |
-| `spans` | die Knoten der Stücke in region mit ihren Grenzen |
+| `eval`, `derivatives` | aus den Kurven des Stücks und der Formel des Querschnitts ([Darstellung des Fits](#blend)), mit placement wie bei der IntersectionCurve |
+| `normal` | (S_u × S_v) / \|S_u × S_v\| aus diesen Ableitungen, mit `placement.apply_normal`, bei `placement.mirror?` negiert (Regel 7) |
+| `periods` | in u die Periode der Kante, wenn sie geschlossen ist und [t0, t1] eine Periode umfasst, sonst leer; in v 2π bei `Circular`, sonst leer |
+| `box` | Box der Bernstein-Stücke über region ([Darstellung des Fits](#blend)), vereinigt, mit placement wie bei der IntersectionCurve |
+| `normal_cone` | Kegel der Bernstein-Stücke über region, vereinigt, Achse mit `placement.apply_normal`, bei Spiegelung negiert |
+| `spans` | in u die Knoten der Stücke in region mit ihren Grenzen; in v bei `Circular` die Viertel der Periode, sonst der ganze Bereich |
 | `transformed` | Dieselben left, right, section, edge, t0, t1 und `fits`, `placement.then(t)`. Wer die Träger oder die Kante im Raum der World braucht, nimmt sie mit `transformed(placement)`. |
 | `exact`, `contact` | im Raum der Definition, das Ergebnis im Raum mit placement |
 
@@ -1234,5 +1262,5 @@ Die Genauigkeit eines Fits (`FIT_ACCURACY`) steht im [Toleranzmodell](toleranzen
 - Wie die Krümmungsschranken für die Prüfung im Konstruktor von `OffsetSurface` und für die Grenze `Focal` in `domain` berechnet werden (z. B. über das Kontrollnetz, durch Unterteilen verschärft) und wie weit unterteilt wird. Liegt eine Brennstelle im Inneren von within statt an einer Seite, ist der reguläre Bereich kein Rechteck; offen, wie `domain` das meldet.
 - [Fortsetzung eines NURBS](#fortsetzung-eines-nurbs): wie die Regularität einer Ecke geprüft wird, an der beide angrenzenden Seiten unbeschränkt sind.
 - Wer prüft, dass ein Face, das in die Fortsetzung seiner Surface reicht, die eigene Surface dort nicht durchdringt, ohne sich lokal zu falten: `check_geometry` oder die Operation, die das Face wachsen lässt.
-- [Blend](#blend): die Kontaktdefinition des Chamfers (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), weitere Arten wie konstante Sehnenbreite (eher ein eigener Querschnitt als ein Verlauf, siehe [Offene Fragen des Blends](blend.md#offene-fragen)). Der Fit der Blend-Fläche in v: ob er den Bereich zwischen den Kontaktkurven abdeckt und bei Bedarf wächst (wie die Stücke in u) oder von vornherein einen Rand bekommt. Wie weit der Kegelschnitt des Querschnitts in v reicht ([Fortsetzung](#fortsetzung)).
+- [Blend](#blend): die Kontaktdefinition des Chamfers (Abstand auf der Fläche oder senkrecht zur Kante), der Querschnitt `Curvature` (G2), weitere Arten wie konstante Sehnenbreite (eher ein eigener Querschnitt als ein Verlauf, siehe [Offene Fragen des Blends](blend.md#offene-fragen)).
 - Wie Blend-Faces bei importierten Modellen geometrisch erkannt werden, um [`Face.blend`](topologie.md#blend-faces) zu füllen.
