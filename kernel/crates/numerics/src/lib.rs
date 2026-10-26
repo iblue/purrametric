@@ -1,0 +1,66 @@
+//! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
+//! boxes and the global accuracy. Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it
+//! receives through callbacks.
+//!
+//! # Determinism
+//!
+//! The whole kernel computes bit-identically on every platform (natively and in WebAssembly). Every decision with a
+//! tolerance can flip when a distance comes out different in the last bit right at a threshold; then one platform
+//! creates a vertex and the other does not, the topology and the names differ, and saved references break on another
+//! machine. The rules live here because numerics implements them, but they hold for every layer:
+//!
+//! - **No fused multiply-add**, neither by the compiler nor explicitly (`mul_add` is forbidden by a lint). An FMA
+//!   rounds a·b + c once instead of twice and yields other bits; WebAssembly has none, so no platform may use it.
+//!   Rust never contracts on its own.
+//! - **Square root and the transcendental functions from one source**: [`sqrt`], [`sin`], [`atan2`] and the others
+//!   of this crate, never the methods of `f64` (forbidden by a lint).
+//! - **No intrinsics with target-dependent expansion**, e.g. `powi`; integer powers are multiplied out.
+//! - **No order that is not fixed:** no threads inside a solver, no iteration over a hash map, fixed order of
+//!   reductions. Every sum here runs in index order.
+//!
+//! The basic operations, comparisons, conversions and `sqrt` are correctly rounded by IEEE 754, so the rest of the
+//! kernel is deterministic without further effort.
+//!
+//! # Preconditions
+//!
+//! A violated precondition is a bug of the caller. Numerics lies below the crate that reports bugs, so it aborts with
+//! `assert!` or `panic!` and a message that explains the violation; the boundary at the feature catches the abort and
+//! reports it as an unspecified bug.
+
+#![allow(
+    clippy::needless_range_loop,
+    reason = "the kernels index several arrays with the same indices, as the algorithms are written; iterator chains \
+              would hide the algorithms without changing the code that runs"
+)]
+
+mod accuracy;
+mod box_tree;
+mod boxes;
+mod linalg;
+mod math;
+mod matrix3;
+mod quadrature;
+mod roots;
+mod solve;
+mod traced;
+mod transform;
+mod vector;
+
+pub use accuracy::{
+    ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, PARAMETER_RESOLUTION,
+    SKETCH_RESOLUTION, SKETCH_TARGET, same_parameter,
+};
+pub use box_tree::{BOX_TREE_LEAF, BoxTree};
+pub use boxes::{Box2, Box3};
+pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, Vector};
+pub use math::{acos, asin, atan, atan2, cbrt, cos, exp, exp2, hypot, ln, log2, log10, pow, sin, sin_cos, sqrt, tan};
+pub use matrix3::Mat3;
+pub use quadrature::{QUADRATURE_MAX_INTERVALS, Quadrature};
+pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
+pub use solve::{
+    GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GaussNewton, GaussNewtonResult, LeastSquares,
+    NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError,
+};
+pub use traced::TracedPoints;
+pub use transform::Transform;
+pub use vector::{Vec2, Vec3};

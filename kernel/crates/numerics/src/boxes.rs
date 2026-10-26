@@ -1,0 +1,298 @@
+//! Axis-aligned boxes in the plane and in space.
+//!
+//! A box is closed: points on its boundary are inside, and boxes that touch intersect. The empty box has `min` = +∞
+//! and `max` = −∞ in every coordinate; it is the neutral element of `union`, contains nothing and intersects nothing.
+
+use crate::math::sqrt;
+use crate::vector::{Vec2, Vec3};
+
+/// An axis-aligned rectangle, e.g. a parameter range (u, v). `min` and `max` may be ±∞, e.g. the range of a plane.
+///
+/// Invariant: either `min` ≤ `max` in both coordinates, or the box is empty ([`Box2::is_empty`]).
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Box2 {
+    /// The smallest coordinates.
+    pub min: Vec2,
+    /// The largest coordinates.
+    pub max: Vec2,
+}
+
+impl Box2 {
+    /// The box from `min` to `max`.
+    ///
+    /// # Preconditions
+    /// `min` ≤ `max` in both coordinates; no coordinate is NaN.
+    pub fn new(min: Vec2, max: Vec2) -> Box2 {
+        assert!(
+            min.x <= max.x && min.y <= max.y,
+            "a box needs min <= max, got {min:?} and {max:?}"
+        );
+        Box2 { min, max }
+    }
+
+    /// The empty box, neutral for [`Box2::union`].
+    pub const fn empty() -> Box2 {
+        Box2 {
+            min: Vec2::new(f64::INFINITY, f64::INFINITY),
+            max: Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        }
+    }
+
+    /// True if the box contains no point.
+    pub fn is_empty(&self) -> bool {
+        self.min.x > self.max.x || self.min.y > self.max.y
+    }
+
+    /// The smallest box containing both.
+    pub fn union(&self, other: &Box2) -> Box2 {
+        Box2 {
+            min: Vec2::new(self.min.x.min(other.min.x), self.min.y.min(other.min.y)),
+            max: Vec2::new(self.max.x.max(other.max.x), self.max.y.max(other.max.y)),
+        }
+    }
+
+    /// True if `p` lies in the box or on its boundary.
+    pub fn contains(&self, p: Vec2) -> bool {
+        self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
+    }
+
+    /// True if the boxes share at least one point.
+    pub fn intersects(&self, other: &Box2) -> bool {
+        self.min.x <= other.max.x && other.min.x <= self.max.x && self.min.y <= other.max.y && other.min.y <= self.max.y
+    }
+
+    /// The box grown by `d` in every direction. The empty box stays empty.
+    ///
+    /// # Preconditions
+    /// `d` ≥ 0.
+    pub fn expanded(&self, d: f64) -> Box2 {
+        assert!(d >= 0.0, "a box grows by a non-negative distance, got {d}");
+        Box2 {
+            min: Vec2::new(self.min.x - d, self.min.y - d),
+            max: Vec2::new(self.max.x + d, self.max.y + d),
+        }
+    }
+}
+
+/// An axis-aligned cuboid in space, e.g. a bounding box.
+///
+/// Invariant: either `min` ≤ `max` in every coordinate, or the box is empty ([`Box3::is_empty`]).
+///
+/// # Cost
+/// 48 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Box3 {
+    /// The smallest coordinates.
+    pub min: Vec3,
+    /// The largest coordinates.
+    pub max: Vec3,
+}
+
+impl Box3 {
+    /// The box from `min` to `max`.
+    ///
+    /// # Preconditions
+    /// `min` ≤ `max` in every coordinate; no coordinate is NaN.
+    pub fn new(min: Vec3, max: Vec3) -> Box3 {
+        assert!(
+            min.x <= max.x && min.y <= max.y && min.z <= max.z,
+            "a box needs min <= max, got {min:?} and {max:?}"
+        );
+        Box3 { min, max }
+    }
+
+    /// The box that contains exactly the point `p`.
+    pub fn from_point(p: Vec3) -> Box3 {
+        Box3 { min: p, max: p }
+    }
+
+    /// The empty box, neutral for [`Box3::union`].
+    pub const fn empty() -> Box3 {
+        Box3 {
+            min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+            max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+        }
+    }
+
+    /// True if the box contains no point.
+    pub fn is_empty(&self) -> bool {
+        self.min.x > self.max.x || self.min.y > self.max.y || self.min.z > self.max.z
+    }
+
+    /// The smallest box containing both.
+    pub fn union(&self, other: &Box3) -> Box3 {
+        Box3 {
+            min: Vec3::new(
+                self.min.x.min(other.min.x),
+                self.min.y.min(other.min.y),
+                self.min.z.min(other.min.z),
+            ),
+            max: Vec3::new(
+                self.max.x.max(other.max.x),
+                self.max.y.max(other.max.y),
+                self.max.z.max(other.max.z),
+            ),
+        }
+    }
+
+    /// True if `p` lies in the box or on its boundary.
+    pub fn contains(&self, p: Vec3) -> bool {
+        self.min.x <= p.x
+            && p.x <= self.max.x
+            && self.min.y <= p.y
+            && p.y <= self.max.y
+            && self.min.z <= p.z
+            && p.z <= self.max.z
+    }
+
+    /// True if the boxes share at least one point.
+    pub fn intersects(&self, other: &Box3) -> bool {
+        self.min.x <= other.max.x
+            && other.min.x <= self.max.x
+            && self.min.y <= other.max.y
+            && other.min.y <= self.max.y
+            && self.min.z <= other.max.z
+            && other.min.z <= self.max.z
+    }
+
+    /// True if the segment from `a` to `b` shares at least one point with the box (slab test on the parameter range
+    /// [0, 1] of the segment).
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn intersects_segment(&self, a: Vec3, b: Vec3) -> bool {
+        let d = b - a;
+        let mut t0: f64 = 0.0;
+        let mut t1: f64 = 1.0;
+        for axis in 0..3 {
+            let (o, dir, lo, hi) = (
+                a.component(axis),
+                d.component(axis),
+                self.min.component(axis),
+                self.max.component(axis),
+            );
+            if dir == 0.0 {
+                if o < lo || o > hi {
+                    return false;
+                }
+                continue;
+            }
+            let (mut near, mut far) = ((lo - o) / dir, (hi - o) / dir);
+            if near > far {
+                std::mem::swap(&mut near, &mut far);
+            }
+            t0 = t0.max(near);
+            t1 = t1.min(far);
+            if t0 > t1 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The box grown by `d` in every direction. The empty box stays empty.
+    ///
+    /// # Preconditions
+    /// `d` ≥ 0.
+    pub fn expanded(&self, d: f64) -> Box3 {
+        assert!(d >= 0.0, "a box grows by a non-negative distance, got {d}");
+        let e = Vec3::new(d, d, d);
+        Box3 {
+            min: self.min - e,
+            max: self.max + e,
+        }
+    }
+
+    /// The length of the space diagonal, a measure of size. 0 for the empty box.
+    pub fn diagonal(&self) -> f64 {
+        if self.is_empty() {
+            return 0.0;
+        }
+        let d = self.max - self.min;
+        sqrt(d.dot(d))
+    }
+
+    /// The centre, (min + max) / 2.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn center(&self) -> Vec3 {
+        assert!(!self.is_empty(), "the empty box has no centre");
+        (self.min + self.max) * 0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit2() -> Box2 {
+        Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))
+    }
+
+    fn unit3() -> Box3 {
+        Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))
+    }
+
+    #[test]
+    fn empty_is_neutral_for_union() {
+        assert!(Box2::empty().is_empty());
+        assert_eq!(Box2::empty().union(&unit2()), unit2());
+        assert_eq!(Box3::empty().union(&unit3()), unit3());
+        assert!(!Box3::empty().contains(Vec3::ZERO));
+        assert!(!Box3::empty().intersects(&unit3()));
+        assert!(Box3::empty().expanded(1.0).is_empty());
+        assert_eq!(Box3::empty().diagonal(), 0.0);
+    }
+
+    #[test]
+    fn boxes_are_closed() {
+        assert!(unit2().contains(Vec2::new(1.0, 0.5)));
+        assert!(!unit2().contains(Vec2::new(1.0 + f64::EPSILON, 0.5)));
+        let touching = Box3::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+        assert!(unit3().intersects(&touching));
+        let apart = Box3::new(Vec3::new(1.5, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+        assert!(!unit3().intersects(&apart));
+    }
+
+    #[test]
+    fn infinite_ranges_are_allowed_in_the_plane() {
+        let plane = Box2::new(
+            Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            Vec2::new(f64::INFINITY, f64::INFINITY),
+        );
+        assert!(plane.contains(Vec2::new(1e300, -1e300)));
+        assert!(plane.intersects(&unit2()));
+        assert_eq!(plane.expanded(1.0), plane);
+    }
+
+    #[test]
+    fn expanded_and_diagonal() {
+        let b = unit3().expanded(1.0);
+        assert_eq!(b.min, Vec3::new(-1.0, -1.0, -1.0));
+        assert_eq!(Box3::new(Vec3::ZERO, Vec3::new(2.0, 3.0, 6.0)).diagonal(), 7.0);
+        assert_eq!(unit3().center(), Vec3::new(0.5, 0.5, 0.5));
+        assert_eq!(Box3::from_point(Vec3::X).diagonal(), 0.0);
+    }
+
+    #[test]
+    fn segments_hit_and_miss() {
+        let b = unit3();
+        assert!(b.intersects_segment(Vec3::new(-1.0, 0.5, 0.5), Vec3::new(2.0, 0.5, 0.5)));
+        assert!(b.intersects_segment(Vec3::new(0.5, 0.5, 0.5), Vec3::new(0.6, 0.6, 0.6)));
+        assert!(!b.intersects_segment(Vec3::new(-1.0, 2.0, 0.5), Vec3::new(2.0, 2.0, 0.5)));
+        assert!(!b.intersects_segment(Vec3::new(-2.0, 0.5, 0.5), Vec3::new(-1.0, 0.5, 0.5)));
+        assert!(b.intersects_segment(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)));
+        assert!(b.intersects_segment(Vec3::new(0.2, 0.2, 0.2), Vec3::new(0.2, 0.2, 0.2)));
+        assert!(!b.intersects_segment(Vec3::new(2.0, 2.0, 2.0), Vec3::new(2.0, 2.0, 2.0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "min <= max")]
+    fn inverted_box_is_a_bug() {
+        Box3::new(Vec3::X, Vec3::ZERO);
+    }
+}

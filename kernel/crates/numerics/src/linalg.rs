@@ -1,0 +1,632 @@
+//! Dense linear algebra of any size: vectors, matrices, the Cholesky and the QR decomposition.
+//!
+//! Every loop runs in a fixed order and every sum is accumulated in index order, so that the bits do not depend on
+//! the platform. There is no sparse matrix yet: systems are solved densely (see [`crate::GaussNewton`]).
+
+use std::ops::{Index, IndexMut};
+
+use crate::math::sqrt;
+use crate::solve::SolveError;
+
+/// Margin, in units of the rounding of `f64`, below which a pivot counts as zero relative to the largest pivot.
+/// Rounding errors of a factorization grow with the size of the system (about with √n for random rounding, n for the
+/// worst case); 64 units cover the dense systems the kernel solves, up to a few hundred unknowns, while any genuinely
+/// regular system of that size has pivots far above it.
+const PIVOT_ROUNDING_MARGIN: f64 = 64.0;
+
+/// A pivot at most this times the largest pivot (or diagonal entry) counts as zero: the system is singular within the
+/// rounding of `f64`.
+pub const SINGULAR_PIVOT: f64 = PIVOT_ROUNDING_MARGIN * f64::EPSILON;
+
+/// A vector of any length.
+///
+/// # Cost
+/// 24 bytes inline, 8 bytes per entry on the heap.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Vector {
+    values: Vec<f64>,
+}
+
+impl Vector {
+    /// The zero vector of length `n`.
+    pub fn zeros(n: usize) -> Vector {
+        Vector { values: vec![0.0; n] }
+    }
+
+    /// The vector with these entries.
+    pub fn from_values(values: Vec<f64>) -> Vector {
+        Vector { values }
+    }
+
+    /// The number of entries.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// True if the vector has no entries.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// The entries.
+    pub fn values(&self) -> &[f64] {
+        &self.values
+    }
+
+    /// The entries, writable.
+    pub fn values_mut(&mut self) -> &mut [f64] {
+        &mut self.values
+    }
+
+    /// The largest absolute value of an entry, 0 for the empty vector. NaN entries make it NaN.
+    pub fn max_abs(&self) -> f64 {
+        self.values.iter().fold(0.0, |m: f64, &v| {
+            if v.is_nan() || m.is_nan() {
+                f64::NAN
+            } else {
+                m.max(v.abs())
+            }
+        })
+    }
+
+    /// The entries, consuming the vector.
+    pub fn into_values(self) -> Vec<f64> {
+        self.values
+    }
+}
+
+impl Index<usize> for Vector {
+    type Output = f64;
+    fn index(&self, i: usize) -> &f64 {
+        &self.values[i]
+    }
+}
+
+impl IndexMut<usize> for Vector {
+    fn index_mut(&mut self, i: usize) -> &mut f64 {
+        &mut self.values[i]
+    }
+}
+
+/// A dense matrix of any size, row by row.
+///
+/// Invariant: `values.len() == rows * columns`. Established by the constructors.
+///
+/// # Cost
+/// 40 bytes inline, 8 bytes per entry on the heap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Matrix {
+    rows: usize,
+    columns: usize,
+    values: Vec<f64>,
+}
+
+impl Matrix {
+    /// The zero matrix with `rows` rows and `columns` columns.
+    pub fn zeros(rows: usize, columns: usize) -> Matrix {
+        Matrix {
+            rows,
+            columns,
+            values: vec![0.0; rows * columns],
+        }
+    }
+
+    /// The identity of size `n`.
+    pub fn identity(n: usize) -> Matrix {
+        let mut m = Matrix::zeros(n, n);
+        for i in 0..n {
+            m[(i, i)] = 1.0;
+        }
+        m
+    }
+
+    /// The matrix with these entries, row by row.
+    ///
+    /// # Preconditions
+    /// `values.len() == rows * columns`.
+    pub fn from_rows(rows: usize, columns: usize, values: Vec<f64>) -> Matrix {
+        assert_eq!(
+            values.len(),
+            rows * columns,
+            "a {rows}x{columns} matrix has {} entries",
+            rows * columns
+        );
+        Matrix { rows, columns, values }
+    }
+
+    /// The number of rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of columns.
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    /// The entries, row by row.
+    pub fn values(&self) -> &[f64] {
+        &self.values
+    }
+
+    /// Row `i`.
+    pub fn row(&self, i: usize) -> &[f64] {
+        &self.values[i * self.columns..(i + 1) * self.columns]
+    }
+
+    /// The transposed matrix.
+    pub fn transposed(&self) -> Matrix {
+        let mut t = Matrix::zeros(self.columns, self.rows);
+        for i in 0..self.rows {
+            for j in 0..self.columns {
+                t[(j, i)] = self[(i, j)];
+            }
+        }
+        t
+    }
+
+    /// The product with a vector, each entry summed in column order.
+    ///
+    /// # Preconditions
+    /// `v.len() == columns`.
+    pub fn mul_vector(&self, v: &Vector) -> Vector {
+        assert_eq!(
+            v.len(),
+            self.columns,
+            "a vector of length {} times a matrix with {} columns",
+            v.len(),
+            self.columns
+        );
+        Vector::from_values((0..self.rows).map(|i| dot(self.row(i), v.values())).collect())
+    }
+
+    /// The Cholesky decomposition A = L·Lᵀ of a symmetric, positive definite matrix.
+    ///
+    /// # Preconditions
+    /// The matrix is square and symmetric (only the lower triangle is read).
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if a pivot is not above [`SINGULAR_PIVOT`] times the largest diagonal entry: the
+    /// matrix is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// O(n³ / 3), one allocation of n² entries.
+    pub fn cholesky(&self) -> Result<Cholesky, SolveError> {
+        assert_eq!(
+            self.rows, self.columns,
+            "the Cholesky decomposition needs a square matrix"
+        );
+        let n = self.rows;
+        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self[(i, i)].abs()));
+        let mut l = Matrix::zeros(n, n);
+        for j in 0..n {
+            let mut d = self[(j, j)];
+            for k in 0..j {
+                d -= l[(j, k)] * l[(j, k)];
+            }
+            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
+                return Err(SolveError::Singular);
+            }
+            let ljj = sqrt(d);
+            l[(j, j)] = ljj;
+            for i in j + 1..n {
+                let mut s = self[(i, j)];
+                for k in 0..j {
+                    s -= l[(i, k)] * l[(j, k)];
+                }
+                l[(i, j)] = s / ljj;
+            }
+        }
+        Ok(Cholesky { l })
+    }
+
+    /// The QR decomposition with column pivoting, A·P = Q·R, by Householder reflections. At every step the column
+    /// with the largest remaining norm becomes the pivot (the lowest index on ties), so the diagonal of R falls in
+    /// magnitude and reveals the rank.
+    ///
+    /// # Cost
+    /// O(m · n · min(m, n)); one copy of the matrix.
+    pub fn qr(&self) -> QR {
+        let (m, n) = (self.rows, self.columns);
+        let steps = m.min(n);
+        let mut r = self.clone();
+        let mut permutation: Vec<usize> = (0..n).collect();
+        let mut tau = vec![0.0; steps];
+        for k in 0..steps {
+            let mut pivot = k;
+            let mut best = f64::NEG_INFINITY;
+            for j in k..n {
+                let norm2 = (k..m).fold(0.0, |s, i| s + r[(i, j)] * r[(i, j)]);
+                if norm2 > best {
+                    best = norm2;
+                    pivot = j;
+                }
+            }
+            if pivot != k {
+                for i in 0..m {
+                    r.values.swap(i * n + k, i * n + pivot);
+                }
+                permutation.swap(k, pivot);
+            }
+            tau[k] = reflect_column(&mut r, k, k);
+        }
+        QR { r, tau, permutation }
+    }
+
+    /// The rows that depend linearly on earlier rows, in the order of the rows (e.g. redundant constraints).
+    ///
+    /// Row i is dependent if its distance from the span of the independent rows before it is at most `threshold`,
+    /// the same measure as the diagonal of R in [`QR::rank`]. Computed by Householder reflections on the transpose in
+    /// row order, skipping dependent rows. This is a decomposition of its own, not part of [`QR`]: the QR
+    /// decomposition pivots its columns and so cannot answer questions about rows in their order, and keeping a copy
+    /// of the matrix in every QR only for this would double its memory.
+    ///
+    /// # Preconditions
+    /// `threshold` ≥ 0.
+    ///
+    /// # Cost
+    /// O(m · n · min(m, n)); one copy of the matrix.
+    pub fn dependent_rows(&self, threshold: f64) -> Vec<usize> {
+        assert!(threshold >= 0.0, "a rank threshold is not negative, got {threshold}");
+        let mut t = self.transposed();
+        let (n, m) = (t.rows, t.columns);
+        let mut rank = 0;
+        let mut dependent = Vec::new();
+        for i in 0..m {
+            // Every reflection so far was applied to this column when it was built (see reflect_column), so the
+            // entries from row `rank` on are the part of row i outside the span of the independent rows before it.
+            let residual = sqrt((rank..n).fold(0.0, |s, row| s + t[(row, i)] * t[(row, i)]));
+            if residual <= threshold {
+                dependent.push(i);
+                continue;
+            }
+            reflect_column(&mut t, rank, i);
+            rank += 1;
+        }
+        dependent
+    }
+}
+
+impl Index<(usize, usize)> for Matrix {
+    type Output = f64;
+    fn index(&self, (i, j): (usize, usize)) -> &f64 {
+        assert!(
+            i < self.rows && j < self.columns,
+            "entry ({i}, {j}) of a {}x{} matrix",
+            self.rows,
+            self.columns
+        );
+        &self.values[i * self.columns + j]
+    }
+}
+
+impl IndexMut<(usize, usize)> for Matrix {
+    fn index_mut(&mut self, (i, j): (usize, usize)) -> &mut f64 {
+        assert!(
+            i < self.rows && j < self.columns,
+            "entry ({i}, {j}) of a {}x{} matrix",
+            self.rows,
+            self.columns
+        );
+        &mut self.values[i * self.columns + j]
+    }
+}
+
+/// Sum of the products of two slices of equal length, in index order.
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y)
+}
+
+/// Builds the Householder reflection that zeroes column `column` of `r` below row `k`, applies it to the columns
+/// after `column`, and stores it: the diagonal entry becomes β, the entries below hold v (with v₀ = 1 implied).
+/// Returns τ of H = I − τ·v·vᵀ; 0 if the column is already zero below and on row `k`.
+fn reflect_column(r: &mut Matrix, k: usize, column: usize) -> f64 {
+    let m = r.rows;
+    let x0 = r[(k, column)];
+    let sigma = (k + 1..m).fold(0.0, |s, i| s + r[(i, column)] * r[(i, column)]);
+    let norm = sqrt(x0 * x0 + sigma);
+    if norm == 0.0 {
+        return 0.0;
+    }
+    let beta = if x0 >= 0.0 { -norm } else { norm };
+    let v0 = x0 - beta;
+    for i in k + 1..m {
+        r[(i, column)] /= v0;
+    }
+    let tau = (beta - x0) / beta;
+    r[(k, column)] = beta;
+    for j in column + 1..r.columns {
+        apply_reflection(r, k, column, tau, j);
+    }
+    tau
+}
+
+/// Applies the reflection stored at row `k` of column `column` of `r` to column `target`.
+fn apply_reflection(r: &mut Matrix, k: usize, column: usize, tau: f64, target: usize) {
+    if tau == 0.0 {
+        return;
+    }
+    let m = r.rows;
+    let mut s = r[(k, target)];
+    for i in k + 1..m {
+        s += r[(i, column)] * r[(i, target)];
+    }
+    s *= tau;
+    r[(k, target)] -= s;
+    for i in k + 1..m {
+        let v = r[(i, column)];
+        r[(i, target)] -= s * v;
+    }
+}
+
+/// The Cholesky decomposition A = L·Lᵀ.
+///
+/// Invariant: `l` is lower triangular with a positive diagonal. Established by [`Matrix::cholesky`].
+#[derive(Clone, Debug)]
+pub struct Cholesky {
+    l: Matrix,
+}
+
+impl Cholesky {
+    /// The solution x of A·x = b, by forward and back substitution.
+    ///
+    /// # Preconditions
+    /// `b.len()` is the size of A.
+    ///
+    /// # Cost
+    /// O(n²), one allocation.
+    pub fn solve(&self, b: &Vector) -> Vector {
+        let n = self.l.rows;
+        assert_eq!(b.len(), n, "the right-hand side has the size of the matrix");
+        let mut y = b.clone();
+        for i in 0..n {
+            let mut s = y[i];
+            for k in 0..i {
+                s -= self.l[(i, k)] * y[k];
+            }
+            y[i] = s / self.l[(i, i)];
+        }
+        for i in (0..n).rev() {
+            let mut s = y[i];
+            for k in i + 1..n {
+                s -= self.l[(k, i)] * y[k];
+            }
+            y[i] = s / self.l[(i, i)];
+        }
+        y
+    }
+}
+
+/// The QR decomposition with column pivoting, A·P = Q·R.
+///
+/// Invariant: `r` holds R on and above the diagonal and the Householder vectors of Q below it; `tau[k]` is the factor
+/// of reflection k; column j of A·P is column `permutation[j]` of A. Established by [`Matrix::qr`].
+#[derive(Clone, Debug)]
+pub struct QR {
+    r: Matrix,
+    tau: Vec<f64>,
+    permutation: Vec<usize>,
+}
+
+impl QR {
+    /// The number of diagonal entries of R whose magnitude is above `threshold`.
+    ///
+    /// # Preconditions
+    /// `threshold` ≥ 0.
+    pub fn rank(&self, threshold: f64) -> usize {
+        assert!(threshold >= 0.0, "a rank threshold is not negative, got {threshold}");
+        (0..self.tau.len())
+            .filter(|&k| self.r[(k, k)].abs() > threshold)
+            .count()
+    }
+
+    /// The magnitude of the first diagonal entry of R, the largest; 0 for an empty matrix. A scale for thresholds of
+    /// [`QR::rank`].
+    pub fn largest_pivot(&self) -> f64 {
+        if self.tau.is_empty() { 0.0 } else { self.r[(0, 0)].abs() }
+    }
+
+    /// The least-squares solution x of min |A·x − b|. Diagonal entries of R at most [`SINGULAR_PIVOT`] times the
+    /// largest count as zero; their components of x in the pivoted order are 0 (the basic solution).
+    ///
+    /// # Preconditions
+    /// `b.len()` is the number of rows of A.
+    ///
+    /// # Cost
+    /// O(m · n), two allocations.
+    pub fn solve(&self, b: &Vector) -> Vector {
+        let (m, n) = (self.r.rows, self.r.columns);
+        assert_eq!(b.len(), m, "the right-hand side has one entry per row");
+        let mut y = b.values().to_vec();
+        for (k, &tau) in self.tau.iter().enumerate() {
+            if tau == 0.0 {
+                continue;
+            }
+            let mut s = y[k];
+            for i in k + 1..m {
+                s += self.r[(i, k)] * y[i];
+            }
+            s *= tau;
+            y[k] -= s;
+            for i in k + 1..m {
+                y[i] -= s * self.r[(i, k)];
+            }
+        }
+        let rank = self.rank(SINGULAR_PIVOT * self.largest_pivot());
+        let mut z = vec![0.0; n];
+        for i in (0..rank).rev() {
+            let mut s = y[i];
+            for j in i + 1..rank {
+                s -= self.r[(i, j)] * z[j];
+            }
+            z[i] = s / self.r[(i, i)];
+        }
+        let mut x = Vector::zeros(n);
+        for (j, &p) in self.permutation.iter().enumerate() {
+            x[p] = z[j];
+        }
+        x
+    }
+
+    /// A basis of the null space of A: n − r columns, r = [`QR::rank`] with `threshold`. Column j is
+    /// P·(−R₁₁⁻¹·R₁₂·eⱼ, eⱼ), so the basis is not orthonormal, but A times it is zero up to the neglected part of R.
+    ///
+    /// # Preconditions
+    /// `threshold` ≥ 0.
+    ///
+    /// # Cost
+    /// O(n² · r), one matrix of n × (n − r).
+    pub fn null_space(&self, threshold: f64) -> Matrix {
+        let n = self.r.columns;
+        let rank = self.rank(threshold);
+        let mut basis = Matrix::zeros(n, n - rank);
+        for free in 0..n - rank {
+            let column = rank + free;
+            let mut w = vec![0.0; n];
+            w[column] = 1.0;
+            for i in (0..rank).rev() {
+                let mut s = -self.r[(i, column)];
+                for j in i + 1..rank {
+                    s -= self.r[(i, j)] * w[j];
+                }
+                w[i] = s / self.r[(i, i)];
+            }
+            for (j, &p) in self.permutation.iter().enumerate() {
+                basis[(p, free)] = w[j];
+            }
+        }
+        basis
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn residual(a: &Matrix, x: &Vector, b: &Vector) -> f64 {
+        let ax = a.mul_vector(x);
+        (0..b.len()).fold(0.0, |m: f64, i| m.max((ax[i] - b[i]).abs()))
+    }
+
+    #[test]
+    fn vector_basics() {
+        let mut v = Vector::from_values(vec![1.0, -3.0, 2.0]);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v.max_abs(), 3.0);
+        v[1] = 0.5;
+        assert_eq!(v.values(), &[1.0, 0.5, 2.0]);
+        assert_eq!(Vector::zeros(0).max_abs(), 0.0);
+        assert!(Vector::from_values(vec![1.0, f64::NAN]).max_abs().is_nan());
+    }
+
+    #[test]
+    fn matrix_basics() {
+        let a = Matrix::from_rows(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(a[(1, 2)], 6.0);
+        assert_eq!(a.transposed()[(2, 1)], 6.0);
+        assert_eq!(
+            a.mul_vector(&Vector::from_values(vec![1.0, 0.0, -1.0])).values(),
+            &[-2.0, -2.0]
+        );
+        assert_eq!(Matrix::identity(2).values(), &[1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "entries")]
+    fn wrong_number_of_entries_is_a_bug() {
+        Matrix::from_rows(2, 2, vec![1.0]);
+    }
+
+    #[test]
+    fn cholesky_solves_a_positive_definite_system() {
+        let a = Matrix::from_rows(3, 3, vec![4.0, 2.0, 0.6, 2.0, 5.0, 1.0, 0.6, 1.0, 3.0]);
+        let b = Vector::from_values(vec![1.0, 2.0, 3.0]);
+        let x = a.cholesky().expect("positive definite").solve(&b);
+        assert!(residual(&a, &x, &b) <= 1e-14);
+    }
+
+    #[test]
+    fn cholesky_rejects_singular_and_indefinite_matrices() {
+        let singular = Matrix::from_rows(2, 2, vec![1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(singular.cholesky().err(), Some(SolveError::Singular));
+        let indefinite = Matrix::from_rows(2, 2, vec![1.0, 2.0, 2.0, 1.0]);
+        assert_eq!(indefinite.cholesky().err(), Some(SolveError::Singular));
+        assert_eq!(Matrix::zeros(1, 1).cholesky().err(), Some(SolveError::Singular));
+    }
+
+    #[test]
+    fn qr_solves_a_square_system() {
+        let a = Matrix::from_rows(3, 3, vec![2.0, -1.0, 0.0, -1.0, 2.0, -1.0, 0.0, -1.0, 2.0]);
+        let b = Vector::from_values(vec![1.0, 0.0, 1.0]);
+        let qr = a.qr();
+        assert_eq!(qr.rank(1e-12), 3);
+        let x = qr.solve(&b);
+        assert!(residual(&a, &x, &b) <= 1e-14);
+    }
+
+    #[test]
+    fn qr_solves_least_squares() {
+        // The line through (0, 1), (1, 3), (2, 5), (3, 7.5): the normal equations give the reference.
+        let a = Matrix::from_rows(4, 2, vec![1.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 3.0]);
+        let b = Vector::from_values(vec![1.0, 3.0, 5.0, 7.5]);
+        let x = a.qr().solve(&b);
+        let at = a.transposed();
+        let ata = Matrix::from_rows(2, 2, vec![4.0, 6.0, 6.0, 14.0]);
+        let atb = at.mul_vector(&b);
+        let reference = ata.cholesky().expect("regular").solve(&atb);
+        assert!((x[0] - reference[0]).abs() <= 1e-13 && (x[1] - reference[1]).abs() <= 1e-13);
+    }
+
+    #[test]
+    fn rank_and_null_space_of_a_rank_deficient_matrix() {
+        // Row 2 is row 0 plus row 1; the null space is spanned by (1, 1, −1).
+        let a = Matrix::from_rows(3, 3, vec![1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0]);
+        let qr = a.qr();
+        assert_eq!(qr.rank(1e-10), 2);
+        let null = qr.null_space(1e-10);
+        assert_eq!((null.rows(), null.columns()), (3, 1));
+        let v = Vector::from_values((0..3).map(|i| null[(i, 0)]).collect());
+        assert!(a.mul_vector(&v).max_abs() <= 1e-14);
+        assert!(v.max_abs() > 0.5);
+    }
+
+    #[test]
+    fn null_space_of_a_wide_matrix() {
+        let a = Matrix::from_rows(1, 3, vec![1.0, 2.0, 3.0]);
+        let null = a.qr().null_space(1e-12);
+        assert_eq!(null.columns(), 2);
+        for j in 0..2 {
+            let v = Vector::from_values((0..3).map(|i| null[(i, j)]).collect());
+            assert!(a.mul_vector(&v).max_abs() <= 1e-14);
+        }
+    }
+
+    #[test]
+    fn dependent_rows_in_row_order() {
+        // Row 1 = 2 · row 0; row 3 = row 0 + row 2; row 4 is independent.
+        let a = Matrix::from_rows(
+            5,
+            3,
+            vec![
+                1.0, 2.0, 0.0, 2.0, 4.0, 0.0, 0.0, 1.0, 1.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0,
+            ],
+        );
+        assert_eq!(a.dependent_rows(1e-10), vec![1, 3]);
+        assert!(Matrix::identity(3).dependent_rows(1e-10).is_empty());
+        assert_eq!(Matrix::zeros(2, 2).dependent_rows(0.0), vec![0, 1]);
+    }
+
+    #[test]
+    fn more_rows_than_columns_are_dependent_beyond_the_rank() {
+        let a = Matrix::from_rows(3, 2, vec![1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(a.dependent_rows(1e-12), vec![2]);
+    }
+
+    #[test]
+    fn qr_of_the_zero_matrix() {
+        let qr = Matrix::zeros(2, 2).qr();
+        assert_eq!(qr.rank(0.0), 0);
+        assert_eq!(qr.solve(&Vector::from_values(vec![1.0, 1.0])).values(), &[0.0, 0.0]);
+        assert_eq!(qr.null_space(0.0).columns(), 2);
+    }
+}

@@ -1,0 +1,276 @@
+//! Vectors of fixed size in the plane and in space.
+//!
+//! Points and directions have the same type; whether a `Vec3` is a point or a direction is decided by its use, e.g.
+//! [`crate::Transform::apply_point`] or [`crate::Transform::apply_vector`]. Every operation evaluates in the order
+//! written, with one rounding per operation: no fused multiply-add, so that the bits are the same on every platform.
+
+use std::ops::{Add, Mul, Neg, Sub};
+
+use crate::math::sqrt;
+
+/// A vector in the plane, e.g. a point (u, v) in the parameter space of a surface.
+///
+/// # Cost
+/// 16 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vec2 {
+    /// First coordinate.
+    pub x: f64,
+    /// Second coordinate.
+    pub y: f64,
+}
+
+impl Vec2 {
+    /// The zero vector.
+    pub const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 };
+
+    /// The vector (x, y).
+    pub const fn new(x: f64, y: f64) -> Vec2 {
+        Vec2 { x, y }
+    }
+
+    /// Dot product, x·x′ + y·y′.
+    #[inline]
+    pub fn dot(self, other: Vec2) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+
+    /// The z component of the cross product, x·y′ − y·x′: positive if `other` lies to the left of `self`.
+    #[inline]
+    pub fn cross(self, other: Vec2) -> f64 {
+        self.x * other.y - self.y * other.x
+    }
+
+    /// Euclidean length.
+    #[inline]
+    pub fn length(self) -> f64 {
+        sqrt(self.dot(self))
+    }
+
+    /// The vector scaled to length 1. Empty if the length is 0.
+    #[inline]
+    pub fn normalized(self) -> Option<Vec2> {
+        let length = self.length();
+        (length > 0.0).then(|| self * (1.0 / length))
+    }
+}
+
+impl Add for Vec2 {
+    type Output = Vec2;
+    #[inline]
+    fn add(self, other: Vec2) -> Vec2 {
+        Vec2::new(self.x + other.x, self.y + other.y)
+    }
+}
+
+impl Sub for Vec2 {
+    type Output = Vec2;
+    #[inline]
+    fn sub(self, other: Vec2) -> Vec2 {
+        Vec2::new(self.x - other.x, self.y - other.y)
+    }
+}
+
+impl Mul<f64> for Vec2 {
+    type Output = Vec2;
+    #[inline]
+    fn mul(self, factor: f64) -> Vec2 {
+        Vec2::new(self.x * factor, self.y * factor)
+    }
+}
+
+impl Neg for Vec2 {
+    type Output = Vec2;
+    #[inline]
+    fn neg(self) -> Vec2 {
+        Vec2::new(-self.x, -self.y)
+    }
+}
+
+/// A vector in space: a point or a direction, in mm.
+///
+/// # Cost
+/// 24 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vec3 {
+    /// First coordinate.
+    pub x: f64,
+    /// Second coordinate.
+    pub y: f64,
+    /// Third coordinate.
+    pub z: f64,
+}
+
+impl Vec3 {
+    /// The zero vector.
+    pub const ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    /// The unit vector along x.
+    pub const X: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 };
+    /// The unit vector along y.
+    pub const Y: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
+    /// The unit vector along z.
+    pub const Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 };
+
+    /// The vector (x, y, z).
+    pub const fn new(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3 { x, y, z }
+    }
+
+    /// Dot product, (x·x′ + y·y′) + z·z′, summed in this order.
+    #[inline]
+    pub fn dot(self, other: Vec3) -> f64 {
+        self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    /// Cross product, perpendicular to both by the right-hand rule.
+    #[inline]
+    pub fn cross(self, other: Vec3) -> Vec3 {
+        Vec3::new(
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x,
+        )
+    }
+
+    /// Euclidean length.
+    #[inline]
+    pub fn length(self) -> f64 {
+        sqrt(self.dot(self))
+    }
+
+    /// Distance to another point.
+    #[inline]
+    pub fn dist(self, other: Vec3) -> f64 {
+        (self - other).length()
+    }
+
+    /// The vector scaled to length 1. Empty if the length is 0.
+    #[inline]
+    pub fn normalized(self) -> Option<Vec3> {
+        let length = self.length();
+        (length > 0.0).then(|| self * (1.0 / length))
+    }
+
+    /// The coordinate with index 0 (x), 1 (y) or 2 (z).
+    ///
+    /// # Preconditions
+    /// `axis` < 3.
+    #[inline]
+    pub fn component(self, axis: usize) -> f64 {
+        match axis {
+            0 => self.x,
+            1 => self.y,
+            2 => self.z,
+            _ => panic!("a vector in space has the axes 0, 1 and 2, not {axis}"),
+        }
+    }
+}
+
+impl Add for Vec3 {
+    type Output = Vec3;
+    #[inline]
+    fn add(self, other: Vec3) -> Vec3 {
+        Vec3::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    }
+}
+
+impl Sub for Vec3 {
+    type Output = Vec3;
+    #[inline]
+    fn sub(self, other: Vec3) -> Vec3 {
+        Vec3::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
+}
+
+impl Mul<f64> for Vec3 {
+    type Output = Vec3;
+    #[inline]
+    fn mul(self, factor: f64) -> Vec3 {
+        Vec3::new(self.x * factor, self.y * factor, self.z * factor)
+    }
+}
+
+impl Neg for Vec3 {
+    type Output = Vec3;
+    #[inline]
+    fn neg(self) -> Vec3 {
+        Vec3::new(-self.x, -self.y, -self.z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vec2_arithmetic() {
+        let a = Vec2::new(1.0, 2.0);
+        let b = Vec2::new(3.0, -1.0);
+        assert_eq!(a + b, Vec2::new(4.0, 1.0));
+        assert_eq!(a - b, Vec2::new(-2.0, 3.0));
+        assert_eq!(a * 2.0, Vec2::new(2.0, 4.0));
+        assert_eq!(-a, Vec2::new(-1.0, -2.0));
+        assert_eq!(a.dot(b), 1.0);
+        assert_eq!(Vec2::new(3.0, 4.0).length(), 5.0);
+    }
+
+    #[test]
+    fn vec2_cross_is_positive_to_the_left() {
+        let x = Vec2::new(1.0, 0.0);
+        assert!(x.cross(Vec2::new(0.0, 1.0)) > 0.0);
+        assert!(x.cross(Vec2::new(0.0, -1.0)) < 0.0);
+        assert_eq!(x.cross(x), 0.0);
+    }
+
+    #[test]
+    fn normalized_is_empty_for_zero() {
+        assert_eq!(Vec2::ZERO.normalized(), None);
+        assert_eq!(Vec3::ZERO.normalized(), None);
+        assert_eq!(Vec2::new(0.0, 2.0).normalized(), Some(Vec2::new(0.0, 1.0)));
+        let n = Vec3::new(1.0, 2.0, 2.0).normalized().expect("not zero");
+        assert!((n.length() - 1.0).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn vec3_arithmetic() {
+        let a = Vec3::new(1.0, 2.0, 3.0);
+        let b = Vec3::new(-1.0, 0.5, 2.0);
+        assert_eq!(a + b, Vec3::new(0.0, 2.5, 5.0));
+        assert_eq!(a - b, Vec3::new(2.0, 1.5, 1.0));
+        assert_eq!(a * -1.0, -a);
+        assert_eq!(a.dot(b), 6.0);
+        assert_eq!(Vec3::new(2.0, 3.0, 6.0).length(), 7.0);
+        assert_eq!(Vec3::new(1.0, 1.0, 1.0).dist(Vec3::new(1.0, 4.0, 5.0)), 5.0);
+        assert_eq!(a.component(2), 3.0);
+    }
+
+    #[test]
+    fn cross_follows_the_right_hand_rule() {
+        assert_eq!(Vec3::X.cross(Vec3::Y), Vec3::Z);
+        assert_eq!(Vec3::Y.cross(Vec3::Z), Vec3::X);
+        assert_eq!(Vec3::Z.cross(Vec3::X), Vec3::Y);
+        let a = Vec3::new(1.0, 2.0, 3.0);
+        let b = Vec3::new(-4.0, 0.5, 2.0);
+        let c = a.cross(b);
+        assert_eq!(c.dot(a), 0.0);
+        assert_eq!(c.dot(b), 0.0);
+    }
+
+    /// With a = 1 + 2⁻³⁰ and b = 1 − 2⁻³⁰, a·b = 1 − 2⁻⁶⁰ rounds to 1, so a·b − 1 is 0 with two roundings. A fused
+    /// multiply-add would give −2⁻⁶⁰. The kernels must round twice on every platform.
+    #[test]
+    fn dot_products_never_fuse() {
+        let tiny = 1.0 / f64::from(1u32 << 30);
+        let a = 1.0 + tiny;
+        let b = 1.0 - tiny;
+        assert_eq!(Vec2::new(a, 1.0).dot(Vec2::new(b, -1.0)), 0.0);
+        assert_eq!(Vec3::new(a, 1.0, 0.0).dot(Vec3::new(b, -1.0, 0.0)), 0.0);
+        assert_eq!(Vec2::new(a, 1.0).cross(Vec2::new(1.0, b)), 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "axes 0, 1 and 2")]
+    fn component_out_of_range_is_a_bug() {
+        Vec3::ZERO.component(3);
+    }
+}
