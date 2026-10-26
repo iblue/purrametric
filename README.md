@@ -13,7 +13,7 @@ Implementiert ist der erste durchgehende Weg:
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
-- **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt und Variablen ansieht.
+- **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen ansieht und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
 
 Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
@@ -79,6 +79,8 @@ npm run dev:native -- --debug
 ```
 
 Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App (wieder mit `?kernel=http`) zeigt der Tab `Debug` den Kernel: Breakpoints per Klick in den Rand des Quelltexts, Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Eine Datei öffnet man über das Pfadfeld über dem Quelltext, relativ zu `kernel/`, z. B. `crates/api/src/session.rs`.
+
+Variablen der Typen, die der Kernel zeichnen kann (Punkt, Curve, Surface, World, State und die Handles von Body, Face, Edge und Vertex), haben in der Liste der Variablen ein Auge: Ein Klick zeichnet sie in der 3D-Ansicht, jede in ihrer Farbe, auch eine World mitten in einer Operation. Gezeichnete Variablen werden bei jedem Halt und bei jedem gewählten Frame neu gezeichnet. Dafür ruft gdb im angehaltenen Kernel Funktionen des Debug-Servers auf (`pm_server::debug`).
 
 **Produktions-Build:**
 

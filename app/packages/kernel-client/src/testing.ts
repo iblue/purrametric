@@ -214,3 +214,8 @@ export class ScriptedDebugBridge implements DapChannel {
     return this.requests.map((r) => r.command);
   }
 }
+
+/** Bytes as base64, as a debugger answers a read of memory. */
+export function base64(bytes: ArrayBuffer): string {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}

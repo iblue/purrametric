@@ -1,5 +1,11 @@
 import { DapClient } from '@purrametric/kernel-client';
-import { type DebugHandler, isRecord, ScriptedDebugBridge as FakeBridge } from '@purrametric/kernel-client/testing';
+import {
+  base64,
+  type DebugHandler,
+  encodeEnvelope,
+  isRecord,
+  ScriptedDebugBridge as FakeBridge,
+} from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import { createDebugger, type Debugger, STACK_DEPTH } from './debugger';
@@ -192,6 +198,58 @@ describe('createDebugger', () => {
     await debug.actions.toggleBreakpoint(SOURCE, 187);
     await debug.actions.toggleBreakpoint(SOURCE, 200);
     expect(debug.store.getState().breakpoints.has(SOURCE)).toBe(false);
+  });
+
+  it('draws a variable by the call the debugger evaluates, and draws it anew at every stop', async () => {
+    let drawings = 0;
+    const evaluated: string[] = [];
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      evaluate: (args) => {
+        const expression = String(args['expression']);
+        evaluated.push(expression);
+        if (expression.endsWith('pm_debug_len()')) {
+          return { result: '64', variablesReference: 0 };
+        }
+        drawings += 1;
+        return { result: '(*mut u8) 0x7ffff0001190', variablesReference: 0 };
+      },
+      readMemory: (args) => {
+        expect(args).toEqual({ memoryReference: '0x7ffff0001190', count: 64 });
+        const envelope = encodeEnvelope({ values: [{ description: `curve ${drawings}`, shapes: [] }] });
+        return { address: '0x7ffff0001190', data: base64(envelope) };
+      },
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.toggleDrawing('curve', 'pm_geometry::curve::Curve');
+    expect(evaluated).toEqual(['pm_server::debug::pm_debug_curve(&curve)', 'pm_server::debug::pm_debug_len()']);
+    expect(debug.store.getState().drawn.map((d) => d.value?.description)).toEqual(['curve 1']);
+    bridge.emit('stopped', { reason: 'step', threadId: 1 });
+    await settle();
+    expect(debug.store.getState().drawn.map((d) => d.value?.description)).toEqual(['curve 2']);
+    await debug.actions.toggleDrawing('curve', 'pm_geometry::curve::Curve');
+    expect(debug.store.getState().drawn).toEqual([]);
+  });
+
+  it('keeps a variable it cannot draw in a frame with the reason', async () => {
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      evaluate: 'No symbol "curve" in current context.',
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.toggleDrawing('curve', '&pm_geometry::curve::Curve');
+    expect(debug.store.getState().drawn).toEqual([
+      {
+        expression: 'curve',
+        type: '&pm_geometry::curve::Curve',
+        value: null,
+        error: 'No symbol "curve" in current context.',
+      },
+    ]);
   });
 
   it('keeps the message of a refusal and ends the stop when the kernel exits', async () => {

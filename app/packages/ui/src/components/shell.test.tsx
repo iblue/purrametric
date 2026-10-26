@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, encodeEnvelope, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
 import { createDebugger, type Debugger } from '@purrametric/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -226,6 +226,9 @@ describe('Viewport', () => {
 const SOURCE = '/kernel/crates/api/src/session.rs';
 
 /** A debugger on a scripted bridge, stopped in `handle` unless `available` is false. */
+/** The envelope the debug server of the tests draws a curve as: a value without shapes. */
+const CURVE_ENVELOPE = encodeEnvelope({ values: [{ description: 'line over [-100, 100]', shapes: [] }] });
+
 function scriptedDebugger(available = true): { readonly debug: Debugger; readonly bridge: ScriptedDebugBridge } {
   const bridge = new ScriptedDebugBridge({
     pmSession: () => ({ available, stoppedThread: available ? 1 : null, breakpoints: [], kernel: '/kernel' }),
@@ -233,7 +236,17 @@ function scriptedDebugger(available = true): { readonly debug: Debugger; readonl
       stackFrames: [{ id: 7, name: 'pm_api::session::Session::handle', line: 2, column: 0, source: { path: SOURCE } }],
     }),
     scopes: () => ({ scopes: [{ name: 'Arguments', variablesReference: 1, expensive: false }] }),
-    variables: () => ({ variables: [{ name: 'request', value: '&[u8](size=44)', variablesReference: 0 }] }),
+    variables: () => ({
+      variables: [
+        { name: 'request', value: '&[u8](size=44)', type: '&[u8]', variablesReference: 0 },
+        { name: 'curve', value: 'Line(…)', type: '&pm_geometry::curve::Curve', variablesReference: 0 },
+      ],
+    }),
+    evaluate: (args) =>
+      String(args['expression']).endsWith('pm_debug_len()')
+        ? { result: String(CURVE_ENVELOPE.byteLength), variablesReference: 0 }
+        : { result: '(*mut u8) 0x1000', variablesReference: 0 },
+    readMemory: () => ({ address: '0x1000', data: base64(CURVE_ENVELOPE) }),
     setBreakpoints: () => ({ breakpoints: [{ verified: true, line: 1 }] }),
     next: () => ({}),
   });
@@ -274,6 +287,24 @@ describe('Shell with a debugger', () => {
       source: { path: SOURCE },
       breakpoints: [{ line: 1 }],
     });
+  });
+
+  it('draws a variable whose type the kernel draws in the 3D view, and lists it with what was drawn', async () => {
+    const { debug, bridge } = scriptedDebugger();
+    const viewer = new ViewerDouble();
+    renderShell({ debugger: debug, viewer });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    await screen.findByText('&[u8](size=44)');
+    // Only the curve has a button: no function draws a slice of bytes.
+    const draw = screen.getAllByRole('button', { name: t('debug.draw') });
+    expect(draw).toHaveLength(1);
+    fireEvent.click(draw[0] ?? document.body);
+    expect(await screen.findByText('line over [-100, 100]')).toBeDefined();
+    expect(bridge.requests.find((r) => r.command === 'evaluate')?.arguments).toMatchObject({
+      expression: 'pm_server::debug::pm_debug_curve(curve)',
+      frameId: 7,
+    });
+    expect(viewer.debugValues.map((v) => v.description)).toEqual(['line over [-100, 100]']);
   });
 
   it('says how to start a debugger when none runs, with the steps disabled', async () => {

@@ -91,11 +91,18 @@ export class DapReader {
   }
 }
 
-/** Where a request of a page came from, and for a `setBreakpoints` the source it sets them in. */
+/** The reason gdb gives for the stop that ends a function the debugger called in the stopped program. */
+const FUNCTION_CALL_REASON = 'function call';
+
+/**
+ * Where a request of a page came from, for a `setBreakpoints` the source it sets them in, and whether it is an
+ * `evaluate`.
+ */
 interface Origin {
   readonly page: string;
   readonly seq: number;
   readonly breakpointsOf: string | null;
+  readonly evaluates: boolean;
 }
 
 /** What the bridge sends: to gdb, to one page, to every page. */
@@ -117,8 +124,12 @@ export interface DebugProgram {
  *
  * Invariants: `routes` holds every request of a page sent to gdb and not yet answered, under the bridge's sequence
  * number; `stoppedThread` is the thread of the last `stopped` event unless a `continued`, `exited` or `terminated`
- * event or a request of [`RESUMING`] came after it; `breakpoints` holds per source the lines of the last successful `setBreakpoints`, sources
- * without lines left out.
+ * event or a request of [`RESUMING`] came after it; `breakpoints` holds per source the lines of the last successful
+ * `setBreakpoints`, sources without lines left out; `evaluating` counts the `evaluate` requests sent and not answered.
+ *
+ * An evaluation that calls a function of the program (as the drawing of a value does) lets the program run for the
+ * call: gdb reports `continued`, then `stopped` with the reason [`FUNCTION_CALL_REASON`]. The program is back where it
+ * stood, so the bridge passes neither on while an evaluation runs; a page would take them for a new stop.
  */
 export class DapBridge {
   private seq = 0;
@@ -126,6 +137,7 @@ export class DapBridge {
   private readonly own = new Map<number, (response: DebugProtocol.Response) => void>();
   private stoppedThread: number | null = null;
   private readonly breakpoints = new Map<string, readonly number[]>();
+  private evaluating = 0;
 
   /**
    * Creates the bridge; `available` says whether gdb runs at all, `kernel` is the kernel's directory.
@@ -180,7 +192,11 @@ export class DapBridge {
       this.stoppedThread = null;
     }
     this.seq += 1;
-    this.routes.set(this.seq, { page, seq: request.seq, breakpointsOf: breakpointSource(request) });
+    const evaluates = request.command === 'evaluate';
+    if (evaluates) {
+      this.evaluating += 1;
+    }
+    this.routes.set(this.seq, { page, seq: request.seq, breakpointsOf: breakpointSource(request), evaluates });
     this.outputs.toDebugger({ ...request, seq: this.seq });
   }
 
@@ -197,16 +213,32 @@ export class DapBridge {
       const origin = this.routes.get(answer.request_seq);
       if (origin !== undefined) {
         this.routes.delete(answer.request_seq);
+        if (origin.evaluates) {
+          this.evaluating -= 1;
+        }
         if (origin.breakpointsOf !== null && answer.success) {
           this.recordBreakpoints(origin.breakpointsOf, answer);
         }
         const forPage: DebugProtocol.Response = { ...answer, request_seq: origin.seq };
         this.outputs.toPage(origin.page, forPage);
       }
-    } else if (isEvent(message)) {
+    } else if (isEvent(message) && !this.ofFunctionCall(message)) {
       this.track(message);
       this.outputs.toPages(message);
     }
+  }
+
+  /** Whether an event belongs to a function an evaluation calls: see the class. */
+  private ofFunctionCall(event: DebugProtocol.Event): boolean {
+    if (this.evaluating === 0) {
+      return false;
+    }
+    if (event.event === 'continued') {
+      return true;
+    }
+    // The body of a stopped event, as the protocol defines it.
+    const body: DebugProtocol.StoppedEvent['body'] | undefined = event.event === 'stopped' ? event.body : undefined;
+    return body?.reason === FUNCTION_CALL_REASON;
   }
 
   /** Keeps the lines gdb set in a source. */

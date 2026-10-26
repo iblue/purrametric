@@ -65,6 +65,7 @@ fn options() -> Result<Options, String> {
 }
 
 fn main() {
+    pm_server::debug::keep_exports();
     let options = match options() {
         Ok(options) => options,
         Err(message) => {

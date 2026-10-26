@@ -1,6 +1,7 @@
 // The state of the debugger of the native kernel and its flows: whether gdb runs the kernel and where it stopped, the
-// stack of the stopped thread, the variables of the chosen frame (loaded as they are opened), the breakpoints, and the
-// source file shown. Every request to gdb goes through an action here; the debug tools of the UI only read the state.
+// stack of the stopped thread, the variables of the chosen frame (loaded as they are opened), the breakpoints, the
+// source file shown, and the variables drawn in the 3D view. Every request to gdb goes through an action here; the
+// debug tools of the UI only read the state.
 import {
   type DapClient,
   DapError,
@@ -8,7 +9,10 @@ import {
   SESSION_REQUEST,
   type SourceBreakpoints,
 } from '@purrametric/kernel-client';
+import type { DebugValue, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import { addressIn, decodeDrawing, drawingCall } from './debug-drawing';
 
 /**
  * Where the debugger stands: `connecting` until the bridge answered, `unavailable` without gdb (the development server
@@ -24,6 +28,18 @@ export interface ShownSource {
   readonly text: string | null;
   /** The line of the chosen frame in this file, starting at 1, or none. */
   readonly line: number | null;
+}
+
+/** A variable drawn in the 3D view, drawn anew at every stop and for every frame chosen. */
+export interface DrawnVariable {
+  /** The expression that names it in the chosen frame, e.g. `curve`. */
+  readonly expression: string;
+  /** Its type, as the debugger names it. */
+  readonly type: string;
+  /** What the kernel drew for it in the chosen frame, or none if it could not be drawn there. */
+  readonly value: Revived<DebugValue> | null;
+  /** Why it could not be drawn in the chosen frame, for developers, or none. */
+  readonly error: string | null;
 }
 
 /** The state of the debugger. */
@@ -46,6 +62,8 @@ export interface DebuggerState {
   readonly source: ShownSource | null;
   /** The last refusal of gdb, for developers, or none. */
   readonly error: string | null;
+  /** The variables drawn in the 3D view, in the order they were chosen. */
+  readonly drawn: readonly DrawnVariable[];
 }
 
 /** The flows of the debugger. Each request that gdb refuses leaves its message in `error`. */
@@ -68,6 +86,11 @@ export interface DebuggerActions {
   toggleBreakpoint(path: string, line: number): Promise<void>;
   /** Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel. */
   showSource(path: string): Promise<void>;
+  /**
+   * Draws a variable of the chosen frame in the 3D view, or stops drawing it if it is drawn. Only a variable whose type
+   * a function of the debug server draws (see `drawingCall`) can be drawn.
+   */
+  toggleDrawing(expression: string, type: string): Promise<void>;
 }
 
 /** The debugger. */
@@ -105,6 +128,7 @@ const INITIAL_STATE: DebuggerState = {
   breakpoints: new Map(),
   source: null,
   error: null,
+  drawn: [],
 };
 
 /** The state while the kernel runs: nothing of a stop. */
@@ -176,6 +200,50 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       store.setState({ children });
     });
 
+  /**
+   * Draws a variable in a frame: the debugger evaluates the drawing call, which returns the address of the envelope,
+   * then the length, and reads the envelope from memory. A refusal or a failed read becomes the entry's error.
+   */
+  const draw = async (variable: DrawnVariable, frame: number): Promise<DrawnVariable> => {
+    const call = drawingCall(variable.type, variable.expression);
+    if (call === null) {
+      return { ...variable, value: null, error: `no function draws ${variable.type}` };
+    }
+    try {
+      const drawn = await client.request('evaluate', { expression: call.draw, frameId: frame, context: 'watch' });
+      const address = drawn.memoryReference ?? addressIn(drawn.result);
+      if (address === null) {
+        return { ...variable, value: null, error: drawn.result };
+      }
+      const length = await client.request('evaluate', { expression: call.length, frameId: frame, context: 'watch' });
+      const memory = await client.request('readMemory', { memoryReference: address, count: Number(length.result) });
+      if (memory?.data === undefined) {
+        return { ...variable, value: null, error: `the memory at ${address} cannot be read` };
+      }
+      const [value] = decodeDrawing(memory.data).values;
+      return { ...variable, value: value ?? null, error: null };
+    } catch (error) {
+      if (!(error instanceof DapError)) {
+        throw error;
+      }
+      return { ...variable, value: null, error: error.detail };
+    }
+  };
+
+  /** Draws every drawn variable anew in a frame, in order. */
+  const redraw = async (frame: number): Promise<void> => {
+    const at = stop;
+    const drawn: DrawnVariable[] = [];
+    for (const variable of store.getState().drawn) {
+      // One after the other: every call of the debug server replaces the envelope of the call before.
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      drawn.push(await draw(variable, frame));
+    }
+    if (at === stop && store.getState().frame === frame) {
+      store.setState({ drawn });
+    }
+  };
+
   const selectFrame = (frame: number): Promise<void> =>
     guarded(async () => {
       const chosen = store.getState().frames.find((f) => f.id === frame);
@@ -192,6 +260,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       }
       store.setState({ scopes });
       await Promise.all([source, ...scopes.filter(opensAtStop).map((s) => loadChildren(s.variablesReference))]);
+      await redraw(frame);
     });
 
   const stopped = (thread: number): Promise<void> =>
@@ -315,6 +384,19 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
         }
         store.setState({ breakpoints: next });
       }),
+    toggleDrawing: async (expression, type) => {
+      const { drawn, frame } = store.getState();
+      if (drawn.some((d) => d.expression === expression)) {
+        store.setState({ drawn: drawn.filter((d) => d.expression !== expression) });
+        return;
+      }
+      const added: DrawnVariable = { expression, type, value: null, error: null };
+      const at = stop;
+      const entry = frame === null ? added : await draw(added, frame);
+      if (at === stop) {
+        store.setState({ drawn: [...store.getState().drawn, entry] });
+      }
+    },
     showSource: (given) => {
       const { source, frames, frame, kernel } = store.getState();
       const path = given.startsWith('/') || kernel === null ? given : `${kernel}/${given}`;
@@ -324,6 +406,15 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     },
   };
   return { store, actions };
+}
+
+/**
+ * What the 3D view shows of the drawn variables: one value per variable, in their order, so that the colour the view
+ * gives a value by its index is the colour of the variable; a variable not drawn in the chosen frame is a value without
+ * shapes that says why.
+ */
+export function drawnValues(drawn: readonly DrawnVariable[]): readonly Revived<DebugValue>[] {
+  return drawn.map((d) => d.value ?? { description: d.error ?? d.expression, shapes: [] });
 }
 
 /** The breakpoints of the bridge by path. */

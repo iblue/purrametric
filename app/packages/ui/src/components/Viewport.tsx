@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
+import { drawnValues, fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
 import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -15,7 +15,7 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { VIEW_MENU } from '../commands/registry';
-import { useAppState, useTranslate, useUi, useUiContext } from '../context';
+import { useAppState, useDebugState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { withFeature } from '../features/registry';
 import { createController } from '../modes/create-controller';
@@ -122,6 +122,14 @@ function useViewerState(viewer: Viewer | null) {
       viewer.lookAt(frame);
     }
   }, [viewer, sketchFeature, app]);
+}
+
+/** Keeps the variables the debugger draws in the view. */
+function useDebugDrawing(viewer: Viewer | null) {
+  const drawn = useDebugState()?.drawn;
+  useEffect(() => {
+    viewer?.setDebug(drawn === undefined ? [] : drawnValues(drawn));
+  }, [viewer, drawn]);
 }
 
 /** Whether two lists of pick kinds are the same. */
@@ -303,6 +311,7 @@ export function Viewport() {
   const viewer = useViewer(model, overlay);
   const controller = useController(viewer);
   useViewerState(viewer);
+  useDebugDrawing(viewer);
   useKeyboard(controller);
   const logOpen = useUi((state) => state.logOpen);
   return (

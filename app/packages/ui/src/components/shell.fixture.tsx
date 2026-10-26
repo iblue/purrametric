@@ -2,11 +2,13 @@
 // viewer that records what it is asked, and an environment without dialogs.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
+  type DebugValue,
   type FeatureView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
   type Request,
+  type Revived,
   type SketchView,
 } from '@purrametric/protocol';
 import { type App, createApp, type Debugger } from '@purrametric/store';
@@ -164,8 +166,10 @@ export class ViewerDouble implements Viewer {
   setBasePlanes(): void {
     this.calls.push('setBasePlanes');
   }
-  setDebug(): void {
-    this.calls.push('setDebug');
+  /** The debug values shown last. */
+  debugValues: readonly Revived<DebugValue>[] = [];
+  setDebug(values: Parameters<Viewer['setDebug']>[0]): void {
+    this.debugValues = values;
   }
   addOverlay(painter: OverlayPainter): () => void {
     this.#painters.add(painter);

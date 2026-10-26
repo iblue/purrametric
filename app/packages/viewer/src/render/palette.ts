@@ -149,6 +149,11 @@ export function debugColor(value: number): Vec3 {
   return color;
 }
 
+/** The CSS colour of the debug value at an index, for panels that list the values next to the view. */
+export function debugCssColor(value: number): string {
+  return cssColor(debugColor(value));
+}
+
 /**
  * The opacity of the triangles of debug values where no face of the model lies in front: as the ghost's, low enough to
  * see the model and other debug shapes through a surface, high enough that its shading shows the shape.

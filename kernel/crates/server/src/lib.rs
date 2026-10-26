@@ -3,8 +3,10 @@
 //! body. The kernel runs natively, so it can run under a debugger, and a bug in a feature is caught at its boundary
 //! and leaves a reproduction file in a directory instead of ending the session.
 //!
-//! [`Sessions`] keeps one session per ID; [`DirectorySink`] writes the reproduction files. The HTTP loop is in the
-//! binary.
+//! [`Sessions`] keeps one session per ID; [`DirectorySink`] writes the reproduction files; [`debug`] offers a debugger
+//! the functions that draw the values it holds. The HTTP loop is in the binary.
+
+pub mod debug;
 
 use std::collections::BTreeMap;
 use std::fs;

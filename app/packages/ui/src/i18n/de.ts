@@ -245,6 +245,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.breakpoint': 'Breakpoint in Zeile {line}: Klicken setzt oder entfernt ihn',
   'debug.expand': 'Member zeigen',
   'debug.collapse': 'Member verbergen',
+  'debug.draw': 'In der 3D-Ansicht zeichnen',
+  'debug.undraw': 'Nicht mehr zeichnen',
+  'debug.drawn': 'Gezeichnet',
 
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',

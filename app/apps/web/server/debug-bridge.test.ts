@@ -2,7 +2,7 @@ import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type DebugProtocol, isRequest, isResponse } from '@purrametric/kernel-client';
+import { type DebugProtocol, isEvent, isRequest, isResponse } from '@purrametric/kernel-client';
 import { describe, expect, it } from 'vitest';
 
 import { type BridgeOutputs, DapBridge, DapReader, frame, servedSource } from './debug-bridge';
@@ -146,6 +146,21 @@ describe('DapBridge', () => {
       { available: true, stoppedThread: null, breakpoints: [{ path: '/k/a.rs', lines: [13, 30] }], kernel: KERNEL },
       { available: true, stoppedThread: null, breakpoints: [], kernel: KERNEL },
     ]);
+  });
+
+  it('keeps the run and stop of a function an evaluation calls from the pages, and no other events', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL);
+    bridge.fromDebugger(event('stopped', { reason: 'breakpoint', threadId: 1 }));
+    bridge.fromPage('a', request(1, 'evaluate', { expression: 'pm_server::debug::pm_debug_len()' }));
+    bridge.fromDebugger(event('continued', { threadId: 1, allThreadsContinued: true }));
+    bridge.fromDebugger(event('stopped', { reason: 'function call', threadId: 1 }));
+    bridge.fromDebugger(event('output', { output: 'printed during the call' }));
+    bridge.fromDebugger(response(1, 'evaluate', { result: '164', variablesReference: 0 }));
+    bridge.fromDebugger(event('continued', { threadId: 1 }));
+    expect(out.everyone.map((e) => (isEvent(e) ? e.event : ''))).toEqual(['stopped', 'output', 'continued']);
+    bridge.fromPage('a', request(2, 'pmSession'));
+    expect(responses(out.pages).at(-1)?.[1].body).toMatchObject({ stoppedThread: null });
   });
 
   it('answers without a debugger that none runs, and refuses every other request', () => {

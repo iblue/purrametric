@@ -1124,6 +1124,59 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.debug-draw {
+  width: 20px;
+  height: 18px;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #9aa3ae;
+  cursor: pointer;
+}
+.debug-draw svg {
+  width: 16px;
+  height: 16px;
+}
+.debug-draw:hover,
+.debug-draw.active {
+  color: var(--accent);
+}
+.debug-draw.active {
+  background: var(--accent-soft);
+}
+.debug-drawn {
+  margin: 0;
+  padding: 0 10px;
+  list-style: none;
+}
+.debug-drawn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.debug-swatch {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 2px;
+}
+.debug-drawn-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.debug-drawn-row .debug-error {
+  margin-top: 0;
+  min-width: 0;
+}
 .debug-empty {
   padding: 2px 10px;
   color: var(--text-2);

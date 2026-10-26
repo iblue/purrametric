@@ -1,7 +1,8 @@
-// The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack and the
-// variables of the chosen frame. Names, values, types and paths come from gdb and are shown as they are; they are for
-// developers (see the rules of the debug tools).
-import { type DebugProtocol, type DebuggerState, opensAtStop } from '@purrametric/store';
+// The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack, the
+// variables of the chosen frame, and the variables drawn in the 3D view. Names, values, types and paths come from gdb
+// and are shown as they are; they are for developers (see the rules of the debug tools).
+import { type DebugProtocol, type DebuggerState, drawingCall, memberExpression, opensAtStop } from '@purrametric/store';
+import { debugCssColor } from '@purrametric/viewer';
 import { useState } from 'react';
 
 import { useDebugState, useTranslate, useUiContext } from '../context';
@@ -58,19 +59,55 @@ function Stack({ state }: { readonly state: DebuggerState }) {
   );
 }
 
-/** A scope or a variable with its members, opened on demand. */
+/** The button that draws a variable in the 3D view, or stops drawing it. */
+function DrawToggle({
+  expression,
+  type,
+  state,
+}: {
+  readonly expression: string;
+  readonly type: string;
+  readonly state: DebuggerState;
+}) {
+  const t = useTranslate();
+  const debug = useUiContext().debugger;
+  const drawn = state.drawn.some((d) => d.expression === expression);
+  const label = t(drawn ? 'debug.undraw' : 'debug.draw');
+  return (
+    <button
+      className={`debug-draw${drawn ? ' active' : ''}`}
+      aria-pressed={drawn}
+      aria-label={label}
+      title={label}
+      onClick={() => void debug?.actions.toggleDrawing(expression, type)}
+    >
+      <Icon name="show" />
+    </button>
+  );
+}
+
+/**
+ * A scope or a variable with its members, opened on demand. `expression` names a variable in the chosen frame (its
+ * name for a variable of a scope, the path of fields for a member, see `memberExpression`); a variable that has one and
+ * whose type the debug server draws gets the button that draws it.
+ */
 function VariableNode({
   label,
   value,
   type,
+  expression,
   reference,
+  scope,
   open: initiallyOpen,
   state,
 }: {
   readonly label: string;
   readonly value: string | null;
   readonly type: string | null;
+  readonly expression: string | null;
   readonly reference: number;
+  /** Whether the node is a scope, whose members are the variables of the frame. */
+  readonly scope: boolean;
   readonly open: boolean;
   readonly state: DebuggerState;
 }) {
@@ -78,6 +115,12 @@ function VariableNode({
   const debug = useUiContext().debugger;
   const [open, setOpen] = useState(initiallyOpen);
   const children = state.children.get(reference);
+  const childExpression = (child: DebugProtocol.Variable): string | null => {
+    if (scope) {
+      return child.name;
+    }
+    return expression === null || type === null ? null : memberExpression(expression, type, child.name);
+  };
   const toggle = () => {
     if (!open) {
       void debug?.actions.loadChildren(reference);
@@ -101,6 +144,9 @@ function VariableNode({
         )}
         <span className="debug-variable-name">{label}</span>
         {value !== null && <span className="debug-variable-value">{value}</span>}
+        {expression !== null && type !== null && drawingCall(type, expression) !== null && (
+          <DrawToggle expression={expression} type={type} state={state} />
+        )}
       </div>
       {open && children !== undefined && (
         <ul className="debug-variables">
@@ -110,7 +156,9 @@ function VariableNode({
               label={child.name}
               value={child.value}
               type={child.type ?? null}
+              expression={childExpression(child)}
               reference={child.variablesReference}
+              scope={false}
               open={false}
               state={state}
             />
@@ -138,13 +186,40 @@ function Variables({ state }: { readonly state: DebuggerState }) {
               label={scope.name}
               value={null}
               type={null}
+              expression={null}
               reference={scope.variablesReference}
+              scope
               open={opensAtStop(scope)}
               state={state}
             />
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** The variables drawn in the 3D view, each with its colour there and what was drawn or why not. */
+function Drawn({ state }: { readonly state: DebuggerState }) {
+  const t = useTranslate();
+  if (state.drawn.length === 0) {
+    return null;
+  }
+  return (
+    <section className="debug-section">
+      <h3 className="debug-heading">{t('debug.drawn')}</h3>
+      <ul className="debug-drawn">
+        {state.drawn.map((d, index) => (
+          <li key={d.expression} className="debug-drawn-row">
+            <span className="debug-swatch" style={{ background: debugCssColor(index) }} />
+            <span className="debug-variable-name">{d.expression}</span>
+            <span className={d.error === null ? 'debug-drawn-text' : 'debug-error'}>
+              {d.error ?? d.value?.description}
+            </span>
+            <DrawToggle expression={d.expression} type={d.type} state={state} />
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -165,6 +240,7 @@ export function DebugPanel() {
         <>
           <Stack state={state} />
           <Variables state={state} />
+          <Drawn state={state} />
         </>
       )}
     </div>

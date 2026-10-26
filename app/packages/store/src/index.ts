@@ -26,10 +26,13 @@ export {
   type DebuggerDependencies,
   type DebuggerState,
   type DebugStatus,
+  type DrawnVariable,
+  drawnValues,
   opensAtStop,
   type ShownSource,
   STACK_DEPTH,
 } from './debugger';
+export { addressIn, decodeDrawing, drawingCall, type DrawingCall, memberExpression } from './debug-drawing';
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';

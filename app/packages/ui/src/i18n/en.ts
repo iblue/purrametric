@@ -240,6 +240,9 @@ export const en = {
   'debug.breakpoint': 'Breakpoint on line {line}: click to set or remove',
   'debug.expand': 'Show the members',
   'debug.collapse': 'Hide the members',
+  'debug.draw': 'Draw in the 3D view',
+  'debug.undraw': 'Stop drawing',
+  'debug.drawn': 'Drawn',
 
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',
