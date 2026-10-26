@@ -1,0 +1,294 @@
+//! Events: what the kernel just computed, with the objects it concerns and the values to draw.
+//!
+//! The trace knows no geometry. A value of an event is the trait [`TraceValue`], implemented by the layer the value
+//! belongs to (points in numerics, curves and surfaces in geometry, a world in analysis). A value holds only a
+//! reference to immutable, shared data and copies nothing; it is drawn only when someone looks at the trace
+//! ([`crate::TraceRecord::render`]), so that drawing does not distort the times of the feature.
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::module::TopologyKind;
+
+/// Coordinates per point in the flat arrays of a [`TraceCanvas`]: x, y and z.
+const COORDINATES: usize = 3;
+
+/// Numbers of a coordinate frame on a [`TraceCanvas`]: origin, x, y and z axis, each with [`COORDINATES`] numbers.
+pub const FRAME_LEN: usize = 4 * COORDINATES;
+
+/// What the kernel just computed.
+pub struct TraceEvent {
+    /// For developers, e.g. `"face 12 x face 88: 2 curves"`. Never shown to the user of the application.
+    pub text: String,
+    /// Objects of the world the event concerns, for selection in a visualizer.
+    pub objects: Vec<TraceObject>,
+    /// What is drawn.
+    pub values: Vec<Arc<dyn TraceValue>>,
+}
+
+impl TraceEvent {
+    /// An event with text, objects and values.
+    ///
+    /// # Cost
+    /// O(1), moves its arguments.
+    pub fn new(text: String, objects: Vec<TraceObject>, values: Vec<Arc<dyn TraceValue>>) -> TraceEvent {
+        TraceEvent { text, objects, values }
+    }
+}
+
+impl fmt::Debug for TraceEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let values: Vec<String> = self.values.iter().map(|v| v.describe()).collect();
+        f.debug_struct("TraceEvent")
+            .field("text", &self.text)
+            .field("objects", &self.objects)
+            .field("values", &values)
+            .finish()
+    }
+}
+
+/// An object of the world an event concerns.
+///
+/// `index` is the index of the object's ID and is valid in the world of the feature that recorded the event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TraceObject {
+    /// The kind of object, which says which arena `index` refers to.
+    pub kind: TopologyKind,
+    /// The index of the ID, e.g. of a face ID.
+    pub index: u32,
+}
+
+impl TraceObject {
+    /// The object of this kind with this index.
+    pub fn new(kind: TopologyKind, index: u32) -> TraceObject {
+        TraceObject { kind, index }
+    }
+}
+
+/// A value of an event that can describe and draw itself.
+///
+/// Implemented by the layer the value belongs to. Values are shared between threads (a parallel phase records them,
+/// the sink may write them elsewhere), hence `Send + Sync`.
+pub trait TraceValue: Send + Sync {
+    /// A short description for the log, e.g. `"torus R=20 r=2"`.
+    fn describe(&self) -> String;
+
+    /// Draws the value with the primitives of the canvas, with the accuracy `canvas.chord()` and `canvas.angle()`.
+    fn render(&self, canvas: &mut TraceCanvas);
+}
+
+/// A drawn primitive, without references to objects of the kernel.
+///
+/// Coordinates are flat arrays in millimetres, three numbers per point.
+#[derive(Clone, Debug)]
+pub enum TraceShape {
+    /// Single points.
+    Points(Vec<f64>),
+    /// A polyline through the points.
+    Polyline(Vec<f64>),
+    /// A triangle mesh with a normal per point and three indices into the points per triangle.
+    Triangles {
+        /// The points.
+        xyz: Vec<f64>,
+        /// One unit normal per point.
+        normals: Vec<f64>,
+        /// Three indices per triangle.
+        indices: Vec<u32>,
+    },
+    /// A coordinate frame, e.g. of a sketch: origin, x, y and z axis.
+    Frame([f64; FRAME_LEN]),
+}
+
+impl TraceShape {
+    /// True if both shapes are of the same kind with bit-identical numbers.
+    ///
+    /// Bitwise, not with `==`: a trace is compared to find where two runs diverge, and a NaN must equal itself while
+    /// `-0.0` and `0.0` differ.
+    ///
+    /// # Cost
+    /// O(numbers), no allocation.
+    pub fn same_as(&self, other: &TraceShape) -> bool {
+        fn bits(a: &[f64], b: &[f64]) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        }
+        match (self, other) {
+            (TraceShape::Points(a), TraceShape::Points(b)) => bits(a, b),
+            (TraceShape::Polyline(a), TraceShape::Polyline(b)) => bits(a, b),
+            (
+                TraceShape::Triangles {
+                    xyz: a,
+                    normals: an,
+                    indices: ai,
+                },
+                TraceShape::Triangles {
+                    xyz: b,
+                    normals: bn,
+                    indices: bi,
+                },
+            ) => bits(a, b) && bits(an, bn) && ai == bi,
+            (TraceShape::Frame(a), TraceShape::Frame(b)) => bits(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// The canvas a [`TraceValue`] draws on. Collects the drawn shapes in the order they are drawn.
+///
+/// Invariant: every shape satisfies the preconditions of the method that drew it (whole points, valid indices),
+/// established by those methods.
+#[derive(Debug)]
+pub struct TraceCanvas {
+    chord: f64,
+    angle: f64,
+    shapes: Vec<TraceShape>,
+}
+
+impl TraceCanvas {
+    /// An empty canvas with the accuracy values should draw with.
+    ///
+    /// # Preconditions
+    /// `chord` > 0 (largest deviation of the drawing from the geometry, in mm) and `angle` > 0 (largest angle between
+    /// neighbouring normals or tangents, in rad).
+    pub fn new(chord: f64, angle: f64) -> TraceCanvas {
+        assert!(
+            chord > 0.0 && angle > 0.0,
+            "the accuracy of a drawing must be positive: chord {chord}, angle {angle}"
+        );
+        TraceCanvas {
+            chord,
+            angle,
+            shapes: Vec::new(),
+        }
+    }
+
+    /// Largest deviation of the drawing from the geometry, in mm.
+    pub fn chord(&self) -> f64 {
+        self.chord
+    }
+
+    /// Largest angle between neighbouring normals or tangents, in rad.
+    pub fn angle(&self) -> f64 {
+        self.angle
+    }
+
+    /// Draws single points.
+    ///
+    /// # Preconditions
+    /// `xyz.len()` is a multiple of three.
+    pub fn points(&mut self, xyz: &[f64]) {
+        assert_points(xyz);
+        self.shapes.push(TraceShape::Points(xyz.to_vec()));
+    }
+
+    /// Draws a polyline.
+    ///
+    /// # Preconditions
+    /// `xyz.len()` is a multiple of three.
+    pub fn polyline(&mut self, xyz: &[f64]) {
+        assert_points(xyz);
+        self.shapes.push(TraceShape::Polyline(xyz.to_vec()));
+    }
+
+    /// Draws a triangle mesh with a normal per point.
+    ///
+    /// # Preconditions
+    /// `xyz.len()` is a multiple of three, `normals.len() == xyz.len()`, `indices.len()` is a multiple of three, and
+    /// every index is smaller than the number of points.
+    pub fn triangles(&mut self, xyz: &[f64], normals: &[f64], indices: &[u32]) {
+        assert_points(xyz);
+        assert_eq!(normals.len(), xyz.len(), "one normal per point");
+        assert!(
+            indices.len().is_multiple_of(COORDINATES),
+            "three indices per triangle, got {}",
+            indices.len()
+        );
+        let count = xyz.len() / COORDINATES;
+        assert!(
+            indices.iter().all(|&i| (i as usize) < count),
+            "an index points past the {count} points"
+        );
+        self.shapes.push(TraceShape::Triangles {
+            xyz: xyz.to_vec(),
+            normals: normals.to_vec(),
+            indices: indices.to_vec(),
+        });
+    }
+
+    /// Draws a coordinate frame: origin, x, y and z axis, three numbers each.
+    pub fn frame(&mut self, axes: &[f64; FRAME_LEN]) {
+        self.shapes.push(TraceShape::Frame(*axes));
+    }
+
+    /// The drawn shapes, in the order they were drawn.
+    pub fn into_shapes(self) -> Vec<TraceShape> {
+        self.shapes
+    }
+}
+
+fn assert_points(xyz: &[f64]) {
+    assert!(
+        xyz.len().is_multiple_of(COORDINATES),
+        "three coordinates per point, got {} numbers",
+        xyz.len()
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dot;
+
+    impl TraceValue for Dot {
+        fn describe(&self) -> String {
+            "dot".to_string()
+        }
+
+        fn render(&self, canvas: &mut TraceCanvas) {
+            canvas.points(&[1.0, 2.0, 3.0]);
+        }
+    }
+
+    #[test]
+    fn canvas_collects_shapes_in_order() {
+        let mut canvas = TraceCanvas::new(0.01, 0.1);
+        Dot.render(&mut canvas);
+        canvas.polyline(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        canvas.triangles(&[0.0; 9], &[0.0; 9], &[0, 1, 2]);
+        canvas.frame(&[0.0; FRAME_LEN]);
+        let shapes = canvas.into_shapes();
+        assert_eq!(shapes.len(), 4);
+        assert!(matches!(shapes[0], TraceShape::Points(_)));
+        assert!(matches!(shapes[3], TraceShape::Frame(_)));
+    }
+
+    #[test]
+    #[should_panic(expected = "three coordinates per point")]
+    fn partial_points_are_a_bug() {
+        TraceCanvas::new(0.01, 0.1).points(&[1.0, 2.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "points past")]
+    fn indices_past_the_points_are_a_bug() {
+        TraceCanvas::new(0.01, 0.1).triangles(&[0.0; 9], &[0.0; 9], &[0, 1, 3]);
+    }
+
+    #[test]
+    fn shapes_compare_bitwise() {
+        let a = TraceShape::Points(vec![f64::NAN, 0.0, 1.0]);
+        assert!(a.same_as(&a.clone()));
+        assert!(!TraceShape::Points(vec![0.0, 0.0, 0.0]).same_as(&TraceShape::Points(vec![-0.0, 0.0, 0.0])));
+        assert!(!TraceShape::Points(vec![0.0; 3]).same_as(&TraceShape::Polyline(vec![0.0; 3])));
+    }
+
+    #[test]
+    fn debug_of_an_event_describes_its_values() {
+        let event = TraceEvent::new(
+            "x".to_string(),
+            vec![TraceObject::new(TopologyKind::Face, 3)],
+            vec![Arc::new(Dot)],
+        );
+        assert!(format!("{event:?}").contains("dot"));
+    }
+}

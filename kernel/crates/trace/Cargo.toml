@@ -1,0 +1,11 @@
+[package]
+name = "pm-trace"
+description = "Recording of what the kernel does during a feature: spans, counters and events"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
