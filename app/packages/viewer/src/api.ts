@@ -48,6 +48,8 @@ export type Emphasis = 'hover' | 'selected' | 'error';
 export interface EmphasisSet {
   readonly emphasis: Emphasis;
   readonly names: readonly NameId[];
+  /** Base planes to emphasize; they are values, not objects with names. None if absent. */
+  readonly basePlanes?: readonly BasePlane[];
 }
 
 /** How the views of the different kinds are shown together. */

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+
+import type { CameraPose, Viewport } from './camera/camera';
+import { depthReach, ScreenProjection, standardOrientation } from './camera/camera';
+import {
+  EMPHASIS_ERROR,
+  EMPHASIS_HOVER,
+  EMPHASIS_NONE,
+  EMPHASIS_SELECTED,
+  emphasisCode,
+  entryFor,
+  resolveEmphasis,
+} from './emphasis';
+import { dragZoomFactor, gestureFor, wheelZoomFactor } from './navigation';
+import { projectForOverlay } from './overlay';
+
+const NONE = { ctrl: false, shift: false, alt: false };
+
+describe('gestureFor', () => {
+  it('orbits, pans and zooms with the middle button and with Alt and the left button', () => {
+    expect(gestureFor(1, NONE)).toBe('orbit');
+    expect(gestureFor(1, { ...NONE, ctrl: true })).toBe('pan');
+    expect(gestureFor(1, { ...NONE, shift: true })).toBe('zoom');
+    expect(gestureFor(0, { ...NONE, alt: true })).toBe('orbit');
+    expect(gestureFor(0, { ...NONE, alt: true, ctrl: true })).toBe('pan');
+  });
+
+  it('pans with the right button and leaves the left button to the UI', () => {
+    expect(gestureFor(2, NONE)).toBe('pan');
+    expect(gestureFor(0, NONE)).toBeNull();
+    expect(gestureFor(0, { ...NONE, ctrl: true })).toBeNull();
+  });
+});
+
+describe('zoom factors', () => {
+  it('zooms in when the wheel turns away and out when it turns back, symmetrically', () => {
+    expect(wheelZoomFactor(-100)).toBeLessThan(1);
+    expect(wheelZoomFactor(100) * wheelZoomFactor(-100)).toBeCloseTo(1, 12);
+  });
+
+  it('zooms out when dragging down, and a drag back undoes it', () => {
+    expect(dragZoomFactor(10)).toBeGreaterThan(1);
+    expect(dragZoomFactor(10) * dragZoomFactor(-10)).toBeCloseTo(1, 12);
+    expect(dragZoomFactor(0)).toBe(1);
+  });
+});
+
+describe('emphasis', () => {
+  it('resolves an object in several sets to the one of highest priority', () => {
+    const resolved = resolveEmphasis([
+      { emphasis: 'selected', names: [1, 2, 3] },
+      { emphasis: 'error', names: [2, 3] },
+      { emphasis: 'hover', names: [3] },
+    ]);
+    expect(resolved.names.get(1)).toBe('selected');
+    expect(resolved.names.get(2)).toBe('error');
+    expect(resolved.names.get(3)).toBe('hover');
+    expect(resolved.basePlanes.size).toBe(0);
+  });
+
+  it('codes the emphases and looks them up in tables', () => {
+    expect([emphasisCode('hover'), emphasisCode('selected'), emphasisCode('error')]).toEqual([
+      EMPHASIS_HOVER,
+      EMPHASIS_SELECTED,
+      EMPHASIS_ERROR,
+    ]);
+    const table = ['a', 'b', 'c', 'd'] as const;
+    expect(entryFor(table, EMPHASIS_NONE)).toBe('a');
+    expect(entryFor(table, EMPHASIS_ERROR)).toBe('d');
+    expect(() => entryFor(table, 4)).toThrow('no emphasis code 4');
+  });
+});
+
+describe('projectForOverlay', () => {
+  const viewport: Viewport = { width: 200, height: 100 };
+  const pose: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 10 };
+  const projection = new ScreenProjection(pose, viewport);
+  const reach = depthReach(pose, null);
+
+  it('projects world points and points of a frame', () => {
+    expect(projectForOverlay(projection, reach, [0, 0, 0])).toEqual({ x: 100, y: 50 });
+    const frame = { origin: [1, 0, 0], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] } as const;
+    const s = projectForOverlay(projection, reach, [1, 0, 0], frame);
+    // The frame's point (1, 0) is the world point (1, 1): right of and above the middle by 10 pixels each.
+    expect(s?.x).toBeCloseTo(110, 9);
+    expect(s?.y).toBeCloseTo(40, 9);
+  });
+
+  it('gives none for points behind the camera', () => {
+    expect(projectForOverlay(projection, reach, [0, 0, reach * 2])).toBeNull();
+    expect(projectForOverlay(projection, reach, [0, 0, -reach * 2])).not.toBeNull();
+  });
+});

@@ -1,0 +1,26 @@
+// The WebGL2 context of the model canvas, with the capabilities the renderer needs.
+
+/** Thrown when the browser cannot give the viewer what it needs to draw: WebGL2 with floating-point render targets. */
+export class ViewerUnavailableError extends Error {
+  override readonly name = 'ViewerUnavailableError';
+}
+
+/**
+ * The WebGL2 context of `canvas`, opaque (the viewer draws its own background) and antialiased.
+ *
+ * # Errors
+ * Throws `ViewerUnavailableError` without WebGL2 or without rendering into floating-point textures
+ * (`EXT_color_buffer_float`), which the prefiltered studio light needs.
+ */
+export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: true, depth: true, premultipliedAlpha: false });
+  if (gl === null) {
+    throw new ViewerUnavailableError('WebGL2 is not available');
+  }
+  if (gl.getExtension('EXT_color_buffer_float') === null) {
+    throw new ViewerUnavailableError(
+      'rendering into floating-point textures (EXT_color_buffer_float) is not available',
+    );
+  }
+  return gl;
+}

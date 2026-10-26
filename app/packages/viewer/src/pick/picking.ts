@@ -1,0 +1,263 @@
+// What lies under the pointer: vertices, sketch curves and edges by their distance on screen, faces, regions and base
+// planes by the ray through the pointer. Thin objects come before the surfaces they lie on, so that a pointer near an
+// edge takes the edge rather than the face beside it.
+import type { PickHit, PickKind, ScreenPoint, Vec3 } from '../api';
+import { element } from '../bug';
+import type { CameraPose, Viewport } from '../camera/camera';
+import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
+import { worldToFrame } from '../math/frame';
+import type { Ray } from '../math/ray';
+import { pointOnRay, rayHitsBox, rayPlane, rayTriangle, segmentParameter } from '../math/ray';
+import { dot, lerp, pointAt, sub } from '../math/vec3';
+import type { BasePlaneShape } from '../scene/base-planes';
+import type { PickMesh, PickPoint, PickPolyline, ViewGeometry } from '../scene/view-geometry';
+
+/** How near the pointer a vertex is taken, in CSS pixels: a little more than an edge, so that corners are easy to hit. */
+export const VERTEX_PICK_RADIUS = 7;
+
+/** How near the pointer a sketch curve is taken, in CSS pixels. */
+export const SKETCH_CURVE_PICK_RADIUS = 6;
+
+/** How near the pointer an edge is taken, in CSS pixels. */
+export const EDGE_PICK_RADIUS = 5;
+
+/**
+ * Within this many CSS pixels of its border a base plane is taken even in front of a face behind it; elsewhere only
+ * where nothing else is under the pointer, so that a plane through the model does not cover it.
+ */
+export const BASE_PLANE_BORDER_PICK = 10;
+
+/**
+ * How far behind the nearest face (in CSS pixels of depth) a vertex or edge may lie and still count as visible: the
+ * edges of a face lie on it, and the mesh deviates from them within its chord tolerance.
+ */
+const OCCLUSION_PIXELS = 3;
+
+/** The least depth tolerance of the occlusion test, in millimetres, for views zoomed in far. */
+const OCCLUSION_MIN_DEPTH = 1e-3;
+
+/** The margin of the boxes around faces and regions, in millimetres: rounding never culls a hit on a box's side. */
+const BOX_MARGIN = 1e-6;
+
+/** The camera as the picking sees it. */
+export interface PickCamera {
+  readonly pose: CameraPose;
+  readonly viewport: Viewport;
+  /** The depth reach of the scene, see `depthReach`. */
+  readonly reach: number;
+}
+
+/** The nearest mesh the ray hits, with the hit's parameter along the ray. */
+export interface MeshHit {
+  readonly mesh: PickMesh;
+  readonly t: number;
+}
+
+/**
+ * The mesh among `meshes` whose triangle the ray hits first, or none.
+ *
+ * # Cost
+ * O(t) for the t triangles of the meshes whose boxes the ray passes; no allocation per triangle.
+ */
+export function nearestMeshHit(ray: Ray, meshes: readonly PickMesh[]): MeshHit | null {
+  let best: MeshHit | null = null;
+  for (const mesh of meshes) {
+    if (mesh.bounds === null || !rayHitsBox(ray, mesh.bounds, BOX_MARGIN)) {
+      continue;
+    }
+    const { positions, triangles } = mesh;
+    for (let i = 0; i + 2 < triangles.length; i += 3) {
+      const t = rayTriangle(
+        ray,
+        positions,
+        element(triangles, i),
+        element(triangles, i + 1),
+        element(triangles, i + 2),
+      );
+      if (t !== null && (best === null || t < best.t)) {
+        best = { mesh, t };
+      }
+    }
+  }
+  return best;
+}
+
+/** An object found near the pointer on screen, with its point nearest to the pointer. */
+export interface ScreenHit<T> {
+  readonly item: T;
+  /** The distance on screen in CSS pixels. */
+  readonly distance: number;
+  /** The point of the object nearest to the pointer, world coordinates. */
+  readonly point: Vec3;
+}
+
+/**
+ * The polyline nearest to the pointer on screen within `radius` CSS pixels whose nearest point `accept` takes, or none.
+ *
+ * # Cost
+ * O(p) for p points of all polylines; no allocation per segment.
+ */
+export function nearestPolyline(
+  projection: ScreenProjection,
+  at: ScreenPoint,
+  polylines: readonly PickPolyline[],
+  radius: number,
+  accept: (point: Vec3) => boolean,
+): ScreenHit<PickPolyline> | null {
+  let best: ScreenHit<PickPolyline> | null = null;
+  for (const polyline of polylines) {
+    const { points } = polyline;
+    const count = points.length / 3;
+    for (let i = 0; i + 1 < count; i++) {
+      const ax = element(points, i * 3);
+      const ay = element(points, i * 3 + 1);
+      const az = element(points, i * 3 + 2);
+      const bx = element(points, i * 3 + 3);
+      const by = element(points, i * 3 + 4);
+      const bz = element(points, i * 3 + 5);
+      const sax = projection.x(ax, ay, az);
+      const say = projection.y(ax, ay, az);
+      const sbx = projection.x(bx, by, bz);
+      const sby = projection.y(bx, by, bz);
+      const s = segmentParameter(at.x, at.y, sax, say, sbx, sby);
+      const distance = Math.hypot(at.x - (sax + (sbx - sax) * s), at.y - (say + (sby - say) * s));
+      if (distance > radius || (best !== null && distance >= best.distance)) {
+        continue;
+      }
+      // Orthographic: the screen parameter is the parameter along the segment in space.
+      const point = lerp(pointAt(points, i), pointAt(points, i + 1), s);
+      if (accept(point)) {
+        best = { item: polyline, distance, point };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * The point nearest to the pointer on screen within `radius` CSS pixels that `accept` takes, or none.
+ *
+ * # Cost
+ * O(n) for n points.
+ */
+export function nearestPoint(
+  projection: ScreenProjection,
+  at: ScreenPoint,
+  points: readonly PickPoint[],
+  radius: number,
+  accept: (point: Vec3) => boolean,
+): ScreenHit<PickPoint> | null {
+  let best: ScreenHit<PickPoint> | null = null;
+  for (const item of points) {
+    const s = projection.point(item.point);
+    const distance = Math.hypot(at.x - s.x, at.y - s.y);
+    if (distance <= radius && (best === null || distance < best.distance) && accept(item.point)) {
+      best = { item, distance, point: item.point };
+    }
+  }
+  return best;
+}
+
+/** A base plane under the pointer. */
+export interface PlaneHit {
+  readonly shape: BasePlaneShape;
+  readonly t: number;
+  /** Whether the pointer is within [`BASE_PLANE_BORDER_PICK`] pixels of the plane's border. */
+  readonly nearBorder: boolean;
+}
+
+/**
+ * The base plane the ray meets first inside its square, preferring planes hit near their border, or none.
+ *
+ * # Cost
+ * O(n) for n planes.
+ */
+export function nearestPlaneHit(ray: Ray, shapes: readonly BasePlaneShape[], pixel: number): PlaneHit | null {
+  let best: PlaneHit | null = null;
+  for (const shape of shapes) {
+    const { frame } = shape.view;
+    const t = rayPlane(ray, frame.origin, frame.z);
+    if (t === null || t < 0) {
+      continue;
+    }
+    const [x, y] = worldToFrame(frame, pointOnRay(ray, t));
+    const inside = shape.halfSize - Math.max(Math.abs(x), Math.abs(y));
+    if (inside < 0) {
+      continue;
+    }
+    const nearBorder = inside / pixel < BASE_PLANE_BORDER_PICK;
+    const better = best === null || (nearBorder && !best.nearBorder) || (nearBorder === best.nearBorder && t < best.t);
+    if (better) {
+      best = { shape, t, nearBorder };
+    }
+  }
+  return best;
+}
+
+/** Takes every point: for objects drawn over the model, never hidden by faces. */
+function acceptAll(): boolean {
+  return true;
+}
+
+/**
+ * The pickable object under a screen position, in this order: a vertex, a sketch curve, an edge (each within its
+ * radius, vertices and edges only where no face hides them), then the nearest of region, face and base plane along
+ * the ray. A region wins over a face it lies on; a base plane wins over a face only near its border, else only where
+ * nothing else is hit.
+ *
+ * # Cost
+ * O(t + p) for t triangles of faces and regions whose boxes the ray passes and p points of edges and curves, plus the
+ * vertices; a few allocations.
+ */
+export function pick(
+  geometry: ViewGeometry | null,
+  planes: readonly BasePlaneShape[],
+  kinds: ReadonlySet<PickKind>,
+  camera: PickCamera,
+  at: ScreenPoint,
+): PickHit | null {
+  const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
+  const pixel = pixelSize(camera.pose, camera.viewport);
+  const projection = new ScreenProjection(camera.pose, camera.viewport);
+  const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces) : null;
+  const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
+  const visible = (point: Vec3): boolean =>
+    faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
+
+  if (geometry !== null) {
+    if (kinds.has('vertex')) {
+      const hit = nearestPoint(projection, at, geometry.vertices, VERTEX_PICK_RADIUS, visible);
+      if (hit !== null) {
+        return { kind: 'vertex', name: hit.item.name, point: hit.point };
+      }
+    }
+    if (kinds.has('sketchCurve')) {
+      // Sketch curves are drawn over the model, so they are taken where faces lie in front of them as well.
+      const hit = nearestPolyline(projection, at, geometry.curves, SKETCH_CURVE_PICK_RADIUS, acceptAll);
+      if (hit !== null) {
+        return { kind: 'sketchCurve', name: hit.item.name, point: hit.point };
+      }
+    }
+    if (kinds.has('edge')) {
+      const hit = nearestPolyline(projection, at, geometry.edges, EDGE_PICK_RADIUS, visible);
+      if (hit !== null) {
+        return { kind: 'edge', name: hit.item.name, point: hit.point };
+      }
+    }
+  }
+
+  const face = kinds.has('face') ? faceHit : null;
+  const region = geometry !== null && kinds.has('region') ? nearestMeshHit(ray, geometry.regions) : null;
+  const plane = kinds.has('basePlane') ? nearestPlaneHit(ray, planes, pixel) : null;
+  let surface: { readonly hit: PickHit; readonly t: number } | null = null;
+  if (face !== null) {
+    surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, face.t) }, t: face.t };
+  }
+  if (region !== null && (surface === null || region.t <= surface.t + tolerance)) {
+    surface = { hit: { kind: 'region', name: region.mesh.name, point: pointOnRay(ray, region.t) }, t: region.t };
+  }
+  if (plane !== null && (surface === null || (plane.nearBorder && plane.t <= surface.t + tolerance))) {
+    return { kind: 'basePlane', plane: plane.shape.view.plane, point: pointOnRay(ray, plane.t) };
+  }
+  return surface?.hit ?? null;
+}

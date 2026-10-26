@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+
+import type { FaceMesh, Revived } from '@purrametric/protocol';
+
+import type { Vec3 } from '../api';
+import { ViewerBug } from '../bug';
+import { EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from '../emphasis';
+import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
+import { BASE_PLANES, basePlaneView, body, cube, modelView, quadFace, squareSketch } from '../testing/fixtures';
+import { near } from '../testing/matchers';
+import {
+  basePlaneCorners,
+  basePlaneHalfSize,
+  BASE_PLANE_REACH_SHARE,
+  EMPTY_BASE_PLANE_HALF_SIZE,
+  MIN_BASE_PLANE_HALF_SIZE,
+} from './base-planes';
+import {
+  CORNER_NORMAL,
+  CORNER_POSITION,
+  CORNER_SIDE_0,
+  CORNER_SLOT,
+  CORNER_STRIDE,
+  expandFaceCorners,
+} from './face-corners';
+import { Scene } from './scene';
+import { assembleViewGeometry, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from './view-geometry';
+import { ViewState } from './view-state';
+
+const PRECISION = 6;
+
+/** A quarter of a cylinder of radius 1 about z, from angle 0 to π/2, as one triangle with exact normals. */
+function curvedTriangle(): Revived<FaceMesh> {
+  const s = Math.SQRT1_2;
+  // Corners at angle 0 (z = 0), π/2 (z = 0) and 0 (z = 1); side normals at the middles of the sides.
+  return {
+    face: 1,
+    body: 2,
+    positions: Float32Array.from([1, 0, 0, 0, 1, 0, 1, 0, 1]),
+    normals: Float32Array.from([1, 0, 0, 0, 1, 0, 1, 0, 0]),
+    sideNormals: Float32Array.from([s, s, 0, s, s, 0, 1, 0, 0]),
+    triangles: Uint32Array.from([0, 1, 2]),
+    edges: [],
+    vertices: [],
+  };
+}
+
+/** The shaders' quadratic normal at barycentric coordinates `b` of the first triangle of corner records. */
+function quadraticNormal(records: Float32Array, b: Vec3): Vec3 {
+  const at = (corner: number, offset: number, axis: number): number =>
+    records[corner * CORNER_STRIDE + offset + axis] ?? Number.NaN;
+  const n: number[] = [];
+  for (let axis = 0; axis < 3; axis++) {
+    const linear =
+      b[0] * at(0, CORNER_NORMAL, axis) + b[1] * at(1, CORNER_NORMAL, axis) + b[2] * at(2, CORNER_NORMAL, axis);
+    const side = (k: number): number => at(0, CORNER_SIDE_0 + k * 3, axis);
+    n.push(linear + 4 * (side(0) * b[0] * b[1] + side(1) * b[1] * b[2] + side(2) * b[2] * b[0]));
+  }
+  return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0];
+}
+
+describe('expandFaceCorners', () => {
+  it('writes one record per triangle corner with position and normal', () => {
+    const records = expandFaceCorners(curvedTriangle());
+    expect(records).toHaveLength(3 * CORNER_STRIDE);
+    expect(Array.from(records.subarray(CORNER_STRIDE + CORNER_POSITION, CORNER_STRIDE + CORNER_POSITION + 3))).toEqual([
+      0, 1, 0,
+    ]);
+    expect(records[CORNER_SLOT]).toBe(0);
+  });
+
+  it('makes the quadratic normal meet the corner normals and the side normals', () => {
+    const records = expandFaceCorners(curvedTriangle());
+    expect(quadraticNormal(records, [1, 0, 0])).toEqual(near([1, 0, 0], PRECISION));
+    expect(quadraticNormal(records, [0, 1, 0])).toEqual(near([0, 1, 0], PRECISION));
+    const s = Math.SQRT1_2;
+    expect(quadraticNormal(records, [0.5, 0.5, 0])).toEqual(near([s, s, 0], PRECISION));
+    expect(quadraticNormal(records, [0, 0.5, 0.5])).toEqual(near([s, s, 0], PRECISION));
+    expect(quadraticNormal(records, [0.5, 0, 0.5])).toEqual(near([1, 0, 0], PRECISION));
+  });
+
+  it('rejects an inconsistent mesh', () => {
+    const mesh = curvedTriangle();
+    expect(() => expandFaceCorners({ ...mesh, sideNormals: new Float32Array(3) })).toThrow(ViewerBug);
+    expect(() => expandFaceCorners({ ...mesh, triangles: Uint32Array.from([0, 1, 5]) })).toThrow(ViewerBug);
+    expect(() => expandFaceCorners({ ...mesh, normals: new Float32Array(3) })).toThrow(ViewerBug);
+  });
+});
+
+describe('ViewState', () => {
+  const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
+
+  it('adds, replaces and removes faces', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box], faces }));
+    expect(view.faces.size).toBe(6);
+    expect(view.revision).toBe(1);
+    const moved = quadFace({ face: 10, body: 1, edges: [20, 21, 22, 23], vertices: [40, 42, 43, 41] }, [
+      [0, 0, -1],
+      [0, 10, -1],
+      [10, 10, -1],
+      [10, 0, -1],
+    ]);
+    view.apply(modelView({ bodies: [box], faces: [moved], removedFaces: [11] }));
+    expect(view.faces.size).toBe(5);
+    expect(view.faces.get(10)?.bounds?.min[2]).toBe(-1);
+    expect(view.faces.has(11)).toBe(false);
+  });
+
+  it('drops everything on reset before applying the change', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box], faces }));
+    view.apply(modelView({ reset: true, bodies: [box], faces: faces.slice(0, 1) }));
+    expect([...view.faces.keys()]).toEqual([10]);
+  });
+
+  it('stays unchanged when a face of the change is inconsistent', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box], faces }));
+    const broken = { ...curvedTriangle(), face: 99, sideNormals: new Float32Array(1) };
+    expect(() => {
+      view.apply(modelView({ reset: true, faces: [broken] }));
+    }).toThrow(ViewerBug);
+    expect(view.faces.size).toBe(6);
+    expect(view.revision).toBe(1);
+  });
+});
+
+describe('assembleViewGeometry', () => {
+  const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
+
+  it('numbers faces, then edges, then regions, and writes the slots into the vertex data', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box], faces, sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)] }));
+    const geometry = assembleViewGeometry(view);
+    expect(geometry.cornerCount).toBe(6 * 2 * 3);
+    expect(geometry.faces.map((f) => f.name)).toEqual([10, 11, 12, 13, 14, 15]);
+    // The six records of the second face carry its slot.
+    expect(geometry.corners[6 * CORNER_STRIDE + CORNER_SLOT]).toBe(1);
+    expect(geometry.slots.count).toBe(6 + 12 + 1);
+    expect(geometry.regionVertexCount).toBe(6);
+    expect(geometry.regionVertices[SLOT_VERTEX_SLOT]).toBe(18);
+    expect(geometry.curves.map((c) => c.name)).toEqual([102, 103, 104, 105]);
+    expect(geometry.bounds).toEqual({ min: [-5, -5, 0], max: [10, 10, 20] });
+    expect(geometry.faceBounds).toEqual({ min: [0, 0, 0], max: [10, 10, 10] });
+  });
+
+  it('takes each edge and vertex once, though both faces at it send it', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box], faces }));
+    const geometry = assembleViewGeometry(view);
+    expect(geometry.edges).toHaveLength(12);
+    expect(new Set(geometry.edges.map((e) => e.name)).size).toBe(12);
+    expect(geometry.vertices).toHaveLength(8);
+    // Each edge has one segment of two vertices.
+    expect(geometry.lineVertexCount).toBe(24);
+    expect(geometry.lines).toHaveLength(24 * SLOT_VERTEX_STRIDE);
+    expect(geometry.lines[SLOT_VERTEX_SLOT]).toBe(6);
+  });
+
+  it('gives solids and sheets their materials and writes the emphasis of each slot', () => {
+    const sheet = quadFace({ face: 50, body: 5, edges: [51, 52, 53, 54], vertices: [55, 56, 57, 58] }, [
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+      [0, 1, 0],
+    ]);
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [box, body(5, [50], false)], faces: [...faces, sheet] }));
+    const geometry = assembleViewGeometry(view);
+    const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
+    geometry.slots.writeStates(states, (name) =>
+      name === 50 ? EMPHASIS_HOVER : name === 20 ? EMPHASIS_SELECTED : EMPHASIS_NONE,
+    );
+    expect(states[1]).toBe(SOLID_MATERIAL_INDEX);
+    expect(states[6 * SLOT_STATE_BYTES]).toBe(EMPHASIS_HOVER);
+    expect(states[6 * SLOT_STATE_BYTES + 1]).toBe(SHEET_MATERIAL_INDEX);
+    expect(states[7 * SLOT_STATE_BYTES]).toBe(EMPHASIS_SELECTED);
+    expect(() => {
+      geometry.slots.writeStates(new Uint8Array(1), () => EMPHASIS_NONE);
+    }).toThrow(ViewerBug);
+  });
+
+  it('rejects a face of a body the view does not list', () => {
+    const view = new ViewState();
+    view.apply(modelView({ bodies: [], faces }));
+    expect(() => assembleViewGeometry(view)).toThrow(ViewerBug);
+  });
+
+  it('assembles an empty view', () => {
+    const geometry = assembleViewGeometry(new ViewState());
+    expect(geometry.cornerCount).toBe(0);
+    expect(geometry.slots.count).toBe(0);
+    expect(geometry.bounds).toBeNull();
+  });
+});
+
+describe('base planes', () => {
+  it('are sized to the model, within limits', () => {
+    expect(basePlaneHalfSize(null)).toBe(EMPTY_BASE_PLANE_HALF_SIZE);
+    expect(basePlaneHalfSize({ min: [0, 0, 0], max: [1, 1, 1] })).toBe(MIN_BASE_PLANE_HALF_SIZE);
+    expect(basePlaneHalfSize({ min: [-200, 0, 0], max: [10, 10, 10] })).toBeCloseTo(200 * BASE_PLANE_REACH_SHARE);
+  });
+
+  it('are squares in their planes', () => {
+    const corners = basePlaneCorners({ view: basePlaneView('Front'), halfSize: 10 });
+    expect(corners.map((c) => c[1])).toEqual([0, 0, 0, 0]);
+    expect(corners[0]).toEqual([-10, 0, -10]);
+    expect(corners[2]).toEqual([10, 0, 10]);
+  });
+});
+
+describe('Scene', () => {
+  const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
+
+  it('assembles a view only when it changed', () => {
+    const scene = new Scene();
+    scene.applyModelView(modelView({ bodies: [box], faces }));
+    const first = scene.activeGeometry();
+    expect(scene.activeGeometry()).toBe(first);
+    scene.applyModelView(modelView({ bodies: [box], removedFaces: [10] }));
+    expect(scene.activeGeometry()).not.toBe(first);
+    expect(scene.activeGeometry().faces).toHaveLength(5);
+  });
+
+  it('keeps one set of meshes per kind and shows the chosen ones', () => {
+    const scene = new Scene();
+    scene.applyModelView(modelView({ bodies: [box], faces }));
+    scene.applyModelView(modelView({ kind: 'Preview', bodies: [box], faces: faces.slice(0, 2) }));
+    expect(scene.ghostGeometry()).toBeNull();
+    scene.setVisibility({ active: 'Preview', ghost: 'Main' });
+    expect(scene.activeGeometry().faces).toHaveLength(2);
+    expect(scene.ghostGeometry()?.faces).toHaveLength(6);
+  });
+
+  it('fits and orbits about the model, or fits the base planes without one', () => {
+    const scene = new Scene();
+    scene.setBasePlanes(BASE_PLANES);
+    expect(scene.pivot()).toBeNull();
+    expect(scene.fitPoints()).toHaveLength(12);
+    scene.applyModelView(modelView({ bodies: [box], faces }));
+    expect(scene.pivot()).toEqual([5, 5, 5]);
+    expect(scene.fitPoints()).toHaveLength(8);
+    expect(scene.sceneBounds()?.max).toEqual([
+      MIN_BASE_PLANE_HALF_SIZE,
+      MIN_BASE_PLANE_HALF_SIZE,
+      MIN_BASE_PLANE_HALF_SIZE,
+    ]);
+  });
+
+  it('resolves emphasis by name and by base plane', () => {
+    const scene = new Scene();
+    const revision = scene.emphasisRevision;
+    scene.setEmphasis([
+      { emphasis: 'selected', names: [10], basePlanes: ['Top'] },
+      { emphasis: 'hover', names: [10] },
+    ]);
+    expect(scene.emphasisRevision).toBe(revision + 1);
+    expect(scene.codeOfName(10)).toBe(EMPHASIS_HOVER);
+    expect(scene.codeOfName(11)).toBe(EMPHASIS_NONE);
+    expect(scene.codeOfPlane('Top')).toBe(EMPHASIS_SELECTED);
+    expect(scene.codeOfPlane('Front')).toBe(EMPHASIS_NONE);
+  });
+});

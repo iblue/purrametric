@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+
+import { near } from '../testing/matchers';
+import type { StandardView, Vec3 } from '../api';
+import { transformPoint } from '../testing/transform';
+import { rotate } from '../math/quat';
+import { pointOnRay } from '../math/ray';
+import { addScaled, dot, length, sub, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
+import { CameraAnimation, TRANSITION_MILLISECONDS } from './camera-animation';
+import type { CameraPose, Viewport } from './camera';
+import {
+  cameraBasis,
+  depthReach,
+  FIT_MARGIN,
+  fitPose,
+  frameOrientation,
+  INITIAL_HEIGHT,
+  INITIAL_POSE,
+  MAX_HEIGHT,
+  MIN_HEIGHT,
+  orbit,
+  pan,
+  pixelSize,
+  ScreenProjection,
+  screenRay,
+  standardOrientation,
+  viewProjectionMatrix,
+  zoomAt,
+} from './camera';
+
+const PRECISION = 6;
+const VIEWPORT: Viewport = { width: 800, height: 600 };
+const POSE: CameraPose = { orientation: standardOrientation('isometric'), target: [10, -5, 3], height: 120 };
+
+describe('standard views', () => {
+  const cases: readonly [StandardView, Vec3, Vec3][] = [
+    ['front', [0, -1, 0], Z_AXIS],
+    ['back', Y_AXIS, Z_AXIS],
+    ['left', [-1, 0, 0], Z_AXIS],
+    ['right', X_AXIS, Z_AXIS],
+    ['top', Z_AXIS, Y_AXIS],
+    ['bottom', [0, 0, -1], [0, -1, 0]],
+  ];
+
+  it.each(cases)('%s looks along the opposite of its back direction with its up direction up', (view, back, up) => {
+    const basis = cameraBasis({ ...INITIAL_POSE, orientation: standardOrientation(view) });
+    expect(basis.back).toEqual(near(back, PRECISION));
+    expect(basis.up).toEqual(near(up, PRECISION));
+  });
+
+  it('isometric sees front, right and top equally, with z up on screen', () => {
+    const basis = cameraBasis(INITIAL_POSE);
+    const third = 1 / Math.sqrt(3);
+    expect(basis.back).toEqual(near([third, -third, third], PRECISION));
+    expect(dot(basis.up, Z_AXIS)).toBeGreaterThan(0);
+    expect(dot(basis.right, Y_AXIS)).toBeCloseTo(dot(basis.right, X_AXIS), PRECISION);
+  });
+
+  it('looks at a frame from the side of its normal, its y axis up', () => {
+    const basis = cameraBasis({
+      ...INITIAL_POSE,
+      orientation: frameOrientation({ origin: [0, 0, 0], x: X_AXIS, y: Z_AXIS, z: [0, -1, 0] }),
+    });
+    expect(basis.back).toEqual(near([0, -1, 0], PRECISION));
+    expect(basis.up).toEqual(near(Z_AXIS, PRECISION));
+    expect(basis.right).toEqual(near(X_AXIS, PRECISION));
+  });
+});
+
+describe('projection', () => {
+  it('puts the target in the middle of the screen and the up direction upwards', () => {
+    const projection = new ScreenProjection(POSE, VIEWPORT);
+    expect(projection.point(POSE.target)).toEqual({ x: 400, y: 300 });
+    const { up, right } = cameraBasis(POSE);
+    const above = projection.point(addScaled(POSE.target, up, 10));
+    expect(above.y).toBeCloseTo(300 - 10 / pixelSize(POSE, VIEWPORT), PRECISION);
+    const besides = projection.point(addScaled(POSE.target, right, 10));
+    expect(besides.x).toBeCloseTo(400 + 10 / pixelSize(POSE, VIEWPORT), PRECISION);
+  });
+
+  it('agrees with the view-projection matrix in clip coordinates', () => {
+    const reach = depthReach(POSE, null);
+    const matrix = viewProjectionMatrix(POSE, VIEWPORT, reach);
+    const projection = new ScreenProjection(POSE, VIEWPORT);
+    const p: Vec3 = [3, 7, -2];
+    const clip = transformPoint(matrix, p);
+    const s = projection.point(p);
+    expect(((clip[0] + 1) / 2) * VIEWPORT.width).toBeCloseTo(s.x, 3);
+    expect(((1 - clip[1]) / 2) * VIEWPORT.height).toBeCloseTo(s.y, 3);
+    expect(clip[2]).toBeCloseTo(-projection.depth(...p) / reach, PRECISION);
+  });
+
+  it('casts rays from the near plane that pass through the projected point', () => {
+    const reach = depthReach(POSE, null);
+    const projection = new ScreenProjection(POSE, VIEWPORT);
+    const p: Vec3 = [1, 2, 3];
+    const ray = screenRay(POSE, VIEWPORT, reach, projection.point(p));
+    expect(projection.depth(...ray.origin)).toBeCloseTo(reach, PRECISION);
+    const t = dot(sub(p, ray.origin), ray.direction);
+    expect(pointOnRay(ray, t)).toEqual(near(p, PRECISION));
+  });
+
+  it('reaches deep enough for the scene and for the region around the origin', () => {
+    const small = { min: [0, 0, 0] as Vec3, max: [1, 1, 1] as Vec3 };
+    expect(depthReach(INITIAL_POSE, small)).toBeGreaterThan(10);
+    const far = { ...INITIAL_POSE, target: [5000, 0, 0] as Vec3 };
+    expect(depthReach(far, small)).toBeGreaterThan(10000);
+  });
+});
+
+describe('navigation steps', () => {
+  it('orbits about the pivot, keeping the target at its distance', () => {
+    const pivot: Vec3 = [0, 0, 0];
+    const turned = orbit(POSE, 40, -25, pivot);
+    expect(length(sub(turned.target, pivot))).toBeCloseTo(length(sub(POSE.target, pivot)), PRECISION);
+    expect(turned.height).toBe(POSE.height);
+    const q = turned.orientation;
+    expect(Math.hypot(...q)).toBeCloseTo(1, PRECISION);
+  });
+
+  it('orbits horizontal movement about the screen vertical', () => {
+    const before = cameraBasis(POSE);
+    const after = cameraBasis(orbit(POSE, 50, 0, POSE.target));
+    expect(after.up).toEqual(near(before.up, PRECISION));
+  });
+
+  it('pans so that the model follows the pointer', () => {
+    const p: Vec3 = [4, 4, 4];
+    const before = new ScreenProjection(POSE, VIEWPORT).point(p);
+    const moved = pan(POSE, VIEWPORT, 30, -20);
+    const after = new ScreenProjection(moved, VIEWPORT).point(p);
+    expect(after.x - before.x).toBeCloseTo(30, PRECISION);
+    expect(after.y - before.y).toBeCloseTo(-20, PRECISION);
+  });
+
+  it('zooms about the pointer: the point under it stays', () => {
+    const at = { x: 610, y: 120 };
+    const reach = depthReach(POSE, null);
+    const ray = screenRay(POSE, VIEWPORT, reach, at);
+    const p = pointOnRay(ray, reach + 17);
+    const zoomed = zoomAt(POSE, VIEWPORT, at, 0.5);
+    expect(zoomed.height).toBeCloseTo(60, PRECISION);
+    const s = new ScreenProjection(zoomed, VIEWPORT).point(p);
+    expect(s.x).toBeCloseTo(at.x, 4);
+    expect(s.y).toBeCloseTo(at.y, 4);
+  });
+
+  it('keeps the height within its limits and the point under the pointer there too', () => {
+    const at = { x: 100, y: 500 };
+    expect(zoomAt({ ...POSE, height: MAX_HEIGHT / 2 }, VIEWPORT, at, 1e6).height).toBe(MAX_HEIGHT);
+    const close = { ...POSE, height: MIN_HEIGHT * 2 };
+    const limited = zoomAt(close, VIEWPORT, at, 1e-6);
+    expect(limited.height).toBe(MIN_HEIGHT);
+    expect(screenRay(limited, VIEWPORT, 1, at).origin).toEqual(
+      near(screenRay(close, VIEWPORT, 1, at).origin, PRECISION),
+    );
+  });
+
+  it('fits points centred with a margin', () => {
+    const orientation = standardOrientation('front');
+    const points: Vec3[] = [
+      [0, 0, 0],
+      [100, 0, 50],
+    ];
+    const fitted = fitPose(orientation, points, VIEWPORT);
+    expect(fitted.target).toEqual(near([50, 0, 25], PRECISION));
+    // 100 wide on a 4:3 view: the width decides.
+    expect(fitted.height).toBeCloseTo((100 / (800 / 600)) * FIT_MARGIN, PRECISION);
+    const s = new ScreenProjection(fitted, VIEWPORT);
+    for (const p of points) {
+      const q = s.point(p);
+      expect(q.x).toBeGreaterThanOrEqual(0);
+      expect(q.x).toBeLessThanOrEqual(VIEWPORT.width);
+    }
+  });
+
+  it('fits nothing to the initial view', () => {
+    const fitted = fitPose(standardOrientation('top'), [], VIEWPORT);
+    expect(fitted.height).toBe(INITIAL_HEIGHT);
+    expect(fitted.target).toEqual(near([0, 0, 0], PRECISION));
+  });
+});
+
+describe('camera animation', () => {
+  const to: CameraPose = { orientation: standardOrientation('top'), target: [10, 0, 0], height: 50 };
+  const animation = new CameraAnimation(INITIAL_POSE, to, 1000);
+
+  it('starts at the start pose and ends at the end pose', () => {
+    expect(animation.poseAt(900)).toEqual(animation.poseAt(1000));
+    expect(animation.poseAt(1000).target).toEqual(near(INITIAL_POSE.target, PRECISION));
+    const end = animation.poseAt(1000 + TRANSITION_MILLISECONDS);
+    expect(end.target).toEqual(near(to.target, PRECISION));
+    expect(end.height).toBeCloseTo(to.height, PRECISION);
+    expect(rotate(end.orientation, Z_AXIS)).toEqual(near(rotate(to.orientation, Z_AXIS), PRECISION));
+    expect(animation.isDone(1000 + TRANSITION_MILLISECONDS - 1)).toBe(false);
+    expect(animation.isDone(1000 + TRANSITION_MILLISECONDS)).toBe(true);
+  });
+
+  it('moves monotonically and symmetrically in time', () => {
+    let last = INITIAL_POSE.height;
+    for (let t = 0; t <= TRANSITION_MILLISECONDS; t += TRANSITION_MILLISECONDS / 10) {
+      const h = animation.poseAt(1000 + t).height;
+      expect(h).toBeLessThanOrEqual(last);
+      last = h;
+    }
+    const middle = animation.poseAt(1000 + TRANSITION_MILLISECONDS / 2).height;
+    expect(middle).toBeCloseTo((INITIAL_POSE.height + to.height) / 2, PRECISION);
+  });
+});

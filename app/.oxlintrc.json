@@ -15,5 +15,27 @@
     "typescript/no-unnecessary-condition": "error",
     "import/no-cycle": "error"
   },
+  "overrides": [
+    {
+      "files": ["packages/viewer/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@purrametric/*", "!@purrametric/protocol"],
+                "message": "The viewer imports only the protocol among the app's packages."
+              },
+              {
+                "group": ["react", "react/*", "react-dom", "react-dom/*", "zustand", "zustand/*"],
+                "message": "The viewer is imperative and knows nothing of React or the store."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "ignorePatterns": ["packages/protocol/src/generated/**", "**/dist/**"]
 }

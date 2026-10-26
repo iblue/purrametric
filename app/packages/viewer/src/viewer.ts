@@ -1,0 +1,325 @@
+// The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
+// scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
+// per animation frame.
+import type { BasePlaneView, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
+
+import type {
+  CreateViewer,
+  EmphasisSet,
+  OverlayPainter,
+  PickHit,
+  PickKind,
+  ScreenPoint,
+  StandardView,
+  Vec3,
+  Viewer,
+  ViewerCanvases,
+  ViewVisibility,
+} from './api';
+import { CameraAnimation } from './camera/camera-animation';
+import type { CameraPose, Viewport } from './camera/camera';
+import {
+  depthReach,
+  fitPose,
+  frameOrientation,
+  INITIAL_POSE,
+  orbit,
+  pan,
+  ScreenProjection,
+  screenRay,
+  standardOrientation,
+  zoomAt,
+} from './camera/camera';
+import { EMPHASIS_NONE } from './emphasis';
+import { worldToFrame } from './math/frame';
+import { pointOnRay, rayPlane } from './math/ray';
+import { Navigation } from './navigation';
+import { overlayContext, paintOverlay } from './overlay';
+import { pick } from './pick/picking';
+import { createContext, ViewerUnavailableError } from './render/gl/context';
+import { Renderer } from './render/renderer';
+import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
+import { Scene } from './scene/scene';
+import type { ViewGeometry } from './scene/view-geometry';
+
+/** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
+const ALL_PICK_KINDS: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane'];
+
+/** What a view's GPU copy was last made from. */
+interface Uploaded {
+  geometry: ViewGeometry | null;
+  /** The emphasis its states show: the revision of the emphasis, or none for a view shown without emphasis. */
+  emphasis: number | null;
+}
+
+/** The viewer. Invariant: until disposed, the GPU copies are brought up to date with the scene before each frame. */
+class ViewerImpl implements Viewer {
+  private readonly scene = new Scene();
+  private readonly gl: WebGL2RenderingContext;
+  private readonly overlay: CanvasRenderingContext2D;
+  private readonly renderer: Renderer;
+  private readonly buffers = new Map<ViewKind, { readonly buffers: ViewBuffers; readonly uploaded: Uploaded }>();
+  private readonly planeBuffers: PlaneBuffers;
+  private planesUploaded: string | null = null;
+  private pose: CameraPose = INITIAL_POSE;
+  private animation: CameraAnimation | null = null;
+  private viewport: Viewport = { width: 1, height: 1 };
+  private pixelRatio = 1;
+  private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
+  private readonly painters = new Set<OverlayPainter>();
+  private navigation: Navigation | null = null;
+  private frameRequest: number | null = null;
+
+  /**
+   * Creates the viewer on its canvases.
+   *
+   * # Errors
+   * Throws `ViewerUnavailableError` without WebGL2, floating-point render targets or a 2D context for the overlay.
+   */
+  constructor(private readonly canvases: ViewerCanvases) {
+    this.gl = createContext(canvases.model);
+    const overlay = canvases.overlay.getContext('2d');
+    if (overlay === null) {
+      throw new ViewerUnavailableError('the overlay canvas has no 2D context');
+    }
+    this.overlay = overlay;
+    this.renderer = new Renderer(this.gl);
+    this.planeBuffers = new PlaneBuffers(this.gl);
+    this.resize();
+  }
+
+  applyModelView(view: Revived<ModelView>): void {
+    this.scene.applyModelView(view);
+    this.requestRender();
+  }
+
+  setVisibility(visibility: ViewVisibility): void {
+    this.scene.setVisibility(visibility);
+    this.requestRender();
+  }
+
+  setEmphasis(sets: readonly EmphasisSet[]): void {
+    this.scene.setEmphasis(sets);
+    this.requestRender();
+  }
+
+  setPickable(kinds: readonly PickKind[]): void {
+    this.pickable = new Set(kinds);
+  }
+
+  pick(at: ScreenPoint): PickHit | null {
+    if (this.pickable.size === 0) {
+      return null;
+    }
+    const pose = this.currentPose();
+    return pick(
+      this.scene.activeGeometry(),
+      this.scene.basePlaneShapes(),
+      this.pickable,
+      { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
+      at,
+    );
+  }
+
+  pointInFrame(at: ScreenPoint, frame: FrameView): Vec3 | null {
+    const pose = this.currentPose();
+    const ray = screenRay(pose, this.viewport, depthReach(pose, this.scene.sceneBounds()), at);
+    const t = rayPlane(ray, frame.origin, frame.z);
+    if (t === null) {
+      return null;
+    }
+    const [x, y] = worldToFrame(frame, pointOnRay(ray, t));
+    return [x, y, 0];
+  }
+
+  setBasePlanes(planes: readonly BasePlaneView[]): void {
+    this.scene.setBasePlanes(planes);
+    this.requestRender();
+  }
+
+  addOverlay(painter: OverlayPainter): () => void {
+    // A painter added twice is drawn twice: wrap it, so that each registration has its own identity.
+    const registration: OverlayPainter = (overlay) => {
+      painter(overlay);
+    };
+    this.painters.add(registration);
+    this.requestRender();
+    return () => {
+      this.painters.delete(registration);
+      this.requestRender();
+    };
+  }
+
+  showStandardView(view: StandardView): void {
+    this.animateTo(fitPose(standardOrientation(view), this.scene.fitPoints(), this.viewport));
+  }
+
+  lookAt(frame: FrameView): void {
+    this.animateTo(fitPose(frameOrientation(frame), this.scene.fitPoints(), this.viewport));
+  }
+
+  fit(): void {
+    this.animateTo(fitPose(this.currentPose().orientation, this.scene.fitPoints(), this.viewport));
+  }
+
+  enableNavigation(): void {
+    if (this.navigation !== null) {
+      return;
+    }
+    this.navigation = new Navigation(this.canvases.overlay, {
+      orbit: (dx, dy) => {
+        const pose = this.currentPose();
+        this.setPose(orbit(pose, dx, dy, this.scene.pivot() ?? pose.target));
+      },
+      pan: (dx, dy) => {
+        this.setPose(pan(this.currentPose(), this.viewport, dx, dy));
+      },
+      zoomAt: (at, factor) => {
+        this.setPose(zoomAt(this.currentPose(), this.viewport, at, factor));
+      },
+      center: () => ({ x: this.viewport.width / 2, y: this.viewport.height / 2 }),
+    });
+  }
+
+  resize(): void {
+    const { model, overlay } = this.canvases;
+    this.pixelRatio = window.devicePixelRatio;
+    this.viewport = { width: Math.max(1, model.clientWidth), height: Math.max(1, model.clientHeight) };
+    for (const canvas of [model, overlay]) {
+      canvas.width = Math.max(1, Math.round(this.viewport.width * this.pixelRatio));
+      canvas.height = Math.max(1, Math.round(this.viewport.height * this.pixelRatio));
+    }
+    this.requestRender();
+  }
+
+  requestRender(): void {
+    if (this.frameRequest !== null) {
+      return;
+    }
+    this.frameRequest = requestAnimationFrame(() => {
+      this.frameRequest = null;
+      this.render();
+    });
+  }
+
+  dispose(): void {
+    if (this.frameRequest !== null) {
+      cancelAnimationFrame(this.frameRequest);
+      this.frameRequest = null;
+    }
+    this.navigation?.dispose();
+    this.navigation = null;
+    for (const { buffers } of this.buffers.values()) {
+      buffers.dispose();
+    }
+    this.buffers.clear();
+    this.planeBuffers.dispose();
+    this.renderer.dispose();
+    this.painters.clear();
+  }
+
+  /** The pose shown now: that of a running transition, or the resting one. */
+  private currentPose(): CameraPose {
+    return this.animation === null ? this.pose : this.animation.poseAt(performance.now());
+  }
+
+  /** Moves the camera at once, ending a transition. */
+  private setPose(pose: CameraPose): void {
+    this.animation = null;
+    this.pose = pose;
+    this.requestRender();
+  }
+
+  /** Moves the camera to `pose` in a smooth transition. */
+  private animateTo(pose: CameraPose): void {
+    this.animation = new CameraAnimation(this.currentPose(), pose, performance.now());
+    this.pose = pose;
+    this.requestRender();
+  }
+
+  /** The GPU copy of a view, brought up to date; `emphasized` for the active view. */
+  private prepare(geometry: ViewGeometry, key: ViewKind, emphasized: boolean): ViewBuffers {
+    let entry = this.buffers.get(key);
+    if (entry === undefined) {
+      entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null } };
+      this.buffers.set(key, entry);
+    }
+    const { buffers, uploaded } = entry;
+    const emphasis = emphasized ? this.scene.emphasisRevision : null;
+    const codeOf = emphasized ? (name: number): number => this.scene.codeOfName(name) : (): number => EMPHASIS_NONE;
+    if (uploaded.geometry !== geometry) {
+      buffers.upload(geometry, codeOf);
+    } else if (uploaded.emphasis !== emphasis) {
+      buffers.writeStates(geometry, codeOf);
+    }
+    uploaded.geometry = geometry;
+    uploaded.emphasis = emphasis;
+    return buffers;
+  }
+
+  /** The GPU copy of the base planes, brought up to date, or none without base planes. */
+  private preparePlanes(): PlaneBuffers | null {
+    const shapes = this.scene.basePlaneShapes();
+    if (shapes.length === 0) {
+      return null;
+    }
+    const key = `${this.scene.planeRevision}:${this.scene.emphasisRevision}:${this.scene.basePlaneHalfSize()}`;
+    if (this.planesUploaded !== key) {
+      this.planeBuffers.upload(shapes, (plane) => this.scene.codeOfPlane(plane));
+      this.planesUploaded = key;
+    }
+    return this.planeBuffers;
+  }
+
+  /** Renders one frame and, while a transition runs, asks for the next. */
+  private render(): void {
+    const now = performance.now();
+    const animation = this.animation;
+    const pose = animation === null ? this.pose : animation.poseAt(now);
+    if (animation !== null) {
+      if (animation.isDone(now)) {
+        this.animation = null;
+      } else {
+        this.requestRender();
+      }
+    }
+    const reach = depthReach(pose, this.scene.sceneBounds());
+    const { active, ghost } = this.scene.visibility;
+    const activeGeometry = this.scene.activeGeometry();
+    const ghostGeometry = this.scene.ghostGeometry();
+    this.renderer.draw({
+      pose,
+      viewport: this.viewport,
+      width: this.canvases.model.width,
+      height: this.canvases.model.height,
+      reach,
+      active: { buffers: this.prepare(activeGeometry, active, true), faceBounds: activeGeometry.faceBounds },
+      ghost: ghost === null || ghostGeometry === null ? null : this.prepare(ghostGeometry, ghost, false),
+      planes: this.preparePlanes(),
+    });
+
+    const projection = new ScreenProjection(pose, this.viewport);
+    this.overlay.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+    paintOverlay(
+      overlayContext(this.overlay, projection, reach),
+      this.viewport,
+      projection,
+      {
+        curves: activeGeometry.curves,
+        vertices: activeGeometry.vertices,
+        codeOf: (name) => this.scene.codeOfName(name),
+      },
+      this.painters,
+    );
+  }
+}
+
+/**
+ * Creates the viewer on its canvases: the model canvas below, the overlay canvas above it at the same size; both are
+ * sized by the UI's layout (CSS), the viewer sizes their drawing buffers to it in [`Viewer.resize`]. Navigation listens
+ * on the overlay canvas.
+ *
+ * # Errors
+ * Throws `ViewerUnavailableError` without WebGL2, floating-point render targets or a 2D context for the overlay.
+ */
+export const createViewer: CreateViewer = (canvases) => new ViewerImpl(canvases);

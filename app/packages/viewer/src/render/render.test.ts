@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+
+import { near } from '../testing/matchers';
+import type { Vec3 } from '../api';
+import { cameraBasis, INITIAL_POSE } from '../camera/camera';
+import { transformPoint } from '../testing/transform';
+import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
+import { occlusionKernel } from './ambient-occlusion';
+import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
+import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
+import { cssColor } from './palette';
+import { OCCLUSION_SAMPLES } from './shaders/occlusion';
+
+const PRECISION = 6;
+
+describe('materials', () => {
+  it('reads packed colours', () => {
+    expect(rgb(0xff8000)).toEqual(near([1, 128 / 255, 0], PRECISION));
+  });
+
+  it('converts sRGB to linear at both ends and on both pieces of the curve', () => {
+    expect(srgbToLinear(0)).toBe(0);
+    expect(srgbToLinear(1)).toBeCloseTo(1, PRECISION);
+    expect(srgbToLinear(0.04)).toBeCloseTo(0.04 / 12.92, PRECISION);
+    expect(srgbToLinear(0.5)).toBeCloseTo(0.214041, 5);
+    expect(linearColor([0, 1, 0.5])).toEqual(near([0, 1, srgbToLinear(0.5)], PRECISION));
+  });
+
+  it('gives a dielectric of index 1.5 four percent reflectance', () => {
+    expect(normalReflectance(1.5)).toBeCloseTo(0.04, PRECISION);
+    expect(normalReflectance(1)).toBe(0);
+  });
+});
+
+describe('palette', () => {
+  it('writes CSS colours', () => {
+    expect(cssColor([1, 0.5, 0])).toBe('rgb(255 128 0)');
+  });
+});
+
+describe('lighting', () => {
+  it('turns the key light with the camera', () => {
+    const identity = { right: X_AXIS, up: Y_AXIS, back: Z_AXIS };
+    expect(keyLightWorld(identity)).toEqual(near(KEY_DIRECTION, PRECISION));
+    const basis = cameraBasis(INITIAL_POSE);
+    const light = keyLightWorld(basis);
+    expect(dot(light, basis.back)).toBeCloseTo(KEY_DIRECTION[2], PRECISION);
+    expect(length(light)).toBeCloseTo(1, PRECISION);
+  });
+
+  it('projects the scene into the shadow map with its centre in the middle', () => {
+    const scene = { min: [0, 0, 0] as Vec3, max: [10, 20, 30] as Vec3 };
+    const light: Vec3 = [0, 0, 1];
+    const shadow = shadowProjection(light, scene, 1000);
+    expect(transformPoint(shadow.textureMatrix, [5, 10, 15])).toEqual(near([0.5, 0.5, 0.5], PRECISION));
+    // Points nearer to the light have smaller depth.
+    const nearLight = transformPoint(shadow.textureMatrix, [5, 10, 30]);
+    expect(nearLight[2]).toBeLessThan(0.5);
+    // Every corner lies inside the map.
+    for (const x of [0, 10]) {
+      for (const y of [0, 20]) {
+        for (const z of [0, 30]) {
+          const p = transformPoint(shadow.textureMatrix, [x, y, z]);
+          for (const c of p) {
+            expect(c).toBeGreaterThanOrEqual(0);
+            expect(c).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+    expect(shadow.texel).toBeGreaterThan(Math.hypot(10, 20, 30) / 1000);
+  });
+});
+
+describe('occlusionKernel', () => {
+  it('lies in the upper hemisphere, from near the centre out to the radius, the same every time', () => {
+    const kernel = occlusionKernel();
+    expect(kernel).toHaveLength(OCCLUSION_SAMPLES * 3);
+    let last = 0;
+    for (let i = 0; i < OCCLUSION_SAMPLES; i++) {
+      const v: Vec3 = [kernel[i * 3] ?? 0, kernel[i * 3 + 1] ?? 0, kernel[i * 3 + 2] ?? 0];
+      expect(v[2]).toBeGreaterThanOrEqual(0);
+      const l = length(v);
+      expect(l).toBeGreaterThan(last);
+      expect(l).toBeLessThanOrEqual(1 + 1e-6);
+      last = l;
+    }
+    expect(Array.from(occlusionKernel())).toEqual(Array.from(kernel));
+  });
+});

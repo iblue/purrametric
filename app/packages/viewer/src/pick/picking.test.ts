@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+
+import type { PickHit, PickKind, ScreenPoint, Vec3 } from '../api';
+import type { CameraPose, Viewport } from '../camera/camera';
+import { depthReach, ScreenProjection, screenRay, standardOrientation } from '../camera/camera';
+import type { BasePlaneShape } from '../scene/base-planes';
+import { assembleViewGeometry } from '../scene/view-geometry';
+import type { ViewGeometry } from '../scene/view-geometry';
+import { ViewState } from '../scene/view-state';
+import { BASE_PLANES, cube, modelView, squareSketch } from '../testing/fixtures';
+import type { PickCamera } from './picking';
+import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, VERTEX_PICK_RADIUS } from './picking';
+
+const VIEWPORT: Viewport = { width: 1000, height: 1000 };
+const ALL: ReadonlySet<PickKind> = new Set(['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane']);
+
+/** Looking down from the top at the origin, 100 mm across the view: one pixel is 0.1 mm. */
+const TOP: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 100 };
+
+function camera(pose: CameraPose): PickCamera {
+  return { pose, viewport: VIEWPORT, reach: depthReach(pose, null) };
+}
+
+/** The screen position of a world point. */
+function screen(pose: CameraPose, p: Vec3): ScreenPoint {
+  return new ScreenProjection(pose, VIEWPORT).point(p);
+}
+
+function geometryOf(change: Parameters<typeof modelView>[0]): ViewGeometry {
+  const view = new ViewState();
+  view.apply(modelView(change));
+  return assembleViewGeometry(view);
+}
+
+function picked(hit: PickHit | null): string {
+  if (hit === null) {
+    return 'none';
+  }
+  return hit.kind === 'basePlane' ? `basePlane ${hit.plane}` : `${hit.kind} ${hit.name}`;
+}
+
+describe('pick', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces });
+
+  it('takes the face nearest to the camera, with the point hit', () => {
+    const hit = pick(geometry, [], ALL, camera(TOP), screen(TOP, [2, 3, 20]));
+    expect(picked(hit)).toBe('face 11');
+    expect(hit?.point[2]).toBeCloseTo(20, 6);
+    expect(hit?.point[0]).toBeCloseTo(2, 6);
+  });
+
+  it('prefers an edge near the pointer to the face under it', () => {
+    // 3 pixels from the edge along y = 10 of the top face.
+    const at = screen(TOP, [0, 10 - 0.3, 20]);
+    const hit = pick(geometry, [], ALL, camera(TOP), at);
+    expect(hit?.kind).toBe('edge');
+    expect(hit?.point[1]).toBeCloseTo(10, 4);
+    const farther = screen(TOP, [0, 10 - (EDGE_PICK_RADIUS + 1) * 0.1, 20]);
+    expect(picked(pick(geometry, [], ALL, camera(TOP), farther))).toBe('face 11');
+  });
+
+  it('prefers a vertex near the pointer to its edges', () => {
+    const hit = pick(geometry, [], ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]));
+    expect(hit?.kind).toBe('vertex');
+    expect(hit?.point).toEqual([10, 10, 20]);
+    const beyond = screen(TOP, [10 - (VERTEX_PICK_RADIUS + 2) * 0.1, 10 - 0.1, 20]);
+    expect(pick(geometry, [], ALL, camera(TOP), beyond)?.kind).toBe('edge');
+  });
+
+  it('does not take edges and vertices hidden behind faces', () => {
+    // From front, right and top, the bottom left edge at x = −10, z = 0 lies behind the middle of the front face.
+    const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
+    const hiddenEdgePoint = screen(iso, [-10, 0, 0]);
+    expect(picked(pick(geometry, [], ALL, camera(iso), hiddenEdgePoint))).toBe('face 12');
+    expect(picked(pick(geometry, [], new Set(['edge', 'vertex']), camera(iso), hiddenEdgePoint))).toBe('none');
+    const visibleEdgePoint = screen(iso, [10, 0, 20]);
+    expect(pick(geometry, [], ALL, camera(iso), visibleEdgePoint)?.kind).toBe('edge');
+  });
+
+  it('picks only the kinds asked for', () => {
+    const at = screen(TOP, [0, 10 - 0.3, 20]);
+    expect(picked(pick(geometry, [], new Set(['face']), camera(TOP), at))).toBe('face 11');
+    expect(pick(geometry, [], new Set(['vertex']), camera(TOP), at)).toBeNull();
+    expect(pick(geometry, [], new Set(), camera(TOP), at)).toBeNull();
+  });
+
+  it('takes a region over the face it lies on, and sketch curves before edges', () => {
+    const withSketch = geometryOf({
+      bodies: [body],
+      faces,
+      sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)],
+    });
+    expect(picked(pick(withSketch, [], ALL, camera(TOP), screen(TOP, [1, 1, 20])))).toBe('region 101');
+    expect(picked(pick(withSketch, [], ALL, camera(TOP), screen(TOP, [5.2, 0, 20])))).toBe('sketchCurve 103');
+    expect(picked(pick(withSketch, [], new Set(['face', 'edge']), camera(TOP), screen(TOP, [1, 1, 20])))).toBe(
+      'face 11',
+    );
+  });
+
+  it('takes a region in front of a face and not one behind it', () => {
+    const above = geometryOf({ bodies: [body], faces, sketches: [squareSketch(100, 101, [], 5, 30)] });
+    expect(picked(pick(above, [], ALL, camera(TOP), screen(TOP, [1, 1, 30])))).toBe('region 101');
+    const below = geometryOf({ bodies: [body], faces, sketches: [squareSketch(100, 101, [], 5, 10)] });
+    expect(picked(pick(below, [], ALL, camera(TOP), screen(TOP, [1, 1, 10])))).toBe('face 11');
+  });
+
+  const planes: BasePlaneShape[] = BASE_PLANES.map((view) => ({ view, halfSize: 40 }));
+
+  it('takes a base plane where nothing else is hit', () => {
+    const empty = geometryOf({});
+    expect(picked(pick(empty, planes, ALL, camera(TOP), screen(TOP, [30, 30, 0])))).toBe('basePlane Top');
+    expect(pick(empty, planes, ALL, camera(TOP), screen(TOP, [45, 45, 0]))).toBeNull();
+  });
+
+  it('takes a base plane over a face only near its border, and only if in front', () => {
+    const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric'), height: 200 };
+    const nearBorder = screen(iso, [39.9, -39.9, 0]);
+    const plate = cube([30, -45, -5], [45, -30, -1]);
+    const below = geometryOf({ bodies: [plate.body], faces: plate.faces });
+    // The plate lies below the Top plane: the plane's border is in front.
+    expect(pick(below, planes, ALL, camera(iso), nearBorder)?.kind).toBe('basePlane');
+    const inside = screen(iso, [35, -35, 0]);
+    expect(pick(below, planes, ALL, camera(iso), inside)?.kind).toBe('face');
+  });
+});
+
+describe('nearestMeshHit', () => {
+  it('skips meshes whose boxes the ray misses and finds the nearest triangle', () => {
+    const { body, faces } = cube([0, 0, 0], [1, 1, 1]);
+    const geometry = geometryOf({ bodies: [body], faces });
+    const ray = screenRay(TOP, VIEWPORT, 100, screen(TOP, [0.5, 0.5, 0]));
+    expect(nearestMeshHit(ray, geometry.faces)?.mesh.name).toBe(11);
+    const miss = screenRay(TOP, VIEWPORT, 100, screen(TOP, [5, 5, 0]));
+    expect(nearestMeshHit(miss, geometry.faces)).toBeNull();
+  });
+});
+
+describe('nearestPlaneHit', () => {
+  it('marks hits near the border and prefers them', () => {
+    const planes: BasePlaneShape[] = BASE_PLANES.map((view) => ({ view, halfSize: 40 }));
+    const ray = screenRay(TOP, VIEWPORT, 100, screen(TOP, [39.5, 0, 0]));
+    const hit = nearestPlaneHit(ray, planes, 0.1);
+    expect(hit?.shape.view.plane).toBe('Top');
+    expect(hit?.nearBorder).toBe(true);
+    const middle = nearestPlaneHit(screenRay(TOP, VIEWPORT, 100, screen(TOP, [20, 20, 0])), planes, 0.1);
+    expect(middle?.nearBorder).toBe(false);
+  });
+});

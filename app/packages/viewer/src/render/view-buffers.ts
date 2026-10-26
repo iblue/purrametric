@@ -1,0 +1,107 @@
+// The GPU's copy of a view (its faces, edges and regions with their slot states) and of the base planes.
+import type { BasePlane, NameId } from '@purrametric/protocol';
+
+import type { BasePlaneShape } from '../scene/base-planes';
+import { basePlaneCorners } from '../scene/base-planes';
+import type { ViewGeometry } from '../scene/view-geometry';
+import { SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
+import { SlotStateTexture, VertexBuffer } from './gpu-buffers';
+
+/** A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. */
+export class ViewBuffers {
+  readonly faces: VertexBuffer;
+  readonly lines: VertexBuffer;
+  readonly regions: VertexBuffer;
+  readonly states: SlotStateTexture;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.faces = new VertexBuffer(gl, 'corners');
+    this.lines = new VertexBuffer(gl, 'slotVertices');
+    this.regions = new VertexBuffer(gl, 'slotVertices');
+    this.states = new SlotStateTexture(gl);
+  }
+
+  /**
+   * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name).
+   *
+   * # Cost
+   * One upload of the corner records, edge and region vertices and slot states.
+   */
+  upload(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
+    this.faces.upload(geometry.corners, geometry.cornerCount);
+    this.lines.upload(geometry.lines, geometry.lineVertexCount);
+    this.regions.upload(geometry.regionVertices, geometry.regionVertexCount);
+    this.writeStates(geometry, codeOf);
+  }
+
+  /** Replaces the slot states of the uploaded geometry. */
+  writeStates(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
+    this.states.write(geometry.slots.count, (target) => {
+      geometry.slots.writeStates(target, codeOf);
+    });
+  }
+
+  /** Releases the GPU resources. */
+  dispose(): void {
+    this.faces.dispose();
+    this.lines.dispose();
+    this.regions.dispose();
+    this.states.dispose();
+  }
+}
+
+/** Writes a vertex of flat geometry: its position and slot. */
+function putVertex(out: Float32Array, vertex: number, position: readonly number[], slot: number): void {
+  out.set(position, vertex * SLOT_VERTEX_STRIDE);
+  out[vertex * SLOT_VERTEX_STRIDE + SLOT_VERTEX_SLOT] = slot;
+}
+
+/** The base planes on the GPU: fills and borders, one slot per plane. */
+export class PlaneBuffers {
+  readonly fills: VertexBuffer;
+  readonly borders: VertexBuffer;
+  readonly states: SlotStateTexture;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.fills = new VertexBuffer(gl, 'slotVertices');
+    this.borders = new VertexBuffer(gl, 'slotVertices');
+    this.states = new SlotStateTexture(gl);
+  }
+
+  /**
+   * Replaces the planes: two triangles and four border segments each; the states are those of `codeOf` (the emphasis
+   * code by plane).
+   *
+   * # Cost
+   * O(n) for n planes.
+   */
+  upload(shapes: readonly BasePlaneShape[], codeOf: (plane: BasePlane) => number): void {
+    const fillOrder = [0, 1, 2, 0, 2, 3] as const;
+    const borderOrder = [0, 1, 1, 2, 2, 3, 3, 0] as const;
+    const fills = new Float32Array(shapes.length * fillOrder.length * SLOT_VERTEX_STRIDE);
+    const borders = new Float32Array(shapes.length * borderOrder.length * SLOT_VERTEX_STRIDE);
+    shapes.forEach((shape, slot) => {
+      const corners = basePlaneCorners(shape);
+      fillOrder.forEach((corner, i) => {
+        putVertex(fills, slot * fillOrder.length + i, corners[corner], slot);
+      });
+      borderOrder.forEach((corner, i) => {
+        putVertex(borders, slot * borderOrder.length + i, corners[corner], slot);
+      });
+    });
+    this.fills.upload(fills, shapes.length * fillOrder.length);
+    this.borders.upload(borders, shapes.length * borderOrder.length);
+    this.states.write(shapes.length, (target) => {
+      shapes.forEach((shape, slot) => {
+        target[slot * SLOT_STATE_BYTES] = codeOf(shape.view.plane);
+      });
+    });
+  }
+
+  /** Releases the GPU resources. */
+  dispose(): void {
+    this.fills.dispose();
+    this.borders.dispose();
+    this.states.dispose();
+  }
+}
