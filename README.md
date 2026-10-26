@@ -1,33 +1,124 @@
 # purrametric
 
-Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basierten CAD-Kernel.
+purrametric ist ein parametrischer B-Rep-CAD-Kernel mit eigener Oberfläche im Browser. Ziel ist ein Kernel auf dem Niveau kommerzieller Kernel: Features mit Historie und stabilen Namen der Topologie (Topological Naming), exakte Geometrie, ein durchgehendes Toleranzmodell und bitgleiche Ergebnisse auf jeder Plattform, nativ wie in WebAssembly.
 
-## Inhalt
+Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Die geplante Architektur steht in [doc/planned-architecture](doc/planned-architecture/README.md); sie ist die Spezifikation, nach der implementiert wird.
 
-- [Schichtenmodell](schichtenmodell.md)
-- [Referenz aller Klassen und Methoden](referenz.md)
-- [Features](features.md)
-- [Historie und Topological Naming](naming.md)
-- [Operationen](operationen.md)
-- [Boolean](boolean.md)
-- [Blend](blend.md)
-- [Einprägen](einpraegen.md)
-- [Auswertung](auswertung.md)
-- [Face-Algorithmen](face-algorithmen.md)
-- [Orientierte Geometrie](orientierte-geometrie.md)
-- [Topologie](topologie.md)
-- [Sketch](sketch.md)
-- [Geometrische Algorithmen](geometrische-algorithmen.md)
-- [Geometrie](geometrie.md)
-- [NURBS](nurbs.md)
-- [Numerik](numerik.md)
-- [Toleranzmodell](toleranzen.md)
-- [Fehler](fehler.md)
-- [Trace](trace.md)
+## Stand
 
-Allgemein:
+Implementiert ist der erste durchgehende Weg:
 
-- [Tests](testen.md)
-- [Arena](arena.md)
-- [Cache](cache.md)
-- [Pseudocode](pseudocode.md)
+- **Sketch:** Punkte, Linien, Kreise und Bögen in einer Ebene, geometrische und bemaßende Constraints, ein deterministischer Solver, Trimmen und Teilen, Regionen und Profile.
+- **Extrude:** Regionen eines Sketches zu einem neuen Body extrudieren, mit Vorschau beim Ändern der Parameter.
+- **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
+- **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
+- **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
+- **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt und Variablen ansieht.
+
+Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
+
+## Aufbau
+
+```text
+kernel/                 Rust-Workspace, ein Crate pro Schicht (kernel/crates/<name>, Paket pm-<name>)
+  layers.toml           erlaubte Abhängigkeiten zwischen den Crates, von einem Test geprüft
+app/                    npm-Workspace der UI
+  packages/ui           React: Rahmen, Panels, Modi, Features, Sketcher, Debug-Tab
+  packages/store        Zustand der App und die Abläufe zwischen UI und Kernel, Zustand des Debuggers
+  packages/viewer       3D-Ansicht in WebGL 2, ohne React
+  packages/kernel-client Warteschlange und Transporte zum Kernel, DAP-Client des Debuggers
+  packages/protocol     aus Rust erzeugte Typen der Nachrichten und ihr Umschlag
+  apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge für Vite
+  e2e                   End-to-End-Tests mit Playwright
+doc/planned-architecture Architektur-Doku (Deutsch)
+tools/serve.py          rendert die Markdown-Doku als HTML
+```
+
+Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll) und die Transporte `wasm` und `server`.
+
+Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter einem lokalen HTTP-Server (`pm-server`). Die UI spricht mit beiden dasselbe Protokoll.
+
+## Voraussetzungen
+
+- **Rust** über [rustup](https://rustup.rs). `rust-toolchain.toml` legt die Version fest; rustup installiert sie samt Clippy, rustfmt und dem Target `wasm32-unknown-unknown` beim ersten Aufruf von `cargo`.
+- **Node** 26.12.1 (`.tool-versions`) mit **npm** 12.2.1 (`packageManager` in `app/package.json`).
+- **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), nur für den Debug-Tab.
+- **Python 3** mit dem Paket `markdown`, nur für `tools/serve.py`.
+
+Einmal die Abhängigkeiten der UI installieren:
+
+```sh
+cd app
+npm ci
+```
+
+## Starten
+
+Alle Befehle im Verzeichnis `app/`.
+
+**Mit dem Kernel als WebAssembly** (wie im fertigen Produkt):
+
+```sh
+npm run dev
+```
+
+Das baut den Kernel nach `apps/web/public/kernel/pm_wasm.wasm` und startet Vite. Die App läuft dann unter der Adresse, die Vite ausgibt (normalerweise http://localhost:5173).
+
+**Mit dem nativen Kernel**, z. B. um ihn im Terminal zu beobachten:
+
+```sh
+npm run dev:native
+```
+
+Das startet `pm-server` (Port 7001) und Vite zusammen. Die App muss mit `?kernel=http` geöffnet werden, z. B. http://localhost:5173/?kernel=http. Der Server protokolliert jede Anfrage im Terminal. Fängt die Grenze eines Features einen Bug des Kernels, schreibt er eine Reproduktionsdatei nach `/tmp/purrametric-bugs`, statt die Session zu beenden.
+
+**Mit dem Debugger:**
+
+```sh
+npm run dev:native -- --debug
+```
+
+Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App (wieder mit `?kernel=http`) zeigt der Tab `Debug` den Kernel: Breakpoints per Klick in den Rand des Quelltexts, Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Eine Datei öffnet man über das Pfadfeld über dem Quelltext, relativ zu `kernel/`, z. B. `crates/api/src/session.rs`.
+
+**Produktions-Build:**
+
+```sh
+npm run build
+```
+
+Das Ergebnis liegt in `apps/web/dist`.
+
+## Prüfen
+
+Vor jedem Commit müssen beide Seiten grün sein.
+
+Kernel, im Verzeichnis `kernel/`:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
+
+UI, im Verzeichnis `app/`:
+
+```sh
+npm run check   # TypeScript, oxlint, Prettier, Vitest
+npm run e2e     # End-to-End-Tests in Chromium, gegen beide Kernel
+```
+
+Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwright install chromium`.
+
+## Doku
+
+```sh
+python3 tools/serve.py
+```
+
+Das rendert alle Markdowns als HTML mit Live-Reload unter http://127.0.0.1:7001/. Der Port ist derselbe wie der von `pm-server`, also nicht gleichzeitig mit `npm run dev:native` starten. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md).
+
+## Mitarbeit
+
+Die Regeln für Code, Architektur, Sprache und Doku stehen in [AGENTS.md](AGENTS.md) (`CLAUDE.md` verweist darauf). Kurz: Alles im Code ist Englisch, die Doku ist Deutsch; jede öffentliche Funktion nennt ihre Verträge; jede Zahl ist eine benannte und erklärte Konstante; der Kernel rechnet deterministisch; Text für den Anwender kommt immer aus der i18n.

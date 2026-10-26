@@ -4,9 +4,9 @@
 
 # Aktuelle Phase
 
-Wir implementieren. Die Architektur-Doku ist die Spezifikation: Der Code folgt ihr, wo immer möglich, in Namen, Schichten, Verträgen und Algorithmen. Füllt der Code eine Lücke der Doku (z. B. einen fehlenden Konstruktor) oder weicht er begründet ab, steht die Begründung als Doc-Kommentar am Code; die Doku wird dafür nicht nachgezogen. Sie wird später aus dem Code erzeugt.
+Wir implementieren. Die Architektur-Doku (`doc/planned-architecture/`) ist die Spezifikation: Der Code folgt ihr, wo immer möglich, in Namen, Schichten, Verträgen und Algorithmen. Füllt der Code eine Lücke der Doku (z. B. einen fehlenden Konstruktor) oder weicht er begründet ab, steht die Begründung als Doc-Kommentar am Code; die Doku wird dafür nicht nachgezogen. Sie wird später aus dem Code erzeugt.
 
-Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Pseudocode in der Doku folgt weiter [pseudocode.md](pseudocode.md).
+Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Pseudocode in der Doku folgt weiter [pseudocode.md](doc/planned-architecture/pseudocode.md).
 
 **Alles im Code ist Englisch:** Bezeichner, Klassen, Attribute, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Kommentare, Doc-Kommentare, Meldungen von Lints und Tests, Commit-Messages. Die Doku (die Markdowns außerhalb des Codes) bleibt Deutsch. Der Code verweist nicht auf sie (keine Dateinamen, keine deutschen Abschnittstitel): Jeder Kommentar ist für sich verständlich, weil die Doku später aus dem Code entsteht. Deutsch im Code gibt es nur in den Wörterbüchern der i18n. Text, den der Anwender sieht, kommt immer aus der i18n, ohne Ausnahme. Auch in der Doku sind Bezeichner und die Kurzschreibweise von Namen in Tabellen englisch, z. B. (E1, Side, L1).
 
@@ -25,7 +25,7 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 - **Ein Crate pro Schicht bzw. Modul der Doku**, `kernel/crates/<name>`, Paketname `pm-<name>`: `features`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; darüber `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), `wasm` und `server` (die Transporte). Ein Crate hängt nur von Crates unter ihm ab; `kernel/layers.toml` legt die Reihenfolge fest, ein Test prüft sie.
 - **Abbildung des Pseudocodes:** `def x!` ist `fn x(&mut self)`, `def x?` ist `fn is_x(&self) -> bool` (oder `has_x`, wo das besser liest), `T?` ist `Option<T>`, `Shared<T>` ist `Arc<T>`, `value class` ist ein Typ mit `Copy`, `move` ist Übergabe als Wert, ein Konstruktor `new` ist `fn new`. Eine Extension ist ein Trait im Crate der höheren Schicht, benannt nach Schicht und Typ (z. B. `OrientedFaceRef` für die Extension von `FaceRef` in `oriented-geometry`); jedes Crate exportiert seine Extensions in einem `prelude`.
 - **Scheitern und Bugs:** Scheitern ist ein `Result` mit einem Fehler-Enum der Doku. Eine verletzte Vorbedingung bricht mit `assert!` und einer Erklärung ab; `pm_errors::Bug::raise` verwendet, wer dem Bug Art, Modul und Objekte mitgeben kann (ab der Topologie). Die Grenze am Feature fängt beides. Kein `unwrap` außerhalb von Tests; `expect` nur mit der Invariante, die es garantiert.
-- **Determinismus** nach [numerik.md](numerik.md#determinismus): keine Methoden von `f64` für `sqrt` und transzendente Funktionen (die kommen aus `pm-numerics`), kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
+- **Determinismus** nach [numerik.md](doc/planned-architecture/numerik.md#determinismus): keine Methoden von `f64` für `sqrt` und transzendente Funktionen (die kommen aus `pm-numerics`), kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
 - **Abhängigkeiten von außen** nur, wo sie eine Aufgabe besser lösen als eigener Code und keine Regel verletzen (z. B. `serde` für das Protokoll). Die Kern-Crates bis `features` kommen ohne aus, außer einer portablen Mathematik-Bibliothek für die transzendenten Funktionen.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` und `cargo test --workspace` sind vor jedem Commit grün.
 
@@ -52,7 +52,7 @@ Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Pr
 
 **Verträge:** Jede Methode nennt ihre Vorbedingungen (verletzt = Bug), Nachbedingungen und die Arten ihres Scheiterns (`Result`). Jede Klasse nennt ihre Invarianten und wer sie herstellt.
 
-**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine [realistische World](arena.md#realistische-world). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
+**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine [realistische World](doc/planned-architecture/arena.md#realistische-world). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
 
 **Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet.
 
@@ -80,7 +80,7 @@ Wir verwenden überall die neueste stabile Version, unabhängig davon, was auf d
 
 # Doku
 
-Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt. Einstiegspunkt ist README.md.
+Die Architektur-Doku liegt in `doc/planned-architecture/`, ihr Einstiegspunkt ist dort die README.md. Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt.
 
 # Format
 
