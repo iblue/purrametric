@@ -1,0 +1,206 @@
+//! Tests of regions, their names and profiles.
+
+use std::f64::consts::PI;
+
+use pm_naming::{Name, RegionSide};
+use pm_numerics::Vec3;
+
+use crate::edit::SketchEdit;
+use crate::error::SketchError;
+use crate::id::SketchObject;
+use crate::regions::Region;
+use crate::test_support::{SOLVED, build, circle_edits, created, halved_rectangle, line_edits, position, rectangle};
+
+/// The bounds of a region as (entity text, side).
+fn bounds(r: &Region) -> Vec<(String, RegionSide)> {
+    r.bounds.iter().map(|b| (b.entity.to_text(), b.side)).collect()
+}
+
+#[test]
+fn a_rectangle_bounds_one_region() {
+    let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    let r = &regions[0];
+    let left: Vec<(String, RegionSide)> = (4..8).map(|e| (c[e][0].to_text(), RegionSide::Left)).collect();
+    assert_eq!(bounds(r), left);
+    assert_eq!(r.loops.len(), 1);
+    assert_eq!(r.loops[0].segments.len(), 4);
+    assert_eq!(r.loops[0].corners.len(), 4);
+    assert!((r.loops[0].signed_area() - 50.0).abs() < 1e-9);
+    assert_eq!(
+        r.name.to_text(),
+        "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / \
+         Line 3 Left, Sketch 1 / Line 4 Left)›"
+    );
+}
+
+#[test]
+fn a_circle_bounds_a_disc_without_corners() {
+    let (s, _) = build(&circle_edits(0, 1.0, 2.0, 3.0));
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    assert_eq!(
+        bounds(&regions[0]),
+        vec![("Sketch 1 / Circle 1".to_string(), RegionSide::Left)]
+    );
+    let lane = &regions[0].loops[0];
+    assert_eq!(lane.segments.len(), 1);
+    assert!(lane.corners.is_empty());
+    assert!((lane.signed_area() - 9.0 * PI).abs() < 1e-9);
+}
+
+#[test]
+fn a_circle_in_a_rectangle_is_a_hole() {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(circle_edits(12, 5.0, 3.0, 2.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    let ring = regions.iter().find(|r| r.loops.len() == 2).expect("a ring");
+    assert!(bounds(ring).contains(&("Sketch 1 / Circle 1".to_string(), RegionSide::Right)));
+    assert_eq!(bounds(ring).len(), 5);
+    assert!(ring.loops[1].signed_area() < 0.0);
+    let disc = regions.iter().find(|r| r.loops.len() == 1).expect("a disc");
+    assert_eq!(
+        bounds(disc),
+        vec![("Sketch 1 / Circle 1".to_string(), RegionSide::Left)]
+    );
+    let total: f64 = ring.loops.iter().map(|l| l.signed_area()).sum();
+    assert!((total - (60.0 - 4.0 * PI)).abs() < 1e-9);
+}
+
+#[test]
+fn a_line_through_a_circle_gives_two_halves() {
+    let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
+    edits.extend(line_edits(2, -3.0, 0.5, 3.0, 0.5));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    let sides: Vec<Vec<(String, RegionSide)>> = regions.iter().map(bounds).collect();
+    let circle = ("Sketch 1 / Circle 1".to_string(), RegionSide::Left);
+    // Bounds are sorted by name, and lines come before circles.
+    assert!(sides.contains(&vec![
+        ("Sketch 1 / Line 1".to_string(), RegionSide::Left),
+        circle.clone()
+    ]));
+    assert!(sides.contains(&vec![("Sketch 1 / Line 1".to_string(), RegionSide::Right), circle]));
+    let total: f64 = regions.iter().map(|r| r.loops[0].signed_area()).sum();
+    assert!((total - 4.0 * PI).abs() < 1e-9);
+    assert!(regions.iter().all(|r| r.loops[0].segments.len() == 2));
+}
+
+#[test]
+fn touching_circles_give_two_discs() {
+    let mut edits = circle_edits(0, -1.0, 0.0, 1.0);
+    edits.extend(circle_edits(2, 1.0, 0.0, 1.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    for r in &regions {
+        assert_eq!(r.loops.len(), 1);
+        assert_eq!(r.bounds.len(), 1);
+        assert!((r.loops[0].signed_area() - PI).abs() < 1e-9);
+    }
+    // A circle inside another touching it: the inner disc and the crescent.
+    let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
+    edits.extend(circle_edits(2, 1.0, 0.0, 1.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    let crescent = regions.iter().find(|r| r.bounds.len() == 2).expect("a crescent");
+    assert!((crescent.loops[0].signed_area() - 3.0 * PI).abs() < 1e-9);
+}
+
+#[test]
+fn a_line_sticking_out_of_a_rectangle_is_a_bridge() {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.extend(line_edits(12, 10.0, 5.0, 14.0, 9.0));
+    edits.push(SketchEdit::MergePoints {
+        keep: created(2, 0),
+        remove: created(12, 0),
+    });
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].bounds.len(), 4);
+}
+
+#[test]
+fn region_names_survive_a_change_of_dimensions() {
+    let (s, c) = halved_rectangle();
+    let before: Vec<Name> = s.regions().expect("regions").into_iter().map(|r| r.name).collect();
+    assert_eq!(before.len(), 2);
+    let wider = s.set_value(&c[15][0], 16.0).expect("solves");
+    assert!((position(&wider, &c[1][0]).x - position(&wider, &c[0][0]).x - 16.0).abs() < SOLVED);
+    let after: Vec<Name> = wider.regions().expect("regions").into_iter().map(|r| r.name).collect();
+    assert_eq!(before, after);
+    assert!(matches!(wider.object(&c[15][0]), Ok(SketchObject::Constraint(_))));
+}
+
+#[test]
+fn neighbouring_regions_merge_into_one_profile() {
+    let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
+    edits.extend(line_edits(2, -3.0, 0.5, 3.0, 0.5));
+    let (s, _) = build(&edits);
+    let names: Vec<Name> = s.regions().expect("regions").into_iter().map(|r| r.name).collect();
+    let profiles = s.profiles(&names).expect("profiles");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].regions, names);
+    assert_eq!(profiles[0].loops.len(), 1);
+    let lane = &profiles[0].loops[0];
+    assert_eq!(lane.segments.len(), 1);
+    assert!(lane.corners.is_empty());
+    assert!((lane.signed_area() - 4.0 * PI).abs() < 1e-9);
+    let one = s.profiles(&names[..1]).expect("profiles");
+    assert_eq!(one[0].loops[0].segments.len(), 2);
+    let other = Name::numbered(None, pm_naming::Token::Extrude, 1);
+    assert_eq!(
+        s.profiles(std::slice::from_ref(&other)).err(),
+        Some(SketchError::Unknown(other))
+    );
+}
+
+#[test]
+fn a_halved_rectangle_is_one_profile_with_four_corners() {
+    let (s, _) = halved_rectangle();
+    let names: Vec<Name> = s.regions().expect("regions").into_iter().map(|r| r.name).collect();
+    let profiles = s.profiles(&names).expect("profiles");
+    assert_eq!(profiles.len(), 1);
+    let lane = &profiles[0].loops[0];
+    assert_eq!(lane.segments.len(), 4);
+    assert_eq!(lane.corners[0], Vec3::ZERO);
+    assert!((lane.signed_area() - 60.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_ring_with_its_disc_is_one_profile_without_a_hole() {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(circle_edits(12, 5.0, 3.0, 2.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    let names: Vec<Name> = regions.iter().map(|r| r.name.clone()).collect();
+    let both = s.profiles(&names).expect("profiles");
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].loops.len(), 1);
+    let ring = regions.iter().find(|r| r.loops.len() == 2).expect("a ring");
+    let alone = s.profiles(std::slice::from_ref(&ring.name)).expect("profiles");
+    assert_eq!(alone[0].loops.len(), 2);
+}
+
+#[test]
+fn trimming_the_overhangs_of_a_line_keeps_the_halves() {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.extend(line_edits(12, 5.0, -2.0, 5.0, 7.0));
+    let (s, c) = build(&edits);
+    // The overhanging ends are bridges: the line halves the rectangle before and after trimming them.
+    assert_eq!(s.regions().expect("regions").len(), 2);
+    let trimmed = s.trim(&c[14][0], Vec3::new(5.0, -1.5, 0.0)).expect("trims");
+    let trimmed = trimmed.trim(
+        &trimmed.entities().last().expect("the piece").1.name.clone(),
+        Vec3::new(5.0, 6.5, 0.0),
+    );
+    let regions = trimmed.expect("trims").regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    assert!(regions.iter().all(|r| (r.loops[0].signed_area() - 25.0).abs() < 1e-6));
+}

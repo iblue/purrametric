@@ -1,0 +1,172 @@
+//! Loops of pieces of entities: the boundaries of regions and profiles, with the area they enclose.
+
+use pm_geometry::{Curve, CurveEval};
+use pm_naming::Name;
+use pm_numerics::{Box3, Vec3};
+
+use crate::order::{Departure, departure};
+
+/// A piece of an entity in a loop.
+///
+/// Invariant: t0 < t1, and the range lies in the range of the entity's curve (for a circle up to a multiple of the
+/// period). Established by `regions` and `profiles`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchSegment {
+    /// The curve of the entity in the coordinates of the sketch (z = 0).
+    pub curve: Curve,
+    /// Start of the range.
+    pub t0: f64,
+    /// End of the range.
+    pub t1: f64,
+    /// The loop runs through the curve from t1 to t0.
+    pub reversed: bool,
+    /// The name of the entity the piece comes from; it becomes the name of the edge.
+    pub entity: Name,
+}
+
+/// A closed loop: segments in the direction of travel, the area to their left.
+///
+/// Invariant: `corners[i]` is the point at the start of `segments[i]` (the node of the regions, bit for bit);
+/// `corners` is empty exactly for a loop of one segment on a closed curve. Established by `regions` and `profiles`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchLoop {
+    /// The segments in the direction of travel.
+    pub segments: Vec<SketchSegment>,
+    /// The point at the start of each segment; empty for a loop of one segment on a closed curve.
+    pub corners: Vec<Vec3>,
+}
+
+impl SketchSegment {
+    /// The parameter at the start of the segment in the direction of travel.
+    pub fn start_parameter(&self) -> f64 {
+        if self.reversed { self.t1 } else { self.t0 }
+    }
+
+    /// The parameter at the end of the segment in the direction of travel.
+    pub fn end_parameter(&self) -> f64 {
+        if self.reversed { self.t0 } else { self.t1 }
+    }
+
+    /// A box that surely contains the segment.
+    pub fn bounding_box(&self) -> Box3 {
+        self.curve.bounding_box(self.t0, self.t1)
+    }
+
+    /// How the segment leaves its start.
+    pub(crate) fn departure(&self) -> Departure {
+        departure(&self.curve, self.start_parameter(), !self.reversed)
+    }
+
+    /// How the segment, reversed, leaves its end: the direction it arrives from.
+    pub(crate) fn return_departure(&self) -> Departure {
+        departure(&self.curve, self.end_parameter(), self.reversed)
+    }
+
+    /// ½ ∫ (x dy − y dx) over the segment in the direction of travel, in closed form: ½ (A × B) for a line from A to
+    /// B; ½ (o × (B − A) + σ·a·b·(t1 − t0)) for a circle or an ellipse with centre o and half axes a and b, σ = 1 if
+    /// it runs counterclockwise seen from +z.
+    pub(crate) fn area(&self) -> f64 {
+        let (a, b) = (self.curve.eval(self.t0), self.curve.eval(self.t1));
+        let conic = |center: Vec3, x: Vec3, y: Vec3, axes: f64| {
+            let sigma = x.cross(y).z;
+            center.cross(b - a).z + sigma * axes * (self.t1 - self.t0)
+        };
+        let forward = 0.5
+            * match &self.curve {
+                Curve::Line(_) => a.cross(b).z,
+                Curve::Circle(c) => {
+                    let f = c.frame();
+                    conic(f.origin(), f.x(), f.y(), c.radius() * c.radius())
+                }
+                Curve::Ellipse(e) => {
+                    let f = e.frame();
+                    conic(f.origin(), f.x(), f.y(), e.major() * e.minor())
+                }
+            };
+        if self.reversed { -forward } else { forward }
+    }
+}
+
+impl SketchLoop {
+    /// The signed area: positive if the loop runs counterclockwise seen from +z.
+    ///
+    /// # Cost
+    /// O(segments), closed forms.
+    pub fn signed_area(&self) -> f64 {
+        self.segments.iter().map(SketchSegment::area).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{PI, TAU};
+
+    use pm_geometry::{Circle, Ellipse, Frame, Line};
+
+    use super::*;
+    use crate::test_support::sketch_name;
+
+    fn segment(curve: Curve, t0: f64, t1: f64, reversed: bool) -> SketchSegment {
+        SketchSegment {
+            curve,
+            t0,
+            t1,
+            reversed,
+            entity: sketch_name(),
+        }
+    }
+
+    fn line(a: Vec3, b: Vec3) -> SketchSegment {
+        let d = b - a;
+        let length = d.length();
+        segment(Curve::Line(Line::new(a, d * (1.0 / length))), 0.0, length, false)
+    }
+
+    #[test]
+    fn a_square_counterclockwise_has_positive_area() {
+        let p = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 3.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+        ];
+        let square = SketchLoop {
+            segments: (0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect(),
+            corners: p.to_vec(),
+        };
+        assert!((square.signed_area() - 6.0).abs() < 1e-12);
+        let reversed = SketchLoop {
+            segments: square
+                .segments
+                .iter()
+                .map(|s| SketchSegment {
+                    reversed: true,
+                    ..s.clone()
+                })
+                .collect(),
+            corners: Vec::new(),
+        };
+        assert!((reversed.signed_area() + 6.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn circles_and_ellipses_have_their_area_off_the_origin() {
+        let frame = Frame::new(Vec3::new(3.0, -1.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = segment(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, false);
+        assert!((circle.area() - 4.0 * PI).abs() < 1e-12);
+        let clockwise = Frame::new(Vec3::new(3.0, -1.0, 0.0), -Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = segment(Curve::Circle(Circle::new(clockwise, 2.0)), 0.0, TAU, false);
+        assert!((circle.area() + 4.0 * PI).abs() < 1e-12);
+        let ellipse = segment(Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)), 0.0, TAU, true);
+        assert!((ellipse.area() + 3.0 * PI).abs() < 1e-12);
+        // A half disc: the arc and its chord.
+        let half = SketchLoop {
+            segments: vec![
+                segment(Curve::Circle(Circle::new(frame, 2.0)), 0.0, PI, false),
+                line(Vec3::new(1.0, -1.0, 0.0), Vec3::new(5.0, -1.0, 0.0)),
+            ],
+            corners: Vec::new(),
+        };
+        assert!((half.signed_area() - 2.0 * PI).abs() < 1e-12);
+    }
+}

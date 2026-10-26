@@ -1,0 +1,308 @@
+//! Profiles for features: the boundary of chosen regions as loops, so that extrude, revolve, sweep and loft do not
+//! each write it again.
+//!
+//! 1. **Regions:** the regions of the sketch for the names.
+//! 2. **Neighbours:** two chosen regions are neighbours if they share an edge: a segment of the same entity over the
+//!    same range, in opposite directions, compared exactly because both come from the same edge. Regions that touch
+//!    only at a node are no neighbours; together they would give a face that touches itself in a point. Profiles are
+//!    the connected components.
+//! 3. **Common boundary:** every segment that occurs in opposite direction in another region of the profile goes with
+//!    its counterpart: the line between two chosen halves, the boundary of a hole whose inside is chosen too.
+//! 4. **Loops:** the remaining segments join at their corners. Where several begin at a corner (regions of the profile
+//!    also touch there), the loop goes on with the one that turns most to the left, by the order of the regions.
+//! 5. **Joining:** two consecutive segments of the same entity whose ranges meet at the corner, in the same direction,
+//!    with no other segment beginning there, become one segment and the corner goes. A rectangle halved by a line
+//!    whose halves are both chosen has four corners again; a circle with both halves chosen is one segment again.
+//! 6. **Order:** the loop of positive area is the outer contour and comes first, the holes after it by their first
+//!    corner (x, then y). Every loop begins at its lexicographically smallest corner, so the same regions give the
+//!    same loops however they were chosen.
+//! 7. **Minimum size:** a segment shorter than the minimum size would give an edge every later operation fails on.
+//!    Checked here and not in the regions, so a sketch with a tiny piece still shows its regions; only the feature
+//!    that uses it fails.
+//!
+//! A profile is connected and therefore has exactly one outer contour; its loops do not intersect and nest
+//! correctly, because they are boundaries of areas of the arrangement. That is the precondition of the planar sheet,
+//! which does not check it itself.
+//!
+//! **Cost:** O(s²) comparisons for s segments of the chosen regions (a profile has few segments), O(s) for tracing
+//! and joining, one length per segment.
+
+use std::cmp::Ordering;
+
+use pm_geometry::{CurveEval, unroll};
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, same_parameter};
+
+use crate::error::SketchError;
+use crate::graph::Sets;
+use crate::loops::{SketchLoop, SketchSegment};
+use crate::order::counterclockwise;
+use crate::regions::Region;
+use crate::sketch::Sketch;
+
+/// The boundary of connected chosen regions.
+///
+/// Invariant: `loops[0]` is the outer contour (counterclockwise seen from +z), the further loops are holes
+/// (clockwise); the area lies left of every loop; `regions` is sorted by name. Established by [`Sketch::profiles`].
+#[derive(Clone, Debug)]
+pub struct SketchProfile {
+    /// The outer contour first, then the holes.
+    pub loops: Vec<SketchLoop>,
+    /// The regions the profile consists of, sorted by name, as the sources of the names of the caps.
+    pub regions: Vec<Name>,
+}
+
+/// A segment of a region with the corners at its start and end; both empty on a closed curve without corners.
+#[derive(Clone)]
+struct Piece {
+    segment: SketchSegment,
+    start: Option<Vec3>,
+    end: Option<Vec3>,
+}
+
+/// True if `a` and `b` are the same edge passed in opposite directions.
+fn opposite(a: &SketchSegment, b: &SketchSegment) -> bool {
+    a.entity == b.entity && a.t0 == b.t0 && a.t1 == b.t1 && a.reversed != b.reversed
+}
+
+/// The pieces of the loops of a region, each with the corners at its ends.
+fn pieces(region: &Region) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for lane in &region.loops {
+        let n = lane.segments.len();
+        for (i, segment) in lane.segments.iter().enumerate() {
+            out.push(Piece {
+                segment: segment.clone(),
+                start: lane.corners.get(i).copied(),
+                end: lane.corners.get((i + 1) % n).copied(),
+            });
+        }
+    }
+    out
+}
+
+impl Sketch {
+    /// Joins neighbouring regions among `regions` into profiles; their common boundary goes. Per profile the loops of
+    /// pieces of entities with their corners, in the coordinates of the sketch (see the module). Sorted by the smallest
+    /// name of their regions.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] if a name is no region of this sketch; [`SketchError::BelowMinimumSize`] with the
+    /// entities of the segments shorter than the minimum size; those of [`Sketch::regions`].
+    ///
+    /// # Cost
+    /// See the module, plus [`Sketch::regions`].
+    pub fn profiles(&self, regions: &[Name]) -> Result<Vec<SketchProfile>, SketchError> {
+        let all = self.regions()?;
+        let mut chosen: Vec<usize> = Vec::new();
+        for name in regions {
+            let i = all
+                .iter()
+                .position(|r| &r.name == name)
+                .ok_or_else(|| SketchError::Unknown(name.clone()))?;
+            chosen.push(i);
+        }
+        chosen.sort();
+        chosen.dedup();
+        let pieces_of: Vec<Vec<Piece>> = chosen.iter().map(|&i| pieces(&all[i])).collect();
+        let mut sets = Sets::new(chosen.len());
+        for a in 0..chosen.len() {
+            for b in a + 1..chosen.len() {
+                let neighbours = pieces_of[a]
+                    .iter()
+                    .any(|x| pieces_of[b].iter().any(|y| opposite(&x.segment, &y.segment)));
+                if neighbours {
+                    sets.union(a, b);
+                }
+            }
+        }
+        let mut profiles = Vec::new();
+        for root in 0..chosen.len() {
+            if sets.find(root) != root {
+                continue;
+            }
+            let members: Vec<usize> = (0..chosen.len()).filter(|&m| sets.find(m) == root).collect();
+            let mut remaining: Vec<Piece> = Vec::new();
+            for &m in &members {
+                for p in &pieces_of[m] {
+                    let shared = members
+                        .iter()
+                        .filter(|&&o| o != m)
+                        .any(|&o| pieces_of[o].iter().any(|q| opposite(&p.segment, &q.segment)));
+                    if !shared {
+                        remaining.push(p.clone());
+                    }
+                }
+            }
+            let mut loops = trace(remaining)?;
+            for lane in &mut loops {
+                join(lane);
+                rotate(lane);
+            }
+            let (outer, mut holes): (Vec<SketchLoop>, Vec<SketchLoop>) =
+                loops.into_iter().partition(|l| l.signed_area() > 0.0);
+            assert_eq!(outer.len(), 1, "a connected profile has exactly one outer contour");
+            holes.sort_by(|a, b| lexicographic(first_point(a), first_point(b)));
+            let loops: Vec<SketchLoop> = outer.into_iter().chain(holes).collect();
+            let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+            let mut short: Vec<Name> = loops
+                .iter()
+                .flat_map(|l| &l.segments)
+                .filter(|s| {
+                    s.curve
+                        .length(s.t0, s.t1)
+                        .expect("lines and circles have their length in closed form")
+                        < minimum
+                })
+                .map(|s| s.entity.clone())
+                .collect();
+            if !short.is_empty() {
+                short.sort();
+                short.dedup();
+                return Err(SketchError::BelowMinimumSize(short));
+            }
+            let mut names: Vec<Name> = members.iter().map(|&m| all[chosen[m]].name.clone()).collect();
+            names.sort();
+            profiles.push(SketchProfile { loops, regions: names });
+        }
+        profiles.sort_by(|a, b| a.regions[0].cmp(&b.regions[0]));
+        Ok(profiles)
+    }
+}
+
+/// Step 4: the loops the pieces form at their corners.
+fn trace(pieces: Vec<Piece>) -> Result<Vec<SketchLoop>, SketchError> {
+    let mut used = vec![false; pieces.len()];
+    let mut loops = Vec::new();
+    for first in 0..pieces.len() {
+        if used[first] {
+            continue;
+        }
+        used[first] = true;
+        if pieces[first].start.is_none() {
+            loops.push(SketchLoop {
+                segments: vec![pieces[first].segment.clone()],
+                corners: Vec::new(),
+            });
+            continue;
+        }
+        let mut lane = vec![first];
+        loop {
+            let current = &pieces[*lane.last().expect("a loop has a piece")];
+            let corner = current.end.expect("a piece with a start corner has an end corner");
+            let candidates: Vec<usize> = (0..pieces.len())
+                .filter(|&k| pieces[k].start == Some(corner) && (k == first || !used[k]))
+                .collect();
+            let next = match candidates.as_slice() {
+                [] => panic!("the boundary of regions is closed at every corner"),
+                [only] => *only,
+                _ => {
+                    let mut departures = vec![current.segment.return_departure()];
+                    departures.extend(candidates.iter().map(|&k| pieces[k].segment.departure()));
+                    let order = counterclockwise(&departures).map_err(|(i, j)| {
+                        let entity = |x: usize| {
+                            if x == 0 {
+                                current.segment.entity.clone()
+                            } else {
+                                pieces[candidates[x - 1]].segment.entity.clone()
+                            }
+                        };
+                        SketchError::IntersectionFailed {
+                            a: entity(i),
+                            b: entity(j),
+                        }
+                    })?;
+                    let at = order
+                        .iter()
+                        .position(|&x| x == 0)
+                        .expect("the arriving piece is ordered");
+                    candidates[order[(at + order.len() - 1) % order.len()] - 1]
+                }
+            };
+            if next == first {
+                break;
+            }
+            used[next] = true;
+            lane.push(next);
+        }
+        loops.push(SketchLoop {
+            segments: lane.iter().map(|&k| pieces[k].segment.clone()).collect(),
+            corners: lane.iter().map(|&k| pieces[k].start.expect("a corner")).collect(),
+        });
+    }
+    Ok(loops)
+}
+
+/// True if segment `b` continues `a` on the same entity in the same direction, their ranges meeting (for a closed
+/// curve up to a multiple of the period).
+fn continues(a: &SketchSegment, b: &SketchSegment) -> bool {
+    if a.entity != b.entity || a.reversed != b.reversed {
+        return false;
+    }
+    let (end, start) = if a.reversed { (a.t0, b.t1) } else { (a.t1, b.t0) };
+    let start = match a.curve.period() {
+        Some(p) => unroll(start, end, p),
+        None => start,
+    };
+    same_parameter(end, start)
+}
+
+/// `a` followed by `b` as one segment.
+fn joined(a: &SketchSegment, b: &SketchSegment) -> SketchSegment {
+    let length = b.t1 - b.t0;
+    let (t0, t1) = if a.reversed {
+        (a.t0 - length, a.t1)
+    } else {
+        (a.t0, a.t1 + length)
+    };
+    SketchSegment { t0, t1, ..a.clone() }
+}
+
+/// Step 5: joins consecutive segments of the same entity at corners where no other segment of the loop begins.
+fn join(lane: &mut SketchLoop) {
+    let mut i = 0;
+    while lane.segments.len() > 1 && i < lane.segments.len() {
+        let next = (i + 1) % lane.segments.len();
+        let alone = lane.corners.is_empty() || lane.corners.iter().filter(|&&c| c == lane.corners[next]).count() == 1;
+        if alone && continues(&lane.segments[i], &lane.segments[next]) {
+            let one = joined(&lane.segments[i], &lane.segments[next]);
+            lane.segments[i] = one;
+            lane.segments.remove(next);
+            lane.corners.remove(next);
+            if next < i {
+                i -= 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if lane.segments.len() == 1 && lane.segments[0].curve.period().is_some() {
+        lane.corners.clear();
+    }
+}
+
+/// Step 6: lets the loop begin at its lexicographically smallest corner.
+fn rotate(lane: &mut SketchLoop) {
+    let Some(smallest) = (0..lane.corners.len()).min_by(|&a, &b| lexicographic(lane.corners[a], lane.corners[b]))
+    else {
+        return;
+    };
+    lane.corners.rotate_left(smallest);
+    lane.segments.rotate_left(smallest);
+}
+
+/// The first corner, or the start of the only segment of a loop without corners.
+fn first_point(lane: &SketchLoop) -> Vec3 {
+    match lane.corners.first() {
+        Some(&c) => c,
+        None => {
+            let s = &lane.segments[0];
+            s.curve.eval(s.start_parameter())
+        }
+    }
+}
+
+/// Points compared by x, then y.
+fn lexicographic(a: Vec3, b: Vec3) -> Ordering {
+    a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
+}

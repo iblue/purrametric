@@ -1,0 +1,385 @@
+//! Regions: the connected areas of the plane that the entities of a sketch bound without one running through them.
+//!
+//! The usual method for an arrangement of curves: the curves cut at their intersections into a plane graph
+//! ([`crate::graph`], steps 1–5), the edges ordered at every node by their angle, and the boundaries of the areas
+//! traced as cycles, every area to the left of its boundary. Then:
+//!
+//! 6. **Order at the nodes:** counterclockwise by the tangent leaving the node; on a tie within the angular
+//!    resolution by signed curvature; curves equal in both touch to second order: `IntersectionFailed`.
+//! 7. **Cycles:** every edge has two sides. From every side not yet visited, in the order of the edges, a cycle is
+//!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
+//!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
+//! 8. **Orientation:** the signed area of every cycle in closed form. Positive: the outer contour of a bounded area.
+//!    Negative: the outer boundary of a connected component of the graph, seen from outside.
+//! 9. **Nesting:** every negative cycle is a hole of the smallest positive cycle of another component that contains
+//!    it; in none, it bounds the unbounded area and goes. Containment is tested at the middle of an edge of the
+//!    negative cycle by a ray towards +x that counts the crossings of the candidate with sign (upwards +1, downwards
+//!    −1): 1 inside, 0 outside. If the ray meets a node, touches an edge or crosses one within the linear resolution
+//!    of the point, the middle of the next edge is taken. Two components never intersect, so the cycles nest.
+//! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge.
+//! 11. **Bounds:** every entity of every edge with the side the region lies on, seen in its direction.
+//! 12. **Names:** `Region(sketch)` with a link `Twin` whose key is `Evidence::Bounded(bounds)`; regions with equal
+//!     bounds are ranked by their box, and all regions share one split group of their keys and boxes.
+//!
+//! Every decision about position falls with the linear resolution, which matches the planar sheet that is built from
+//! a profile and lies an order of magnitude above the sketch resolution a solved sketch satisfies: a point with
+//! `PointOnCurve` lies surely on its curve.
+//!
+//! **Cost** for n entities, k intersection points and e edges: O(n log n) for the candidates, one intersection per
+//! candidate pair (closed forms for lines and circles, about 1 µs), O(e log e) for the order at the nodes, O(e) for
+//! the tracing, per negative cycle a ray per candidate. A sketch of 50 entities takes well under 1 ms. The lists of
+//! curves, points, edges and cycles are allocated per call; regions are computed after a solve, not while dragging.
+//!
+//! Rejected: a ray with parity per region instead of tracing (it says whether a point lies in an area, not which
+//! edges bound it); regions only from closed chains of shared points (a line through a circle would give no halves,
+//! which is exactly what users draw to divide a profile); rejecting entities on each other (drawing a line twice is a
+//! common slip, and as one edge it does no harm); keeping bridges as slits (an extrusion would make a wall of no
+//! thickness from them).
+
+use std::cmp::Ordering;
+use std::sync::Arc;
+
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, CurveEval, Line};
+use pm_naming::{Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, RegionSide, SplitGroup, Token};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
+
+use crate::error::SketchError;
+use crate::graph::{Arrangement, Sets};
+use crate::loops::{SketchLoop, SketchSegment};
+use crate::order::{counterclockwise, departure};
+use crate::sketch::Sketch;
+
+/// Factor of the overshoot of the ray of the containment test beyond the box of the candidate, in linear
+/// resolutions: twice the tolerance of the intersection, so that no crossing within the tolerance lies at the end of
+/// the ray.
+const RAY_OVERSHOOT_FACTOR: f64 = 2.0;
+
+/// A region of a planar sketch: a connected area bounded by its entities.
+///
+/// Invariant: `loops[0]` is the outer contour, counterclockwise seen from +z; the further loops are the holes,
+/// clockwise; every loop has the area to its left. `bounds` is sorted like `Evidence::Bounded`. Established by
+/// [`Sketch::regions`].
+#[derive(Clone, Debug)]
+pub struct Region {
+    /// `Region(Sketch 1) ‹Sketch 1: Twin, Bounded(…)›`.
+    pub name: Name,
+    /// The bounding entities with the side the region lies on, those of the holes included; sorted by entity, then
+    /// side.
+    pub bounds: Vec<Bound>,
+    /// The boundary: the outer contour, then the holes. One segment per edge of the graph, also where an entity runs
+    /// on at a node.
+    pub loops: Vec<SketchLoop>,
+    /// The box of the outer contour, in the coordinates of the sketch.
+    pub bounding_box: Box3,
+}
+
+/// A cycle of sides of edges: dart 2·e runs edge e in its direction, dart 2·e + 1 against it.
+struct Cycle {
+    darts: Vec<usize>,
+    lane: SketchLoop,
+    area: f64,
+    component: usize,
+    bounding_box: Box3,
+}
+
+impl Sketch {
+    /// The regions of the solved sketch (see the module), sorted by name. Point entities and construction geometry
+    /// bound nothing.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
+    /// [`SketchError::IntersectionFailed`] if an intersection fails or two curves touch at a node to second order;
+    /// [`SketchError::Crowded`] for chains of close points.
+    ///
+    /// # Cost
+    /// See the module.
+    pub fn regions(&self) -> Result<Vec<Region>, SketchError> {
+        let arrangement = self.arrangement()?;
+        let cycles = cycles(&arrangement)?;
+        let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+        for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| c.area <= 0.0) {
+            let mut container: Option<usize> = None;
+            for (p, positive) in cycles.iter().enumerate().filter(|(_, c)| c.area > 0.0) {
+                if positive.component == negative.component || !contains(positive, negative) {
+                    continue;
+                }
+                if container.is_none_or(|c| positive.area < cycles[c].area) {
+                    container = Some(p);
+                }
+            }
+            if let Some(c) = container {
+                holes[c].push(n);
+            }
+        }
+        let mut regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)> = Vec::new();
+        for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.area > 0.0) {
+            let members: Vec<&Cycle> = std::iter::once(outer)
+                .chain(holes[p].iter().map(|&h| &cycles[h]))
+                .collect();
+            let mut bounds = Vec::new();
+            for cycle in &members {
+                for &d in &cycle.darts {
+                    let (edge, forward) = (&arrangement.edges[d / 2], d.is_multiple_of(2));
+                    let side = |along: bool| if along { RegionSide::Left } else { RegionSide::Right };
+                    bounds.push(Bound {
+                        entity: arrangement.curves[edge.curve].name.clone(),
+                        side: side(forward),
+                    });
+                    for &(other, same) in &edge.others {
+                        bounds.push(Bound {
+                            entity: arrangement.curves[other].name.clone(),
+                            side: side(forward == same),
+                        });
+                    }
+                }
+            }
+            let Evidence::Bounded(bounds) = Evidence::bounded(bounds) else {
+                unreachable!("Evidence::bounded builds bounds");
+            };
+            let loops = members.iter().map(|c| c.lane.clone()).collect();
+            regions.push((bounds, loops, outer.bounding_box));
+        }
+        Ok(self.named(regions))
+    }
+
+    /// Step 12: names the regions and sorts them by name.
+    fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)>) -> Vec<Region> {
+        let base = Name::created(self.name().clone(), Token::Region, Vec::new());
+        let boxes: Vec<Box3> = regions.iter().map(|r| r.2).collect();
+        let keys: Vec<Key> = (0..regions.len())
+            .map(|i| {
+                let same: Vec<usize> = (0..regions.len()).filter(|&j| regions[j].0 == regions[i].0).collect();
+                let (rank, ambiguous) = if same.len() == 1 {
+                    (NO_RANK, false)
+                } else {
+                    let mut ordered = same.clone();
+                    ordered.sort_by(|&a, &b| lexicographic(&boxes[a], &boxes[b]).then(a.cmp(&b)));
+                    let position = ordered.iter().position(|&j| j == i).expect("a member of its group");
+                    let rank = FIRST_NUMBER + u32::try_from(position).expect("fewer than u32::MAX regions");
+                    let ambiguous = same.iter().any(|&j| j != i && alike(&boxes[i], &boxes[j]));
+                    (rank, ambiguous)
+                };
+                Key {
+                    evidence: Evidence::Bounded(regions[i].0.clone()),
+                    rank,
+                    ambiguous,
+                }
+            })
+            .collect();
+        let group = Arc::new(SplitGroup {
+            keys: keys.clone(),
+            boxes: boxes.clone(),
+        });
+        let mut named: Vec<Region> = regions
+            .into_iter()
+            .zip(keys)
+            .map(|((bounds, loops, bounding_box), key)| Region {
+                name: Name::linked(
+                    base.clone(),
+                    Link {
+                        kind: LinkKind::Twin,
+                        feature: self.name().clone(),
+                        key,
+                        group: Some(Arc::clone(&group)),
+                    },
+                ),
+                bounds,
+                loops,
+                bounding_box,
+            })
+            .collect();
+        named.sort_by(|a, b| a.name.cmp(&b.name));
+        named
+    }
+}
+
+/// Boxes compared lexicographically by (min.x, min.y, min.z, max.x, max.y, max.z), exactly.
+fn lexicographic(a: &Box3, b: &Box3) -> Ordering {
+    let key = |x: &Box3| [x.min.x, x.min.y, x.min.z, x.max.x, x.max.y, x.max.z];
+    let (ka, kb) = (key(a), key(b));
+    ka.iter()
+        .zip(&kb)
+        .map(|(x, y)| x.total_cmp(y))
+        .find(|o| o.is_ne())
+        .unwrap_or(Ordering::Equal)
+}
+
+/// True if two boxes agree in all six numbers within the linear resolution.
+fn alike(a: &Box3, b: &Box3) -> bool {
+    let close = |x: Vec3, y: Vec3| {
+        (x.x - y.x).abs() <= LINEAR_RESOLUTION
+            && (x.y - y.y).abs() <= LINEAR_RESOLUTION
+            && (x.z - y.z).abs() <= LINEAR_RESOLUTION
+    };
+    close(a.min, b.min) && close(a.max, b.max)
+}
+
+/// Steps 6 to 8 and the components of step 9: every cycle of the arrangement with its loop, area and component.
+fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
+    let edges = &arrangement.edges;
+    let curves = &arrangement.curves;
+    let darts = 2 * edges.len();
+    let start_node = |d: usize| {
+        if d.is_multiple_of(2) {
+            edges[d / 2].from
+        } else {
+            edges[d / 2].to
+        }
+    };
+    let end_node = |d: usize| {
+        if d.is_multiple_of(2) {
+            edges[d / 2].to
+        } else {
+            edges[d / 2].from
+        }
+    };
+    // Step 6: the darts leaving every node, counterclockwise.
+    let mut leaving: Vec<Vec<usize>> = vec![Vec::new(); arrangement.nodes.len()];
+    for d in 0..darts {
+        if let Some(n) = start_node(d) {
+            leaving[n].push(d);
+        }
+    }
+    let mut position = vec![0; darts];
+    for list in &mut leaving {
+        let departures: Vec<_> = list
+            .iter()
+            .map(|&d| {
+                let e = &edges[d / 2];
+                let curve = &curves[e.curve].curve.curve;
+                if d.is_multiple_of(2) {
+                    departure(curve, e.t0, true)
+                } else {
+                    departure(curve, e.t1, false)
+                }
+            })
+            .collect();
+        let order = counterclockwise(&departures).map_err(|(i, j)| SketchError::IntersectionFailed {
+            a: curves[edges[list[i] / 2].curve].name.clone(),
+            b: curves[edges[list[j] / 2].curve].name.clone(),
+        })?;
+        *list = order.iter().map(|&k| list[k]).collect();
+        for (k, &d) in list.iter().enumerate() {
+            position[d] = k;
+        }
+    }
+    // Components: nodes joined by edges; an edge without nodes is a component of its own.
+    let mut sets = Sets::new(arrangement.nodes.len() + edges.len());
+    for (i, e) in edges.iter().enumerate() {
+        match (e.from, e.to) {
+            (Some(a), Some(b)) => sets.union(a, b),
+            _ => sets.union(arrangement.nodes.len() + i, arrangement.nodes.len() + i),
+        }
+    }
+    // Step 7: trace from every unvisited side.
+    let mut visited = vec![false; darts];
+    let mut cycles = Vec::new();
+    for first in 0..darts {
+        if visited[first] {
+            continue;
+        }
+        let mut trace = Vec::new();
+        let mut d = first;
+        loop {
+            visited[d] = true;
+            trace.push(d);
+            let Some(node) = end_node(d) else {
+                break;
+            };
+            let list = &leaving[node];
+            let twin = d ^ 1;
+            d = list[(position[twin] + list.len() - 1) % list.len()];
+            if d == first {
+                break;
+            }
+        }
+        let segments: Vec<SketchSegment> = trace
+            .iter()
+            .map(|&d| {
+                let e = &edges[d / 2];
+                SketchSegment {
+                    curve: curves[e.curve].curve.curve.clone(),
+                    t0: e.t0,
+                    t1: e.t1,
+                    reversed: !d.is_multiple_of(2),
+                    entity: curves[e.curve].name.clone(),
+                }
+            })
+            .collect();
+        let corners: Vec<Vec3> = trace
+            .iter()
+            .filter_map(|&d| start_node(d).map(|n| arrangement.nodes[n]))
+            .collect();
+        let bounding_box = segments.iter().fold(Box3::empty(), |b, s| b.union(&s.bounding_box()));
+        let lane = SketchLoop { segments, corners };
+        let component = match start_node(first) {
+            Some(n) => sets.find(n),
+            None => sets.find(arrangement.nodes.len() + first / 2),
+        };
+        cycles.push(Cycle {
+            area: lane.signed_area(),
+            darts: trace,
+            lane,
+            component,
+            bounding_box,
+        });
+    }
+    Ok(cycles)
+}
+
+/// Step 9: true if the positive cycle `outer` contains the negative cycle `inner` of another component, tested at
+/// the middle of the first edge of `inner` for which the ray decides.
+///
+/// # Preconditions
+/// The cycles belong to different components, which do not intersect.
+fn contains(outer: &Cycle, inner: &Cycle) -> bool {
+    for segment in &inner.lane.segments {
+        let p = segment.curve.eval((segment.t0 + segment.t1) / 2.0);
+        if !outer.bounding_box.contains(p) {
+            // The box surely contains the outer cycle; a point of the other component outside it lies outside.
+            return false;
+        }
+        match winding(p, outer) {
+            Some(0) => return false,
+            Some(1) => return true,
+            Some(w) => panic!("a point of another component lies inside a simple cycle 0 or 1 times, got {w}"),
+            None => continue,
+        }
+    }
+    panic!("every edge of a cycle gives a degenerate ray towards a cycle of another component")
+}
+
+/// The winding number of `cycle` around `p` from a ray towards +x; empty if the ray does not decide (it meets a
+/// node, touches or runs along an edge, or crosses one within the linear resolution of `p`).
+fn winding(p: Vec3, cycle: &Cycle) -> Option<i32> {
+    let reach = (cycle.bounding_box.max.x - p.x).max(0.0) + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
+    let ray = Curve::Line(Line::new(p, Vec3::X));
+    let mut sum = 0;
+    for segment in &cycle.lane.segments {
+        let x = ray
+            .intersect_curve(&segment.curve, 0.0, reach, segment.t0, segment.t1, LINEAR_RESOLUTION)
+            .ok()?;
+        if !x.overlaps.is_empty() {
+            return None;
+        }
+        for hit in &x.points {
+            let at_corner = cycle
+                .lane
+                .corners
+                .iter()
+                .any(|c| c.dist(hit.position) <= LINEAR_RESOLUTION);
+            if hit.contact == pm_geometric_algorithms::Contact::Tangential || hit.t < LINEAR_RESOLUTION || at_corner {
+                return None;
+            }
+            let dy = segment.curve.derivatives(hit.s, 1).at(1).y;
+            let dy = if segment.reversed { -dy } else { dy };
+            match dy.partial_cmp(&0.0) {
+                Some(Ordering::Greater) => sum += 1,
+                Some(Ordering::Less) => sum -= 1,
+                Some(Ordering::Equal) | None => return None,
+            }
+        }
+    }
+    Some(sum)
+}

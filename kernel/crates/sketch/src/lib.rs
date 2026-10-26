@@ -37,9 +37,14 @@ mod cut;
 mod edit;
 mod entity;
 mod error;
+mod graph;
 mod history;
 mod id;
+mod loops;
+mod order;
+mod profiles;
 mod quantity;
+mod regions;
 mod sketch;
 mod solve;
 mod system;
@@ -50,6 +55,9 @@ mod test_support;
 #[cfg(test)]
 mod sketch_tests;
 
+#[cfg(test)]
+mod regions_tests;
+
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
 pub use curve::EntityCurve;
@@ -58,9 +66,12 @@ pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, Po
 pub use error::SketchError;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, EntityId, SketchObject, SketchPointId};
+pub use loops::{SketchLoop, SketchSegment};
+pub use profiles::SketchProfile;
+pub use regions::Region;
 pub use sketch::Sketch;
 
-use pm_numerics::{SKETCH_RESOLUTION, SKETCH_TARGET};
+use pm_numerics::{ANGULAR_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET};
 
 /// Weight of the coordinates of a dragged point in the solver; every other unknown has the weight 1.
 ///
@@ -87,3 +98,11 @@ pub const LENGTH_GUARD: f64 = 1e-4 * SKETCH_TARGET;
 /// whose sizes lie between the minimum feature size and metres are orders of magnitude larger. Depends on the sketch
 /// resolution.
 pub const ANALYSIS_RATIO: f64 = SKETCH_RESOLUTION;
+
+/// Difference of signed curvature, in 1/mm, below which two curves leaving a node in the same direction count as
+/// equally curved.
+///
+/// Two curves whose curvatures differ by this turn apart by less than the angular resolution per millimetre of arc;
+/// curves that agree in direction and curvature this closely touch to second order and should have been recognised
+/// as lying on each other. Depends on the angular resolution.
+pub const CURVATURE_RESOLUTION: f64 = ANGULAR_RESOLUTION;
