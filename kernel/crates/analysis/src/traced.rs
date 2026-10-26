@@ -11,17 +11,12 @@ use std::collections::BTreeSet;
 use pm_arena::Id;
 use pm_geometric_algorithms::TracedCurve;
 use pm_geometry::Surface;
-use pm_numerics::Box2;
+use pm_numerics::{Box2, Vec3};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{TopologyKind, TraceCanvas, TraceObject, TraceValue};
 
 use crate::mesh::MeshQuality;
 use crate::tessellate::{mesh_patch, tessellate};
-
-/// Points as `x, y, z` per point, as the canvas takes them.
-fn flat(points: &[pm_numerics::Vec3]) -> Vec<f64> {
-    points.iter().flat_map(|&p| <[f64; 3]>::from(p)).collect()
-}
 
 /// A rectangle of a surface in its parameter plane, drawn as a triangle mesh with the normals of the surface.
 /// Unbounded surfaces (a plane, a cylinder along its axis) need the rectangle from the caller, e.g. the box of a face
@@ -64,7 +59,11 @@ impl TraceValue for TracedSurface {
     /// The mesh of the refinement of the tessellation with the chord and the angle of the canvas.
     fn render(&self, canvas: &mut TraceCanvas) {
         let patch = mesh_patch(&self.surface, self.uv, MeshQuality::new(canvas.chord(), canvas.angle()));
-        canvas.triangles(&flat(&patch.points), &flat(&patch.normals), &patch.triangles);
+        canvas.triangles(
+            &Vec3::flatten(patch.points.iter().copied()),
+            &Vec3::flatten(patch.normals.iter().copied()),
+            &patch.triangles,
+        );
     }
 }
 
@@ -107,7 +106,11 @@ impl TraceValue for TracedTessellation {
             MeshQuality::new(canvas.chord(), canvas.angle()),
         );
         canvas.set_object(Some(TraceObject::new(TopologyKind::Face, self.face.index())));
-        canvas.triangles(&flat(&mesh.points), &flat(&mesh.normals), &mesh.triangles);
+        canvas.triangles(
+            &Vec3::flatten(mesh.points.iter().copied()),
+            &Vec3::flatten(mesh.normals.iter().copied()),
+            &mesh.triangles,
+        );
         let sides: BTreeSet<(u32, u32)> = mesh
             .triangles
             .as_chunks::<3>()
@@ -220,7 +223,11 @@ impl TraceValue for TracedWorld {
             let object = TraceObject::new(TopologyKind::Face, f.index());
             canvas.name_object(object, face.name().to_text());
             canvas.set_object(Some(object));
-            canvas.triangles(&flat(&mesh.points), &flat(&mesh.normals), &mesh.triangles);
+            canvas.triangles(
+                &Vec3::flatten(mesh.points.iter().copied()),
+                &Vec3::flatten(mesh.normals.iter().copied()),
+                &mesh.triangles,
+            );
         }
         for e in edges {
             let edge = self.world.edge(e);

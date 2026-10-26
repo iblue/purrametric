@@ -614,12 +614,12 @@ fn region_view(
 
 /// Points as `x, y, z` per point in `f32`, carried into the world by `frame` if given.
 pub fn flat(points: &[Vec3], frame: Option<&Frame>) -> Vec<f32> {
-    let mut out = Vec::with_capacity(points.len() * 3);
-    for &p in points {
-        let p = frame.map_or(p, |f| f.global(p));
-        out.extend([p.x as f32, p.y as f32, p.z as f32]);
-    }
-    out
+    single(&Vec3::flatten(points.iter().map(|&p| frame.map_or(p, |f| f.global(p)))))
+}
+
+/// Coordinates in `f32`, as the buffers of the protocol carry them: the only narrowing of the kernel's numbers.
+pub(crate) fn single(values: &[f64]) -> Vec<f32> {
+    values.iter().map(|&v| v as f32).collect()
 }
 
 #[cfg(test)]

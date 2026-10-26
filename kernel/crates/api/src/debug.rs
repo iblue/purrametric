@@ -29,6 +29,7 @@ use pm_protocol::debug::{
 use pm_protocol::sketch::FrameView;
 use pm_trace::{DrawnShape, RenderedValue, TraceCanvas, TraceShape, TraceValue};
 
+use crate::sketch::single;
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
 /// How far a curve or surface is drawn in a direction in which it does not end and does not repeat (a line, a plane,
@@ -428,11 +429,6 @@ fn debug_shape(shape: &DrawnShape, writer: &mut EnvelopeWriter) -> DebugShape {
         object: shape.object.map(debug_object),
         geometry,
     }
-}
-
-/// Coordinates in `f32`, as the buffers of the protocol carry them.
-fn single(values: &[f64]) -> Vec<f32> {
-    values.iter().map(|&v| v as f32).collect()
 }
 
 fn object_kind(kind: TopologyKind) -> DebugObjectKind {

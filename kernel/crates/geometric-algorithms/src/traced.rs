@@ -6,6 +6,7 @@
 //! implementation of the same algorithm.
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_numerics::Vec3;
 use pm_trace::{TraceCanvas, TraceValue};
 
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
@@ -65,7 +66,7 @@ impl TraceValue for TracedCurve {
         let ts = self
             .curve
             .sample(self.t0, self.t1, canvas.chord(), Some(canvas.angle()));
-        let xyz: Vec<f64> = ts.iter().flat_map(|&t| <[f64; 3]>::from(self.curve.eval(t))).collect();
+        let xyz = Vec3::flatten(ts.iter().map(|&t| self.curve.eval(t)));
         canvas.polyline(&xyz);
         if self.points {
             canvas.points(&xyz);
@@ -114,13 +115,10 @@ impl TraceValue for TracedPCurve {
         let ts = self
             .pcurve
             .sample_on(&self.surface, self.t0, self.t1, canvas.chord(), Some(canvas.angle()));
-        let xyz: Vec<f64> = ts
-            .iter()
-            .flat_map(|&t| {
-                let uv = self.pcurve.eval(t);
-                <[f64; 3]>::from(self.surface.eval(uv.x, uv.y))
-            })
-            .collect();
+        let xyz = Vec3::flatten(ts.iter().map(|&t| {
+            let uv = self.pcurve.eval(t);
+            self.surface.eval(uv.x, uv.y)
+        }));
         canvas.polyline(&xyz);
     }
 }
@@ -130,7 +128,7 @@ mod tests {
     use std::f64::consts::TAU;
 
     use pm_geometry::{Circle, Cylinder, Frame, Line2, Plane};
-    use pm_numerics::{Vec2, Vec3};
+    use pm_numerics::Vec2;
     use pm_trace::{RenderedValue, TraceShape};
 
     use super::*;

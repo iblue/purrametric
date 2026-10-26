@@ -191,6 +191,15 @@ impl Vec3 {
         atan2(self.y, self.x)
     }
 
+    /// The coordinates x, y, z of every point in order: the flat lists that drawings take, e.g. the trace and the
+    /// buffers of the protocol.
+    ///
+    /// # Cost
+    /// One allocation of three numbers per point.
+    pub fn flatten(points: impl IntoIterator<Item = Vec3>) -> Vec<f64> {
+        points.into_iter().flat_map(<[f64; 3]>::from).collect()
+    }
+
     /// The lexicographic order by x, then y, then z, each compared exactly with `f64::total_cmp` (−0 before +0, NaN
     /// last): a total order, so that sorting points is deterministic.
     pub fn total_cmp(&self, other: &Vec3) -> Ordering {
@@ -371,6 +380,13 @@ mod tests {
         assert_eq!(a.total_cmp(&Vec3::new(1.0, 4.0, 10.0)), Ordering::Greater);
         assert_eq!(a.total_cmp(&Vec3::new(1.0, 5.0, 10.0)), Ordering::Less);
         assert_eq!(a.total_cmp(&a), Ordering::Equal);
+    }
+
+    #[test]
+    fn flatten_lists_the_coordinates_in_order() {
+        let points = [Vec3::new(1.0, 2.0, 3.0), Vec3::new(-4.0, 5.0, -6.0)];
+        assert_eq!(Vec3::flatten(points), vec![1.0, 2.0, 3.0, -4.0, 5.0, -6.0]);
+        assert!(Vec3::flatten([]).is_empty());
     }
 
     #[test]
