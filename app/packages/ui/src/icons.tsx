@@ -36,6 +36,7 @@ const BODIES = {
   dimension: `<path d="M4 6v12M20 6v12"/><path d="M4 12h16M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5" stroke="${A}"/><path d="M9 8h6" stroke-width="1.2"/>`,
   construction: `<path d="M4 20L20 4" stroke-dasharray="4 3"/><path d="M4 12h6" stroke="${A}"/>`,
   offset: `<path d="M5 19V9a4 4 0 014-4h10" stroke-dasharray="2 2"/><path d="M9 19v-6a2 2 0 012-2h8" stroke="${A}" stroke-width="2.2"/>`,
+  silhouette: `<path d="M7 5v14M17 5v14" stroke="${A}" stroke-width="2.2"/><ellipse cx="12" cy="5" rx="5" ry="1.8"/><path d="M7 19a5 1.8 0 0010 0" stroke-dasharray="2 2"/>`,
   pierce: `<path d="M3 15l9-4 9 4-9 4z" fill="${A}" fill-opacity=".2"/><path d="M12 3v14" /><circle cx="12" cy="15" r="1.8" fill="${A}" stroke="${A}"/>`,
   convert: `<path d="M5 4h14v7H5z" stroke-dasharray="2 2"/><path d="M5 19h14" stroke="${A}" stroke-width="2.2"/><path d="M12 11v6M10 15l2 2 2-2" stroke="${A}"/>`,
   select: `<path d="M6 3l12 9-5.5 1.2L15 19l-2.5 1.2-2.6-5.6L6 18z"/>`,

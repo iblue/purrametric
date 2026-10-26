@@ -7,7 +7,7 @@
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
+import { isElliptical, isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
 
 /** The constraints the sketcher offers on a selection. */
 export type ConstraintKind =
@@ -47,6 +47,8 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
+  /** Ellipses and arcs of them, on which a point can lie. */
+  readonly ellipses: readonly NameId[];
   /** Whether the selection holds anything else (constraints, point entities, faces of the model). */
   readonly other: boolean;
   /** The objects of the selection that lie outside the sketch, in the model before it. */
@@ -57,6 +59,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const points: NameId[] = [];
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
+  const ellipses: NameId[] = [];
   const outside = new Set<NameId>();
   let other = false;
   for (const name of selection) {
@@ -72,11 +75,13 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       lines.push(name);
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
+    } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
+      ellipses.push(name);
     } else {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], other, outside };
+  return { points, lines, rounds, curves: [...lines, ...rounds], ellipses, other, outside };
 }
 
 /**
@@ -90,7 +95,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - parallel, perpendicular, equal length: two lines;
  * - tangent: two curves, at least one of them round;
  * - equal radius: two circles or arcs;
- * - point on curve: a point and a curve;
+ * - point on curve: a point and a curve, an ellipse among them (which takes no other constraint);
  * - midpoint: a point and a line;
  * - concentric: two circles or arcs;
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
@@ -138,8 +143,9 @@ function conditions(
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, other, outside } = parts(selection, lookup);
-  if (other || selection.length === 0) {
+  const { points, lines, rounds, curves, ellipses, other, outside } = parts(selection, lookup);
+  // An ellipse takes a point and nothing else.
+  if (other || selection.length === 0 || (ellipses.length > 0 && kind !== 'pointOnCurve')) {
     return [];
   }
   const [lineA, lineB] = lines;
@@ -171,8 +177,9 @@ function conditions(
         : [];
     }
     case 'pointOnCurve': {
-      const [curve] = curves;
-      return points.length === 1 && curves.length === 1 && point !== undefined && curve !== undefined
+      const onto = [...curves, ...ellipses];
+      const [curve] = onto;
+      return points.length === 1 && onto.length === 1 && point !== undefined && curve !== undefined
         ? [{ type: 'pointOnCurve', point: named(point), curve: named(curve) }]
         : [];
     }

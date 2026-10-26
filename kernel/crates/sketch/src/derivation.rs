@@ -45,6 +45,9 @@ pub enum DerivationKind {
     /// The points where the curves of the sources cross the plane of the sketch, e.g. where the path of a sweep
     /// pierces the plane of its profile.
     Intersection,
+    /// The outline of curved faces seen along the normal of the sketch (Silhouette Entities), e.g. the sides of a
+    /// shaft seen from the side, to dimension to.
+    Silhouette,
 }
 
 impl DerivationKind {
@@ -54,12 +57,13 @@ impl DerivationKind {
             DerivationKind::Convert => Token::Convert,
             DerivationKind::Offset { .. } => Token::Offset,
             DerivationKind::Intersection => Token::Intersection,
+            DerivationKind::Silhouette => Token::Silhouette,
         }
     }
 
     /// True if the kind takes geometry from objects of this kind: a projection from faces (their edges), edges,
     /// vertices, and the entities and points of other sketches; an offset and an intersection from the curves among
-    /// them (faces, edges, entities).
+    /// them (faces, edges, entities); a silhouette from faces.
     pub fn accepts(self, kind: EntityKind) -> bool {
         match self {
             DerivationKind::Convert => matches!(
@@ -73,6 +77,7 @@ impl DerivationKind {
             DerivationKind::Offset { .. } | DerivationKind::Intersection => {
                 matches!(kind, EntityKind::Face | EntityKind::Edge | EntityKind::SketchEntity)
             }
+            DerivationKind::Silhouette => kind == EntityKind::Face,
         }
     }
 }

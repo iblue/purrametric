@@ -3,19 +3,31 @@
 //!
 //! **Projection** (`Convert`): every curve, an edge of the model or an entity of another sketch, is projected along
 //! the normal of the sketch ([`GeometricAlgorithmsCurve::flatten`]) and becomes the entity of its image: a line, a
-//! circle, an arc, or a line for a conic seen edge-on. A face stands for all its edges, loop by loop. Its points are
-//! the images of the points of the source: the vertices at the ends of an edge, the points of an entity, so that two
-//! edges that meet at a vertex share the point there; a point without a source point (the centre and the middle of an
-//! arc of an edge, the outermost points of a conic seen edge-on) is keyed by its role and the curve. A vertex or a
-//! point of another sketch becomes a point. A line along the normal becomes the points of its ends, nothing more.
+//! circle or an arc of one, an ellipse or an arc of one (a circle in a tilted plane, an ellipse), or a line for a conic
+//! seen edge-on. A face stands for all its edges, loop by loop. Its points are the images of the points of the source:
+//! the vertices at the ends of an edge, the points of an entity, so that two edges that meet at a vertex share the
+//! point there; a point without a source point (the centre and the middle of an arc of an edge, the ends of the
+//! semi-axes of an ellipse, the outermost points of a conic seen edge-on) is keyed by its role and the curve. A vertex
+//! or a point of another sketch becomes a point. A line along the normal becomes the points of its ends, nothing more.
+//!
+//! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
+//! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
+//! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
+//! along the normal, its circle (or the arc the face covers). A plane has no outline of its own (its edges are its
+//! outline, which `Convert` takes). The silhouettes of the other surfaces are not supported.
 
+use std::f64::consts::{PI, TAU};
+
+use pm_analysis::prelude::*;
 use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame};
+use pm_geometry::{Curve, CurveEval, Frame, Surface, SurfaceEval, representative_from};
 use pm_naming::{FIRST_NUMBER, Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
+use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
-    ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EntityGeometry, EntityId, LineEntity, SketchPointId,
+    ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    EntityId, LineEntity, SketchPointId,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
@@ -70,7 +82,7 @@ impl Yield<'_> {
     }
 
     /// Projects a curve: the entity of its image with its points.
-    fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
+    fn curve(&mut self, source: CurveSource) {
         let image = source.curve.flatten(source.t0, source.t1, self.frame, source.tol);
         let key = projected(&source.name);
         match (image, &source.ends) {
@@ -113,11 +125,39 @@ impl Yield<'_> {
                     _ => self.entity(key, EntityGeometry::Circle(CircleEntity { center, radius })),
                 }
             }
-            (Flattened::Ellipse(_), _) => {
-                return Err(ParameterError::NotProjectable { object: source.name });
+            (Flattened::Ellipse(ellipse), ends) => {
+                let frame = ellipse.frame();
+                let center = self.point_at(source.center, frame.origin());
+                let major = self.point_at(
+                    role(Token::Major, &source.name),
+                    frame.origin() + frame.x() * ellipse.major(),
+                );
+                let minor = self.point_at(
+                    role(Token::Minor, &source.name),
+                    frame.origin() + frame.y() * ellipse.minor(),
+                );
+                match ends {
+                    Some([a, b]) if a.0 != b.0 => {
+                        let start = self.projected_point(&a.0, a.1);
+                        let end = self.projected_point(&b.0, b.1);
+                        let middle = source.curve.eval((source.t0 + source.t1) / 2.0);
+                        let mid = self.point(source.mid, middle);
+                        self.entity(
+                            key,
+                            EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                                center,
+                                major,
+                                minor,
+                                start,
+                                mid,
+                                end,
+                            }),
+                        );
+                    }
+                    _ => self.entity(key, EntityGeometry::Ellipse(EllipseEntity { center, major, minor })),
+                }
             }
         }
-        Ok(())
     }
 }
 
@@ -141,31 +181,110 @@ enum Source {
 
 impl State {
     /// What a derivation of kind `kind` yields from the objects `hits` of this state in the plane z = 0 of `frame`
-    /// (the frame of the sketch): see the module for `Convert`, [`Derived::offset`] for `Offset` (of the projection),
-    /// and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their curve and ranked in
-    /// the order along it where one curve crosses more than once. The order of the result follows the order of `hits`
-    /// and, for a face, of its loops and lanes; points and entities each occur once.
+    /// (the frame of the sketch): see the module for `Convert` and `Silhouette`, [`Derived::offset`] for `Offset` (of
+    /// the projection), and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their
+    /// curve and ranked in the order along it where one curve crosses more than once. The order of the result follows
+    /// the order of `hits` and, for a face, of its loops and lanes; points and entities each occur once.
     ///
     /// # Preconditions
     /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]).
     ///
     /// # Errors
-    /// [`FeatureError::Parameter`] with [`ParameterError::NotProjectable`] for a curve whose image is an ellipse;
-    /// [`FeatureError::Sketch`] with the error of an offset that degenerates.
+    /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
+    /// [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
     ///
     /// # Cost
-    /// O(1) per curve and point: a projection or the crossings with the plane, and a few lookups among the points
-    /// yielded so far, O(points) each; for an offset that of [`Derived::offset`].
+    /// O(1) per curve, point and face: a projection, the crossings with the plane or the generators of a silhouette,
+    /// and a few lookups among the points yielded so far, O(points) each; for an offset that of [`Derived::offset`].
     pub fn derived(&self, kind: DerivationKind, hits: &[Located], frame: &Frame) -> Result<Derived, FeatureError> {
-        let sources: Vec<Source> = hits.iter().flat_map(|&hit| self.sources_of(hit)).collect();
+        let sources = || -> Vec<Source> { hits.iter().flat_map(|&hit| self.sources_of(hit)).collect() };
         match kind {
-            DerivationKind::Convert => projection(sources, frame).map_err(FeatureError::Parameter),
-            DerivationKind::Offset { distance } => projection(sources, frame)
-                .map_err(FeatureError::Parameter)?
+            DerivationKind::Convert => Ok(projection(sources(), frame)),
+            DerivationKind::Offset { distance } => projection(sources(), frame)
                 .offset(distance)
                 .map_err(FeatureError::Sketch),
-            DerivationKind::Intersection => Ok(crossings(&sources, frame)),
+            DerivationKind::Intersection => Ok(crossings(&sources(), frame)),
+            DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
         }
+    }
+
+    /// The silhouettes of the faces among `hits` in the plane z = 0 of `frame` (see the module).
+    fn silhouette(&self, hits: &[Located], frame: &Frame) -> Result<Derived, ParameterError> {
+        let mut derived = Derived::default();
+        for &hit in hits {
+            let Located::Face(f) = hit else {
+                panic!("a silhouette takes faces");
+            };
+            let face = self.world().face(f);
+            let name = face.name().clone();
+            let cylinder = match face.surface() {
+                Surface::Plane(_) => continue,
+                Surface::Cylinder(cylinder) => cylinder,
+                Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Extrusion(_) => {
+                    return Err(ParameterError::SilhouetteUnsupported { face: name });
+                }
+            };
+            let uv = face.uv_box();
+            let (u0, u1, v0, v1) = (uv.min.x, uv.max.x, uv.min.y, uv.max.y);
+            let axis = cylinder.frame();
+            let n = frame.z();
+            let at = |u: f64, v: f64| cylinder.eval(u, v);
+            let size = face.bounding_box(&Transform::IDENTITY).diagonal();
+            if axis.z().cross(n).length() * size <= LINEAR_RESOLUTION {
+                // Seen along the axis: the circle of the cylinder, or the arc the face covers.
+                let center = derived.point(role(Token::Center, &name), frame.local(axis.origin()));
+                let key = role(Token::Side, &name);
+                if u1 - u0 >= TAU - ANGULAR_RESOLUTION {
+                    derived.entity(
+                        key,
+                        EntityGeometry::Circle(CircleEntity {
+                            center,
+                            radius: cylinder.radius(),
+                        }),
+                    );
+                } else {
+                    let start = derived.point(role(Token::Start, &name), frame.local(at(u0, v0)));
+                    let mid = derived.point(role(Token::Mid, &name), frame.local(at((u0 + u1) / 2.0, v0)));
+                    let end = derived.point(role(Token::End, &name), frame.local(at(u1, v0)));
+                    derived.entity(
+                        key,
+                        EntityGeometry::Arc(ArcEntity {
+                            center,
+                            start,
+                            mid,
+                            end,
+                        }),
+                    );
+                }
+                continue;
+            }
+            // The generators where r(u) · n = 0: cos u (x · n) + sin u (y · n) = 0, half a period apart.
+            let first = atan2(-axis.x().dot(n), axis.y().dot(n));
+            let mut generators: Vec<f64> = [first, first + PI]
+                .into_iter()
+                .map(|u| representative_from(u, u0, TAU))
+                .filter(|&u| u <= u1)
+                .collect();
+            generators.sort_by(f64::total_cmp);
+            let ranked = generators.len() > 1;
+            for (rank, u) in (FIRST_NUMBER..).zip(generators) {
+                let key = |token| {
+                    if ranked {
+                        DerivedKey::ranked(token, vec![name.clone()], rank)
+                    } else {
+                        role(token, &name)
+                    }
+                };
+                let (a, b) = (frame.local(at(u, v0)), frame.local(at(u, v1)));
+                if (a.xy() - b.xy()).length() <= LINEAR_RESOLUTION {
+                    continue;
+                }
+                let start = derived.point(key(Token::Start), a);
+                let end = derived.point(key(Token::End), b);
+                derived.entity(key(Token::Side), EntityGeometry::Line(LineEntity { start, end }));
+            }
+        }
+        Ok(derived)
     }
 
     /// What an object offers a derivation.
@@ -238,6 +357,8 @@ impl State {
             EntityGeometry::Line(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
             EntityGeometry::Circle(c) => (projected(&point(c.center).0), role(Token::Mid, &entity.name)),
             EntityGeometry::Arc(a) => (projected(&point(a.center).0), projected(&point(a.mid).0)),
+            EntityGeometry::Ellipse(el) => (projected(&point(el.center).0), role(Token::Mid, &entity.name)),
+            EntityGeometry::EllipticalArc(el) => (projected(&point(el.center).0), projected(&point(el.mid).0)),
         };
         let c = sketch.entity_curve(e).ok()??;
         let ends = match (c.start, c.end) {
@@ -258,20 +379,20 @@ impl State {
 }
 
 /// The projection of the sources into the plane z = 0 of `frame` (`Convert`).
-fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterError> {
+fn projection(sources: Vec<Source>, frame: &Frame) -> Derived {
     let mut yielded = Yield {
         frame,
         derived: Derived::default(),
     };
     for source in sources {
         match source {
-            Source::Curve(curve) => yielded.curve(*curve)?,
+            Source::Curve(curve) => yielded.curve(*curve),
             Source::Point(name, at) => {
                 yielded.projected_point(&name, at);
             }
         }
     }
-    Ok(yielded.derived)
+    yielded.derived
 }
 
 /// The points where the curves among the sources cross the plane z = 0 of `frame` (`Intersection`).

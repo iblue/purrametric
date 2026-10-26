@@ -5,14 +5,16 @@
 //! | line | `Line` from `start` along (end − start) / \|end − start\| | [0, \|end − start\|] |
 //! | circle | `Circle` around `center`, frame with z and x those of the sketch | [0, 2π], counterclockwise: the inside lies to the left |
 //! | arc | `Circle` around `center` with radius \|start − center\|, x towards start, z = +z of the sketch if start → mid → end turns counterclockwise, otherwise −z | [0, φ], φ the angle from start to end about that z, in (0, 2π) |
+//! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
+//! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
 //!
 //! A circle of a sketch always runs counterclockwise, however it was drawn, so the side of a region at a circle is
 //! unique.
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{Circle, Curve, Frame, Line, representative_up_to};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_geometry::{Circle, Curve, Ellipse, Frame, Line, representative_from, representative_up_to};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2};
 
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
@@ -98,6 +100,39 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
                 closed: true,
             }))
         }
+        EntityGeometry::Ellipse(e) => {
+            let ellipse = ellipse_curve(e.center, e.major, e.minor, Vec3::Z)?;
+            Ok(Some(PlacedCurve {
+                curve: Curve::Ellipse(ellipse),
+                t0: 0.0,
+                t1: TAU,
+                closed: true,
+            }))
+        }
+        EntityGeometry::EllipticalArc(e) => {
+            let turn = arc_turn(e.start.xy(), e.mid.xy(), e.end.xy());
+            if turn == 0.0 {
+                return Err(Degenerate);
+            }
+            let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
+            let ellipse = ellipse_curve(e.center, e.major, e.minor, z)?;
+            let parameter = |p: Vec3| {
+                let local = ellipse.frame().local(p);
+                atan2(local.y / ellipse.minor(), local.x / ellipse.major())
+            };
+            let t0 = parameter(e.start);
+            let t1 = representative_from(parameter(e.end), t0, TAU);
+            let t1 = if t1 == t0 { t0 + TAU } else { t1 };
+            if ellipse.minor() * (t1 - t0) <= LINEAR_RESOLUTION {
+                return Err(Degenerate);
+            }
+            Ok(Some(PlacedCurve {
+                curve: Curve::Ellipse(ellipse),
+                t0,
+                t1,
+                closed: false,
+            }))
+        }
         EntityGeometry::Arc(a) => {
             let (c, s, m, en) = (a.center, a.start, a.mid, a.end);
             let radius = s.dist(c);
@@ -119,6 +154,21 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             }))
         }
     }
+}
+
+/// The ellipse around `center` with the semi-axes to `major` and `minor` (taken as perpendicular), the longer one as
+/// its x axis, `z` the side it is seen from.
+///
+/// # Errors
+/// [`Degenerate`] for a semi-axis not longer than the linear resolution.
+fn ellipse_curve(center: Vec3, major: Vec3, minor: Vec3, z: Vec3) -> Result<Ellipse, Degenerate> {
+    let (a, b) = (major.dist(center), minor.dist(center));
+    if a.min(b) <= LINEAR_RESOLUTION {
+        return Err(Degenerate);
+    }
+    let (longer, length, shorter) = if a >= b { (major, a, b) } else { (minor, b, a) };
+    let frame = Frame::new(center, z, longer - center).expect("a semi-axis lies in the plane of the sketch");
+    Ok(Ellipse::new(frame, length, shorter))
 }
 
 impl Sketch {
@@ -202,6 +252,45 @@ mod tests {
         let curve = s.entity_curve(lower).expect("valid").expect("a curve");
         assert!(curve.curve.eval(PI / 2.0).dist(Vec3::new(0.0, -1.0, 0.0)) < 1e-12);
         assert!(curve.curve.eval(curve.t1).dist(Vec3::new(-1.0, 0.0, 0.0)) < 1e-12);
+    }
+
+    #[test]
+    fn an_arc_of_an_ellipse_runs_from_start_over_mid_to_end_with_the_longer_axis_as_major() {
+        // The ellipse x²/16 + y²/4 = 1, its minor semi-axis named `major`: the curve still takes the longer one.
+        let mut s = empty();
+        let c = point(&mut s, 0.0, 0.0);
+        let short = point(&mut s, 0.0, 2.0);
+        let long = point(&mut s, 4.0, 0.0);
+        let start = point(&mut s, 4.0, 0.0);
+        let mid = point(&mut s, 0.0, -2.0);
+        let end = point(&mut s, -4.0, 0.0);
+        let arc = crate::test_support::entity(
+            &mut s,
+            EntityGeometry::EllipticalArc(crate::entity::EllipticalArcEntity {
+                center: c,
+                major: short,
+                minor: long,
+                start,
+                mid,
+                end,
+            }),
+        );
+        let curve = s.entity_curve(arc).expect("valid").expect("a curve");
+        let Curve::Ellipse(e) = &curve.curve else {
+            panic!("an ellipse");
+        };
+        assert_eq!((e.major(), e.minor()), (4.0, 2.0));
+        assert!((curve.t1 - curve.t0 - PI).abs() < 1e-12);
+        assert!(curve.curve.eval(curve.t0).dist(Vec3::new(4.0, 0.0, 0.0)) < 1e-12);
+        assert!(
+            curve
+                .curve
+                .eval((curve.t0 + curve.t1) / 2.0)
+                .dist(Vec3::new(0.0, -2.0, 0.0))
+                < 1e-12
+        );
+        assert!(curve.curve.eval(curve.t1).dist(Vec3::new(-4.0, 0.0, 0.0)) < 1e-12);
+        assert_eq!((curve.start, curve.end), (Some(start), Some(end)));
     }
 
     #[test]

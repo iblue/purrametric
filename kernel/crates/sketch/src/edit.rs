@@ -500,19 +500,25 @@ impl Sketch {
         let kind = |e: EntityId| &self.entity(e).geometry;
         let line = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_) => Ok(()),
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => wrong(e),
+            _ => wrong(e),
         };
         let round = |e: EntityId| match kind(e) {
             EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) => wrong(e),
+            _ => wrong(e),
         };
+        // Lines, circles and arcs: what tangency, which the solver formulates for these, takes.
         let curve = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
+            _ => wrong(e),
+        };
+        // Every curve, ellipses among them: what a point can lie on.
+        let any_curve = |e: EntityId| match kind(e) {
             EntityGeometry::Point(_) => wrong(e),
+            _ => Ok(()),
         };
         let arc = |e: EntityId| match kind(e) {
             EntityGeometry::Arc(_) => Ok(()),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => wrong(e),
+            _ => wrong(e),
         };
         // G2 and G3 exist for two lines or two arcs at a common end point: a line and an arc can never be curvature
         // continuous, and a circle has no end point.
@@ -543,7 +549,7 @@ impl Sketch {
                 }
                 G::Concentric { a, b } | G::EqualRadius { a, b } => round(a).and(round(b)),
                 G::Midpoint { line: l, .. } | G::Symmetric { line: l, .. } => line(l),
-                G::PointOnCurve { curve: c, .. } => curve(c),
+                G::PointOnCurve { curve: c, .. } => any_curve(c),
             },
             Constraint::Value(v) => match *v {
                 V::PointPointDistance { .. } | V::HorizontalDistance { .. } | V::VerticalDistance { .. } => Ok(()),

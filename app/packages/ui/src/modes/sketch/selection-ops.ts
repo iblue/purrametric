@@ -36,7 +36,8 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
 
 /**
  * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them for a
- * projection, the faces and curves (no vertices) for an offset and an intersection, as the kernel accepts them.
+ * projection, the faces and curves (no vertices) for an offset and an intersection, the faces for a silhouette, as the
+ * kernel accepts them.
  *
  * # Cost
  * O(selection).
@@ -48,7 +49,15 @@ export function derivationSources(
 ): readonly NameId[] {
   return selection.filter((name) => {
     const object = lookup.outside(name);
-    return object !== null && (kind === 'convert' || object.kind !== 'vertex');
+    switch (kind) {
+      case 'convert':
+        return object !== null;
+      case 'offset':
+      case 'intersection':
+        return object !== null && object.kind !== 'vertex';
+      case 'silhouette':
+        return object?.kind === 'face';
+    }
   });
 }
 

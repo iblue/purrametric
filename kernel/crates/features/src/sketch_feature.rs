@@ -204,7 +204,7 @@ impl SketchFeature {
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the face or a source, with [`crate::ReferenceError::WrongKind`] for a source a
-    /// derivation does not take; [`ParameterError::NotPlanarFace`]; [`ParameterError::NotProjectable`];
+    /// derivation does not take; [`ParameterError::NotPlanarFace`]; [`ParameterError::SilhouetteUnsupported`];
     /// [`FeatureError::Sketch`] with `NotOffsettable` for an offset that degenerates, with `Lost` for what the
     /// derivations no longer yield although the sketch uses it,
     /// `NotConverged` or `Overconstrained` from solving, or the error of the regions.

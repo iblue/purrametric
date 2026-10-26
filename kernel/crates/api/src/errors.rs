@@ -125,8 +125,8 @@ impl Coded for ParameterError {
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }
-            ParameterError::NotProjectable { object } => {
-                data.segment("NotProjectable").objects([object]);
+            ParameterError::SilhouetteUnsupported { face } => {
+                data.segment("SilhouetteUnsupported").objects([face]);
             }
         }
     }
@@ -334,7 +334,7 @@ pub enum Refusal {
     /// A reference of a new parameter cannot be made: the object cannot be found again reliably. Goes as a wrong
     /// state with the code `Reference.<variant>`, for the reason given at [`Refusal::Reorder`].
     Reference(ReferenceError),
-    /// An object chosen for a sketch does not fit it, e.g. its projection is a curve the sketch has no entity for.
+    /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline.
     /// Goes as a wrong state with the code `Parameter.<variant>`, for the reason given at [`Refusal::Reorder`].
     Parameter(ParameterError),
 }

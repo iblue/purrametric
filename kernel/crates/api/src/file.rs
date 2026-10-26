@@ -39,8 +39,8 @@ use pm_naming::{
 use pm_numerics::{Box3, Vec2, Vec3};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    DerivationKind, EntityGeometry, GeometricConstraint as G, LineEntity, PointEntity, Sketch, SketchContent,
-    ValueConstraint as V,
+    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G, LineEntity,
+    PointEntity, Sketch, SketchContent, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -331,6 +331,7 @@ enum DerivationKindFile {
     Convert,
     Offset { distance: f64 },
     Intersection,
+    Silhouette,
 }
 
 /// An entity of a sketch.
@@ -367,6 +368,19 @@ enum GeometryFile {
     },
     Arc {
         center: NameIndex,
+        start: NameIndex,
+        mid: NameIndex,
+        end: NameIndex,
+    },
+    Ellipse {
+        center: NameIndex,
+        major: NameIndex,
+        minor: NameIndex,
+    },
+    EllipticalArc {
+        center: NameIndex,
+        major: NameIndex,
+        minor: NameIndex,
         start: NameIndex,
         mid: NameIndex,
         end: NameIndex,
@@ -785,6 +799,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     DerivationKind::Convert => DerivationKindFile::Convert,
                     DerivationKind::Offset { distance } => DerivationKindFile::Offset { distance },
                     DerivationKind::Intersection => DerivationKindFile::Intersection,
+                    DerivationKind::Silhouette => DerivationKindFile::Silhouette,
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
@@ -821,6 +836,19 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         start: table.name(&a.start),
                         mid: table.name(&a.mid),
                         end: table.name(&a.end),
+                    },
+                    EntityGeometry::Ellipse(el) => GeometryFile::Ellipse {
+                        center: table.name(&el.center),
+                        major: table.name(&el.major),
+                        minor: table.name(&el.minor),
+                    },
+                    EntityGeometry::EllipticalArc(el) => GeometryFile::EllipticalArc {
+                        center: table.name(&el.center),
+                        major: table.name(&el.major),
+                        minor: table.name(&el.minor),
+                        start: table.name(&el.start),
+                        mid: table.name(&el.mid),
+                        end: table.name(&el.end),
                     },
                 },
                 construction: e.construction,
@@ -1288,6 +1316,26 @@ impl NameReader<'_> {
                             mid: r(mid)?,
                             end: r(end)?,
                         }),
+                        GeometryFile::Ellipse { center, major, minor } => EntityGeometry::Ellipse(EllipseEntity {
+                            center: r(center)?,
+                            major: r(major)?,
+                            minor: r(minor)?,
+                        }),
+                        GeometryFile::EllipticalArc {
+                            center,
+                            major,
+                            minor,
+                            start,
+                            mid,
+                            end,
+                        } => EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                            center: r(center)?,
+                            major: r(major)?,
+                            minor: r(minor)?,
+                            start: r(start)?,
+                            mid: r(mid)?,
+                            end: r(end)?,
+                        }),
                     },
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,
@@ -1324,6 +1372,7 @@ impl NameReader<'_> {
                             DerivationKind::Offset { distance }
                         }
                         DerivationKindFile::Intersection => DerivationKind::Intersection,
+                        DerivationKindFile::Silhouette => DerivationKind::Silhouette,
                     },
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,

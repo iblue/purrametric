@@ -45,18 +45,27 @@ export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
 
 /**
  * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex a point, an edge or a
- * curve on a line a line, on a circle a curve with a radius; none for a face or another curve, which the sketch takes
- * only as a whole (the kernel decides the details, e.g. a circle seen edge-on becomes a line, and refuses what does
- * not fit).
+ * curve on a line a line, on a circle a curve with a radius, on an ellipse an ellipse; none for a face, which the
+ * sketch takes only as a whole, or a curve of no known kind (the kernel decides the details, e.g. a circle seen
+ * edge-on becomes a line, and refuses what does not fit).
  */
-export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | null {
+export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'ellipse' | null {
   if (object.kind === 'vertex') {
     return 'point';
   }
   if (object.kind === 'face') {
     return null;
   }
-  return object.curve === 'line' ? 'line' : object.curve === 'circle' ? 'round' : null;
+  switch (object.curve) {
+    case 'line':
+      return 'line';
+    case 'circle':
+      return 'round';
+    case 'ellipse':
+      return 'ellipse';
+    case null:
+      return null;
+  }
 }
 
 /**
@@ -95,7 +104,16 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.center];
     case 'arc':
       return [geometry.center, geometry.start, geometry.mid, geometry.end];
+    case 'ellipse':
+      return [geometry.center, geometry.major, geometry.minor];
+    case 'ellipticalArc':
+      return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
   }
+}
+
+/** The kinds of entities that are ellipses or arcs of them. */
+export function isElliptical(geometry: ViewGeometry): boolean {
+  return geometry.type === 'ellipse' || geometry.type === 'ellipticalArc';
 }
 
 /** The kinds of entities that are curves with a radius. */

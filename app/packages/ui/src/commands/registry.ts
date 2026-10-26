@@ -316,6 +316,14 @@ const SKETCH_COMMANDS: readonly Command[] = [
       }),
   }),
   command({
+    id: 'silhouetteEntities',
+    icon: 'silhouette',
+    label: 'command.silhouetteEntities',
+    tip: 'tip.silhouetteEntities',
+    enabled: (context) => inSketch(context) && derivation({ type: 'silhouette' }, context).length > 0,
+    run: (context) => void context.app.actions.editSketch(derivation({ type: 'silhouette' }, context)),
+  }),
+  command({
     id: 'intersectionPoints',
     icon: 'pierce',
     label: 'command.intersectionPoints',
@@ -674,6 +682,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tool.trim',
     'convertEntities',
     'offsetEntities',
+    'silhouetteEntities',
     'intersectionPoints',
     'construction',
     'deleteSelection',

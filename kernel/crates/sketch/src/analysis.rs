@@ -61,7 +61,11 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
             .all(|p| determined_column(system.point_column(p)) && determined_column(system.point_column(p) + 1));
         let radius = match &entity.geometry {
             EntityGeometry::Circle(_) => system.radius_column(id).is_none_or(determined_column),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Arc(_) => true,
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => true,
         };
         if points && radius {
             determined.push(entity.name.clone());

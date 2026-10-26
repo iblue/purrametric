@@ -59,6 +59,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.convertEntities': 'Elemente übernehmen',
   'command.intersectionPoints': 'Durchstoßpunkte',
   'command.offsetEntities': 'Elemente versetzen',
+  'command.silhouetteEntities': 'Silhouette übernehmen',
   'command.deleteSelection': 'Löschen',
   'command.editFeature': 'Feature bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
@@ -102,6 +103,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Punkte, an denen die gewählten Kanten und die Kanten der gewählten Flächen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
   'tip.offsetEntities':
     'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen Seite.',
+  'tip.silhouetteEntities':
+    'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, z. B. die Seiten einer Welle zum Bemaßen.',
   'tip.deleteSelection': 'Die gewählten Elemente und Constraints löschen.',
   'tip.editFeature': 'Die Seite des Features öffnen und seine Parameter ändern.',
   'tip.editSketch': 'Die Skizze öffnen, um ihre Geometrie zu ändern.',
@@ -479,6 +482,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Mid': 'Mitte',
 
   'token.Pierce': 'Durchstoßpunkt',
+  'token.Silhouette': 'Silhouette',
+  'token.Minor': 'Nebenachse',
+  'token.Major': 'Hauptachse',
   'token.Intersection': 'Schnitt',
   'link.Piece': 'Stück',
   'link.Twin': 'Zwilling',
@@ -493,8 +499,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche wählen.',
-  'error.Parameter.NotProjectable':
-    'Ein Objekt lässt sich nicht in die Skizze übernehmen: Seine Projektion ist eine Kurve, für die die Skizze keine Entity hat.',
+  'error.Parameter.SilhouetteUnsupported':
+    'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NoContact': 'Die Extrusion von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',

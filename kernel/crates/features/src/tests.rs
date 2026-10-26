@@ -1217,3 +1217,112 @@ fn the_rims_of_a_cylinder_pierce_the_front_plane_twice_each() {
     }
     assert_eq!(sketch.points().count(), 5);
 }
+
+/// A prism over the triangle (0, 0), (10, 0), (0, 10) on Top, 5 high; returns its face over the slanted side, whose
+/// normal is (1, 1, 0) / √2.
+fn slanted_prism(part: &mut Part) -> Reference {
+    let corners = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..3 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % 3),
+            }),
+            construction: false,
+        });
+    }
+    let sketch = sketch_on(part, SketchPlacement::Base(BasePlane::Top), &edits);
+    let prism = extrude_with(part, sketch, ExtrudeExtent::OneSide(EndCondition::Blind(5.0)), false).expect("extrudes");
+    let slanted = Name::numbered(Some(part.features()[sketch].name().clone()), Token::Line, 2);
+    let state = part.state_after(prism).expect("computed");
+    let face = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { role: Token::Side, sources, .. } if sources[0] == slanted))
+        .expect("the face over the slanted side");
+    Reference::new(state, face).expect("the face exists")
+}
+
+#[test]
+fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let slanted = slanted_prism(&mut part);
+    let on_slant = sketch_on(&mut part, SketchPlacement::OnFace(slanted), &circle(0.0, 2.5, 2.0));
+    let circle_name = solved_sketch(&part, on_slant)
+        .entities()
+        .next()
+        .map(|(_, e)| e.name.clone())
+        .expect("the circle");
+    let state = part.state_after(on_slant).expect("computed");
+    let source = Reference::new(state, circle_name).expect("the circle exists");
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Front),
+        &[convert(vec![source], true)],
+    );
+    let sketch = solved_sketch(&part, at);
+    let (id, entity) = sketch.entities().next().expect("the image of the circle");
+    let EntityGeometry::Ellipse(_) = &entity.geometry else {
+        panic!("an ellipse, got {:?}", entity.geometry);
+    };
+    // Seen along −y, the circle of radius 2 in a plane at 45° keeps its height and shrinks across to 2 / √2.
+    let curve = sketch.entity_curve(id).expect("valid").expect("a curve");
+    let pm_geometry::Curve::Ellipse(ellipse) = curve.curve else {
+        panic!("an ellipse");
+    };
+    assert!(near(ellipse.major(), 2.0) && near(ellipse.minor(), 2.0 * std::f64::consts::FRAC_1_SQRT_2));
+}
+
+#[test]
+fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_above() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let cylinder = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(4.0)),
+        false,
+    )
+    .expect("extrudes");
+    let faces: Vec<Reference> = {
+        let state = part.state_after(cylinder).expect("computed");
+        state
+            .world()
+            .faces()
+            .iter()
+            .map(|(_, f)| Reference::new(state, f.name().clone()).expect("the face exists"))
+            .collect()
+    };
+    let silhouette = |faces: Vec<Reference>| SketchEdit::AddDerivation {
+        kind: DerivationKind::Silhouette,
+        sources: faces,
+        construction: true,
+        derived: Derived::default(),
+    };
+    let front = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Front),
+        &[silhouette(faces.clone())],
+    );
+    let sides = solved_sketch(&part, front);
+    assert_eq!(
+        sides.entities().count(),
+        2,
+        "the planar ends have no outline of their own"
+    );
+    for (x, y) in [(-3.0, 0.0), (-3.0, 4.0), (3.0, 0.0), (3.0, 4.0)] {
+        point_at(&sides, x, y);
+    }
+    let top = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &[silhouette(faces)]);
+    let outline = solved_sketch(&part, top);
+    let (_, circle) = outline.entities().next().expect("the outline");
+    assert!(matches!(circle.geometry, EntityGeometry::Circle(CircleEntity { radius, .. }) if near(radius, 3.0)));
+}

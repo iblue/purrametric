@@ -127,10 +127,16 @@ pub enum Token {
     Intersection = 56,
     /// Role: a point where a curve crosses the plane of a sketch.
     Pierce = 57,
+    /// Role: the end of the major semi-axis of an ellipse derived in a sketch.
+    Major = 58,
+    /// Role: the end of the minor semi-axis of an ellipse derived in a sketch.
+    Minor = 59,
+    /// Derivation in a sketch from the model: the outline of curved faces seen along the normal of the sketch.
+    Silhouette = 60,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Pierce as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Silhouette as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -192,6 +198,9 @@ impl Token {
         Token::Mid,
         Token::Intersection,
         Token::Pierce,
+        Token::Major,
+        Token::Minor,
+        Token::Silhouette,
     ];
 
     /// The stored value.
@@ -274,6 +283,9 @@ impl Token {
             Token::Mid => "Mid",
             Token::Intersection => "Intersection",
             Token::Pierce => "Pierce",
+            Token::Major => "Major",
+            Token::Minor => "Minor",
+            Token::Silhouette => "Silhouette",
         }
     }
 }
@@ -349,7 +361,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 57] = [
+    const STORED: [(Token, u16); 60] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -407,6 +419,9 @@ mod tests {
         (Token::Mid, 55),
         (Token::Intersection, 56),
         (Token::Pierce, 57),
+        (Token::Major, 58),
+        (Token::Minor, 59),
+        (Token::Silhouette, 60),
     ];
 
     #[test]

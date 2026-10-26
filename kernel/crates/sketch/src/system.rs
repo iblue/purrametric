@@ -5,7 +5,8 @@
 //! ID. An arc has no radius of its own; it follows from its points.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
-//! equally far from its centre and mid equally far from start and end), the held points (the origin at (0, 0), then
+//! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
+//! an arc of one also its start, mid and end on the ellipse), the held points (the origin at (0, 0), then
 //! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
@@ -32,7 +33,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
-    Grad, Planar, Rows, Scalar, angle_between, arc_counterclockwise, cross_over_length, dot_over_length, opening,
+    Grad, Planar, Rows, Scalar, angle_between, arc_counterclockwise, cross_over_length, dot_over_length, on_ellipse,
+    opening,
 };
 use crate::sketch::Sketch;
 
@@ -153,6 +155,15 @@ enum Equation {
     Symmetric { a: usize, b: usize, line: LineColumns },
     /// |point − c| − r.
     OnRound { point: usize, round: RoundColumns },
+    /// (major − c) · (minor − c) / |major − c|: the semi-axes of an ellipse perpendicular.
+    EllipseAxes { center: usize, major: usize, minor: usize },
+    /// The point on the ellipse, by [`on_ellipse`].
+    OnEllipse {
+        point: usize,
+        center: usize,
+        major: usize,
+        minor: usize,
+    },
     /// point − at.
     Fix { point: usize, at: Vec2 },
     /// |b − a| − value.
@@ -200,6 +211,8 @@ impl Equation {
             | Equation::EqualLength { .. }
             | Equation::EqualRadius { .. }
             | Equation::OnRound { .. }
+            | Equation::EllipseAxes { .. }
+            | Equation::OnEllipse { .. }
             | Equation::Distance { .. }
             | Equation::Angle { .. }
             | Equation::Radius { .. }
@@ -331,6 +344,25 @@ impl Equation {
                     .scalar(1.0, &distance)
                     .scalar(-1.0, &radius);
             }
+            Equation::EllipseAxes { center, major, minor } => {
+                let c = Planar::point(x, center);
+                let (u, w) = (Planar::point(x, major).minus(&c), Planar::point(x, minor).minus(&c));
+                let (r, gw, gu) = dot_over_length(w.value, u.value);
+                rows.row(r).planar(gw, &w).planar(gu, &u);
+            }
+            Equation::OnEllipse {
+                point,
+                center,
+                major,
+                minor,
+            } => {
+                let c = Planar::point(x, center);
+                let p = Planar::point(x, point).minus(&c);
+                let u = Planar::point(x, major).minus(&c);
+                let b = Planar::point(x, minor).minus(&c).length();
+                let (r, gp, gu, gb) = on_ellipse(p.value, u.value, b.value);
+                rows.row(r).planar(gp, &p).planar(gu, &u).scalar(gb, &b);
+            }
             Equation::Fix { point, at } => {
                 let q = Planar::point(x, point).minus(&Planar::constant(at));
                 rows.row(q.value.x).grad(1.0, &q.x);
@@ -455,8 +487,8 @@ impl System {
             owners: Vec::new(),
         };
         for (_, e) in sketch.entities() {
-            if let EntityGeometry::Arc(a) = &e.geometry {
-                builder.push(
+            match &e.geometry {
+                EntityGeometry::Arc(a) => builder.push(
                     None,
                     Equation::Arc {
                         center: builder.column(a.center),
@@ -464,7 +496,18 @@ impl System {
                         mid: builder.column(a.mid),
                         end: builder.column(a.end),
                     },
-                );
+                ),
+                EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
+                    let axes = builder.axes(&e.geometry);
+                    builder.push(None, axes);
+                    if let EntityGeometry::EllipticalArc(a) = &e.geometry {
+                        for p in [a.start, a.mid, a.end] {
+                            let on = builder.on_ellipse(builder.column(p), &e.geometry);
+                            builder.push(None, on);
+                        }
+                    }
+                }
+                EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {}
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
@@ -682,6 +725,33 @@ impl Builder<'_> {
         matches!(self.geometry(e), EntityGeometry::Line(_))
     }
 
+    /// The perpendicular semi-axes of an ellipse or an arc of one.
+    ///
+    /// # Preconditions
+    /// The geometry is an ellipse or an arc of one.
+    fn axes(&self, geometry: &EntityGeometry<SketchPointId>) -> Equation {
+        let [center, major, minor] = geometry.ellipse_axes().expect("an ellipse or an arc of one");
+        Equation::EllipseAxes {
+            center: self.column(*center),
+            major: self.column(*major),
+            minor: self.column(*minor),
+        }
+    }
+
+    /// The point in `point` on the ellipse of an ellipse or an arc of one.
+    ///
+    /// # Preconditions
+    /// The geometry is an ellipse or an arc of one.
+    fn on_ellipse(&self, point: usize, geometry: &EntityGeometry<SketchPointId>) -> Equation {
+        let [center, major, minor] = geometry.ellipse_axes().expect("an ellipse or an arc of one");
+        Equation::OnEllipse {
+            point,
+            center: self.column(*center),
+            major: self.column(*major),
+            minor: self.column(*minor),
+        }
+    }
+
     /// G1 between two curves: at their common point if they have one (see [`Builder::common_point`]), otherwise
     /// anywhere.
     fn tangent(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
@@ -824,22 +894,24 @@ impl Builder<'_> {
                     b: self.column(b),
                     line: self.line(line),
                 },
-                G::PointOnCurve { point, curve } => {
-                    if self.is_line(curve) {
-                        Equation::FromLine {
-                            line: self.line(curve),
-                            points: [self.column(point); 2],
-                            count: 1,
-                            sign: 1.0,
-                            value: 0.0,
-                        }
-                    } else {
+                G::PointOnCurve { point, curve } => match self.geometry(curve) {
+                    EntityGeometry::Line(_) => Equation::FromLine {
+                        line: self.line(curve),
+                        points: [self.column(point); 2],
+                        count: 1,
+                        sign: 1.0,
+                        value: 0.0,
+                    },
+                    EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
+                        self.on_ellipse(self.column(point), self.geometry(curve))
+                    }
+                    EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => {
                         Equation::OnRound {
                             point: self.column(point),
                             round: self.round(curve),
                         }
                     }
-                }
+                },
                 G::Fix { point } => {
                     let source = if self.before.has_point(point) {
                         self.before

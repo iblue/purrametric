@@ -456,7 +456,11 @@ impl Sketch {
     pub(crate) fn set_radius(&mut self, id: EntityId, radius: f64) {
         match &mut self.entities.get_mut(id).geometry {
             EntityGeometry::Circle(c) => c.radius = radius,
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Arc(_) => {
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => {
                 panic!("only a circle has a radius of its own")
             }
         }

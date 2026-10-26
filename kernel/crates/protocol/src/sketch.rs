@@ -132,6 +132,8 @@ pub enum DerivationKindSpec {
     },
     /// The points where the curves cross the plane of the sketch.
     Intersection,
+    /// The outline of curved faces seen along the normal of the sketch (Silhouette Entities).
+    Silhouette,
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
@@ -157,8 +159,9 @@ pub enum SketchRef {
     },
 }
 
-/// The geometry of an entity, on references `R` to its points: names in views, [`SketchRef`]s in operations. The kinds the UI can draw so far; the kernel's ellipses
-/// and splines are added here together with their tools in the UI.
+/// The geometry of an entity, on references `R` to its points: names in views, [`SketchRef`]s in operations. Every
+/// kind of the kernel's sketch; the UI draws the kinds it has tools for, and shows every kind (an ellipse taken from
+/// the model, for example).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -189,6 +192,30 @@ pub enum EntitySpec<R> {
         /// Start point.
         start: R,
         /// A point on the arc, equally far from `start` and `end`.
+        mid: R,
+        /// End point.
+        end: R,
+    },
+    /// A full ellipse, given by the ends of its perpendicular semi-axes.
+    Ellipse {
+        /// Centre point.
+        center: R,
+        /// The end of one semi-axis.
+        major: R,
+        /// The end of the other semi-axis.
+        minor: R,
+    },
+    /// An arc of an ellipse from `start` over `mid` to `end`.
+    EllipticalArc {
+        /// Centre point.
+        center: R,
+        /// The end of one semi-axis.
+        major: R,
+        /// The end of the other semi-axis.
+        minor: R,
+        /// Start point.
+        start: R,
+        /// A point on the arc between `start` and `end`.
         mid: R,
         /// End point.
         end: R,

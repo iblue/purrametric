@@ -12,7 +12,7 @@
 
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector};
+use pm_numerics::{Matrix, Vec2, Vector, sqrt};
 
 use pm_geometry::representative_from;
 
@@ -266,6 +266,32 @@ pub(crate) fn dot_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
     let da = b * k;
     let db = a * k - b * (d * k * k * k);
     (d * k, da, db)
+}
+
+/// The residual of a point on an ellipse, in mm: b · (s − 1) with s² = (x/a)² + (y/b)², where `p` is the point
+/// relative to the centre, `u` the semi-axis of length a, `b` the length of the other semi-axis (taken as
+/// perpendicular), and x, y the coordinates of `p` along and across `u`. On a circle (a = b) it is the distance from
+/// the circle; elsewhere it vanishes on the ellipse with a gradient that does not. Returns the residual and its
+/// derivatives by `p`, by `u` and by `b`.
+///
+/// With X = p · u, Y = p · u⊥ and a² = u · u it is s² = X² / a⁴ + Y² / (a² b²), whose derivatives by X, Y, a² and b
+/// follow the chain rule; dX/dp = u, dY/dp = u⊥, dX/du = p, dY/du = −p⊥, da²/du = 2u. Divisions by s are guarded as
+/// lengths, s · b.
+pub(crate) fn on_ellipse(p: Vec2, u: Vec2, b: f64) -> (f64, Vec2, Vec2, f64) {
+    let (x, y) = (p.dot(u), p.dot(u.perpendicular()));
+    let a2 = u.dot(u);
+    let (a4, b2) = (a2 * a2, b * b);
+    let q = x * x / a4 + y * y / (a2 * b2);
+    let s = sqrt(q);
+    let (dq_dx, dq_dy) = (2.0 * x / a4, 2.0 * y / (a2 * b2));
+    let dq_da2 = -2.0 * x * x / (a4 * a2) - y * y / (a4 * b2);
+    let dq_db = -2.0 * y * y / (a2 * b2 * b);
+    // dR/dq = b / (2 s) = b² / (2 s b), guarded at the centre.
+    let dr_dq = 0.5 * b2 * guarded_inverse(s * b);
+    let dp = (u * dq_dx + u.perpendicular() * dq_dy) * dr_dq;
+    let du = (p * dq_dx - p.perpendicular() * dq_dy + u * (2.0 * dq_da2)) * dr_dq;
+    let db = (s - 1.0) + dr_dq * dq_db;
+    (b * (s - 1.0), dp, du, db)
 }
 
 /// The angle from the direction of `a` to that of `b`, counterclockwise, in (−π, π], with its derivatives by `a` and

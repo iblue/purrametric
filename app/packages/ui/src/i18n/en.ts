@@ -57,6 +57,7 @@ export const en = {
   'command.convertEntities': 'Convert entities',
   'command.intersectionPoints': 'Intersection points',
   'command.offsetEntities': 'Offset entities',
+  'command.silhouetteEntities': 'Silhouette entities',
   'command.deleteSelection': 'Delete',
   'command.editFeature': 'Edit feature',
   'command.editSketch': 'Edit sketch',
@@ -100,6 +101,8 @@ export const en = {
     'Take the points where the selected edges and the edges of the selected faces cross the plane of the sketch into it.',
   'tip.offsetEntities':
     'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a closed chain, to the left of an open one; a negative distance moves the other way.',
+  'tip.silhouetteEntities':
+    'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of a shaft to dimension to.',
   'tip.deleteSelection': 'Delete the selected entities and constraints.',
   'tip.editFeature': 'Open the page of the feature and change its parameters.',
   'tip.editSketch': 'Open the sketch to change its geometry.',
@@ -467,6 +470,9 @@ export const en = {
   'token.Mid': 'Mid',
 
   'token.Pierce': 'Pierce point',
+  'token.Silhouette': 'Silhouette',
+  'token.Minor': 'Minor axis',
+  'token.Major': 'Major axis',
   'token.Intersection': 'Intersection',
   'link.Piece': 'Piece',
   'link.Twin': 'Twin',
@@ -481,8 +487,7 @@ export const en = {
     'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face.',
-  'error.Parameter.NotProjectable':
-    'An object cannot be taken into the sketch: its projection is a curve the sketch has no entity for.',
+  'error.Parameter.SilhouetteUnsupported': 'The silhouette of {o0} cannot be taken yet: only cylinders are outlined.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
   'error.Parameter.NoContact': 'The extrusion of {objects} does not touch any body to add to.',

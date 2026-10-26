@@ -22,9 +22,9 @@ use pm_protocol::sketch::{
     SketchRef as WireRef, SketchView,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, DerivationKind, DerivedKey, DimensionGeometry, EntityGeometry, EntityId,
-    GeometricConstraint as G, LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchRef,
-    ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, DerivationKind, DerivedKey, DimensionGeometry, EllipseEntity,
+    EllipticalArcEntity, EntityGeometry, EntityId, GeometricConstraint as G, LineEntity, MeasuredDimension,
+    PointEntity, Region, Sketch, SketchEdit, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -338,6 +338,7 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
             DerivationKind::Offset { distance }
         }
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
+        DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
     })
 }
 
@@ -347,6 +348,7 @@ fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
         DerivationKind::Convert => DerivationKindSpec::Convert,
         DerivationKind::Offset { distance } => DerivationKindSpec::Offset { distance },
         DerivationKind::Intersection => DerivationKindSpec::Intersection,
+        DerivationKind::Silhouette => DerivationKindSpec::Silhouette,
     }
 }
 
@@ -511,6 +513,26 @@ fn entity_of<R, Q, X>(spec: &EntitySpec<R>, mut r: impl FnMut(&R) -> Result<Q, X
             mid: r(mid)?,
             end: r(end)?,
         }),
+        EntitySpec::Ellipse { center, major, minor } => EntityGeometry::Ellipse(EllipseEntity {
+            center: r(center)?,
+            major: r(major)?,
+            minor: r(minor)?,
+        }),
+        EntitySpec::EllipticalArc {
+            center,
+            major,
+            minor,
+            start,
+            mid,
+            end,
+        } => EntityGeometry::EllipticalArc(EllipticalArcEntity {
+            center: r(center)?,
+            major: r(major)?,
+            minor: r(minor)?,
+            start: r(start)?,
+            mid: r(mid)?,
+            end: r(end)?,
+        }),
     })
 }
 
@@ -531,6 +553,19 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
             start: r(&a.start),
             mid: r(&a.mid),
             end: r(&a.end),
+        },
+        EntityGeometry::Ellipse(e) => EntitySpec::Ellipse {
+            center: r(&e.center),
+            major: r(&e.major),
+            minor: r(&e.minor),
+        },
+        EntityGeometry::EllipticalArc(e) => EntitySpec::EllipticalArc {
+            center: r(&e.center),
+            major: r(&e.major),
+            minor: r(&e.minor),
+            start: r(&e.start),
+            mid: r(&e.mid),
+            end: r(&e.end),
         },
     }
 }

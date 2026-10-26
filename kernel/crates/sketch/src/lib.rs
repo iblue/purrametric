@@ -74,7 +74,10 @@ pub use curve::EntityCurve;
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{SketchEdit, SketchRef};
-pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, RoundEntity, SketchPoint};
+pub use entity::{
+    ArcEntity, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry, LineEntity, PointEntity,
+    RoundEntity, SketchPoint,
+};
 pub use error::SketchError;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};

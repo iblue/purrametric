@@ -10,7 +10,7 @@
 //! distance the other way. A circle grows by a positive distance.
 //!
 //! **Pieces.** A line moves along its normal; an arc keeps its centre and changes its radius. An arc whose radius would
-//! not stay above the linear resolution cannot be offset.
+//! not stay above the linear resolution cannot be offset, nor can an ellipse: its offset is no ellipse.
 //!
 //! **Corners.** Where two neighbours of a chain meet at an angle, their offsets part (on the outside of the corner) or
 //! cross (on its inside). Parted pieces are joined by an arc around the corner with the distance as radius, named
@@ -163,6 +163,9 @@ impl Derived {
             "an offset has a finite distance not zero"
         );
         let mut out = Derived::default();
+        if let Some(e) = self.entities.iter().find(|e| e.geometry.ellipse_axes().is_some()) {
+            return Err(SketchError::NotOffsettable(source_of(&e.key)));
+        }
         for e in &self.entities {
             if let EntityGeometry::Circle(c) = &e.geometry {
                 let radius = c.radius + distance;
@@ -180,12 +183,16 @@ impl Derived {
         Ok(out)
     }
 
-    /// The start and end point of a line or an arc, by their indices; empty for other entities.
+    /// The start and end point of a line or an arc, by their indices; empty for other entities (ellipses, which an
+    /// offset refuses before it builds chains, among them).
     fn ends_of(&self, entity: usize) -> Option<(usize, usize)> {
         match &self.entities[entity].geometry {
             EntityGeometry::Line(l) => Some((l.start, l.end)),
             EntityGeometry::Arc(a) => Some((a.start, a.end)),
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) => None,
+            EntityGeometry::Point(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => None,
         }
     }
 
@@ -327,7 +334,10 @@ impl Derived {
                     counterclockwise,
                 })
             }
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) => {
+            EntityGeometry::Point(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => {
                 panic!("a chain holds lines and arcs")
             }
         }
@@ -444,7 +454,11 @@ impl Derived {
     fn arc_points(&self, entity: usize) -> (DerivedKey, DerivedKey) {
         match &self.entities[entity].geometry {
             EntityGeometry::Arc(a) => (self.points[a.center].key.clone(), self.points[a.mid].key.clone()),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => {
                 panic!("an arc of the chain is an arc of the yield")
             }
         }
@@ -656,5 +670,18 @@ mod tests {
         // Counterclockwise, the centre lies to the left: moving it 2 to the left passes the centre.
         assert_eq!(d.offset(2.0), Err(SketchError::NotOffsettable(model(110))));
         assert!(d.offset(-2.0).is_ok());
+    }
+
+    #[test]
+    fn an_ellipse_cannot_be_offset() {
+        let mut d = Derived::default();
+        let center = d.point(key(1), Vec3::ZERO);
+        let major = d.point(key(2), Vec3::new(4.0, 0.0, 0.0));
+        let minor = d.point(key(3), Vec3::new(0.0, 2.0, 0.0));
+        d.entity(
+            key(10),
+            G::Ellipse(crate::entity::EllipseEntity { center, major, minor }),
+        );
+        assert_eq!(d.offset(1.0), Err(SketchError::NotOffsettable(model(10))));
     }
 }

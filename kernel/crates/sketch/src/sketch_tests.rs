@@ -7,7 +7,7 @@ use pm_numerics::{Vec3, Vector};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::SketchEdit;
-use crate::entity::EntityGeometry;
+use crate::entity::{EllipseEntity, EllipticalArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -15,7 +15,7 @@ use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
-    entity_id, halved_rectangle, line, line_edits, named, near, point, position, rectangle,
+    entity, entity_id, halved_rectangle, line, line_edits, named, near, point, position, rectangle,
 };
 
 #[test]
@@ -154,6 +154,36 @@ fn the_jacobian_matches_central_differences() {
     let k2 = circle(&mut s, p[6], 0.8);
     let a1 = arc(&mut s, p[7], p[1], p[9], p[8]);
     let a2 = arc(&mut s, p[10], p[8], p[11], p[2]);
+    let q: Vec<SketchPointId> = [
+        (9.0, 1.0),
+        (13.0, 1.5),
+        (8.8, 3.1),
+        (11.0, 3.2),
+        (6.0, 0.7),
+        (10.1, -1.4),
+    ]
+    .iter()
+    .map(|&(x, y)| point(&mut s, x, y))
+    .collect();
+    let e1 = entity(
+        &mut s,
+        EntityGeometry::Ellipse(EllipseEntity {
+            center: q[0],
+            major: q[1],
+            minor: q[2],
+        }),
+    );
+    let e2 = entity(
+        &mut s,
+        EntityGeometry::EllipticalArc(EllipticalArcEntity {
+            center: q[0],
+            major: q[1],
+            minor: q[2],
+            start: q[3],
+            mid: q[4],
+            end: q[5],
+        }),
+    );
     let constraints: Vec<Constraint<SketchPointId, EntityId>> = vec![
         Constraint::Geometric(G::HorizontalLine { line: l1 }),
         Constraint::Geometric(G::VerticalPoints { a: p[2], b: p[3] }),
@@ -208,6 +238,8 @@ fn the_jacobian_matches_central_differences() {
         Constraint::Geometric(G::PointOnCurve { point: p[3], curve: l1 }),
         Constraint::Geometric(G::PointOnCurve { point: p[5], curve: k2 }),
         Constraint::Geometric(G::PointOnCurve { point: p[0], curve: a2 }),
+        Constraint::Geometric(G::PointOnCurve { point: p[6], curve: e1 }),
+        Constraint::Geometric(G::PointOnCurve { point: p[4], curve: e2 }),
         Constraint::Geometric(G::Fix { point: p[11] }),
         Constraint::Value(V::PointPointDistance {
             a: p[0],
@@ -802,4 +834,37 @@ fn dragging_the_circle_on_the_trapezoid_takes_its_radius_to_the_pointer() {
         let d = (b - a).normalized().expect("a line");
         assert!(((center - a).cross(d).length() - radius).abs() <= 1e-3);
     }
+}
+
+#[test]
+fn a_point_on_an_ellipse_lands_on_it_and_the_axes_stay_perpendicular() {
+    let mut s = empty();
+    let (c, a, b) = (
+        point(&mut s, 1.0, 1.0),
+        point(&mut s, 5.0, 1.2),
+        point(&mut s, 0.9, 3.0),
+    );
+    let e = entity(
+        &mut s,
+        EntityGeometry::Ellipse(EllipseEntity {
+            center: c,
+            major: a,
+            minor: b,
+        }),
+    );
+    let p = point(&mut s, 4.0, 3.0);
+    constrain(&mut s, Constraint::Geometric(G::PointOnCurve { point: p, curve: e }));
+    let (s, _) = s.edit(&[]).expect("solves");
+    let at = |id: SketchPointId| s.point(id).position;
+    let (u, w) = (at(a) - at(c), at(b) - at(c));
+    assert!(u.dot(w).abs() <= SOLVED);
+    let local = at(p) - at(c);
+    let (x, y) = (local.dot(u) / u.length(), local.dot(w) / w.length());
+    let on = (x / u.length()) * (x / u.length()) + (y / w.length()) * (y / w.length());
+    assert!((on - 1.0).abs() <= 1e-7, "{on}");
+    // Centre (2), the ends of the semi-axes (4) and the point (2) with the origin (2), held by the origin (2), the
+    // perpendicular axes (1) and the point on the ellipse (1).
+    assert_eq!(s.analysis().degrees_of_freedom, 6);
+    let curve = s.entity_curve(e).expect("valid").expect("a curve");
+    assert!(curve.closed);
 }

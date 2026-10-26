@@ -249,9 +249,12 @@ describe('constraintOps with the model before the sketch', () => {
     expect(withModel('fix', [3, MODEL.vertex])).toEqual([]);
   });
 
-  it('takes faces and curves it cannot tell as nothing', () => {
-    expect(withModel('pointOnCurve', [3, MODEL.face])).toEqual([]);
+  it('puts a point on an ellipse, which takes no other constraint, and takes faces as nothing', () => {
+    expect(withModel('pointOnCurve', [3, MODEL.ellipse])).toEqual([
+      { type: 'pointOnCurve', point: { type: 'name', name: 3 }, curve: { type: 'name', name: MODEL.ellipse } },
+    ]);
     expect(withModel('tangent', [LINE_1, MODEL.ellipse])).toEqual([]);
+    expect(withModel('pointOnCurve', [3, MODEL.face])).toEqual([]);
   });
 });
 

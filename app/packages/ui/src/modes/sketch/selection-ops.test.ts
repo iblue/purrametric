@@ -44,6 +44,12 @@ describe('derivationOps', () => {
     expect(derivationOps([MODEL.vertex], MODEL_LOOKUP, { type: 'intersection' }, true)).toEqual([]);
   });
 
+  it('outlines faces only', () => {
+    expect(derivationOps([MODEL.face, MODEL.line], MODEL_LOOKUP, { type: 'silhouette' }, true)).toEqual([
+      { type: 'derive', kind: { type: 'silhouette' }, sources: [MODEL.face], construction: true },
+    ]);
+  });
+
   it('takes nothing from a selection of the sketch alone', () => {
     expect(derivationOps([LINE_1, 13], MODEL_LOOKUP, { type: 'convert' }, false)).toEqual([]);
   });
