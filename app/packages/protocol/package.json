@@ -1,0 +1,11 @@
+{
+  "name": "@purrametric/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "cargo test --manifest-path ../../../kernel/Cargo.toml -p pm-protocol && node scripts/write-index.mjs && prettier --write src/generated/index.ts"
+  }
+}

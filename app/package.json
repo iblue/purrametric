@@ -1,0 +1,30 @@
+{
+  "name": "purrametric-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@12.2.1",
+  "engines": {
+    "node": ">=26.12.1"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "generate": "npm run generate --workspace @purrametric/protocol",
+    "typecheck": "tsc --build",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format": "prettier --check .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run format && npm run test"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "jsdom": "30.1.3",
+    "oxlint": "1.89.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "prettier": "3.9.10",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  }
+}

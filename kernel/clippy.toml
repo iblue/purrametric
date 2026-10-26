@@ -1,0 +1,30 @@
+# Determinism: the kernel computes bit-identical results on every platform (native and WebAssembly). Therefore sqrt and
+# the transcendental functions come from pm-numerics (one portable implementation), FMA is never used (it rounds once
+# instead of twice), and nothing iterates a HashMap (its order is not fixed).
+disallowed-methods = [
+  { path = "f64::sqrt", reason = "use pm_numerics::sqrt (determinism)" },
+  { path = "f64::cbrt", reason = "use pm_numerics (determinism)" },
+  { path = "f64::sin", reason = "use pm_numerics::sin (determinism)" },
+  { path = "f64::cos", reason = "use pm_numerics::cos (determinism)" },
+  { path = "f64::sin_cos", reason = "use pm_numerics (determinism)" },
+  { path = "f64::tan", reason = "use pm_numerics (determinism)" },
+  { path = "f64::asin", reason = "use pm_numerics (determinism)" },
+  { path = "f64::acos", reason = "use pm_numerics (determinism)" },
+  { path = "f64::atan", reason = "use pm_numerics (determinism)" },
+  { path = "f64::atan2", reason = "use pm_numerics::atan2 (determinism)" },
+  { path = "f64::exp", reason = "use pm_numerics (determinism)" },
+  { path = "f64::exp2", reason = "use pm_numerics (determinism)" },
+  { path = "f64::ln", reason = "use pm_numerics (determinism)" },
+  { path = "f64::log", reason = "use pm_numerics (determinism)" },
+  { path = "f64::log2", reason = "use pm_numerics (determinism)" },
+  { path = "f64::log10", reason = "use pm_numerics (determinism)" },
+  { path = "f64::powf", reason = "use pm_numerics (determinism)" },
+  { path = "f64::powi", reason = "target-dependent expansion; multiply out (determinism)" },
+  { path = "f64::hypot", reason = "use pm_numerics (determinism)" },
+  { path = "f64::mul_add", reason = "no FMA (determinism)" },
+  { path = "f32::mul_add", reason = "no FMA (determinism)" },
+]
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "iteration order not fixed (determinism); use BTreeMap or a sorted Vec" },
+  { path = "std::collections::HashSet", reason = "iteration order not fixed (determinism); use BTreeSet or a sorted Vec" },
+]

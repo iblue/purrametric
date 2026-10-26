@@ -1,0 +1,132 @@
+//! What the UI shows of a state of the part: the meshes of its faces and the sketches with their regions.
+//!
+//! The session tessellates each state incrementally and sends a [`ModelView`] as a change against the view it sent
+//! last for the same [`ViewKind`]: faces that are new or changed, and the names of faces that are gone. A face's mesh
+//! changes only when the face changes, so a regeneration that touches a few faces sends a few meshes.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::envelope::{F32Buffer, U32Buffer};
+use crate::name::NameId;
+use crate::sketch::{FrameView, RegionView};
+
+/// Which view a [`ModelView`] updates. The UI keeps one set of meshes per kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum ViewKind {
+    /// The part at its rollback marker, as applied.
+    Main,
+    /// The part with an edit that is not applied yet (a feature's page is open).
+    Preview,
+    /// The part before the feature whose page or sketch is open: what that feature builds on.
+    Base,
+}
+
+/// A change of the view of one kind.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModelView {
+    /// Which view changes.
+    pub kind: ViewKind,
+    /// Drop everything of this view before applying the change: the session has no earlier view the change could
+    /// refer to (the first view, or a view after the kernel restarted).
+    pub reset: bool,
+    /// The bodies of the state, in the state's order. Always complete; bodies are few.
+    pub bodies: Vec<BodyView>,
+    /// Faces whose meshes are new or changed.
+    pub faces: Vec<FaceMesh>,
+    /// Faces that are gone.
+    pub removed_faces: Vec<NameId>,
+    /// The solved sketches of the state. Always complete; sketches are small.
+    pub sketches: Vec<SketchDisplay>,
+}
+
+/// A body of the state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BodyView {
+    /// Its name.
+    pub name: NameId,
+    /// Whether it is a solid (otherwise a sheet).
+    pub solid: bool,
+    /// Its faces.
+    pub faces: Vec<NameId>,
+}
+
+/// The mesh of one face: triangles for shading and picking, and the boundary as polylines on the mesh's points.
+///
+/// The points of different faces are separate even where they coincide in space; the indices are local to the face.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FaceMesh {
+    /// The face.
+    pub face: NameId,
+    /// The body the face belongs to.
+    pub body: NameId,
+    /// Corner points of all triangles, each once: `x, y, z` per point.
+    pub positions: F32Buffer,
+    /// The face's normal at each point, out of the material: `x, y, z` per point.
+    pub normals: F32Buffer,
+    /// The face's normal at the middle of each side of each triangle, three per triangle in the order of its sides
+    /// (corner 0 to 1, 1 to 2, 2 to 0): `x, y, z` per side. The renderer interpolates the normal quadratically with
+    /// them, so that large triangles over curved faces shade without visible facets.
+    pub side_normals: F32Buffer,
+    /// Indices into the points, three per triangle, counterclockwise seen from outside.
+    pub triangles: U32Buffer,
+    /// The boundary of the face, one polyline per lane.
+    pub edges: Vec<MeshEdge>,
+    /// The corners of the face.
+    pub vertices: Vec<MeshVertex>,
+}
+
+/// The boundary of a face along one edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MeshEdge {
+    /// The edge.
+    pub edge: NameId,
+    /// Indices into the face's points along the lane, in the lane's direction.
+    pub indices: U32Buffer,
+}
+
+/// A corner of a face.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MeshVertex {
+    /// The vertex.
+    pub vertex: NameId,
+    /// The index of its point in the face's points.
+    pub index: u32,
+}
+
+/// A solved sketch of the state, as the model view shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchDisplay {
+    /// The sketch feature.
+    pub feature: NameId,
+    /// The sketch's coordinate system.
+    pub frame: FrameView,
+    /// The entities that are not construction geometry, as polylines in world coordinates.
+    pub curves: Vec<SketchCurveView>,
+    /// The regions, in world coordinates.
+    pub regions: Vec<RegionView>,
+}
+
+/// An entity of a solved sketch as a polyline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchCurveView {
+    /// The entity.
+    pub entity: NameId,
+    /// Points along the curve: `x, y, z` per point.
+    pub polyline: F32Buffer,
+}

@@ -4,9 +4,38 @@
 
 # Aktuelle Phase
 
-Wir entwickeln derzeit die Architektur. Schreib noch keinen Code. Lege dich nicht auf eine Programmiersprache fest. Wir werden eine objektorientierte Sprache verwenden. Wenn du irgendwas als Code schreibst, dann als Pseudocode nach [pseudocode.md](pseudocode.md).
+Wir implementieren. Die Architektur-Doku ist die Spezifikation: Der Code folgt ihr, wo immer möglich, in Namen, Schichten, Verträgen und Algorithmen. Füllt der Code eine Lücke der Doku (z. B. einen fehlenden Konstruktor) oder weicht er begründet ab, steht die Begründung als Doc-Kommentar am Code; die Doku wird dafür nicht nachgezogen. Sie wird später aus dem Code erzeugt.
 
-Alle Bezeichner im Code sind englisch: Klassennamen, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Platzhalter und die Kurzschreibweise von Namen in Tabellen der Doku, z. B. (E1, Side, L1). Kommentare im Code sind deutsch, wie der Fließtext.
+Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Pseudocode in der Doku folgt weiter [pseudocode.md](pseudocode.md).
+
+**Alles im Code ist Englisch:** Bezeichner, Klassen, Attribute, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Kommentare, Doc-Kommentare, Meldungen von Lints und Tests, Commit-Messages. Die Doku (die Markdowns außerhalb des Codes) bleibt Deutsch. Der Code verweist nicht auf sie (keine Dateinamen, keine deutschen Abschnittstitel): Jeder Kommentar ist für sich verständlich, weil die Doku später aus dem Code entsteht. Deutsch im Code gibt es nur in den Wörterbüchern der i18n. Text, den der Anwender sieht, kommt immer aus der i18n, ohne Ausnahme. Auch in der Doku sind Bezeichner und die Kurzschreibweise von Namen in Tabellen englisch, z. B. (E1, Side, L1).
+
+# Code
+
+**Sauber oder gar nicht.** Kein Hack, kein Quickfix, kein Workaround, kein auskommentierter Code, kein `TODO` als Ersatz für eine Entscheidung. Was noch nicht implementiert ist, fehlt sichtbar (die Methode gibt es nicht, oder die Schnittstelle meldet `Unsupported`), statt halb zu existieren.
+
+**DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt.
+
+**Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo die Doku sie nennt, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist.
+
+**Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.
+
+## Kernel (Rust)
+
+- **Ein Crate pro Schicht bzw. Modul der Doku**, `kernel/crates/<name>`, Paketname `pm-<name>`: `features`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; darüber `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), `wasm` und `server` (die Transporte). Ein Crate hängt nur von Crates unter ihm ab; `kernel/layers.toml` legt die Reihenfolge fest, ein Test prüft sie.
+- **Abbildung des Pseudocodes:** `def x!` ist `fn x(&mut self)`, `def x?` ist `fn is_x(&self) -> bool` (oder `has_x`, wo das besser liest), `T?` ist `Option<T>`, `Shared<T>` ist `Arc<T>`, `value class` ist ein Typ mit `Copy`, `move` ist Übergabe als Wert, ein Konstruktor `new` ist `fn new`. Eine Extension ist ein Trait im Crate der höheren Schicht, benannt nach Schicht und Typ (z. B. `OrientedFaceRef` für die Extension von `FaceRef` in `oriented-geometry`); jedes Crate exportiert seine Extensions in einem `prelude`.
+- **Scheitern und Bugs:** Scheitern ist ein `Result` mit einem Fehler-Enum der Doku. Ein Bug bricht über `pm_errors::Bug::raise` ab. Kein `unwrap` außerhalb von Tests; `expect` nur mit der Invariante, die es garantiert.
+- **Determinismus** nach [numerik.md](numerik.md#determinismus): keine Methoden von `f64` für `sqrt` und transzendente Funktionen (die kommen aus `pm-numerics`), kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
+- **Abhängigkeiten von außen** nur, wo sie eine Aufgabe besser lösen als eigener Code und keine Regel verletzen (z. B. `serde` für das Protokoll). Die Kern-Crates bis `features` kommen ohne aus, außer einer portablen Mathematik-Bibliothek für die transzendenten Funktionen.
+- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` und `cargo test --workspace` sind vor jedem Commit grün.
+
+## UI (TypeScript, React)
+
+- **Pakete** in `app/packages/*`, oben nach unten: `ui` (React: Rahmen, Panels, Modi, Features, Sketcher), `store` (Zustand der App und die Abläufe zwischen UI und Kernel), `viewer` (Renderer, imperativ, ohne React), `kernel-client` (Warteschlange und Transporte), `protocol` (aus Rust erzeugte Typen und der Umschlag). Einstiege in `app/apps/*`. Ein Paket importiert nur Pakete unter sich; oxlint prüft das mit `no-restricted-imports` pro Paket. Das Bauteil hält der Kernel (`Part` in einer Session), die UI zeigt, was er meldet.
+- **Strikt:** `strict` in TypeScript, kein `any`, keine Non-Null-Assertion ohne Invariante. `npm run check` (TypeScript, oxlint mit typisierten Regeln, Prettier, Vitest) ist vor jedem Commit grün.
+- **Ein Feature ist ein Modul** (Definition, Seite des Feature Settings, Auswahl, Vorschau); der Rahmen kennt kein einzelnes Feature, nur die Registry. Ebenso Commands und Modi.
+- **Die UI rechnet keine Geometrie.** Was das Modell entscheidet, kommt vom Kernel; die UI rechnet nur im Bildschirm (Fangen in Pixeln, Hover).
+- Jeder Text, den der Anwender sieht, kommt aus der i18n: Labels, Tooltips, Meldungen, Fehlertexte, Einheiten. Der Kernel liefert nie Text für den Anwender, nur Codes mit Daten.
 
 # Arbeitsweise
 
@@ -33,7 +62,7 @@ Diese Begriffe werden englisch verwendet, nie übersetzt (also z. B. nicht „Gr
 - Softwarearchitektur: Handle, View, Facade, Extension, Extension Method, Trait, Interface, Callback, Closure, Builder, Getter, Setter, Prelude, Pattern, Cache
 - Speicher und Besitz: Arena, Borrow, Borrow Checker, Lifetime, Move, Clone, Reference, Pointer, Heap, Stack, Garbage Collector
 - Compiler: Generics, Monomorphization, Inlining, Dead Code Elimination, vtable, Lint, Debug-Build, Release-Build
-- Sonstiges: Iterator, Thread, Solver, Hash
+- Sonstiges: Iterator, Thread, Solver, Hash, Envelope
 - Topologie und Geometrie: die Klassennamen (World, Body, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
 
 Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Verrundung, Tessellierung, Schnittkurve.
@@ -44,13 +73,17 @@ Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklä
 
 Die Architektur-Doku zieht das konsequent durch: Eine Zahl in der Beschreibung eines Algorithmus verweist auf ihre Konstante, statt einfach dazustehen.
 
-# Erwartetes Resultat
+# Versionen
 
-Resultat soll eine Architektur-Doku sein, die implementierbar ist. Das heißt: Es sind alle Klassen definiert mit ihren Attributen und Methoden. Alle Methoden sollen erklärt sein. Die Markdowns sollen mit einem Befehl zu übersichtlichem HTML gerendert sein und untereinander verlinkt sein. Einstiegspunkt ist README.md
+Wir verwenden überall die neueste stabile Version, unabhängig davon, was auf dem System installiert ist: Rust (`rust-toolchain.toml`), Node (`.tool-versions`), npm (`packageManager`), jedes Crate und jedes npm-Paket. Versionen werden exakt festgelegt. Vor dem Hinzufügen oder Aktualisieren wird die neueste Version nachgesehen (`cargo search`, `npm view <paket> dist-tags`). Passt die neueste Version eines Pakets nicht zu den übrigen, wird das Werkzeug gewechselt, statt eine ältere Version zu nehmen.
+
+# Doku
+
+Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt. Einstiegspunkt ist README.md.
 
 # Format
 
-Markdown. Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code.
+Markdown. Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code. Code hat eine Zeilenlänge von höchstens 120 Zeichen.
 
 Schichten werden immer von oben nach unten dargestellt: Die oberste Schicht (das große Ganze, z. B. Operationen) steht oben bzw. zuerst, die unterste Schicht (z. B. Numerik) unten bzw. zuletzt. Das gilt für Diagramme, Tabellen und die Reihenfolge von Abschnitten in Dokumenten.
 

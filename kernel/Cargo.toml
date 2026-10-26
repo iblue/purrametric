@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+# Portable math for sqrt and the transcendental functions: the same software on every platform, so that results are
+# bit-identical natively and in WebAssembly. Without default features, so that no platform substitutes its own
+# instructions.
+libm = { version = "=0.2.16", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
+tiny_http = "=0.12.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+[profile.dev]
+opt-level = 1
+
+[profile.test]
+opt-level = 3
+
+[profile.release]
+debug = 1
+
+# The kernel for the browser (pm-wasm): no debug info, one codegen unit, and a panic ends the instance (WebAssembly has
+# no unwinding; the client restarts the instance and rebuilds its state).
+[profile.web]
+inherits = "release"
+debug = 0
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

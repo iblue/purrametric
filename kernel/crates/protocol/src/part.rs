@@ -1,0 +1,225 @@
+//! Requests and replies: the part, its features, the open sketch.
+//!
+//! The kernel's session holds the part. The UI changes it with [`FeatureEdit`]s, previews an edit without applying
+//! it, steps back and forth through the session's history, and opens the sketch of a sketch feature for editing.
+//! Every reply that changes what the UI shows carries the new [`PartView`] and the changes of the model views.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::error::{ErrorView, RequestError};
+use crate::feature::FeatureSpec;
+use crate::model::ModelView;
+use crate::name::{NameId, NameNode};
+use crate::sketch::{SketchOp, SketchView};
+
+/// A request of the UI. The UI numbers its requests; the reply carries the same number.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Request {
+    /// The number of the request, chosen by the UI.
+    pub id: u32,
+    /// What is asked.
+    pub body: RequestBody,
+}
+
+/// What the UI asks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum RequestBody {
+    /// The first request of a connection: the versions are compared.
+    Hello {
+        /// The UI's [`crate::PROTOCOL_VERSION`].
+        version: u32,
+    },
+    /// Replace the session's part by an empty one.
+    NewPart,
+    /// Change the part and regenerate.
+    Edit {
+        /// The change.
+        edit: FeatureEdit,
+    },
+    /// Regenerate the part with a change, without applying it.
+    Preview {
+        /// The change.
+        edit: FeatureEdit,
+    },
+    /// Drop the preview: the UI shows the main view again.
+    EndPreview,
+    /// Go back one step in the session's history of the part.
+    Undo,
+    /// Go forward one step in the session's history of the part.
+    Redo,
+    /// Open the sketch of a sketch feature for editing. Another open sketch is cancelled.
+    OpenSketch {
+        /// The sketch feature.
+        feature: NameId,
+    },
+    /// Apply an operation to the open sketch.
+    EditSketch {
+        /// The operation.
+        op: SketchOp,
+    },
+    /// Go back one step in the open sketch's history.
+    UndoSketch,
+    /// Go forward one step in the open sketch's history.
+    RedoSketch,
+    /// Close the open sketch; its feature takes the edited sketch and the part regenerates.
+    FinishSketch,
+    /// Close the open sketch and drop its changes.
+    CancelSketch,
+}
+
+/// A change of the part's feature list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum FeatureEdit {
+    /// Insert a new feature at the rollback marker; the marker moves behind it.
+    Insert {
+        /// The feature's parameters.
+        spec: FeatureSpec,
+    },
+    /// Replace the parameters of a feature; its name stays.
+    Replace {
+        /// The feature.
+        feature: NameId,
+        /// Its new parameters, of the same kind.
+        spec: FeatureSpec,
+    },
+    /// Delete a feature.
+    Remove {
+        /// The feature.
+        feature: NameId,
+    },
+    /// Move a feature to another position in the list.
+    Move {
+        /// The feature.
+        feature: NameId,
+        /// Its position afterwards, counted in the list without it.
+        to: u32,
+    },
+    /// Suppress a feature or bring it back.
+    Suppress {
+        /// The feature.
+        feature: NameId,
+        /// Whether it is suppressed afterwards.
+        suppressed: bool,
+    },
+    /// Move the rollback marker: the features behind it are not computed.
+    SetRollback {
+        /// The number of features before the marker.
+        position: u32,
+    },
+}
+
+/// The reply to a request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Reply {
+    /// The number of the request.
+    pub id: u32,
+    /// The name nodes the reply refers to that the session has not sent before.
+    pub names: Vec<NameNode>,
+    /// The answer.
+    pub result: ReplyResult,
+}
+
+/// The answer to a request: what happened, or why the request failed as a whole.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ReplyResult {
+    /// The request was carried out.
+    Ok {
+        /// What changed.
+        body: ReplyBody,
+    },
+    /// The request failed; nothing changed.
+    Failed {
+        /// Why.
+        error: RequestError,
+    },
+}
+
+/// What changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ReplyBody {
+    /// The answer to [`RequestBody::Hello`].
+    Hello {
+        /// The kernel's [`crate::PROTOCOL_VERSION`].
+        version: u32,
+        /// The version of the kernel's build, e.g. its commit, for bug reports.
+        build: String,
+    },
+    /// The part changed (or was regenerated); the views changed with it.
+    Part {
+        /// The part.
+        part: PartView,
+        /// The changes of the views.
+        views: Vec<ModelView>,
+    },
+    /// The open sketch changed.
+    Sketch {
+        /// The sketch.
+        sketch: SketchView,
+    },
+    /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
+    SketchClosed {
+        /// The part, if it changed.
+        part: Option<PartView>,
+        /// The changes of the views.
+        views: Vec<ModelView>,
+    },
+}
+
+/// The part as the feature tree shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PartView {
+    /// The features in the order of regeneration.
+    pub features: Vec<FeatureView>,
+    /// The number of features before the rollback marker.
+    pub rollback: u32,
+    /// Whether the session's history has a step to go back to.
+    pub can_undo: bool,
+    /// Whether the session's history has a step to go forward to.
+    pub can_redo: bool,
+}
+
+/// A feature in the tree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FeatureView {
+    /// Its name, e.g. `Extrude 1`.
+    pub name: NameId,
+    /// Its parameters.
+    pub spec: FeatureSpec,
+    /// Whether it is suppressed.
+    pub suppressed: bool,
+    /// How its last regeneration went.
+    pub status: FeatureStatus,
+}
+
+/// How a feature's last regeneration went.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum FeatureStatus {
+    /// It was computed.
+    Ok,
+    /// It failed; the features after it were not computed.
+    Failed {
+        /// Why, as data.
+        error: ErrorView,
+    },
+    /// It was not computed: it is behind the rollback marker, or behind a failed feature.
+    NotComputed,
+}

@@ -1,0 +1,42 @@
+# The crates of the kernel, top to bottom, with the crates each may depend on directly. A layer only knows the layers
+# below it, never one above. A test in pm-layers checks every Cargo.toml against this table: a dependency not listed
+# here is an error.
+#
+# Deviation from the documentation: `Module` (the enum naming a layer) lives in pm-trace, not in the errors module.
+# Errors names objects by `Name` (naming), naming needs `Box3` (numerics), and numerics records its solver steps in the
+# trace. With `Module` in errors, trace would depend on errors and close the cycle numerics → trace → errors → naming →
+# numerics. pm-trace is the lowest crate, so `Module` belongs there.
+
+[crates]
+server = ["api", "protocol"]
+wasm = ["api", "protocol"]
+api = ["protocol", "features", "analysis", "sketch", "topology", "geometry", "numerics", "naming", "errors", "trace"]
+protocol = []
+features = [
+  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "geometric-algorithms",
+  "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+]
+operations = [
+  "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics",
+  "naming", "errors", "trace", "cache", "arena",
+]
+analysis = [
+  "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",
+  "errors", "trace", "cache", "arena",
+]
+face-algorithms = [
+  "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace",
+  "cache", "arena",
+]
+oriented-geometry = ["topology", "geometry", "numerics", "naming", "errors", "trace", "arena"]
+topology = ["geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
+sketch = ["geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
+geometric-algorithms = ["geometry", "numerics", "errors", "trace", "cache"]
+geometry = ["numerics", "errors", "trace", "cache"]
+arena = ["errors", "trace"]
+errors = ["naming", "trace"]
+naming = ["numerics", "cache"]
+numerics = ["trace"]
+cache = []
+trace = []
+layers = []
