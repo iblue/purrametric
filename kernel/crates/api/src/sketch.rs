@@ -43,7 +43,7 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
         let r = |reference: &WireRef| sketch_ref(reference, at, ops, names);
         edits.push(match op {
             SketchOp::AddPoint { position } => SketchEdit::AddPoint {
-                position: vector(*position),
+                position: Vec3::from(*position),
             },
             SketchOp::AddEntity { geometry, construction } => SketchEdit::AddEntity {
                 geometry: entity_of(geometry, r)?,
@@ -66,7 +66,7 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
             },
             SketchOp::Trim { entity, pick } => SketchEdit::Trim {
                 entity: r(entity)?,
-                pick: vector(*pick),
+                pick: Vec3::from(*pick),
             },
             SketchOp::Extend { entity, end, target } => SketchEdit::Extend {
                 entity: r(entity)?,
@@ -83,7 +83,7 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
                 }
                 SketchEdit::SetLabel {
                     constraint: r(constraint)?,
-                    label: Vec2::new(label[0], label[1]),
+                    label: Vec2::from(*label),
                 }
             }
         });
@@ -93,7 +93,7 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
 
 /// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed.
 pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec2>) -> DimensionView {
-    let xy = |v: Vec2| [v.x, v.y];
+    let xy = <[f64; 2]>::from;
     let geometry = match measured.geometry {
         DimensionGeometry::Linear { a, b, axis } => DimensionGeometryView::Linear {
             a: xy(a),
@@ -200,16 +200,6 @@ pub fn known(id: NameId, names: &NameTable) -> Result<Name, Refusal> {
         .name(id)
         .cloned()
         .ok_or_else(|| Refusal::BadRequest(format!("the session has no name {}", id.0)))
-}
-
-/// A position of the wire as a vector.
-fn vector(p: [f64; 3]) -> Vec3 {
-    Vec3::new(p[0], p[1], p[2])
-}
-
-/// A vector as a position of the wire.
-fn position(p: Vec3) -> [f64; 3] {
-    [p.x, p.y, p.z]
 }
 
 /// The kernel's geometry of an entity of the wire, with `r` translating each reference to a point.
@@ -472,10 +462,10 @@ pub fn inexpressible(sketch: &Sketch) -> Option<Name> {
 /// The wire form of a frame.
 pub fn frame_view(frame: &Frame) -> FrameView {
     FrameView {
-        origin: position(frame.origin()),
-        x: position(frame.x()),
-        y: position(frame.y()),
-        z: position(frame.z()),
+        origin: frame.origin().into(),
+        x: frame.x().into(),
+        y: frame.y().into(),
+        z: frame.z().into(),
     }
 }
 
@@ -514,7 +504,7 @@ pub fn sketch_view(
         .points()
         .map(|(_, p)| SketchPointView {
             name: names.id(&p.name),
-            position: position(p.position),
+            position: p.position.into(),
             defined: analysis.is_determined(&p.name),
         })
         .collect();

@@ -20,7 +20,7 @@ use crate::tessellate::{mesh_patch, tessellate};
 
 /// Points as `x, y, z` per point, as the canvas takes them.
 fn flat(points: &[pm_numerics::Vec3]) -> Vec<f64> {
-    points.iter().flat_map(|p| [p.x, p.y, p.z]).collect()
+    points.iter().flat_map(|&p| <[f64; 3]>::from(p)).collect()
 }
 
 /// A rectangle of a surface in its parameter plane, drawn as a triangle mesh with the normals of the surface.
@@ -239,7 +239,7 @@ impl TraceValue for TracedWorld {
                 canvas.name_object(object, name.to_text());
             }
             canvas.set_object(Some(object));
-            canvas.points(&[p.x, p.y, p.z]);
+            canvas.points(&<[f64; 3]>::from(p));
         }
         canvas.set_object(None);
     }

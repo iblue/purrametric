@@ -65,13 +65,7 @@ impl TraceValue for TracedCurve {
         let ts = self
             .curve
             .sample(self.t0, self.t1, canvas.chord(), Some(canvas.angle()));
-        let xyz: Vec<f64> = ts
-            .iter()
-            .flat_map(|&t| {
-                let p = self.curve.eval(t);
-                [p.x, p.y, p.z]
-            })
-            .collect();
+        let xyz: Vec<f64> = ts.iter().flat_map(|&t| <[f64; 3]>::from(self.curve.eval(t))).collect();
         canvas.polyline(&xyz);
         if self.points {
             canvas.points(&xyz);
@@ -124,8 +118,7 @@ impl TraceValue for TracedPCurve {
             .iter()
             .flat_map(|&t| {
                 let uv = self.pcurve.eval(t);
-                let p = self.surface.eval(uv.x, uv.y);
-                [p.x, p.y, p.z]
+                <[f64; 3]>::from(self.surface.eval(uv.x, uv.y))
             })
             .collect();
         canvas.polyline(&xyz);
@@ -169,7 +162,7 @@ mod tests {
         let ts = circle.sample(0.0, TAU / 4.0, CHORD, Some(ANGLE));
         assert_eq!(xyz.len(), ts.len() * 3);
         let last = circle.eval(TAU / 4.0);
-        assert_eq!(&xyz[xyz.len() - 3..], &[last.x, last.y, last.z]);
+        assert_eq!(&xyz[xyz.len() - 3..], &<[f64; 3]>::from(last));
     }
 
     #[test]
@@ -204,7 +197,7 @@ mod tests {
         let xyz = polyline(&value);
         assert!(xyz.len() / 3 > 2);
         for p in xyz.chunks(3) {
-            let d = Vec3::new(p[0], p[1], p[2]) - frame().origin();
+            let d = Vec3::from(<[f64; 3]>::try_from(p).expect("chunks of three coordinates")) - frame().origin();
             assert!((d.length() - r).abs() < 1e-12);
         }
     }

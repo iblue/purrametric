@@ -80,7 +80,7 @@ pub fn error_view(error: &impl Coded, names: &mut NameTable) -> ErrorView {
         code: data.segments.join("."),
         objects: names.ids(&data.objects),
         numbers: data.numbers,
-        position: data.position.map(|p| [p.x, p.y, p.z]),
+        position: data.position.map(<[f64; 3]>::from),
     }
 }
 

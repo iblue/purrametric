@@ -650,7 +650,7 @@ impl NameWriter {
             boxes: group
                 .boxes
                 .iter()
-                .map(|b| (!b.is_empty()).then(|| [vec3(b.min), vec3(b.max)]))
+                .map(|b| (!b.is_empty()).then(|| [b.min.into(), b.max.into()]))
                 .collect(),
         };
         let i = u32::try_from(self.groups.len()).expect("a file has fewer than u32::MAX groups");
@@ -658,11 +658,6 @@ impl NameWriter {
         self.groups_at.insert(address, i);
         i
     }
-}
-
-/// A vector as an array.
-fn vec3(v: Vec3) -> [f64; 3] {
-    [v.x, v.y, v.z]
 }
 
 /// The file form of a feature.
@@ -779,7 +774,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .map(|c| ConstraintFile {
                 name: table.name(&c.name),
                 condition: condition_file(&c.constraint, &mut |n| table.name(n)),
-                label: c.label.map(|l| [l.x, l.y]),
+                label: c.label.map(<[f64; 2]>::from),
             })
             .collect(),
     }
@@ -1096,7 +1091,7 @@ impl NameReader<'_> {
                     if (0..3).any(|k| min[k] > max[k]) {
                         return Err(bad(format!("group {g} has a box with min above max")));
                     }
-                    Box3::new(Vec3::new(min[0], min[1], min[2]), Vec3::new(max[0], max[1], max[2]))
+                    Box3::new(Vec3::from(*min), Vec3::from(*max))
                 }
             });
         }
@@ -1242,7 +1237,7 @@ impl NameReader<'_> {
             .iter()
             .map(|c| {
                 let label = match c.label {
-                    Some([x, y]) if x.is_finite() && y.is_finite() => Some(Vec2::new(x, y)),
+                    Some(label) if label.iter().all(|c| c.is_finite()) => Some(Vec2::from(label)),
                     Some(label) => return Err(bad(format!("a label at {label:?}"))),
                     None => None,
                 };

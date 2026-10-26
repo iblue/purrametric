@@ -366,7 +366,7 @@ impl SessionState {
             RequestBody::DragSketch { point, target } => {
                 let point = known(*point, &self.names)?;
                 let open = self.open()?;
-                let target = pm_numerics::Vec3::new(target[0], target[1], target[2]);
+                let target = pm_numerics::Vec3::from(*target);
                 let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, Vec::new(), writer))
@@ -374,7 +374,7 @@ impl SessionState {
             RequestBody::DragSketchEntity { entity, grab, target } => {
                 let entity = known(*entity, &self.names)?;
                 let open = self.open()?;
-                let point = |p: &[f64; 3]| pm_numerics::Vec3::new(p[0], p[1], p[2]);
+                let point = |p: &[f64; 3]| pm_numerics::Vec3::from(*p);
                 // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
                 let pulls = open
                     .history

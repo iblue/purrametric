@@ -95,6 +95,22 @@ impl Neg for Vec2 {
     }
 }
 
+/// The coordinates (x, y): the only conversion between `Vec2` and arrays, e.g. for files and the protocol.
+impl From<[f64; 2]> for Vec2 {
+    #[inline]
+    fn from([x, y]: [f64; 2]) -> Vec2 {
+        Vec2::new(x, y)
+    }
+}
+
+/// The vector from its coordinates [x, y].
+impl From<Vec2> for [f64; 2] {
+    #[inline]
+    fn from(v: Vec2) -> [f64; 2] {
+        [v.x, v.y]
+    }
+}
+
 /// A vector in space: a point or a direction, in mm.
 ///
 /// # Cost
@@ -221,6 +237,23 @@ impl Neg for Vec3 {
     }
 }
 
+/// The coordinates (x, y, z): the only conversion between `Vec3` and arrays, e.g. for files, the protocol and the
+/// trace.
+impl From<[f64; 3]> for Vec3 {
+    #[inline]
+    fn from([x, y, z]: [f64; 3]) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+}
+
+/// The vector from its coordinates [x, y, z].
+impl From<Vec3> for [f64; 3] {
+    #[inline]
+    fn from(v: Vec3) -> [f64; 3] {
+        [v.x, v.y, v.z]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +352,14 @@ mod tests {
         assert!((Vec3::new(0.0, 2.0, -1.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
         assert_eq!(Vec3::new(-1.0, 0.0, 0.0).azimuth(), std::f64::consts::PI);
         assert_eq!(Vec3::Z.azimuth(), 0.0);
+    }
+
+    #[test]
+    fn arrays_convert_both_ways() {
+        assert_eq!(Vec2::from([1.0, -2.0]), Vec2::new(1.0, -2.0));
+        assert_eq!(<[f64; 2]>::from(Vec2::new(1.0, -2.0)), [1.0, -2.0]);
+        assert_eq!(Vec3::from([1.0, -2.0, 3.5]), Vec3::new(1.0, -2.0, 3.5));
+        assert_eq!(<[f64; 3]>::from(Vec3::new(1.0, -2.0, 3.5)), [1.0, -2.0, 3.5]);
     }
 
     #[test]

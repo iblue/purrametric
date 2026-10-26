@@ -24,7 +24,7 @@ impl TraceValue for TracedPoints {
     }
 
     fn render(&self, canvas: &mut TraceCanvas) {
-        let xyz: Vec<f64> = self.points.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+        let xyz: Vec<f64> = self.points.iter().flat_map(|&p| <[f64; 3]>::from(p)).collect();
         canvas.points(&xyz);
     }
 }
