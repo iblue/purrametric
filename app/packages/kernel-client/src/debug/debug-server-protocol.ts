@@ -54,6 +54,11 @@ export interface BugReportRequest {
   readonly part: string;
   /** The part with what the user tried in it, as the kernel saved it, or none if the user tried nothing. */
   readonly attempted: string | null;
+  /**
+   * The autosaved part that did not open when the session last opened it, so that the session began with an empty
+   * part; none if it opened.
+   */
+  readonly unopened: string | null;
   /** The numbers of the reproduction files of the bugs of the kernel the report names, for the server to add. */
   readonly kernelBugs: readonly number[];
   /** The faces, edges and vertices the user marked, with the user's note on each and what the kernel knows of it. */

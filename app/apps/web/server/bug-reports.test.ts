@@ -13,10 +13,20 @@ describe('bug reports', () => {
 
   it('reads a report and nothing else', () => {
     const object = { kind: 'face', id: 3, name: 'Face', note: 'here', fields: [{ label: 'id', value: 'FaceId(1)' }] };
-    const report = { note: 'n', part: '{}', attempted: null, kernelBugs: [2], objects: [object], context: { a: 1 } };
+    const report = {
+      note: 'n',
+      part: '{}',
+      attempted: null,
+      unopened: null,
+      kernelBugs: [2],
+      objects: [object],
+      context: { a: 1 },
+    };
     expect(bugReportRequest(report)).toEqual(report);
+    expect(bugReportRequest({ ...report, unopened: 'U' })).toEqual({ ...report, unopened: 'U' });
     expect(bugReportRequest({ ...report, objects: [{ ...object, note: 1 }] })).toBeNull();
     expect(bugReportRequest({ ...report, attempted: 3 })).toBeNull();
+    expect(bugReportRequest({ ...report, unopened: 3 })).toBeNull();
     expect(bugReportRequest({ ...report, kernelBugs: [-1] })).toBeNull();
     expect(bugReportRequest('x')).toBeNull();
   });
@@ -28,21 +38,29 @@ describe('bug reports', () => {
       note: 'extrude fails',
       part: 'P',
       attempted: 'A',
+      unopened: 'U',
       kernelBugs: [],
       objects: [{ kind: 'edge', id: 5, name: 'Edge', note: 'too short', fields: [] }],
       context: { mode: 'x' },
     };
     const first = await writeReport(reports, report, date);
-    const second = await writeReport(reports, { ...report, attempted: null }, date);
+    const second = await writeReport(reports, { ...report, attempted: null, unopened: null }, date);
     expect(first).toBe(join(reports, '2026-10-26-143005'));
     expect(second).toBe(join(reports, '2026-10-26-143005-2'));
-    expect((await readdir(first)).toSorted()).toEqual(['attempted.part.json', 'part.part.json', 'report.json']);
-    expect(await readdir(second)).not.toContain('attempted.part.json');
+    expect((await readdir(first)).toSorted()).toEqual([
+      'attempted.part.json',
+      'part.part.json',
+      'report.json',
+      'unopened.part.json',
+    ]);
+    expect((await readdir(second)).toSorted()).toEqual(['part.part.json', 'report.json']);
     expect(await readFile(join(first, 'attempted.part.json'), 'utf8')).toBe('A');
+    expect(await readFile(join(first, 'unopened.part.json'), 'utf8')).toBe('U');
     const written: unknown = JSON.parse(await readFile(join(first, 'report.json'), 'utf8'));
     expect(written).toMatchObject({
       note: 'extrude fails',
       attempted: true,
+      unopened: true,
       objects: [{ kind: 'edge', note: 'too short' }],
       context: { mode: 'x' },
     });

@@ -3,10 +3,13 @@
 // kernel's session died.
 //
 // Recovery: after every request that changed the part, the client asks the kernel for the part in its file format
-// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`. When the session dies (a panic of the
-// kernel, a cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session, opens the kept part in it and tells
-// its listener first that the old session is gone: names (`NameId`s) and views of the old session are invalid, and the
-// new session sends them again.
+// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`. A new session opens the kept part: the
+// first one when the application starts, and every later one. When the session dies (a panic of the kernel, a
+// cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session,
+// opens the kept part in it and tells its listener first that the old session is gone: names (`NameId`s) and views of
+// the old session are invalid, and the new session sends them again. A kept part that does not open (e.g. written by
+// another version of the kernel) gives way to an empty part, but stays kept until the part changes, so that a
+// developer can still take it from the storage.
 import {
   type BasePlaneView,
   decodeEnvelope,
@@ -75,8 +78,11 @@ export type ClientEvent =
   | { readonly type: 'unreachable'; readonly detail: string }
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
-  /** The new session holds the restored part: the reply of opening it (or of a new part, if nothing was kept). */
-  | { readonly type: 'restored'; readonly body: Revived<ReplyBody> }
+  /**
+   * The session holds the kept part: the reply of opening it, or of a new part if nothing was kept or the kept part
+   * did not open. `unopened` is the kept part that did not open (the kernel refused it or died on it), or none.
+   */
+  | { readonly type: 'restored'; readonly body: Revived<ReplyBody>; readonly unopened: string | null }
   /** The request log changed. */
   | { readonly type: 'log'; readonly entries: readonly RequestLogEntry[] };
 
@@ -126,8 +132,10 @@ export class KernelClient {
   /** Set once a kernel answered the handshake with another protocol version; every request is refused then. */
   #incompatible = false;
   #autosave: string | null;
-  /** Set while the client restores the part after a lost session: what it opens. */
+  /** Set while the client opens the kept part in a session: what it opens. */
   #restoring: 'autosave' | 'empty' | null = null;
+  /** Resolved once the kept part is open in the session or the client gave up; set exactly while `#restoring` is. */
+  #restored: Deferred<void> | null = null;
 
   /**
    * Creates the client. It sends nothing before `connect`.
@@ -170,6 +178,21 @@ export class KernelClient {
    */
   connect(): Promise<RequestOutcome> {
     return this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+  }
+
+  /**
+   * Opens the kept part in the session: the autosaved part, or an empty part if nothing is kept or the kept part does
+   * not open. The listener gets `restored` with the reply. Resolves once the session holds the part, or once the
+   * client gave up (the listener got `unreachable`).
+   *
+   * # Preconditions
+   * `connect` succeeded, and the client is not opening the kept part already.
+   */
+  openKept(): Promise<void> {
+    if (this.#restoring !== null) {
+      throw new Error('the client opens the kept part already');
+    }
+    return this.#restore(false);
   }
 
   /**
@@ -282,10 +305,11 @@ export class KernelClient {
       return;
     }
     if (reply.result.type === 'failed') {
-      this.#settle(job, { kind: 'failed', error: reply.result.error }, 'failed', reply.result.error.type);
+      this.#settle(job, { kind: 'failed', error: reply.result.error }, 'failed', JSON.stringify(reply.result.error));
       if (job.purpose === 'restore') {
-        // The kept content does not open (e.g. written by another version of the kernel): start empty instead.
-        this.#restore();
+        // The kept content does not open (e.g. written by another version of the kernel): the session lives on and
+        // opens an empty part instead.
+        void this.#restore(false);
       }
       return;
     }
@@ -300,12 +324,19 @@ export class KernelClient {
       this.#settle(job, { kind: 'ok', body }, 'ok', stored ? null : 'storage refused the autosave');
       return;
     }
-    if (PART_CHANGES.has(job.body.type) && (body.type === 'part' || (body.type === 'sketchClosed' && body.part))) {
+    // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
+    // open must not overwrite it.
+    if (
+      job.purpose !== 'restore' &&
+      PART_CHANGES.has(job.body.type) &&
+      (body.type === 'part' || (body.type === 'sketchClosed' && body.part))
+    ) {
       void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
     }
     if (job.purpose === 'restore') {
-      this.#restoring = null;
-      this.#listener({ type: 'restored', body });
+      const unopened = this.#restoring === 'empty' ? this.#autosave : null;
+      this.#endRestore();
+      this.#listener({ type: 'restored', body, unopened });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
   }
@@ -317,6 +348,7 @@ export class KernelClient {
       this.#listener({ type: 'incompatible', kernelVersion: version });
       this.#settle(job, { kind: 'unavailable' }, 'unavailable', `kernel speaks version ${version}`);
       this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
+      this.#endRestore();
       return;
     }
     this.#listener({ type: 'connected', build, basePlanes });
@@ -333,13 +365,16 @@ export class KernelClient {
       this.#listener({ type: 'unreachable', detail: error.detail });
       this.#unavailable(job, error.detail);
       if (job.purpose === 'handshake' || job.purpose === 'restore') {
-        this.#restoring = null;
         this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
+        this.#endRestore();
       }
       return;
     }
     // A reply that is no valid envelope (EnvelopeError) breaks the protocol: a bug on one of the two sides.
     this.#unavailable(job, error instanceof EnvelopeError ? error.message : String(error));
+    if (job.purpose === 'restore') {
+      this.#endRestore();
+    }
   }
 
   /** The session died with the running job: everything queued belonged to it. */
@@ -349,26 +384,37 @@ export class KernelClient {
     this.#settle(job, outcome, status, detail);
     this.#dropQueue(outcome, status);
     this.#listener({ type: 'sessionLost', cause });
-    this.#restore();
+    void this.#restore(true);
   }
 
   /**
-   * Restores the part in a new session: the handshake, then the autosaved part. If the first attempt fails (the kept
-   * content kills the kernel or does not open), the client starts from an empty part instead; if even that fails, it
-   * gives up and reports the kernel unreachable.
+   * Opens the kept part in the session, after the handshake of a new session if `handshake`. If the first attempt
+   * fails (the kept content kills the kernel or does not open), the client opens an empty part instead; if even that
+   * fails, it gives up and reports the kernel unreachable. Resolves once the part is open or the client gave up.
    */
-  #restore(): void {
+  #restore(handshake: boolean): Promise<void> {
+    const restored = (this.#restored ??= deferred<void>());
     if (this.#restoring === 'empty') {
-      this.#restoring = null;
+      this.#endRestore();
       this.#listener({ type: 'unreachable', detail: 'the kernel fails on an empty part' });
-      return;
+      return restored.promise;
     }
     const what = this.#restoring === null ? 'autosave' : 'empty';
     this.#restoring = what;
     const content = what === 'autosave' ? this.#autosave : null;
     const body: RequestBody = content === null ? { type: 'newPart' } : { type: 'openPart', content };
     void this.#enqueue(body, null, 'restore', 'front');
-    void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+    if (handshake) {
+      void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+    }
+    return restored.promise;
+  }
+
+  /** The kept part is open, or the client gave up opening it. */
+  #endRestore(): void {
+    this.#restoring = null;
+    this.#restored?.resolve();
+    this.#restored = null;
   }
 
   /** Resolves a job that got no usable reply as `unavailable`. */

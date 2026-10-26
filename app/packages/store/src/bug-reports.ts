@@ -1,9 +1,9 @@
 // Bug reports: at any time the user can report what went wrong. The report holds the applied part, the part with what
-// the user tried (the open sketch, or the draft of the open page), the user's note, the faces, edges and vertices the
-// user marked with a note on each, and what the application knew (mode, notices, the request log, the feature tree);
-// the development server writes it into a directory of the repository, from which a developer reproduces the bug,
-// fixes it and makes a regression test of it. While the form is open, a click in the 3D view marks an object or takes
-// the mark away again.
+// the user tried (the open sketch, or the draft of the open page), the autosaved part if it did not open, the user's
+// note, the faces, edges and vertices the user marked with a note on each, and what the application knew (mode,
+// notices, the request log, the feature tree); the development server writes it into a directory of the repository,
+// from which a developer reproduces the bug, fixes it and makes a regression test of it. While the form is open, a
+// click in the 3D view marks an object or takes the mark away again.
 import { DebugServerError } from '@purrametric/kernel-client';
 import type { BugReportRequest } from '@purrametric/kernel-client';
 import type { ErrorView, NameId, Revived } from '@purrametric/protocol';
@@ -173,6 +173,7 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
             note,
             part: captured.part,
             attempted: captured.attempted,
+            unopened: state.unopened,
             kernelBugs: kernelBugsIn(errorsOf(state)),
             objects: marked.map((o) => {
               const known = captured.objects.find((c) => c.name.id === o.name);

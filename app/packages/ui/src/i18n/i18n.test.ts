@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { errorText, requestErrorText } from './errors';
+import { errorText, noticeText, requestErrorText } from './errors';
 import { DICTIONARIES, formatNumber, isMessageKey, LOCALES, parametersOf, preferredLocale, translate } from './i18n';
 import { nameVocabulary } from './vocabulary';
 
@@ -89,6 +89,12 @@ describe('errorText', () => {
       DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),
     );
     expect(requestErrorText('de', { type: 'sessionLost' }, nameOf)).toBe(DICTIONARIES.de['requestError.sessionLost']);
+  });
+
+  it('writes the notices', () => {
+    expect(noticeText('de', { kind: 'autosaveUnopened' }, nameOf)).toBe(DICTIONARIES.de['notice.autosaveUnopened']);
+    expect(noticeText('en', { kind: 'sessionLost', cause: 'crashed' }, nameOf)).toBe(DICTIONARIES.en['notice.crashed']);
+    expect(noticeText('en', { kind: 'opened' }, nameOf)).toBe(DICTIONARIES.en['notice.opened']);
   });
 
   it('writes a refused choice by the text of its error', () => {

@@ -30,7 +30,7 @@ export interface RequestLogEntry {
   readonly requestBytes: number | null;
   /** Size of the reply's envelope in bytes, once received. */
   readonly replyBytes: number | null;
-  /** What went wrong, for developers (a transport's detail, the code of a request error). */
+  /** What went wrong, for developers: a transport's detail, or the kernel's error as JSON, with its detail. */
   readonly detail: string | null;
 }
 

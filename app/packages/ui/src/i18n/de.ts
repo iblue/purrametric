@@ -401,6 +401,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.expired':
     'Der Kernel kannte die Session nicht mehr. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
+  'notice.autosaveUnopened':
+    'Der zuletzt gespeicherte Stand ließ sich nicht öffnen. Ein neues Bauteil wurde begonnen; der gespeicherte Stand bleibt erhalten, bis das Bauteil geändert wird.',
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',

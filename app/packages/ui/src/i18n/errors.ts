@@ -83,6 +83,8 @@ export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameT
       return errorText(locale, message.error, nameOf);
     case 'sessionLost':
       return translate(locale, `notice.${message.cause}`);
+    case 'autosaveUnopened':
+      return translate(locale, 'notice.autosaveUnopened');
     case 'unreachable':
       return translate(locale, 'notice.unreachable');
     case 'unavailable':

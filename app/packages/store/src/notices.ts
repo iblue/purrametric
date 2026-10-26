@@ -10,6 +10,8 @@ export type NoticeMessage =
   | { readonly kind: 'featureFailed'; readonly error: Revived<ErrorView> }
   /** The kernel's session ended; the part is restored from the last autosave. */
   | { readonly kind: 'sessionLost'; readonly cause: SessionLossCause }
+  /** The autosaved part did not open, so the session began with an empty part; the autosave stays until it changes. */
+  | { readonly kind: 'autosaveUnopened' }
   /** The kernel cannot be reached. */
   | { readonly kind: 'unreachable' }
   /** A request could not be answered (no kernel, or a broken reply). */

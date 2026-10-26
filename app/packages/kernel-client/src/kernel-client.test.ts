@@ -167,7 +167,7 @@ describe('KernelClient', () => {
   it('restores the autosaved part after the session died', async () => {
     const storage = new MemoryStorage();
     storage.content = 'kept';
-    const { client, transport, types } = setup(
+    const { client, transport, types, events } = setup(
       (request) => (request.body.type === 'undo' ? { kind: 'transport', failure: 'sessionLost' } : answer(request)),
       storage,
     );
@@ -178,14 +178,9 @@ describe('KernelClient', () => {
     expect((await queued).kind).toBe('lost');
     await settle();
     expect(types().filter((type) => type !== 'busy')).toEqual(['connected', 'sessionLost', 'connected', 'restored']);
-    expect(transport.requests.map((request) => request.body.type)).toEqual([
-      'hello',
-      'undo',
-      'hello',
-      'openPart',
-      'savePart',
-    ]);
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undo', 'hello', 'openPart']);
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
+    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
   });
 
   it('restores an empty part when nothing was saved', async () => {
@@ -214,7 +209,81 @@ describe('KernelClient', () => {
     await client.request({ type: 'undo' });
     await settle();
     expect(transport.requestsOf('newPart')).toHaveLength(1);
-    expect(events.filter((event) => event.type === 'restored')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'restored')).toEqual([
+      { type: 'restored', body: PART_BODY, unopened: 'broken' },
+    ]);
+    // The empty part does not overwrite the kept part, which stays for the next session until the part changes.
+    expect(transport.requestsOf('savePart')).toEqual([]);
+    expect(storage.content).toBe('broken');
+    expect(client.autosave).toBe('broken');
+    await client.request({ type: 'edit', edit: { type: 'remove', feature: 1 } });
+    await settle();
+    expect(storage.content).not.toBe('broken');
+  });
+
+  it('opens the kept part in the session and resolves once it is open', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    const { client, transport, events } = setup(answer, storage);
+    await client.connect();
+    await client.openKept();
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart']);
+    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
+    expect(client.log.at(-1)).toMatchObject({ type: 'openPart', status: 'ok', purpose: 'restore' });
+  });
+
+  it('opens an empty part when nothing is kept', async () => {
+    const { client, transport, events } = setup();
+    await client.connect();
+    await client.openKept();
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'newPart']);
+    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
+  });
+
+  it('opens an empty part in the same session when the kept part does not open, and keeps it', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'broken';
+    const { client, transport, events } = setup(
+      (request) =>
+        request.body.type === 'openPart'
+          ? { kind: 'failed', error: { type: 'badRequest', detail: 'unreadable' } }
+          : answer(request),
+      storage,
+    );
+    await client.connect();
+    await client.openKept();
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'newPart']);
+    expect(events.filter((event) => event.type === 'restored')).toEqual([
+      { type: 'restored', body: PART_BODY, unopened: 'broken' },
+    ]);
+    expect(storage.content).toBe('broken');
+  });
+
+  it('opens an empty part when the kept part kills the kernel', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'deadly';
+    const { client, transport, events } = setup(
+      (request) => (request.body.type === 'openPart' ? { kind: 'transport', failure: 'sessionLost' } : answer(request)),
+      storage,
+    );
+    await client.connect();
+    await client.openKept();
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'hello', 'newPart']);
+    expect(events.filter((event) => event.type === 'restored')).toEqual([
+      { type: 'restored', body: PART_BODY, unopened: 'deadly' },
+    ]);
+  });
+
+  it('gives up opening the kept part when the kernel is unreachable', async () => {
+    let reachable = true;
+    const { client, events } = setup((request) =>
+      reachable || request.body.type === 'hello' ? answer(request) : { kind: 'transport', failure: 'unreachable' },
+    );
+    await client.connect();
+    reachable = false;
+    await client.openKept();
+    expect(events.some((event) => event.type === 'unreachable')).toBe(true);
+    expect(events.some((event) => event.type === 'restored')).toBe(false);
   });
 
   it('cancels the running request and the waiting ones, then restores', async () => {
@@ -271,6 +340,21 @@ describe('KernelClient', () => {
     expect(await client.request({ type: 'undo' })).toEqual({
       kind: 'failed',
       error: { type: 'wrongState', code: 'NothingToUndo' },
+    });
+  });
+
+  it('logs the error of a refused request with its data', async () => {
+    const { client } = setup((request) =>
+      request.body.type === 'undo'
+        ? { kind: 'failed', error: { type: 'badRequest', detail: 'no part' } }
+        : answer(request),
+    );
+    await client.connect();
+    await client.request({ type: 'undo' });
+    expect(client.log.at(-1)).toMatchObject({
+      type: 'undo',
+      status: 'failed',
+      detail: JSON.stringify({ type: 'badRequest', detail: 'no part' }),
     });
   });
 

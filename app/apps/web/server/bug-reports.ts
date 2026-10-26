@@ -7,6 +7,7 @@
 //   the kernel knows of them, and what the application knew (mode, draft, notices, requests);
 // - `part.part.json`: the applied part;
 // - `attempted.part.json`: the part with what the user tried in it, if anything;
+// - `unopened.part.json`: the autosaved part that did not open when the session began, which began empty instead;
 // - `kernel-bug-<n>.json`: the reproduction file of every bug of the kernel the report names, copied from the directory
 //   the native kernel's debug server writes them to (the kernel as WebAssembly writes none).
 //
@@ -70,11 +71,12 @@ export function bugReportRequest(body: unknown): BugReportRequest | null {
   if (!isObject(body)) {
     return null;
   }
-  const { note, part, attempted, kernelBugs, objects, context } = body;
+  const { note, part, attempted, unopened, kernelBugs, objects, context } = body;
   if (
     typeof note !== 'string' ||
     typeof part !== 'string' ||
     (attempted !== null && typeof attempted !== 'string') ||
+    (unopened !== null && typeof unopened !== 'string') ||
     !Array.isArray(kernelBugs) ||
     !Array.isArray(objects)
   ) {
@@ -85,7 +87,7 @@ export function bugReportRequest(body: unknown): BugReportRequest | null {
   const marked: unknown[] = objects;
   const reported = marked.filter(isReportedObject);
   return numbers.length === bugs.length && reported.length === marked.length
-    ? { note, part, attempted, kernelBugs: numbers, objects: reported, context }
+    ? { note, part, attempted, unopened, kernelBugs: numbers, objects: reported, context }
     : null;
 }
 
@@ -126,6 +128,7 @@ export async function writeReport(reports: string, report: BugReportRequest, dat
     created: date.toISOString(),
     note: report.note,
     attempted: report.attempted !== null,
+    unopened: report.unopened !== null,
     kernelBugs: report.kernelBugs,
     kernelBugFiles: copied.map((bug) => `kernel-bug-${bug}.json`),
     objects: report.objects,
@@ -135,6 +138,9 @@ export async function writeReport(reports: string, report: BugReportRequest, dat
   await writeFile(join(directory, 'part.part.json'), report.part);
   if (report.attempted !== null) {
     await writeFile(join(directory, 'attempted.part.json'), report.attempted);
+  }
+  if (report.unopened !== null) {
+    await writeFile(join(directory, 'unopened.part.json'), report.unopened);
   }
   return directory;
 }

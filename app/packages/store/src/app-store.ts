@@ -75,6 +75,11 @@ export interface AppState {
   readonly busy: BusyState | null;
   /** The part as last applied, or none before the kernel sent one. */
   readonly part: Revived<PartView> | null;
+  /**
+   * The autosaved part, in the kernel's file format, that did not open when the session last opened it, so that the
+   * session began with an empty part instead; none if it opened. For developers, e.g. in a bug report.
+   */
+  readonly unopened: string | null;
   readonly views: ModelViews;
   readonly names: NameTable;
   /** The selected objects. In the model: faces, edges, vertices, regions, features; in a sketch: its objects. */
@@ -100,8 +105,9 @@ export interface Inspected {
 /** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
 export interface AppActions {
   /**
-   * Connects to the kernel and opens the autosaved part, or a new one. Calling it again while it runs or after it
-   * succeeded returns the same promise; after the kernel was unreachable it tries again.
+   * Connects to the kernel and opens the autosaved part, or a new one if nothing was saved or the autosaved part does
+   * not open (then the user is told, and `unopened` holds it). Calling it again while it runs or after it succeeded
+   * returns the same promise; after the kernel was unreachable it tries again.
    */
   start(): Promise<void>;
   /** Cancels the running request, if the transport can. */
@@ -221,6 +227,7 @@ const INITIAL_STATE: AppState = {
   notices: [],
   requestLog: [],
   inspection: null,
+  unopened: null,
 };
 
 /**
@@ -343,6 +350,10 @@ export function createApp(dependencies: AppDependencies): App {
       case 'restored': {
         applyViewsOf(event.body);
         applyPartBody(event.body);
+        store.setState({ unopened: event.unopened });
+        if (event.unopened !== null) {
+          notify('error', { kind: 'autosaveUnopened' });
+        }
         const held = heldAtLoss;
         heldAtLoss = null;
         if (held !== null) {
@@ -507,15 +518,15 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** Connects and opens the autosaved part, or a new one. */
+  /** Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. */
   const connect = async () => {
     store.setState({ connection: { status: 'connecting' } });
     const outcome = await client.connect();
     if (outcome.kind !== 'ok') {
       return;
     }
-    const content = client.autosave;
-    await sendPartChange(content === null ? { type: 'newPart' } : { type: 'openPart', content });
+    await client.openKept();
+    reportNewFailures(null, store.getState().part);
   };
 
   const actions: AppActions = {

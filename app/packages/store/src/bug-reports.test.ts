@@ -13,7 +13,10 @@ function error(code: string, numbers: number[]): ErrorView {
   return { code, objects: [], numbers, position: null };
 }
 
-/** A kernel whose part has one feature that aborted with the bug of reproduction file 7, or none if `capture` fails. */
+/**
+ * A kernel whose part has one feature that aborted with the bug of reproduction file 7, or none if `capture` fails.
+ * It opens no part file.
+ */
 function kernel(capture: boolean) {
   const failed: FeatureView = {
     name: 1,
@@ -27,6 +30,9 @@ function kernel(capture: boolean) {
   return (request: Request): ScriptedAnswer => {
     if (request.body.type === 'hello') {
       return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
+    }
+    if (request.body.type === 'openPart') {
+      return { kind: 'failed', error: { type: 'badRequest', detail: 'not a part file' } };
     }
     if (request.body.type === 'captureBug') {
       const objects = request.body.objects.map((id) => ({
@@ -51,11 +57,14 @@ function kernel(capture: boolean) {
   };
 }
 
-/** A started application on `kernel` with its bug reports on a server that records the reports or refuses them. */
-async function setup(capture = true, refuse = false) {
+/**
+ * A started application on `kernel`, with the `autosave` in its storage, and its bug reports on a server that records
+ * the reports or refuses them.
+ */
+async function setup(capture = true, refuse = false, autosave: string | null = null) {
   const app = createApp({
     transport: new ScriptedTransport(kernel(capture)),
-    storage: null,
+    storage: { load: () => autosave, save: () => true },
     now: () => 0,
     specNames: REGION_NAMES,
   });
@@ -89,7 +98,13 @@ describe('createBugReporter', () => {
     await reporter.actions.report('the sketch fails');
     expect(reporter.store.getState()).toMatchObject({ status: 'written', directory: 'bug-reports/r', error: null });
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ note: 'the sketch fails', part: 'P', attempted: null, kernelBugs: [7] });
+    expect(sent[0]).toMatchObject({
+      note: 'the sketch fails',
+      part: 'P',
+      attempted: null,
+      unopened: null,
+      kernelBugs: [7],
+    });
     expect(sent[0]?.context).toMatchObject({
       mode: { kind: 'model' },
       refused: { type: 'wrongState', code: 'Reference.NotInInput' },
@@ -97,6 +112,12 @@ describe('createBugReporter', () => {
     });
     reporter.actions.close();
     expect(reporter.store.getState().open).toBe(false);
+  });
+
+  it('adds the autosaved part that did not open', async () => {
+    const { reporter, sent } = await setup(true, false, 'broken');
+    await reporter.actions.report('the part is gone');
+    expect(sent[0]).toMatchObject({ part: 'P', unopened: 'broken' });
   });
 
   it('marks objects, keeps a note on each and reports them with what the kernel knows', async () => {

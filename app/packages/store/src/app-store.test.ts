@@ -34,6 +34,8 @@ class FakeKernel {
   sketch: SketchView | null = null;
   nextName = 100;
   failSketchOps = false;
+  /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
+  opensParts = true;
 
   part(): PartView {
     return { features: this.features, rollback: this.features.length, canUndo: true, canRedo: false };
@@ -48,6 +50,9 @@ class FakeKernel {
         this.features = [];
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
       case 'openPart':
+        if (!this.opensParts) {
+          return { kind: 'failed', error: { type: 'badRequest', detail: 'not a part file' } };
+        }
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
@@ -196,8 +201,33 @@ describe('createApp', () => {
   });
 
   it('starts with the autosaved part', async () => {
-    const { transport } = await started(new FakeKernel(), 'kept');
+    const { app, transport } = await started(new FakeKernel(), 'kept');
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
+    expect(app.store.getState().unopened).toBeNull();
+    expect(app.store.getState().notices).toEqual([]);
+  });
+
+  it('starts with a new part, tells the user and keeps the autosave when the autosaved part does not open', async () => {
+    const kernel = new FakeKernel();
+    kernel.opensParts = false;
+    const { app, transport } = await started(kernel, 'broken');
+    const state = app.store.getState();
+    expect(state.connection.status).toBe('ready');
+    expect(state.part?.features).toEqual([]);
+    expect(state.unopened).toBe('broken');
+    expect(state.notices.map((notice) => notice.message)).toEqual([{ kind: 'autosaveUnopened' }]);
+    expect(transport.requestsOf('newPart')).toHaveLength(1);
+    expect(transport.requestsOf('savePart')).toEqual([]);
+  });
+
+  it('tells the user about the features that fail in the part it starts with', async () => {
+    const kernel = new FakeKernel();
+    const error = { code: 'Parameter.LengthNotPositive', objects: [], numbers: [0], position: null };
+    kernel.features = [
+      { name: 1, spec: extrusion(0), suppressed: false, hidden: false, status: { type: 'failed', error } },
+    ];
+    const { app } = await started(kernel, 'kept');
+    expect(app.store.getState().notices.map((notice) => notice.message)).toEqual([{ kind: 'featureFailed', error }]);
   });
 
   it('inspects only a face, an edge or a vertex of the main view, and ends the inspection otherwise', async () => {
