@@ -1,10 +1,18 @@
 //! Solving a sketch: Gauss-Newton with minimal norm from the numerics on the system of the sketch, weights for what is
 //! dragged, and the diagnosis of a failed solve.
 //!
-//! The method takes, among all steps that solve the linearized equations, the one of smallest weighted norm: a sketch
-//! is usually underdetermined while it is drawn, and this moves the geometry least, so nothing jumps. What is dragged
-//! (a point, the points of an entity, the radius of a circle) starts at its target with the weight [`DRAG_WEIGHT`],
-//! and the rest follows it.
+//! The method seeks the solution closest to an anchor in a weighted norm: a sketch is usually underdetermined while
+//! it is drawn, and this moves the geometry least, so nothing jumps. The solve starts from the stored state. Without
+//! a drag the anchor is the stored state itself; in a drag it is the stored state with what is dragged (a point, the
+//! points of an entity, the radius of a circle) at its target with the weight [`DRAG_WEIGHT`], and the rest follows
+//! it.
+//!
+//! Deviation: the dragged unknowns are not put at their targets as the start of the solve. Started from such a
+//! distorted state, the first steps would move the rest of the sketch in ways the constraints leave free, and the
+//! solve would end on whatever solution that reached, at worst on another branch (a tangent flipping to the other
+//! side). From the stored state the solver slides along the solutions towards the targets instead (see
+//! [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and a drag that repeats many solves does
+//! not accumulate their errors.
 
 use pm_naming::Name;
 use pm_numerics::{GaussNewton, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector};
@@ -53,8 +61,9 @@ pub enum DragPull {
     },
 }
 
-/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). What
-/// `drag` pulls starts at its target with the weight [`DRAG_WEIGHT`].
+/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
+/// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
+/// [`DRAG_WEIGHT`].
 ///
 /// Done as soon as every residual is below the sketch target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -75,14 +84,15 @@ pub(crate) fn solve(
     Trace::span(Span::SketchSolve, Module::Sketch, || {
         let system = System::new(sketch, before);
         let n = system.unknowns();
-        let mut start = system.start();
+        let start = system.start();
+        let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
         for pull in drag {
             match *pull {
                 DragPull::Point { point, target } => {
                     let c = system.point_column(point);
-                    start[c] = target.x;
-                    start[c + 1] = target.y;
+                    anchor[c] = target.x;
+                    anchor[c + 1] = target.y;
                     weights[c] = DRAG_WEIGHT;
                     weights[c + 1] = DRAG_WEIGHT;
                 }
@@ -90,15 +100,15 @@ pub(crate) fn solve(
                     let c = system
                         .radius_column(circle)
                         .expect("a pull on a radius pulls a circle, which has a radius among the unknowns");
-                    start[c] = target;
+                    anchor[c] = target;
                     weights[c] = DRAG_WEIGHT;
                 }
             }
         }
         if system.rows() == 0 {
-            let (_, jacobian) = system.evaluate(&start);
+            let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
-                sketch: written(sketch, &system, &start),
+                sketch: written(sketch, &system, &anchor),
                 system,
                 jacobian,
             });
@@ -117,6 +127,7 @@ pub(crate) fn solve(
                 (r, j)
             },
             start,
+            &anchor,
             &weights,
             SKETCH_TARGET,
             SKETCH_RESOLUTION,
@@ -177,10 +188,10 @@ impl Sketch {
         solve(self, self, &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 
-    /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point starts at the
-    /// target with a high weight and the rest follows. For dragging with the mouse, called many times per second;
-    /// the result is for display, and the end of a drag enters the history as one step (see [`Sketch::edit`] with no
-    /// edits, which solves and analyses).
+    /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
+    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors. For
+    /// dragging with the mouse, called many times per second; the result is for display, and the end of a drag enters
+    /// the history as one step (see [`Sketch::edit`] with no edits, which solves and analyses).
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `point` is no point of this sketch;

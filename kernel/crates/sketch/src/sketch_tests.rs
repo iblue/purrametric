@@ -658,3 +658,148 @@ fn a_dragged_point_is_the_special_case_of_a_pull() {
     let by_pull = s.drag_pulls(&[DragPull::Point { point: p, target }]).expect("solves");
     assert_eq!(position(&by_point, &c[0][0]), position(&by_pull, &c[0][0]));
 }
+
+/// The radius of a circle.
+fn radius_of(s: &Sketch, circle: EntityId) -> f64 {
+    let EntityGeometry::Circle(k) = &s.entity(circle).geometry else {
+        panic!("a circle");
+    };
+    k.radius
+}
+
+#[test]
+fn a_tangent_at_a_point_on_both_curves_touches_exactly_there() {
+    // The end of the line lies on the circle by a constraint, not as a shared end.
+    let mut s = empty();
+    let c = point(&mut s, 1.0, 1.0);
+    let k = circle(&mut s, c, 2.0);
+    let a = point(&mut s, -6.0, 3.4);
+    let b = point(&mut s, 1.2, 3.1);
+    let l = line(&mut s, a, b);
+    constrain(&mut s, Constraint::Geometric(G::PointOnCurve { point: b, curve: k }));
+    constrain(&mut s, Constraint::Geometric(G::Tangent { curve_a: l, curve_b: k }));
+    let (s, _) = s.edit(&[]).expect("solves");
+    let (pc, pa, pb, r) = (
+        s.point(c).position,
+        s.point(a).position,
+        s.point(b).position,
+        radius_of(&s, k),
+    );
+    let d = (pb - pa).normalized().expect("a line");
+    // The radius to the common point is perpendicular to the line, to the precision of the solve; "distance equal to
+    // the radius" with the point on the circle would leave the angle open by about √(target / r).
+    assert!((pb - pc).dot(d).abs() <= SOLVED, "{}", (pb - pc).dot(d));
+    // The general condition: the line touches the circle.
+    assert!(((pc - pa).cross(d).length() - r).abs() <= SOLVED);
+    // The origin (2), centre (2), radius (1) and the ends of the line (4), held by the origin (2), the point on the
+    // circle (1) and the tangency (1).
+    assert_eq!(s.analysis().degrees_of_freedom, 5);
+}
+
+#[test]
+fn circles_tangent_at_a_point_on_both_touch_there() {
+    let mut s = empty();
+    let (c1, c2) = (point(&mut s, 1.0, 1.0), point(&mut s, 5.2, 1.3));
+    let (k1, k2) = (circle(&mut s, c1, 2.0), circle(&mut s, c2, 2.1));
+    let q = point(&mut s, 3.1, 1.2);
+    constrain(&mut s, Constraint::Geometric(G::PointOnCurve { point: q, curve: k1 }));
+    constrain(&mut s, Constraint::Geometric(G::PointOnCurve { point: q, curve: k2 }));
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::Tangent {
+            curve_a: k1,
+            curve_b: k2,
+        }),
+    );
+    let (s, _) = s.edit(&[]).expect("solves");
+    let (p1, p2, pq) = (s.point(c1).position, s.point(c2).position, s.point(q).position);
+    // The general condition: the circles touch from outside, at the common point.
+    assert!((p1.dist(p2) - radius_of(&s, k1) - radius_of(&s, k2)).abs() <= SOLVED);
+    assert!((p1 - pq).cross((p2 - pq).normalized().expect("apart")).length() <= SOLVED);
+    // The origin (2), two centres (4), two radii (2) and the point (2), held by the origin (2), the point on both
+    // circles (2) and the tangency (1).
+    assert_eq!(s.analysis().degrees_of_freedom, 5);
+}
+
+/// A circle on a trapezoid whose slanted sides are tangent to it at their upper ends, its bottom side halved by the
+/// origin and the centre above the origin: the circle, the sides and the bottom side.
+fn circle_on_a_trapezoid() -> (Sketch, EntityId, [EntityId; 3]) {
+    let mut s = empty();
+    let o = s.origin();
+    let c = point(&mut s, 0.0, 49.636);
+    let k = circle(&mut s, c, 42.884);
+    let p = [(-38.959, 67.559), (-70.041, 0.0), (70.041, 0.0), (38.959, 67.559)].map(|(x, y)| point(&mut s, x, y));
+    let left = line(&mut s, p[0], p[1]);
+    let bottom = line(&mut s, p[1], p[2]);
+    let right = line(&mut s, p[2], p[3]);
+    for constraint in [
+        G::VerticalPoints { a: c, b: o },
+        G::PointOnCurve { point: p[0], curve: k },
+        G::HorizontalLine { line: bottom },
+        G::PointOnCurve { point: p[3], curve: k },
+        G::Tangent {
+            curve_a: right,
+            curve_b: k,
+        },
+        G::Tangent {
+            curve_a: left,
+            curve_b: k,
+        },
+        G::EqualLength {
+            line_a: right,
+            line_b: left,
+        },
+        G::Midpoint { point: o, line: bottom },
+    ] {
+        constrain(&mut s, Constraint::Geometric(constraint));
+    }
+    let (s, _) = s.edit(&[]).expect("solves");
+    (s, k, [left, right, bottom])
+}
+
+#[test]
+fn dragging_a_side_the_constraints_hold_moves_nothing() {
+    // The origin halves the bottom side, so it cannot move sideways. Each step of the drag pulls from the sketch
+    // before the drag and solves from the sketch as dragged so far; the circle must not shrink step by step.
+    let (s, k, [_, _, bottom]) = circle_on_a_trapezoid();
+    let name = s.entity(bottom).name.clone();
+    let mut dragged = s.clone();
+    for step in 1..=40 {
+        let pulls = s
+            .entity_pulls(&name, Vec3::ZERO, Vec3::new(0.5 * f64::from(step), 0.0, 0.0))
+            .expect("a line");
+        dragged = dragged.drag_pulls(&pulls).expect("solves");
+    }
+    assert!((radius_of(&dragged, k) - radius_of(&s, k)).abs() <= SOLVED);
+    for (id, p) in s.points() {
+        assert!(near(dragged.point(id).position, p.position, SOLVED), "{:?}", p.name);
+    }
+}
+
+#[test]
+fn dragging_the_circle_on_the_trapezoid_takes_its_radius_to_the_pointer() {
+    let (s, k, [left, right, _]) = circle_on_a_trapezoid();
+    let name = s.entity(k).name.clone();
+    let EntityGeometry::Circle(circle) = &s.entity(k).geometry else {
+        panic!("a circle");
+    };
+    let center = s.point(circle.center).position;
+    let grab = center + Vec3::new(radius_of(&s, k), 0.0, 0.0);
+    let mut dragged = s.clone();
+    for step in 1..=20 {
+        let pulls = s
+            .entity_pulls(&name, grab, grab + Vec3::new(0.5 * f64::from(step), 0.0, 0.0))
+            .expect("a circle");
+        dragged = dragged.drag_pulls(&pulls).expect("solves");
+    }
+    // The centre is held, the radius follows the pointer, and the sides stay tangent at their upper ends.
+    let radius = radius_of(&dragged, k);
+    assert!((radius - radius_of(&s, k) - 10.0).abs() <= 1e-3, "{radius}");
+    assert!(near(dragged.point(circle.center).position, center, 1e-3));
+    for side in [left, right] {
+        let l = dragged.entity(side).geometry.line();
+        let (a, b) = (dragged.point(l.start).position, dragged.point(l.end).position);
+        let d = (b - a).normalized().expect("a line");
+        assert!(((center - a).cross(d).length() - radius).abs() <= 1e-3);
+    }
+}

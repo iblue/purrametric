@@ -30,6 +30,13 @@ pub const GN_SHRINK: f64 = 0.5;
 /// Most shrinkings of one step. After them (0.5³⁰ ≈ 10⁻⁹) the step changes practically nothing. Used by Newton too.
 pub const GN_MAX_SHRINKS: usize = 30;
 
+/// Least share of its decrease on flat solutions that a slide of Gauss-Newton must achieve in the squared weighted
+/// distance to the anchor. A slide t from x lowers that distance by (2s − s²)·|t|² at scale s if the solutions are
+/// flat; on curved solutions Gauss-Newton, which neglects the curvature, overshoots or falls short. A slide with less
+/// than half the flat decrease went more than half again too far, and is shrunk. One half is the usual threshold of
+/// such a ratio test: every kept full slide at least halves the remaining way to the closest solution.
+pub const GN_SLIDE_RATIO: f64 = 0.5;
+
 /// Most steps of Newton. Near the solution Newton doubles the number of correct digits per step, so from a start
 /// with one correct digit about 6 steps reach the full precision of `f64`. The limit is five times that, to allow for
 /// shortened and shrunk steps from poor starts; beyond it the start was outside the basin of convergence.
@@ -181,33 +188,58 @@ pub struct GaussNewtonResult {
 pub enum GaussNewton {}
 
 impl GaussNewton {
-    /// Iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·r with W = diag(`weights`) and λ = [`GN_DAMPING`] times the largest
-    /// diagonal entry of J·W⁻¹·Jᵀ: among all steps that solve the linearized equations, the one of smallest weighted
-    /// norm. `residuals` returns the residuals r and the Jacobian J at x.
+    /// Seeks the solution of r(x) = 0 closest to `anchor` in the norm weighted by W = diag(`weights`), from `start`:
+    /// the one at which the unknowns are least far from where `anchor` wants them, heavy ones closer than light ones.
+    /// `residuals` returns the residuals r and the Jacobian J at x. With `anchor` = `start`, the unknowns move least.
     ///
-    /// A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at most
-    /// [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`] steps, or
-    /// when no step improves any more.
+    /// Two phases:
+    ///
+    /// 1. **Restoring** from `start`: iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·r with λ = [`GN_DAMPING`] times the
+    ///    largest diagonal entry of J·W⁻¹·Jᵀ: among all steps that solve the linearized equations, the one of smallest
+    ///    weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at most
+    ///    [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`] steps, or
+    ///    when no step improves any more.
+    /// 2. **Sliding** from the solution towards `anchor` within the solutions: the step t = d − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ +
+    ///    λ·I)⁻¹·J·d with d = `anchor` − x (the part of d that the linearized equations leave free), followed by
+    ///    restoring. A slide is kept if the restored point is solved at least as well (below `target`, or not worse
+    ///    than before) and brings it closer to `anchor` by at least [`GN_SLIDE_RATIO`] of what the slide would on flat
+    ///    solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Stops when the largest
+    ///    entry of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
+    ///
+    /// Fills a gap: the minimal norm of every single step does not make the solution the closest one. The first
+    /// steps linearize the equations far from the solution, and the part of their move that the equations leave free
+    /// stays. A solve that starts from a distorted state, such as a sketch with a dragged point already at its
+    /// target, ends with an arbitrary move of the light unknowns, and a drag that repeats such solves accumulates
+    /// it. The slides undo that part, and a separate `anchor` lets them start from a solution instead of a distorted
+    /// state: a drag starts from the sketch as it was and anchors the dragged point at its target. Each slide is the
+    /// projection of a Gauss-Newton step for the least distance under the equations (their curvature neglected), so
+    /// the slides converge linearly, the faster the closer `anchor` lies to the solutions. They find the closest
+    /// solution up to about √(`target` · distance to `anchor`): solved points scatter across the solutions by up to
+    /// `target`, which changes the distance to `anchor` by more than a shorter slide gains. For a start that is solved
+    /// and equal to `anchor`, nothing moves.
     ///
     /// # Preconditions
-    /// `weights` has the length of `start` and only positive entries; `residuals` returns as many residuals as J has
-    /// rows and J has one column per unknown; 0 < `target` ≤ `accepted`.
+    /// `anchor` and `weights` have the length of `start`, and `weights` only positive entries; `residuals` returns as
+    /// many residuals as J has rows and J has one column per unknown; 0 < `target` ≤ `accepted`. `target` bounds
+    /// residuals and moves of the unknowns alike, so both share a unit (e.g. mm in a sketch).
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if the largest residual is then above `accepted`; [`SolveError::Singular`] if
     /// J·W⁻¹·Jᵀ is zero (J vanishes while residuals remain).
     ///
     /// # Cost
-    /// Per step one evaluation of `residuals` per shrinking, O(m²·n + m³) for m equations and n unknowns, and O(m²)
-    /// memory.
+    /// Per step of either phase one evaluation of `residuals` per shrinking, O(m²·n + m³) for m equations and n
+    /// unknowns, and O(m²) memory.
     pub fn solve(
         mut residuals: impl FnMut(&Vector) -> (Vector, Matrix),
         start: Vector,
+        anchor: &Vector,
         weights: &Vector,
         target: f64,
         accepted: f64,
     ) -> Result<GaussNewtonResult, SolveError> {
         let n = start.len();
+        assert_eq!(anchor.len(), n, "one anchor per unknown");
         assert_eq!(weights.len(), n, "one weight per unknown");
         assert!(weights.values().iter().all(|&w| w > 0.0), "weights are positive");
         assert!(
@@ -215,39 +247,120 @@ impl GaussNewton {
             "0 < target <= accepted, got {target} and {accepted}"
         );
         let inverse_weights: Vec<f64> = weights.values().iter().map(|w| 1.0 / w).collect();
-        let mut x = start;
-        let (mut r, mut jacobian) = evaluate(&mut residuals, &x);
-        let mut norm = r.max_abs();
-        for _ in 0..GN_MAX_STEPS {
-            if norm < target {
-                break;
-            }
-            Trace::count(Counter::GaussNewtonSteps, 1);
-            let mut step = minimal_norm_step(&jacobian, &inverse_weights, &r)?;
-            let mut improved = false;
-            for _ in 0..=GN_MAX_SHRINKS {
-                let candidate = Vector::from_values((0..n).map(|i| x[i] + step[i]).collect());
-                let (rc, jc) = evaluate(&mut residuals, &candidate);
-                let nc = rc.max_abs();
-                if nc < norm {
-                    (x, r, jacobian, norm) = (candidate, rc, jc, nc);
-                    improved = true;
+        // How much closer to the anchor y is than x in the squared weighted distance, from the differences without
+        // cancellation: |x − a|² − |y − a|² = Σ wᵢ·(xᵢ − yᵢ)·(xᵢ + yᵢ − 2aᵢ).
+        let closer = |x: &Vector, y: &Vector| {
+            (0..n).fold(0.0, |s, i| {
+                s + weights[i] * (x[i] - y[i]) * (x[i] + y[i] - 2.0 * anchor[i])
+            })
+        };
+        let mut current = restore(&mut residuals, start, &inverse_weights, target)?;
+        if current.norm <= accepted {
+            for _ in 0..GN_MAX_STEPS {
+                let d = Vector::from_values((0..n).map(|i| anchor[i] - current.x[i]).collect());
+                if d.max_abs() < target {
                     break;
                 }
-                for s in step.values_mut() {
-                    *s *= GN_SHRINK;
+                // A solution at which J·W⁻¹·Jᵀ vanishes has no direction to slide in; it stays.
+                let Ok(held) =
+                    minimal_norm_correction(&current.jacobian, &inverse_weights, &current.jacobian.mul_vector(&d))
+                else {
+                    break;
+                };
+                let mut slide = Vector::from_values((0..n).map(|i| d[i] - held[i]).collect());
+                if slide.max_abs() < target {
+                    break;
+                }
+                Trace::count(Counter::GaussNewtonSteps, 1);
+                let length = (0..n).fold(0.0, |s, i| s + weights[i] * slide[i] * slide[i]);
+                let mut scale = 1.0;
+                let mut kept = false;
+                for _ in 0..=GN_MAX_SHRINKS {
+                    let candidate = Vector::from_values((0..n).map(|i| current.x[i] + slide[i]).collect());
+                    let flat = (2.0 * scale - scale * scale) * length;
+                    if let Ok(next) = restore(&mut residuals, candidate, &inverse_weights, target)
+                        && (next.norm < target || next.norm <= current.norm)
+                        && closer(&current.x, &next.x) >= GN_SLIDE_RATIO * flat
+                    {
+                        current = next;
+                        kept = true;
+                        break;
+                    }
+                    for s in slide.values_mut() {
+                        *s *= GN_SHRINK;
+                    }
+                    scale *= GN_SHRINK;
+                }
+                if !kept {
+                    break;
                 }
             }
-            if !improved {
-                break;
-            }
         }
-        if norm <= accepted {
-            return Ok(GaussNewtonResult { x, jacobian });
+        if current.norm <= accepted {
+            return Ok(GaussNewtonResult {
+                x: current.x,
+                jacobian: current.jacobian,
+            });
         }
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
     }
+}
+
+/// An iterate of Gauss-Newton with its residuals' largest absolute value and its Jacobian.
+struct Iterate {
+    x: Vector,
+    norm: f64,
+    jacobian: Matrix,
+}
+
+/// Phase 1 of [`GaussNewton::solve`]: steps of minimal weighted norm from `x` until the largest residual is below
+/// `target`, the steps run out or no step improves any more; returns the last accepted iterate, solved or not.
+fn restore(
+    residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix),
+    x: Vector,
+    inverse_weights: &[f64],
+    target: f64,
+) -> Result<Iterate, SolveError> {
+    let n = x.len();
+    let (mut r, jacobian) = evaluate(residuals, &x);
+    let mut current = Iterate {
+        norm: r.max_abs(),
+        x,
+        jacobian,
+    };
+    for _ in 0..GN_MAX_STEPS {
+        if current.norm < target {
+            break;
+        }
+        Trace::count(Counter::GaussNewtonSteps, 1);
+        let mut step = minimal_norm_correction(&current.jacobian, inverse_weights, &r)?;
+        let mut improved = false;
+        for _ in 0..=GN_MAX_SHRINKS {
+            let candidate = Vector::from_values((0..n).map(|i| current.x[i] - step[i]).collect());
+            let (rc, jc) = evaluate(residuals, &candidate);
+            let nc = rc.max_abs();
+            if nc < current.norm {
+                (current, r) = (
+                    Iterate {
+                        x: candidate,
+                        norm: nc,
+                        jacobian: jc,
+                    },
+                    rc,
+                );
+                improved = true;
+                break;
+            }
+            for s in step.values_mut() {
+                *s *= GN_SHRINK;
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+    Ok(current)
 }
 
 /// Calls `residuals` and checks the shapes it returns.
@@ -260,8 +373,9 @@ fn evaluate(residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix), x: &Vector)
     (r, j)
 }
 
-/// The damped step of minimal weighted norm, −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·r.
-fn minimal_norm_step(j: &Matrix, inverse_weights: &[f64], r: &Vector) -> Result<Vector, SolveError> {
+/// The damped move of minimal weighted norm that changes the linearized residuals by `v`, W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·v:
+/// with `v` = r the negated step of restoring, with `v` = J·d the part of d that the equations hold.
+fn minimal_norm_correction(j: &Matrix, inverse_weights: &[f64], v: &Vector) -> Result<Vector, SolveError> {
     let (m, n) = (j.rows(), j.columns());
     let mut gram = Matrix::zeros(m, m);
     for a in 0..m {
@@ -277,13 +391,13 @@ fn minimal_norm_step(j: &Matrix, inverse_weights: &[f64], r: &Vector) -> Result<
     for a in 0..m {
         gram[(a, a)] += damping;
     }
-    let y = gram.cholesky()?.solve(r);
-    let mut step = Vector::zeros(n);
+    let y = gram.cholesky()?.solve(v);
+    let mut correction = Vector::zeros(n);
     for k in 0..n {
         let s = (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a]);
-        step[k] = -inverse_weights[k] * s;
+        correction[k] = inverse_weights[k] * s;
     }
-    Ok(step)
+    Ok(correction)
 }
 
 /// Linear least squares.
@@ -407,7 +521,8 @@ mod tests {
             )
         };
         let weights = Vector::from_values(vec![1.0, 1.0]);
-        let result = GaussNewton::solve(residuals, Vector::zeros(2), &weights, 1e-12, 1e-10).expect("converges");
+        let result = GaussNewton::solve(residuals, Vector::zeros(2), &Vector::zeros(2), &weights, 1e-12, 1e-10)
+            .expect("converges");
         assert!((result.x[0] - 1.0).abs() <= 1e-9 && (result.x[1] - 1.0).abs() <= 1e-9);
         assert_eq!(result.jacobian.rows(), 1);
     }
@@ -422,7 +537,8 @@ mod tests {
             )
         };
         let weights = Vector::from_values(vec![1.0, 10.0]);
-        let result = GaussNewton::solve(residuals, Vector::zeros(2), &weights, 1e-12, 1e-10).expect("converges");
+        let result = GaussNewton::solve(residuals, Vector::zeros(2), &Vector::zeros(2), &weights, 1e-12, 1e-10)
+            .expect("converges");
         assert!((result.x[0] / result.x[1] - 10.0).abs() <= 1e-6);
     }
 
@@ -437,8 +553,96 @@ mod tests {
         };
         let start = Vector::from_values(vec![1.0, 0.5]);
         let weights = Vector::from_values(vec![1.0, 1.0]);
-        let result = GaussNewton::solve(residuals, start, &weights, 1e-13, 1e-11).expect("converges");
+        let result = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-13, 1e-11).expect("converges");
         assert!((result.x[0] - target.0).abs() <= 1e-11 && (result.x[1] - target.1).abs() <= 1e-11);
+    }
+
+    /// y = x²: residual and Jacobian.
+    fn parabola(x: &Vector) -> (Vector, Matrix) {
+        (
+            Vector::from_values(vec![x[1] - x[0] * x[0]]),
+            Matrix::from_rows(1, 2, vec![-2.0 * x[0], 1.0]),
+        )
+    }
+
+    #[test]
+    fn gauss_newton_finds_the_solution_closest_to_the_start() {
+        // From (1, 0) the steps of minimal norm alone end near x = 0.52; the closest point of the parabola is where
+        // x − anchor is normal to it: (x − 1) + 2x·y = 0.
+        let start = Vector::from_values(vec![1.0, 0.0]);
+        let weights = Vector::from_values(vec![1.0, 1.0]);
+        let result = GaussNewton::solve(parabola, start.clone(), &start, &weights, 1e-12, 1e-10).expect("converges");
+        let (x, y) = (result.x[0], result.x[1]);
+        assert!((y - x * x).abs() <= 1e-12);
+        // Up to √(target · distance) ≈ 10⁻⁶, where the scatter of the solved points hides the gain of a slide.
+        assert!((x - 1.0 + 2.0 * x * y).abs() <= 1e-6, "x = {x}, y = {y}");
+    }
+
+    #[test]
+    fn gauss_newton_slides_from_a_solved_start_to_the_anchor() {
+        // On the unit circle from (1, 0) towards (0, 2): the closest point is (0, 1).
+        let circle = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] * x[0] + x[1] * x[1] - 1.0]),
+                Matrix::from_rows(1, 2, vec![2.0 * x[0], 2.0 * x[1]]),
+            )
+        };
+        let start = Vector::from_values(vec![1.0, 0.0]);
+        let anchor = Vector::from_values(vec![0.0, 2.0]);
+        let weights = Vector::from_values(vec![1.0, 1.0]);
+        let result = GaussNewton::solve(circle, start, &anchor, &weights, 1e-12, 1e-10).expect("converges");
+        assert!(
+            result.x[0].abs() <= 1e-9 && (result.x[1] - 1.0).abs() <= 1e-9,
+            "{:?}",
+            result.x
+        );
+    }
+
+    #[test]
+    fn gauss_newton_keeps_a_solved_start_at_the_anchor() {
+        let start = Vector::from_values(vec![0.5, 0.25]);
+        let weights = Vector::from_values(vec![1.0, 1.0]);
+        let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            GaussNewton::solve(parabola, start.clone(), &start, &weights, 1e-12, 1e-10)
+        });
+        assert_eq!(result.expect("solved").x, start);
+        assert_eq!(record.expect("recorded").counters.get(Counter::GaussNewtonSteps), 0);
+    }
+
+    #[test]
+    fn gauss_newton_keeps_heavy_unknowns_near_the_anchor() {
+        // x + y = 2 from (0, 0) with the anchor (3, 0) and x heavy: x stays near 3, y takes up the rest.
+        let line = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] + x[1] - 2.0]),
+                Matrix::from_rows(1, 2, vec![1.0, 1.0]),
+            )
+        };
+        let anchor = Vector::from_values(vec![3.0, 0.0]);
+        let weights = Vector::from_values(vec![1e4, 1.0]);
+        let result = GaussNewton::solve(line, Vector::zeros(2), &anchor, &weights, 1e-12, 1e-10).expect("converges");
+        // The weighted closest point: x = 3 − 1/(1 + 10⁴), y = 2 − x.
+        let x = 3.0 - 1.0 / (1.0 + 1e4);
+        assert!(
+            (result.x[0] - x).abs() <= 1e-9 && (result.x[1] - (2.0 - x)).abs() <= 1e-9,
+            "{:?}",
+            result.x
+        );
+    }
+
+    #[test]
+    fn gauss_newton_keeps_a_solution_at_which_the_jacobian_vanishes() {
+        // x² = 0 is solved at 0, where its derivative vanishes; the anchor at 1 cannot be slid towards.
+        let square = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] * x[0]]),
+                Matrix::from_rows(1, 1, vec![2.0 * x[0]]),
+            )
+        };
+        let weights = Vector::from_values(vec![1.0]);
+        let anchor = Vector::from_values(vec![1.0]);
+        let result = GaussNewton::solve(square, Vector::zeros(1), &anchor, &weights, 1e-12, 1e-10).expect("solved");
+        assert_eq!(result.x, Vector::zeros(1));
     }
 
     #[test]
@@ -450,7 +654,7 @@ mod tests {
             )
         };
         let weights = Vector::from_values(vec![1.0]);
-        let result = GaussNewton::solve(residuals, Vector::zeros(1), &weights, 1e-12, 1e-10);
+        let result = GaussNewton::solve(residuals, Vector::zeros(1), &Vector::zeros(1), &weights, 1e-12, 1e-10);
         assert_eq!(result.err(), Some(SolveError::NotConverged));
     }
 
@@ -458,7 +662,7 @@ mod tests {
     fn gauss_newton_with_a_vanishing_jacobian_is_singular() {
         let residuals = |_: &Vector| (Vector::from_values(vec![1.0]), Matrix::zeros(1, 1));
         let weights = Vector::from_values(vec![1.0]);
-        let result = GaussNewton::solve(residuals, Vector::zeros(1), &weights, 1e-12, 1e-10);
+        let result = GaussNewton::solve(residuals, Vector::zeros(1), &Vector::zeros(1), &weights, 1e-12, 1e-10);
         assert_eq!(result.err(), Some(SolveError::Singular));
     }
 

@@ -9,11 +9,13 @@
 //! with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
 //!
-//! **Formulations** avoid gradients that vanish where they matter: tangency at a common end point is "radius
+//! **Formulations** avoid gradients that vanish where they matter: tangency at a common point is "radius
 //! perpendicular to the line" (line and arc) or "centres and common point on a straight line" (two arcs) instead of a
-//! distance equal to a radius. Every residual is a length, so that "solved" means the same for every constraint: at
-//! most the sketch resolution. Signs that a distance or an angle keeps (the side of a point, the sense of rotation)
-//! are taken from the stored state when the system is built, so a solve never flips them.
+//! distance equal to a radius. A common point is any point that the structure of the sketch puts on both curves: a
+//! shared end, or a point that a constraint puts on one curve and that lies on the other. Every residual is a length,
+//! so that "solved" means the same for every constraint: at most the sketch resolution. Signs that a distance or an
+//! angle keeps (the side of a point, the sense of rotation) are taken from the stored state when the system is built,
+//! so a solve never flips them.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -415,11 +417,22 @@ impl System {
                 start.push(c.radius);
             }
         }
+        let mut on_curve: BTreeMap<EntityId, Vec<SketchPointId>> = BTreeMap::new();
+        for (_, c) in sketch.constraints() {
+            if let Constraint::Geometric(
+                GeometricConstraint::PointOnCurve { point, curve: entity }
+                | GeometricConstraint::Midpoint { point, line: entity },
+            ) = c.constraint
+            {
+                on_curve.entry(entity).or_default().push(point);
+            }
+        }
         let mut builder = Builder {
             sketch,
             before,
             points: &points,
             radii: &radii,
+            on_curve: &on_curve,
             x: &start,
             equations: Vec::new(),
             owners: Vec::new(),
@@ -527,6 +540,9 @@ struct Builder<'a> {
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
+    /// The points that constraints put on each entity (`PointOnCurve`, `Midpoint`), ascending by the ID of the
+    /// constraint.
+    on_curve: &'a BTreeMap<EntityId, Vec<SketchPointId>>,
     x: &'a [f64],
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
@@ -590,20 +606,44 @@ impl Builder<'_> {
         )
     }
 
-    /// The common end point of two curves, the start of `a` before its end.
-    fn shared_end(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
-        self.geometry(a).shared_end(self.geometry(b))
+    /// The points on the curve of `e`: its own (see [`EntityGeometry::points_on_curve`]), then those that
+    /// constraints put on it.
+    fn points_on(&self, e: EntityId) -> impl Iterator<Item = SketchPointId> + '_ {
+        let constrained = self.on_curve.get(&e).map_or(&[][..], Vec::as_slice);
+        self.geometry(e).points_on_curve().chain(constrained.iter().copied())
+    }
+
+    /// The common point of two curves: the first point on `a` that is on `b` as well, by the definition of the
+    /// curves or by a constraint (see [`Builder::points_on`]). The ends of `a` come first, so a shared end point is
+    /// the common point even if a constraint puts another point on both.
+    ///
+    /// Tangency is formulated at this point whenever there is one, not only at a shared end. This is no choice
+    /// among solutions: tangent curves meet only at their point of contact (lines: lie on each other), so a point on
+    /// both is that point. Formulated anywhere instead, "distance equal to a radius" would have a double root there:
+    /// the distance of the centre from a line through a point of the circle is r·cos θ for the angle θ between the
+    /// line and the tangent at that point, so the residual is about −r·θ²/2, never positive, with a vanishing
+    /// gradient in θ. Its row equals that of the point on the circle, so the system is singular at the solution: the
+    /// analysis counts a degree of freedom too many, and the solver, which sees no first-order effect of turning the
+    /// line, lowers the residual by shrinking the radius and stops with the angle still open by about √(2·target/r).
+    /// Two circles with a point on both behave the same way. At the common point the conditions have simple roots and
+    /// independent rows.
+    ///
+    /// # Cost
+    /// O(p_a · p_b) for p_a and p_b points on the curves, without allocation.
+    fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        self.points_on(a).find(|&p| self.points_on(b).any(|q| q == p))
     }
 
     fn is_line(&self, e: EntityId) -> bool {
         matches!(self.geometry(e), EntityGeometry::Line(_))
     }
 
-    /// G1 between two curves: at the common end point if they share one, otherwise anywhere.
+    /// G1 between two curves: at their common point if they have one (see [`Builder::common_point`]), otherwise
+    /// anywhere.
     fn tangent(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
-        let shared = self.shared_end(a, b);
+        let common = self.common_point(a, b);
         let equation = match (self.is_line(a), self.is_line(b)) {
-            (true, true) => match shared {
+            (true, true) => match common {
                 Some(_) => Equation::Parallel {
                     a: self.line(a),
                     b: self.line(b),
@@ -619,11 +659,11 @@ impl Builder<'_> {
                     }
                 }
             },
-            (true, false) => self.line_round_tangent(a, b, shared),
-            (false, true) => self.line_round_tangent(b, a, shared),
+            (true, false) => self.line_round_tangent(a, b, common),
+            (false, true) => self.line_round_tangent(b, a, common),
             (false, false) => {
                 let (ra, rb) = (self.round(a), self.round(b));
-                match shared {
+                match common {
                     Some(p) => Equation::CentersAligned {
                         point: self.column(p),
                         a: ra.center_column(),
@@ -645,11 +685,11 @@ impl Builder<'_> {
         self.push(Some(owner), equation);
     }
 
-    /// A line and a circle or an arc tangent: radius perpendicular to the line at a common point, otherwise the
+    /// A line and a circle or an arc tangent: radius perpendicular to the line at their common point, otherwise the
     /// centre at the distance of the radius from the line on the side it is on.
-    fn line_round_tangent(&self, line: EntityId, round: EntityId, shared: Option<SketchPointId>) -> Equation {
+    fn line_round_tangent(&self, line: EntityId, round: EntityId, common: Option<SketchPointId>) -> Equation {
         let (l, r) = (self.line(line), self.round(round));
-        match shared {
+        match common {
             Some(p) => Equation::RadiusPerpendicular {
                 line: l,
                 center: r.center_column(),

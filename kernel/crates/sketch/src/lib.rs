@@ -80,10 +80,11 @@ use pm_numerics::{ANGULAR_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET};
 
 /// Weight of the coordinates of a dragged point in the solver; every other unknown has the weight 1.
 ///
-/// The solver takes the step of smallest weighted norm, so a heavy unknown moves little and the rest of the sketch
-/// follows the dragged point instead of pulling it back. 10⁴ moves the dragged point by about 10⁻⁴ of what a free
-/// point would move, below what a user sees, while the system stays well conditioned (the weights enter the matrix of
-/// the step as their inverses, so 10⁴ costs four of the sixteen digits of `f64`).
+/// The solver seeks the solution closest to the anchors in the weighted norm, the dragged point at its target and
+/// every other unknown where it is, so a heavy unknown stays near its target and the rest of the sketch follows the
+/// dragged point instead of holding it back. 10⁴ leaves the dragged point behind its target by about 10⁻⁴ of how far
+/// a coordinate that follows it moves, below what a user sees, while the system stays well conditioned (the weights
+/// enter the matrix of the step as their inverses, so 10⁴ costs four of the sixteen digits of `f64`).
 pub const DRAG_WEIGHT: f64 = 1e4;
 
 /// Guard added to every length that a residual or a derivative divides by, in mm, so that the division stays finite

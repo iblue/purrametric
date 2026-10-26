@@ -186,6 +186,21 @@ impl<P: Clone> EntityGeometry<P> {
         }
     }
 
+    /// The points of the entity that lie on its curve by its definition, the ends first: start and end of a line;
+    /// start, end and mid of an arc; the point of a point entity; none of a circle, whose only point is its centre.
+    ///
+    /// # Cost
+    /// No allocation; at most three references.
+    pub fn points_on_curve(&self) -> impl Iterator<Item = P> + use<P> {
+        let points = match self {
+            EntityGeometry::Point(p) => [Some(p.point.clone()), None, None],
+            EntityGeometry::Line(l) => [Some(l.start.clone()), Some(l.end.clone()), None],
+            EntityGeometry::Circle(_) => [None, None, None],
+            EntityGeometry::Arc(a) => [Some(a.start.clone()), Some(a.end.clone()), Some(a.mid.clone())],
+        };
+        points.into_iter().flatten()
+    }
+
     /// The common end point of two lines or arcs: the start of `self` if `other` begins or ends there, otherwise
     /// the end of `self` if it does; empty if they share no end point or one of them has none.
     pub fn shared_end(&self, other: &EntityGeometry<P>) -> Option<P>
@@ -304,6 +319,21 @@ mod tests {
         assert_eq!(arc.token(), Token::Arc);
         let failed: Result<EntityGeometry<i32>, &str> = arc.try_map(|&p| if p == 3 { Err("three") } else { Ok(p) });
         assert_eq!(failed, Err("three"));
+    }
+
+    #[test]
+    fn the_points_on_a_curve_leave_out_centres() {
+        let arc = EntityGeometry::Arc(ArcEntity {
+            center: 1,
+            start: 2,
+            mid: 3,
+            end: 4,
+        });
+        let on = |e: EntityGeometry<i32>| e.points_on_curve().collect::<Vec<_>>();
+        assert_eq!(on(arc), vec![2, 4, 3]);
+        assert_eq!(on(EntityGeometry::Line(LineEntity { start: 1, end: 2 })), vec![1, 2]);
+        assert_eq!(on(EntityGeometry::Point(PointEntity { point: 7 })), vec![7]);
+        assert!(on(EntityGeometry::Circle(CircleEntity { center: 1, radius: 1.0 })).is_empty());
     }
 
     #[test]
