@@ -31,7 +31,14 @@ export interface KeyValueStorage {
  */
 export function keyValueAutosave(storage: KeyValueStorage): AutosaveStorage {
   return {
-    load: () => storage.getItem(AUTOSAVE_KEY),
+    load: () => {
+      try {
+        return storage.getItem(AUTOSAVE_KEY);
+      } catch {
+        // A disabled storage throws; nothing was kept then.
+        return null;
+      }
+    },
     save: (content) => {
       try {
         storage.setItem(AUTOSAVE_KEY, content);

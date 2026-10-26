@@ -77,7 +77,10 @@ export interface AppState {
 
 /** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
 export interface AppActions {
-  /** Connects to the kernel and opens the autosaved part, or a new one. */
+  /**
+   * Connects to the kernel and opens the autosaved part, or a new one. Calling it again while it runs or after it
+   * succeeded returns the same promise; after the kernel was unreachable it tries again.
+   */
   start(): Promise<void>;
   /** Cancels the running request, if the transport can. */
   cancel(): void;
@@ -176,6 +179,8 @@ export function createApp(dependencies: AppDependencies): App {
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
+  /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
+  let starting: Promise<void> | null = null;
 
   const notify = (level: Notice['level'], message: NoticeMessage) => {
     const notice: Notice = { id: nextNotice++, level, message };
@@ -390,15 +395,26 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** Connects and opens the autosaved part, or a new one. */
+  const connect = async () => {
+    store.setState({ connection: { status: 'connecting' } });
+    const outcome = await client.connect();
+    if (outcome.kind !== 'ok') {
+      return;
+    }
+    const content = client.autosave;
+    await sendPartChange(content === null ? { type: 'newPart' } : { type: 'openPart', content });
+  };
+
   const actions: AppActions = {
-    async start() {
-      store.setState({ connection: { status: 'connecting' } });
-      const outcome = await client.connect();
-      if (outcome.kind !== 'ok') {
-        return;
-      }
-      const content = client.autosave;
-      await sendPartChange(content === null ? { type: 'newPart' } : { type: 'openPart', content });
+    start() {
+      starting ??= connect().finally(() => {
+        // After a failed attempt the user may try again; after a successful one the session is open.
+        if (store.getState().connection.status === 'unreachable') {
+          starting = null;
+        }
+      });
+      return starting;
     },
 
     cancel() {
