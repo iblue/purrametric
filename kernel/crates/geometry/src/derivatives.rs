@@ -216,6 +216,19 @@ impl CurveDerivatives {
         let d2 = self.at(2);
         Some((d2 - t * d2.dot(t)) * (1.0 / d1.dot(d1)))
     }
+
+    /// The signed curvature about `axis`: (C′ × C″) · axis / |C′|³, positive where the curve bends counterclockwise
+    /// seen from the tip of `axis`. For a curve in a plane with the unit normal `axis` it is the curvature with its
+    /// sign, the length of [`CurveDerivatives::curvature`]. Empty where C′ vanishes.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2.
+    pub fn curvature_about(&self, axis: Vec3) -> Option<f64> {
+        assert!(self.order >= 2, "the curvature needs the order 2, got {}", self.order);
+        let (d1, d2) = (self.at(1), self.at(2));
+        let speed = d1.length();
+        (speed > 0.0).then(|| d1.cross(d2).dot(axis) / (speed * speed * speed))
+    }
 }
 
 /// A point of a curve in the parameter plane and its derivatives up to `order`.
@@ -334,6 +347,18 @@ mod tests {
         let k = d.curvature().expect("C′ does not vanish");
         assert!((k - Vec3::new(-1.0 / 3.0, 0.0, 0.0)).length() < 1e-15);
         assert_eq!(CurveDerivatives::new(2).curvature(), None);
+    }
+
+    #[test]
+    fn the_signed_curvature_is_the_length_of_the_curvature_vector_with_its_sense() {
+        let mut d = CurveDerivatives::new(2);
+        d.set(1, Vec3::new(0.0, 3.0, 0.0));
+        d.set(2, Vec3::new(-3.0, 0.0, 0.0));
+        let length = d.curvature().expect("C′ does not vanish").length();
+        let k = d.curvature_about(Vec3::Z).expect("C′ does not vanish");
+        assert!((k - length).abs() < 1e-15 && k > 0.0);
+        assert_eq!(d.curvature_about(-Vec3::Z), Some(-k));
+        assert_eq!(CurveDerivatives::new(2).curvature_about(Vec3::Z), None);
     }
 
     #[test]

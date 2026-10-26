@@ -5,7 +5,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval, representative_from};
-use pm_numerics::{ANGULAR_RESOLUTION, sqrt};
+use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
 
 use crate::CURVATURE_RESOLUTION;
 
@@ -26,14 +26,14 @@ pub(crate) struct Departure {
 /// The curve is regular at `t` and lies in the plane z = 0.
 pub(crate) fn departure(curve: &Curve, t: f64, forward: bool) -> Departure {
     let d = curve.derivatives(t, 2);
-    let (d1, d2) = (d.at(1), d.at(2));
     let sign = if forward { 1.0 } else { -1.0 };
-    let speed = sqrt(d1.x * d1.x + d1.y * d1.y);
-    let mut angle = representative_from((d1 * sign).azimuth(), 0.0, TAU);
+    let mut angle = representative_from((d.at(1) * sign).azimuth(), 0.0, TAU);
     if angle >= TAU - ANGULAR_RESOLUTION {
         angle = 0.0;
     }
-    let curvature = sign * (d1.x * d2.y - d1.y * d2.x) / (speed * speed * speed);
+    let curvature = sign
+        * d.curvature_about(Vec3::Z)
+            .expect("the curve is regular at t, a precondition");
     Departure { angle, curvature }
 }
 
@@ -78,7 +78,6 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_geometry::{Circle, Frame, Line};
-    use pm_numerics::Vec3;
 
     use super::*;
 
