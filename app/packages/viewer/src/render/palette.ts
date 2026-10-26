@@ -2,6 +2,7 @@
 // widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
 // Widths are in CSS pixels.
 import type { Vec3 } from '../api';
+import { check } from '../bug';
 import type { EmphasisTable } from '../emphasis';
 import { rgb } from './materials';
 
@@ -128,6 +129,50 @@ export function opaque(table: EmphasisTable<Vec3>): EmphasisTable<Rgba> {
   ];
 }
 
+/**
+ * The colours of debug values, by the index of the value, repeating: saturated hues far from the model's greys and
+ * from the colours of emphasis, distinct from each other in order, so that values shown together are told apart.
+ */
+export const DEBUG_COLORS: readonly Vec3[] = [
+  rgb(0xd81b60),
+  rgb(0x1e88e5),
+  rgb(0x43a047),
+  rgb(0x8e24aa),
+  rgb(0xf4511e),
+  rgb(0x00897b),
+];
+
+/** The colour of the debug value at an index: the colours of [`DEBUG_COLORS`] in turn. */
+export function debugColor(value: number): Vec3 {
+  const color = DEBUG_COLORS[value % DEBUG_COLORS.length];
+  check(color !== undefined, `no debug colour for value ${value}`);
+  return color;
+}
+
+/**
+ * The opacity of the triangles of debug values where no face of the model lies in front: as the ghost's, low enough to
+ * see the model and other debug shapes through a surface, high enough that its shading shows the shape.
+ */
+export const DEBUG_OPACITY_FRONT = 0.45;
+
+/**
+ * The opacity of the triangles of debug values where a face of the model lies in front: higher than the ghost's, since
+ * a debug surface is often inside a body (an intersection, a face being built) and must stay readable there.
+ */
+export const DEBUG_OPACITY_BEHIND = 0.25;
+
+/** The width of the polylines of debug values, in CSS pixels: a little more than a sketch curve, so they stand out. */
+export const DEBUG_STROKE_WIDTH = 2;
+
+/** The radius of the points of debug values, in CSS pixels: as large as the dot of a vertex. */
+export const DEBUG_POINT_RADIUS = VERTEX_DOT_RADIUS;
+
+/** The length of the axes of a debug frame on screen, in CSS pixels: readable at any zoom. */
+export const DEBUG_AXIS_PIXELS = 40;
+
+/** The colours of the x, y and z axes of a debug frame: red, green and blue, as common in CAD. */
+export const DEBUG_AXIS_COLORS: readonly [Vec3, Vec3, Vec3] = [rgb(0xe53935), rgb(0x43a047), rgb(0x1e88e5)];
+
 /** The largest value of a CSS colour channel. */
 const CSS_CHANNEL_MAX = 255;
 
@@ -136,7 +181,8 @@ function cssChannel(x: number): number {
   return Math.round(x * CSS_CHANNEL_MAX);
 }
 
-/** The CSS colour string of a colour, for the 2D overlay. */
-export function cssColor(c: Vec3): string {
-  return `rgb(${cssChannel(c[0])} ${cssChannel(c[1])} ${cssChannel(c[2])})`;
+/** The CSS colour string of a colour, opaque or with an opacity in [0, 1], for the 2D overlay. */
+export function cssColor(c: Vec3, opacity: number = OPAQUE): string {
+  const channels = `${cssChannel(c[0])} ${cssChannel(c[1])} ${cssChannel(c[2])}`;
+  return opacity === OPAQUE ? `rgb(${channels})` : `rgb(${channels} / ${opacity})`;
 }

@@ -164,6 +164,9 @@ export class ViewerDouble implements Viewer {
   setBasePlanes(): void {
     this.calls.push('setBasePlanes');
   }
+  setDebug(): void {
+    this.calls.push('setDebug');
+  }
   addOverlay(painter: OverlayPainter): () => void {
     this.#painters.add(painter);
     return () => this.#painters.delete(painter);

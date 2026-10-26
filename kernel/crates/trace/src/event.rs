@@ -132,7 +132,30 @@ impl TraceShape {
     }
 }
 
-/// The canvas a [`TraceValue`] draws on. Collects the drawn shapes in the order they are drawn.
+/// A drawn shape with the object of the world it draws, if any.
+///
+/// Addition: the shapes of a value carry the object they draw, so that a visualizer can select an object by clicking
+/// it, e.g. a face in the drawing of a whole world; [`TraceEvent::objects`] only lists the objects of an event.
+#[derive(Clone, Debug)]
+pub struct DrawnShape {
+    /// The object the shape draws, none for geometry without topology (a curve, a surface, points).
+    pub object: Option<TraceObject>,
+    /// The shape.
+    pub shape: TraceShape,
+}
+
+impl DrawnShape {
+    /// True if both draw the same object and their shapes are the same bit for bit (see [`TraceShape::same_as`]).
+    ///
+    /// # Cost
+    /// O(numbers), no allocation.
+    pub fn same_as(&self, other: &DrawnShape) -> bool {
+        self.object == other.object && self.shape.same_as(&other.shape)
+    }
+}
+
+/// The canvas a [`TraceValue`] draws on. Collects the drawn shapes in the order they are drawn, each with the object
+/// set by [`TraceCanvas::set_object`] when it was drawn.
 ///
 /// Invariant: every shape satisfies the preconditions of the method that drew it (whole points, valid indices),
 /// established by those methods.
@@ -140,7 +163,8 @@ impl TraceShape {
 pub struct TraceCanvas {
     chord: f64,
     angle: f64,
-    shapes: Vec<TraceShape>,
+    object: Option<TraceObject>,
+    shapes: Vec<DrawnShape>,
 }
 
 impl TraceCanvas {
@@ -157,8 +181,14 @@ impl TraceCanvas {
         TraceCanvas {
             chord,
             angle,
+            object: None,
             shapes: Vec::new(),
         }
+    }
+
+    /// Sets the object the following shapes draw, none for geometry without topology. A new canvas starts with none.
+    pub fn set_object(&mut self, object: Option<TraceObject>) {
+        self.object = object;
     }
 
     /// Largest deviation of the drawing from the geometry, in mm.
@@ -177,7 +207,7 @@ impl TraceCanvas {
     /// `xyz.len()` is a multiple of three.
     pub fn points(&mut self, xyz: &[f64]) {
         assert_points(xyz);
-        self.shapes.push(TraceShape::Points(xyz.to_vec()));
+        self.push(TraceShape::Points(xyz.to_vec()));
     }
 
     /// Draws a polyline.
@@ -186,7 +216,7 @@ impl TraceCanvas {
     /// `xyz.len()` is a multiple of three.
     pub fn polyline(&mut self, xyz: &[f64]) {
         assert_points(xyz);
-        self.shapes.push(TraceShape::Polyline(xyz.to_vec()));
+        self.push(TraceShape::Polyline(xyz.to_vec()));
     }
 
     /// Draws a triangle mesh with a normal per point.
@@ -207,7 +237,7 @@ impl TraceCanvas {
             indices.iter().all(|&i| (i as usize) < count),
             "an index points past the {count} points"
         );
-        self.shapes.push(TraceShape::Triangles {
+        self.push(TraceShape::Triangles {
             xyz: xyz.to_vec(),
             normals: normals.to_vec(),
             indices: indices.to_vec(),
@@ -216,12 +246,19 @@ impl TraceCanvas {
 
     /// Draws a coordinate frame: origin, x, y and z axis, three numbers each.
     pub fn frame(&mut self, axes: &[f64; FRAME_LEN]) {
-        self.shapes.push(TraceShape::Frame(*axes));
+        self.push(TraceShape::Frame(*axes));
     }
 
     /// The drawn shapes, in the order they were drawn.
-    pub fn into_shapes(self) -> Vec<TraceShape> {
+    pub fn into_shapes(self) -> Vec<DrawnShape> {
         self.shapes
+    }
+
+    fn push(&mut self, shape: TraceShape) {
+        self.shapes.push(DrawnShape {
+            object: self.object,
+            shape,
+        });
     }
 }
 
@@ -258,8 +295,36 @@ mod tests {
         canvas.frame(&[0.0; FRAME_LEN]);
         let shapes = canvas.into_shapes();
         assert_eq!(shapes.len(), 4);
-        assert!(matches!(shapes[0], TraceShape::Points(_)));
-        assert!(matches!(shapes[3], TraceShape::Frame(_)));
+        assert!(matches!(shapes[0].shape, TraceShape::Points(_)));
+        assert!(matches!(shapes[3].shape, TraceShape::Frame(_)));
+    }
+
+    #[test]
+    fn shapes_carry_the_object_set_when_drawn() {
+        let face = TraceObject::new(TopologyKind::Face, 7);
+        let mut canvas = TraceCanvas::new(0.01, 0.1);
+        canvas.points(&[0.0; 3]);
+        canvas.set_object(Some(face));
+        canvas.polyline(&[0.0; 6]);
+        canvas.set_object(None);
+        canvas.frame(&[0.0; FRAME_LEN]);
+        let objects: Vec<Option<TraceObject>> = canvas.into_shapes().iter().map(|s| s.object).collect();
+        assert_eq!(objects, vec![None, Some(face), None]);
+    }
+
+    #[test]
+    fn drawn_shapes_compare_object_and_shape() {
+        let shape = TraceShape::Points(vec![1.0, 2.0, 3.0]);
+        let plain = DrawnShape {
+            object: None,
+            shape: shape.clone(),
+        };
+        let of_face = DrawnShape {
+            object: Some(TraceObject::new(TopologyKind::Face, 1)),
+            shape,
+        };
+        assert!(plain.same_as(&plain.clone()));
+        assert!(!plain.same_as(&of_face));
     }
 
     #[test]

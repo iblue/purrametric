@@ -351,7 +351,7 @@ fn a_rectangle_with_a_circle_from_profile_to_mesh() {
     let mut volume = 0.0;
     for face in world.body(solid).faces() {
         let mesh = tessellation.face(face.id()).expect("a mesh per face");
-        assert_eq!(&mesh.face, face.name());
+        assert_eq!(mesh.face, face.id());
         assert!(!mesh.triangles.is_empty());
         for t in mesh.triangles.chunks(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);

@@ -15,14 +15,17 @@
 //!    otherwise a point goes into the centre.
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
+//!
+//! Steps 3 and 4 also mesh a rectangle of a surface without a face ([`mesh_patch`]), for drawing a surface in the
+//! trace: the same refinement with the normal of the surface instead of that of a face.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval, unroll};
-use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, atan2, same_parameter};
+use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, unroll};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, atan2, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, LaneRef};
 
@@ -33,6 +36,80 @@ use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 /// 10 MB per face. A face that fills a screen of 2·10⁶ pixels at a chord of half a pixel needs a few hundred
 /// thousand points at most. Depends on nothing else.
 const MESH_MAX_POINTS: usize = 1 << 18;
+
+/// What the refinement evaluates: the point and the normal at (u, v). Implemented by a face (the normal out of the
+/// material) and by a bare surface (its own normal); generic, so the inner loop of the refinement makes no dynamic
+/// call.
+trait Meshed {
+    fn point(&self, uv: Vec2) -> Vec3;
+    fn normal(&self, uv: Vec2) -> Vec3;
+}
+
+impl Meshed for FaceRef<'_> {
+    fn point(&self, uv: Vec2) -> Vec3 {
+        OrientedFaceRef::point(*self, uv)
+    }
+
+    fn normal(&self, uv: Vec2) -> Vec3 {
+        OrientedFaceRef::normal(*self, uv)
+    }
+}
+
+impl Meshed for Surface {
+    fn point(&self, uv: Vec2) -> Vec3 {
+        self.eval(uv.x, uv.y)
+    }
+
+    fn normal(&self, uv: Vec2) -> Vec3 {
+        SurfaceEval::normal(self, uv.x, uv.y)
+    }
+}
+
+/// The mesh of a rectangle of a surface: points, normals of the surface and triangles, three indices each,
+/// counterclockwise seen from the side the normal points to.
+pub(crate) struct Patch {
+    pub(crate) points: Vec<Vec3>,
+    pub(crate) normals: Vec<Vec3>,
+    pub(crate) triangles: Vec<u32>,
+}
+
+/// Meshes the rectangle `uv` of `surface` with the refinement of the faces: two triangles, refined until they meet
+/// `quality`; every side of the rectangle may be split.
+///
+/// # Preconditions
+/// `uv` is finite, not empty and lies in the domain of the surface, where the normal is defined.
+///
+/// # Cost
+/// O(points · log points), as for a face.
+pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> Patch {
+    assert!(
+        uv.min.x < uv.max.x
+            && uv.min.y < uv.max.y
+            && [uv.min.x, uv.min.y, uv.max.x, uv.max.y].iter().all(|c| c.is_finite()),
+        "a patch is a finite rectangle with area, got {uv:?}"
+    );
+    let corners = vec![
+        uv.min,
+        Vec2::new(uv.max.x, uv.min.y),
+        uv.max,
+        Vec2::new(uv.min.x, uv.max.y),
+    ];
+    let rectangle = Polygon {
+        splittable: vec![true; corners.len()],
+        points: corners,
+    };
+    let mut tri = Triangulation::new(&[rectangle]).expect("a rectangle does not cross itself");
+    let mut uvs: Vec<Vec2> = tri.points().to_vec();
+    let mut points: Vec<Vec3> = uvs.iter().map(|&p| Meshed::point(surface, p)).collect();
+    let mut normals: Vec<Vec3> = uvs.iter().map(|&p| Meshed::normal(surface, p)).collect();
+    refine(surface, quality, &mut tri, &mut uvs, &mut points, &mut normals);
+    let triangles = tri.triangles().flat_map(|t| tri.corners(t)).collect();
+    Patch {
+        points,
+        normals,
+        triangles,
+    }
+}
 
 /// A lane of the face with the parameters of its points, in the order in which the face lies left in (u, v).
 struct LanePoints<'w> {
@@ -59,8 +136,8 @@ struct Chain {
 /// See the module documentation.
 ///
 /// # Preconditions
-/// Every edge and every vertex of the face has a name; on a surface periodic in both directions the loops wind in at
-/// most one of them; a face without a bounding loop lies on a surface bounded in its non-periodic directions.
+/// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding loop lies
+/// on a surface bounded in its non-periodic directions.
 ///
 /// # Cost
 /// O(points · log points) for the triangulation and the refinement; allocations per face, none per point beyond the
@@ -146,7 +223,7 @@ fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Resu
     let mut uvs: Vec<Vec2> = tri.points().to_vec();
     let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
     let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-    refine(face, quality, &mut tri, &mut uvs, &mut points, &mut normals);
+    refine(&face, quality, &mut tri, &mut uvs, &mut points, &mut normals);
     let vertex_of = |chain: usize, index: usize| {
         let (polygon, position) = places[chain][index];
         tri.input_vertices()[polygon][position]
@@ -183,19 +260,15 @@ fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Resu
             if let Some(v) = lp.lane.start_vertex()
                 && seen.insert(v.id())
             {
-                let name = v
-                    .name()
-                    .cloned()
-                    .expect("the tessellation runs on a state whose vertices are named");
                 vertices.push(MeshVertex {
-                    vertex: name,
+                    vertex: v.id(),
                     index: flat[0].0,
                 });
             }
         }
     }
     Ok(FaceMesh {
-        face: face.name().clone(),
+        face: face.id(),
         points,
         normals,
         uvs,
@@ -543,8 +616,8 @@ fn angle_between(a: Vec3, b: Vec3) -> f64 {
 
 /// Refines the triangulation until every triangle meets the quality (or the mesh has [`MESH_MAX_POINTS`] points),
 /// keeping (u, v), points and normals of the new vertices.
-fn refine(
-    face: FaceRef<'_>,
+fn refine<S: Meshed>(
+    face: &S,
     quality: MeshQuality,
     tri: &mut Triangulation,
     uvs: &mut Vec<Vec2>,
@@ -621,8 +694,8 @@ fn refine(
 /// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at its
 /// centre or at the middle of a side that may be split, or the normals at its corners and its centre differ by more
 /// than the angle (between corners only across sides that may be split; a lane is already sampled to the quality).
-fn is_coarse(
-    face: FaceRef<'_>,
+fn is_coarse<S: Meshed>(
+    face: &S,
     quality: MeshQuality,
     tri: &Triangulation,
     uvs: &[Vec2],
@@ -654,10 +727,6 @@ fn is_coarse(
 /// The polyline of a lane from its points (mesh index and parameter) in the direction of travel.
 fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
     let edge = lane.edge();
-    let name = edge
-        .name()
-        .cloned()
-        .expect("the tessellation runs on a state whose edges are named");
     let mut tangents = Vec::with_capacity(flat.len());
     let mut curvatures = Vec::with_capacity(flat.len());
     for &(_, t) in flat {
@@ -666,7 +735,7 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
         curvatures.push(d.curvature().unwrap_or(Vec3::ZERO));
     }
     MeshEdge {
-        edge: name,
+        edge: edge.id(),
         indices: flat.iter().map(|&(i, _)| i).collect(),
         tangents,
         curvatures,

@@ -1,6 +1,7 @@
 //! The enum of all surfaces. Stored, referenced by the topology and passed to higher layers is always this enum;
 //! it forwards every method of [`SurfaceEval`] to its variant with one `match`.
 
+use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{Box2, Box3, Transform, Vec3};
@@ -95,6 +96,21 @@ impl SurfaceEval for Surface {
     }
 }
 
+/// A short description for developers (logs, traces, debuggers), e.g. `torus R=20 r=2`. Never shown to the user of
+/// the application.
+impl fmt::Display for Surface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Surface::Plane(_) => write!(f, "plane"),
+            Surface::Cylinder(c) => write!(f, "cylinder r={}", c.radius()),
+            Surface::Cone(c) => write!(f, "cone r={} half angle={}", c.radius(), c.half_angle()),
+            Surface::Sphere(s) => write!(f, "sphere r={}", s.radius()),
+            Surface::Torus(t) => write!(f, "torus R={} r={}", t.major(), t.minor()),
+            Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pm_numerics::Vec2;
@@ -116,5 +132,17 @@ mod tests {
     #[test]
     fn the_enum_stays_small() {
         assert!(std::mem::size_of::<Surface>() <= 128);
+    }
+
+    #[test]
+    fn the_description_names_the_type_and_its_sizes() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        assert_eq!(
+            Surface::Torus(Torus::new(frame, 20.0, 2.0)).to_string(),
+            "torus R=20 r=2"
+        );
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        assert_eq!(extrusion.to_string(), "extrusion of circle r=3");
     }
 }

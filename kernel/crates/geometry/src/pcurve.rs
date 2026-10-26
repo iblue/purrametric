@@ -1,6 +1,8 @@
 //! The enum of all curves in the parameter plane; it forwards every method of [`PCurveEval`] to its variant with one
 //! `match`.
 
+use std::fmt;
+
 use pm_numerics::{Box2, Vec2};
 
 use crate::circle2::Circle2;
@@ -67,6 +69,18 @@ impl PCurveEval for PCurve {
     }
 }
 
+/// A short description for developers (logs, traces, debuggers), e.g. `circle2 r=5`. Never shown to the user of the
+/// application.
+impl fmt::Display for PCurve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PCurve::Line2(_) => write!(f, "line2"),
+            PCurve::Circle2(c) => write!(f, "circle2 r={}", c.radius()),
+            PCurve::Ellipse2(e) => write!(f, "ellipse2 a={} b={}", e.major(), e.minor()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +91,11 @@ mod tests {
         assert_eq!(c.eval(1.5), Vec2::new(1.0, 3.0));
         assert_eq!(c.shifted(Vec2::new(1.0, 1.0)).eval(0.0), Vec2::new(2.0, 1.0));
         assert!(std::mem::size_of::<PCurve>() <= 72);
+    }
+
+    #[test]
+    fn the_description_names_the_type_and_its_sizes() {
+        let frame = crate::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        assert_eq!(PCurve::Circle2(Circle2::new(frame, 0.5)).to_string(), "circle2 r=0.5");
     }
 }

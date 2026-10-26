@@ -1,0 +1,107 @@
+//! What the debug tools of the UI draw of values of the kernel: curves, surfaces and worlds as the trace draws them,
+//! e.g. a variable a debugger holds while the kernel is stopped in the middle of a feature.
+//!
+//! Deviations from the rules of the format, both for developers only and never part of what a user sees:
+//! - Objects are named by their kind and the index of their ID ([`DebugObject`]), not by [`crate::NameId`]s: in the
+//!   middle of a feature new edges and vertices have no names yet, and a developer looks for the IDs the code uses.
+//! - A value carries a description for developers ([`DebugValue::description`]), shown as it is, e.g.
+//!   `torus R=20 r=2`, the same text the log of the trace writes.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::envelope::{F32Buffer, U32Buffer};
+use crate::sketch::FrameView;
+
+/// The values a debug tool asked for, drawn, as the header of an envelope.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugView {
+    /// The drawn values, in the order they were asked for.
+    pub values: Vec<DebugValue>,
+}
+
+/// One drawn value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugValue {
+    /// What the value is, for developers, e.g. `circle r=5 over [0, 3.14]`.
+    pub description: String,
+    /// The shapes it is drawn with, in the order they were drawn.
+    pub shapes: Vec<DebugShape>,
+}
+
+/// A shape of a drawn value, with the object of the world it draws, if any.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugShape {
+    /// The object it draws, none for geometry without topology (a curve, a surface, points).
+    pub object: Option<DebugObject>,
+    /// The shape.
+    pub geometry: DebugGeometry,
+}
+
+/// An object of the world a drawn value belongs to, by kind and the index of its ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugObject {
+    /// The kind of object.
+    pub kind: DebugObjectKind,
+    /// The index of its ID, as the kernel's code shows it.
+    pub index: u32,
+}
+
+/// A kind of object of the topology.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum DebugObjectKind {
+    /// A body.
+    Body,
+    /// A shell of a body.
+    Shell,
+    /// A face.
+    Face,
+    /// A loop of a face.
+    Loop,
+    /// A lane: one side of an edge in a loop.
+    Lane,
+    /// An edge.
+    Edge,
+    /// A vertex.
+    Vertex,
+}
+
+/// A drawn shape, in world coordinates, millimetres.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum DebugGeometry {
+    /// Single points: `x, y, z` per point.
+    Points {
+        /// The points.
+        positions: F32Buffer,
+    },
+    /// A polyline through the points: `x, y, z` per point.
+    Polyline {
+        /// The points.
+        positions: F32Buffer,
+    },
+    /// A triangle mesh.
+    Triangles {
+        /// The points: `x, y, z` per point.
+        positions: F32Buffer,
+        /// A unit normal per point: `x, y, z` per point.
+        normals: F32Buffer,
+        /// Indices into the points, three per triangle, counterclockwise seen from the side the normals point to.
+        triangles: U32Buffer,
+    },
+    /// A coordinate system, e.g. of a sketch.
+    Frame {
+        /// Origin and axes.
+        frame: FrameView,
+    },
+}

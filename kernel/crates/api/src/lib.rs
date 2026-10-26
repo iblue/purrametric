@@ -9,11 +9,13 @@
 //! The mapping between protocol and kernel lies in one module per area, each the only place of its conversion:
 //! [`features`] (parameters, edits, the feature tree), [`sketch`] (operations, the open sketch, sketches in a view),
 //! [`views`] (meshes and model views), [`names`] (names and their numbers), [`errors`] (every error enum by one
-//! convention of codes), and [`file`] (the kernel's file format of a part).
+//! convention of codes), [`file`] (the kernel's file format of a part), and [`debug`] (values of the kernel drawn for
+//! the debug tools).
 //!
 //! For its transports the crate re-exports what they implement or pass in: the sink of reproduction files, the
 //! trace, and the version of the kernel.
 
+pub mod debug;
 pub mod errors;
 pub mod features;
 pub mod file;

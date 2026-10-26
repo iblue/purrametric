@@ -1,6 +1,6 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
-// objects, the base planes, and the extents derived from them for the camera.
-import type { BasePlane, BasePlaneView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
+// objects, the base planes, the debug values, and the extents derived from them for the camera.
+import type { BasePlane, BasePlaneView, DebugValue, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type { EmphasisSet, Vec3, ViewVisibility } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
@@ -9,6 +9,8 @@ import type { Bounds } from '../math/bounds';
 import { boundsCenter, boundsCorners, BoundsBuilder } from '../math/bounds';
 import type { BasePlaneShape } from './base-planes';
 import { basePlaneCorners, basePlaneHalfSize } from './base-planes';
+import type { DebugGeometry } from './debug-geometry';
+import { assembleDebugGeometry } from './debug-geometry';
 import type { ViewGeometry } from './view-geometry';
 import { assembleViewGeometry } from './view-geometry';
 import { ModelViews } from './view-state';
@@ -26,6 +28,7 @@ export class Scene {
   private shownViews: ViewVisibility = INITIAL_VISIBILITY;
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
+  private debugGeometry: DebugGeometry | null = null;
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
 
@@ -64,6 +67,16 @@ export class Scene {
   /** The number of changes of the base planes so far. */
   get planeRevision(): number {
     return this.planeRevisionNumber;
+  }
+
+  /** Replaces the debug values; an empty list hides them. */
+  setDebug(values: readonly Revived<DebugValue>[]): void {
+    this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values);
+  }
+
+  /** The debug values, assembled, or none if none are shown. */
+  get debug(): DebugGeometry | null {
+    return this.debugGeometry;
   }
 
   /**
@@ -118,11 +131,12 @@ export class Scene {
     return this.planes.map((view) => ({ view, halfSize }));
   }
 
-  /** The box around what the active and the ghost view show, or none if both are empty. */
+  /** The box around what the active and the ghost view and the debug values show, or none if all are empty. */
   private modelBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.activeGeometry().bounds);
     builder.addBounds(this.ghostGeometry()?.bounds ?? null);
+    builder.addBounds(this.debugGeometry?.bounds ?? null);
     return builder.build();
   }
 

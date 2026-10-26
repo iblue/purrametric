@@ -42,6 +42,10 @@ mod tests {
         let mut canvas = TraceCanvas::new(0.01, 0.1);
         value.render(&mut canvas);
         let shapes = canvas.into_shapes();
-        assert!(shapes[0].same_as(&TraceShape::Points(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
+        assert!(
+            shapes[0]
+                .shape
+                .same_as(&TraceShape::Points(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+        );
     }
 }

@@ -1,14 +1,16 @@
-// The 2D overlay above the model: the viewer's own dots on emphasized vertices and the painters of the UI, each frame,
-// with a projection from world or frame coordinates to the screen. Lines of the model, sketch curves among them, are
-// drawn by the renderer.
+// The 2D overlay above the model: the viewer's own markers (dots on emphasized vertices, the points and frames of
+// debug values) and the painters of the UI, each frame, with a projection from world or frame coordinates to the
+// screen. Lines of the model, sketch curves and debug values among them, are drawn by the renderer.
 import type { NameId } from '@purrametric/protocol';
 
 import type { OverlayContext, OverlayPainter, ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
+import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
 import { cssColor, SKETCH_STROKE, VERTEX_DOT_RADIUS } from './render/palette';
+import type { DebugGeometry } from './scene/debug-geometry';
 import type { PickPoint } from './scene/view-geometry';
 
 /** What the overlay of a frame shows besides the painters. */
@@ -16,6 +18,10 @@ export interface OverlayScene {
   readonly vertices: readonly PickPoint[];
   /** The emphasis code of a name. */
   readonly codeOf: (name: NameId) => number;
+  /** The debug values, or none. */
+  readonly debug: DebugGeometry | null;
+  /** The world size of one CSS pixel. */
+  readonly pixel: number;
 }
 
 /**
@@ -68,11 +74,12 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 }
 
 /**
- * Clears the overlay and draws a frame of it: dots on the emphasized vertices, then the painters in the order they were
- * added, each with its own state of the 2D context, all in CSS pixels (`pixelRatio` device pixels each).
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices, the markers of the debug values, then
+ * the painters in the order they were added, each with its own state of the 2D context, all in CSS pixels
+ * (`pixelRatio` device pixels each).
  *
  * # Cost
- * O(v) for v vertices, plus the painters.
+ * O(v) for v vertices, plus the markers of the debug values and the painters.
  */
 export function paintOverlay(
   overlay: OverlayContext,
@@ -97,6 +104,9 @@ export function paintOverlay(
     context.fill();
   }
   context.restore();
+  if (scene.debug !== null) {
+    paintDebugMarkers(context, projection, scene.pixel, scene.debug);
+  }
   for (const painter of painters) {
     context.save();
     painter(overlay);

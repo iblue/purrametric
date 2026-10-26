@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::counter::CounterSet;
-use crate::event::{TraceCanvas, TraceEvent, TraceObject, TraceShape};
+use crate::event::{DrawnShape, TraceCanvas, TraceEvent, TraceObject, TraceValue};
 use crate::module::Module;
 use crate::span::Span;
 
@@ -198,14 +198,7 @@ fn render_event(event: &TraceEvent, chord: f64, angle: f64) -> RenderedEvent {
     let values = event
         .values
         .iter()
-        .map(|v| {
-            let mut canvas = TraceCanvas::new(chord, angle);
-            v.render(&mut canvas);
-            RenderedValue {
-                description: v.describe(),
-                shapes: canvas.into_shapes(),
-            }
-        })
+        .map(|v| RenderedValue::of(v.as_ref(), chord, angle))
         .collect();
     RenderedEvent {
         text: event.text.clone(),
@@ -297,10 +290,26 @@ pub struct RenderedValue {
     /// The description of the value for the log.
     pub description: String,
     /// The shapes it drew, in order.
-    pub shapes: Vec<TraceShape>,
+    pub shapes: Vec<DrawnShape>,
 }
 
 impl RenderedValue {
+    /// Draws one value with this accuracy, e.g. a value a debugger shows outside of any recording.
+    ///
+    /// # Preconditions
+    /// `chord` > 0 (in mm) and `angle` > 0 (in rad).
+    ///
+    /// # Cost
+    /// What drawing the value costs.
+    pub fn of(value: &dyn TraceValue, chord: f64, angle: f64) -> RenderedValue {
+        let mut canvas = TraceCanvas::new(chord, angle);
+        value.render(&mut canvas);
+        RenderedValue {
+            description: value.describe(),
+            shapes: canvas.into_shapes(),
+        }
+    }
+
     /// True if the description and every shape are the same, the shapes bit for bit.
     ///
     /// # Cost
@@ -318,7 +327,7 @@ mod tests {
 
     use super::*;
     use crate::counter::Counter;
-    use crate::event::TraceValue;
+    use crate::event::TraceShape;
     use crate::module::TopologyKind;
 
     struct Points(Vec<f64>);
@@ -417,10 +426,27 @@ mod tests {
         match &rendered.entries[2].item {
             RenderedItem::Event(e) => {
                 assert_eq!(e.values[0].description, "1 points");
-                assert!(e.values[0].shapes[0].same_as(&TraceShape::Points(vec![2.0, 0.0, 0.0])));
+                assert!(
+                    e.values[0].shapes[0]
+                        .shape
+                        .same_as(&TraceShape::Points(vec![2.0, 0.0, 0.0]))
+                );
             }
             other => panic!("expected an event, got {other:?}"),
         }
         assert_eq!(rendered.counters.get(Counter::NewtonSteps), 112);
+    }
+
+    #[test]
+    fn a_value_renders_as_in_an_event() {
+        let value = Points(vec![1.0, 2.0, 3.0]);
+        let alone = RenderedValue::of(&value, 0.01, 0.1);
+        let in_event = render_event(
+            &TraceEvent::new(String::new(), Vec::new(), vec![Arc::new(Points(vec![1.0, 2.0, 3.0]))]),
+            0.01,
+            0.1,
+        );
+        assert!(alone.same_as(&in_event.values[0]));
+        assert_eq!(alone.description, "1 points");
     }
 }

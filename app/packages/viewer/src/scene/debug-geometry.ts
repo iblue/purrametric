@@ -1,0 +1,146 @@
+// The debug values the UI shows (values of the kernel drawn by its trace, e.g. what a debugger holds), assembled for
+// drawing and picking: per value its corner records and line segments for the GPU, and its meshes, polylines, points
+// and frames for picking and the overlay, each with the value and shape it comes from, and the box around all of them.
+import type { DebugObject, DebugValue, FrameView, Revived } from '@purrametric/protocol';
+
+import type { Bounds } from '../math/bounds';
+import { BoundsBuilder } from '../math/bounds';
+import { pointAt } from '../math/vec3';
+import { CORNER_STRIDE, expandCorners } from './face-corners';
+import type { MeshShape, PointShape, PolylineShape } from './view-geometry';
+import { SEGMENT_VERTICES, segmentCount, SLOT_VERTEX_STRIDE, writeSegments } from './view-geometry';
+
+/** Where a debug shape comes from. */
+export interface DebugSource {
+  /** The index of its value in the values shown. */
+  readonly value: number;
+  /** The index of the shape in its value. */
+  readonly shape: number;
+  /** The object of the kernel's world it draws, or none for geometry without topology. */
+  readonly object: Revived<DebugObject> | null;
+}
+
+/** A triangle mesh of a debug value. */
+export interface DebugMesh extends MeshShape, DebugSource {
+  /** A unit normal per point, `x, y, z`. */
+  readonly normals: ArrayLike<number>;
+}
+
+/** A polyline of a debug value. */
+export type DebugPolyline = PolylineShape & DebugSource;
+
+/** A point of a debug value: one per point of a shape of points, and the origin of a frame. */
+export type DebugPoint = PointShape & DebugSource;
+
+/** A coordinate system of a debug value. */
+export interface DebugFrame extends DebugSource {
+  readonly frame: Revived<FrameView>;
+}
+
+/**
+ * What the GPU draws of one debug value, in its colour: its triangles as corner records (see `expandCorners`, slot 0)
+ * and its polylines as line segments (see `ViewGeometry.edgeSegments`, slot 0).
+ */
+export interface DebugLayer {
+  /** The index of the value. */
+  readonly value: number;
+  readonly corners: Float32Array<ArrayBuffer>;
+  readonly cornerCount: number;
+  readonly segments: Float32Array<ArrayBuffer>;
+  readonly segmentCount: number;
+}
+
+/** The debug values, assembled. */
+export interface DebugGeometry {
+  /** One layer per value, in the order of the values. */
+  readonly layers: readonly DebugLayer[];
+  readonly meshes: readonly DebugMesh[];
+  readonly polylines: readonly DebugPolyline[];
+  readonly points: readonly DebugPoint[];
+  readonly frames: readonly DebugFrame[];
+  /** The box around every shape, or none if there is none. */
+  readonly bounds: Bounds | null;
+}
+
+/** The layer of a value from its meshes and polylines. */
+function layerOf(value: number, meshes: readonly DebugMesh[], polylines: readonly DebugPolyline[]): DebugLayer {
+  const records = meshes.map((mesh) => expandCorners({ ...mesh, sideNormals: null }, `debug value ${value}`));
+  const cornerFloats = records.reduce((sum, r) => sum + r.length, 0);
+  const corners = new Float32Array(cornerFloats);
+  let offset = 0;
+  for (const r of records) {
+    corners.set(r, offset);
+    offset += r.length;
+  }
+  const count = segmentCount(polylines);
+  const segments = new Float32Array(count * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+  let vertex = 0;
+  for (const polyline of polylines) {
+    vertex = writeSegments(segments, vertex, polyline.points, 0);
+  }
+  return { value, corners, cornerCount: cornerFloats / CORNER_STRIDE, segments, segmentCount: count };
+}
+
+/**
+ * The geometry of debug values for drawing and picking, in the order of the values and their shapes.
+ *
+ * # Errors
+ * Throws `ViewerBug` when a mesh is inconsistent (see `expandCorners`).
+ *
+ * # Cost
+ * O(p + t) for p points of all shapes and t triangles: the corner records (192 bytes per triangle) and segments (32
+ * bytes per segment) of each value, one pass for the boxes.
+ */
+export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): DebugGeometry {
+  const layers: DebugLayer[] = [];
+  const meshes: DebugMesh[] = [];
+  const polylines: DebugPolyline[] = [];
+  const points: DebugPoint[] = [];
+  const frames: DebugFrame[] = [];
+  const bounds = new BoundsBuilder();
+  values.forEach((value, v) => {
+    const ownMeshes: DebugMesh[] = [];
+    const ownPolylines: DebugPolyline[] = [];
+    value.shapes.forEach((shape, s) => {
+      const source: DebugSource = { value: v, shape: s, object: shape.object };
+      const { geometry } = shape;
+      switch (geometry.type) {
+        case 'points':
+          for (let i = 0; i < geometry.positions.length / 3; i++) {
+            points.push({ ...source, point: pointAt(geometry.positions, i) });
+          }
+          bounds.addPoints(geometry.positions);
+          break;
+        case 'polyline':
+          ownPolylines.push({ ...source, points: geometry.positions });
+          bounds.addPoints(geometry.positions);
+          break;
+        case 'triangles': {
+          const meshBounds = new BoundsBuilder();
+          meshBounds.addPoints(geometry.positions);
+          const box = meshBounds.build();
+          ownMeshes.push({
+            ...source,
+            positions: geometry.positions,
+            normals: geometry.normals,
+            triangles: geometry.triangles,
+            bounds: box,
+          });
+          bounds.addBounds(box);
+          break;
+        }
+        case 'frame': {
+          const { origin } = geometry.frame;
+          frames.push({ ...source, frame: geometry.frame });
+          points.push({ ...source, point: origin });
+          bounds.addPoint(origin[0], origin[1], origin[2]);
+          break;
+        }
+      }
+    });
+    layers.push(layerOf(v, ownMeshes, ownPolylines));
+    meshes.push(...ownMeshes);
+    polylines.push(...ownPolylines);
+  });
+  return { layers, meshes, polylines, points, frames, bounds: bounds.build() };
+}

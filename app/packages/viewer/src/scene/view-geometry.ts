@@ -24,9 +24,8 @@ export const SLOT_STATE_BYTES = 2;
 /** Vertices per line segment: a segment record is its start and its end, each of [`SLOT_VERTEX_STRIDE`] floats. */
 export const SEGMENT_VERTICES = 2;
 
-/** A triangle mesh to pick: a face or a region. Invariant: `bounds` holds every point of `positions`. */
-export interface PickMesh {
-  readonly name: NameId;
+/** A triangle mesh as picking sees it. Invariant: `bounds` holds every point of `positions`. */
+export interface MeshShape {
   /** `x, y, z` per point, world coordinates. */
   readonly positions: ArrayLike<number>;
   /** Three point indices per triangle. */
@@ -34,17 +33,30 @@ export interface PickMesh {
   readonly bounds: Bounds | null;
 }
 
-/** A polyline to pick: an edge or a sketch curve. */
-export interface PickPolyline {
-  readonly name: NameId;
+/** A polyline as picking sees it. */
+export interface PolylineShape {
   /** `x, y, z` per point, world coordinates. */
   readonly points: ArrayLike<number>;
 }
 
-/** A point to pick: a vertex. */
-export interface PickPoint {
-  readonly name: NameId;
+/** A point as picking sees it. */
+export interface PointShape {
   readonly point: Vec3;
+}
+
+/** A triangle mesh to pick: a face or a region. */
+export interface PickMesh extends MeshShape {
+  readonly name: NameId;
+}
+
+/** A polyline to pick: an edge or a sketch curve. */
+export interface PickPolyline extends PolylineShape {
+  readonly name: NameId;
+}
+
+/** A point to pick: a vertex. */
+export interface PickPoint extends PointShape {
+  readonly name: NameId;
 }
 
 /**
@@ -128,7 +140,7 @@ function gather(positions: ArrayLike<number>, indices: ArrayLike<number>): Float
 }
 
 /** The number of segments of polylines. */
-function segmentCount(polylines: readonly PickPolyline[]): number {
+export function segmentCount(polylines: readonly PolylineShape[]): number {
   let count = 0;
   for (const polyline of polylines) {
     count += Math.max(0, polyline.points.length / 3 - 1);
@@ -154,7 +166,7 @@ function polylineSegments(
 }
 
 /** Writes the segments of a polyline with the slot into `out` from vertex `vertex` on; returns the next vertex. */
-function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<number>, slot: number): number {
+export function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<number>, slot: number): number {
   let v = vertex;
   for (let i = 0; i + 1 < points.length / 3; i++) {
     for (let end = 0; end < SEGMENT_VERTICES; end++) {

@@ -38,7 +38,7 @@ mod sink;
 mod span;
 
 pub use counter::{COUNTER_COUNT, Counter, CounterSet};
-pub use event::{FRAME_LEN, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue};
+pub use event::{DrawnShape, FRAME_LEN, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue};
 pub use module::{Module, TopologyKind};
 pub use record::{
     RenderedEntry, RenderedEvent, RenderedItem, RenderedTrace, RenderedValue, TraceEntry, TraceItem, TraceLevel,

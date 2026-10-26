@@ -8,7 +8,7 @@ import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
 import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
-import { cssColor, opaque } from './palette';
+import { cssColor, DEBUG_COLORS, debugColor, opaque } from './palette';
 import { OCCLUSION_SAMPLES } from './shaders/occlusion';
 
 const PRECISION = 6;
@@ -33,6 +33,12 @@ describe('materials', () => {
 });
 
 describe('palette', () => {
+  it('gives each debug value its colour, in turn', () => {
+    expect(debugColor(0)).toBe(DEBUG_COLORS[0]);
+    expect(debugColor(1)).toBe(DEBUG_COLORS[1]);
+    expect(debugColor(DEBUG_COLORS.length)).toBe(DEBUG_COLORS[0]);
+  });
+
   it('writes CSS colours', () => {
     expect(cssColor([1, 0.5, 0])).toBe('rgb(255 128 0)');
   });
@@ -51,6 +57,11 @@ describe('palette', () => {
       [0, 1, 0, 1],
       [0, 0, 1, 1],
     ]);
+  });
+
+  it('writes CSS colours with an opacity, and an opaque one as without', () => {
+    expect(cssColor([0, 0, 1], 0.45)).toBe('rgb(0 0 255 / 0.45)');
+    expect(cssColor([0, 0, 1], 1)).toBe(cssColor([0, 0, 1]));
   });
 });
 

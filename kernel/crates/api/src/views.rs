@@ -85,11 +85,11 @@ impl ViewCache {
                 let mesh = tessellation
                     .face(face.id())
                     .expect("the tessellation has a mesh of every face of its world");
-                let face_id = names.id(&mesh.face);
+                let face_id = names.id(face.name());
                 face_ids.push(face_id);
                 let held = self.sent.as_ref().and_then(|s| s.faces.get(&face_id));
                 if !held.is_some_and(|(m, held_body)| Arc::ptr_eq(m, mesh) && *held_body == body_id) {
-                    changed.push(face_mesh(mesh, body_id, names, writer));
+                    changed.push(face_mesh(mesh, world, body_id, names, writer));
                 }
                 faces.insert(face_id, (mesh.clone(), body_id));
             }
@@ -124,13 +124,23 @@ impl ViewCache {
     }
 }
 
-/// The wire form of the mesh of a face of the body `body`.
+/// The wire form of the mesh of a face of the body `body`, with the names of its face, edges and vertices in `world`,
+/// the world the mesh was made for.
+///
+/// # Preconditions
+/// Every edge and vertex of the mesh has a name in `world` (a state after a feature).
 ///
 /// # Cost
 /// The copy of the mesh into the envelope, one conversion to `f32` per coordinate.
-fn face_mesh(mesh: &KernelMesh, body: NameId, names: &mut NameTable, writer: &mut EnvelopeWriter) -> FaceMesh {
+fn face_mesh(
+    mesh: &KernelMesh,
+    world: &World,
+    body: NameId,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> FaceMesh {
     FaceMesh {
-        face: names.id(&mesh.face),
+        face: names.id(world.face(mesh.face).name()),
         body,
         positions: writer.push_f32(&flat(&mesh.points, None)),
         normals: writer.push_f32(&flat(&mesh.normals, None)),
@@ -140,7 +150,10 @@ fn face_mesh(mesh: &KernelMesh, body: NameId, names: &mut NameTable, writer: &mu
             .edges
             .iter()
             .map(|e| MeshEdge {
-                edge: names.id(&e.edge),
+                edge: names.id(world
+                    .edge(e.edge)
+                    .name()
+                    .expect("the edges of a state after a feature are named")),
                 indices: writer.push_u32(&e.indices),
                 tangents: writer.push_f32(&flat(&e.tangents, None)),
                 curvatures: writer.push_f32(&flat(&e.curvatures, None)),
@@ -150,7 +163,10 @@ fn face_mesh(mesh: &KernelMesh, body: NameId, names: &mut NameTable, writer: &mu
             .vertices
             .iter()
             .map(|v| MeshVertex {
-                vertex: names.id(&v.vertex),
+                vertex: names.id(world
+                    .vertex(v.vertex)
+                    .name()
+                    .expect("the vertices of a state after a feature are named")),
                 index: v.index,
             })
             .collect(),

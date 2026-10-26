@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+
+import { cube, debugFrame, debugPoints, debugPolyline, debugQuad, debugValue, modelView } from '../testing/fixtures';
+import { assembleDebugGeometry } from './debug-geometry';
+import { CORNER_NORMAL, CORNER_POSITION, CORNER_SIDE_0, CORNER_SLOT, CORNER_STRIDE } from './face-corners';
+import { SEGMENT_VERTICES, SLOT_VERTEX_STRIDE } from './view-geometry';
+
+/** The floats of a segment record. */
+const SEGMENT_RECORD = SEGMENT_VERTICES * SLOT_VERTEX_STRIDE;
+import { Scene } from './scene';
+
+const FACE_3 = { kind: 'Face', index: 3 } as const;
+
+describe('assembleDebugGeometry', () => {
+  it('keeps each shape with its value, its index and its object', () => {
+    const debug = assembleDebugGeometry([
+      debugValue('a curve', [
+        debugPolyline([
+          [0, 0, 0],
+          [1, 0, 0],
+        ]),
+      ]),
+      debugValue('a world', [
+        debugQuad(
+          [
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+          ],
+          FACE_3,
+        ),
+        debugPoints([
+          [2, 0, 0],
+          [3, 0, 0],
+        ]),
+        debugFrame([0, 0, 5]),
+      ]),
+    ]);
+    expect(debug.polylines.map((p) => [p.value, p.shape, p.object])).toEqual([[0, 0, null]]);
+    expect(debug.meshes.map((m) => [m.value, m.shape, m.object])).toEqual([[1, 0, FACE_3]]);
+    expect(debug.meshes[0]?.bounds).toEqual({ min: [0, 0, 0], max: [1, 1, 0] });
+    // One point per point of a shape of points, and the origin of a frame.
+    expect(debug.points.map((p) => [p.value, p.shape, p.point])).toEqual([
+      [1, 1, [2, 0, 0]],
+      [1, 1, [3, 0, 0]],
+      [1, 2, [0, 0, 5]],
+    ]);
+    expect(debug.frames.map((f) => f.shape)).toEqual([2]);
+    expect(debug.bounds).toEqual({ min: [0, 0, 0], max: [3, 1, 5] });
+  });
+
+  it('assembles no values to nothing', () => {
+    const debug = assembleDebugGeometry([]);
+    expect(debug.meshes).toEqual([]);
+    expect(debug.layers).toEqual([]);
+    expect(debug.bounds).toBeNull();
+  });
+
+  it('gives every value a layer of corner records and segments, without side corrections', () => {
+    const quad = debugQuad([
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+      [0, 1, 0],
+    ]);
+    const curve = debugPolyline([
+      [0, 0, 1],
+      [1, 0, 1],
+      [2, 0, 1],
+    ]);
+    const debug = assembleDebugGeometry([
+      debugValue('a surface and a curve', [quad, curve]),
+      debugValue('a point', [debugPoints([[0, 0, 0]])]),
+    ]);
+    const [first, second] = debug.layers;
+    expect(first?.cornerCount).toBe(6);
+    expect(first?.segmentCount).toBe(2);
+    // The second segment runs from the second point to the third, in slot 0.
+    expect(Array.from(first?.segments.slice(SEGMENT_RECORD, 2 * SEGMENT_RECORD) ?? [])).toEqual([
+      1, 0, 1, 0, 2, 0, 1, 0,
+    ]);
+    const record = (corner: number): number[] =>
+      Array.from(first?.corners.slice(corner * CORNER_STRIDE, (corner + 1) * CORNER_STRIDE) ?? []);
+    expect(record(1).slice(CORNER_POSITION, CORNER_POSITION + 3)).toEqual([1, 0, 0]);
+    expect(record(1).slice(CORNER_NORMAL, CORNER_NORMAL + 3)).toEqual([0, 0, 1]);
+    expect(
+      record(1)
+        .slice(CORNER_SIDE_0, CORNER_SLOT + 1)
+        .every((x) => x === 0),
+    ).toBe(true);
+    expect(second?.cornerCount).toBe(0);
+    expect(second?.segmentCount).toBe(0);
+  });
+});
+
+describe('Scene with debug values', () => {
+  it('fits and orbits about the model and the debug values, until they are hidden', () => {
+    const scene = new Scene();
+    const { body, faces } = cube([0, 0, 0], [10, 10, 10]);
+    scene.applyModelView(modelView({ bodies: [body], faces }));
+    scene.setDebug([debugValue('a point', [debugPoints([[30, 10, 10]])])]);
+    expect(scene.debug?.points).toHaveLength(1);
+    expect(scene.pivot()).toEqual([15, 5, 5]);
+    scene.setDebug([]);
+    expect(scene.debug).toBeNull();
+    expect(scene.pivot()).toEqual([5, 5, 5]);
+  });
+});

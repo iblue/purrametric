@@ -10,7 +10,8 @@ import type { Ray } from '../math/ray';
 import { pointOnRay, rayHitsBox, rayPlane, rayTriangle, segmentParameter } from '../math/ray';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
 import type { BasePlaneShape } from '../scene/base-planes';
-import type { PickMesh, PickPoint, PickPolyline, ViewGeometry } from '../scene/view-geometry';
+import type { DebugGeometry } from '../scene/debug-geometry';
+import type { MeshShape, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
 /** How near the pointer a vertex is taken, in CSS pixels: a little more than an edge, so that corners are easy to hit. */
 export const VERTEX_PICK_RADIUS = 7;
@@ -48,8 +49,8 @@ export interface PickCamera {
 }
 
 /** The nearest mesh the ray hits, with the hit's parameter along the ray. */
-export interface MeshHit {
-  readonly mesh: PickMesh;
+export interface MeshHit<M extends MeshShape> {
+  readonly mesh: M;
   readonly t: number;
 }
 
@@ -59,8 +60,8 @@ export interface MeshHit {
  * # Cost
  * O(t) for the t triangles of the meshes whose boxes the ray passes; no allocation per triangle.
  */
-export function nearestMeshHit(ray: Ray, meshes: readonly PickMesh[]): MeshHit | null {
-  let best: MeshHit | null = null;
+export function nearestMeshHit<M extends MeshShape>(ray: Ray, meshes: readonly M[]): MeshHit<M> | null {
+  let best: MeshHit<M> | null = null;
   for (const mesh of meshes) {
     if (mesh.bounds === null || !rayHitsBox(ray, mesh.bounds, BOX_MARGIN)) {
       continue;
@@ -97,14 +98,14 @@ export interface ScreenHit<T> {
  * # Cost
  * O(p) for p points of all polylines; no allocation per segment.
  */
-export function nearestPolyline(
+export function nearestPolyline<P extends PolylineShape>(
   projection: ScreenProjection,
   at: ScreenPoint,
-  polylines: readonly PickPolyline[],
+  polylines: readonly P[],
   radius: number,
   accept: (point: Vec3) => boolean,
-): ScreenHit<PickPolyline> | null {
-  let best: ScreenHit<PickPolyline> | null = null;
+): ScreenHit<P> | null {
+  let best: ScreenHit<P> | null = null;
   for (const polyline of polylines) {
     const { points } = polyline;
     const count = points.length / 3;
@@ -140,14 +141,14 @@ export function nearestPolyline(
  * # Cost
  * O(n) for n points.
  */
-export function nearestPoint(
+export function nearestPoint<P extends PointShape>(
   projection: ScreenProjection,
   at: ScreenPoint,
-  points: readonly PickPoint[],
+  points: readonly P[],
   radius: number,
   accept: (point: Vec3) => boolean,
-): ScreenHit<PickPoint> | null {
-  let best: ScreenHit<PickPoint> | null = null;
+): ScreenHit<P> | null {
+  let best: ScreenHit<P> | null = null;
   for (const item of points) {
     const s = projection.point(item.point);
     const distance = Math.hypot(at.x - s.x, at.y - s.y);
@@ -200,18 +201,50 @@ function acceptAll(): boolean {
 }
 
 /**
- * The pickable object under a screen position, in this order: a vertex, a sketch curve, an edge (each within its
- * radius, vertices and edges only where no face hides them), then the nearest of region, face and base plane along
- * the ray. A region wins over a face it lies on; a base plane wins over a face only near its border, else only where
- * nothing else is hit.
+ * The debug shape under a screen position, in this order: a point (a frame by its origin) or a polyline within its
+ * radius, then the triangle mesh the ray meets first. Debug shapes are drawn over the model, so nothing hides them.
  *
  * # Cost
- * O(t + p) for t triangles of faces and regions whose boxes the ray passes and p points of edges and curves, plus the
- * vertices; a few allocations.
+ * O(t + p) for t triangles of the meshes whose boxes the ray passes and p points of polylines and points.
+ */
+export function pickDebug(
+  debug: DebugGeometry,
+  ray: Ray,
+  projection: ScreenProjection,
+  at: ScreenPoint,
+): PickHit | null {
+  const point = nearestPoint(projection, at, debug.points, VERTEX_PICK_RADIUS, acceptAll);
+  if (point !== null) {
+    const { value, shape, object } = point.item;
+    return { kind: 'debug', value, shape, object, point: point.point };
+  }
+  const polyline = nearestPolyline(projection, at, debug.polylines, EDGE_PICK_RADIUS, acceptAll);
+  if (polyline !== null) {
+    const { value, shape, object } = polyline.item;
+    return { kind: 'debug', value, shape, object, point: polyline.point };
+  }
+  const mesh = nearestMeshHit(ray, debug.meshes);
+  if (mesh !== null) {
+    const { value, shape, object } = mesh.mesh;
+    return { kind: 'debug', value, shape, object, point: pointOnRay(ray, mesh.t) };
+  }
+  return null;
+}
+
+/**
+ * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a vertex, a
+ * sketch curve, an edge (each within its radius, vertices and edges only where no face hides them), then the nearest of
+ * region, face and base plane along the ray. A region wins over a face it lies on; a base plane wins over a face only
+ * near its border, else only where nothing else is hit.
+ *
+ * # Cost
+ * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
+ * and debug shapes, plus the vertices; a few allocations.
  */
 export function pick(
   geometry: ViewGeometry | null,
   planes: readonly BasePlaneShape[],
+  debug: DebugGeometry | null,
   kinds: ReadonlySet<PickKind>,
   camera: PickCamera,
   at: ScreenPoint,
@@ -219,6 +252,12 @@ export function pick(
   const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
   const pixel = pixelSize(camera.pose, camera.viewport);
   const projection = new ScreenProjection(camera.pose, camera.viewport);
+  if (debug !== null && kinds.has('debug')) {
+    const hit = pickDebug(debug, ray, projection, at);
+    if (hit !== null) {
+      return hit;
+    }
+  }
   const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces) : null;
   const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
   const visible = (point: Vec3): boolean =>

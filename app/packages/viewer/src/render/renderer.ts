@@ -1,6 +1,6 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, the base planes, its regions, its edges, the ghost view over all of it, and the
-// sketch curves on top.
+// view's faces, its shaded faces, the base planes, its regions, its edges, the ghost view over all of it, the debug
+// values, and the sketch curves on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the ghost's edges and the sketch curves are not. Lines
@@ -11,6 +11,7 @@
 // The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. There
 // is one shading, the physically based one: its single shader variant compiles quickly, so a plainer shading for the
 // time it compiles is not needed.
+import type { Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { cameraBasis, pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -23,6 +24,7 @@ import { SPECULAR_LEVELS, StudioLight } from './environment';
 import { createProgram } from './gl/program';
 import type { Program } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
+import type { DebugBuffers } from './debug-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { EXPOSURE, KEY_COLOR, KEY_DIRECTION, KEY_RADIUS, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, MATERIALS, normalReflectance } from './materials';
@@ -33,6 +35,9 @@ import {
   BASE_PLANE_BORDER,
   BASE_PLANE_BORDER_WIDTHS,
   BASE_PLANE_FILL,
+  DEBUG_OPACITY_BEHIND,
+  DEBUG_OPACITY_FRONT,
+  DEBUG_STROKE_WIDTH,
   EDGE_COLORS,
   EDGE_WIDTHS,
   FACE_TINT,
@@ -99,6 +104,8 @@ export interface FrameInput {
   readonly ghost: ViewBuffers | null;
   /** The base planes. */
   readonly planes: PlaneBuffers | null;
+  /** The debug values, or none. */
+  readonly debug: DebugBuffers | null;
 }
 
 /** The four colours of an emphasis table, packed for a `vec4` array uniform. */
@@ -304,6 +311,9 @@ export class Renderer {
     if (frame.ghost !== null) {
       this.drawGhost(frame.ghost, view, lines);
     }
+    if (frame.debug !== null) {
+      this.drawDebug(frame.debug, view, lines);
+    }
     if (active !== null && active.buffers.curves.count > 0) {
       gl.depthMask(true);
       gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -451,28 +461,58 @@ export class Renderer {
 
   /** The ghost: its faces where in front of the active view and, fainter, behind it; its edges over everything. */
   private drawGhost(ghost: ViewBuffers, view: Mat4, lines: LineFrame): void {
+    this.drawTranslucent(ghost.faces, GHOST_FACE, GHOST_OPACITY_FRONT, GHOST_OPACITY_BEHIND, view, lines);
+    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'over');
+  }
+
+  /**
+   * The debug values, each in its colour: its triangles as the ghost's faces, its lines over everything.
+   *
+   * # Cost
+   * Two draws of the triangles and one of the lines per value.
+   */
+  private drawDebug(debug: DebugBuffers, view: Mat4, lines: LineFrame): void {
+    for (const layer of debug.layers) {
+      this.drawTranslucent(layer.triangles, layer.color, DEBUG_OPACITY_FRONT, DEBUG_OPACITY_BEHIND, view, lines);
+      const style = lineStyle(opaque(uniformTable(layer.color)), uniformTable(DEBUG_STROKE_WIDTH));
+      this.drawLines(layer.lines, debug.states, style, lines, 'over');
+    }
+  }
+
+  /**
+   * Translucent shaded triangles (corner records) in one colour: with `front` where nothing of the depth buffer lies in
+   * front of them, then with `behind` everywhere, so that what lies behind the model shows fainter.
+   */
+  private drawTranslucent(
+    faces: VertexBuffer,
+    color: Vec3,
+    front: number,
+    behind: number,
+    view: Mat4,
+    lines: LineFrame,
+  ): void {
+    if (faces.count === 0) {
+      return;
+    }
     const gl = this.gl;
     const g = this.ghostProgram;
-    if (ghost.faces.count > 0) {
-      gl.useProgram(g.handle);
-      gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
-      gl.uniformMatrix4fv(g.uniforms.uView, false, view);
-      gl.uniform3fv(g.uniforms.uColor, GHOST_FACE);
-      for (const [depthTest, opacity] of [
-        [true, GHOST_OPACITY_FRONT],
-        [false, GHOST_OPACITY_BEHIND],
-      ] as const) {
-        if (depthTest) {
-          gl.enable(gl.DEPTH_TEST);
-        } else {
-          gl.disable(gl.DEPTH_TEST);
-        }
-        gl.uniform1f(g.uniforms.uOpacity, opacity);
-        ghost.faces.draw(gl.TRIANGLES);
+    gl.useProgram(g.handle);
+    gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
+    gl.uniformMatrix4fv(g.uniforms.uView, false, view);
+    gl.uniform3fv(g.uniforms.uColor, color);
+    for (const [depthTest, opacity] of [
+      [true, front],
+      [false, behind],
+    ] as const) {
+      if (depthTest) {
+        gl.enable(gl.DEPTH_TEST);
+      } else {
+        gl.disable(gl.DEPTH_TEST);
       }
+      gl.uniform1f(g.uniforms.uOpacity, opacity);
+      faces.draw(gl.TRIANGLES);
     }
     gl.enable(gl.DEPTH_TEST);
-    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'over');
   }
 
   private unbindTextures(units: readonly (readonly [number, GLenum])[]): void {

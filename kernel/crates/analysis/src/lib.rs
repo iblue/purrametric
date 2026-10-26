@@ -1,6 +1,10 @@
 //! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges and the full check. Together with the feature layer it is the public interface of the kernel; what it gives
-//! out carries the names of the objects, e.g. a mesh per face with the names of the face, its edges and vertices.
+//! edges, the full check and the drawing of surfaces and worlds for the trace ([`TracedSurface`], [`TracedWorld`]).
+//! Together with the feature layer it is the public interface of the kernel.
+//!
+//! Deviation: what it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face
+//! with the IDs of the face, its edges and vertices. So it works on a world in the middle of a feature too, whose new
+//! edges and vertices have no names yet; whoever holds the index of names resolves them (the session).
 //!
 //! Threads follow the one pattern of the kernel: per face in parallel, the results joined in a fixed order.
 //!
@@ -12,9 +16,11 @@ mod check;
 mod mesh;
 mod parallel;
 mod tessellate;
+mod traced;
 
 pub use check::DeepCheckError;
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use traced::{TracedSurface, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};

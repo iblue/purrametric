@@ -7,7 +7,18 @@ import type { BasePlaneShape } from '../scene/base-planes';
 import { assembleViewGeometry } from '../scene/view-geometry';
 import type { ViewGeometry } from '../scene/view-geometry';
 import { ViewState } from '../scene/view-state';
-import { BASE_PLANES, cube, modelView, squareSketch } from '../testing/fixtures';
+import { assembleDebugGeometry } from '../scene/debug-geometry';
+import {
+  BASE_PLANES,
+  cube,
+  debugPoints,
+  debugPolyline,
+  debugQuad,
+  debugValue,
+  modelView,
+  squareSketch,
+} from '../testing/fixtures';
+import { near } from '../testing/matchers';
 import type { PickCamera } from './picking';
 import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, VERTEX_PICK_RADIUS } from './picking';
 
@@ -36,7 +47,14 @@ function picked(hit: PickHit | null): string {
   if (hit === null) {
     return 'none';
   }
-  return hit.kind === 'basePlane' ? `basePlane ${hit.plane}` : `${hit.kind} ${hit.name}`;
+  if (hit.kind === 'basePlane') {
+    return `basePlane ${hit.plane}`;
+  }
+  if (hit.kind === 'debug') {
+    const object = hit.object === null ? '' : ` ${hit.object.kind} ${hit.object.index}`;
+    return `debug ${hit.value}.${hit.shape}${object}`;
+  }
+  return `${hit.kind} ${hit.name}`;
 }
 
 describe('pick', () => {
@@ -44,7 +62,7 @@ describe('pick', () => {
   const geometry = geometryOf({ bodies: [body], faces });
 
   it('takes the face nearest to the camera, with the point hit', () => {
-    const hit = pick(geometry, [], ALL, camera(TOP), screen(TOP, [2, 3, 20]));
+    const hit = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]));
     expect(picked(hit)).toBe('face 11');
     expect(hit?.point[2]).toBeCloseTo(20, 6);
     expect(hit?.point[0]).toBeCloseTo(2, 6);
@@ -53,36 +71,36 @@ describe('pick', () => {
   it('prefers an edge near the pointer to the face under it', () => {
     // 3 pixels from the edge along y = 10 of the top face.
     const at = screen(TOP, [0, 10 - 0.3, 20]);
-    const hit = pick(geometry, [], ALL, camera(TOP), at);
+    const hit = pick(geometry, [], null, ALL, camera(TOP), at);
     expect(hit?.kind).toBe('edge');
     expect(hit?.point[1]).toBeCloseTo(10, 4);
     const farther = screen(TOP, [0, 10 - (EDGE_PICK_RADIUS + 1) * 0.1, 20]);
-    expect(picked(pick(geometry, [], ALL, camera(TOP), farther))).toBe('face 11');
+    expect(picked(pick(geometry, [], null, ALL, camera(TOP), farther))).toBe('face 11');
   });
 
   it('prefers a vertex near the pointer to its edges', () => {
-    const hit = pick(geometry, [], ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]));
+    const hit = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]));
     expect(hit?.kind).toBe('vertex');
     expect(hit?.point).toEqual([10, 10, 20]);
     const beyond = screen(TOP, [10 - (VERTEX_PICK_RADIUS + 2) * 0.1, 10 - 0.1, 20]);
-    expect(pick(geometry, [], ALL, camera(TOP), beyond)?.kind).toBe('edge');
+    expect(pick(geometry, [], null, ALL, camera(TOP), beyond)?.kind).toBe('edge');
   });
 
   it('does not take edges and vertices hidden behind faces', () => {
     // From front, right and top, the bottom left edge at x = −10, z = 0 lies behind the middle of the front face.
     const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
     const hiddenEdgePoint = screen(iso, [-10, 0, 0]);
-    expect(picked(pick(geometry, [], ALL, camera(iso), hiddenEdgePoint))).toBe('face 12');
-    expect(picked(pick(geometry, [], new Set(['edge', 'vertex']), camera(iso), hiddenEdgePoint))).toBe('none');
+    expect(picked(pick(geometry, [], null, ALL, camera(iso), hiddenEdgePoint))).toBe('face 12');
+    expect(picked(pick(geometry, [], null, new Set(['edge', 'vertex']), camera(iso), hiddenEdgePoint))).toBe('none');
     const visibleEdgePoint = screen(iso, [10, 0, 20]);
-    expect(pick(geometry, [], ALL, camera(iso), visibleEdgePoint)?.kind).toBe('edge');
+    expect(pick(geometry, [], null, ALL, camera(iso), visibleEdgePoint)?.kind).toBe('edge');
   });
 
   it('picks only the kinds asked for', () => {
     const at = screen(TOP, [0, 10 - 0.3, 20]);
-    expect(picked(pick(geometry, [], new Set(['face']), camera(TOP), at))).toBe('face 11');
-    expect(pick(geometry, [], new Set(['vertex']), camera(TOP), at)).toBeNull();
-    expect(pick(geometry, [], new Set(), camera(TOP), at)).toBeNull();
+    expect(picked(pick(geometry, [], null, new Set(['face']), camera(TOP), at))).toBe('face 11');
+    expect(pick(geometry, [], null, new Set(['vertex']), camera(TOP), at)).toBeNull();
+    expect(pick(geometry, [], null, new Set(), camera(TOP), at)).toBeNull();
   });
 
   it('takes a region over the face it lies on, and sketch curves before edges', () => {
@@ -91,26 +109,26 @@ describe('pick', () => {
       faces,
       sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)],
     });
-    expect(picked(pick(withSketch, [], ALL, camera(TOP), screen(TOP, [1, 1, 20])))).toBe('region 101');
-    expect(picked(pick(withSketch, [], ALL, camera(TOP), screen(TOP, [5.2, 0, 20])))).toBe('sketchCurve 103');
-    expect(picked(pick(withSketch, [], new Set(['face', 'edge']), camera(TOP), screen(TOP, [1, 1, 20])))).toBe(
+    expect(picked(pick(withSketch, [], null, ALL, camera(TOP), screen(TOP, [1, 1, 20])))).toBe('region 101');
+    expect(picked(pick(withSketch, [], null, ALL, camera(TOP), screen(TOP, [5.2, 0, 20])))).toBe('sketchCurve 103');
+    expect(picked(pick(withSketch, [], null, new Set(['face', 'edge']), camera(TOP), screen(TOP, [1, 1, 20])))).toBe(
       'face 11',
     );
   });
 
   it('takes a region in front of a face and not one behind it', () => {
     const above = geometryOf({ bodies: [body], faces, sketches: [squareSketch(100, 101, [], 5, 30)] });
-    expect(picked(pick(above, [], ALL, camera(TOP), screen(TOP, [1, 1, 30])))).toBe('region 101');
+    expect(picked(pick(above, [], null, ALL, camera(TOP), screen(TOP, [1, 1, 30])))).toBe('region 101');
     const below = geometryOf({ bodies: [body], faces, sketches: [squareSketch(100, 101, [], 5, 10)] });
-    expect(picked(pick(below, [], ALL, camera(TOP), screen(TOP, [1, 1, 10])))).toBe('face 11');
+    expect(picked(pick(below, [], null, ALL, camera(TOP), screen(TOP, [1, 1, 10])))).toBe('face 11');
   });
 
   const planes: BasePlaneShape[] = BASE_PLANES.map((view) => ({ view, halfSize: 40 }));
 
   it('takes a base plane where nothing else is hit', () => {
     const empty = geometryOf({});
-    expect(picked(pick(empty, planes, ALL, camera(TOP), screen(TOP, [30, 30, 0])))).toBe('basePlane Top');
-    expect(pick(empty, planes, ALL, camera(TOP), screen(TOP, [45, 45, 0]))).toBeNull();
+    expect(picked(pick(empty, planes, null, ALL, camera(TOP), screen(TOP, [30, 30, 0])))).toBe('basePlane Top');
+    expect(pick(empty, planes, null, ALL, camera(TOP), screen(TOP, [45, 45, 0]))).toBeNull();
   });
 
   it('takes a base plane over a face only near its border, and only if in front', () => {
@@ -119,9 +137,55 @@ describe('pick', () => {
     const plate = cube([30, -45, -5], [45, -30, -1]);
     const below = geometryOf({ bodies: [plate.body], faces: plate.faces });
     // The plate lies below the Top plane: the plane's border is in front.
-    expect(pick(below, planes, ALL, camera(iso), nearBorder)?.kind).toBe('basePlane');
+    expect(pick(below, planes, null, ALL, camera(iso), nearBorder)?.kind).toBe('basePlane');
     const inside = screen(iso, [35, -35, 0]);
-    expect(pick(below, planes, ALL, camera(iso), inside)?.kind).toBe('face');
+    expect(pick(below, planes, null, ALL, camera(iso), inside)?.kind).toBe('face');
+  });
+});
+
+describe('pick with debug values', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces });
+  const FACE_7 = { kind: 'Face', index: 7 } as const;
+  const WITH_DEBUG: ReadonlySet<PickKind> = new Set([...ALL, 'debug']);
+  const debug = assembleDebugGeometry([
+    debugValue('a sheet inside the cube', [
+      debugQuad(
+        [
+          [-5, -5, 10],
+          [5, -5, 10],
+          [5, 5, 10],
+          [-5, 5, 10],
+        ],
+        FACE_7,
+      ),
+    ]),
+    debugValue('a curve and a point', [
+      debugPolyline([
+        [-5, 8, 10],
+        [5, 8, 10],
+      ]),
+      debugPoints([[0, -8, 10]]),
+    ]),
+  ]);
+
+  it('takes debug shapes over the model, which they are drawn over', () => {
+    expect(picked(pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [1, 1, 10])))).toBe(
+      'debug 0.0 Face 7',
+    );
+    expect(picked(pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [0, 8.2, 10])))).toBe('debug 1.0');
+    expect(picked(pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [0.3, -8, 10])))).toBe('debug 1.1');
+  });
+
+  it('gives the point hit on a debug mesh', () => {
+    const hit = pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [1, 2, 10]));
+    expect(hit?.point).toEqual(near([1, 2, 10], 9));
+  });
+
+  it('takes the model where no debug shape is, and debug shapes only when asked for', () => {
+    expect(picked(pick(geometry, [], debug, WITH_DEBUG, camera(TOP), screen(TOP, [8, 0, 20])))).toBe('face 11');
+    const modelOnly: ReadonlySet<PickKind> = new Set(['face']);
+    expect(picked(pick(geometry, [], debug, modelOnly, camera(TOP), screen(TOP, [1, 1, 10])))).toBe('face 11');
   });
 });
 

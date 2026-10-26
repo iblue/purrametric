@@ -36,6 +36,7 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 - **Ein Feature ist ein Modul** (Definition, Seite des Feature Settings, Auswahl, Vorschau); der Rahmen kennt kein einzelnes Feature, nur die Registry. Ebenso Commands und Modi.
 - **Die UI rechnet keine Geometrie.** Was das Modell entscheidet, kommt vom Kernel; die UI rechnet nur im Bildschirm (Fangen in Pixeln, Hover).
 - Jeder Text, den der Anwender sieht, kommt aus der i18n: Labels, Tooltips, Meldungen, Fehlertexte, Einheiten. Der Kernel liefert nie Text für den Anwender, nur Codes mit Daten.
+- **Debug-Werkzeuge** stehen in einem eigenen Tab `Debug` des Command Toolbars neben `Features` und `Sketch`. Sie sind für Entwickler, nicht für den Anwender. Ihr Rahmen (Titel, Buttons, Tooltips) kommt aus der i18n. Was der Kernel oder der Debugger liefert, zeigen sie roh: Quellcode, Typ- und Feldnamen, Werte von Variablen, Beschreibungen gezeichneter Werte (z. B. `torus R=20 r=2`) und Objekte als Art und Index ihrer ID statt als Name.
 
 # Arbeitsweise
 

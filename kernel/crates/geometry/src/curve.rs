@@ -1,5 +1,7 @@
 //! The enum of all curves in space; it forwards every method of [`CurveEval`] to its variant with one `match`.
 
+use std::fmt;
+
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_trace::{Counter, Trace};
 
@@ -78,6 +80,18 @@ impl CurveEval for Curve {
     }
 }
 
+/// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
+/// application.
+impl fmt::Display for Curve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Curve::Line(_) => write!(f, "line"),
+            Curve::Circle(c) => write!(f, "circle r={}", c.radius()),
+            Curve::Ellipse(e) => write!(f, "ellipse a={} b={}", e.major(), e.minor()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +103,15 @@ mod tests {
         assert_eq!(c.period(), None);
         assert_eq!(c.length(0.0, 3.0), Ok(3.0));
         assert!(std::mem::size_of::<Curve>() <= 128);
+    }
+
+    #[test]
+    fn the_description_names_the_type_and_its_sizes() {
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        assert_eq!(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).to_string(), "line");
+        assert_eq!(
+            Curve::Ellipse(Ellipse::new(frame, 5.0, 1.5)).to_string(),
+            "ellipse a=5 b=1.5"
+        );
     }
 }

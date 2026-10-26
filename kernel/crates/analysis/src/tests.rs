@@ -4,13 +4,15 @@
 use std::f64::consts::{FRAC_PI_4, TAU};
 use std::sync::Arc;
 
+use pm_arena::Id;
 use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::{Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Transform, Vec2, Vec3};
 use pm_topology::{BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
+use pm_trace::{DrawnShape, RenderedValue, TopologyKind, TraceShape, TraceValue};
 
 use crate::prelude::*;
-use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation};
+use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedWorld};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -181,7 +183,7 @@ fn a_square_is_two_triangles_with_its_boundary() {
         );
     }
     assert_eq!(mesh.vertices.len(), 4);
-    assert_eq!(mesh.face, name(10));
+    assert_eq!(mesh.face, face);
 }
 
 #[test]
@@ -391,7 +393,7 @@ fn an_update_tessellates_only_what_changed() {
         "unchanged faces share their mesh"
     );
     assert!(!Arc::ptr_eq(first.face(b).expect("b"), second.face(b).expect("b")));
-    assert_eq!(second.face(b).expect("b").edges[0].edge, name(77));
+    assert_eq!(second.face(b).expect("b").edges[0].edge, edge);
     let body = next.face(a).body().id();
     next.remove_body(body);
     let third = second.updated(&world, &next, quality());
@@ -486,4 +488,100 @@ fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
             .any(|e| matches!(e, DeepCheckError::EdgeOffTolerance { .. })),
         "{errors:?}"
     );
+}
+
+/// The shapes a value draws at the quality of the tests.
+fn drawn(value: &dyn TraceValue) -> Vec<DrawnShape> {
+    RenderedValue::of(value, quality().chord(), quality().angle()).shapes
+}
+
+/// The triangles of a drawn shape.
+fn triangles(shape: &DrawnShape) -> (&[f64], &[f64], &[u32]) {
+    match &shape.shape {
+        TraceShape::Triangles { xyz, normals, indices } => (xyz, normals, indices),
+        other => panic!("expected triangles, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_rectangle_of_a_plane_draws_as_the_square_face_on_it() {
+    // The bare surface against the face over the same square: the same refinement, so the same mesh.
+    let mut world = World::new();
+    let face = square(&mut world, 1.0, Facing::Outward);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    let uv = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    let value = TracedSurface::new(Surface::Plane(Plane::new(frame(0.0))), uv);
+    assert_eq!(value.describe(), "plane over [0, 1] x [0, 1]");
+    let shapes = drawn(&value);
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].object, None);
+    let (xyz, normals, indices) = triangles(&shapes[0]);
+    assert_eq!(xyz.len(), mesh.points.len() * 3);
+    assert_eq!(indices.len(), mesh.triangles.len());
+    assert!(normals.chunks(3).all(|n| n == [0.0, 0.0, 1.0]));
+}
+
+#[test]
+fn a_rectangle_of_a_cylinder_meets_the_chord() {
+    let r = 2.0;
+    let uv = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(TAU / 2.0, 1.0));
+    let value = TracedSurface::new(Surface::Cylinder(Cylinder::new(frame(0.0), r)), uv);
+    let shapes = drawn(&value);
+    let (xyz, _, indices) = triangles(&shapes[0]);
+    let point = |i: u32| {
+        let k = 3 * i as usize;
+        Vec3::new(xyz[k], xyz[k + 1], xyz[k + 2])
+    };
+    assert!(indices.len() / 3 > 2);
+    for t in indices.chunks(3) {
+        let centre = (point(t[0]) + point(t[1]) + point(t[2])) * (1.0 / 3.0);
+        let sag = r - Vec3::new(centre.x, centre.y, 0.0).length();
+        assert!(sag <= quality().chord() + 1e-12, "a triangle deviates by {sag}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "finite rectangle with area")]
+fn an_empty_rectangle_is_a_bug() {
+    let uv = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0));
+    TracedSurface::new(Surface::Plane(Plane::new(frame(0.0))), uv);
+}
+
+#[test]
+fn a_world_draws_faces_edges_and_vertices_without_names() {
+    // Edges and vertices without names, as in the middle of a feature.
+    let mut world = World::new();
+    let a = square(&mut world, 1.0, Facing::Outward);
+    let b = mantle(&mut world, 0.0);
+    let value = TracedWorld::new(world.clone());
+    assert_eq!(value.describe(), "a world: 2 faces, 6 edges, 4 vertices");
+    let shapes = drawn(&value);
+    let kinds: Vec<TopologyKind> = shapes
+        .iter()
+        .map(|s| s.object.expect("every shape of a world draws an object").kind)
+        .collect();
+    let expected = [
+        vec![TopologyKind::Face; 2],
+        vec![TopologyKind::Edge; 6],
+        vec![TopologyKind::Vertex; 4],
+    ];
+    assert_eq!(kinds, expected.concat());
+    let faces: Vec<u32> = shapes[..2].iter().map(|s| s.object.expect("a face").index).collect();
+    assert_eq!(faces, vec![a.index(), b.index()]);
+    // The face is drawn as the model view tessellates it.
+    name_all(&mut world);
+    let mesh = Tessellation::new(&world, quality()).face(a).expect("a mesh").clone();
+    let (xyz, _, indices) = triangles(&shapes[0]);
+    assert_eq!(xyz.len(), mesh.points.len() * 3);
+    assert_eq!(indices, mesh.triangles.as_slice());
+}
+
+#[test]
+fn some_faces_of_a_world_draw_with_their_edges_and_vertices() {
+    let mut world = World::new();
+    let a = square(&mut world, 1.0, Facing::Outward);
+    mantle(&mut world, 0.0);
+    let value = TracedWorld::faces(world, vec![a]);
+    assert_eq!(value.describe(), "of a world: 1 faces, 4 edges, 4 vertices");
+    assert_eq!(drawn(&value).len(), 1 + 4 + 4);
 }

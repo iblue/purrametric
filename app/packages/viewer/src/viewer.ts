@@ -1,7 +1,7 @@
 // The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
 // scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
 // per animation frame.
-import type { BasePlaneView, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlaneView, DebugValue, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
   CreateViewer,
@@ -25,6 +25,7 @@ import {
   INITIAL_POSE,
   orbit,
   pan,
+  pixelSize,
   ScreenProjection,
   screenRay,
   standardOrientation,
@@ -37,13 +38,15 @@ import { Navigation } from './navigation';
 import { overlayContext, paintOverlay } from './overlay';
 import { pick } from './pick/picking';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
+import { DebugBuffers } from './render/debug-buffers';
 import { Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { Scene } from './scene/scene';
+import type { DebugGeometry } from './scene/debug-geometry';
 import type { ViewGeometry } from './scene/view-geometry';
 
 /** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
-const ALL_PICK_KINDS: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane'];
+const ALL_PICK_KINDS: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'debug'];
 
 /** What a view's GPU copy was last made from. */
 interface Uploaded {
@@ -92,6 +95,9 @@ class ViewerImpl implements Viewer {
   private readonly buffers = new Map<ViewKind, { readonly buffers: ViewBuffers; readonly uploaded: Uploaded }>();
   private readonly planeBuffers: PlaneBuffers;
   private planesUploaded: string | null = null;
+  private debugBuffers: DebugBuffers | null = null;
+  /** The debug values last uploaded. */
+  private debugUploaded: DebugGeometry | null = null;
   private pose: CameraPose = INITIAL_POSE;
   private animation: CameraAnimation | null = null;
   private viewport: Viewport = { width: 1, height: 1 };
@@ -146,6 +152,7 @@ class ViewerImpl implements Viewer {
     return pick(
       this.scene.activeGeometry(),
       this.scene.basePlaneShapes(),
+      this.scene.debug,
       this.pickable,
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
       at,
@@ -165,6 +172,11 @@ class ViewerImpl implements Viewer {
 
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {
     this.scene.setBasePlanes(planes);
+    this.requestRender();
+  }
+
+  setDebug(values: readonly Revived<DebugValue>[]): void {
+    this.scene.setDebug(values);
     this.requestRender();
   }
 
@@ -257,6 +269,8 @@ class ViewerImpl implements Viewer {
     }
     this.buffers.clear();
     this.planeBuffers.dispose();
+    this.debugBuffers?.dispose();
+    this.debugBuffers = null;
     this.renderer.dispose();
     this.painters.clear();
   }
@@ -314,6 +328,20 @@ class ViewerImpl implements Viewer {
     return this.planeBuffers;
   }
 
+  /** The GPU copy of the debug values, brought up to date, or none without debug values. */
+  private prepareDebug(): DebugBuffers | null {
+    const debug = this.scene.debug;
+    if (debug === null) {
+      return null;
+    }
+    this.debugBuffers ??= new DebugBuffers(this.gl);
+    if (this.debugUploaded !== debug) {
+      this.debugBuffers.upload(debug);
+      this.debugUploaded = debug;
+    }
+    return this.debugBuffers;
+  }
+
   /** Renders one frame and, while a transition runs, asks for the next. */
   private render(): void {
     const now = performance.now();
@@ -339,6 +367,7 @@ class ViewerImpl implements Viewer {
       active: { buffers: this.prepare(activeGeometry, active, true), faceBounds: activeGeometry.faceBounds },
       ghost: ghost === null || ghostGeometry === null ? null : this.prepare(ghostGeometry, ghost, false),
       planes: this.preparePlanes(),
+      debug: this.prepareDebug(),
     });
 
     const projection = new ScreenProjection(pose, this.viewport);
@@ -349,6 +378,8 @@ class ViewerImpl implements Viewer {
       {
         vertices: activeGeometry.vertices,
         codeOf: (name) => this.scene.codeOfName(name),
+        debug: this.scene.debug,
+        pixel: pixelSize(pose, this.viewport),
       },
       this.painters,
     );

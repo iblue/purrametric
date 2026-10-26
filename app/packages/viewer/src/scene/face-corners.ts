@@ -46,18 +46,52 @@ export const TRIANGLE_CORNERS = 3;
  * O(t) for t triangles; one allocation of 192 bytes per triangle.
  */
 export function expandFaceCorners(mesh: Revived<FaceMesh>): Float32Array<ArrayBuffer> {
+  return expandCorners(mesh, `face ${mesh.face}`);
+}
+
+/** A triangle mesh as corner records are made from it: the mesh of a face, or the triangles of a debug value. */
+export interface CornerSource {
+  /** `x, y, z` per point. */
+  readonly positions: ArrayLike<number>;
+  /** A unit normal per point, `x, y, z`. */
+  readonly normals: ArrayLike<number>;
+  /**
+   * The normals at the middles of the sides, nine floats per triangle; none for a mesh whose normal is interpolated
+   * linearly, whose side corrections are zero.
+   */
+  readonly sideNormals: ArrayLike<number> | null;
+  /** Three point indices per triangle. */
+  readonly triangles: ArrayLike<number>;
+}
+
+/**
+ * The corner records of a mesh, as [`expandFaceCorners`]; `label` names the mesh in the errors.
+ *
+ * # Preconditions
+ * As for [`expandFaceCorners`]; without side normals none are checked.
+ *
+ * # Errors
+ * Throws `ViewerBug` when the mesh is inconsistent.
+ *
+ * # Cost
+ * O(t) for t triangles; one allocation of 192 bytes per triangle.
+ */
+export function expandCorners(mesh: CornerSource, label: string): Float32Array<ArrayBuffer> {
   const { positions, normals, sideNormals, triangles } = mesh;
   const pointCount = positions.length / 3;
   const triangleCount = triangles.length / TRIANGLE_CORNERS;
-  check(Number.isInteger(pointCount) && normals.length === positions.length, `face ${mesh.face}: normals per point`);
-  check(Number.isInteger(triangleCount), `face ${mesh.face}: three indices per triangle`);
-  check(sideNormals.length === triangles.length * 3, `face ${mesh.face}: three side normals per triangle`);
+  check(Number.isInteger(pointCount) && normals.length === positions.length, `${label}: normals per point`);
+  check(Number.isInteger(triangleCount), `${label}: three indices per triangle`);
+  check(
+    sideNormals === null || sideNormals.length === triangles.length * 3,
+    `${label}: three side normals per triangle`,
+  );
   const out = new Float32Array(triangles.length * CORNER_STRIDE);
   for (let t = 0; t < triangleCount; t++) {
     const c0 = element(triangles, t * TRIANGLE_CORNERS);
     const c1 = element(triangles, t * TRIANGLE_CORNERS + 1);
     const c2 = element(triangles, t * TRIANGLE_CORNERS + 2);
-    check(Math.max(c0, c1, c2) < pointCount, `face ${mesh.face}: triangle ${t} beyond its ${pointCount} points`);
+    check(Math.max(c0, c1, c2) < pointCount, `${label}: triangle ${t} beyond its ${pointCount} points`);
     const record = t * TRIANGLE_CORNERS * CORNER_STRIDE;
     for (let side = 0; side < TRIANGLE_CORNERS; side++) {
       const start = nth(side, c0, c1, c2);
@@ -65,7 +99,8 @@ export function expandFaceCorners(mesh: Revived<FaceMesh>): Float32Array<ArrayBu
       const sideOffset = CORNER_SIDE_0 + side * 3;
       for (let axis = 0; axis < 3; axis++) {
         const mean = (element(normals, start * 3 + axis) + element(normals, end * 3 + axis)) / 2;
-        const correction = element(sideNormals, (t * TRIANGLE_CORNERS + side) * 3 + axis) - mean;
+        const correction =
+          sideNormals === null ? 0 : element(sideNormals, (t * TRIANGLE_CORNERS + side) * 3 + axis) - mean;
         for (let corner = 0; corner < TRIANGLE_CORNERS; corner++) {
           out[record + corner * CORNER_STRIDE + sideOffset + axis] = correction;
         }

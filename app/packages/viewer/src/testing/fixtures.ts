@@ -1,9 +1,12 @@
 // Model views for the tests, built as the kernel sends them: planar quadrilateral faces with their edges and vertices,
-// bodies, sketches with regions and curves, and base planes.
+// bodies, sketches with regions and curves, base planes, and debug values.
 import type {
   BasePlane,
   BasePlaneView,
   BodyView,
+  DebugObject,
+  DebugShape,
+  DebugValue,
   FaceMesh,
   FrameView,
   ModelView,
@@ -122,6 +125,47 @@ export function basePlaneView(plane: BasePlane): BasePlaneView {
     throw new Error(`no base plane ${plane}`);
   }
   return view;
+}
+
+/** A debug value of shapes, described by `description`. */
+export function debugValue(description: string, shapes: readonly Revived<DebugShape>[]): Revived<DebugValue> {
+  return { description, shapes };
+}
+
+/** A debug shape of a planar quadrilateral (corners counterclockwise seen from its normal), drawing `object`. */
+export function debugQuad(
+  corners: readonly [Vec3, Vec3, Vec3, Vec3],
+  object: Revived<DebugObject> | null = null,
+): Revived<DebugShape> {
+  const [a, b, c] = corners;
+  const n = normalize(cross(sub(b, a), sub(c, a)));
+  return {
+    object,
+    geometry: {
+      type: 'triangles',
+      positions: Float32Array.from(corners.flat()),
+      normals: Float32Array.from([n, n, n, n].flat()),
+      triangles: Uint32Array.from([0, 1, 2, 0, 2, 3]),
+    },
+  };
+}
+
+/** A debug shape of a polyline through `points`. */
+export function debugPolyline(
+  points: readonly Vec3[],
+  object: Revived<DebugObject> | null = null,
+): Revived<DebugShape> {
+  return { object, geometry: { type: 'polyline', positions: Float32Array.from(points.flat()) } };
+}
+
+/** A debug shape of single points. */
+export function debugPoints(points: readonly Vec3[], object: Revived<DebugObject> | null = null): Revived<DebugShape> {
+  return { object, geometry: { type: 'points', positions: Float32Array.from(points.flat()) } };
+}
+
+/** A debug shape of the world's frame moved to `origin`. */
+export function debugFrame(origin: Vec3): Revived<DebugShape> {
+  return { object: null, geometry: { type: 'frame', frame: { ...WORLD_FRAME, origin: [...origin] } } };
 }
 
 /** The name of the corner `i` of the cube of [`cube`]. */

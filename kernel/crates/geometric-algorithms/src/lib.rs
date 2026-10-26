@@ -1,6 +1,7 @@
 //! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces,
 //! and the building blocks several layers above share: sampling curves into polylines and the constrained Delaunay
-//! triangulation of a region in the plane ([`Triangulation`]). This layer knows geometry and numerics but no topology.
+//! triangulation of a region in the plane ([`Triangulation`]). It draws curves for the trace ([`TracedCurve`],
+//! [`TracedPCurve`]). This layer knows geometry and numerics but no topology.
 //!
 //! # Form of the calls
 //!
@@ -35,11 +36,13 @@ mod predicates;
 mod result;
 mod sample;
 mod surface_distance;
+mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
 pub use create::Extruded;
 pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError};
+pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
 use pm_geometry::{Curve, PCurve, Plane, Surface};
@@ -196,6 +199,18 @@ pub trait GeometricAlgorithmsPCurve {
     /// # Preconditions
     /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given.
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
+
+    /// As [`GeometricAlgorithmsCurve::sample`] for the curve mapped onto `surface`, surface(pcurve(t)): the deviation
+    /// of the chords and the angle of the tangents measured in space, e.g. to draw the curve of a lane.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given; the curve lies in the domain of `surface` over
+    /// [t0, t1].
+    ///
+    /// # Cost
+    /// O(points) evaluations of curve and surface, five per piece; one allocation for the result and one for the
+    /// stack.
+    fn sample_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 }
 
 impl GeometricAlgorithmsCurve for Curve {
@@ -253,6 +268,10 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_pcurve(self, t0, t1, chord, angle)
+    }
+
+    fn sample_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+        sample::sample_on_surface(self, surface, t0, t1, chord, angle)
     }
 }
 

@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_arena::{ArenaChange, PersistentMap};
-use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
-use pm_topology::{FaceId, World};
+use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::parallel::map_slots;
@@ -54,12 +53,16 @@ impl MeshQuality {
 /// the points on the line where the mesh closes in the parameter plane occur twice, once on each side, at the same
 /// place in space; the topology is spared the seam.
 ///
+/// Deviation: the mesh names its face, edges and vertices by ID in the world it was made for, not by name. So it can
+/// be drawn for a world in the middle of a feature, whose new edges and vertices have no names yet (the trace, a
+/// debugger); whoever holds the world resolves the names (the session, for what it sends to the UI).
+///
 /// Invariants: `points`, `normals` and `uvs` have one entry per point; `side_normals` three per triangle; every index
 /// is below the number of points. Established by the tessellation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceMesh {
     /// The face.
-    pub face: Name,
+    pub face: FaceId,
     /// The corners of all triangles, each once.
     pub points: Vec<Vec3>,
     /// The normal of the face at each point, out of the material.
@@ -86,7 +89,7 @@ pub struct FaceMesh {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshEdge {
     /// The edge.
-    pub edge: Name,
+    pub edge: EdgeId,
     /// Points of the mesh on the lane, in the direction of travel of the lane; consecutive ones form the segments.
     pub indices: Vec<u32>,
     /// The unit tangent of the curve at each point, in the direction of travel of the lane.
@@ -99,7 +102,7 @@ pub struct MeshEdge {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshVertex {
     /// The vertex.
-    pub vertex: Name,
+    pub vertex: VertexId,
     /// The point of the mesh at its place.
     pub index: u32,
 }
@@ -121,9 +124,6 @@ pub struct Tessellation {
 impl Tessellation {
     /// The meshes of all faces of the world, computed in parallel per face and entered in the order of the face IDs.
     ///
-    /// # Preconditions
-    /// Every edge and every vertex of the world has a name (a state at the end of a feature).
-    ///
     /// # Cost
     /// The tessellation of every face, spread over the threads.
     pub fn new(world: &World, quality: MeshQuality) -> Tessellation {
@@ -139,12 +139,12 @@ impl Tessellation {
     /// face is tessellated anew.
     ///
     /// Deviation: not only the faces the comparison of the face arenas reports. A mesh depends on the loops, lanes,
-    /// edges and vertices of its face as well (a split edge changes a loop, a moved vertex its edges, a name of an
-    /// edge its polyline), so the changes of those arenas are followed up to their faces in `new`.
+    /// edges and vertices of its face as well (a split edge changes a loop, a moved vertex its edges), so the changes
+    /// of those arenas are followed up to their faces in `new`. A renamed edge or vertex gives its faces new meshes
+    /// too, although their numbers are the same: whoever sends meshes with names sees the change by the new mesh.
     ///
     /// # Preconditions
-    /// `old` and `new` belong to the same family; this tessellation was made for `old`; every edge and every vertex
-    /// of `new` has a name.
+    /// `old` and `new` belong to the same family; this tessellation was made for `old`.
     ///
     /// # Cost
     /// O(changes · neighbours) for finding the faces, plus their tessellation.

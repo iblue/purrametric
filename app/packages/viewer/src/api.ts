@@ -1,7 +1,17 @@
 // The public interface of the viewer: what the UI may ask of the 3D view. The viewer draws the model views the kernel
 // sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it knows nothing of React,
 // the store or the kernel's requests.
-import type { BasePlane, BasePlaneView, FrameView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
+import type {
+  BasePlane,
+  BasePlaneView,
+  DebugObject,
+  DebugValue,
+  FrameView,
+  ModelView,
+  NameId,
+  Revived,
+  ViewKind,
+} from '@purrametric/protocol';
 
 /** A point or direction in world coordinates, millimetres. */
 export type Vec3 = readonly [number, number, number];
@@ -15,11 +25,11 @@ export interface ScreenPoint {
 /** The kinds of named objects of the model the viewer can pick. */
 export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve';
 
-/** The kinds of objects the viewer can pick: objects of the model, and the base planes. */
-export type PickKind = ModelPickKind | 'basePlane';
+/** The kinds of objects the viewer can pick: objects of the model, the base planes, and the shapes of debug values. */
+export type PickKind = ModelPickKind | 'basePlane' | 'debug';
 
 /** What lies under the pointer. */
-export type PickHit = ModelHit | BasePlaneHit;
+export type PickHit = ModelHit | BasePlaneHit | DebugHit;
 
 /** A named object of the model under the pointer. */
 export interface ModelHit {
@@ -34,6 +44,19 @@ export interface ModelHit {
 export interface BasePlaneHit {
   readonly kind: 'basePlane';
   readonly plane: BasePlane;
+  /** The point hit, in world coordinates. */
+  readonly point: Vec3;
+}
+
+/** A shape of a debug value under the pointer (see [`Viewer.setDebug`]). */
+export interface DebugHit {
+  readonly kind: 'debug';
+  /** The index of the value in the values shown. */
+  readonly value: number;
+  /** The index of the shape in its value. */
+  readonly shape: number;
+  /** The object of the kernel's world the shape draws, or none for geometry without topology. */
+  readonly object: Revived<DebugObject> | null;
   /** The point hit, in world coordinates. */
   readonly point: Vec3;
 }
@@ -94,6 +117,11 @@ export interface Viewer {
   pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null;
   /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void;
+  /**
+   * Shows debug values (values of the kernel drawn for developers), each in its own colour over the model and pickable
+   * as 'debug', or hides them with an empty list. Fits and orbits take them into account.
+   */
+  setDebug(values: readonly Revived<DebugValue>[]): void;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */

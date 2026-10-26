@@ -17,6 +17,7 @@
 //!   into text.
 //! - Coordinates are millimetres and radians, as `[f64; 3]` in world coordinates unless a field says otherwise.
 
+pub mod debug;
 pub mod envelope;
 pub mod error;
 pub mod feature;
