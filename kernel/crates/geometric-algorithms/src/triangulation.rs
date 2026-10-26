@@ -1,0 +1,902 @@
+//! The constrained Delaunay triangulation of a region in the plane bounded by closed polygons (outer boundaries and
+//! holes), with the insertion of further points for refinement.
+//!
+//! Built incrementally: a triangle around all points, then every point inserted with flips to the Delaunay
+//! triangulation, then every side of the polygons forced into it by removing the triangles it crosses and
+//! triangulating the two polygons on its sides anew (each again Delaunay), then the triangles classified by the parity
+//! of the polygon sides crossed from the outside. A region is what lies inside an odd number of polygons, so the
+//! orientation of the polygons does not matter and a side that occurs twice (a slit) bounds nothing.
+//!
+//! All decisions are made by the exact predicates, so the result is a function of the input on every platform. The
+//! triangulation lies in a plane without units; whoever calls it (e.g. a tessellation in the parameter plane of a
+//! surface) decides what is fine enough.
+
+use pm_numerics::Vec2;
+
+use crate::predicates::{in_circle, orient};
+
+/// No triangle: across a side of the enclosing triangle.
+const NONE: u32 = u32::MAX;
+
+/// The vertices of the enclosing triangle, which come before the points of the input: a triangle has three.
+const ENCLOSING: u32 = 3;
+
+/// How far the enclosing triangle reaches beyond the points, in multiples of the larger side of their box. Every
+/// factor above 2 encloses the box; 16 keeps the triangles at its corners far from the points. Exact predicates make a
+/// larger factor cost no accuracy; it only has to be finite.
+const ENCLOSING_FACTOR: f64 = 16.0;
+
+/// What a side of a triangle is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// An inner side, free to flip.
+    Interior,
+    /// A side of a polygon that refinement must not split, e.g. a boundary shared with a neighbour.
+    Fixed,
+    /// A side of a polygon that refinement may split at its midpoint, e.g. a seam inside a surface.
+    Splittable,
+}
+
+/// A closed polygon of the input: `points[i]` to `points[i + 1]`, the last back to the first.
+///
+/// Invariant: `splittable` has one entry per side, `splittable[i]` for the side from `points[i]`. Established by the
+/// caller.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Polygon {
+    /// The corners in order.
+    pub points: Vec<Vec2>,
+    /// Per side, whether refinement may split it.
+    pub splittable: Vec<bool>,
+}
+
+/// Why a region cannot be triangulated. A failure of the input, not a bug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TriangulationError {
+    /// Two sides of the polygons cross, or a corner lies inside another side.
+    Crossing,
+}
+
+/// A side of a polygon in the triangulation: how often the polygons contain it, and whether refinement may split it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct Constraint {
+    count: u8,
+    splittable: bool,
+}
+
+/// The triangulation.
+///
+/// Invariants: the alive triangles tile the enclosing triangle, each counterclockwise; `neighbours[t][i]` is the
+/// triangle across side i (the side opposite corner i), which lists `t` across the same side; a side of a polygon
+/// carries the same constraint in both triangles; every alive triangle is constrained Delaunay (no corner of a
+/// neighbour across an inner side lies inside its circle); `inside` is the parity of the polygon sides between the
+/// triangle and the outside. Established by [`Triangulation::new`] and kept by the insertions.
+///
+/// # Cost
+/// Per point about 3 triangles of 61 bytes plus the point; construction O(n^1.5) for the walks of n points and O(k)
+/// per side of a polygon for the k triangles it crosses.
+#[derive(Clone, Debug)]
+pub struct Triangulation {
+    points: Vec<Vec2>,
+    corners: Vec<[u32; 3]>,
+    neighbours: Vec<[u32; 3]>,
+    constraints: Vec<[Constraint; 3]>,
+    inside: Vec<bool>,
+    alive: Vec<bool>,
+    versions: Vec<u32>,
+    free: Vec<u32>,
+    at_vertex: Vec<u32>,
+    last: u32,
+    boundary: Vec<(u32, u32, u32, Constraint)>,
+    created: Vec<u32>,
+    stack: Vec<u32>,
+}
+
+impl Triangulation {
+    /// The constrained Delaunay triangulation of the region inside an odd number of `polygons`. Points that are equal
+    /// bit for bit are one vertex; the vertices are numbered in the order of their first occurrence.
+    ///
+    /// # Preconditions
+    /// Every point is finite; every polygon has as many `splittable` entries as points.
+    ///
+    /// # Errors
+    /// [`TriangulationError::Crossing`] if two sides cross or a corner lies inside a side.
+    ///
+    /// # Cost
+    /// O(n^1.5) for n points; a few allocations, none per point.
+    pub fn new(polygons: &[Polygon]) -> Result<Triangulation, TriangulationError> {
+        let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in polygons.iter().flat_map(|p| &p.points) {
+            assert!(
+                p.x.is_finite() && p.y.is_finite(),
+                "a point to triangulate is finite, got {p:?}"
+            );
+            lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        if lo.x > hi.x {
+            lo = Vec2::ZERO;
+            hi = Vec2::ZERO;
+        }
+        let size = (hi.x - lo.x).max(hi.y - lo.y).max(1.0) * ENCLOSING_FACTOR;
+        let c = (lo + hi) * 0.5;
+        let mut t = Triangulation {
+            points: vec![
+                Vec2::new(c.x - size, c.y - size),
+                Vec2::new(c.x + size, c.y - size),
+                Vec2::new(c.x, c.y + size),
+            ],
+            corners: vec![[0, 1, 2]],
+            neighbours: vec![[NONE; 3]],
+            constraints: vec![[Constraint::default(); 3]],
+            inside: vec![false],
+            alive: vec![true],
+            versions: vec![0],
+            free: Vec::new(),
+            at_vertex: vec![0, 0, 0],
+            last: 0,
+            boundary: Vec::new(),
+            created: Vec::new(),
+            stack: Vec::new(),
+        };
+        let mut rings: Vec<Vec<(u32, bool)>> = Vec::with_capacity(polygons.len());
+        for polygon in polygons {
+            assert_eq!(
+                polygon.points.len(),
+                polygon.splittable.len(),
+                "a polygon has one entry of splittable per side"
+            );
+            let ring = polygon
+                .points
+                .iter()
+                .zip(&polygon.splittable)
+                .map(|(&p, &s)| (t.insert_point(p), s))
+                .collect();
+            rings.push(ring);
+        }
+        for ring in &rings {
+            for (i, &(a, splittable)) in ring.iter().enumerate() {
+                let b = ring[(i + 1) % ring.len()].0;
+                if a != b {
+                    t.insert_segment(a, b, splittable)?;
+                }
+            }
+        }
+        t.classify();
+        Ok(t)
+    }
+
+    /// The points, in the order of their vertex numbers (the input first, then the inserted ones).
+    pub fn points(&self) -> &[Vec2] {
+        &self.points[ENCLOSING as usize..]
+    }
+
+    /// The point of a vertex.
+    ///
+    /// # Preconditions
+    /// `vertex` < the number of points.
+    pub fn point(&self, vertex: u32) -> Vec2 {
+        self.points[(vertex + ENCLOSING) as usize]
+    }
+
+    /// The triangles of the region, alive and inside, in the order of their numbers. Numbers are reused after an
+    /// insertion; [`Triangulation::version`] tells a reused one from the former.
+    pub fn triangles(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.corners.len() as u32).filter(|&t| self.alive[t as usize] && self.inside[t as usize])
+    }
+
+    /// True if the triangle exists and lies in the region.
+    pub fn contains(&self, triangle: u32) -> bool {
+        (triangle as usize) < self.corners.len() && self.alive[triangle as usize] && self.inside[triangle as usize]
+    }
+
+    /// How often the slot of the triangle has been written; a triangle that was replaced has another version.
+    pub fn version(&self, triangle: u32) -> u32 {
+        self.versions[triangle as usize]
+    }
+
+    /// The vertices of the triangle, counterclockwise.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region ([`Triangulation::contains`]).
+    pub fn corners(&self, triangle: u32) -> [u32; 3] {
+        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
+        self.corners[triangle as usize].map(|v| v - ENCLOSING)
+    }
+
+    /// What side `i` (opposite corner `i`) of the triangle is.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region; `i` < 3.
+    pub fn side(&self, triangle: u32, i: usize) -> Side {
+        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
+        let c = self.constraints[triangle as usize][i];
+        match (c.count, c.splittable) {
+            (0, _) => Side::Interior,
+            (_, true) => Side::Splittable,
+            (_, false) => Side::Fixed,
+        }
+    }
+
+    /// Inserts `point` into `triangle` and restores the Delaunay property by flips; returns its vertex. Empty if the
+    /// point does not lie strictly inside the triangle (on a side or outside), which leaves the triangulation
+    /// unchanged.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region; the point is finite.
+    ///
+    /// # Cost
+    /// O(flips), on average a few; no allocation once the buffers have grown.
+    pub fn insert_in(&mut self, triangle: u32, point: Vec2) -> Option<u32> {
+        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
+        let [a, b, c] = self.corners[triangle as usize];
+        let strictly = [(a, b), (b, c), (c, a)]
+            .iter()
+            .all(|&(x, y)| orient(self.pt(x), self.pt(y), point) > 0.0);
+        if !strictly {
+            return None;
+        }
+        let v = self.push_point(point);
+        self.split_triangle(triangle, v);
+        self.legalize(v);
+        Some(v - ENCLOSING)
+    }
+
+    /// Splits side `i` of the triangle at its midpoint, together with the triangle across it, and restores the
+    /// Delaunay property by flips; a splittable polygon side becomes two splittable sides. Returns the new vertex.
+    ///
+    /// # Preconditions
+    /// The triangle lies in the region; the side is not [`Side::Fixed`].
+    ///
+    /// # Cost
+    /// O(flips).
+    pub fn split_side(&mut self, triangle: u32, i: usize) -> u32 {
+        assert!(self.side(triangle, i) != Side::Fixed, "a fixed side is not split");
+        let c = self.corners[triangle as usize];
+        let (q, r) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+        let mid = (self.pt(q) + self.pt(r)) * 0.5;
+        let v = self.push_point(mid);
+        self.split_side_at(triangle, i, v);
+        self.legalize(v);
+        v - ENCLOSING
+    }
+
+    /// The point of an internal vertex.
+    fn pt(&self, v: u32) -> Vec2 {
+        self.points[v as usize]
+    }
+
+    /// Appends a point and returns its internal vertex.
+    fn push_point(&mut self, p: Vec2) -> u32 {
+        self.points.push(p);
+        self.at_vertex.push(NONE);
+        (self.points.len() - 1) as u32
+    }
+
+    /// Inserts a point of the input: an existing vertex if equal bit for bit, otherwise a new one inside a triangle
+    /// or on a side, followed by the flips.
+    fn insert_point(&mut self, p: Vec2) -> u32 {
+        let (t, location) = self.locate(p);
+        match location {
+            Location::Corner(v) => v,
+            Location::Inside => {
+                let v = self.push_point(p);
+                self.split_triangle(t, v);
+                self.legalize(v);
+                v
+            }
+            Location::OnSide(i) => {
+                let v = self.push_point(p);
+                self.split_side_at(t, i, v);
+                self.legalize(v);
+                v
+            }
+        }
+    }
+
+    /// The triangle containing `p` by a walk from the last triangle towards the point: across every side of which
+    /// `p` lies on the outer side. Terminates on a Delaunay triangulation, which this is while points are inserted
+    /// (before any polygon side is forced in).
+    fn locate(&mut self, p: Vec2) -> (u32, Location) {
+        let mut t = self.last;
+        'walk: loop {
+            let c = self.corners[t as usize];
+            for i in 0..3 {
+                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                if orient(self.pt(x), self.pt(y), p) < 0.0 {
+                    t = self.neighbours[t as usize][i];
+                    assert_ne!(t, NONE, "every point lies inside the enclosing triangle");
+                    continue 'walk;
+                }
+            }
+            self.last = t;
+            for (k, &v) in c.iter().enumerate() {
+                if self.pt(v) == p {
+                    return (t, Location::Corner(c[k]));
+                }
+            }
+            for i in 0..3 {
+                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                if orient(self.pt(x), self.pt(y), p) == 0.0 {
+                    return (t, Location::OnSide(i));
+                }
+            }
+            return (t, Location::Inside);
+        }
+    }
+
+    /// Replaces triangle t by three around the vertex v inside it.
+    fn split_triangle(&mut self, t: u32, v: u32) {
+        let [a, b, c] = self.corners[t as usize];
+        let inside = self.inside[t as usize];
+        self.replace(&[t], &[([a, b, v], inside), ([b, c, v], inside), ([c, a, v], inside)]);
+    }
+
+    /// Replaces triangle t and the triangle across its side i by four around the vertex v on that side; the halves
+    /// of a constrained side keep its constraint.
+    fn split_side_at(&mut self, t: u32, i: usize, v: u32) {
+        let c = self.corners[t as usize];
+        let (p, q, r) = (c[i], c[(i + 1) % 3], c[(i + 2) % 3]);
+        let u = self.neighbours[t as usize][i];
+        assert_ne!(
+            u, NONE,
+            "a side inside the enclosing triangle has a triangle on both sides"
+        );
+        let s = self.apex(u, q, r);
+        let constraint = self.constraints[t as usize][i];
+        let (ti, ui) = (self.inside[t as usize], self.inside[u as usize]);
+        self.replace(
+            &[t, u],
+            &[([p, q, v], ti), ([p, v, r], ti), ([s, r, v], ui), ([s, v, q], ui)],
+        );
+        self.constrain(q, v, constraint);
+        self.constrain(v, r, constraint);
+    }
+
+    /// The corner of triangle u that is not on the side from x to y.
+    fn apex(&self, u: u32, x: u32, y: u32) -> u32 {
+        *self.corners[u as usize]
+            .iter()
+            .find(|&&w| w != x && w != y)
+            .expect("a triangle has a corner off each of its sides")
+    }
+
+    /// Restores the Delaunay property around the new vertex v: every side opposite v whose neighbour has a corner
+    /// inside the circle of the triangle is flipped, and the two new sides opposite v are checked in turn. Sides of
+    /// polygons are never flipped.
+    fn legalize(&mut self, v: u32) {
+        self.stack.clear();
+        self.stack.extend_from_slice(&self.created);
+        while let Some(t) = self.stack.pop() {
+            if !self.alive[t as usize] {
+                continue;
+            }
+            let c = self.corners[t as usize];
+            let Some(i) = c.iter().position(|&w| w == v) else {
+                continue;
+            };
+            if self.constraints[t as usize][i].count > 0 {
+                continue;
+            }
+            let n = self.neighbours[t as usize][i];
+            if n == NONE {
+                continue;
+            }
+            let (q, r) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+            let d = self.apex(n, q, r);
+            if in_circle(self.pt(c[0]), self.pt(c[1]), self.pt(c[2]), self.pt(d)) > 0.0 {
+                let inside = self.inside[t as usize];
+                self.replace(&[t, n], &[([v, q, d], inside), ([v, d, r], inside)]);
+                let created = [self.created[0], self.created[1]];
+                self.stack.extend_from_slice(&created);
+            }
+        }
+    }
+
+    /// Marks the side between the vertices x and y in both of its triangles with `constraint`.
+    fn constrain(&mut self, x: u32, y: u32, constraint: Constraint) {
+        for t in [self.find_side(x, y), self.find_side(y, x)] {
+            let (t, i) = t.expect("the side exists in both directions");
+            self.constraints[t as usize][i] = constraint;
+        }
+    }
+
+    /// The triangle with the directed side from x to y, and the index of that side.
+    fn find_side(&self, x: u32, y: u32) -> Option<(u32, usize)> {
+        let start = self.at_vertex[x as usize];
+        let mut t = start;
+        loop {
+            let c = self.corners[t as usize];
+            let k = c
+                .iter()
+                .position(|&w| w == x)
+                .expect("the triangle at a vertex has it as a corner");
+            if c[(k + 1) % 3] == y {
+                return Some((t, (k + 2) % 3));
+            }
+            // The next triangle counterclockwise around x lies across the side from x to the corner after the
+            // next, the side opposite the next corner.
+            t = self.neighbours[t as usize][(k + 1) % 3];
+            if t == NONE || t == start {
+                return None;
+            }
+        }
+    }
+
+    /// Replaces the triangles `old` by `new` (corners and whether inside), which must tile the same region; the
+    /// neighbours of the new triangles are found by their sides, among each other and on the boundary of the region.
+    /// The new triangles are left in `created`, in the order of `new`.
+    fn replace(&mut self, old: &[u32], new: &[([u32; 3], bool)]) {
+        self.boundary.clear();
+        for &t in old {
+            let c = self.corners[t as usize];
+            for i in 0..3 {
+                let n = self.neighbours[t as usize][i];
+                if !old.contains(&n) {
+                    let constraint = self.constraints[t as usize][i];
+                    self.boundary.push((c[(i + 1) % 3], c[(i + 2) % 3], n, constraint));
+                }
+            }
+        }
+        for &t in old {
+            self.alive[t as usize] = false;
+            self.versions[t as usize] += 1;
+            self.free.push(t);
+        }
+        self.created.clear();
+        for &(corners, inside) in new {
+            let t = match self.free.pop() {
+                Some(t) => {
+                    let i = t as usize;
+                    self.corners[i] = corners;
+                    self.neighbours[i] = [NONE; 3];
+                    self.constraints[i] = [Constraint::default(); 3];
+                    self.inside[i] = inside;
+                    self.alive[i] = true;
+                    self.versions[i] += 1;
+                    t
+                }
+                None => {
+                    self.corners.push(corners);
+                    self.neighbours.push([NONE; 3]);
+                    self.constraints.push([Constraint::default(); 3]);
+                    self.inside.push(inside);
+                    self.alive.push(true);
+                    self.versions.push(0);
+                    (self.corners.len() - 1) as u32
+                }
+            };
+            for v in corners {
+                self.at_vertex[v as usize] = t;
+            }
+            self.created.push(t);
+        }
+        for k in 0..self.created.len() {
+            let t = self.created[k];
+            let c = self.corners[t as usize];
+            for i in 0..3 {
+                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                let twin = self.created.iter().find_map(|&u| {
+                    let d = self.corners[u as usize];
+                    (0..3).find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x).map(|_| u)
+                });
+                if let Some(u) = twin {
+                    self.neighbours[t as usize][i] = u;
+                    continue;
+                }
+                let &(_, _, n, constraint) = self
+                    .boundary
+                    .iter()
+                    .find(|&&(bx, by, _, _)| bx == x && by == y)
+                    .expect("the new triangles tile the region of the old ones");
+                self.neighbours[t as usize][i] = n;
+                self.constraints[t as usize][i] = constraint;
+                if n != NONE {
+                    let d = self.corners[n as usize];
+                    let j = (0..3)
+                        .find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x)
+                        .expect("a neighbour has the side in the other direction");
+                    self.neighbours[n as usize][j] = t;
+                }
+            }
+        }
+        if let Some(&t) = self.created.first() {
+            self.last = t;
+        }
+    }
+
+    /// Forces the side from a to b into the triangulation, through collinear vertices piece by piece.
+    fn insert_segment(&mut self, mut a: u32, b: u32, splittable: bool) -> Result<(), TriangulationError> {
+        while a != b {
+            let (start, end) = self.find_start(a, b)?;
+            let reached = match start {
+                Start::Side(t) => self.cut(a, b, t)?,
+                Start::Vertex => end,
+            };
+            self.add_constraint(a, reached, splittable);
+            a = reached;
+        }
+        Ok(())
+    }
+
+    /// Adds one occurrence of the polygon side between a and b; a side that is fixed for one polygon stays fixed.
+    fn add_constraint(&mut self, a: u32, b: u32, splittable: bool) {
+        let (t, i) = self.find_side(a, b).expect("the side exists after forcing it in");
+        let old = self.constraints[t as usize][i];
+        let constraint = Constraint {
+            count: old.count.saturating_add(1),
+            splittable: if old.count == 0 {
+                splittable
+            } else {
+                old.splittable && splittable
+            },
+        };
+        self.constrain(a, b, constraint);
+    }
+
+    /// Around vertex a: the side to b if it exists, a vertex on the way from a to b, or the triangle whose opposite
+    /// side the segment crosses first.
+    fn find_start(&self, a: u32, b: u32) -> Result<(Start, u32), TriangulationError> {
+        let (pa, pb) = (self.pt(a), self.pt(b));
+        let start = self.at_vertex[a as usize];
+        let mut t = start;
+        loop {
+            let c = self.corners[t as usize];
+            let k = c
+                .iter()
+                .position(|&w| w == a)
+                .expect("the triangle at a vertex has it as a corner");
+            let (q, r) = (c[(k + 1) % 3], c[(k + 2) % 3]);
+            for w in [q, r] {
+                if w == b {
+                    return Ok((Start::Vertex, b));
+                }
+                let pw = self.pt(w);
+                if orient(pa, pb, pw) == 0.0
+                    && (pw - pa).dot(pb - pa) > 0.0
+                    && (pw - pa).dot(pw - pa) < (pb - pa).dot(pb - pa)
+                {
+                    return Ok((Start::Vertex, w));
+                }
+            }
+            if orient(pa, pb, self.pt(q)) < 0.0 && orient(pa, pb, self.pt(r)) > 0.0 {
+                return Ok((Start::Side(t), b));
+            }
+            t = self.neighbours[t as usize][(k + 1) % 3];
+            if t == NONE || t == start {
+                return Err(TriangulationError::Crossing);
+            }
+        }
+    }
+
+    /// Removes the triangles the segment from a towards b crosses, beginning with t, up to b or a vertex on the
+    /// segment, and triangulates the polygons on both sides; returns the vertex reached.
+    fn cut(&mut self, a: u32, b: u32, t: u32) -> Result<u32, TriangulationError> {
+        let (pa, pb) = (self.pt(a), self.pt(b));
+        let c = self.corners[t as usize];
+        let k = c.iter().position(|&w| w == a).expect("the start has a as a corner");
+        let (mut q, mut r) = (c[(k + 1) % 3], c[(k + 2) % 3]);
+        let mut cavity = vec![t];
+        let (mut left, mut right) = (vec![r], vec![q]);
+        let mut current = t;
+        let end = loop {
+            let ci = self.corners[current as usize];
+            let side = (0..3)
+                .find(|&i| ci[(i + 1) % 3] == q && ci[(i + 2) % 3] == r)
+                .expect("the crossed side is a side of the current triangle");
+            if self.constraints[current as usize][side].count > 0 {
+                return Err(TriangulationError::Crossing);
+            }
+            let u = self.neighbours[current as usize][side];
+            assert_ne!(u, NONE, "a segment between points stays inside the enclosing triangle");
+            let s = self.apex(u, q, r);
+            cavity.push(u);
+            if s == b {
+                break b;
+            }
+            let o = orient(pa, pb, self.pt(s));
+            if o > 0.0 {
+                left.push(s);
+                r = s;
+            } else if o < 0.0 {
+                right.push(s);
+                q = s;
+            } else {
+                break s;
+            }
+            current = u;
+        };
+        let mut new = Vec::new();
+        self.fill(a, end, &left, &mut new);
+        right.reverse();
+        self.fill(end, a, &right, &mut new);
+        let new: Vec<([u32; 3], bool)> = new.into_iter().map(|c| (c, false)).collect();
+        self.replace(&cavity, &new);
+        Ok(end)
+    }
+
+    /// Triangulates the polygon from a to b and back along `chain` (all left of a → b, ordered from the side of a to
+    /// that of b) such that every triangle is Delaunay within it: the corner whose circle with a and b contains no
+    /// other corner of the chain, then both parts on its sides.
+    fn fill(&self, a: u32, b: u32, chain: &[u32], out: &mut Vec<[u32; 3]>) {
+        if chain.is_empty() {
+            return;
+        }
+        let (pa, pb) = (self.pt(a), self.pt(b));
+        let mut best = 0;
+        for k in 1..chain.len() {
+            if in_circle(pa, pb, self.pt(chain[best]), self.pt(chain[k])) > 0.0 {
+                best = k;
+            }
+        }
+        let c = chain[best];
+        out.push([a, b, c]);
+        self.fill(a, c, &chain[..best], out);
+        self.fill(c, b, &chain[best + 1..], out);
+    }
+
+    /// Sets `inside` by a walk from the triangles at the enclosing triangle: crossing a side that the polygons contain
+    /// an odd number of times changes it.
+    fn classify(&mut self) {
+        let n = self.corners.len();
+        let mut seen = vec![false; n];
+        let mut queue = std::collections::VecDeque::new();
+        let start = self.at_vertex[0];
+        self.inside[start as usize] = false;
+        seen[start as usize] = true;
+        queue.push_back(start);
+        while let Some(t) = queue.pop_front() {
+            for i in 0..3 {
+                let u = self.neighbours[t as usize][i];
+                if u == NONE || seen[u as usize] {
+                    continue;
+                }
+                let odd = self.constraints[t as usize][i].count % 2 == 1;
+                self.inside[u as usize] = self.inside[t as usize] != odd;
+                seen[u as usize] = true;
+                queue.push_back(u);
+            }
+        }
+    }
+}
+
+/// Where a point lies relative to a triangle that contains it.
+enum Location {
+    /// At this corner.
+    Corner(u32),
+    /// On the side with this index.
+    OnSide(usize),
+    /// Strictly inside.
+    Inside,
+}
+
+/// Where the insertion of a segment begins.
+enum Start {
+    /// The segment leaves vertex a through the triangle and crosses its side opposite a.
+    Side(u32),
+    /// The segment runs along a side of the triangulation up to a vertex.
+    Vertex,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn polygon(points: &[(f64, f64)], splittable: bool) -> Polygon {
+        Polygon {
+            points: points.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+            splittable: vec![splittable; points.len()],
+        }
+    }
+
+    fn area(t: &Triangulation) -> f64 {
+        t.triangles()
+            .map(|k| {
+                let [a, b, c] = t.corners(k).map(|v| t.point(v));
+                (b - a).cross(c - a) / 2.0
+            })
+            .sum()
+    }
+
+    fn check_delaunay(t: &Triangulation) {
+        for k in t.triangles() {
+            let [a, b, c] = t.corners(k);
+            for i in 0..3 {
+                if t.side(k, i) != Side::Interior {
+                    continue;
+                }
+                let n = t.neighbours[k as usize][i];
+                let own = t.corners[k as usize];
+                let d = t.apex(n, own[(i + 1) % 3], own[(i + 2) % 3]);
+                let inside = in_circle(t.point(a), t.point(b), t.point(c), t.pt(d));
+                assert!(inside <= 0.0, "triangle {k} is not Delaunay");
+            }
+        }
+    }
+
+    /// Every neighbour lists the triangle back across the same side, with the same constraint.
+    fn check_neighbours(t: &Triangulation) {
+        for k in 0..t.corners.len() {
+            if !t.alive[k] {
+                continue;
+            }
+            let c = t.corners[k];
+            for i in 0..3 {
+                let n = t.neighbours[k][i];
+                if n == NONE {
+                    continue;
+                }
+                let d = t.corners[n as usize];
+                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                let j = (0..3)
+                    .find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x)
+                    .expect("the neighbour has the side reversed");
+                assert_eq!(t.neighbours[n as usize][j], k as u32);
+                assert_eq!(t.constraints[n as usize][j], t.constraints[k][i]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_degenerate_grid_with_a_hole_and_many_insertions_stays_consistent() {
+        // Ten points on every side of a square (collinear) and a hole of 32 points on a circle (cocircular).
+        let mut outer = Vec::new();
+        for i in 0..10 {
+            outer.push((i as f64, 0.0));
+        }
+        for i in 0..10 {
+            outer.push((10.0, i as f64));
+        }
+        for i in 0..10 {
+            outer.push((10.0 - i as f64, 10.0));
+        }
+        for i in 0..10 {
+            outer.push((0.0, 10.0 - i as f64));
+        }
+        let hole: Vec<(f64, f64)> = (0..32)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 32.0;
+                (5.0 + 2.0 * pm_numerics::cos(a), 5.0 + 2.0 * pm_numerics::sin(a))
+            })
+            .collect();
+        let mut t = Triangulation::new(&[polygon(&outer, false), polygon(&hole, true)]).expect("a square with a hole");
+        let expected = area(&t);
+        check_neighbours(&t);
+        check_delaunay(&t);
+        for round in 0..200 {
+            let k = t.triangles().nth(round % 7).expect("triangles");
+            let [a, b, c] = t.corners(k).map(|v| t.point(v));
+            if round % 3 == 0 {
+                let side = (0..3).find(|&i| t.side(k, i) != Side::Fixed);
+                if let Some(i) = side {
+                    t.split_side(k, i);
+                }
+            } else {
+                t.insert_in(k, (a + b + c) * (1.0 / 3.0));
+            }
+        }
+        check_neighbours(&t);
+        check_delaunay(&t);
+        assert!((area(&t) - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_square_gives_two_counterclockwise_triangles() {
+        let t =
+            Triangulation::new(&[polygon(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], false)]).expect("a square");
+        assert_eq!(t.triangles().count(), 2);
+        assert!((area(&t) - 1.0).abs() < 1e-15);
+        for k in t.triangles() {
+            let [a, b, c] = t.corners(k).map(|v| t.point(v));
+            assert!(orient(a, b, c) > 0.0);
+        }
+        assert_eq!(t.points().len(), 4);
+    }
+
+    #[test]
+    fn a_hole_is_left_out_whatever_the_orientation() {
+        let outer = polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], false);
+        let hole = polygon(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], false);
+        let t = Triangulation::new(&[outer.clone(), hole]).expect("a ring");
+        assert!((area(&t) - 12.0).abs() < 1e-12);
+        let reversed = polygon(&[(1.0, 1.0), (1.0, 3.0), (3.0, 3.0), (3.0, 1.0)], false);
+        let t = Triangulation::new(&[outer, reversed]).expect("a ring");
+        assert!((area(&t) - 12.0).abs() < 1e-12);
+        check_delaunay(&t);
+    }
+
+    #[test]
+    fn a_sampled_circle_with_cocircular_points_terminates_and_is_delaunay() {
+        let n = 64;
+        let points: Vec<(f64, f64)> = (0..n)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                (pm_numerics::cos(a), pm_numerics::sin(a))
+            })
+            .collect();
+        let t = Triangulation::new(&[polygon(&points, false)]).expect("a disc");
+        assert_eq!(t.triangles().count(), n - 2);
+        check_delaunay(&t);
+    }
+
+    #[test]
+    fn long_constraints_through_many_triangles_and_collinear_vertices() {
+        // A thin comb: the long sides cross many triangles of the points between them, and the middle corner lies
+        // on the line of the bottom side.
+        let mut pts = vec![(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 1.0)];
+        for i in (1..10).rev() {
+            pts.push((i as f64, if i % 2 == 0 { 0.2 } else { 1.0 }));
+        }
+        pts.push((0.0, 1.0));
+        let p = polygon(&pts, false);
+        let t = Triangulation::new(std::slice::from_ref(&p)).expect("a comb");
+        let expected: f64 = {
+            let mut s = 0.0;
+            for i in 0..pts.len() {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                s += a.0 * b.1 - b.0 * a.1;
+            }
+            s / 2.0
+        };
+        assert!((area(&t) - expected).abs() < 1e-12);
+        check_delaunay(&t);
+    }
+
+    #[test]
+    fn crossing_polygons_fail() {
+        let a = polygon(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], false);
+        let b = polygon(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], false);
+        assert_eq!(Triangulation::new(&[a, b]).err(), Some(TriangulationError::Crossing));
+    }
+
+    #[test]
+    fn refinement_inserts_points_and_splits_sides() {
+        let mut p = polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (0.0, 1.0)], false);
+        p.splittable[1] = true;
+        let mut t = Triangulation::new(&[p]).expect("a strip");
+        let k = t.triangles().next().expect("a triangle");
+        let [a, b, c] = t.corners(k).map(|v| t.point(v));
+        let center = (a + b + c) * (1.0 / 3.0);
+        let before = t.version(k);
+        let v = t.insert_in(k, center).expect("strictly inside");
+        assert_eq!(t.point(v), center);
+        assert!(!t.contains(k) || t.version(k) != before);
+        let first = t.triangles().next().expect("a triangle");
+        assert_eq!(t.insert_in(first, Vec2::new(9.0, 9.0)), None);
+        let (k, i) = t
+            .triangles()
+            .flat_map(|k| (0..3).map(move |i| (k, i)))
+            .find(|&(k, i)| t.side(k, i) == Side::Splittable)
+            .expect("the splittable side");
+        let m = t.split_side(k, i);
+        assert_eq!(t.point(m), Vec2::new(4.0, 0.5));
+        let splittable = t
+            .triangles()
+            .flat_map(|k| (0..3).map(move |i| (k, i)))
+            .filter(|&(k, i)| t.side(k, i) == Side::Splittable)
+            .count();
+        assert_eq!(splittable, 2, "the halves stay splittable");
+        let interior = t
+            .triangles()
+            .flat_map(|k| (0..3).map(move |i| (k, i)))
+            .find(|&(k, i)| t.side(k, i) == Side::Interior)
+            .expect("an inner side");
+        t.split_side(interior.0, interior.1);
+        assert!((area(&t) - 4.0).abs() < 1e-12);
+        check_delaunay(&t);
+    }
+
+    #[test]
+    fn a_slit_bounds_nothing_and_shared_points_are_one_vertex() {
+        let square = polygon(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], false);
+        let slit = polygon(&[(1.0, 1.0), (1.5, 1.0)], false);
+        let t = Triangulation::new(&[square, slit]).expect("a square with a slit");
+        assert!((area(&t) - 4.0).abs() < 1e-12);
+        assert_eq!(t.points().len(), 6);
+        let touching = polygon(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], false);
+        let other = polygon(&[(0.0, 0.0), (0.0, -1.0), (1.0, -1.0)], false);
+        let t = Triangulation::new(&[touching, other]).expect("two triangles at a corner");
+        assert_eq!(t.points().len(), 5);
+        assert!((area(&t) - 1.0).abs() < 1e-12);
+    }
+}

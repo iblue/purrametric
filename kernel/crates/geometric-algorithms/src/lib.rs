@@ -1,5 +1,6 @@
-//! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces.
-//! This layer knows geometry and numerics but no topology.
+//! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces,
+//! and the building blocks several layers above share: sampling curves into polylines and the constrained Delaunay
+//! triangulation of a region in the plane ([`Triangulation`]). This layer knows geometry and numerics but no topology.
 //!
 //! # Form of the calls
 //!
@@ -29,12 +30,16 @@ mod align;
 mod create;
 mod curve_curve;
 mod curve_distance;
+mod predicates;
 mod result;
+mod sample;
 mod surface_distance;
+mod triangulation;
 
 pub use align::LoopPiece;
 pub use create::Extruded;
 pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError};
+pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
 use pm_geometry::{Curve, PCurve, Plane, Surface};
 use pm_numerics::{Box2, Vec2, Vec3};
@@ -120,6 +125,19 @@ pub trait GeometricAlgorithmsCurve {
         s1: f64,
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
+
+    /// The parameters of a polyline on the curve over [t0, t1], ascending, with t0 and t1: so dense that every chord
+    /// deviates from the curve by at most `chord` and, with `angle`, the tangents at the ends of every chord differ
+    /// by at most `angle`. Every span of the curve is halved until its pieces are fine, measured at the middle and the
+    /// quarters of each piece. Not a proof (a wiggle narrower than a quarter of a piece stays undetected), but on the
+    /// analytic types exact enough, because a span has at most one extremum of each kind; and deterministic.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given.
+    ///
+    /// # Cost
+    /// O(points) evaluations, five per piece; one allocation for the result and one for the stack.
+    fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 }
 
 /// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
@@ -158,6 +176,13 @@ pub trait GeometricAlgorithmsPCurve {
     /// A line has a direction of length 1 within the angular resolution, because a line in space has the arc length
     /// as parameter.
     fn on(&self, plane: &Plane) -> Curve;
+
+    /// As [`GeometricAlgorithmsCurve::sample`], with the deviation measured in the parameter plane, e.g. for the
+    /// boundaries of the regions of a sketch.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given.
+    fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 }
 
 impl GeometricAlgorithmsCurve for Curve {
@@ -188,6 +213,10 @@ impl GeometricAlgorithmsCurve for Curve {
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
     }
+
+    fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+        sample::sample_curve(self, t0, t1, chord, angle)
+    }
 }
 
 impl GeometricAlgorithmsSurface for Surface {
@@ -203,6 +232,10 @@ impl GeometricAlgorithmsSurface for Surface {
 impl GeometricAlgorithmsPCurve for PCurve {
     fn on(&self, plane: &Plane) -> Curve {
         create::on(self, plane)
+    }
+
+    fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+        sample::sample_pcurve(self, t0, t1, chord, angle)
     }
 }
 
