@@ -4,7 +4,7 @@ use pm_geometric_algorithms::Polygon;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, Vec3};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
 use crate::order::{Departure, departure};
 
@@ -95,26 +95,50 @@ impl SketchLoop {
     /// the next segment; the first point of each segment is its corner, bit for bit, so that consecutive segments meet
     /// exactly. No side may be split.
     ///
+    /// A point of a segment near a corner that lies on the neighbouring segment there within the linear resolution is
+    /// left out, as the regions decide positions: where two curves touch at a corner, the region has no width, and a
+    /// solved tangency leaves one curve across the other within the target of the solver, so that a point of it a
+    /// hair from the corner (e.g. where the sampling breaks a circle at a quadrant point) would make the polygon cross
+    /// itself. Points farther from the neighbour lie on the side of it the regions decided.
+    ///
     /// # Preconditions
     /// `chord` > 0; `angle` > 0.
     ///
     /// # Cost
-    /// The sampling of every segment; one allocation per segment and two for the polygon.
+    /// The sampling of every segment, and per end of a segment the projection of its points onto the neighbour up to
+    /// the first one off it, usually one; one allocation per segment and two for the polygon.
     pub fn polygon(&self, chord: f64, angle: f64) -> Polygon {
         let mut points = Vec::new();
+        let n = self.segments.len();
+        // A loop of one segment has no other segment at its corner.
+        let neighbours = !self.corners.is_empty() && n > 1;
         for (i, segment) in self.segments.iter().enumerate() {
             let mut parameters = segment.curve.sample(segment.t0, segment.t1, chord, Some(angle));
             if segment.reversed {
                 parameters.reverse();
             }
             parameters.pop();
-            for (k, &t) in parameters.iter().enumerate() {
-                let p = match self.corners.get(i) {
-                    Some(&corner) if k == 0 => corner,
-                    _ => segment.curve.eval(t),
+            let mut inner = &parameters[1.min(parameters.len())..];
+            if neighbours {
+                let (previous, next) = (&self.segments[(i + n - 1) % n], &self.segments[(i + 1) % n]);
+                let on = |other: &SketchSegment, t: f64| {
+                    other.curve.project(segment.curve.eval(t), other.t0, other.t1).1 <= LINEAR_RESOLUTION
                 };
-                points.push(p.xy());
+                let after = inner.iter().take_while(|&&t| on(previous, t)).count();
+                inner = &inner[after..];
+                let before = inner.iter().rev().take_while(|&&t| on(next, t)).count();
+                inner = &inner[..inner.len() - before];
             }
+            if let Some(&first) = parameters.first() {
+                points.push(
+                    self.corners
+                        .get(i)
+                        .copied()
+                        .unwrap_or_else(|| segment.curve.eval(first))
+                        .xy(),
+                );
+            }
+            points.extend(inner.iter().map(|&t| segment.curve.eval(t).xy()));
         }
         let splittable = vec![false; points.len()];
         Polygon { points, splittable }
@@ -179,6 +203,44 @@ mod tests {
             corners: Vec::new(),
         };
         assert!((reversed.signed_area() + 6.0).abs() < 1e-12);
+    }
+
+    /// A quarter of the circle of radius 10 about the origin from (0, 10) clockwise to a hair past its quadrant point
+    /// (10, 0), then a vertical line down at `x` and a line back up to the start: the corners and the loop.
+    fn quarter_and_side(x: f64) -> SketchLoop {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let hair = 1e-9;
+        let arc = segment(Curve::Circle(Circle::new(frame, 10.0)), -hair, PI / 2.0, true);
+        let corners = vec![
+            Vec3::new(0.0, 10.0, 0.0),
+            Vec3::new(x, -10.0 * hair, 0.0),
+            Vec3::new(x, -20.0, 0.0),
+        ];
+        SketchLoop {
+            segments: vec![arc, line(corners[1], corners[2]), line(corners[2], corners[0])],
+            corners,
+        }
+    }
+
+    #[test]
+    fn a_point_on_the_neighbour_at_a_corner_is_left_out_of_the_polygon() {
+        // The side crosses the circle by less than the linear resolution and touches it there; the point the sampling
+        // puts at the quadrant (10, 0), a hair before the corner, lies on the side within the resolution.
+        let touching = quarter_and_side(10.0 - 5e-9).polygon(0.01, 0.2);
+        assert!(
+            touching.points.iter().all(|p| p.x <= 10.0 - 5e-9 || p.y < 0.0),
+            "{:?}",
+            touching.points
+        );
+        // The general case: away from the side, every point of the sampling stays.
+        let apart = quarter_and_side(30.0).polygon(0.01, 0.2);
+        assert_eq!(apart.points.len(), touching.points.len() + 1);
+        assert!(apart.points.contains(&pm_numerics::Vec2::new(10.0, 0.0)));
+        for (a, b) in touching.points.iter().zip(&apart.points) {
+            if a.y > 0.0 {
+                assert_eq!(a, b);
+            }
+        }
     }
 
     #[test]

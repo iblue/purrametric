@@ -9,7 +9,10 @@ use crate::edit::SketchEdit;
 use crate::error::SketchError;
 use crate::id::SketchObject;
 use crate::regions::Region;
-use crate::test_support::{SOLVED, build, circle_edits, created, halved_rectangle, line_edits, position, rectangle};
+use crate::test_support::{
+    SOLVED, arc, build, circle, circle_edits, created, empty, halved_rectangle, line, line_edits, point, position,
+    rectangle,
+};
 
 /// The bounds of a region as (entity text, side).
 fn bounds(r: &Region) -> Vec<(String, RegionSide)> {
@@ -222,6 +225,17 @@ fn the_polygon_of_a_rectangle_is_its_corners() {
     assert!(polygon.splittable.iter().all(|&s| !s));
 }
 
+/// The area of a mesh of a region: the sum of its triangles, counterclockwise.
+fn mesh_area(points: &[Vec3], triangles: &[u32]) -> f64 {
+    triangles
+        .chunks(3)
+        .map(|t| {
+            let (a, b, c) = (points[t[0] as usize], points[t[1] as usize], points[t[2] as usize]);
+            (b - a).cross(c - a).z / 2.0
+        })
+        .sum()
+}
+
 #[test]
 fn a_square_region_is_two_triangles_on_its_corners() {
     let (s, _) = build(&rectangle(0.0, 0.0, 10.0, 10.0));
@@ -229,14 +243,41 @@ fn a_square_region_is_two_triangles_on_its_corners() {
     let (points, triangles) = regions[0].mesh(MESH_CHORD, MESH_ANGLE);
     assert_eq!(points.len(), 4);
     assert_eq!(triangles.len(), 6);
-    let area: f64 = triangles
-        .chunks(3)
-        .map(|t| {
-            let (a, b, c) = (points[t[0] as usize], points[t[1] as usize], points[t[2] as usize]);
-            (b - a).cross(c - a).z / 2.0
-        })
-        .sum();
+    let area = mesh_area(&points, &triangles);
     assert!((area - 100.0).abs() < 1e-9, "area {area}");
+}
+
+#[test]
+fn a_circle_touching_two_sides_meshes_every_region_although_it_crosses_them_within_the_solve() {
+    // The sketch of a bug report after a drag: a circle tangent to a vertical side and a slanted one, across both by
+    // the target of the solver, the vertical one touched a hair from its quadrant point. Its regions have cusps
+    // there that the sampling must not cut across.
+    let mut s = empty();
+    let p = [
+        (-33.097812198936474, 65.17931582769492),
+        (-1.17966095345694e-9, 54.442266691655185),
+        (-21.65443978252016, 81.67890807884073),
+        (-2.9999999926710608, 89.10852400876159),
+        (-2.999999994136397, 3.0),
+        (-53.26900556880784, 3.000000000485541),
+        (-20.05194536987984, 50.133576093592964),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    arc(&mut s, p[1], p[0], p[2], p[3]);
+    line(&mut s, p[3], p[4]);
+    line(&mut s, p[4], p[5]);
+    line(&mut s, p[5], p[0]);
+    circle(&mut s, p[6], 17.05194538654531);
+    let regions = s.regions().expect("regions");
+    // Above and below the circle, and the disc.
+    assert_eq!(regions.len(), 3);
+    for region in &regions {
+        let (points, triangles) = region.mesh(MESH_CHORD, MESH_ANGLE);
+        let area: f64 = region.loops.iter().map(|l| l.signed_area()).sum();
+        // The chords cut off at most the chord along the boundary, here shorter than 300.
+        let sampled = mesh_area(&points, &triangles);
+        assert!((sampled - area).abs() <= MESH_CHORD * 300.0, "{sampled} {area}");
+    }
 }
 
 #[test]
