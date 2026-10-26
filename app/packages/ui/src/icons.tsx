@@ -30,6 +30,7 @@ const BODIES = {
   rect: `<rect x="4" y="6" width="16" height="12"/><circle cx="4" cy="6" r="1.5" fill="currentColor"/><circle cx="20" cy="18" r="1.5" fill="currentColor"/>`,
   circle: `<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><path d="M12 12l5.6 -5.6" stroke="${A}"/>`,
   arc: `<path d="M5 17a8 8 0 0114 0"/><circle cx="12" cy="17" r="1.3" fill="currentColor"/><path d="M12 17L5 17M12 17l7 0" stroke-dasharray="1.5 2" stroke-width="1"/>`,
+  threePointArc: `<path d="M4 17a9 9 0 0116 0"/><circle cx="4" cy="17" r="1.6" fill="currentColor"/><circle cx="20" cy="17" r="1.6" fill="currentColor"/><circle cx="12" cy="8" r="1.8" fill="${A}" stroke="${A}"/>`,
   point: `<circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 5v3M12 16v3M5 12h3M16 12h3" stroke-width="1"/>`,
   trim: `<path d="M3 12h18"/><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M6 6l4 4M10 6l-4 4" stroke="${ERR}" stroke-width="2"/>`,
   dimension: `<path d="M4 6v12M20 6v12"/><path d="M4 12h16M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5" stroke="${A}"/><path d="M9 8h6" stroke-width="1.2"/>`,

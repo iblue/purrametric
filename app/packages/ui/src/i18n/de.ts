@@ -113,6 +113,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.rect': 'Ein Rechteck aus zwei gegenüberliegenden Ecken zeichnen.',
   'tip.tool.circle': 'Einen Kreis aus Mittelpunkt und einem Punkt darauf zeichnen.',
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
+  'tip.tool.threePointArc': 'Einen Bogen aus Anfang und Ende durch einen dritten Punkt zeichnen.',
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
@@ -135,6 +136,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.rect': 'Rechteck',
   'tool.circle': 'Kreis',
   'tool.arc': 'Bogen',
+  'tool.threePointArc': '3-Punkt-Bogen',
   'tool.point': 'Punkt',
   'tool.dimension': 'Bemaßung',
   'tool.trim': 'Trimmen',
@@ -228,6 +230,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.rect': 'Erste Ecke klicken, dann die gegenüberliegende Ecke.',
   'hint.tool.circle': 'Mittelpunkt klicken, dann einen Punkt auf dem Kreis.',
   'hint.tool.arc': 'Mittelpunkt, Anfang und Ende klicken. Die Bewegung des Zeigers bestimmt die Richtung.',
+  'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
     'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann daneben klicken.',

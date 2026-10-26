@@ -111,6 +111,7 @@ export const en = {
   'tip.tool.rect': 'Draw a rectangle from two opposite corners.',
   'tip.tool.circle': 'Draw a circle from its centre and a point on it.',
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
+  'tip.tool.threePointArc': 'Draw an arc from its start and its end through a third point.',
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
@@ -133,6 +134,7 @@ export const en = {
   'tool.rect': 'Rectangle',
   'tool.circle': 'Circle',
   'tool.arc': 'Arc',
+  'tool.threePointArc': '3-point arc',
   'tool.point': 'Point',
   'tool.dimension': 'Dimension',
   'tool.trim': 'Trim',
@@ -224,6 +226,7 @@ export const en = {
   'hint.tool.rect': 'Click the first corner, then the opposite corner.',
   'hint.tool.circle': 'Click the centre, then a point on the circle.',
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
+  'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':
     'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then beside it.',

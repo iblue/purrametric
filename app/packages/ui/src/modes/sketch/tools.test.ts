@@ -1,12 +1,21 @@
 import type { Op, SketchPosition } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { ARC_TOOL, CIRCLE_TOOL, LINE_TOOL, POINT_TOOL, RECTANGLE_TOOL } from './drawing-tools';
+import {
+  ARC_TOOL,
+  arcThrough,
+  CIRCLE_TOOL,
+  circleThrough,
+  LINE_TOOL,
+  POINT_TOOL,
+  RECTANGLE_TOOL,
+  THREE_POINT_ARC_TOOL,
+} from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
 import type { Candidate } from './dimensions';
 import { LINE_1, TEST_LOOKUP } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
-import { instantiate, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
+import { instantiate, NO_PREVIEW, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
 
 function context(construction = false): ToolContext {
   return { construction, lookup: TEST_LOOKUP };
@@ -225,6 +234,94 @@ describe('ARC_TOOL', () => {
     ]);
     const mid = batch(effects).flatMap((op) => (op.type === 'addPoint' ? [op.position] : []))[3];
     expect(mid?.[1]).toBeLessThan(0);
+  });
+});
+
+describe('circleThrough and arcThrough', () => {
+  it('find the circle through three points, and none through three on a line', () => {
+    const circle = circleThrough([1, 0, 0], [0, 1, 0], [-1, 0, 0]);
+    expect(circle?.center[0]).toBeCloseTo(0);
+    expect(circle?.center[1]).toBeCloseTo(0);
+    expect(circle?.radius).toBeCloseTo(1);
+    const shifted = circleThrough([12, 5, 0], [7, 10, 0], [2, 5, 0]);
+    expect(shifted?.center[0]).toBeCloseTo(7);
+    expect(shifted?.center[1]).toBeCloseTo(5);
+    expect(shifted?.radius).toBeCloseTo(5);
+    expect(circleThrough([0, 0, 0], [1, 1, 0], [2, 2, 0])).toBeNull();
+  });
+
+  it('run the arc from the start to the end the way through the third point', () => {
+    const up = arcThrough([1, 0, 0], [-1, 0, 0], [0, 1, 0]);
+    expect(up?.from).toBeCloseTo(0);
+    expect(up?.sweep).toBeCloseTo(Math.PI);
+    const down = arcThrough([1, 0, 0], [-1, 0, 0], [0, -1, 0]);
+    expect(down?.sweep).toBeCloseTo(-Math.PI);
+    const long = arcThrough([1, 0, 0], [0, 1, 0], [0, -1, 0]);
+    expect(long?.sweep).toBeCloseTo(-1.5 * Math.PI, 5);
+  });
+});
+
+describe('THREE_POINT_ARC_TOOL', () => {
+  it('draws an arc from the start to the end through the third point, with its centre and middle', () => {
+    const { effects } = run(THREE_POINT_ARC_TOOL, [
+      event('down', free(10, 0)),
+      event('down', free(-10, 0)),
+      event('move', free(3, 5)),
+      event('down', free(0, 10)),
+    ]);
+    const ops = batch(effects);
+    const points = ops.flatMap((op) => (op.type === 'addPoint' ? [op.position] : []));
+    const [center, start, end, mid] = points;
+    expect(center?.[0]).toBeCloseTo(0);
+    expect(center?.[1]).toBeCloseTo(0);
+    expect(start).toEqual([10, 0, 0]);
+    expect(end).toEqual([-10, 0, 0]);
+    expect(mid?.[0]).toBeCloseTo(0);
+    expect(mid?.[1]).toBeCloseTo(10);
+    expect(ops.at(-1)).toEqual({
+      type: 'addEntity',
+      geometry: { type: 'arc', center: created(0), start: created(1), mid: created(3), end: created(2) },
+      construction: false,
+    });
+  });
+
+  it('bulges to the side of the third point', () => {
+    const { effects } = run(THREE_POINT_ARC_TOOL, [
+      event('down', free(10, 0)),
+      event('down', free(-10, 0)),
+      event('down', free(0, -4)),
+    ]);
+    const mid = batch(effects).flatMap((op) => (op.type === 'addPoint' ? [op.position] : []))[3];
+    expect(mid?.[0]).toBeCloseTo(0);
+    expect(mid?.[1]).toBeCloseTo(-4);
+  });
+
+  it('joins snapped points and puts a third point it was snapped to on the arc', () => {
+    const { effects } = run(THREE_POINT_ARC_TOOL, [
+      event('down', snapped(10, 0, { kind: 'point', point: 2 })),
+      event('down', free(-10, 0)),
+      event('down', snapped(0, 10, { kind: 'point', point: 5 })),
+    ]);
+    const ops = batch(effects);
+    expect(ops.at(-2)).toMatchObject({ geometry: { type: 'arc', start: name(2) } });
+    expect(ops.at(-1)).toEqual({
+      type: 'addConstraint',
+      constraint: { type: 'pointOnCurve', point: name(5), curve: created(3) },
+    });
+  });
+
+  it('draws nothing through three points on a line or on a click at the start, and Escape drops the points', () => {
+    const { effects, instance } = run(THREE_POINT_ARC_TOOL, [
+      event('down', free(0, 0)),
+      event('down', free(0, 0)),
+      event('down', free(10, 0)),
+      event('down', free(5, 0)),
+    ]);
+    expect(batches(effects)).toEqual([]);
+    expect(instance.preview(free(5, 3)).arcs).toHaveLength(1);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.preview(free(5, 3))).toEqual(NO_PREVIEW);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });
 

@@ -12,7 +12,8 @@ import type { SketchLookup } from './sketch-model';
 import type { Inference, SketchHit, Snap } from './snap';
 
 /** The tools of the sketcher. */
-export type SketchToolId = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'point' | 'dimension' | 'trim';
+export type SketchToolId =
+  'select' | 'line' | 'rect' | 'circle' | 'arc' | 'threePointArc' | 'point' | 'dimension' | 'trim';
 
 /** The pointer as a tool sees it. */
 export interface ToolInput {

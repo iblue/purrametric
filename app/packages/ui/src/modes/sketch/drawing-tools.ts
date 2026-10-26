@@ -1,4 +1,4 @@
-// The tools that draw: line (as a chain), rectangle, circle, arc and point. Each collects clicks, shows what it will
+// The tools that draw: line (as a chain), rectangle, circle, arc (from its centre, or through three points) and point. Each collects clicks, shows what it will
 // create, and on the last click emits one batch that creates the points, the entity and the relations the snaps
 // implied.
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
@@ -8,6 +8,7 @@ import type { Snap } from './snap';
 import {
   freePoint,
   NO_PREVIEW,
+  type PreviewArc,
   pointRef,
   samePosition,
   send,
@@ -348,6 +349,113 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     };
   },
   anchor: () => null,
+};
+
+/** The circle through three positions of the sketch's plane, or none if they lie on a line. */
+export function circleThrough(
+  a: SketchPosition,
+  b: SketchPosition,
+  c: SketchPosition,
+): { readonly center: SketchPosition; readonly radius: number } | null {
+  const [bx, by] = [b[0] - a[0], b[1] - a[1]];
+  const [cx, cy] = [c[0] - a[0], c[1] - a[1]];
+  const d = 2 * (bx * cy - by * cx);
+  if (d === 0) {
+    return null;
+  }
+  const [bb, cc] = [bx * bx + by * by, cx * cx + cy * cy];
+  const ux = (cy * bb - by * cc) / d;
+  const uy = (bx * cc - cx * bb) / d;
+  return { center: [a[0] + ux, a[1] + uy, 0], radius: Math.hypot(ux, uy) };
+}
+
+/** An angle in [0, 2π). */
+function turn(angle: number): number {
+  const t = angle % (2 * Math.PI);
+  return t < 0 ? t + 2 * Math.PI : t;
+}
+
+/**
+ * The arc from `start` to `end` that runs through `through`: its circle, the angle of its start and its signed sweep
+ * (positive counterclockwise); none if the three lie on a line.
+ */
+export function arcThrough(start: SketchPosition, end: SketchPosition, through: SketchPosition): PreviewArc | null {
+  const circle = circleThrough(start, end, through);
+  if (!circle) {
+    return null;
+  }
+  const from = angleAround(circle.center, start);
+  const counterclockwise = turn(angleAround(circle.center, end) - from);
+  const passes = turn(angleAround(circle.center, through) - from) < counterclockwise;
+  return {
+    center: circle.center,
+    radius: circle.radius,
+    from,
+    sweep: passes ? counterclockwise : counterclockwise - 2 * Math.PI,
+  };
+}
+
+/** The state of the 3-point arc tool: the start and the end, once placed. */
+export interface ThreePointArcState {
+  readonly start: Snap | null;
+  readonly end: Snap | null;
+}
+
+const NO_THREE_POINT_ARC: ThreePointArcState = { start: null, end: null };
+
+/**
+ * A circular arc through three points: its start, its end, and a third point the arc runs through, which sets its
+ * bulge. A new centre and a new point in the middle of the arc tell the kernel the circle and the way the arc runs;
+ * a third point snapped to a point of the sketch gets `PointOnCurve`.
+ */
+export const THREE_POINT_ARC_TOOL: SketchTool<ThreePointArcState> = {
+  id: 'threePointArc',
+  initial: () => NO_THREE_POINT_ARC,
+  handle(state, event, context) {
+    if (event.type === 'escape') {
+      return escape(state.start !== null, NO_THREE_POINT_ARC);
+    }
+    const snapped = snapOf(event);
+    if (event.type !== 'down' || !snapped) {
+      return stay(state);
+    }
+    if (!state.start) {
+      return stay({ start: snapped, end: null });
+    }
+    if (!state.end) {
+      return samePosition(state.start.position, snapped.position) ? stay(state) : stay({ ...state, end: snapped });
+    }
+    const arc = arcThrough(state.start.position, state.end.position, snapped.position);
+    if (!arc) {
+      return stay(state);
+    }
+    const batch = new SketchBatch();
+    const center = freePoint(arc.center, batch);
+    const start = pointRef(state.start, batch);
+    const end = pointRef(state.end, batch);
+    const mid = freePoint(onCircle(arc.center, arc.radius, arc.from + arc.sweep / 2), batch);
+    const entity = addEntity(batch, { type: 'arc', center, start, mid, end }, context);
+    if (snapped.target.kind === 'point') {
+      batch.add({
+        type: 'addConstraint',
+        constraint: { type: 'pointOnCurve', point: named(snapped.target.point), curve: entity },
+      });
+    }
+    return { state: NO_THREE_POINT_ARC, effects: [send(batch)] };
+  },
+  preview(state, cursor) {
+    if (!state.start || !cursor) {
+      return NO_PREVIEW;
+    }
+    if (!state.end) {
+      return { ...NO_PREVIEW, segments: [[state.start.position, cursor.position]] };
+    }
+    const arc = arcThrough(state.start.position, state.end.position, cursor.position);
+    return arc
+      ? { ...NO_PREVIEW, arcs: [arc] }
+      : { ...NO_PREVIEW, segments: [[state.start.position, state.end.position]] };
+  },
+  anchor: (state) => (state.end ? null : (state.start?.position ?? null)),
 };
 
 /** A point entity: a point that means something on its own, e.g. the centre of a hole. */
