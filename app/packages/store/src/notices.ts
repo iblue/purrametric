@@ -1,0 +1,26 @@
+// Messages for the user as data: the store says what happened, the UI chooses the words.
+import type { SessionLossCause } from '@purrametric/kernel-client';
+import type { ErrorView, RequestError, Revived } from '@purrametric/protocol';
+
+/** What a notice reports. */
+export type NoticeMessage =
+  /** The kernel refused a request. */
+  | { readonly kind: 'requestFailed'; readonly error: Revived<RequestError> }
+  /** A feature failed in the regeneration after an edit. */
+  | { readonly kind: 'featureFailed'; readonly error: Revived<ErrorView> }
+  /** The kernel's session ended; the part is restored from the last autosave. */
+  | { readonly kind: 'sessionLost'; readonly cause: SessionLossCause }
+  /** The kernel cannot be reached. */
+  | { readonly kind: 'unreachable' }
+  /** A request could not be answered (no kernel, or a broken reply). */
+  | { readonly kind: 'unavailable' }
+  /** The part was opened from a file. */
+  | { readonly kind: 'opened' };
+
+/** A message for the user. */
+export interface Notice {
+  /** Unique within the store's lifetime. */
+  readonly id: number;
+  readonly level: 'error' | 'info';
+  readonly message: NoticeMessage;
+}

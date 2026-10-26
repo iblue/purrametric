@@ -80,7 +80,7 @@ export type ClientListener = (event: ClientEvent) => void;
 /** A request in the queue or running. */
 interface Job {
   readonly id: number;
-  readonly body: RequestBody;
+  readonly body: Revived<RequestBody>;
   readonly tag: string | null;
   readonly purpose: RequestPurpose;
   readonly done: Deferred<RequestOutcome>;
@@ -167,7 +167,8 @@ export class KernelClient {
   }
 
   /**
-   * Queues a request and resolves with its outcome.
+   * Queues a request and resolves with its outcome. The body may be deeply readonly, so that values received from
+   * the kernel (which are readonly) can be sent back without a copy.
    *
    * # Preconditions
    * `connect` was called. Names in the request belong to the current session (the listener has not reported
@@ -176,7 +177,7 @@ export class KernelClient {
    * # Errors
    * Never rejects; every way a request can end is a `RequestOutcome`.
    */
-  request(body: RequestBody, options: RequestOptions = {}): Promise<RequestOutcome> {
+  request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
     if (this.#incompatible) {
       return Promise.resolve({ kind: 'unavailable' });
     }
@@ -200,7 +201,7 @@ export class KernelClient {
 
   /** Puts a job into the queue, superseding a waiting one with the same tag. */
   #enqueue(
-    body: RequestBody,
+    body: Revived<RequestBody>,
     tag: string | null,
     purpose: RequestPurpose,
     where: 'front' | 'back',

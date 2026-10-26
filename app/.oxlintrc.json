@@ -14,6 +14,7 @@
     "typescript/switch-exhaustiveness-check": "error",
     "typescript/no-unnecessary-condition": "error",
     "import/no-cycle": "error",
+    "typescript/consistent-return": "off",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "no-restricted-imports": [

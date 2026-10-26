@@ -1,0 +1,581 @@
+// The state of the application and the flows between the UI and the kernel. The kernel holds the part; the store
+// holds what the kernel last reported (the part, the views, the names, the open sketch) and what the user does with
+// the part: the selection, the hover, the mode with its draft. No component talks to the kernel; every request goes
+// through an action here.
+import {
+  type AutosaveStorage,
+  type BusyState,
+  type ClientEvent,
+  KernelClient,
+  type RequestLogEntry,
+  type RequestOptions,
+  type RequestOutcome,
+  type Transport,
+} from '@purrametric/kernel-client';
+import type {
+  BasePlaneView,
+  FeatureEdit,
+  FeatureView,
+  ModelView,
+  NameId,
+  PartView,
+  ReplyBody,
+  RequestBody,
+  Revived,
+  SketchOp,
+  SketchView,
+} from '@purrametric/protocol';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
+import { addNames, EMPTY_NAMES, type NameTable } from './names';
+import type { Notice, NoticeMessage } from './notices';
+import {
+  type SketchAction,
+  SketchActionRunner,
+  type SketchOpResult,
+  type SketchPosition,
+  type Ticket,
+} from './sketch-actions';
+import { composeView, EMPTY_VIEWS, fullModelView, type ModelViews, VIEW_KINDS } from './views';
+
+/** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
+export const PREVIEW_TAG = 'preview';
+
+/** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
+export const DRAG_TAG = 'drag';
+
+/** Where the store stands with the kernel. */
+export type Connection =
+  | { readonly status: 'connecting' }
+  | { readonly status: 'ready'; readonly build: string; readonly basePlanes: readonly Revived<BasePlaneView>[] }
+  | { readonly status: 'incompatible'; readonly kernelVersion: number }
+  | { readonly status: 'unreachable' };
+
+/** The state of the application. */
+export interface AppState {
+  readonly connection: Connection;
+  /** Whether a running request can be cancelled. */
+  readonly canCancel: boolean;
+  /** What the kernel is working on, if anything. */
+  readonly busy: BusyState | null;
+  /** The part as last applied, or none before the kernel sent one. */
+  readonly part: Revived<PartView> | null;
+  readonly views: ModelViews;
+  readonly names: NameTable;
+  /** The selected objects. In the model: faces, edges, vertices, regions, features; in a sketch: its objects. */
+  readonly selection: readonly NameId[];
+  /** The object under the pointer, or none. */
+  readonly hover: NameId | null;
+  readonly mode: Mode;
+  /** The open sketch, while the mode is `sketch`. */
+  readonly sketch: Revived<SketchView> | null;
+  /** Messages for the user, oldest first. */
+  readonly notices: readonly Notice[];
+  readonly requestLog: readonly RequestLogEntry[];
+}
+
+/** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
+export interface AppActions {
+  /** Connects to the kernel and opens the autosaved part, or a new one. */
+  start(): Promise<void>;
+  /** Cancels the running request, if the transport can. */
+  cancel(): void;
+  /** Replaces the part by an empty one. */
+  newPart(): Promise<void>;
+  /** The part in the kernel's file format, or none if the kernel could not write it. */
+  savePart(): Promise<string | null>;
+  /** Replaces the part by the content of a file. */
+  openPart(content: string): Promise<void>;
+  /** Applies a change of the feature list. Resolves whether the kernel applied it. */
+  edit(edit: Revived<FeatureEdit>): Promise<boolean>;
+  undo(): Promise<void>;
+  redo(): Promise<void>;
+  /** Replaces the selection. */
+  select(names: readonly NameId[]): void;
+  /** Adds an object to the selection, or removes it if it is selected. */
+  toggleSelected(name: NameId): void;
+  setHover(name: NameId | null): void;
+  /** Opens the page of a feature with a draft; previews it if `preview` is set. */
+  beginFeature(spec: Spec, target: NameId | null, preview: boolean): void;
+  /** Changes the draft of the open page; previews it if `preview` is set, else ends the preview. */
+  updateDraft(spec: Spec, preview: boolean): void;
+  /** Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied. */
+  commitFeature(): Promise<boolean>;
+  /** Closes the page without applying the draft. */
+  cancelFeature(): Promise<void>;
+  /** Opens the sketch of a sketch feature for editing. */
+  openSketch(feature: NameId): Promise<boolean>;
+  /** Applies one operation to the open sketch. */
+  sketchOp(op: Revived<SketchOp>, options?: RequestOptions): Promise<SketchOpResult>;
+  /** Runs the actions of a drawing tool on the open sketch, stopping at the first that fails. */
+  applySketchActions(actions: readonly SketchAction[]): Promise<SketchOpResult>;
+  /** A new ticket for an object a drawing action creates. */
+  ticket(): Ticket;
+  /** The name of the object a ticket stands for, once the kernel created it. */
+  resolvedTicket(ticket: Ticket): NameId | null;
+  /** Pulls a point of the open sketch towards a position; only the newest waiting position is sent. */
+  dragPoint(point: NameId, target: SketchPosition): Promise<SketchOpResult>;
+  undoSketch(): Promise<void>;
+  redoSketch(): Promise<void>;
+  /** Closes the open sketch; its feature takes the edited sketch. */
+  finishSketch(): Promise<void>;
+  /** Closes the open sketch and drops its changes. */
+  cancelSketch(): Promise<void>;
+  /** Removes a notice. */
+  dismissNotice(id: number): void;
+}
+
+/** Receives every change of a model view, in the order the kernel sent them. */
+export type ModelViewListener = (view: Revived<ModelView>) => void;
+
+/** The store with its flows. */
+export interface App {
+  readonly store: StoreApi<AppState>;
+  readonly actions: AppActions;
+  /**
+   * Subscribes to the changes of the model views. A listener that starts late gets the whole views with
+   * `fullModelView` first.
+   */
+  onModelView(listener: ModelViewListener): () => void;
+}
+
+/** What the store needs from its environment. */
+export interface AppDependencies {
+  readonly transport: Transport;
+  readonly storage: AutosaveStorage | null;
+  /** A monotonic clock in milliseconds, e.g. `performance.now`. */
+  readonly now: () => number;
+}
+
+const INITIAL_STATE: AppState = {
+  connection: { status: 'connecting' },
+  canCancel: false,
+  busy: null,
+  part: null,
+  views: EMPTY_VIEWS,
+  names: EMPTY_NAMES,
+  selection: [],
+  hover: null,
+  mode: MODEL_MODE,
+  sketch: null,
+  notices: [],
+  requestLog: [],
+};
+
+/**
+ * Creates the store and its kernel client.
+ *
+ * # Preconditions
+ * The transport is not used by anything else.
+ */
+export function createApp(dependencies: AppDependencies): App {
+  const store = createStore<AppState>()(() => INITIAL_STATE);
+  const listeners = new Set<ModelViewListener>();
+  const runner = new SketchActionRunner();
+  let nextNotice = 1;
+  /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
+  let draftNumber = 0;
+
+  const notify = (level: Notice['level'], message: NoticeMessage) => {
+    const notice: Notice = { id: nextNotice++, level, message };
+    store.setState((state) => ({ notices: [...state.notices, notice] }));
+  };
+
+  const applyViews = (views: readonly Revived<ModelView>[]) => {
+    if (views.length === 0) {
+      return;
+    }
+    const next = { ...store.getState().views };
+    for (const view of views) {
+      next[view.kind] = composeView(next[view.kind], view);
+    }
+    store.setState({ views: next });
+    for (const view of views) {
+      for (const listener of listeners) {
+        listener(view);
+      }
+    }
+  };
+
+  /** Drops everything of the dead session: names and views are invalid in the new one. */
+  const resetSession = () => {
+    store.setState({
+      names: EMPTY_NAMES,
+      views: EMPTY_VIEWS,
+      selection: [],
+      hover: null,
+      mode: MODEL_MODE,
+      sketch: null,
+      part: null,
+    });
+    runner.reset();
+    for (const kind of VIEW_KINDS) {
+      const empty = fullModelView(kind, EMPTY_VIEWS[kind]);
+      for (const listener of listeners) {
+        listener(empty);
+      }
+    }
+  };
+
+  /** Takes the applied part and the views of a reply. */
+  const applyPartBody = (body: Revived<ReplyBody>) => {
+    if (body.type === 'part' || (body.type === 'sketchClosed' && body.part)) {
+      store.setState({ part: body.part });
+    }
+  };
+
+  const onClientEvent = (event: ClientEvent) => {
+    switch (event.type) {
+      case 'names':
+        store.setState((state) => ({ names: addNames(state.names, event.nodes) }));
+        break;
+      case 'busy':
+        store.setState({ busy: event.busy });
+        break;
+      case 'connected':
+        store.setState({ connection: { status: 'ready', build: event.build, basePlanes: event.basePlanes } });
+        break;
+      case 'incompatible':
+        store.setState({ connection: { status: 'incompatible', kernelVersion: event.kernelVersion } });
+        break;
+      case 'unreachable':
+        store.setState({ connection: { status: 'unreachable' } });
+        notify('error', { kind: 'unreachable' });
+        break;
+      case 'sessionLost':
+        resetSession();
+        notify('error', { kind: 'sessionLost', cause: event.cause });
+        break;
+      case 'restored':
+        applyViewsOf(event.body);
+        applyPartBody(event.body);
+        break;
+      case 'log':
+        store.setState({ requestLog: event.entries });
+        break;
+    }
+  };
+
+  const applyViewsOf = (body: Revived<ReplyBody>) => {
+    if (body.type === 'part' || body.type === 'sketchClosed') {
+      applyViews(body.views);
+    }
+  };
+
+  const client = new KernelClient(dependencies.transport, dependencies.storage, onClientEvent, dependencies.now);
+  store.setState({ canCancel: client.canCancel });
+
+  /**
+   * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
+   * a change against this one. Reports a refused or unanswered request to the user.
+   */
+  const send = async (body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> => {
+    const outcome = await client.request(body, options);
+    if (outcome.kind === 'ok') {
+      applyViewsOf(outcome.body);
+    } else if (outcome.kind === 'failed') {
+      notify('error', { kind: 'requestFailed', error: outcome.error });
+    } else if (outcome.kind === 'unavailable') {
+      notify('error', { kind: 'unavailable' });
+    }
+    return outcome;
+  };
+
+  /** Sends a request that changes the applied part and takes the part of its reply. */
+  const sendPartChange = async (body: Revived<RequestBody>): Promise<boolean> => {
+    const before = store.getState().part;
+    const outcome = await send(body);
+    if (outcome.kind !== 'ok') {
+      return false;
+    }
+    applyPartBody(outcome.body);
+    reportNewFailures(before, store.getState().part);
+    return true;
+  };
+
+  /** Tells the user about features that failed in the regeneration and had not failed before. */
+  const reportNewFailures = (before: Revived<PartView> | null, after: Revived<PartView> | null) => {
+    const failedBefore = new Set(
+      before?.features.filter((feature) => feature.status.type === 'failed').map((feature) => feature.name),
+    );
+    for (const feature of after?.features ?? []) {
+      if (feature.status.type === 'failed' && !failedBefore.has(feature.name)) {
+        notify('error', { kind: 'featureFailed', error: feature.status.error });
+      }
+    }
+  };
+
+  const setSketch = (sketch: Revived<SketchView>) => {
+    store.setState({ sketch });
+  };
+
+  const sketchOp = async (op: Revived<SketchOp>, options: RequestOptions = {}): Promise<SketchOpResult> => {
+    const outcome = await send({ type: 'editSketch', op }, options);
+    if (outcome.kind === 'superseded') {
+      return { kind: 'superseded' };
+    }
+    if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
+      return { kind: 'failed' };
+    }
+    setSketch(outcome.body.sketch);
+    return { kind: 'ok', sketch: outcome.body.sketch };
+  };
+
+  /** Sends a request that answers with the open sketch. */
+  const sendSketchStep = async (body: Revived<RequestBody>) => {
+    const outcome = await send(body);
+    if (outcome.kind === 'ok' && outcome.body.type === 'sketch') {
+      setSketch(outcome.body.sketch);
+    }
+  };
+
+  /** Closes the open sketch with `finishSketch` or `cancelSketch`. */
+  const closeSketch = async (body: Revived<RequestBody>) => {
+    const before = store.getState().part;
+    const outcome = await send(body);
+    if (outcome.kind === 'ok' && outcome.body.type === 'sketchClosed') {
+      applyPartBody(outcome.body);
+      reportNewFailures(before, store.getState().part);
+      store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
+      runner.reset();
+    }
+  };
+
+  const openSketch = async (feature: NameId): Promise<boolean> => {
+    const outcome = await send({ type: 'openSketch', feature });
+    if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
+      return false;
+    }
+    runner.reset();
+    store.setState({ mode: { kind: 'sketch', feature }, sketch: outcome.body.sketch, selection: [], hover: null });
+    return true;
+  };
+
+  /** The current draft, if a page is open. */
+  const currentDraft = (): FeatureDraft | null => {
+    const { mode } = store.getState();
+    return mode.kind === 'editFeature' ? mode.draft : null;
+  };
+
+  const setDraft = (draft: FeatureDraft) => {
+    store.setState({ mode: { kind: 'editFeature', draft } });
+  };
+
+  /** Requests the preview of the current draft, or ends the preview. */
+  const preview = async (draft: FeatureDraft, wanted: boolean) => {
+    const number = ++draftNumber;
+    if (!wanted) {
+      if (draft.preview.status !== 'none') {
+        setDraft({ ...draft, preview: { status: 'none' } });
+        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
+      }
+      return;
+    }
+    setDraft({ ...draft, preview: { status: 'pending' } });
+    const outcome = await client.request({ type: 'preview', edit: draftEdit(draft) }, { replace: PREVIEW_TAG });
+    if (outcome.kind === 'ok') {
+      applyViewsOf(outcome.body);
+    }
+    const current = currentDraft();
+    if (number !== draftNumber || !current) {
+      return;
+    }
+    if (outcome.kind === 'ok' && outcome.body.type === 'part') {
+      setDraft({ ...current, preview: { status: 'shown', feature: previewedFeature(current, outcome.body.part) } });
+    } else if (outcome.kind === 'failed') {
+      setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });
+    } else if (outcome.kind === 'unavailable') {
+      notify('error', { kind: 'unavailable' });
+    }
+  };
+
+  const actions: AppActions = {
+    async start() {
+      store.setState({ connection: { status: 'connecting' } });
+      const outcome = await client.connect();
+      if (outcome.kind !== 'ok') {
+        return;
+      }
+      const content = client.autosave;
+      await sendPartChange(content === null ? { type: 'newPart' } : { type: 'openPart', content });
+    },
+
+    cancel() {
+      client.cancel();
+    },
+
+    async newPart() {
+      if (await sendPartChange({ type: 'newPart' })) {
+        store.setState({ selection: [], hover: null, mode: MODEL_MODE });
+      }
+    },
+
+    async savePart() {
+      const outcome = await send({ type: 'savePart' });
+      return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
+    },
+
+    async openPart(content) {
+      if (await sendPartChange({ type: 'openPart', content })) {
+        store.setState({ selection: [], hover: null, mode: MODEL_MODE });
+        notify('info', { kind: 'opened' });
+      }
+    },
+
+    edit(edit) {
+      return sendPartChange({ type: 'edit', edit });
+    },
+
+    async undo() {
+      await sendPartChange({ type: 'undo' });
+    },
+
+    async redo() {
+      await sendPartChange({ type: 'redo' });
+    },
+
+    select(names) {
+      store.setState({ selection: names });
+    },
+
+    toggleSelected(name) {
+      store.setState((state) => ({
+        selection: state.selection.includes(name)
+          ? state.selection.filter((selected) => selected !== name)
+          : [...state.selection, name],
+      }));
+    },
+
+    setHover(name) {
+      if (store.getState().hover !== name) {
+        store.setState({ hover: name });
+      }
+    },
+
+    beginFeature(spec, target, wanted) {
+      const draft: FeatureDraft = {
+        target,
+        insertAt: store.getState().part?.rollback ?? 0,
+        spec,
+        preview: { status: 'none' },
+      };
+      setDraft(draft);
+      store.setState({ selection: [], hover: null });
+      void preview(draft, wanted);
+    },
+
+    updateDraft(spec, wanted) {
+      const draft = currentDraft();
+      if (!draft) {
+        return;
+      }
+      const next = { ...draft, spec };
+      setDraft(next);
+      void preview(next, wanted);
+    },
+
+    async commitFeature() {
+      const draft = currentDraft();
+      if (!draft) {
+        return false;
+      }
+      draftNumber++;
+      if (draft.preview.status !== 'none') {
+        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
+      }
+      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft) });
+      if (!applied) {
+        setDraft({ ...draft, preview: { status: 'none' } });
+        return false;
+      }
+      store.setState({ mode: MODEL_MODE, selection: [], hover: null });
+      const created = draft.target === null ? store.getState().part?.features[draft.insertAt] : undefined;
+      if (draft.spec.type === 'sketch' && created) {
+        await openSketch(created.name);
+      }
+      return true;
+    },
+
+    async cancelFeature() {
+      const draft = currentDraft();
+      if (!draft) {
+        return;
+      }
+      draftNumber++;
+      store.setState({ mode: MODEL_MODE, selection: [], hover: null });
+      if (draft.preview.status !== 'none') {
+        await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
+      }
+    },
+
+    openSketch,
+
+    sketchOp,
+
+    applySketchActions(sketchActions) {
+      return runner.run(sketchActions, (op) => sketchOp(op));
+    },
+
+    ticket() {
+      return runner.ticket();
+    },
+
+    resolvedTicket(ticket) {
+      return runner.resolved(ticket);
+    },
+
+    dragPoint(point, target) {
+      return sketchOp({ type: 'drag', point, target }, { replace: DRAG_TAG });
+    },
+
+    undoSketch() {
+      return sendSketchStep({ type: 'undoSketch' });
+    },
+
+    redoSketch() {
+      return sendSketchStep({ type: 'redoSketch' });
+    },
+
+    finishSketch() {
+      return closeSketch({ type: 'finishSketch' });
+    },
+
+    cancelSketch() {
+      return closeSketch({ type: 'cancelSketch' });
+    },
+
+    dismissNotice(id) {
+      store.setState((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) }));
+    },
+  };
+
+  return {
+    store,
+    actions,
+    onModelView(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** The edit that applies a draft. */
+function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
+  return draft.target === null
+    ? { type: 'insert', spec: draft.spec }
+    : { type: 'replace', feature: draft.target, spec: draft.spec };
+}
+
+/**
+ * The previewed feature in the part of a preview: the feature with the draft's target name, or, for a new feature,
+ * the one at the position it was inserted.
+ */
+function previewedFeature(draft: FeatureDraft, part: Revived<PartView>): Revived<FeatureView> | null {
+  if (draft.target !== null) {
+    return part.features.find((feature) => feature.name === draft.target) ?? null;
+  }
+  return part.features[draft.insertAt] ?? null;
+}
