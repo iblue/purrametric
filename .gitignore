@@ -4,3 +4,4 @@ dist/
 *.tsbuildinfo
 test-results/
 playwright-report/
+app/apps/web/public/kernel/

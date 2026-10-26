@@ -12,15 +12,19 @@
   ],
   "scripts": {
     "generate": "npm run generate --workspace @purrametric/protocol",
-    "dev": "npm run dev --workspace @purrametric/web",
-    "build": "npm run build --workspace @purrametric/web",
+    "build:kernel": "node scripts/build-kernel.mjs",
+    "dev": "npm run build:kernel && npm run dev --workspace @purrametric/web",
+    "dev:native": "node scripts/dev-native.mjs",
+    "build": "npm run build:kernel && npm run build --workspace @purrametric/web",
     "typecheck": "tsc --build",
     "lint": "oxlint --type-aware --deny-warnings",
     "format": "prettier --check .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run format && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run format && npm run test",
+    "e2e": "npm run build:kernel && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.8",
