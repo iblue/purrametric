@@ -1,7 +1,7 @@
 // The public interface of the viewer: what the UI may ask of the 3D view. The viewer draws the model views the kernel
 // sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it knows nothing of React,
 // the store or the kernel's requests.
-import type { FrameView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlane, BasePlaneView, FrameView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 /** A point or direction in world coordinates, millimetres. */
 export type Vec3 = readonly [number, number, number];
@@ -12,14 +12,28 @@ export interface ScreenPoint {
   readonly y: number;
 }
 
-/** The kinds of objects the viewer can pick. */
-export type PickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve';
+/** The kinds of named objects of the model the viewer can pick. */
+export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve';
+
+/** The kinds of objects the viewer can pick: objects of the model, and the base planes. */
+export type PickKind = ModelPickKind | 'basePlane';
 
 /** What lies under the pointer. */
-export interface PickHit {
-  readonly kind: PickKind;
+export type PickHit = ModelHit | BasePlaneHit;
+
+/** A named object of the model under the pointer. */
+export interface ModelHit {
+  readonly kind: ModelPickKind;
   /** The object's name. For a sketch curve, the entity's name. */
   readonly name: NameId;
+  /** The point hit, in world coordinates. */
+  readonly point: Vec3;
+}
+
+/** A base plane under the pointer. Base planes are values of the kernel, not objects with names. */
+export interface BasePlaneHit {
+  readonly kind: 'basePlane';
+  readonly plane: BasePlane;
   /** The point hit, in world coordinates. */
   readonly point: Vec3;
 }
@@ -47,12 +61,15 @@ export interface ViewVisibility {
 /** Draws into the overlay, called on every frame the viewer renders. */
 export type OverlayPainter = (overlay: OverlayContext) => void;
 
-/** Drawing in world coordinates on the 2D overlay above the model. */
+/** Drawing on the 2D overlay above the model, at positions given in world or frame coordinates. */
 export interface OverlayContext {
   /** The canvas's 2D context, in CSS pixels. */
   readonly context: CanvasRenderingContext2D;
-  /** The screen position of a world point, or none if it lies behind the camera. */
-  project(point: Vec3): ScreenPoint | null;
+  /**
+   * The screen position of a point, or none if it lies behind the camera. The point is in the coordinates of
+   * `frame` if one is given (e.g. a sketch's own coordinates), else in world coordinates.
+   */
+  project(point: Vec3, frame?: FrameView): ScreenPoint | null;
 }
 
 /** The 3D view. One instance per canvas. */
@@ -67,8 +84,14 @@ export interface Viewer {
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */
   pick(at: ScreenPoint): PickHit | null;
-  /** The point where the ray through a screen position meets the plane z = 0 of a frame, or none if it is parallel. */
-  pointOnPlane(at: ScreenPoint, frame: FrameView): Vec3 | null;
+  /**
+   * The point where the ray through a screen position meets the plane z = 0 of a frame, in the frame's coordinates
+   * (z = 0), or none if the ray is parallel to the plane. The sketcher turns pointer positions into sketch coordinates
+   * with it.
+   */
+  pointInFrame(at: ScreenPoint, frame: FrameView): Vec3 | null;
+  /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
+  setBasePlanes(planes: readonly BasePlaneView[]): void;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
@@ -94,3 +117,6 @@ export interface ViewerCanvases {
   /** The 2D canvas above it for overlays. */
   readonly overlay: HTMLCanvasElement;
 }
+
+/** Creates the viewer on its canvases. Implemented by the viewer package. */
+export type CreateViewer = (canvases: ViewerCanvases) => Viewer;

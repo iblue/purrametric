@@ -10,7 +10,11 @@ export type RequestBody = { "type": "hello",
 /**
  * The UI's [`crate::PROTOCOL_VERSION`].
  */
-version: number, } | { "type": "newPart" } | { "type": "edit", 
+version: number, } | { "type": "newPart" } | { "type": "savePart" } | { "type": "openPart", 
+/**
+ * The content of a file written by [`RequestBody::SavePart`].
+ */
+content: string, } | { "type": "edit", 
 /**
  * The change.
  */

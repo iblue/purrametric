@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::{ErrorView, RequestError};
-use crate::feature::FeatureSpec;
+use crate::feature::{BasePlane, FeatureSpec};
 use crate::model::ModelView;
 use crate::name::{NameId, NameNode};
-use crate::sketch::{SketchOp, SketchView};
+use crate::sketch::{FrameView, SketchOp, SketchView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -36,6 +36,13 @@ pub enum RequestBody {
     },
     /// Replace the session's part by an empty one.
     NewPart,
+    /// Write the session's part in the kernel's file format.
+    SavePart,
+    /// Replace the session's part by one read from the kernel's file format and regenerate it.
+    OpenPart {
+        /// The content of a file written by [`RequestBody::SavePart`].
+        content: String,
+    },
     /// Change the part and regenerate.
     Edit {
         /// The change.
@@ -156,6 +163,13 @@ pub enum ReplyBody {
         version: u32,
         /// The version of the kernel's build, e.g. its commit, for bug reports.
         build: String,
+        /// The base planes a sketch can be placed on.
+        base_planes: Vec<BasePlaneView>,
+    },
+    /// The part in the kernel's file format. The UI stores it as it is; only the kernel reads it.
+    PartFile {
+        /// The content of the file.
+        content: String,
     },
     /// The part changed (or was regenerated); the views changed with it.
     Part {
@@ -222,4 +236,15 @@ pub enum FeatureStatus {
     },
     /// It was not computed: it is behind the rollback marker, or behind a failed feature.
     NotComputed,
+}
+
+/// A base plane with its coordinate system, for drawing and picking it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BasePlaneView {
+    /// Which plane.
+    pub plane: BasePlane,
+    /// Its coordinate system; the plane is z = 0.
+    pub frame: FrameView,
 }
