@@ -80,33 +80,39 @@ describe('hitTest', () => {
 describe('constraintsFor', () => {
   it('offers horizontal on lines and on two points', () => {
     expect(constraintsFor('horizontal', [LINE_1, 4], TEST_LOOKUP)).toEqual([
-      { type: 'horizontalLine', line: LINE_1 },
-      { type: 'horizontalLine', line: 4 },
+      { type: 'horizontalLine', line: { type: 'name', name: LINE_1 } },
+      { type: 'horizontalLine', line: { type: 'name', name: 4 } },
     ]);
-    expect(constraintsFor('vertical', [1, 3], TEST_LOOKUP)).toEqual([{ type: 'verticalPoints', a: 1, b: 3 }]);
+    expect(constraintsFor('vertical', [1, 3], TEST_LOOKUP)).toEqual([
+      { type: 'verticalPoints', a: { type: 'name', name: 1 }, b: { type: 'name', name: 3 } },
+    ]);
     expect(constraintsFor('horizontal', [1, LINE_1], TEST_LOOKUP)).toEqual([]);
   });
 
   it('offers relations of two lines only for two lines', () => {
     expect(constraintsFor('parallel', [LINE_1, 4], TEST_LOOKUP)).toEqual([
-      { type: 'parallel', lineA: LINE_1, lineB: 4 },
+      { type: 'parallel', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: 4 } },
     ]);
     expect(constraintsFor('perpendicular', [LINE_1], TEST_LOOKUP)).toEqual([]);
   });
 
   it('offers tangent for a line and a circle, equal radius for two round curves', () => {
     expect(constraintsFor('tangent', [LINE_1, 6], TEST_LOOKUP)).toEqual([
-      { type: 'tangent', curveA: LINE_1, curveB: 6 },
+      { type: 'tangent', curveA: { type: 'name', name: LINE_1 }, curveB: { type: 'name', name: 6 } },
     ]);
     expect(constraintsFor('tangent', [LINE_1, 4], TEST_LOOKUP)).toEqual([]);
-    expect(constraintsFor('equalRadius', [6, 8], TEST_LOOKUP)).toEqual([{ type: 'equalRadius', a: 6, b: 8 }]);
+    expect(constraintsFor('equalRadius', [6, 8], TEST_LOOKUP)).toEqual([
+      { type: 'equalRadius', a: { type: 'name', name: 6 }, b: { type: 'name', name: 8 } },
+    ]);
   });
 
   it('offers a point on a curve and fixing points', () => {
-    expect(constraintsFor('pointOnCurve', [3, 6], TEST_LOOKUP)).toEqual([{ type: 'pointOnCurve', point: 3, curve: 6 }]);
+    expect(constraintsFor('pointOnCurve', [3, 6], TEST_LOOKUP)).toEqual([
+      { type: 'pointOnCurve', point: { type: 'name', name: 3 }, curve: { type: 'name', name: 6 } },
+    ]);
     expect(constraintsFor('fix', [1, 2], TEST_LOOKUP)).toEqual([
-      { type: 'fix', point: 1 },
-      { type: 'fix', point: 2 },
+      { type: 'fix', point: { type: 'name', name: 1 } },
+      { type: 'fix', point: { type: 'name', name: 2 } },
     ]);
   });
 
@@ -142,8 +148,11 @@ describe('dimensionFor', () => {
       false,
     );
     expect(draft?.unit).toBe('angle');
-    expect(draft?.constraint).toMatchObject({ type: 'angle', lineA: LINE_1, lineB: 4 });
-    expect(draft?.constraint.type === 'angle' && draft.constraint.value).toBeCloseTo(Math.PI / 2);
+    expect(draft?.target).toMatchObject({
+      kind: 'new',
+      constraint: { type: 'angle', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: 4 } },
+    });
+    expect(draft?.value).toBeCloseTo(Math.PI / 2);
   });
 
   it('asks for more than a single line until the pick is complete', () => {

@@ -213,6 +213,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'viewport.label': '3D-Ansicht',
   'viewport.missing': 'In diesem Build gibt es keine 3D-Ansicht.',
+  'viewport.unavailable': 'Dieser Browser kann die 3D-Ansicht nicht zeigen (WebGL 2 fehlt oder ist abgeschaltet).',
 
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',
@@ -257,6 +258,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.redo': 'Wiederholen',
   'log.request.openSketch': 'Skizze öffnen',
   'log.request.editSketch': 'Skizze ändern',
+  'log.request.dragSketch': 'In der Skizze ziehen',
+  'log.request.endDrag': 'Ziehen beenden',
   'log.request.undoSketch': 'Rückgängig in der Skizze',
   'log.request.redoSketch': 'Wiederholen in der Skizze',
   'log.request.finishSketch': 'Skizze beenden',
@@ -277,6 +280,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.cancelled': 'Abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.crashed':
     'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
+  'notice.expired':
+    'Der Kernel kannte die Session nicht mehr. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
@@ -284,6 +289,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.badRequest': 'Der Kernel hat eine Anfrage nicht verstanden (ein Fehler der Anwendung).',
   'requestError.unsupported': 'Das kann der Kernel noch nicht ({code}).',
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
+  'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
   'unsupported.Feature.Fillet': 'Verrundungen kann der Kernel noch nicht bauen.',
 
@@ -291,6 +297,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'name.vertex': 'Ecke',
   'name.merged': 'Vereinigt',
   'name.ellipsis': '…',
+  'name.ambiguous': 'mehrdeutig',
   'name.unknown': 'Unbekannter Name {id}',
 
   'token.Sketch': 'Skizze',

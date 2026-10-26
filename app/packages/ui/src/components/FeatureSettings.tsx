@@ -1,7 +1,7 @@
 // The feature settings: the page of the feature being edited, or the page of the open sketch, or a hint when
 // neither is open.
 import type { FeatureDraft } from '@purrametric/store';
-import { sketchStatus } from '@purrametric/store';
+import { named, sketchStatus } from '@purrametric/store';
 
 import { commandById } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
@@ -165,9 +165,7 @@ function SketchPage() {
                   title={t('sketch.removeConstraint')}
                   aria-label={t('sketch.removeConstraint')}
                   onClick={() =>
-                    void app.actions.applySketchActions([
-                      { type: 'operation', op: { type: 'removeConstraint', constraint: constraint.name } },
-                    ])
+                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }])
                   }
                 >
                   {t('pm.removeSymbol')}

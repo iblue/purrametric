@@ -1,7 +1,6 @@
 // Access to the open sketch as the kernel sent it: its points, entities and constraints by name, and the points an
 // entity is built on.
 import type {
-  EntitySpec,
   NameId,
   Revived,
   SketchConstraintView,
@@ -9,7 +8,19 @@ import type {
   SketchPointView,
   SketchView,
 } from '@purrametric/protocol';
-import type { SketchPosition } from '@purrametric/store';
+import type { Op, SketchPosition } from '@purrametric/store';
+
+/** The geometry of an entity of the sketch as the kernel sends it, on the names of its points. */
+export type ViewGeometry = Revived<SketchEntityView>['geometry'];
+
+/** A constraint of the sketch as the kernel sends it, on names. */
+export type ViewConstraint = Revived<SketchConstraintView>['constraint'];
+
+/** The geometry of an entity in an operation, on references to its points. */
+export type OpGeometry = Extract<Op, { readonly type: 'addEntity' }>['geometry'];
+
+/** A constraint in an operation, on references. */
+export type OpConstraint = Extract<Op, { readonly type: 'addConstraint' }>['constraint'];
 
 /** The objects of a sketch by name. */
 export interface SketchLookup {
@@ -41,7 +52,7 @@ export function lookupSketch(sketch: Revived<SketchView>): SketchLookup {
 }
 
 /** The points an entity is built on, in the order of its geometry. */
-export function entityPoints(geometry: Revived<EntitySpec>): readonly NameId[] {
+export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
     case 'point':
       return [geometry.point];
@@ -55,6 +66,6 @@ export function entityPoints(geometry: Revived<EntitySpec>): readonly NameId[] {
 }
 
 /** The kinds of entities that are curves with a radius. */
-export function isRound(geometry: Revived<EntitySpec>): boolean {
+export function isRound(geometry: ViewGeometry): boolean {
   return geometry.type === 'circle' || geometry.type === 'arc';
 }

@@ -1,8 +1,9 @@
 // The geometric constraints the user adds to selected objects of the sketch: which kinds a selection allows, and the
 // constraints they make.
-import type { ConstraintSpec, NameId, Revived } from '@purrametric/protocol';
+import type { NameId } from '@purrametric/protocol';
+import { named } from '@purrametric/store';
 
-import { isRound, type SketchLookup } from './sketch-model';
+import { isRound, type OpConstraint, type SketchLookup } from './sketch-model';
 
 /** The constraints the sketcher offers on a selection. */
 export type ConstraintKind =
@@ -77,7 +78,7 @@ export function constraintsFor(
   kind: ConstraintKind,
   selection: readonly NameId[],
   lookup: SketchLookup,
-): readonly Revived<ConstraintSpec>[] {
+): readonly OpConstraint[] {
   const { points, lines, rounds, curves, other } = parts(selection, lookup);
   if (other || selection.length === 0) {
     return [];
@@ -92,7 +93,7 @@ export function constraintsFor(
     case 'perpendicular':
     case 'equalLength':
       return lines.length === 2 && selection.length === 2 && lineA !== undefined && lineB !== undefined
-        ? [{ type: kind, lineA, lineB }]
+        ? [{ type: kind, lineA: named(lineA), lineB: named(lineB) }]
         : [];
     case 'tangent': {
       const [curveA, curveB] = curves;
@@ -101,23 +102,23 @@ export function constraintsFor(
         rounds.length > 0 &&
         curveA !== undefined &&
         curveB !== undefined
-        ? [{ type: 'tangent', curveA, curveB }]
+        ? [{ type: 'tangent', curveA: named(curveA), curveB: named(curveB) }]
         : [];
     }
     case 'equalRadius': {
       const [roundA, roundB] = rounds;
       return rounds.length === 2 && selection.length === 2 && roundA !== undefined && roundB !== undefined
-        ? [{ type: 'equalRadius', a: roundA, b: roundB }]
+        ? [{ type: 'equalRadius', a: named(roundA), b: named(roundB) }]
         : [];
     }
     case 'pointOnCurve': {
       const [curve] = curves;
       return points.length === 1 && curves.length === 1 && point !== undefined && curve !== undefined
-        ? [{ type: 'pointOnCurve', point, curve }]
+        ? [{ type: 'pointOnCurve', point: named(point), curve: named(curve) }]
         : [];
     }
     case 'fix':
-      return points.length === selection.length ? points.map((fixed) => ({ type: 'fix', point: fixed })) : [];
+      return points.length === selection.length ? points.map((fixed) => ({ type: 'fix', point: named(fixed) })) : [];
   }
 }
 
@@ -125,13 +126,16 @@ function alignment(
   kind: 'horizontal' | 'vertical',
   points: readonly NameId[],
   lines: readonly NameId[],
-): readonly Revived<ConstraintSpec>[] {
+): readonly OpConstraint[] {
   const [a, b] = points;
   if (points.length === 2 && lines.length === 0 && a !== undefined && b !== undefined) {
-    return [{ type: kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints', a, b }];
+    return [{ type: kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints', a: named(a), b: named(b) }];
   }
   if (points.length === 0 && lines.length > 0) {
-    return lines.map((line) => ({ type: kind === 'horizontal' ? 'horizontalLine' : 'verticalLine', line }));
+    return lines.map((line) => ({
+      type: kind === 'horizontal' ? 'horizontalLine' : 'verticalLine',
+      line: named(line),
+    }));
   }
   return [];
 }

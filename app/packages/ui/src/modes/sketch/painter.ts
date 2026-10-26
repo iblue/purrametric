@@ -1,11 +1,12 @@
 // Draws the open sketch on the viewer's overlay: regions, entities, points, the labels of constraints and dimensions,
 // and the preview of the active tool. Drawing projects everything onto the screen, so the painter records the
 // projected sketch as the screen index that hit tests and snapping use.
-import type { ConstraintSpec, FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
+import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { isDimension, type ValueConstraint } from './dimensions';
+import type { ViewConstraint } from './sketch-model';
 import type { ScreenCurve, ScreenIndex, ScreenLabel, ScreenMidpoint, ScreenSketchPoint } from './screen-index';
 import type { Inference } from './snap';
 import type { PreviewArc, ToolPreview } from './tools';
@@ -54,7 +55,7 @@ export const ARC_STEPS_PER_TURN = 64;
 /** The texts the painter writes, from the translations. */
 export interface SketchLabels {
   /** The symbol of a geometric constraint, or none to draw no label. */
-  glyph(constraint: Revived<ConstraintSpec>): string | null;
+  glyph(constraint: ViewConstraint): string | null;
   /** The text of a dimension with its value and unit. */
   dimension(constraint: ValueConstraint): string;
   /** The symbol of an alignment with the anchor. */
@@ -64,7 +65,7 @@ export interface SketchLabels {
 /** What to draw. */
 export interface SketchPaint {
   readonly sketch: Revived<SketchView>;
-  readonly frame: FrameView;
+  readonly frame: Revived<FrameView>;
   readonly selection: ReadonlySet<NameId>;
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
@@ -232,7 +233,7 @@ function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly S
   const curveAt = new Map(
     curves.map((curve) => [curve.name, curve.screen[Math.floor(curve.screen.length / 2)] ?? null]),
   );
-  return (constraint: Revived<ConstraintSpec>): ScreenPoint | null => {
+  return (constraint: ViewConstraint): ScreenPoint | null => {
     const spots = constrainedNames(constraint)
       .map((name) => pointAt.get(name) ?? curveAt.get(name) ?? null)
       .filter((spot): spot is ScreenPoint => spot !== null);
@@ -246,7 +247,7 @@ function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly S
 }
 
 /** The names a constraint refers to: every field except its kind and its value. */
-function constrainedNames(constraint: Revived<ConstraintSpec>): readonly NameId[] {
+function constrainedNames(constraint: ViewConstraint): readonly NameId[] {
   return Object.entries(constraint)
     .filter(([key, value]) => key !== 'type' && key !== 'value' && typeof value === 'number')
     .map(([, value]) => Number(value));

@@ -15,16 +15,22 @@ import {
 export const MODEL_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex', 'region'];
 
 /** Hovering, shared by both controllers. */
-function hoverController({ app, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {
+function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {
   return {
     pickable,
     pointerMove(input: PointerInput) {
-      app.actions.setHover(hitName(viewer.pick(input.screen)));
+      const hit = viewer.pick(input.screen);
+      app.actions.setHover(hitName(hit));
+      const plane = hit?.kind === 'basePlane' ? hit.plane : null;
+      if (ui.getState().hoverPlane !== plane) {
+        ui.setState({ hoverPlane: plane });
+      }
     },
     pointerUp() {},
     doubleClick() {},
     pointerLeave() {
       app.actions.setHover(null);
+      ui.setState({ hoverPlane: null });
     },
     keyDown: () => false,
     paint() {},

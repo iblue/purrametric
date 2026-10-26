@@ -9,6 +9,7 @@
   "references": [
     { "path": "../../packages/kernel-client" },
     { "path": "../../packages/store" },
-    { "path": "../../packages/ui" }
+    { "path": "../../packages/ui" },
+    { "path": "../../packages/viewer" }
   ]
 }

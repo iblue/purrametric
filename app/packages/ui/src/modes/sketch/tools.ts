@@ -1,8 +1,10 @@
 // The sketcher's tools as small state machines: a tool turns pointer and key events into a new state and effects
-// (drawing actions for the kernel, a drag step, a selection, a dimension to type). Tools are pure: they never call
-// the store or the viewer, so that they are tested by feeding events.
-import type { NameId } from '@purrametric/protocol';
-import type { SketchAction, SketchPosition, SketchRef, Ticket } from '@purrametric/store';
+// (a batch of operations for the kernel, a drag step, a selection, a dimension to type). Tools are pure: they never
+// call the store or the viewer, so that they are tested by feeding events. Everything one gesture creates (a
+// rectangle with its constraints, a line with the relations its snaps implied) is one batch, one step of the
+// sketch's history.
+import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { DimensionDraft } from './dimensions';
@@ -32,30 +34,32 @@ export type ToolEvent =
   | { readonly type: 'up'; readonly input: ToolInput }
   | { readonly type: 'doubleClick'; readonly input: ToolInput }
   | { readonly type: 'escape' }
-  | { readonly type: 'enter' };
+  | { readonly type: 'enter' }
+  /** The tool's last batch was applied; `created` lists what each of its operations created. */
+  | { readonly type: 'applied'; readonly created: Revived<SketchView>['created'] }
+  /** The tool's last batch was refused, or no kernel answered. */
+  | { readonly type: 'refused' };
 
 /** What a tool asks for. */
 export type ToolEffect =
-  /** Run drawing actions on the sketch. */
-  | { readonly type: 'actions'; readonly actions: readonly SketchAction[] }
+  /**
+   * Apply a batch of operations to the sketch. The tool then gets `applied` or `refused` before any other event but
+   * pointer moves, so that it can refer to what the batch created.
+   */
+  | { readonly type: 'batch'; readonly ops: readonly Op[] }
   /** Pull a point towards a position (while dragging). */
   | { readonly type: 'drag'; readonly point: NameId; readonly target: SketchPosition }
+  /** End the drag: the sketch as dragged becomes a step of the history. */
+  | { readonly type: 'endDrag' }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
   /** Let the user type the value of a dimension. */
-  | {
-      readonly type: 'dimension';
-      readonly draft: DimensionDraft;
-      readonly at: ScreenPoint;
-      readonly replaces: NameId | null;
-    }
+  | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly at: ScreenPoint }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
 /** What a tool may read. */
 export interface ToolContext {
-  /** A new ticket for an object to create. */
-  readonly ticket: () => Ticket;
   /** Whether new entities are construction geometry. */
   readonly construction: boolean;
   readonly lookup: SketchLookup;
@@ -131,60 +135,35 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
   };
 }
 
-/** A snapped position with the actions that create its point, deferred until the tool commits. */
-export interface PlannedPoint {
-  readonly ref: SketchRef;
-  readonly position: SketchPosition;
-  /** The actions that create the point; empty if it exists (or an earlier commit creates it). */
-  readonly create: readonly SketchAction[];
-}
-
 /**
- * The point a snap stands for: the existing point it snapped to, or a new point with the relation to what it
- * snapped to (`Midpoint` on a line's middle, `PointOnCurve` on a curve).
+ * Adds the point a snap stands for to a batch and returns the reference to it: the existing point it snapped to, or
+ * a new point with the relation to what it snapped to (`Midpoint` on a line's middle, `PointOnCurve` on a curve).
  *
  * # Preconditions
  * None.
  */
-export function planPoint(snapped: Snap, context: ToolContext): PlannedPoint {
+export function pointRef(snapped: Snap, batch: SketchBatch): Ref {
   const { target, position } = snapped;
   if (target.kind === 'point') {
-    return { ref: { name: target.point }, position, create: [] };
+    return named(target.point);
   }
-  const ticket = context.ticket();
-  const add: SketchAction = { type: 'addPoint', ticket, position };
-  switch (target.kind) {
-    case 'midpoint':
-      return {
-        ref: ticket,
-        position,
-        create: [
-          add,
-          { type: 'addConstraint', constraint: { type: 'midpoint', point: ticket, line: { name: target.line } } },
-        ],
-      };
-    case 'curve':
-      return {
-        ref: ticket,
-        position,
-        create: [
-          add,
-          { type: 'addConstraint', constraint: { type: 'pointOnCurve', point: ticket, curve: { name: target.curve } } },
-        ],
-      };
-    case 'free':
-      return { ref: ticket, position, create: [add] };
+  const point = batch.add({ type: 'addPoint', position });
+  if (target.kind === 'midpoint') {
+    batch.add({ type: 'addConstraint', constraint: { type: 'midpoint', point, line: named(target.line) } });
+  } else if (target.kind === 'curve') {
+    batch.add({ type: 'addConstraint', constraint: { type: 'pointOnCurve', point, curve: named(target.curve) } });
   }
+  return point;
 }
 
-/** A new free point at a position. */
-export function freePoint(position: SketchPosition, context: ToolContext): PlannedPoint {
-  return planPoint({ position, target: { kind: 'free' }, inference: null }, context);
+/** Adds a new free point at a position to a batch. */
+export function freePoint(position: SketchPosition, batch: SketchBatch): Ref {
+  return batch.add({ type: 'addPoint', position });
 }
 
-/** The same point after its creation was committed: later actions refer to it without creating it again. */
-export function committed(point: PlannedPoint): PlannedPoint {
-  return { ...point, create: [] };
+/** The effect that sends a batch. */
+export function send(batch: SketchBatch): ToolEffect {
+  return { type: 'batch', ops: batch.ops };
 }
 
 /** Whether two positions coincide in the sketch: the same point, so nothing could be drawn between them. */

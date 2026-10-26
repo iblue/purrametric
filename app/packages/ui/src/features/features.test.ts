@@ -1,10 +1,11 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { createApp } from '@purrametric/store';
+import { createApp, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { matches, shortcutText } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
-import { dimensionActions } from '../components/DimensionEditor';
+import { dimensionBatch } from '../components/DimensionEditor';
+import type { DimensionDraft } from '../modes/sketch/dimensions';
 import { translate } from '../i18n/i18n';
 
 import { extentKind, withExtentKind } from './extrude-feature';
@@ -95,27 +96,28 @@ describe('the commands', () => {
     const press = { key: 'Z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
     expect(undo && matches(undo, press)).toBe(true);
     expect(undo && matches(undo, { ...press, ctrlKey: false })).toBe(false);
-    expect(undo && shortcutText(undo, (key) => translate('de', key))).toBe('Strg+Z');
+    expect(undo && shortcutText(undo, (key) => translate('de', key))).toBe(`${translate('de', 'key.ctrl')}+Z`);
   });
 });
 
-describe('dimensionActions', () => {
-  const draft = { constraint: { type: 'angle' as const, lineA: 1, lineB: 2, value: 0 }, unit: 'angle' as const };
+describe('dimensionBatch', () => {
+  const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0 };
+  const draft: DimensionDraft = { target: { kind: 'new', constraint: angle }, unit: 'angle', value: 0 };
 
   it('adds a dimension with the entered value in radians', () => {
-    const actions = dimensionActions({ draft, at: { x: 0, y: 0 }, replaces: null }, '90');
-    const constraint = actions?.[0]?.type === 'addConstraint' ? actions[0].constraint : null;
-    expect(
-      constraint?.type === 'spec' && constraint.constraint.type === 'angle' && constraint.constraint.value,
-    ).toBeCloseTo(Math.PI / 2);
+    const [op] = dimensionBatch(draft, '90') ?? [];
+    expect(op?.type === 'addConstraint' && op.constraint.type === 'angle' && op.constraint.value).toBeCloseTo(
+      Math.PI / 2,
+    );
   });
 
-  it('replaces a changed dimension and refuses what is no positive number', () => {
-    expect(dimensionActions({ draft, at: { x: 0, y: 0 }, replaces: 7 }, '45')?.[0]).toEqual({
-      type: 'operation',
-      op: { type: 'removeConstraint', constraint: 7 },
-    });
-    expect(dimensionActions({ draft, at: { x: 0, y: 0 }, replaces: null }, 'abc')).toBeNull();
-    expect(dimensionActions({ draft, at: { x: 0, y: 0 }, replaces: null }, '-1')).toBeNull();
+  it('sets the value of an existing dimension, which keeps its name', () => {
+    const existing: DimensionDraft = { target: { kind: 'existing', constraint: 7 }, unit: 'length', value: 3 };
+    expect(dimensionBatch(existing, '4,5')).toEqual([{ type: 'setValue', constraint: named(7), value: 4.5 }]);
+  });
+
+  it('refuses what is no positive number', () => {
+    expect(dimensionBatch(draft, 'abc')).toBeNull();
+    expect(dimensionBatch(draft, '-1')).toBeNull();
   });
 });

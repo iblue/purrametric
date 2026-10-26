@@ -10,17 +10,11 @@ import {
   type SketchView,
 } from '@purrametric/protocol';
 import { type App, createApp } from '@purrametric/store';
-import type {
-  CreateViewer,
-  OverlayContext,
-  OverlayPainter,
-  PickHit,
-  ScreenPoint,
-  Viewer,
-} from '@purrametric/viewer/api';
+import type { OverlayContext, OverlayPainter, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { render } from '@testing-library/react';
 
 import type { UiEnvironment } from '../commands/command';
+import type { ViewerFactory } from '../context';
 import { Shell } from './Shell';
 
 /** The names of the test part: Sketch 1 (10), Extrude 1 (11), a region (12), a face (13). */
@@ -93,10 +87,21 @@ export function answer(request: Request): ScriptedAnswer {
     case 'savePart':
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
     case 'openSketch':
-      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH } };
-    case 'editSketch':
-      // Every operation creates one object, named after the request so that names are unique.
-      return { kind: 'ok', body: { type: 'sketch', sketch: { ...SKETCH, created: [CREATED_NAMES + request.id] } } };
+      return {
+        kind: 'ok',
+        body: {
+          type: 'sketch',
+          sketch: SKETCH,
+          views: [{ kind: 'Base', reset: true, bodies: [], faces: [], removedFaces: [], sketches: [] }],
+        },
+      };
+    case 'editSketch': {
+      // Every operation creates one object, named after the request and the operation so that names are unique.
+      const created = body.ops.map((_, op) => [CREATED_NAMES * request.id + op]);
+      return { kind: 'ok', body: { type: 'sketch', sketch: { ...SKETCH, created }, views: [] } };
+    }
+    case 'dragSketch':
+    case 'endDrag':
     case 'finishSketch':
     case 'cancelSketch':
       return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
@@ -108,7 +113,7 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
     case 'undoSketch':
     case 'redoSketch':
-      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH } };
+      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [] } };
   }
 }
 
@@ -206,7 +211,9 @@ class ResizeObserverDouble {
 }
 
 /** Renders the frame on the scripted kernel, with a viewer double if asked for. */
-export function renderShell(options: { readonly viewer?: ViewerDouble; readonly languages?: readonly string[] } = {}) {
+export function renderShell(
+  options: { readonly viewer?: ViewerDouble | 'unavailable'; readonly languages?: readonly string[] } = {},
+) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
   if (!('ResizeObserver' in globalThis)) {
     Object.assign(globalThis, { ResizeObserver: ResizeObserverDouble });
@@ -216,7 +223,7 @@ export function renderShell(options: { readonly viewer?: ViewerDouble; readonly 
   const app: App = createApp({ transport, storage: null, now: () => clock++ });
   const environment = new EnvironmentDouble();
   const viewer = options.viewer;
-  const createViewer: CreateViewer | null = viewer ? () => viewer : null;
+  const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;
   const rendered = render(
     <Shell
       app={app}

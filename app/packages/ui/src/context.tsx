@@ -2,7 +2,7 @@
 // state, and the factory of the 3D view, with hooks to read them.
 import { type App, type AppState, nameText, type NameVocabulary } from '@purrametric/store';
 import type { NameId } from '@purrametric/protocol';
-import type { CreateViewer } from '@purrametric/viewer/api';
+import type { Viewer, ViewerCanvases } from '@purrametric/viewer/api';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -17,10 +17,16 @@ export interface UiContextValue {
   readonly app: App;
   readonly ui: StoreApi<UiState>;
   /** Creates the 3D view on its canvases, or none where no viewer is available. */
-  readonly createViewer: CreateViewer | null;
+  readonly createViewer: ViewerFactory | null;
   /** Files and questions of the browser. */
   readonly environment: UiEnvironment;
 }
+
+/**
+ * Creates the 3D view on its canvases, or returns none if the browser cannot run it (e.g. without WebGL 2). The
+ * composition adapts the viewer's own factory to it, so that the UI needs nothing of the viewer but its interface.
+ */
+export type ViewerFactory = (canvases: ViewerCanvases) => Viewer | null;
 
 const UiContext = createContext<UiContextValue | null>(null);
 

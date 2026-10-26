@@ -1,13 +1,12 @@
 // The labels the sketch painter writes, in a language: the symbols of constraints and alignments, and the values of
 // dimensions with their units.
-import type { ConstraintSpec, Revived } from '@purrametric/protocol';
-
 import { type Locale, type MessageKey, translate } from '../../i18n/i18n';
-import { displayValue, type ValueConstraint } from './dimensions';
+import { displayValue, unitOf, type ValueConstraint } from './dimensions';
+import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
 
 /** The key of the symbol of a geometric constraint, or none for a dimension. */
-function glyphKey(constraint: Revived<ConstraintSpec>): MessageKey | null {
+function glyphKey(constraint: ViewConstraint): MessageKey | null {
   switch (constraint.type) {
     case 'horizontalLine':
     case 'horizontalPoints':
@@ -80,7 +79,10 @@ export function sketchLabels(locale: Locale): SketchLabels {
       const key = glyphKey(constraint);
       return key === null ? null : translate(locale, key);
     },
-    dimension: (constraint) => translate(locale, dimensionKey(constraint), { value: displayValue(constraint) }),
+    dimension: (constraint) =>
+      translate(locale, dimensionKey(constraint), {
+        value: displayValue(unitOf(constraint.type), constraint.value),
+      }),
     inference: (kind) => translate(locale, kind === 'horizontal' ? 'glyph.horizontal' : 'glyph.vertical'),
   };
 }

@@ -2,10 +2,12 @@
 import type { NameId } from '@purrametric/protocol';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { type DimensionPick, dimensionFor, isDimension, unitOf } from './dimensions';
+import { named, SketchBatch } from '@purrametric/store';
+
+import { type DimensionPick, dimensionFor, existingDimension, isDimension } from './dimensions';
 import type { SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
-import { NO_PREVIEW, type SketchTool, type ToolEffect, type ToolStep } from './tools';
+import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
 
 /**
  * How far in pixels the pointer must move with the button held before a press on a point becomes a drag, so that a
@@ -32,7 +34,7 @@ function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint
   if (!spec || !isDimension(spec)) {
     return null;
   }
-  return { type: 'dimension', draft: { constraint: spec, unit: unitOf(spec) }, at, replaces: constraint };
+  return { type: 'dimension', draft: existingDimension(constraint, spec), at };
 }
 
 /**
@@ -48,6 +50,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       case 'escape':
         return { state: RELEASED, effects: [{ type: 'select', names: [], toggle: false }] };
       case 'enter':
+      case 'applied':
+      case 'refused':
         return { state, effects: [] };
       case 'down': {
         const { hit, toggle, screen } = event.input;
@@ -70,7 +74,7 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         };
       }
       case 'up':
-        return { state: RELEASED, effects: [] };
+        return { state: RELEASED, effects: state.dragging ? [{ type: 'endDrag' }] : [] };
       case 'doubleClick': {
         const { hit, screen } = event.input;
         const effect = hit?.kind === 'label' ? editDimension(hit.constraint, context.lookup, screen) : null;
@@ -94,12 +98,9 @@ export const TRIM_TOOL: SketchTool<null> = {
       return { state, effects: [] };
     }
     const { name, position } = event.input.hit;
-    return {
-      state,
-      effects: [
-        { type: 'actions', actions: [{ type: 'operation', op: { type: 'trim', entity: name, pick: position } }] },
-      ],
-    };
+    const batch = new SketchBatch();
+    batch.add({ type: 'trim', entity: named(name), pick: position });
+    return { state, effects: [send(batch)] };
   },
   preview: () => NO_PREVIEW,
   anchor: () => null,
@@ -120,12 +121,12 @@ function dimensionEffect(
   at: ScreenPoint,
 ): ToolEffect | null {
   const draft = dimensionFor(picks, lookup, complete);
-  return draft && { type: 'dimension', draft, at, replaces: null };
+  return draft && { type: 'dimension', draft, at };
 }
 
 /**
  * Dimensions what is picked: a circle's diameter or an arc's radius at once; a line's length on a click beside it
- * (or Enter); the distance of two points or of a point and a line; the angle of two lines, or their distance when
+ ; the distance of two points or of a point and a line; the angle of two lines, or their distance when
  * they are parallel. The value is then typed in an editor.
  */
 export const DIMENSION_TOOL: SketchTool<DimensionState> = {

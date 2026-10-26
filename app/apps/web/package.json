@@ -11,6 +11,7 @@
     "@purrametric/kernel-client": "*",
     "@purrametric/store": "*",
     "@purrametric/ui": "*",
+    "@purrametric/viewer": "*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

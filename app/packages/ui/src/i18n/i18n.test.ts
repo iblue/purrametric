@@ -40,14 +40,14 @@ describe('the dictionaries', () => {
 
 describe('translate', () => {
   it('replaces parameters and formats numbers for the language', () => {
-    expect(translate('en', 'tree.bodies', { count: 3 })).toBe('Bodies (3)');
+    expect(translate('en', 'tree.bodies', { count: 3 })).toBe(DICTIONARIES.en['tree.bodies'].replace('{count}', '3'));
     expect(translate('de', 'error.Parameter.LengthNotPositive', { n0: -2.5 })).toBe(
-      'Die Länge muss größer als 0 sein (sie ist -2,5 mm).',
+      DICTIONARIES.de['error.Parameter.LengthNotPositive'].replace('{n0}', '-2,5'),
     );
   });
 
   it('keeps a parameter without value visible', () => {
-    expect(translate('en', 'tree.bodies')).toBe('Bodies ({count})');
+    expect(translate('en', 'tree.bodies')).toBe(DICTIONARIES.en['tree.bodies']);
   });
 
   it('rounds to the shown digits', () => {
@@ -71,7 +71,9 @@ function nameOf(name: number): string {
 describe('errorText', () => {
   it('fills the objects and numbers of an error', () => {
     const error = { code: 'Sketch.NotOnEntity', objects: [3, 4], numbers: [], position: null };
-    expect(errorText('en', error, nameOf)).toBe('#3 does not lie on #4.');
+    expect(errorText('en', error, nameOf)).toBe(
+      DICTIONARIES.en['error.Sketch.NotOnEntity'].replace('{o0}', '#3').replace('{o1}', '#4'),
+    );
   });
 
   it('shows a code without a text', () => {
@@ -81,18 +83,19 @@ describe('errorText', () => {
 
   it('writes the refused requests', () => {
     expect(requestErrorText('en', { type: 'unsupported', code: 'Feature.Fillet' }, nameOf)).toBe(
-      'The kernel cannot build fillets yet.',
+      DICTIONARIES.en['unsupported.Feature.Fillet'],
     );
     expect(requestErrorText('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf)).toBe(
-      'Gerade nicht möglich (SketchOpen).',
+      DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),
     );
+    expect(requestErrorText('de', { type: 'sessionLost' }, nameOf)).toBe(DICTIONARIES.de['requestError.sessionLost']);
   });
 });
 
 describe('nameVocabulary', () => {
   it('translates tokens and shows unknown ones as they are', () => {
     const words = nameVocabulary('de');
-    expect(words.token('Extrude')).toBe('Extrusion');
+    expect(words.token('Extrude')).toBe(DICTIONARIES.de['token.Extrude']);
     expect(words.token('Hyperloft')).toBe('Hyperloft');
     expect(words.number(1000)).toBe('1000');
   });

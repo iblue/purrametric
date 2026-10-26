@@ -165,6 +165,8 @@ export function FeatureTree() {
           text={t(`plane.${plane}`)}
           depth={1}
           onClick={() => basePlane(plane)}
+          onPointerEnter={() => ui.setState({ hoverPlane: plane })}
+          onPointerLeave={() => ui.setState({ hoverPlane: null })}
           onDoubleClick={() => {
             if (modeKind === 'model') {
               openFeaturePage(app, ui, { type: 'sketch', placement: { type: 'base', plane }, flip: false }, null);

@@ -1,21 +1,21 @@
 // The tools that draw: line (as a chain), rectangle, circle, arc and point. Each collects clicks, shows what it will
-// create, and on the last click emits the actions that create the points, the entity and the relations the snaps
-// implied, in one run.
-import type { SketchAction, SketchPosition } from '@purrametric/store';
+// create, and on the last click emits one batch that creates the points, the entity and the relations the snaps
+// implied.
+import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
 
+import type { OpGeometry } from './sketch-model';
+import type { Snap } from './snap';
 import {
-  committed,
   freePoint,
   NO_PREVIEW,
-  planPoint,
-  type PlannedPoint,
+  pointRef,
   samePosition,
+  send,
   type SketchTool,
   type ToolContext,
   type ToolEvent,
   type ToolStep,
 } from './tools';
-import type { Snap } from './snap';
 
 /** A step that changes nothing. */
 function stay<S>(state: S): ToolStep<S> {
@@ -34,18 +34,27 @@ function snapOf(event: ToolEvent): Snap | null {
     : null;
 }
 
-/** The constraint for an alignment of a line's end with its start. */
-function alignment(snapped: Snap, line: SketchAction & { type: 'addEntity' }): SketchAction[] {
-  if (!snapped.inference || !line.ticket) {
-    return [];
-  }
-  const type = snapped.inference === 'horizontal' ? 'horizontalLine' : 'verticalLine';
-  return [{ type: 'addConstraint', constraint: { type, line: line.ticket } }];
+/** Adds an entity to a batch, as construction geometry if the context says so. */
+function addEntity(batch: SketchBatch, geometry: OpGeometry, context: ToolContext): Ref {
+  return batch.add({ type: 'addEntity', geometry, construction: context.construction });
 }
+
+/** Where the next segment of a line starts: a snap whose point the segment creates, or an existing point. */
+export type LineStart =
+  | { readonly kind: 'snap'; readonly snap: Snap }
+  /**
+   * A point that exists, or that the batch in flight creates (`ref` refers into it until `applied` names it).
+   */
+  | { readonly kind: 'point'; readonly ref: Ref; readonly position: SketchPosition };
 
 /** The state of the line tool: the start of the next segment, if one is placed. */
 export interface LineState {
-  readonly start: PlannedPoint | null;
+  readonly start: LineStart | null;
+}
+
+/** The position a line starts at. */
+function startPosition(start: LineStart): SketchPosition {
+  return start.kind === 'snap' ? start.snap.position : start.position;
 }
 
 /**
@@ -57,32 +66,50 @@ export const LINE_TOOL: SketchTool<LineState> = {
   id: 'line',
   initial: () => ({ start: null }),
   handle(state, event, context) {
-    if (event.type === 'escape') {
-      return escape(state.start !== null, { start: null });
+    switch (event.type) {
+      case 'escape':
+        return escape(state.start !== null, { start: null });
+      case 'enter':
+      case 'doubleClick':
+      case 'refused':
+        return stay({ start: null });
+      case 'applied': {
+        const start = state.start;
+        if (start?.kind !== 'point') {
+          return stay(state);
+        }
+        const ref = resolveRef(start.ref, event.created);
+        return stay({ start: ref ? { ...start, ref } : null });
+      }
+      case 'move':
+      case 'up':
+        return stay(state);
+      case 'down':
+        break;
     }
-    if (event.type === 'enter' || event.type === 'doubleClick') {
-      return stay({ start: null });
-    }
-    const snapped = snapOf(event);
-    if (event.type !== 'down' || !snapped) {
+    const snapped = event.input.snap;
+    if (!snapped) {
       return stay(state);
     }
     if (!state.start) {
-      return stay({ start: planPoint(snapped, context) });
+      return stay({ start: { kind: 'snap', snap: snapped } });
     }
-    if (samePosition(state.start.position, snapped.position)) {
+    if (samePosition(startPosition(state.start), snapped.position)) {
       return stay(state);
     }
-    const end = planPoint(snapped, context);
-    const line = {
-      type: 'addEntity',
-      ticket: context.ticket(),
-      geometry: { type: 'line', start: state.start.ref, end: end.ref },
-      construction: context.construction,
-    } as const;
-    const actions = [...state.start.create, ...end.create, line, ...alignment(snapped, line)];
+    const batch = new SketchBatch();
+    const start = state.start.kind === 'snap' ? pointRef(state.start.snap, batch) : state.start.ref;
+    const end = pointRef(snapped, batch);
+    const line = addEntity(batch, { type: 'line', start, end }, context);
+    if (snapped.inference) {
+      const type = snapped.inference === 'horizontal' ? 'horizontalLine' : 'verticalLine';
+      batch.add({ type: 'addConstraint', constraint: { type, line } });
+    }
     const closes = snapped.target.kind === 'point';
-    return { state: { start: closes ? null : committed(end) }, effects: [{ type: 'actions', actions }] };
+    return {
+      state: { start: closes ? null : { kind: 'point', ref: end, position: snapped.position } },
+      effects: [send(batch)],
+    };
   },
   preview(state, cursor) {
     if (!state.start || !cursor) {
@@ -90,11 +117,11 @@ export const LINE_TOOL: SketchTool<LineState> = {
     }
     return {
       ...NO_PREVIEW,
-      segments: [[state.start.position, cursor.position]],
+      segments: [[startPosition(state.start), cursor.position]],
       inference: cursor.inference && { kind: cursor.inference, at: cursor.position },
     };
   },
-  anchor: (state) => state.start?.position ?? null,
+  anchor: (state) => (state.start ? startPosition(state.start) : null),
 };
 
 /** The state of the rectangle tool: the first corner, if placed. */
@@ -131,30 +158,22 @@ export const RECTANGLE_TOOL: SketchTool<CornerState> = {
     if (a[0] === c[0] || a[1] === c[1]) {
       return stay(state);
     }
-    const pa = planPoint(state.corner, context);
-    const pb = freePoint(b, context);
-    const pc = planPoint(snapped, context);
-    const pd = freePoint(d, context);
+    const batch = new SketchBatch();
+    const pa = pointRef(state.corner, batch);
+    const pb = freePoint(b, batch);
+    const pc = pointRef(snapped, batch);
+    const pd = freePoint(d, batch);
     const sides = [
       [pa, pb, 'horizontalLine'],
       [pb, pc, 'verticalLine'],
       [pc, pd, 'horizontalLine'],
       [pd, pa, 'verticalLine'],
     ] as const;
-    const actions: SketchAction[] = [...pa.create, ...pb.create, ...pc.create, ...pd.create];
     for (const [from, to, type] of sides) {
-      const ticket = context.ticket();
-      actions.push(
-        {
-          type: 'addEntity',
-          ticket,
-          geometry: { type: 'line', start: from.ref, end: to.ref },
-          construction: context.construction,
-        },
-        { type: 'addConstraint', constraint: { type, line: ticket } },
-      );
+      const line = addEntity(batch, { type: 'line', start: from, end: to }, context);
+      batch.add({ type: 'addConstraint', constraint: { type, line } });
     }
-    return { state: { corner: null }, effects: [{ type: 'actions', actions }] };
+    return { state: { corner: null }, effects: [send(batch)] };
   },
   preview(state, cursor) {
     if (!state.corner || !cursor) {
@@ -203,24 +222,16 @@ export const CIRCLE_TOOL: SketchTool<CenterState> = {
     if (radius === 0) {
       return stay(state);
     }
-    const center = planPoint(state.center, context);
-    const ticket = context.ticket();
-    const actions: SketchAction[] = [
-      ...center.create,
-      {
-        type: 'addEntity',
-        ticket,
-        geometry: { type: 'circle', center: center.ref, radius },
-        construction: context.construction,
-      },
-    ];
+    const batch = new SketchBatch();
+    const center = pointRef(state.center, batch);
+    const circle = addEntity(batch, { type: 'circle', center, radius }, context);
     if (snapped.target.kind === 'point') {
-      actions.push({
+      batch.add({
         type: 'addConstraint',
-        constraint: { type: 'pointOnCurve', point: { name: snapped.target.point }, curve: ticket },
+        constraint: { type: 'pointOnCurve', point: named(snapped.target.point), curve: circle },
       });
     }
-    return { state: { center: null }, effects: [{ type: 'actions', actions }] };
+    return { state: { center: null }, effects: [send(batch)] };
   },
   preview(state, cursor) {
     if (!state.center || !cursor) {
@@ -308,26 +319,16 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     const centre = state.center.position;
     const radius = distance(centre, state.start.position);
     const from = angleAround(centre, state.start.position);
-    const center = planPoint(state.center, context);
-    const start = planPoint(state.start, context);
+    const batch = new SketchBatch();
+    const center = pointRef(state.center, batch);
+    const start = pointRef(state.start, batch);
     const end =
       snapped.target.kind === 'point'
-        ? planPoint(snapped, context)
-        : freePoint(onCircle(centre, radius, from + moved.sweep), context);
-    const mid = freePoint(onCircle(centre, radius, from + moved.sweep / 2), context);
-    const actions: SketchAction[] = [
-      ...center.create,
-      ...start.create,
-      ...end.create,
-      ...mid.create,
-      {
-        type: 'addEntity',
-        ticket: context.ticket(),
-        geometry: { type: 'arc', center: center.ref, start: start.ref, mid: mid.ref, end: end.ref },
-        construction: context.construction,
-      },
-    ];
-    return { state: NO_ARC, effects: [{ type: 'actions', actions }] };
+        ? pointRef(snapped, batch)
+        : freePoint(onCircle(centre, radius, from + moved.sweep), batch);
+    const mid = freePoint(onCircle(centre, radius, from + moved.sweep / 2), batch);
+    addEntity(batch, { type: 'arc', center, start, mid, end }, context);
+    return { state: NO_ARC, effects: [send(batch)] };
   },
   preview(state, cursor) {
     if (!state.center || !cursor) {
@@ -352,7 +353,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
 export const POINT_TOOL: SketchTool<null> = {
   id: 'point',
   initial: () => null,
-  handle(state, event, context: ToolContext) {
+  handle(state, event, context) {
     if (event.type === 'escape') {
       return { state, effects: [{ type: 'exitTool' }] };
     }
@@ -360,17 +361,9 @@ export const POINT_TOOL: SketchTool<null> = {
     if (event.type !== 'down' || !snapped) {
       return stay(state);
     }
-    const point = planPoint(snapped, context);
-    const actions: SketchAction[] = [
-      ...point.create,
-      {
-        type: 'addEntity',
-        ticket: null,
-        geometry: { type: 'point', point: point.ref },
-        construction: context.construction,
-      },
-    ];
-    return { state, effects: [{ type: 'actions', actions }] };
+    const batch = new SketchBatch();
+    addEntity(batch, { type: 'point', point: pointRef(snapped, batch) }, context);
+    return { state, effects: [send(batch)] };
   },
   preview: (_state, cursor) => (cursor ? { ...NO_PREVIEW, points: [cursor.position] } : NO_PREVIEW),
   anchor: () => null,

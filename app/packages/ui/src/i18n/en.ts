@@ -209,6 +209,7 @@ export const en = {
 
   'viewport.label': '3D view',
   'viewport.missing': 'No 3D view is available in this build.',
+  'viewport.unavailable': 'This browser cannot show the 3D view (WebGL 2 is missing or disabled).',
 
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',
@@ -253,6 +254,8 @@ export const en = {
   'log.request.redo': 'Redo',
   'log.request.openSketch': 'Open sketch',
   'log.request.editSketch': 'Edit sketch',
+  'log.request.dragSketch': 'Drag in sketch',
+  'log.request.endDrag': 'End drag',
   'log.request.undoSketch': 'Undo in sketch',
   'log.request.redoSketch': 'Redo in sketch',
   'log.request.finishSketch': 'Finish sketch',
@@ -272,6 +275,7 @@ export const en = {
 
   'notice.cancelled': 'Cancelled. The part was restored from its last saved state.',
   'notice.crashed': 'The kernel stopped with an internal error. The part was restored from its last saved state.',
+  'notice.expired': 'The kernel no longer knew the session. The part was restored from its last saved state.',
   'notice.unreachable': 'The kernel cannot be reached.',
   'notice.unavailable': 'The kernel did not answer usably.',
   'notice.opened': 'Part opened.',
@@ -279,6 +283,7 @@ export const en = {
   'requestError.badRequest': 'The kernel did not understand a request (an error of the application).',
   'requestError.unsupported': 'The kernel cannot do this yet ({code}).',
   'requestError.wrongState': 'Not possible right now ({code}).',
+  'requestError.sessionLost': 'The kernel no longer knows the session.',
   'requestError.internal': 'Internal error of the kernel: {error}',
   'unsupported.Feature.Fillet': 'The kernel cannot build fillets yet.',
 
@@ -286,6 +291,7 @@ export const en = {
   'name.vertex': 'Vertex',
   'name.merged': 'Merged',
   'name.ellipsis': '…',
+  'name.ambiguous': 'ambiguous',
   'name.unknown': 'Unknown name {id}',
 
   'token.Sketch': 'Sketch',

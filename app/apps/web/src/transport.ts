@@ -32,7 +32,10 @@ export function transportKind(search: string): TransportKind {
  */
 export function createTransport(search: string): Transport {
   if (transportKind(search) === 'http') {
-    return new HttpTransport((url, init) => fetch(url, init), crypto.randomUUID());
+    return new HttpTransport(
+      (url, init) => fetch(url, init),
+      () => crypto.randomUUID(),
+    );
   }
   return new WorkerTransport(createKernelWorker, WASM_URL);
 }

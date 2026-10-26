@@ -1,7 +1,7 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
 import type { FeatureView, Revived } from '@purrametric/protocol';
-import { type AppState, isReady, type SketchAction } from '@purrametric/store';
+import { type AppState, isReady, named, type Op } from '@purrametric/store';
 
 import { newExtrude } from '../features/extrude-feature';
 import { newFillet } from '../features/fillet-feature';
@@ -13,7 +13,6 @@ import { CONSTRAINT_KINDS, type ConstraintKind, constraintsFor } from '../modes/
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
-import { frameForViewer } from '../viewer-values';
 import { type Command, type CommandContext, ctrl, DELETE_KEY, key, type Shortcut } from './command';
 
 /**
@@ -207,28 +206,26 @@ const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
     ...CONSTRAINT_LOOK[kind],
     enabled: (context) => inSketch(context) && selectionConstraints(kind, context).length > 0,
     run(context) {
-      const actions = selectionConstraints(kind, context).map((constraint) => ({
-        type: 'addConstraint' as const,
-        constraint: { type: 'spec' as const, constraint },
-      }));
-      void context.app.actions.applySketchActions(actions);
+      // All constraints of one command are one batch: one step of the sketch's history.
+      const ops = selectionConstraints(kind, context).map((constraint): Op => ({ type: 'addConstraint', constraint }));
+      void context.app.actions.editSketch(ops);
     },
   }),
 );
 
 /** The entities and constraints of the open sketch among the selection, which can be deleted. */
-function deletable({ state }: CommandContext): readonly SketchAction[] {
+function deletable({ state }: CommandContext): readonly Op[] {
   const sketch = state.sketch;
   if (!sketch) {
     return [];
   }
   const lookup = lookupSketch(sketch);
-  return state.selection.flatMap((name): SketchAction[] => {
+  return state.selection.flatMap((name): Op[] => {
     if (lookup.entity(name)) {
-      return [{ type: 'operation', op: { type: 'removeEntity', entity: name } }];
+      return [{ type: 'removeEntity', entity: named(name) }];
     }
     if (lookup.constraint(name)) {
-      return [{ type: 'operation', op: { type: 'removeConstraint', constraint: name } }];
+      return [{ type: 'removeConstraint', constraint: named(name) }];
     }
     return [];
   });
@@ -277,7 +274,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     tip: 'tip.deleteSelection',
     shortcut: key(DELETE_KEY),
     enabled: (context) => inSketch(context) && deletable(context).length > 0,
-    run: (context) => void context.app.actions.applySketchActions(deletable(context)),
+    run: (context) => void context.app.actions.editSketch(deletable(context)),
   }),
 ];
 
@@ -396,7 +393,7 @@ const VIEW_COMMANDS: readonly Command[] = [
     enabled: (context) => context.viewer !== null && inSketch(context),
     run({ viewer, state }) {
       if (viewer && state.sketch) {
-        viewer.lookAt(frameForViewer(state.sketch.frame));
+        viewer.lookAt(state.sketch.frame);
       }
     },
   }),

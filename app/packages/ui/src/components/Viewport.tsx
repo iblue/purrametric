@@ -21,7 +21,6 @@ import { withFeature } from '../features/registry';
 import { createController } from '../modes/create-controller';
 import type { ModeController, PointerInput } from '../modes/controller';
 import { sketchLabels } from '../modes/sketch/labels';
-import { basePlanesForViewer, frameForViewer } from '../viewer-values';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
@@ -55,12 +54,17 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
       return;
     }
     const created = createViewer({ model, overlay });
+    if (!created) {
+      ui.setState({ viewerUnavailable: true });
+      return;
+    }
     created.enableNavigation();
     const views = app.store.getState().views;
     for (const kind of VIEW_KINDS) {
       created.applyModelView(fullModelView(kind, views[kind]));
     }
     const unsubscribe = app.onModelView((view) => created.applyModelView(view));
+    // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
     created.showStandardView('isometric');
@@ -83,6 +87,7 @@ function useViewerState(viewer: Viewer | null) {
   const hover = useAppState((state) => state.hover);
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
+  const hoverPlane = useUi((state) => state.hoverPlane);
   const errorObjects = useMemo(() => {
     if (mode.kind !== 'editFeature' || mode.draft.preview.status !== 'shown') {
       return [];
@@ -93,23 +98,27 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setVisibility(viewChoice(mode));
   }, [viewer, mode]);
+  const placedOn = useMemo(() => {
+    const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
+    return spec?.type === 'sketch' && spec.placement.type === 'base' ? [spec.placement.plane] : [];
+  }, [mode]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
-      { emphasis: 'selected', names: [...selection] },
+      { emphasis: 'selected', names: [...selection], basePlanes: placedOn },
       { emphasis: 'error', names: [...errorObjects] },
-      { emphasis: 'hover', names: hover === null ? [] : [hover] },
+      { emphasis: 'hover', names: hover === null ? [] : [hover], basePlanes: hoverPlane === null ? [] : [hoverPlane] },
     ];
     viewer?.setEmphasis(sets);
-  }, [viewer, selection, hover, errorObjects]);
+  }, [viewer, selection, hover, hoverPlane, errorObjects, placedOn]);
   useEffect(() => {
     const planes = connection.status === 'ready' ? connection.basePlanes : [];
-    viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? basePlanesForViewer(planes) : []);
+    viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? planes : []);
   }, [viewer, connection, basePlanesShown, mode.kind]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const frame = app.store.getState().sketch?.frame;
     if (viewer && sketchFeature !== null && frame) {
-      viewer.lookAt(frameForViewer(frame));
+      viewer.lookAt(frame);
     }
   }, [viewer, sketchFeature, app]);
 }
@@ -247,10 +256,47 @@ function Hud() {
   );
 }
 
+/**
+ * How far in pixels the pointer may move between pressing and releasing the right button for the release to open the
+ * context menu; farther, the right button pans the view. As far as a press on a point may shake before it drags.
+ */
+export const MENU_CLICK_PX = 3;
+
+/** The right mouse button, which pans the view and opens the context menu. */
+const SECONDARY_BUTTON = 2;
+
+/**
+ * Opens the context menu of the view on a release of the right button that did not move: the viewer's navigation
+ * pans with a right drag and suppresses the browser's context menu on the overlay.
+ */
+function useContextMenu() {
+  const { ui } = useUiContext();
+  const pressed = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  return {
+    down(event: ReactPointerEvent) {
+      if (event.button === SECONDARY_BUTTON) {
+        pressed.current = { x: event.clientX, y: event.clientY };
+      }
+    },
+    up(event: ReactPointerEvent) {
+      const start = pressed.current;
+      if (event.button !== SECONDARY_BUTTON || !start) {
+        return;
+      }
+      pressed.current = null;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= MENU_CLICK_PX) {
+        ui.setState({ menu: { at: { x: event.clientX, y: event.clientY }, commands: VIEW_MENU } });
+      }
+    },
+  };
+}
+
 /** The viewport. */
 export function Viewport() {
   const t = useTranslate();
-  const { ui, createViewer } = useUiContext();
+  const { createViewer } = useUiContext();
+  const menu = useContextMenu();
+  const unavailable = useUi((state) => state.viewerUnavailable);
   const [model, setModel] = useState<HTMLCanvasElement | null>(null);
   const [overlay, setOverlay] = useState<HTMLCanvasElement | null>(null);
   const viewer = useViewer(model, overlay);
@@ -264,17 +310,21 @@ export function Viewport() {
       <canvas
         className="overlay"
         ref={setOverlay}
-        onPointerDown={(event) => controller.current?.pointerDown(pointerInput(event))}
+        onPointerDown={(event) => {
+          menu.down(event);
+          controller.current?.pointerDown(pointerInput(event));
+        }}
         onPointerMove={(event) => controller.current?.pointerMove(pointerInput(event))}
-        onPointerUp={(event) => controller.current?.pointerUp(pointerInput(event))}
+        onPointerUp={(event) => {
+          controller.current?.pointerUp(pointerInput(event));
+          menu.up(event);
+        }}
         onPointerLeave={() => controller.current?.pointerLeave()}
         onDoubleClick={(event) => controller.current?.doubleClick(pointerInput(event))}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          ui.setState({ menu: { at: { x: event.clientX, y: event.clientY }, commands: VIEW_MENU } });
-        }}
+        onContextMenu={(event) => event.preventDefault()}
       />
       {!createViewer && <div className="viewport-missing">{t('viewport.missing')}</div>}
+      {unavailable && <div className="viewport-missing">{t('viewport.unavailable')}</div>}
       <Hud />
       <Confirm />
       <ConnectionBanner />

@@ -28,6 +28,7 @@ export function nameVocabulary(locale: Locale): NameVocabulary {
     vertex: translate(locale, 'name.vertex'),
     merged: translate(locale, 'name.merged'),
     ellipsis: translate(locale, 'name.ellipsis'),
+    ambiguous: translate(locale, 'name.ambiguous'),
     unknown: (id) => translate(locale, 'name.unknown', { id: String(id) }),
     // Numbers of names are counters, written without grouping (Line 1000, not Line 1.000).
     number: (value) => String(value),

@@ -2,9 +2,9 @@
 // hit-tested against the sketch as drawn), carries out the tool's effects through the store, and draws the sketch
 // with the tool's preview on the overlay.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import type { Op } from '@purrametric/store';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
-import { frameForViewer } from '../../viewer-values';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import { paintSketch } from './painter';
@@ -26,10 +26,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let index: ScreenIndex = EMPTY_INDEX;
   let cursor: Snap | null = null;
   let lookup: SketchLookup | null = null;
+  /** Whether the tool's last batch is still on its way; the tool waits for its answer before the next events. */
+  let inFlight = false;
+  /** The events (but pointer moves) that arrived while a batch was on its way, in order. */
+  const waiting: ToolEvent[] = [];
 
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
       tool = createTool(state.sketchTool);
+      waiting.length = 0;
       cursor = null;
       viewer.requestRender();
     }
@@ -50,10 +55,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return lookup;
   };
 
-  const toSketchOf = (open: Revived<SketchView>): ToSketch => {
-    const frame = frameForViewer(open.frame);
-    return (at: ScreenPoint) => viewer.pointInFrame(at, frame);
-  };
+  const toSketchOf =
+    (open: Revived<SketchView>): ToSketch =>
+    (at: ScreenPoint) =>
+      viewer.pointInFrame(at, open.frame);
 
   const input = (pointer: PointerInput, open: Revived<SketchView>): ToolInput => {
     const toSketch = toSketchOf(open);
@@ -67,7 +72,6 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   const context = (open: Revived<SketchView>): ToolContext => ({
-    ticket: () => app.actions.ticket(),
     construction: ui.getState().construction,
     lookup: lookupOf(open),
   });
@@ -75,17 +79,20 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const apply = (effects: readonly ToolEffect[]) => {
     for (const effect of effects) {
       switch (effect.type) {
-        case 'actions':
-          void app.actions.applySketchActions(effect.actions);
+        case 'batch':
+          sendBatch(effect.ops);
           break;
         case 'drag':
           void app.actions.dragPoint(effect.point, effect.target);
+          break;
+        case 'endDrag':
+          void app.actions.endDrag();
           break;
         case 'select':
           select(effect.names, effect.toggle);
           break;
         case 'dimension':
-          ui.setState({ dimension: { draft: effect.draft, at: effect.at, replaces: effect.replaces } });
+          ui.setState({ dimension: { draft: effect.draft, at: effect.at } });
           break;
         case 'exitTool':
           ui.setState({ sketchTool: 'select' });
@@ -105,10 +112,45 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     }
   };
 
-  const send = (event: ToolEvent) => {
+  /** Hands an event to the tool now. */
+  const deliver = (event: ToolEvent) => {
     const open = sketch();
     if (open) {
       apply(tool.handle(event, context(open)));
+    }
+  };
+
+  /** Hands an event to the tool, or keeps it until the batch on its way is answered (moves only update the view). */
+  const dispatch = (event: ToolEvent) => {
+    if (inFlight && event.type !== 'move') {
+      waiting.push(event);
+      return;
+    }
+    deliver(event);
+  };
+
+  /** Sends the tool's batch and tells the tool how it went, before the events that waited for it. */
+  const sendBatch = (ops: readonly Op[]) => {
+    inFlight = true;
+    const sender = tool;
+    void app.actions.editSketch(ops).then((result) => {
+      inFlight = false;
+      if (tool === sender) {
+        deliver(result.kind === 'ok' ? { type: 'applied', created: result.sketch.created } : { type: 'refused' });
+      }
+      flush();
+    });
+  };
+
+  /** Delivers the events that waited, until one of them sends a batch again. */
+  const flush = () => {
+    if (inFlight) {
+      return;
+    }
+    const next = waiting.shift();
+    if (next) {
+      deliver(next);
+      flush();
     }
   };
 
@@ -124,7 +166,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const hit = toolInput.hit;
       app.actions.setHover(hit === null ? null : hit.kind === 'label' ? hit.constraint : hit.name);
     }
-    apply(tool.handle({ type, input: toolInput }, context(open)));
+    dispatch({ type, input: toolInput });
   };
 
   return {
@@ -149,11 +191,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     },
     keyDown(key: KeyInput) {
       if (key.key === 'Escape') {
-        send({ type: 'escape' });
+        dispatch({ type: 'escape' });
         return true;
       }
       if (key.key === 'Enter') {
-        send({ type: 'enter' });
+        dispatch({ type: 'enter' });
         return true;
       }
       return false;
@@ -167,7 +209,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const state = app.store.getState();
       index = paintSketch(overlay, {
         sketch: open,
-        frame: frameForViewer(open.frame),
+        frame: open.frame,
         selection: new Set(state.selection),
         hover: state.hover,
         preview: tool.preview(cursor),

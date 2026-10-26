@@ -1,18 +1,31 @@
 // Dimensions of the sketch: which constraint a pick of points and entities asks for, and its current value to start
 // the input with. The values are measured on the solved sketch the kernel sent, only to prefill the editor, so that
 // accepting the proposed value changes nothing; the kernel solves with whatever value the user enters.
-import type { ConstraintSpec, NameId, Revived } from '@purrametric/protocol';
-import type { SketchPosition } from '@purrametric/store';
+import type { NameId } from '@purrametric/protocol';
+import { named, type Op, type SketchPosition } from '@purrametric/store';
 
-import type { SketchLookup } from './sketch-model';
+import type { OpConstraint, SketchLookup, ViewConstraint } from './sketch-model';
 
 /** How a dimension's value is entered: millimetres, or degrees (radians on the wire). */
 export type DimensionUnit = 'length' | 'angle';
 
-/** A dimension about to be added or changed: the constraint with its proposed value. */
+/** A dimension of the sketch as the kernel sends it. */
+export type ValueConstraint = Extract<ViewConstraint, { readonly value: number }>;
+
+/** A dimension in an operation, on references. */
+export type NewDimension = Extract<OpConstraint, { readonly value: number }>;
+
+/** What a dimension being typed applies to: a new dimension, or the value of an existing one. */
+export type DimensionTarget =
+  | { readonly kind: 'new'; readonly constraint: NewDimension }
+  | { readonly kind: 'existing'; readonly constraint: NameId };
+
+/** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
-  readonly constraint: Revived<ConstraintSpec>;
+  readonly target: DimensionTarget;
   readonly unit: DimensionUnit;
+  /** The current value on the wire: millimetres or radians. */
+  readonly value: number;
 }
 
 /** A point or an entity picked for a dimension. */
@@ -26,32 +39,43 @@ export type DimensionPick =
  */
 export const PARALLEL_SINE = 1e-3;
 
-/** The constraints that carry a value, i.e. dimensions. */
-export type ValueConstraint = Extract<Revived<ConstraintSpec>, { readonly value: number }>;
-
 /** Whether a constraint is a dimension. */
-export function isDimension(constraint: Revived<ConstraintSpec>): constraint is ValueConstraint {
+export function isDimension(constraint: ViewConstraint): constraint is ValueConstraint {
   return 'value' in constraint;
 }
 
-/** The unit a dimension is entered in. */
-export function unitOf(constraint: ValueConstraint): DimensionUnit {
-  return constraint.type === 'angle' || constraint.type === 'arcAngle' ? 'angle' : 'length';
+/** The unit a kind of dimension is entered in. */
+export function unitOf(type: ValueConstraint['type']): DimensionUnit {
+  return type === 'angle' || type === 'arcAngle' ? 'angle' : 'length';
 }
 
-/** The same dimension with another value. */
-export function withValue(constraint: ValueConstraint, value: number): ValueConstraint {
-  return { ...constraint, value };
-}
-
-/** The value of a dimension in the unit it is entered in: degrees for angles, millimetres otherwise. */
-export function displayValue(constraint: ValueConstraint): number {
-  return unitOf(constraint) === 'angle' ? (constraint.value * 180) / Math.PI : constraint.value;
+/** A value on the wire in the unit it is entered in: degrees for angles, millimetres otherwise. */
+export function displayValue(unit: DimensionUnit, value: number): number {
+  return unit === 'angle' ? (value * 180) / Math.PI : value;
 }
 
 /** The value on the wire of an entered value: radians for angles, millimetres otherwise. */
 export function wireValue(unit: DimensionUnit, entered: number): number {
   return unit === 'angle' ? (entered * Math.PI) / 180 : entered;
+}
+
+/** The draft that changes the value of an existing dimension. */
+export function existingDimension(name: NameId, constraint: ValueConstraint): DimensionDraft {
+  return { target: { kind: 'existing', constraint: name }, unit: unitOf(constraint.type), value: constraint.value };
+}
+
+/**
+ * The batch that applies a value to a draft: the new dimension with the value, or `SetValue` on the existing one,
+ * which keeps its name.
+ *
+ * # Preconditions
+ * `value` is on the wire (millimetres or radians).
+ */
+export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[] {
+  const { target } = draft;
+  return target.kind === 'new'
+    ? [{ type: 'addConstraint', constraint: { ...target.constraint, value } }]
+    : [{ type: 'setValue', constraint: named(target.constraint), value }];
 }
 
 /**
@@ -94,11 +118,11 @@ function single(pick: DimensionPick, lookup: SketchLookup, complete: boolean): D
   }
   const geometry = lookup.entity(pick.name)?.geometry;
   if (geometry?.type === 'circle') {
-    return length({ type: 'diameter', circle: pick.name, value: 2 * geometry.radius });
+    return length({ type: 'diameter', circle: named(pick.name), value: 2 * geometry.radius });
   }
   if (geometry?.type === 'arc') {
     const radius = distance(lookup.position(geometry.center), lookup.position(geometry.start));
-    return radius === null ? null : length({ type: 'radius', circle: pick.name, value: radius });
+    return radius === null ? null : length({ type: 'radius', circle: named(pick.name), value: radius });
   }
   if (geometry?.type === 'line' && complete) {
     return pointDistance(geometry.start, geometry.end, lookup);
@@ -108,7 +132,7 @@ function single(pick: DimensionPick, lookup: SketchLookup, complete: boolean): D
 
 function pointDistance(a: NameId, b: NameId, lookup: SketchLookup): DimensionDraft | null {
   const value = distance(lookup.position(a), lookup.position(b));
-  return value === null ? null : length({ type: 'pointPointDistance', a, b, value });
+  return value === null ? null : length({ type: 'pointPointDistance', a: named(a), b: named(b), value });
 }
 
 function pointLine(point: NameId, line: NameId, lookup: SketchLookup): DimensionDraft | null {
@@ -124,7 +148,7 @@ function pointLine(point: NameId, line: NameId, lookup: SketchLookup): Dimension
     return null;
   }
   const value = Math.abs(cross(direction, sub(p, a))) / span;
-  return length({ type: 'pointLineDistance', point, line, value });
+  return length({ type: 'pointLineDistance', point: named(point), line: named(line), value });
 }
 
 function lineLine(lineA: NameId, lineB: NameId, lookup: SketchLookup): DimensionDraft | null {
@@ -143,14 +167,18 @@ function lineLine(lineA: NameId, lineB: NameId, lookup: SketchLookup): Dimension
   if (Math.abs(sine) < PARALLEL_SINE) {
     const span = Math.hypot(u[0], u[1]);
     const value = Math.abs(cross(u, sub(second[0], first[0]))) / span;
-    return length({ type: 'lineLineDistance', lineA, lineB, value });
+    return length({ type: 'lineLineDistance', lineA: named(lineA), lineB: named(lineB), value });
   }
   const angle = Math.atan2(Math.abs(cross(u, v)), u[0] * v[0] + u[1] * v[1]);
-  return { constraint: { type: 'angle', lineA, lineB, value: angle }, unit: 'angle' };
+  return {
+    target: { kind: 'new', constraint: { type: 'angle', lineA: named(lineA), lineB: named(lineB), value: angle } },
+    unit: 'angle',
+    value: angle,
+  };
 }
 
-function length(constraint: ValueConstraint): DimensionDraft {
-  return { constraint, unit: 'length' };
+function length(constraint: NewDimension): DimensionDraft {
+  return { target: { kind: 'new', constraint }, unit: 'length', value: constraint.value };
 }
 
 function lineEnds(line: NameId, lookup: SketchLookup): readonly [SketchPosition, SketchPosition] | null {

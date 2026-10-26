@@ -1,6 +1,6 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sketcher's tool, the
 // active selection field of a page, menus and editors. Nothing here is sent to the kernel.
-import type { NameId } from '@purrametric/protocol';
+import type { BasePlane } from '@purrametric/protocol';
 import type { ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -11,13 +11,11 @@ import type { SketchToolId } from './modes/sketch/tools';
 /** The tabs of the command toolbar. */
 export type CommandTab = 'features' | 'sketch';
 
-/** A dimension being typed: what it constrains, where its editor shows, and the constraint it replaces, if any. */
+/** A dimension being typed: what it applies to, and where its editor shows. */
 export interface DimensionEditing {
   readonly draft: DimensionDraft;
   /** Where the editor shows, in CSS pixels of the viewport. */
   readonly at: ScreenPoint;
-  /** The constraint whose value is changed, or none for a new dimension. */
-  readonly replaces: NameId | null;
 }
 
 /** An open context menu: the commands it offers at a position of the page. */
@@ -46,6 +44,10 @@ export interface UiState {
   readonly dimension: DimensionEditing | null;
   /** The 3D view once the viewport created it, or none. */
   readonly viewer: Viewer | null;
+  /** Set when the browser cannot run the 3D view (no WebGL 2). */
+  readonly viewerUnavailable: boolean;
+  /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
+  readonly hoverPlane: BasePlane | null;
 }
 
 /** The key under which the chosen language is stored. */
@@ -92,5 +94,7 @@ export function createUiStore(locale: Locale): StoreApi<UiState> {
     menu: null,
     dimension: null,
     viewer: null,
+    viewerUnavailable: false,
+    hoverPlane: null,
   }));
 }

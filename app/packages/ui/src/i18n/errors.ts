@@ -56,6 +56,8 @@ export function requestErrorText(locale: Locale, error: Revived<RequestError>, n
       return translate(locale, 'requestError.wrongState', { code: error.code });
     case 'sketch':
       return errorText(locale, error.error, nameOf);
+    case 'sessionLost':
+      return translate(locale, 'requestError.sessionLost');
     case 'internal':
       return translate(locale, 'requestError.internal', { error: errorText(locale, error.error, nameOf) });
   }
@@ -74,7 +76,7 @@ export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameT
     case 'featureFailed':
       return errorText(locale, message.error, nameOf);
     case 'sessionLost':
-      return translate(locale, message.cause === 'cancelled' ? 'notice.cancelled' : 'notice.crashed');
+      return translate(locale, `notice.${message.cause}`);
     case 'unreachable':
       return translate(locale, 'notice.unreachable');
     case 'unavailable':

@@ -1,12 +1,11 @@
 // The frame of the application: title bar, command toolbar, the left column with tree and feature settings, the 3D
 // view, and the status bar. It knows no single feature or command, only the registries.
 import type { App } from '@purrametric/store';
-import type { CreateViewer } from '@purrametric/viewer/api';
 import { useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../commands/command';
-import { UiProvider, useUi } from '../context';
+import { UiProvider, useUi, type ViewerFactory } from '../context';
 import { createUiStore, initialLocale, type Preferences, type UiState } from '../ui-store';
 import { CommandToolbar } from './CommandToolbar';
 import { ContextMenu } from './ContextMenu';
@@ -27,8 +26,8 @@ function DocumentLanguage() {
 /** Properties of the frame. */
 export interface ShellProps {
   readonly app: App;
-  /** Creates the 3D view, or none while no viewer is available. */
-  readonly createViewer: CreateViewer | null;
+  /** Creates the 3D view, or none where the build has no viewer. */
+  readonly createViewer: ViewerFactory | null;
   readonly environment: UiEnvironment;
   /** Where preferences such as the language are kept, or none. */
   readonly preferences: Preferences | null;

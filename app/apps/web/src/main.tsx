@@ -1,5 +1,5 @@
-// The web app: the composition of transport, store and UI. Only here is decided where the kernel runs and which
-// viewer draws the model; no viewer is wired yet, so the UI shows that the 3D view is missing.
+// The web app: the composition of transport, store, viewer and UI. Only here is decided where the kernel runs and
+// which viewer draws the model.
 import '@purrametric/ui/styles.css';
 
 import { keyValueAutosave } from '@purrametric/kernel-client';
@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { createTransport } from './transport';
+import { createWebViewer } from './viewer';
 
 /** The browser's local storage, or none where it is disabled (accessing it throws then). */
 function localStorageOrNone(): Storage | null {
@@ -33,7 +34,7 @@ createRoot(root).render(
   <StrictMode>
     <Shell
       app={app}
-      createViewer={null}
+      createViewer={createWebViewer}
       environment={browserEnvironment(PART_FILE_EXTENSION)}
       preferences={storage}
       languages={navigator.languages}
