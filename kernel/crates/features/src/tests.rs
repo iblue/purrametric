@@ -1,0 +1,804 @@
+//! Tests over the part: a sketch with a rectangle extruded into a block, its names by the rules of the naming,
+//! changes of the length and of the sketch, the rollback marker, previews, failures and a bug at the boundary.
+
+use std::sync::{Arc, Mutex};
+
+use pm_errors::{BugId, BugKind};
+use pm_naming::{LinkKind, Name, NameBody, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_sketch::{
+    CircleEntity, Constraint, EntityGeometry, GeometricConstraint, LineEntity, Sketch, SketchEdit, SketchRef,
+    ValueConstraint,
+};
+use pm_topology::BodyKind;
+use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+
+use crate::{
+    BasePlane, BugFile, BugSink, EndCondition, EntityKind, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature,
+    FeatureError, Located, Need, ParameterError, Part, Reference, ReferenceError, ReorderError, SketchFeature,
+    SketchPlacement, State,
+};
+
+/// Collects the reproduction files and numbers them from 1.
+#[derive(Default)]
+struct Collect(Mutex<Vec<BugFile>>);
+
+impl BugSink for Collect {
+    fn write(&self, file: BugFile) -> BugId {
+        let mut files = self.0.lock().expect("not poisoned");
+        files.push(file);
+        BugId {
+            number: files.len() as u64,
+        }
+    }
+}
+
+/// Collects the names of the recorded features.
+#[derive(Default)]
+struct Records(Vec<String>);
+
+impl TraceSink for Records {
+    fn write(&mut self, record: TraceRecord) {
+        self.0.push(record.feature);
+    }
+}
+
+fn created(edit: usize) -> SketchRef {
+    SketchRef::Created { edit, index: 0 }
+}
+
+/// The edits of a rectangle with its lower left corner fixed at (x, y), its width and height dimensioned: four points
+/// (edits 0–3), four lines (4–7: bottom, right, top, left), horizontal and vertical (8–11), the fix (12), the width
+/// (13) and the height (14).
+fn rectangle(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
+    let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..4 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % 4),
+            }),
+            construction: false,
+        });
+    }
+    for (line, horizontal) in [(4, true), (5, false), (6, true), (7, false)] {
+        let line = created(line);
+        let constraint = if horizontal {
+            GeometricConstraint::HorizontalLine { line }
+        } else {
+            GeometricConstraint::VerticalLine { line }
+        };
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(constraint),
+        });
+    }
+    edits.push(SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(GeometricConstraint::Fix { point: created(0) }),
+    });
+    for (b, horizontal, value) in [(1, true, width), (3, false, height)] {
+        let (a, b) = (created(0), created(b));
+        let constraint = if horizontal {
+            ValueConstraint::HorizontalDistance { a, b, value }
+        } else {
+            ValueConstraint::VerticalDistance { a, b, value }
+        };
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Value(constraint),
+        });
+    }
+    edits
+}
+
+/// A part with the sketch of a 20 × 10 rectangle on Top, extruded blind by 5.
+struct Block {
+    part: Part,
+    sink: Arc<Collect>,
+    /// The edited sketch, the start of further edits.
+    sketch: Sketch,
+    /// Line 1 to Line 4.
+    lines: Vec<Name>,
+    /// The width dimension.
+    width: Name,
+}
+
+fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature, Sketch, Vec<Vec<Name>>) {
+    let name = part.new_feature_name(Token::Sketch);
+    let (sketch, names) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
+        .edit(edits)
+        .expect("the sketch solves");
+    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch.clone());
+    (Feature::Sketch(feature), sketch, names)
+}
+
+/// The region of the sketch at `at` as a reference.
+fn region_reference(part: &Part, at: usize, region: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let entry = state.sketches().last().expect("a sketch");
+    Reference::new(state, entry.regions[region].name.clone()).expect("the region exists")
+}
+
+fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Feature {
+    Feature::Extrude(ExtrudeFeature::new(
+        name,
+        regions,
+        ExtrudeExtent::OneSide(EndCondition::Blind(length)),
+        false,
+        ExtrudeOperation::NewBody,
+    ))
+}
+
+fn block() -> Block {
+    let sink = Arc::new(Collect::default());
+    let mut part = Part::new(sink.clone());
+    let (feature, sketch, names) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 20.0, 10.0));
+    assert_eq!(part.insert(feature), 0);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    assert_eq!(part.insert(extrude(name, vec![region], 5.0)), 1);
+    part.regenerate(1).expect("the extrusion regenerates");
+    Block {
+        part,
+        sink,
+        sketch,
+        lines: (4..8).map(|i| names[i][0].clone()).collect(),
+        width: names[13][0].clone(),
+    }
+}
+
+/// Sorted, as a set.
+fn sorted(mut names: Vec<Name>) -> Vec<Name> {
+    names.sort();
+    names
+}
+
+/// Every name of a face, edge and vertex of the state, each sorted.
+fn names(state: &State) -> (Vec<Name>, Vec<Name>, Vec<Name>) {
+    let world = state.world();
+    let faces = world.faces().iter().map(|(_, f)| f.name().clone()).collect();
+    let edges = world
+        .edges()
+        .iter()
+        .map(|(_, e)| e.name().expect("named").clone())
+        .collect();
+    let vertices = world
+        .vertices()
+        .iter()
+        .map(|(_, v)| v.name().expect("named").clone())
+        .collect();
+    (sorted(faces), sorted(edges), sorted(vertices))
+}
+
+/// The largest z of the vertices of the state.
+fn top(state: &State) -> f64 {
+    state
+        .world()
+        .vertices()
+        .iter()
+        .map(|(_, v)| v.point().z)
+        .fold(f64::MIN, f64::max)
+}
+
+/// The largest x of the vertices of the state.
+fn right(state: &State) -> f64 {
+    state
+        .world()
+        .vertices()
+        .iter()
+        .map(|(_, v)| v.point().x)
+        .fold(f64::MIN, f64::max)
+}
+
+fn failure(part: &mut Part, from: usize) -> (usize, FeatureError) {
+    let failure = part.regenerate(from).expect_err("the regeneration fails");
+    (failure.feature, failure.error)
+}
+
+#[test]
+fn a_rectangle_extrudes_into_a_named_block() {
+    let block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let world = state.world();
+    assert_eq!(state.bodies().len(), 1);
+    let body = world.body(state.bodies()[0]);
+    assert_eq!(body.kind(), BodyKind::Solid);
+    assert_eq!(world.faces().live(), 6);
+    assert_eq!(world.edges().live(), 12);
+    assert_eq!(world.vertices().live(), 8);
+
+    let extrude = Name::numbered(None, Token::Extrude, 1);
+    let region = state.sketches().next().expect("the sketch").regions[0].name.clone();
+    let side = |i: usize| Name::created(extrude.clone(), Token::Side, vec![block.lines[i].clone()]);
+    let start = Name::created(extrude.clone(), Token::Start, vec![region.clone()]);
+    let end = Name::created(extrude.clone(), Token::End, vec![region]);
+    assert_eq!(*body.name(), Name::created(extrude.clone(), Token::Body, vec![]));
+
+    let mut faces: Vec<Name> = (0..4).map(side).collect();
+    faces.extend([start.clone(), end.clone()]);
+    let mut edges = Vec::new();
+    let mut vertices = Vec::new();
+    for i in 0..4 {
+        let next = side((i + 1) % 4);
+        edges.push(Name::edge(vec![side(i), start.clone()]));
+        edges.push(Name::edge(vec![side(i), end.clone()]));
+        edges.push(Name::edge(vec![side(i), next.clone()]));
+        vertices.push(Name::vertex(vec![side(i), next.clone(), start.clone()]));
+        vertices.push(Name::vertex(vec![side(i), next, end.clone()]));
+    }
+    let (faces, edges, vertices) = (sorted(faces), sorted(edges), sorted(vertices));
+    assert_eq!(
+        vertices.windows(2).filter(|w| w[0] == w[1]).count(),
+        0,
+        "the expected names are distinct"
+    );
+    assert_eq!(names(state), (faces, edges, vertices));
+
+    for (f, face) in world.faces().iter() {
+        assert_eq!(state.candidates(face.name(), EntityKind::Face), vec![Located::Face(f)]);
+    }
+    assert!(block.sink.0.lock().expect("not poisoned").is_empty());
+}
+
+#[test]
+fn a_new_length_keeps_every_name() {
+    let mut block = block();
+    let before = names(block.part.state_after(1).expect("computed"));
+    let region = block.part.features()[1].references()[0].clone();
+    let name = block.part.features()[1].name().clone();
+    block.part.replace(1, extrude(name, vec![region], 8.0));
+    assert!(
+        block.part.state_after(1).is_none(),
+        "replacing drops the cache from the feature on"
+    );
+    block.part.regenerate(1).expect("the extrusion regenerates");
+    let state = block.part.state_after(1).expect("computed");
+    assert_eq!(names(state), before);
+    assert!((top(state) - 8.0).abs() <= LINEAR_RESOLUTION);
+}
+
+#[test]
+fn a_reference_to_the_region_survives_a_new_dimension() {
+    let mut block = block();
+    let before = names(block.part.state_after(1).expect("computed"));
+    let (sketch, _) = block
+        .sketch
+        .edit(&[SketchEdit::SetValue {
+            constraint: SketchRef::Name(block.width.clone()),
+            value: 30.0,
+        }])
+        .expect("the new width solves");
+    let name = block.part.features()[0].name().clone();
+    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch);
+    block.part.replace(0, Feature::Sketch(feature));
+    block.part.regenerate(0).expect("both features regenerate");
+    let state = block.part.state_after(1).expect("computed");
+    assert!((right(state) - 30.0).abs() <= LINEAR_RESOLUTION);
+    assert_eq!(names(state), before);
+
+    let region = &block
+        .part
+        .state_after(0)
+        .expect("computed")
+        .sketches()
+        .next()
+        .expect("a sketch")
+        .regions[0];
+    let reference = &block.part.features()[1].references()[0];
+    assert!(
+        reference.name().same_node(&region.name),
+        "the reference was refreshed to the name of today"
+    );
+}
+
+#[test]
+fn the_rollback_marker_hides_the_features_behind_it() {
+    let mut block = block();
+    block.part.set_rollback(1);
+    assert!(block.part.state_after(1).is_none());
+    assert!(block.part.current().bodies().is_empty());
+    assert_eq!(block.part.current().sketches().count(), 1);
+    assert_eq!(block.part.first_uncomputed(), None);
+
+    block.part.set_rollback(2);
+    assert_eq!(block.part.first_uncomputed(), Some(1));
+    block.part.regenerate(1).expect("regenerates");
+    assert_eq!(block.part.current().bodies().len(), 1);
+}
+
+#[test]
+fn a_feature_is_inserted_at_the_marker() {
+    let mut block = block();
+    block.part.set_rollback(1);
+    let (feature, _, _) = sketch_feature(&mut block.part, &rectangle(40.0, 0.0, 5.0, 5.0));
+    assert_eq!(block.part.insert(feature), 1);
+    assert_eq!(block.part.rollback(), 2);
+    let order: Vec<String> = block.part.features().iter().map(|f| f.name().to_text()).collect();
+    assert_eq!(order, ["Sketch 1", "Sketch 2", "Extrude 1"]);
+}
+
+#[test]
+fn a_preview_leaves_the_cache_alone() {
+    let block = block();
+    let cached = block.part.state_after(1).expect("computed").world().faces().clone();
+
+    let preview = block.part.preview(1).expect("the preview regenerates");
+    assert_eq!(preview.world().faces().live(), 6);
+    assert!(
+        block
+            .part
+            .state_after(1)
+            .expect("kept")
+            .world()
+            .faces()
+            .same_version(&cached)
+    );
+
+    let mut draft = block.part.clone();
+    let region = draft.features()[1].references()[0].clone();
+    let name = draft.features()[1].name().clone();
+    draft.replace(1, extrude(name, vec![region], 12.0));
+    draft.regenerate(1).expect("the draft regenerates");
+    assert!((top(draft.state_after(1).expect("computed")) - 12.0).abs() <= LINEAR_RESOLUTION);
+    let original = block.part.state_after(1).expect("kept");
+    assert!(original.world().faces().same_version(&cached));
+    assert!((top(original) - 5.0).abs() <= LINEAR_RESOLUTION);
+    assert_eq!(block.part.revision() + 1, draft.revision());
+}
+
+#[test]
+fn a_length_not_above_zero_fails_and_keeps_the_state_before() {
+    let mut block = block();
+    let region = block.part.features()[1].references()[0].clone();
+    let name = block.part.features()[1].name().clone();
+    block.part.replace(1, extrude(name, vec![region], 0.0));
+    let (at, error) = failure(&mut block.part, 1);
+    assert_eq!(at, 1);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == 0.0
+    ));
+    assert!(block.part.state_after(1).is_none());
+    assert!(block.part.state_after(0).is_some());
+}
+
+#[test]
+fn regions_of_two_sketches_fail() {
+    let mut block = block();
+    block.part.set_rollback(1);
+    let (feature, _, _) = sketch_feature(&mut block.part, &rectangle(40.0, 0.0, 5.0, 5.0));
+    block.part.insert(feature);
+    block.part.set_rollback(3);
+    block.part.regenerate(1).expect("regenerates");
+    let regions = vec![region_reference(&block.part, 0, 0), region_reference(&block.part, 1, 0)];
+    block.part.set_rollback(3);
+    let name = block.part.new_feature_name(Token::Extrude);
+    let at = block.part.insert(extrude(name, regions, 5.0));
+    let (failed, error) = failure(&mut block.part, at);
+    assert_eq!(failed, at);
+    let sketches: Vec<Name> = [1, 2].map(|n| Name::numbered(None, Token::Sketch, n)).to_vec();
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(s)) if s == sketches
+    ));
+}
+
+#[test]
+fn a_reference_is_lost_with_its_sketch() {
+    let mut block = block();
+    block.part.remove(0);
+    assert_eq!(block.part.rollback(), 1);
+    let (at, error) = failure(&mut block.part, 0);
+    assert_eq!(at, 0);
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::Lost)));
+}
+
+#[test]
+fn a_reference_of_the_wrong_kind_fails() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let face = state.world().faces().iter().next().expect("a face").1.name().clone();
+    let face = Reference::new(state, face).expect("the face exists");
+    assert_eq!(face.kind(), EntityKind::Face);
+    let name = block.part.new_feature_name(Token::Extrude);
+    let at = block.part.insert(extrude(name, vec![face], 5.0));
+    let (_, error) = failure(&mut block.part, at);
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)));
+}
+
+#[test]
+fn a_feature_does_not_move_before_what_it_refers_to() {
+    let mut block = block();
+    let sketch = block.part.features()[0].name().clone();
+    assert_eq!(block.part.move_feature(1, 0), Err(ReorderError::DependsOn(sketch)));
+    let extrude = block.part.features()[1].name().clone();
+    assert_eq!(block.part.move_feature(0, 1), Err(ReorderError::DependsOn(extrude)));
+    assert!(block.part.state_after(1).is_some(), "a refused move changes nothing");
+}
+
+#[test]
+fn two_profiles_give_two_bodies_told_apart() {
+    let sink = Arc::new(Collect::default());
+    let mut part = Part::new(sink);
+    let mut edits = rectangle(0.0, 0.0, 10.0, 10.0);
+    let shift = |r: SketchRef| match r {
+        SketchRef::Created { edit, index } => SketchRef::Created { edit: edit + 15, index },
+        named => named,
+    };
+    for edit in rectangle(20.0, 0.0, 10.0, 10.0) {
+        edits.push(match edit {
+            SketchEdit::AddEntity { geometry, construction } => SketchEdit::AddEntity {
+                geometry: geometry.map(|r| shift(r.clone())),
+                construction,
+            },
+            SketchEdit::AddConstraint { constraint } => SketchEdit::AddConstraint {
+                constraint: constraint.map(|r| shift(r.clone()), |r| shift(r.clone())),
+            },
+            other => other,
+        });
+    }
+    let (feature, _, _) = sketch_feature(&mut part, &edits);
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let regions = vec![region_reference(&part, 0, 0), region_reference(&part, 0, 1)];
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name.clone(), regions, 5.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+
+    let state = part.state_after(1).expect("computed");
+    assert_eq!(state.bodies().len(), 2);
+    let body = Name::created(name.clone(), Token::Body, vec![]);
+    let bodies: Vec<Name> = state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b).name().clone())
+        .collect();
+    assert_ne!(bodies[0], bodies[1]);
+    assert!(bodies[0] < bodies[1], "the bodies are ordered by name");
+    for b in &bodies {
+        assert_eq!(b.stem(), body);
+        let links = b.links();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].kind, LinkKind::Twin);
+        assert_eq!(links[0].feature, name);
+    }
+    for b in &bodies {
+        let reference = Reference::new(state, b.clone()).expect("the body exists");
+        let resolution = reference.resolve(state, Need::Many).expect("resolves");
+        assert_eq!(resolution.hits.len(), 1, "a twin hits only itself");
+    }
+    assert!(matches!(Reference::new(state, body.clone()), Err(ReferenceError::Lost)));
+    assert_eq!(state.world().faces().live(), 12);
+    assert!(matches!(body.body(), NameBody::Created { .. }));
+}
+
+#[test]
+fn a_bug_in_a_feature_is_caught_at_the_boundary() {
+    let mut block = block();
+    let records = Arc::new(Mutex::new(Records::default()));
+    block
+        .part
+        .set_trace(TraceLevel::Spans, Some(records.clone()), monotonic_clock);
+    let region = block.part.features()[1].references()[0].clone();
+    let name = block.part.features()[1].name().clone();
+    block
+        .part
+        .replace(1, extrude(name.clone(), vec![region], f64::INFINITY));
+    let (at, error) = failure(&mut block.part, 0);
+    assert_eq!(at, 1);
+    let FeatureError::Internal(report) = error else {
+        panic!("a bug is reported as internal, got {error:?}");
+    };
+    assert_eq!(report.kind, BugKind::Unspecified);
+    assert_eq!(report.feature, 1);
+    assert_eq!(report.id, BugId { number: 1 });
+    assert!(
+        block.part.state_after(0).is_some(),
+        "the state before the feature is intact"
+    );
+    assert!(block.part.state_after(1).is_none());
+
+    let files = block.sink.0.lock().expect("not poisoned");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].feature, 1);
+    assert_eq!(files[0].features.len(), 2);
+    assert_eq!(files[0].input.sketches().count(), 1);
+    assert!(files[0].payload.detail.contains("finite"));
+    assert_eq!(records.lock().expect("not poisoned").0, ["Sketch 1", "Extrude 1"]);
+}
+
+#[test]
+fn a_suppressed_feature_does_nothing() {
+    let mut block = block();
+    block.part.suppress(1, true);
+    block.part.regenerate(1).expect("regenerates");
+    assert!(block.part.current().bodies().is_empty());
+    block.part.suppress(1, false);
+    block.part.regenerate(1).expect("regenerates");
+    assert_eq!(block.part.current().bodies().len(), 1);
+}
+
+#[test]
+fn a_rebuild_gives_the_same_names_in_a_new_family() {
+    let mut block = block();
+    let before = names(block.part.current());
+    let old = block.part.current().world().faces().clone();
+    assert!(!block.part.needs_rebuild());
+    block.part.rebuild().expect("rebuilds");
+    assert_eq!(names(block.part.current()), before);
+    assert!(!block.part.current().world().faces().same_family(&old));
+}
+
+#[test]
+fn a_part_can_move_between_threads() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Part>();
+}
+
+/// The edits of a circle of radius `r` around (x, y): its centre (edit 0) and the circle (edit 1).
+fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(0),
+                radius: r,
+            }),
+            construction: false,
+        },
+    ]
+}
+
+/// The reference to a face of the state at `at` whose name has the role `role`.
+fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let face = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { role: r, .. } if *r == role))
+        .expect("a face with the role");
+    Reference::new(state, face).expect("the face exists")
+}
+
+/// Inserts a sketch on `placement` with `edits` at the marker and regenerates it; returns its index.
+fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) -> usize {
+    let name = part.new_feature_name(Token::Sketch);
+    let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
+        .edit(edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::new(name, placement, false, sketch)));
+    part.regenerate(at).expect("the sketch regenerates");
+    at
+}
+
+/// Inserts an extrusion of the first region of the sketch at `sketch` and regenerates it; returns its index.
+fn extrude_with(part: &mut Part, sketch: usize, extent: ExtrudeExtent, flip: bool) -> Result<usize, FeatureError> {
+    let region = region_reference(part, sketch, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ExtrudeOperation::NewBody);
+    let at = part.insert(Feature::Extrude(feature));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The smallest and the largest z of the vertices of the newest body of the state.
+fn heights_of_last(state: &State) -> (f64, f64) {
+    let body = *state.bodies().last().expect("a body");
+    let world = state.world();
+    world
+        .body(body)
+        .faces()
+        .flat_map(|f| {
+            f.lanes()
+                .filter_map(|l| l.start_vertex())
+                .map(|v| v.point().z)
+                .collect::<Vec<_>>()
+        })
+        .fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= LINEAR_RESOLUTION
+}
+
+#[test]
+fn a_sketch_on_a_face_lies_in_its_plane() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face),
+        &rectangle(2.0, 2.0, 4.0, 4.0),
+    );
+    let state = block.part.state_after(at).expect("computed");
+    let frame = *state.sketches().last().expect("the sketch").sketch.frame();
+    assert_eq!(frame.origin(), Vec3::new(0.0, 0.0, 5.0));
+    assert_eq!((frame.x(), frame.z()), (Vec3::X, Vec3::Z));
+    let extruded = extrude_with(
+        &mut block.part,
+        at,
+        ExtrudeExtent::OneSide(EndCondition::Blind(3.0)),
+        false,
+    );
+    let state = block.part.state_after(extruded.expect("extrudes")).expect("computed");
+    assert_eq!(state.bodies().len(), 2);
+    let (low, high) = heights_of_last(state);
+    assert!(near(low, 5.0) && near(high, 8.0));
+}
+
+#[test]
+fn a_sketch_on_a_curved_face_fails() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(4.0)), false).expect("extrudes");
+    let mantle = face_reference(&part, at, Token::Side);
+    let name = part.new_feature_name(Token::Sketch);
+    let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
+    let placement = SketchPlacement::OnFace(mantle.clone());
+    let at = part.insert(Feature::Sketch(SketchFeature::new(name, placement, false, sketch)));
+    let (_, error) = failure(&mut part, at);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::NotPlanarFace { face }) if face == *mantle.name()
+    ));
+}
+
+#[test]
+fn an_extrusion_ends_up_to_a_vertex() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let (_, corner) = state
+        .world()
+        .vertices()
+        .iter()
+        .find(|(_, v)| v.point().z > 1.0)
+        .expect("a vertex on the top");
+    let vertex = Reference::new(state, corner.name().expect("named").clone()).expect("the vertex exists");
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::Base(BasePlane::Top),
+        &rectangle(40.0, 0.0, 5.0, 5.0),
+    );
+    let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(vertex.clone()));
+    let extruded = extrude_with(&mut block.part, at, up.clone(), false).expect("extrudes");
+    let (low, high) = heights_of_last(block.part.state_after(extruded).expect("computed"));
+    assert!(near(low, 0.0) && near(high, 5.0));
+
+    block.part.set_rollback(extruded);
+    let wrong = extrude_with(&mut block.part, at, up, true).expect_err("the vertex lies behind the sketch");
+    assert!(matches!(
+        wrong,
+        FeatureError::Parameter(ParameterError::EndOnWrongSide { vertex: v, distance })
+            if v == *vertex.name() && near(distance, -5.0)
+    ));
+}
+
+#[test]
+fn two_sides_and_symmetric_extents_reach_both_ways() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Top),
+        &rectangle(0.0, 0.0, 4.0, 4.0),
+    );
+    let two = ExtrudeExtent::TwoSides {
+        first: EndCondition::Blind(3.0),
+        second: EndCondition::Blind(2.0),
+    };
+    let extruded = extrude_with(&mut part, at, two, false).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(extruded).expect("computed"));
+    assert!(near(low, -2.0) && near(high, 3.0));
+
+    let symmetric = extrude_with(&mut part, at, ExtrudeExtent::Symmetric(6.0), true).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(symmetric).expect("computed"));
+    assert!(near(low, -3.0) && near(high, 3.0));
+
+    let negative = extrude_with(&mut part, at, ExtrudeExtent::Symmetric(-1.0), false).expect_err("fails");
+    assert!(matches!(
+        negative,
+        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == -1.0
+    ));
+}
+
+#[test]
+fn every_object_of_a_state_is_located_by_its_name() {
+    let block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let world = state.world();
+    let body = state.bodies()[0];
+    let mut objects = vec![Located::Body(body), Located::Sketch(0), Located::Region(0, 0)];
+    objects.extend(world.faces().iter().map(|(f, _)| Located::Face(f)));
+    objects.extend(world.edges().iter().map(|(e, _)| Located::Edge(e)));
+    objects.extend(world.vertices().iter().map(|(v, _)| Located::Vertex(v)));
+    let entry = state.sketches().next().expect("the sketch");
+    objects.extend(entry.sketch.entities().map(|(e, _)| Located::SketchEntity(0, e)));
+    for object in objects {
+        let name = state.name_of(object);
+        assert_eq!(state.locate(&name), Some(object));
+        assert!(state.candidates(&name, object.kind()).contains(&object));
+        let reference = Reference::new(state, name).expect("the object exists");
+        assert_eq!(reference.kind(), object.kind());
+        let resolution = reference.resolve(state, Need::One).expect("resolves");
+        assert_eq!(resolution.hits, vec![object]);
+        assert!(!resolution.matched);
+        assert_eq!(
+            reference.refreshed(state, &resolution),
+            None,
+            "the same name needs no refresh"
+        );
+    }
+}
+
+#[test]
+fn the_geometry_is_the_same_only_for_shared_geometry() {
+    let block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let faces: Vec<Located> = state.world().faces().iter().map(|(f, _)| Located::Face(f)).collect();
+    assert!(state.same_geometry(&faces[..1]));
+    assert!(state.same_geometry(&[faces[0], faces[0]]));
+    assert!(!state.same_geometry(&faces[..2]));
+    assert!(!state.same_geometry(&[faces[0], Located::Body(state.bodies()[0])]));
+}
+
+#[test]
+fn the_location_is_measured_in_the_frame_of_the_smallest_sketch() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Front),
+        &rectangle(0.0, 0.0, 4.0, 2.0),
+    );
+    let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(3.0)), false).expect("extrudes");
+    let state = part.state_after(at).expect("computed");
+    let body = state.name_of(Located::Body(state.bodies()[0]));
+    assert_eq!(
+        state.frame_of(&body),
+        pm_numerics::Transform::IDENTITY,
+        "the name of a body names no sketch"
+    );
+    let face = face_reference(&part, at, Token::Side).name().clone();
+    let frame = state.frame_of(&face);
+    let sketch_frame = BasePlane::Front.frame(false);
+    let p = Vec3::new(1.0, 2.0, 3.0);
+    assert!(frame.apply_point(p).dist(sketch_frame.local(p)) <= LINEAR_RESOLUTION);
+    let bounds = state.bounding_box(&body, &face).expect("the body has a box");
+    assert!(bounds.min.dist(Vec3::ZERO) <= LINEAR_RESOLUTION);
+    assert!(bounds.max.dist(Vec3::new(4.0, 2.0, 3.0)) <= LINEAR_RESOLUTION);
+    let none = Name::numbered(None, Token::Import, 1);
+    assert_eq!(state.frame_of(&none), pm_numerics::Transform::IDENTITY);
+    assert_eq!(state.bounding_box(&none, &none), None);
+}
+
+#[test]
+fn the_neighbourhood_of_a_side_face_is_its_neighbours() {
+    let block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let world = state.world();
+    let side = |i: usize| {
+        let name = Name::created(
+            Name::numbered(None, Token::Extrude, 1),
+            Token::Side,
+            vec![block.lines[i].clone()],
+        );
+        state.locate(&name).expect("the side face")
+    };
+    let caps: Vec<Name> = world
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .filter(|n| matches!(n.body(), NameBody::Created { role, .. } if *role != Token::Side))
+        .collect();
+    let mut expected = vec![state.name_of(side(1)), state.name_of(side(3))];
+    expected.extend(caps);
+    assert_eq!(crate::Namer::around_of(state, side(0)), sorted(expected));
+    let around_body = crate::Namer::around_of(state, Located::Body(state.bodies()[0]));
+    assert_eq!(around_body.len(), 6);
+}

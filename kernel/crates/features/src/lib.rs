@@ -51,3 +51,6 @@ pub use state::{SketchEntry, State};
 /// The version of the kernel in bug reports and reproduction files: the version of this crate, the same for every
 /// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests;
