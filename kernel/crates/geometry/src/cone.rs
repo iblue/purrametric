@@ -172,8 +172,8 @@ impl AnalyticSurface for Cone {
     }
 
     /// σ·((ρ_p − radius)·cos α − h·sin α), the distance to the generator in the half plane of `p`, gradient
-    /// σ·(cos α·r̂ − sin α·z) with r̂ the radial direction of `p`. Not smooth at the apex and on the axis (there r̂ = x),
-    /// and only a distance for points whose foot lies on this half of the cone.
+    /// σ·(cos α·r̂ − sin α·z) with r̂ the radial direction of `p`. Not smooth at the apex and on the axis (there
+    /// r̂ = x), and only a distance for points whose foot lies on this half of the cone.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         let l = self.frame.local(p);
         let rho = hypot(l.x, l.y);

@@ -1,0 +1,295 @@
+//! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces.
+//! This layer knows geometry and numerics but no topology.
+//!
+//! # Form of the calls
+//!
+//! The algorithms are extensions of the enums of the geometry ([`GeometricAlgorithmsCurve`],
+//! [`GeometricAlgorithmsSurface`], [`GeometricAlgorithmsPCurve`], exported in the [`prelude`]), e.g.
+//! `curve.intersect_curve(&other, t0, t1, s0, s1, tol)` or `surface.project(point, uv)`; the geometry knows nothing
+//! of them. Every extension distinguishes the types with a `match`:
+//!
+//! - **Without a wildcard.** Every combination is written out, also those computed by the general numerical way (then
+//!   the arm calls the general algorithm). For a new type the compiler reports every place that must decide how to
+//!   treat it; with a wildcard it would land silently in the slow general path.
+//! - **Every unordered pair once.** For operations on two objects of the same class every pair is implemented once,
+//!   with the earlier variant of the enum first; the reverse order swaps the arguments and the result (`swapped`), so
+//!   that both orders give the same bits.
+//!
+//! # Tolerances
+//!
+//! The algorithms get tolerances as parameters. They decide with them (crossing, touching or overlapping) but remember
+//! nothing; the callers record the decision in the topology and ask every question only once.
+//!
+//! # Preconditions
+//!
+//! A violated precondition is a bug of the caller; the layer aborts with `assert!` or `panic!` like the geometry
+//! below it.
+
+mod align;
+mod create;
+mod curve_curve;
+mod curve_distance;
+mod result;
+mod surface_distance;
+
+pub use align::LoopPiece;
+pub use create::Extruded;
+pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError};
+
+use pm_geometry::{Curve, PCurve, Plane, Surface};
+use pm_numerics::{Box2, Vec2, Vec3};
+
+/// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
+///
+/// Assumption: the distance of two smooth shapes has only few local extrema on a cubic span, and 8 start values hit
+/// every basin. Analytic types have spans of a quarter period (angles) or one span (lengths), on which the distance
+/// has at most one extremum of each kind. To be checked with the tests.
+pub const DISTANCE_SAMPLES: usize = 8;
+
+/// Target of Newton when projecting a point: the residual (C − p) · C′ (or its two components on a surface) below
+/// this times the speed |C′| at the start, so the foot is accurate to about this distance along the curve, in mm.
+///
+/// A thousandth of the linear resolution, like the target of the corrector of intersection curves: a projection then
+/// uses up nothing of a tolerance, and it lies two orders above the spacing of `f64` numbers at the edge of the model
+/// space (about 10⁻¹⁰ mm), so that Newton reaches it surely. Depends on the linear resolution and on the model space.
+pub const PROJECTION_TARGET: f64 = 1e-8;
+
+/// Distance, in tolerances, at which two curves count as separated when the contact at a common point is
+/// classified: on each side of the point the curves are followed until they lie this far apart, and the sides of
+/// the separation decide between crossing and touching.
+///
+/// Twice the tolerance, so that a separation within the tolerance (the curves still count as touching there) never
+/// decides, and the step there is short enough that no other common point lies between. Depends on nothing else.
+pub const CONTACT_PROBE_FACTOR: f64 = 2.0;
+
+/// The extension of the geometric algorithms on [`Curve`]: intersection with another curve, projection, largest
+/// distance, and the creation of geometry that needs a decision with a tolerance.
+pub trait GeometricAlgorithmsCurve {
+    /// The surface the curve sweeps along `vector`, with the curves in its parameter plane of its rims. A plane or a
+    /// cylinder where the shape is one within `tol`, otherwise an extrusion. See [`Extruded`].
+    ///
+    /// # Preconditions
+    /// `vector` is not zero; the curve is a line not parallel to `vector`, or a plane curve with `vector` outside its
+    /// plane; `tol` > 0.
+    fn extrude(&self, vector: Vec3, tol: f64) -> Extruded;
+
+    /// The curve in the parameter plane of `plane` with the same parameter: exact, because the map into the plane is
+    /// affine (an isometry).
+    ///
+    /// # Preconditions
+    /// The curve lies in the plane within the linear resolution.
+    fn on_plane(&self, plane: &Plane) -> PCurve;
+
+    /// The nearest point of the curve over [t0, t1] to `point`: (t, distance). Analytic types in closed form; in
+    /// general [`DISTANCE_SAMPLES`] start values per span and Newton on the derivative of the squared distance from
+    /// each, the ends as candidates. The result is the smallest minimum, on equal distances the one with the smallest
+    /// parameter, so that it does not depend on any order.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; the range is finite unless the curve is a line.
+    ///
+    /// # Cost
+    /// O(1) for line and circle; otherwise O(spans · [`DISTANCE_SAMPLES`]) Newton solves, no allocation besides the
+    /// spans.
+    fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64);
+
+    /// The largest distance of the curve over [t0, t1] from the whole of `other`, measured by the projection of each
+    /// point: the start values of [`GeometricAlgorithmsCurve::project`], from each a local maximum. Stops at the first
+    /// point farther than `tol`. Not a proof: a deviation narrower than the spacing of the start values whose basin
+    /// meets none stays undetected; but deterministic.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, finite; `tol` > 0.
+    fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck;
+
+    /// Intersects the curve over [t0, t1] with `other` over [s0, s1]. `tol` decides between crossing, touching and
+    /// overlapping. Closed forms for line × line, line × circle and circle × circle; otherwise the minima of the
+    /// distance from start values on both curves, overlapping sections confirmed by the largest distance.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1 and s0 ≤ s1, finite; `tol` > 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if a solver finds no point near a candidate.
+    fn intersect_curve(
+        &self,
+        other: &Curve,
+        t0: f64,
+        t1: f64,
+        s0: f64,
+        s1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError>;
+}
+
+/// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
+/// surface.
+pub trait GeometricAlgorithmsSurface {
+    /// The nearest point of the surface over `uv` to `point`: ((u, v), distance). The analytic surfaces in closed form
+    /// from their inverse; otherwise [`DISTANCE_SAMPLES`]² start values per span area and Newton, the rim of `uv` as
+    /// candidates. On equal distances the lexicographically smallest (u, v).
+    ///
+    /// # Preconditions
+    /// `uv` lies in the domain of the surface and is not empty; for an extrusion it is bounded in u unless the
+    /// profile is periodic.
+    fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64);
+
+    /// The curves of the pieces of a loop in the parameter plane, moved so that they form a chain: each piece from
+    /// the second on is moved as a whole by the multiple of the period that connects its start (in the direction of
+    /// travel) to the end of the previous one, and the whole loop so that the start of the first piece lies in [0, P).
+    /// Without a periodic direction the curves come back unchanged.
+    ///
+    /// # Preconditions
+    /// Consecutive pieces meet up to a multiple of the period within the tolerance of their vertices (otherwise the
+    /// caller made an error that `check_geometry` finds).
+    fn align_loop(&self, pieces: &[LoopPiece]) -> Vec<PCurve>;
+}
+
+/// The extension of the geometric algorithms on [`PCurve`].
+pub trait GeometricAlgorithmsPCurve {
+    /// The curve in space this curve describes on `plane`, with the same parameter; the mirror of
+    /// [`GeometricAlgorithmsCurve::on_plane`]. Exact, because the map of the plane is affine.
+    ///
+    /// Deviation: takes a plane instead of any surface and no tolerance. On a plane every curve folds to its analytic
+    /// type exactly, so no tolerance decides; the curves on curved surfaces need the curve on a surface, a type the
+    /// geometry does not have yet, so the method does not offer them.
+    ///
+    /// # Preconditions
+    /// A line has a direction of length 1 within the angular resolution, because a line in space has the arc length
+    /// as parameter.
+    fn on(&self, plane: &Plane) -> Curve;
+}
+
+impl GeometricAlgorithmsCurve for Curve {
+    fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
+        create::extrude(self, vector, tol)
+    }
+
+    fn on_plane(&self, plane: &Plane) -> PCurve {
+        create::on_plane(self, plane)
+    }
+
+    fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
+        curve_distance::project(self, point, t0, t1)
+    }
+
+    fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
+        curve_distance::max_distance_to_curve(self, other, t0, t1, tol)
+    }
+
+    fn intersect_curve(
+        &self,
+        other: &Curve,
+        t0: f64,
+        t1: f64,
+        s0: f64,
+        s1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
+    }
+}
+
+impl GeometricAlgorithmsSurface for Surface {
+    fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64) {
+        surface_distance::project(self, point, uv)
+    }
+
+    fn align_loop(&self, pieces: &[LoopPiece]) -> Vec<PCurve> {
+        align::align_loop(self, pieces)
+    }
+}
+
+impl GeometricAlgorithmsPCurve for PCurve {
+    fn on(&self, plane: &Plane) -> Curve {
+        create::on(self, plane)
+    }
+}
+
+/// The extensions of this layer, to import with `use pm_geometric_algorithms::prelude::*`.
+pub mod prelude {
+    pub use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface};
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use pm_geometry::{Circle, CurveEval, Cylinder, Frame, Line, PCurveEval, SurfaceEval};
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    use super::prelude::*;
+    use super::*;
+
+    /// The sketch plane z = 0.
+    fn ground() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn a_rectangle_and_a_circle_in_the_ground_plane() {
+        let bottom = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let right = Curve::Line(Line::new(Vec3::new(4.0, 0.0, 0.0), Vec3::Y));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(4.0, 1.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let corner = bottom
+            .intersect_curve(&right, 0.0, 4.0, 0.0, 2.0, LINEAR_RESOLUTION)
+            .expect("converges");
+        assert_eq!(corner.points.len(), 1);
+        assert!(corner.points[0].position.dist(Vec3::new(4.0, 0.0, 0.0)) < 1e-12);
+        let tangent = bottom
+            .intersect_curve(&circle, 0.0, 4.0, 0.0, TAU, LINEAR_RESOLUTION)
+            .expect("converges");
+        assert_eq!(tangent.points.len(), 1);
+        assert_eq!(tangent.points[0].contact, Contact::Tangential);
+        let through = right
+            .intersect_curve(&circle, 0.0, 2.0, 0.0, TAU, LINEAR_RESOLUTION)
+            .expect("converges");
+        assert_eq!(through.points.len(), 2);
+        assert!(through.points.iter().all(|p| p.contact == Contact::Transversal));
+        let (t, d) = circle.project(Vec3::new(4.0, 3.0, 0.0), 0.0, TAU);
+        assert!((t - TAU / 4.0).abs() < 1e-12 && (d - 1.0).abs() < 1e-12);
+        let DistanceCheck::Within(itself) = circle.max_distance_to_curve(&circle, 0.0, TAU, LINEAR_RESOLUTION) else {
+            panic!("a curve lies on itself");
+        };
+        assert!(itself < 1e-14);
+    }
+
+    #[test]
+    fn an_extruded_circle_aligns_to_a_ring_on_its_cylinder() {
+        let circle = Curve::Circle(Circle::new(ground(), 2.0));
+        let up = Vec3::new(0.0, 0.0, 5.0);
+        let e = circle.extrude(up, LINEAR_RESOLUTION);
+        let Surface::Cylinder(cylinder) = &e.surface else {
+            panic!("a circle along its axis sweeps a cylinder");
+        };
+        assert_eq!(*cylinder, Cylinder::new(ground(), 2.0));
+        let pieces = [
+            LoopPiece {
+                pcurve: e.start.clone(),
+                t0: TAU,
+                t1: 2.0 * TAU,
+                reversed: false,
+            },
+            LoopPiece {
+                pcurve: e.end.clone(),
+                t0: TAU,
+                t1: 2.0 * TAU,
+                reversed: true,
+            },
+        ];
+        let aligned = e.surface.align_loop(&pieces);
+        let start = aligned[0].eval(TAU);
+        assert!((0.0..TAU).contains(&start.x));
+        let plane = Plane::new(ground());
+        let p = circle.on_plane(&plane);
+        let back = p.on(&plane);
+        assert!(back.eval(1.0).dist(circle.eval(1.0)) < 1e-12);
+        let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, 5.0));
+        let (uv, d) = e.surface.project(Vec3::new(0.0, 3.0, 1.0), range);
+        assert!((d - 1.0).abs() < 1e-12);
+        assert!(e.surface.eval(uv.x, uv.y).dist(Vec3::new(0.0, 2.0, 1.0)) < 1e-12);
+    }
+}

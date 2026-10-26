@@ -1,0 +1,942 @@
+//! The intersection of two curves: points where they cross or touch and sections where they lie on each other,
+//! decided with a tolerance.
+//!
+//! Closed forms for line × line, line × circle and circle × circle; every other pair by the general way. The closed
+//! forms decide by depth: in a common plane two curves that cut each other less deeply than the tolerance touch (one
+//! tangential point where they come closest), deeper they cross; out of a common plane they cross where one passes
+//! through the plane of the other. The general way finds the minima of the distance from start values on both
+//! curves, the sections from runs of start values within the tolerance, confirmed by the largest distance in both
+//! directions, and decides the contact at a point by following both curves away from it until they lie
+//! [`CONTACT_PROBE_FACTOR`] tolerances apart: on the same side they touch, on opposite sides they cross. Points between
+//! which the curves stay within the tolerance are joined into one touch, the shallow cut that the closed forms report
+//! as one tangential point. The closed forms are optimizations that give the same within the tolerance and are tested
+//! against the general way.
+//!
+//! Deviation: the start values come from both curves, not only from the first. A long line has a single span, and
+//! its start values would lie too far apart to see a small ellipse crossing it twice; from both curves the search
+//! does not depend on which curve comes first or how their sizes compare.
+
+use std::f64::consts::{PI, TAU};
+
+use pm_geometry::{Circle, Curve, CurveEval, Line};
+use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, hypot, sqrt};
+
+use crate::curve_distance::{max_distance_between, project, samples, separation};
+use crate::{
+    CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError,
+    PROJECTION_TARGET,
+};
+
+/// Factor by which the step grows while the contact at a point is probed: doubling reaches the distance of the
+/// probe from a step of one tolerance in about log₂(length / tolerance) steps and overshoots it at most twofold.
+const PROBE_GROWTH: f64 = 2.0;
+
+/// See [`crate::GeometricAlgorithmsCurve::intersect_curve`]. Every unordered pair once, the earlier variant first.
+pub(crate) fn intersect_curve(
+    a: &Curve,
+    b: &Curve,
+    t0: f64,
+    t1: f64,
+    s0: f64,
+    s1: f64,
+    tol: f64,
+) -> Result<CurveIntersection, IntersectionError> {
+    assert!(
+        t0 <= t1 && s0 <= s1 && t0.is_finite() && t1.is_finite() && s0.is_finite() && s1.is_finite(),
+        "an intersection of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
+    );
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let pair = Pair {
+        a,
+        b,
+        t0,
+        t1,
+        s0,
+        s1,
+        tol,
+    };
+    match (a, b) {
+        (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
+        (Curve::Line(x), Curve::Circle(y)) => Ok(pair.line_circle(x, y)),
+        (Curve::Circle(_), Curve::Line(_)) => Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped()),
+        (Curve::Circle(x), Curve::Circle(y)) => Ok(pair.circle_circle(x, y)),
+        (Curve::Line(_), Curve::Ellipse(_))
+        | (Curve::Circle(_), Curve::Ellipse(_))
+        | (Curve::Ellipse(_), Curve::Ellipse(_)) => pair.general(),
+        (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => {
+            Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
+        }
+    }
+}
+
+/// Two curves with their ranges and the tolerance.
+#[derive(Clone, Copy)]
+struct Pair<'c> {
+    a: &'c Curve,
+    b: &'c Curve,
+    t0: f64,
+    t1: f64,
+    s0: f64,
+    s1: f64,
+    tol: f64,
+}
+
+/// The representative of `t` in [lo, hi]: for a periodic curve the first from `lo` on, otherwise `t` itself; empty
+/// if it does not lie in the range.
+fn representative(curve: &Curve, t: f64, lo: f64, hi: f64) -> Option<f64> {
+    let candidate = match curve.period() {
+        Some(p) => (t + p * ((lo - t) / p).ceil()).max(lo),
+        None => t,
+    };
+    (lo <= candidate && candidate <= hi).then_some(candidate)
+}
+
+/// The representative of `t` in [lo, hi], or the end nearer in the parameter if none lies in the range (for a
+/// periodic curve measured to the nearest representatives on both sides).
+fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
+    if let Some(inside) = representative(curve, t, lo, hi) {
+        return inside;
+    }
+    match curve.period() {
+        Some(p) => {
+            let above = t + p * ((lo - t) / p).ceil();
+            if above - hi <= lo - (above - p) { hi } else { lo }
+        }
+        None => t.clamp(lo, hi),
+    }
+}
+
+/// The range around t that the probe of the contact may follow: half a period to each side of a closed curve,
+/// otherwise the domain.
+fn local_range(curve: &Curve, t: f64) -> (f64, f64) {
+    match curve.period() {
+        Some(p) => (t - p / 2.0, t + p / 2.0),
+        None => {
+            let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+            (d.t0, d.t1)
+        }
+    }
+}
+
+/// The direction of a vector of space in the coordinates of a frame.
+fn local_direction(frame: &pm_geometry::Frame, d: Vec3) -> Vec3 {
+    Vec3::new(d.dot(frame.x()), d.dot(frame.y()), d.dot(frame.z()))
+}
+
+/// The parameter of the point `p` on a circle: its angle about the axis.
+fn angle_on(circle: &Circle, p: Vec3) -> f64 {
+    let l = circle.frame().local(p);
+    atan2(l.y, l.x)
+}
+
+impl Pair<'_> {
+    /// Brings a candidate of a closed form into the ranges and keeps it if the curves come within the tolerance
+    /// there: inside both ranges as it is, otherwise moved into the range of `a`, projected onto `b` within its range
+    /// and back onto `a`.
+    fn settle(&self, t: f64, s: f64) -> Option<(f64, f64)> {
+        let inside = (
+            representative(self.a, t, self.t0, self.t1),
+            representative(self.b, s, self.s0, self.s1),
+        );
+        let (tc, sc) = match inside {
+            (Some(tc), Some(sc)) => (tc, sc),
+            _ => {
+                let tc = into_range(self.a, t, self.t0, self.t1);
+                let (sc, _) = project(self.b, self.a.eval(tc), self.s0, self.s1);
+                let (tc, _) = project(self.a, self.b.eval(sc), self.t0, self.t1);
+                (tc, sc)
+            }
+        };
+        (self.a.eval(tc).dist(self.b.eval(sc)) <= self.tol).then_some((tc, sc))
+    }
+
+    /// The point at (t, s) with `contact`.
+    fn point(&self, (t, s): (f64, f64), contact: Contact) -> CurvePoint {
+        CurvePoint {
+            t,
+            s,
+            position: self.a.eval(t),
+            contact,
+        }
+    }
+
+    /// The contact at a common point (t, s): both curves followed from it to each side until they lie
+    /// [`CONTACT_PROBE_FACTOR`] tolerances apart, along their whole extension (contact is a property of the curves at
+    /// the point, not of the ranges). Touching if the separations on both sides point to the same side, otherwise
+    /// crossing; also crossing if one side never separates within the model space.
+    fn classify(&self, t: f64, s: f64) -> Contact {
+        let probe = CONTACT_PROBE_FACTOR * self.tol;
+        let speed = self.a.derivatives(t, 1).at(1).length();
+        if speed == 0.0 {
+            return Contact::Transversal;
+        }
+        let (la, ha) = local_range(self.a, t);
+        let (lb, hb) = local_range(self.b, s);
+        let mut sides = [None, None];
+        for (side, sign) in sides.iter_mut().zip([-1.0, 1.0]) {
+            let mut step = self.tol / speed;
+            while step * speed <= 2.0 * MODEL_EXTENT {
+                let x = t + sign * step;
+                if x <= la || x >= ha {
+                    break;
+                }
+                let q = self.a.eval(x);
+                let (y, d) = project(self.b, q, lb, hb);
+                if d >= probe {
+                    *side = Some(q - self.b.eval(y));
+                    break;
+                }
+                step *= PROBE_GROWTH;
+            }
+        }
+        match sides {
+            [Some(before), Some(after)] if before.dot(after) > 0.0 => Contact::Tangential,
+            _ => Contact::Transversal,
+        }
+    }
+
+    /// The overlap of `a` over [ta, tb] with `b`, if the curves lie within the tolerance of each other there in both
+    /// directions and the section is longer than the tolerance.
+    fn overlap(&self, ta: f64, tb: f64) -> Option<CurveOverlap> {
+        if tb <= ta || self.a.eval(ta).dist(self.a.eval(tb)) <= self.tol {
+            return None;
+        }
+        let (sa, _) = project(self.b, self.a.eval(ta), self.s0, self.s1);
+        let (sb, _) = project(self.b, self.a.eval(tb), self.s0, self.s1);
+        let (lo, hi) = (sa.min(sb), sa.max(sb));
+        if hi <= lo {
+            return None;
+        }
+        // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
+        let limit = self.tol + PROJECTION_TARGET;
+        let DistanceCheck::Within(there) = max_distance_between(self.a, self.b, ta, tb, self.s0, self.s1, limit) else {
+            return None;
+        };
+        let DistanceCheck::Within(back) = max_distance_between(self.b, self.a, lo, hi, self.t0, self.t1, limit) else {
+            return None;
+        };
+        let middle = (ta + tb) / 2.0;
+        let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+        let along = self.a.derivatives(middle, 1).at(1).dot(self.b.derivatives(sm, 1).at(1));
+        Some(CurveOverlap {
+            t0: ta,
+            t1: tb,
+            s0: sa,
+            s1: sb,
+            same_direction: along > 0.0,
+            deviation: there.max(back),
+        })
+    }
+
+    /// Sorts and merges the overlaps, drops the points in them (their ends included), sorts the points by t and keeps
+    /// of points within the tolerance of each other the first.
+    fn finish(&self, mut points: Vec<CurvePoint>, mut overlaps: Vec<CurveOverlap>) -> CurveIntersection {
+        overlaps.sort_by(|x, y| x.t0.total_cmp(&y.t0));
+        let mut merged: Vec<CurveOverlap> = Vec::with_capacity(overlaps.len());
+        for o in overlaps {
+            match merged.last_mut() {
+                Some(last) if o.t0 <= last.t1 => {
+                    if o.t1 > last.t1 {
+                        last.t1 = o.t1;
+                        last.s1 = o.s1;
+                    }
+                    last.deviation = last.deviation.max(o.deviation);
+                }
+                _ => merged.push(o),
+            }
+        }
+        points.retain(|p| !merged.iter().any(|o| o.t0 <= p.t && p.t <= o.t1));
+        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        let mut kept: Vec<CurvePoint> = Vec::with_capacity(points.len());
+        for p in points {
+            if kept.iter().all(|k| k.position.dist(p.position) > self.tol) {
+                kept.push(p);
+            }
+        }
+        CurveIntersection {
+            points: kept,
+            overlaps: merged,
+        }
+    }
+
+    /// Two lines. Parallel if they deviate over the shorter range by at most the tolerance (angle times length); then
+    /// the section where they lie within the tolerance, a point if it is not longer than the tolerance. Otherwise the
+    /// closest points of the lines, a crossing.
+    fn line_line(&self, x: &Line, y: &Line) -> CurveIntersection {
+        let (u, w) = (x.direction(), y.direction());
+        let n = u.cross(w);
+        let extent = (self.t1 - self.t0).min(self.s1 - self.s0);
+        if n.length() * extent <= self.tol {
+            return self.parallel_lines(x, y);
+        }
+        let r = y.origin() - x.origin();
+        let nn = n.dot(n);
+        let t = r.cross(w).dot(n) / nn;
+        let s = r.cross(u).dot(n) / nn;
+        let points = self
+            .settle(t, s)
+            .map(|ts| self.point(ts, Contact::Transversal))
+            .into_iter()
+            .collect();
+        self.finish(points, Vec::new())
+    }
+
+    /// Two parallel lines: the distance of x(t) from y is |q0 + t·q1| with q the part perpendicular to y, below the
+    /// tolerance on an interval from a quadratic; cut to the range of x and to the range of y carried over to x.
+    fn parallel_lines(&self, x: &Line, y: &Line) -> CurveIntersection {
+        let (u, w) = (x.direction(), y.direction());
+        let perpendicular = |v: Vec3| v - w * v.dot(w);
+        let offset = x.origin() - y.origin();
+        let (q0, q1) = (perpendicular(offset), perpendicular(u));
+        let (qa, qb, qc) = (q1.dot(q1), q0.dot(q1), q0.dot(q0) - self.tol * self.tol);
+        let (near_lo, near_hi) = if qa == 0.0 {
+            if qc > 0.0 {
+                return CurveIntersection::default();
+            }
+            (f64::NEG_INFINITY, f64::INFINITY)
+        } else {
+            let discriminant = qb * qb - qa * qc;
+            if discriminant < 0.0 {
+                return CurveIntersection::default();
+            }
+            let root = sqrt(discriminant);
+            ((-qb - root) / qa, (-qb + root) / qa)
+        };
+        let (k, c) = (u.dot(w), offset.dot(w));
+        let (ya, yb) = ((self.s0 - c) / k, (self.s1 - c) / k);
+        let lo = near_lo.max(self.t0).max(ya.min(yb));
+        let hi = near_hi.min(self.t1).min(ya.max(yb));
+        if lo - hi > self.tol {
+            return CurveIntersection::default();
+        }
+        if hi - lo <= self.tol {
+            let middle = ((lo + hi) / 2.0).clamp(self.t0, self.t1);
+            let s = c + middle * k;
+            let points = self
+                .settle(middle, s)
+                .map(|ts| self.point(ts, Contact::Tangential))
+                .into_iter()
+                .collect();
+            return self.finish(points, Vec::new());
+        }
+        let overlaps = self.overlap(lo, hi).into_iter().collect();
+        self.finish(Vec::new(), overlaps)
+    }
+
+    /// A line and a circle. In the plane of the circle (the line within the tolerance of it over its range, and not
+    /// steeper than 45°): with δ the distance of the centre from the line, a tangential point at the foot of the
+    /// centre where |ρ − δ| is at most the tolerance, two crossings where the line cuts deeper. Out of the plane: the
+    /// point where the line passes through the plane, a crossing or a touch by the probe.
+    fn line_circle(&self, x: &Line, c: &Circle) -> CurveIntersection {
+        let f = c.frame();
+        let a = f.local(x.origin());
+        let u = local_direction(f, x.direction());
+        let height = (a.z + self.t0 * u.z).abs().max((a.z + self.t1 * u.z).abs());
+        let v = Vec2::new(u.x, u.y);
+        let vv = v.dot(v);
+        let mut points = Vec::new();
+        if height <= self.tol && u.z.abs() <= sqrt(vv) {
+            let p0 = Vec2::new(a.x, a.y);
+            let tau = -p0.dot(v) / vv;
+            let foot = p0 + v * tau;
+            let distance = foot.length();
+            let depth = c.radius() - distance;
+            let candidates: Vec<(f64, Contact)> = if depth < -self.tol {
+                Vec::new()
+            } else if depth.abs() <= self.tol {
+                vec![(tau, Contact::Tangential)]
+            } else {
+                let h = sqrt(c.radius() * c.radius() - distance * distance) / sqrt(vv);
+                vec![(tau - h, Contact::Transversal), (tau + h, Contact::Transversal)]
+            };
+            for (t, contact) in candidates {
+                let s = angle_on(c, x.eval(t));
+                if let Some(ts) = self.settle(t, s) {
+                    points.push(self.point(ts, contact));
+                }
+            }
+        } else if u.z != 0.0 {
+            let t = -a.z / u.z;
+            let s = angle_on(c, x.eval(t));
+            if let Some((t, s)) = self.settle(t, s) {
+                points.push(self.point((t, s), self.classify(t, s)));
+            }
+        }
+        self.finish(points, Vec::new())
+    }
+
+    /// Two circles. In a common plane (the whole second circle within the tolerance of the plane of the first): with D
+    /// the distance of the centres, concentric circles of equal radius overlap; circles whose outer or inner gap
+    /// |D − (ρ1 + ρ2)| or ||ρ1 − ρ2| − D| is within the tolerance touch on the line of the centres; otherwise they
+    /// cross twice or not at all. Out of a common plane: the points where the first passes through the plane of the
+    /// second (or comes closest to it), each a crossing or a touch by the probe.
+    fn circle_circle(&self, c1: &Circle, c2: &Circle) -> CurveIntersection {
+        let (f1, f2) = (c1.frame(), c2.frame());
+        let (r1, r2) = (c1.radius(), c2.radius());
+        let centre = f1.local(f2.origin());
+        let (lx, ly) = (local_direction(f1, f2.x()), local_direction(f1, f2.y()));
+        let lift = centre.z.abs() + r2 * hypot(lx.z, ly.z);
+        let mut points = Vec::new();
+        let mut overlaps = Vec::new();
+        if lift <= self.tol {
+            let c = Vec2::new(centre.x, centre.y);
+            let distance = c.length();
+            if distance <= self.tol {
+                if (r1 - r2).abs() <= self.tol {
+                    self.concentric(c1, lx, ly, &mut points, &mut overlaps);
+                }
+                return self.finish(points, overlaps);
+            }
+            let outer = distance - (r1 + r2);
+            let inner = (r1 - r2).abs() - distance;
+            if outer > self.tol || inner > self.tol {
+                return self.finish(points, overlaps);
+            }
+            let phi = atan2(c.y, c.x);
+            let candidates: Vec<(f64, Contact)> = if outer.abs() <= self.tol {
+                vec![(phi, Contact::Tangential)]
+            } else if inner.abs() <= self.tol {
+                vec![(if r1 >= r2 { phi } else { phi + PI }, Contact::Tangential)]
+            } else {
+                let along = (distance * distance + r1 * r1 - r2 * r2) / (2.0 * distance);
+                let beta = atan2(sqrt((r1 * r1 - along * along).max(0.0)), along);
+                vec![(phi - beta, Contact::Transversal), (phi + beta, Contact::Transversal)]
+            };
+            for (t, contact) in candidates {
+                let s = angle_on(c2, c1.eval(t));
+                if let Some(ts) = self.settle(t, s) {
+                    points.push(self.point(ts, contact));
+                }
+            }
+            return self.finish(points, overlaps);
+        }
+        // The height of the first circle over the plane of the second: γ + m·cos(t − θ).
+        let n2 = f2.z();
+        let gamma = (f1.origin() - f2.origin()).dot(n2);
+        let (alpha, beta) = (r1 * f1.x().dot(n2), r1 * f1.y().dot(n2));
+        let m = hypot(alpha, beta);
+        if m == 0.0 {
+            return self.finish(points, overlaps);
+        }
+        let theta = atan2(beta, alpha);
+        let candidates = if gamma.abs() <= m {
+            let psi = acos(-gamma / m);
+            vec![theta - psi, theta + psi]
+        } else if gamma.abs() - m <= self.tol {
+            vec![if gamma > 0.0 { theta + PI } else { theta }]
+        } else {
+            Vec::new()
+        };
+        for t in candidates {
+            let s = angle_on(c2, c1.eval(t));
+            if let Some((t, s)) = self.settle(t, s) {
+                points.push(self.point((t, s), self.classify(t, s)));
+            }
+        }
+        self.finish(points, overlaps)
+    }
+
+    /// Two concentric coplanar circles of equal radius within the tolerance: the second circle runs at the angle
+    /// φ(s) = φ0 ± s of the first (+ if both run the same way), so its range is an interval of angles of the first,
+    /// repeated every period. Each piece where it meets the range of the first is an overlap, or a tangential point if
+    /// it is not longer than the tolerance.
+    fn concentric(
+        &self,
+        c1: &Circle,
+        lx: Vec3,
+        ly: Vec3,
+        points: &mut Vec<CurvePoint>,
+        overlaps: &mut Vec<CurveOverlap>,
+    ) {
+        let phi0 = atan2(lx.y, lx.x);
+        let sign = if lx.x * ly.y - lx.y * ly.x >= 0.0 { 1.0 } else { -1.0 };
+        let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
+        let (jl, jh) = (ja.min(jb), ja.max(jb));
+        let first = ((self.t0 - jh) / TAU).ceil();
+        let last = ((self.t1 - jl) / TAU).floor();
+        let mut k = first;
+        while k <= last {
+            let lo = self.t0.max(jl + TAU * k);
+            let hi = self.t1.min(jh + TAU * k);
+            if hi >= lo {
+                if c1.radius() * (hi - lo) <= self.tol {
+                    let middle = (lo + hi) / 2.0;
+                    let s = (middle - TAU * k - phi0) * sign;
+                    if let Some(ts) = self.settle(middle, s) {
+                        points.push(self.point(ts, Contact::Tangential));
+                    }
+                } else if let Some(o) = self.overlap(lo, hi) {
+                    overlaps.push(o);
+                }
+            }
+            k += 1.0;
+        }
+    }
+
+    /// The general way (see the module): candidates and runs from both curves, overlaps confirmed, the remaining
+    /// points within the tolerance classified by the probe.
+    fn general(&self) -> Result<CurveIntersection, IntersectionError> {
+        let mut candidates: Vec<(f64, f64)> = Vec::new();
+        let mut runs: Vec<(f64, f64)> = Vec::new();
+        scan(
+            self.a,
+            self.b,
+            (self.t0, self.t1),
+            (self.s0, self.s1),
+            self.tol,
+            |t, s| candidates.push((t, s)),
+            |lo, hi| runs.push((lo, hi)),
+        )?;
+        let mut mapped: Vec<(f64, f64)> = Vec::new();
+        scan(
+            self.b,
+            self.a,
+            (self.s0, self.s1),
+            (self.t0, self.t1),
+            self.tol,
+            |s, t| candidates.push((t, s)),
+            |lo, hi| mapped.push((lo, hi)),
+        )?;
+        for (lo, hi) in mapped {
+            let (ta, _) = project(self.a, self.b.eval(lo), self.t0, self.t1);
+            let (tb, _) = project(self.a, self.b.eval(hi), self.t0, self.t1);
+            runs.push((ta.min(tb), ta.max(tb)));
+        }
+        runs.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut joined: Vec<(f64, f64)> = Vec::with_capacity(runs.len());
+        for run in runs {
+            match joined.last_mut() {
+                Some(last) if run.0 <= last.1 => last.1 = last.1.max(run.1),
+                _ => joined.push(run),
+            }
+        }
+        let overlaps: Vec<CurveOverlap> = joined.into_iter().filter_map(|(lo, hi)| self.overlap(lo, hi)).collect();
+        candidates.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        let mut points: Vec<CurvePoint> = Vec::new();
+        for (t, s) in candidates {
+            let position = self.a.eval(t);
+            if position.dist(self.b.eval(s)) > self.tol
+                || overlaps.iter().any(|o| o.t0 <= t && t <= o.t1)
+                || points.iter().any(|p| p.position.dist(position) <= self.tol)
+            {
+                continue;
+            }
+            points.push(self.point((t, s), self.classify(t, s)));
+        }
+        Ok(self.finish(self.join_shallow(points), overlaps))
+    }
+    /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of
+    /// the chain: the curves cut each other less deeply than the tolerance there, the case the closed forms report
+    /// as one touch where they come closest.
+    fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
+        points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        let within = |from: f64, to: f64| {
+            matches!(
+                max_distance_between(self.a, self.b, from, to, self.s0, self.s1, self.tol),
+                DistanceCheck::Within(_)
+            )
+        };
+        let mut joined: Vec<CurvePoint> = Vec::with_capacity(points.len());
+        let mut chain_start: Option<f64> = None;
+        for p in points {
+            let close = joined.last().is_some_and(|last: &CurvePoint| within(last.t, p.t));
+            if !close {
+                chain_start = Some(p.t);
+                joined.push(p);
+                continue;
+            }
+            let start = chain_start.expect("a chain starts with the first point");
+            let middle = (start + p.t) / 2.0;
+            let (s, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+            if let Some(last) = joined.last_mut() {
+                *last = self.point((middle, s), Contact::Tangential);
+            }
+        }
+        // On a closed curve over a whole period the last and the first point may be one touch across the seam; the
+        // first stays.
+        if let Some(period) = self.a.period()
+            && self.t1 - self.t0 >= period
+            && joined.len() > 1
+        {
+            let (first, last) = (joined[0].t, joined[joined.len() - 1].t);
+            if within(last, first + period) {
+                joined.pop();
+                joined[0].contact = Contact::Tangential;
+            }
+        }
+        joined
+    }
+}
+
+/// Scans `a` over `ta` against `b` over `sb`: at the start values of `a` the separation from `b`; every minimum of
+/// the distance between start values (D′ from negative to positive, refined by the safeguarded root search), every
+/// start value where D′ vanishes and both ends are candidates (t, s); every run of at least two start values within
+/// the tolerance is a run (lo, hi), its ends refined to where the distance reaches the tolerance, or the end of the
+/// range.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+fn scan(
+    a: &Curve,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    mut candidate: impl FnMut(f64, f64),
+    mut run: impl FnMut(f64, f64),
+) -> Result<(), IntersectionError> {
+    let ts = samples(a, t0, t1);
+    let seps: Vec<_> = ts.iter().map(|&t| separation(a, b, t, s0, s1)).collect();
+    let n = ts.len();
+    let slope = |x: f64| {
+        let s = separation(a, b, x, s0, s1);
+        (s.slope, s.curvature)
+    };
+    candidate(ts[0], seps[0].s);
+    candidate(ts[n - 1], seps[n - 1].s);
+    for i in 0..n {
+        if seps[i].slope == 0.0 {
+            candidate(ts[i], seps[i].s);
+        }
+        if i + 1 < n && seps[i].slope < 0.0 && seps[i + 1].slope > 0.0 {
+            let t = Roots::find_in(slope, ts[i], ts[i + 1], 0.0)
+                .map_err(|_| IntersectionError::NotConverged(a.eval(ts[i])))?;
+            candidate(t, separation(a, b, t, s0, s1).s);
+        }
+    }
+    let reach = |x: f64| {
+        let s = separation(a, b, x, s0, s1);
+        let slope = if s.distance > 0.0 { s.slope / s.distance } else { 0.0 };
+        (s.distance - tol, slope)
+    };
+    let refine = |lo: f64, hi: f64| {
+        Roots::find_in(reach, lo, hi, PROJECTION_TARGET).map_err(|_| IntersectionError::NotConverged(a.eval(lo)))
+    };
+    let mut i = 0;
+    while i < n {
+        if seps[i].distance > tol {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < n && seps[j + 1].distance <= tol {
+            j += 1;
+        }
+        if j > i {
+            let lo = if i == 0 { t0 } else { refine(ts[i - 1], ts[i])? };
+            let hi = if j == n - 1 { t1 } else { refine(ts[j], ts[j + 1])? };
+            run(lo, hi);
+        }
+        i = j + 1;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use pm_geometry::{Ellipse, Frame};
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    use super::*;
+
+    const TOL: f64 = LINEAR_RESOLUTION;
+
+    fn frame() -> Frame {
+        Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
+    }
+
+    /// A point of the plane of `frame()` at (a, b).
+    fn at(a: f64, b: f64) -> Vec3 {
+        frame().global(Vec3::new(a, b, 0.0))
+    }
+
+    /// A unit direction in the plane of `frame()`.
+    fn dir(a: f64, b: f64) -> Vec3 {
+        (frame().x() * a + frame().y() * b).normalized().expect("not zero")
+    }
+
+    fn line(origin: Vec3, direction: Vec3) -> Curve {
+        Curve::Line(Line::new(origin, direction))
+    }
+
+    fn circle(a: f64, b: f64, radius: f64) -> Curve {
+        let f = frame();
+        Curve::Circle(Circle::new(Frame::from_axes(at(a, b), f.x(), f.y(), f.z()), radius))
+    }
+
+    fn ellipse(a: f64, b: f64, major: f64, minor: f64) -> Curve {
+        let f = frame();
+        Curve::Ellipse(Ellipse::new(
+            Frame::from_axes(at(a, b), f.x(), f.y(), f.z()),
+            major,
+            minor,
+        ))
+    }
+
+    fn intersect(a: &Curve, b: &Curve, (t0, t1): (f64, f64), (s0, s1): (f64, f64)) -> CurveIntersection {
+        intersect_curve(a, b, t0, t1, s0, s1, TOL).expect("converges")
+    }
+
+    fn general(a: &Curve, b: &Curve, (t0, t1): (f64, f64), (s0, s1): (f64, f64)) -> CurveIntersection {
+        Pair {
+            a,
+            b,
+            t0,
+            t1,
+            s0,
+            s1,
+            tol: TOL,
+        }
+        .general()
+        .expect("converges")
+    }
+
+    /// The closed form and the general way agree: the same points within the tolerance with the same contact, and
+    /// the same overlaps within the tolerance. Both orders give the swapped result.
+    fn agree(a: &Curve, b: &Curve, ta: (f64, f64), sb: (f64, f64)) -> CurveIntersection {
+        let closed = intersect(a, b, ta, sb);
+        let other = general(a, b, ta, sb);
+        same_within_tolerance(a, &closed, &other);
+        let reverse = intersect(b, a, sb, ta);
+        if std::mem::discriminant(a) == std::mem::discriminant(b) {
+            same_within_tolerance(b, &reverse, &closed.swapped());
+        } else {
+            assert_eq!(reverse, closed.swapped());
+        }
+        closed
+    }
+
+    /// The same points and overlaps within the tolerance, on the first curve `a` of both.
+    fn same_within_tolerance(a: &Curve, x: &CurveIntersection, y: &CurveIntersection) {
+        assert_eq!(x.points.len(), y.points.len(), "{x:?} against {y:?}");
+        for (p, q) in x.points.iter().zip(&y.points) {
+            assert!(
+                p.position.dist(q.position) <= 2.0 * TOL && p.contact == q.contact,
+                "{p:?} against {q:?}"
+            );
+        }
+        assert_eq!(x.overlaps.len(), y.overlaps.len(), "{x:?} against {y:?}");
+        for (o, g) in x.overlaps.iter().zip(&y.overlaps) {
+            let ends = a.eval(o.t0).dist(a.eval(g.t0)).max(a.eval(o.t1).dist(a.eval(g.t1)));
+            assert!(
+                ends <= 2.0 * TOL && o.same_direction == g.same_direction,
+                "{o:?} against {g:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_lines_cross_once() {
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let b = line(at(2.0, -1.0), dir(0.0, 1.0));
+        let x = agree(&a, &b, (-5.0, 5.0), (-5.0, 5.0));
+        assert_eq!(x.points.len(), 1);
+        let p = x.points[0];
+        assert!((p.t - 2.0).abs() < 1e-12 && (p.s - 1.0).abs() < 1e-12);
+        assert_eq!(p.contact, Contact::Transversal);
+        assert!(intersect(&a, &b, (-5.0, 1.0), (-5.0, 5.0)).points.is_empty());
+    }
+
+    #[test]
+    fn lines_meeting_at_the_end_of_a_range_are_found() {
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let b = line(at(2.0, 0.0), dir(0.0, 1.0));
+        let x = intersect(&a, &b, (-5.0, 2.0 - 1e-7), (0.0, 5.0));
+        assert_eq!(x.points.len(), 1);
+        assert!((x.points[0].t - (2.0 - 1e-7)).abs() < 1e-12 && x.points[0].s.abs() < 1e-12);
+    }
+
+    #[test]
+    fn skew_lines_meet_only_within_the_tolerance() {
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let up = frame().z();
+        let near = line(at(2.0, -1.0) + up * (0.5 * TOL), dir(0.0, 1.0));
+        let far = line(at(2.0, -1.0) + up * (2.0 * TOL), dir(0.0, 1.0));
+        assert_eq!(agree(&a, &near, (-5.0, 5.0), (-5.0, 5.0)).points.len(), 1);
+        assert!(agree(&a, &far, (-5.0, 5.0), (-5.0, 5.0)).points.is_empty());
+    }
+
+    #[test]
+    fn parallel_lines_overlap_or_meet_end_to_end() {
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let same = line(at(3.0, 0.5 * TOL), dir(1.0, 0.0));
+        let x = agree(&a, &same, (0.0, 5.0), (-1.0, 4.0));
+        assert_eq!(x.overlaps.len(), 1);
+        let o = x.overlaps[0];
+        assert!((o.t0 - 2.0).abs() < 1e-9 && (o.t1 - 5.0).abs() < 1e-9);
+        assert!((o.s0 + 1.0).abs() < 1e-9 && (o.s1 - 2.0).abs() < 1e-9);
+        assert!(o.same_direction);
+        let opposite = line(at(3.0, 0.0), dir(-1.0, 0.0));
+        let x = agree(&a, &opposite, (0.0, 5.0), (0.0, 2.0));
+        assert_eq!(x.overlaps.len(), 1);
+        assert!(!x.overlaps[0].same_direction);
+        assert!((x.overlaps[0].s0 - 2.0).abs() < 1e-9);
+        let chained = intersect(&a, &line(at(5.0, 0.0), dir(1.0, 0.0)), (0.0, 5.0), (0.0, 3.0));
+        assert!(chained.overlaps.is_empty());
+        assert_eq!(chained.points.len(), 1);
+        assert_eq!(chained.points[0].contact, Contact::Tangential);
+        assert!(
+            intersect(&a, &line(at(0.0, 1.0), dir(1.0, 0.0)), (0.0, 5.0), (0.0, 5.0))
+                .points
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_line_crosses_touches_or_misses_a_circle() {
+        let c = circle(1.0, 2.0, 2.0);
+        let full = (0.0, TAU);
+        let crossing = agree(&line(at(-5.0, 2.5), dir(1.0, 0.0)), &c, (0.0, 12.0), full);
+        assert_eq!(crossing.points.len(), 2);
+        assert!(crossing.points.iter().all(|p| p.contact == Contact::Transversal));
+        let touching = agree(&line(at(-5.0, 4.0 + 0.5 * TOL), dir(1.0, 0.0)), &c, (0.0, 12.0), full);
+        assert_eq!(touching.points.len(), 1);
+        assert_eq!(touching.points[0].contact, Contact::Tangential);
+        assert!((touching.points[0].s - FRAC_PI_2).abs() < 1e-6);
+        let shallow = agree(&line(at(-5.0, 4.0 - 0.5 * TOL), dir(1.0, 0.0)), &c, (0.0, 12.0), full);
+        assert_eq!(shallow.points.len(), 1);
+        assert_eq!(shallow.points[0].contact, Contact::Tangential);
+        assert!(
+            agree(&line(at(-5.0, 4.1), dir(1.0, 0.0)), &c, (0.0, 12.0), full)
+                .points
+                .is_empty()
+        );
+        let oblique = agree(&line(at(-5.0, -3.0), dir(3.0, 2.0)), &c, (0.0, 12.0), (0.1, 4.0));
+        assert_eq!(oblique.points.len(), 1);
+    }
+
+    #[test]
+    fn a_line_through_the_plane_of_a_circle_crosses_on_it() {
+        let c = circle(0.0, 0.0, 2.0);
+        let slanted = (frame().z() + frame().y() * 0.3).normalized().expect("not zero");
+        let through = line(at(2.0, 0.0) - slanted * 3.0, slanted);
+        let x = agree(&through, &c, (0.0, 6.0), (-PI, PI));
+        assert_eq!(x.points.len(), 1);
+        assert_eq!(x.points[0].contact, Contact::Transversal);
+        assert!(x.points[0].s.abs() < 1e-12);
+        let beside = line(at(2.1, 0.0) - frame().z() * 3.0, frame().z());
+        assert!(agree(&beside, &c, (0.0, 6.0), (-PI, PI)).points.is_empty());
+    }
+
+    #[test]
+    fn coplanar_circles_cross_touch_or_overlap() {
+        let a = circle(0.0, 0.0, 2.0);
+        let full = (0.0, TAU);
+        let crossing = agree(&a, &circle(3.0, 0.0, 2.0), full, full);
+        assert_eq!(crossing.points.len(), 2);
+        let outside = agree(&a, &circle(3.0, 0.0, 1.0), full, full);
+        assert_eq!(outside.points.len(), 1);
+        assert_eq!(outside.points[0].contact, Contact::Tangential);
+        assert!(outside.points[0].position.dist(at(2.0, 0.0)) < 1e-9);
+        let inside = agree(&a, &circle(0.5, 0.0, 1.5), full, full);
+        assert_eq!(inside.points.len(), 1);
+        assert_eq!(inside.points[0].contact, Contact::Tangential);
+        let around = agree(&circle(0.5, 0.0, 1.5), &a, full, full);
+        assert_eq!(around.points.len(), 1);
+        assert!(agree(&a, &circle(5.0, 0.0, 1.0), full, full).points.is_empty());
+        let same = agree(&a, &circle(0.0, 0.0, 2.0), (0.5, 3.0), (2.0, 5.0));
+        assert_eq!(same.overlaps.len(), 1);
+        assert!((same.overlaps[0].t0 - 2.0).abs() < 1e-9 && (same.overlaps[0].t1 - 3.0).abs() < 1e-9);
+        assert!(same.overlaps[0].same_direction);
+    }
+
+    #[test]
+    fn concentric_circles_running_oppositely_overlap_against_each_other() {
+        let a = circle(0.0, 0.0, 2.0);
+        let f = frame();
+        let reversed = Curve::Circle(Circle::new(Frame::from_axes(at(0.0, 0.0), f.x(), -f.y(), -f.z()), 2.0));
+        let x = intersect(&a, &reversed, (0.0, 1.0), (-2.0, 0.5));
+        assert_eq!(x.overlaps.len(), 1);
+        let o = x.overlaps[0];
+        assert!(!o.same_direction);
+        assert!(o.t0.abs() < 1e-9 && (o.t1 - 1.0).abs() < 1e-9);
+        assert!(o.s0.abs() < 1e-9 && (o.s1 + 1.0).abs() < 1e-9);
+        same_within_tolerance(
+            &reversed,
+            &intersect(&reversed, &a, (-2.0, 0.5), (0.0, 1.0)),
+            &x.swapped(),
+        );
+    }
+
+    #[test]
+    fn circles_in_crossing_planes_meet_on_the_line_of_the_planes() {
+        let a = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let b = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let x = agree(&a, &b, (-1.0, 4.0), (-1.0, 4.0));
+        assert_eq!(x.points.len(), 2);
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
+        let lifted = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 1.0, 1.0), Vec3::Y, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        // The lifted circle touches the plane of the first at (0, 1, 0), tangent to it there.
+        let touch = agree(&a, &lifted, (0.0, TAU), (-PI, PI));
+        assert_eq!(touch.points.len(), 1, "{touch:?}");
+        assert_eq!(touch.points[0].contact, Contact::Tangential);
+    }
+
+    #[test]
+    fn a_line_crosses_or_touches_an_ellipse() {
+        let e = ellipse(1.0, 2.0, 3.0, 1.0);
+        let full = (0.0, TAU);
+        let crossing = intersect(&line(at(-50.0, 2.5), dir(1.0, 0.0)), &e, (0.0, 100.0), full);
+        assert_eq!(crossing.points.len(), 2, "{crossing:?}");
+        assert!(crossing.points.iter().all(|p| p.contact == Contact::Transversal));
+        let touching = intersect(&line(at(-50.0, 3.0), dir(1.0, 0.0)), &e, (0.0, 100.0), full);
+        assert_eq!(touching.points.len(), 1, "{touching:?}");
+        assert_eq!(touching.points[0].contact, Contact::Tangential);
+        assert!((touching.points[0].t - 51.0).abs() < 1e-2);
+        let missing = intersect(&line(at(-50.0, 3.1), dir(1.0, 0.0)), &e, (0.0, 100.0), full);
+        assert!(missing.points.is_empty());
+        let swapped = intersect(&e, &line(at(-50.0, 2.5), dir(1.0, 0.0)), full, (0.0, 100.0));
+        assert_eq!(swapped, crossing.swapped());
+    }
+
+    #[test]
+    fn a_circle_and_an_ellipse_cross_or_touch() {
+        let e = ellipse(0.0, 0.0, 3.0, 1.0);
+        let c = circle(0.0, 0.0, 2.0);
+        let x = intersect(&c, &e, (0.0, TAU), (0.0, TAU));
+        assert_eq!(x.points.len(), 4, "{x:?}");
+        for p in &x.points {
+            assert!(c.eval(p.t).dist(e.eval(p.s)) <= TOL);
+            assert_eq!(p.contact, Contact::Transversal);
+        }
+        let inner = intersect(&circle(0.0, 0.0, 1.0), &e, (0.0, TAU), (0.0, TAU));
+        assert_eq!(inner.points.len(), 2, "{inner:?}");
+        assert!(inner.points.iter().all(|p| p.contact == Contact::Tangential));
+    }
+
+    #[test]
+    fn an_ellipse_overlaps_itself() {
+        let e = ellipse(0.0, 0.0, 3.0, 1.0);
+        let x = intersect(&e, &e, (0.0, 2.0), (1.0, 4.0));
+        assert!(x.points.is_empty(), "{x:?}");
+        assert_eq!(x.overlaps.len(), 1);
+        let o = x.overlaps[0];
+        let ends = e.eval(o.t0).dist(e.eval(1.0)).max(e.eval(o.t1).dist(e.eval(2.0)));
+        assert!(ends <= 2.0 * TOL, "{o:?}");
+        assert!(o.same_direction);
+    }
+
+    #[test]
+    fn two_ellipses_cross() {
+        let a = ellipse(0.0, 0.0, 3.0, 1.0);
+        let f = frame();
+        let turned = Curve::Ellipse(Ellipse::new(
+            Frame::from_axes(at(0.0, 0.0), f.y(), -f.x(), f.z()),
+            3.0,
+            1.0,
+        ));
+        let x = intersect(&a, &turned, (0.0, TAU), (0.0, TAU));
+        assert_eq!(x.points.len(), 4, "{x:?}");
+    }
+}
