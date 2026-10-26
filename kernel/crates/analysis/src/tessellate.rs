@@ -206,7 +206,7 @@ fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Resu
     let seam = strip.map(|d| {
         let first = loops[windings.iter().position(|w| *w != (0, 0)).expect("a winding loop")][0];
         let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
-        (d, coord(uv, d), period(periods, d))
+        (d, uv.component(d), period(periods, d))
     });
     if let Some((d, a, p)) = seam {
         for (l, w) in loops.iter().zip(&windings) {
@@ -286,20 +286,6 @@ fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Resu
     })
 }
 
-/// The coordinate of `uv` along direction `d` (0 for u, 1 for v).
-fn coord(uv: Vec2, d: usize) -> f64 {
-    if d == 0 { uv.x } else { uv.y }
-}
-
-/// `uv` with the coordinate along `d` replaced.
-fn with_coord(uv: Vec2, d: usize, value: f64) -> Vec2 {
-    if d == 0 {
-        Vec2::new(value, uv.y)
-    } else {
-        Vec2::new(uv.x, value)
-    }
-}
-
 /// The period along `d`.
 fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
     let p = if d == 0 { periods.0 } else { periods.1 };
@@ -309,7 +295,7 @@ fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
 /// where its polyline crosses the seam is found on the curve of its lane and inserted there.
 fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) {
-    let on_seam = |uv: Vec2| same_parameter(unroll(coord(uv, d), a, p), a);
+    let on_seam = |uv: Vec2| same_parameter(unroll(uv.component(d), a, p), a);
     for &i in indices {
         let lp = &lanes[i];
         if lp.ts.iter().any(|&t| on_seam(lp.lane.pcurve().eval(t))) {
@@ -321,7 +307,7 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
         let pcurve = lane.pcurve();
         let ts = &lanes[i].ts;
         for j in 0..ts.len() - 1 {
-            let (ca, cb) = (coord(pcurve.eval(ts[j]), d), coord(pcurve.eval(ts[j + 1]), d));
+            let (ca, cb) = (pcurve.eval(ts[j]).component(d), pcurve.eval(ts[j + 1]).component(d));
             let (fa, fb) = ((ca - a) / p, (cb - a) / p);
             let n = fa.min(fb).ceil();
             if n > fa.max(fb) {
@@ -331,7 +317,7 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
             let (lo, hi) = (ts[j].min(ts[j + 1]), ts[j].max(ts[j + 1]));
             let f = |t: f64| {
                 let dv = pcurve.derivatives(t, 1);
-                (coord(dv.at(0), d) - target, coord(dv.at(1), d))
+                (dv.at(0).component(d) - target, dv.at(1).component(d))
             };
             let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
             lanes[i].ts.insert(j + 1, t);
@@ -390,14 +376,14 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
 fn rotate_to_seam(c: &mut Chain, d: usize, a: f64, p: f64) {
     let m = c.points.len() - 1;
     let r = (0..m)
-        .find(|&i| same_parameter(unroll(coord(c.points[i].uv, d), a, p), a))
+        .find(|&i| same_parameter(unroll(c.points[i].uv.component(d), a, p), a))
         .expect("a point of the winding chain lies on the seam");
     let shift = f64::from(c.winding) * p;
     if r != 0 {
         let mut rotated: Vec<ChainPoint> = c.points[r..=m].to_vec();
         for q in &c.points[1..=r] {
             rotated.push(ChainPoint {
-                uv: with_coord(q.uv, d, coord(q.uv, d) + shift),
+                uv: q.uv.with_component(d, q.uv.component(d) + shift),
             });
         }
         let map = |old: usize| {
@@ -426,9 +412,9 @@ fn rotate_to_seam(c: &mut Chain, d: usize, a: f64, p: f64) {
         }
         c.points = rotated;
     }
-    let k = periods_between(coord(c.points[0].uv, d), a, p);
+    let k = periods_between(c.points[0].uv.component(d), a, p);
     for q in &mut c.points {
-        q.uv = with_coord(q.uv, d, coord(q.uv, d) + k * p);
+        q.uv = q.uv.with_component(d, q.uv.component(d) + k * p);
     }
 }
 
@@ -464,11 +450,16 @@ fn polygons(
     let domain = surface.domain(pm_numerics::Box2::unbounded()).range;
     if let Some((d, _, p)) = seam {
         let o = 1 - d;
-        let (lo, hi) = (coord(domain.min, o), coord(domain.max, o));
+        let (lo, hi) = (domain.min.component(o), domain.max.component(o));
         // A chain bounds the face on the side of larger o if it runs +u (face left of +u is +v), or −v.
         let high_side = |c: &Chain| (c.winding > 0) == (d == 0);
         let mut strips: Vec<usize> = (0..chains.len()).filter(|&k| chains[k].winding != 0).collect();
-        strips.sort_by(|&x, &y| coord(chains[x].points[0].uv, o).total_cmp(&coord(chains[y].points[0].uv, o)));
+        strips.sort_by(|&x, &y| {
+            chains[x].points[0]
+                .uv
+                .component(o)
+                .total_cmp(&chains[y].points[0].uv.component(o))
+        });
         let mut pending: Option<Option<usize>> = None;
         let mut bands: Vec<(Option<usize>, Option<usize>)> = Vec::new();
         for &k in &strips {
@@ -502,8 +493,8 @@ fn polygons(
                     let a = seam.map_or(0.0, |s| s.1);
                     let sign = if d == 0 { 1.0 } else { -1.0 };
                     vec![
-                        with_coord(with_coord(Vec2::ZERO, o, lo), d, a),
-                        with_coord(with_coord(Vec2::ZERO, o, lo), d, a + sign * p),
+                        Vec2::ZERO.with_component(o, lo).with_component(d, a),
+                        Vec2::ZERO.with_component(o, lo).with_component(d, a + sign * p),
                     ]
                 }
             };
@@ -512,16 +503,16 @@ fn polygons(
                 pts.push(q);
                 splittable.push(virtual_low || i + 1 == low_points.len());
             }
-            let end = coord(*low_points.last().expect("a chain has points"), d);
+            let end = low_points.last().expect("a chain has points").component(d);
             match upper {
                 Some(k) => {
-                    let start = coord(chains[k].points[0].uv, d);
+                    let start = chains[k].points[0].uv.component(d);
                     let shift = periods_between(start, end, p) * p;
                     let base = pts.len();
                     let n = chains[k].points.len();
                     for (i, q) in chains[k].points.iter().enumerate() {
                         places[k][i] = (index, base + i);
-                        pts.push(with_coord(q.uv, d, coord(q.uv, d) + shift));
+                        pts.push(q.uv.with_component(d, q.uv.component(d) + shift));
                         splittable.push(i + 1 == n);
                     }
                 }
@@ -531,10 +522,10 @@ fn polygons(
                         "the face {:?} is bounded above in its strip",
                         face.name()
                     );
-                    let begin = coord(low_points[0], d);
-                    pts.push(with_coord(with_coord(Vec2::ZERO, o, hi), d, end));
+                    let begin = low_points[0].component(d);
+                    pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, end));
                     splittable.push(true);
-                    pts.push(with_coord(with_coord(Vec2::ZERO, o, hi), d, begin));
+                    pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, begin));
                     splittable.push(true);
                 }
             }

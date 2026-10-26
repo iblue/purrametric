@@ -55,6 +55,32 @@ impl Vec2 {
         (length > 0.0).then(|| self * (1.0 / length))
     }
 
+    /// The coordinate with index 0 (x) or 1 (y), e.g. u or v of a point in a parameter plane.
+    ///
+    /// # Preconditions
+    /// `axis` < 2.
+    #[inline]
+    pub fn component(self, axis: usize) -> f64 {
+        match axis {
+            0 => self.x,
+            1 => self.y,
+            _ => panic!("a vector in the plane has the axes 0 and 1, not {axis}"),
+        }
+    }
+
+    /// The vector with the coordinate `axis` (0 for x, 1 for y) replaced by `value`.
+    ///
+    /// # Preconditions
+    /// `axis` < 2.
+    #[inline]
+    pub fn with_component(self, axis: usize, value: f64) -> Vec2 {
+        match axis {
+            0 => Vec2::new(value, self.y),
+            1 => Vec2::new(self.x, value),
+            _ => panic!("a vector in the plane has the axes 0 and 1, not {axis}"),
+        }
+    }
+
     /// The angle from the direction of `self` to that of `other`, counterclockwise, in (−π, π]; 0 if one of them is
     /// zero. As atan2(self × other, self · other): accurate also for small angles, where the arccosine of the dot
     /// product loses half the digits, and without normalizing.
@@ -395,6 +421,20 @@ mod tests {
         assert_eq!(<[f64; 2]>::from(Vec2::new(1.0, -2.0)), [1.0, -2.0]);
         assert_eq!(Vec3::from([1.0, -2.0, 3.5]), Vec3::new(1.0, -2.0, 3.5));
         assert_eq!(<[f64; 3]>::from(Vec3::new(1.0, -2.0, 3.5)), [1.0, -2.0, 3.5]);
+    }
+
+    #[test]
+    fn vec2_components_by_index() {
+        let v = Vec2::new(3.0, -4.0);
+        assert_eq!((v.component(0), v.component(1)), (3.0, -4.0));
+        assert_eq!(v.with_component(0, 7.0), Vec2::new(7.0, -4.0));
+        assert_eq!(v.with_component(1, 7.0), Vec2::new(3.0, 7.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "axes 0 and 1")]
+    fn vec2_component_out_of_range_is_a_bug() {
+        Vec2::ZERO.component(2);
     }
 
     #[test]
