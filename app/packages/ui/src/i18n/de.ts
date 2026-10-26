@@ -235,12 +235,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kein Debugger führt den Kernel aus. Starte den Entwicklungsserver mit: npm run dev:native -- --debug',
   'debug.running': 'Der Kernel läuft.',
   'debug.stopped': 'Angehalten',
-  'debug.exited': 'Der Kernel ist beendet.',
+  'debug.exited':
+    'Der Kernel ist beendet. Seine Ausgabe im Terminal des Entwicklungsservers sagt warum, z. B. dass sein Port belegt ist; starte den Entwicklungsserver neu.',
   'debug.stack': 'Aufrufstapel',
   'debug.variables': 'Variablen',
   'debug.noVariables': 'Keine Variablen.',
   'debug.source': 'Quelltext',
-  'debug.noSource': 'Kein Quelltext: Der Kernel läuft, oder dieser Frame hat keinen.',
+  'debug.noSource':
+    'Öffne eine Datei des Kernels über ihren Pfad im Feld darüber und drücke Enter, dann klicke auf eine Zeilennummer, um einen Breakpoint zu setzen. Der Kernel hält dort an, sobald eine Aktion der App diese Zeile ausführt.',
+  'debug.sourcePlaceholder': 'Pfad relativ zu kernel/, z. B. crates/api/src/session.rs',
   'debug.sourceMissing': 'Der Entwicklungsserver liefert diese Datei nicht aus.',
   'debug.breakpoint': 'Breakpoint in Zeile {line}: Klicken setzt oder entfernt ihn',
   'debug.expand': 'Member zeigen',

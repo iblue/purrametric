@@ -6,6 +6,11 @@
 // whether a debugger runs and where the kernel stopped (`pmSession`). Requests of the pages get the bridge's own
 // sequence numbers towards gdb and their own back; events go to every page.
 //
+// As without a debugger, the kernel's output goes to the terminal of the development server (gdb reports it as
+// `output` events), and when the kernel ends, the development server ends with its exit code: a kernel that could not
+// start (e.g. on a taken port) would otherwise leave pages that cannot reach it, and nothing in the terminal saying
+// why.
+//
 // Rejected: a WebSocket server of its own next to Vite's, which needs a port and a dependency; a debug adapter in the
 // browser, which cannot start gdb.
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -105,11 +110,18 @@ interface Origin {
   readonly evaluates: boolean;
 }
 
-/** What the bridge sends: to gdb, to one page, to every page. */
+/** The categories of `output` events that are the program's own output, not gdb's. */
+const PROGRAM_OUTPUT = new Set(['stdout', 'stderr']);
+
+/** What the bridge sends: to gdb, to one page, to every page, and to the terminal of the development server. */
 export interface BridgeOutputs {
   toDebugger(message: DebugProtocol.ProtocolMessage): void;
   toPage(page: string, message: DebugProtocol.ProtocolMessage): void;
   toPages(message: DebugProtocol.ProtocolMessage): void;
+  /** Text the program wrote. */
+  programOutput(text: string): void;
+  /** The program ended with this exit code (none if gdb gives none). */
+  programExited(code: number | null): void;
 }
 
 /** What gdb runs: the program with its arguments in a directory. */
@@ -124,7 +136,7 @@ export interface DebugProgram {
  *
  * Invariants: `routes` holds every request of a page sent to gdb and not yet answered, under the bridge's sequence
  * number; `stoppedThread` is the thread of the last `stopped` event unless a `continued`, `exited` or `terminated`
- * event or a request of [`RESUMING`] came after it; `breakpoints` holds per source the lines of the last successful
+ * event or a request of [`RESUMING`] came after it; `exited` is set by an `exited` or `terminated` event; `breakpoints` holds per source the lines of the last successful
  * `setBreakpoints`, sources without lines left out; `evaluating` counts the `evaluate` requests sent and not answered.
  *
  * An evaluation that calls a function of the program (as the drawing of a value does) lets the program run for the
@@ -136,6 +148,7 @@ export class DapBridge {
   private readonly routes = new Map<number, Origin>();
   private readonly own = new Map<number, (response: DebugProtocol.Response) => void>();
   private stoppedThread: number | null = null;
+  private exited = false;
   private readonly breakpoints = new Map<string, readonly number[]>();
   private evaluating = 0;
 
@@ -178,6 +191,7 @@ export class DapBridge {
       const body: SessionBody = {
         available: this.available,
         stoppedThread: this.stoppedThread,
+        exited: this.exited,
         breakpoints: [...this.breakpoints].map(([source, lines]) => ({ path: source, lines })),
         kernel: this.kernel,
       };
@@ -269,9 +283,27 @@ export class DapBridge {
         break;
       }
       case 'continued':
-      case 'exited':
+        this.stoppedThread = null;
+        break;
+      case 'output': {
+        // The body of an output event, as the protocol defines it.
+        const body: DebugProtocol.OutputEvent['body'] = event.body;
+        if (PROGRAM_OUTPUT.has(body.category ?? '')) {
+          this.outputs.programOutput(body.output);
+        }
+        break;
+      }
+      case 'exited': {
+        // The body of an exited event, as the protocol defines it.
+        const body: DebugProtocol.ExitedEvent['body'] = event.body;
+        this.stoppedThread = null;
+        this.exited = true;
+        this.outputs.programExited(body.exitCode);
+        break;
+      }
       case 'terminated':
         this.stoppedThread = null;
+        this.exited = true;
         break;
       default:
         break;
@@ -377,6 +409,14 @@ export function debugBridge(options: DebugBridgeOptions): Plugin {
           toDebugger: (message) => gdb?.stdin?.write(frame(message)),
           toPage: (page, message) => pages.get(page)?.send(DAP_EVENT, message),
           toPages: (message) => server.ws.send(DAP_EVENT, message),
+          programOutput: (text) => process.stderr.write(text),
+          programExited: (code) => {
+            server.config.logger.error(
+              `The kernel under gdb ended with exit code ${code ?? 'unknown'}; its output above says why. ` +
+                'Ending the development server.',
+            );
+            void server.close().then(() => process.exit(code === null || code === 0 ? 1 : code));
+          },
         },
         gdb !== null,
         options.kernel,
@@ -389,7 +429,11 @@ export function debugBridge(options: DebugBridgeOptions): Plugin {
           }
         });
         bridge.start(options.program);
-        server.httpServer?.on('close', () => gdb.kill());
+        // gdb takes a polite signal for an interruption of its program and goes on, and a gdb that outlives the
+        // development server keeps the kernel's port; killing it ends the kernel too, which it traces.
+        const end = () => gdb.kill('SIGKILL');
+        server.httpServer?.on('close', end);
+        process.once('exit', end);
       }
       server.ws.on(DAP_EVENT, (data: DebugProtocol.ProtocolMessage, client) => {
         let page = [...pages].find(([, known]) => known === client)?.[0];

@@ -65,10 +65,20 @@ function debuggerOn(bridge: FakeBridge, sources: string[] = []): Debugger {
 }
 
 describe('createDebugger', () => {
+  it('reports a kernel that ended before the page opened', async () => {
+    const debug = debuggerOn(
+      new FakeBridge({
+        pmSession: () => ({ available: true, stoppedThread: null, exited: true, breakpoints: [], kernel: '/kernel' }),
+      }),
+    );
+    await debug.actions.start();
+    expect(debug.store.getState().status).toBe('exited');
+  });
+
   it('reports no debugger when the bridge has none', async () => {
     const debug = debuggerOn(
       new FakeBridge({
-        pmSession: () => ({ available: false, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+        pmSession: () => ({ available: false, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
       }),
     );
     await debug.actions.start();
@@ -77,7 +87,7 @@ describe('createDebugger', () => {
 
   it('on a stop loads the stack, chooses the innermost frame with a source, shows it and loads its cheap scopes', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const sources: string[] = [];
     const debug = debuggerOn(bridge, sources);
@@ -105,6 +115,7 @@ describe('createDebugger', () => {
       stoppedHandlers({
         available: true,
         stoppedThread: 1,
+        exited: false,
         breakpoints: [{ path: SOURCE, lines: [187] }],
         kernel: '/kernel',
       }),
@@ -118,7 +129,7 @@ describe('createDebugger', () => {
 
   it('chooses another frame: its source line and its scopes', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const debug = debuggerOn(bridge);
     await debug.actions.start();
@@ -132,7 +143,7 @@ describe('createDebugger', () => {
 
   it('shows a source by a path relative to the kernel, and starts once though asked twice', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const sources: string[] = [];
     const debug = debuggerOn(bridge, sources);
@@ -145,7 +156,7 @@ describe('createDebugger', () => {
 
   it('loads the children of a variable once', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const debug = debuggerOn(bridge);
     await debug.actions.start();
@@ -158,7 +169,7 @@ describe('createDebugger', () => {
 
   it('steps the stopped thread, forgets the stop when the kernel runs, and does not step while it runs', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const debug = debuggerOn(bridge);
     await debug.actions.start();
@@ -172,19 +183,20 @@ describe('createDebugger', () => {
     expect(bridge.requests).toHaveLength(before);
   });
 
-  it('pauses a running kernel in its first thread', async () => {
+  it('pauses a running kernel in its main thread, without asking for the threads gdb does not list while it runs', async () => {
     const bridge = new FakeBridge(
-      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
     const debug = debuggerOn(bridge);
     await debug.actions.start();
     await debug.actions.pause();
+    expect(bridge.commands()).toEqual(['pmSession', 'pause']);
     expect(bridge.requests.at(-1)).toMatchObject({ command: 'pause', arguments: { threadId: 1 } });
   });
 
   it('sets and removes breakpoints on the lines gdb chose', async () => {
     const bridge = new FakeBridge({
-      ...stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      ...stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
       // gdb moves a breakpoint on a line without code to the next line with code.
       setBreakpoints: (args) => ({
         breakpoints: lines(args['breakpoints']).map((line) => ({ verified: true, line: line === 186 ? 187 : line })),
@@ -204,7 +216,7 @@ describe('createDebugger', () => {
     let drawings = 0;
     const evaluated: string[] = [];
     const bridge = new FakeBridge({
-      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
       evaluate: (args) => {
         const expression = String(args['expression']);
         evaluated.push(expression);
@@ -235,7 +247,7 @@ describe('createDebugger', () => {
 
   it('keeps a variable it cannot draw in a frame with the reason', async () => {
     const bridge = new FakeBridge({
-      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
       evaluate: 'No symbol "curve" in current context.',
     });
     const debug = debuggerOn(bridge);
@@ -254,7 +266,7 @@ describe('createDebugger', () => {
 
   it('keeps the message of a refusal and ends the stop when the kernel exits', async () => {
     const bridge = new FakeBridge({
-      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
       next: 'the program is not being run',
     });
     const debug = debuggerOn(bridge);

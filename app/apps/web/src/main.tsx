@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 
 import { exposeInDevelopment } from './debug-handle';
 import { createDevelopmentDebugger } from './debugger';
-import { createTransport } from './transport';
+import { createTransport, defaultKind } from './transport';
 import { createWebViewer } from './viewer';
 
 /** The browser's local storage, or none where it is disabled (accessing it throws then). */
@@ -28,7 +28,7 @@ if (!root) {
 }
 const storage = localStorageOrNone();
 const app = createApp({
-  transport: createTransport(window.location.search),
+  transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
   storage: storage && keyValueAutosave(storage),
   now: () => performance.now(),
 });

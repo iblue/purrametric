@@ -1,6 +1,7 @@
 // Starts the native kernel's debug server (pm-server) and the web app's development server together, for debugging
-// the UI against the native kernel: open the address Vite prints with `?kernel=http`. The kernel runs in the dev
-// profile, so a debugger can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
+// the UI against the native kernel: the pages of the address Vite prints talk to it (`VITE_KERNEL=http`; with
+// `?kernel=worker` a page takes the kernel as WebAssembly instead). The kernel runs in the dev profile, so a debugger
+// can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
 //
 //   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug]
 //
@@ -29,7 +30,8 @@ execFileSync('cargo', ['build', '--manifest-path', manifest, '-p', 'pm-server', 
 
 const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
 const webArgs = values['web-port'] === undefined ? [] : ['--', '--port', values['web-port'], '--strictPort'];
-const env = { ...process.env };
+// The pages talk to the native kernel this script starts, unless their address asks for another.
+const env = { ...process.env, VITE_KERNEL: 'http' };
 if (values['kernel-port'] !== undefined) {
   env.PM_KERNEL_PORT = values['kernel-port'];
 }

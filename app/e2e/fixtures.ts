@@ -18,7 +18,7 @@ export { expect } from '@playwright/test';
 
 /** The address of the app for a kernel. */
 export function appUrl(kernel: KernelOption['kernel']): string {
-  return kernel === 'http' ? '/?kernel=http' : '/';
+  return kernel === 'http' ? '/?kernel=http' : '/?kernel=worker';
 }
 
 /** What a test reads of the store: plain data, so that it crosses from the page to the test. */

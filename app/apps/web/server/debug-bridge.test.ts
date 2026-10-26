@@ -12,6 +12,8 @@ class Recorder implements BridgeOutputs {
   readonly debugger: DebugProtocol.ProtocolMessage[] = [];
   readonly pages: [string, DebugProtocol.ProtocolMessage][] = [];
   readonly everyone: DebugProtocol.ProtocolMessage[] = [];
+  readonly output: string[] = [];
+  readonly exits: (number | null)[] = [];
 
   toDebugger(message: DebugProtocol.ProtocolMessage): void {
     this.debugger.push(message);
@@ -23,6 +25,14 @@ class Recorder implements BridgeOutputs {
 
   toPages(message: DebugProtocol.ProtocolMessage): void {
     this.everyone.push(message);
+  }
+
+  programOutput(text: string): void {
+    this.output.push(text);
+  }
+
+  programExited(code: number | null): void {
+    this.exits.push(code);
   }
 }
 
@@ -111,9 +121,9 @@ describe('DapBridge', () => {
     bridge.fromPage('a', request(3, 'next', { threadId: 4 }));
     bridge.fromPage('a', request(4, 'pmSession'));
     expect(responses(out.pages).map(([, m]) => m.body)).toEqual([
-      { available: true, stoppedThread: 4, breakpoints: [], kernel: KERNEL },
-      { available: true, stoppedThread: null, breakpoints: [], kernel: KERNEL },
-      { available: true, stoppedThread: null, breakpoints: [], kernel: KERNEL },
+      { available: true, stoppedThread: 4, exited: false, breakpoints: [], kernel: KERNEL },
+      { available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: KERNEL },
+      { available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: KERNEL },
     ]);
     expect(commands(out.debugger)).toEqual(['next']);
   });
@@ -143,8 +153,14 @@ describe('DapBridge', () => {
       .filter(([page]) => page === 'b')
       .map(([, m]) => m.body);
     expect(sessions).toEqual([
-      { available: true, stoppedThread: null, breakpoints: [{ path: '/k/a.rs', lines: [13, 30] }], kernel: KERNEL },
-      { available: true, stoppedThread: null, breakpoints: [], kernel: KERNEL },
+      {
+        available: true,
+        stoppedThread: null,
+        exited: false,
+        breakpoints: [{ path: '/k/a.rs', lines: [13, 30] }],
+        kernel: KERNEL,
+      },
+      { available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: KERNEL },
     ]);
   });
 
@@ -163,13 +179,38 @@ describe('DapBridge', () => {
     expect(responses(out.pages).at(-1)?.[1].body).toMatchObject({ stoppedThread: null });
   });
 
+  it('writes the output of the program to the terminal, not that of gdb, and reports its end with its exit code', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL);
+    bridge.fromDebugger(event('output', { category: 'console', output: 'Reading symbols\n' }));
+    bridge.fromDebugger(event('output', { category: 'stdout', output: 'cannot listen on 127.0.0.1:7001\n' }));
+    bridge.fromDebugger(event('exited', { exitCode: 1 }));
+    expect(out.output).toEqual(['cannot listen on 127.0.0.1:7001\n']);
+    expect(out.exits).toEqual([1]);
+    expect(out.everyone).toHaveLength(3);
+  });
+
+  it('tells a page that opens later that the program ended', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL);
+    bridge.fromDebugger(event('exited', { exitCode: 1 }));
+    bridge.fromPage('a', request(1, 'pmSession'));
+    expect(responses(out.pages)[0]?.[1].body).toMatchObject({ exited: true, stoppedThread: null });
+  });
+
   it('answers without a debugger that none runs, and refuses every other request', () => {
     const out = new Recorder();
     const bridge = new DapBridge(out, false, KERNEL);
     bridge.fromPage('a', request(1, 'pmSession'));
     bridge.fromPage('a', request(2, 'threads'));
     const [session, threads] = responses(out.pages).map(([, m]) => m);
-    expect(session?.body).toEqual({ available: false, stoppedThread: null, breakpoints: [], kernel: KERNEL });
+    expect(session?.body).toEqual({
+      available: false,
+      stoppedThread: null,
+      exited: false,
+      breakpoints: [],
+      kernel: KERNEL,
+    });
     expect(threads).toMatchObject({ request_seq: 2, success: false });
     expect(out.debugger).toEqual([]);
   });

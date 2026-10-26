@@ -231,7 +231,13 @@ const CURVE_ENVELOPE = encodeEnvelope({ values: [{ description: 'line over [-100
 
 function scriptedDebugger(available = true): { readonly debug: Debugger; readonly bridge: ScriptedDebugBridge } {
   const bridge = new ScriptedDebugBridge({
-    pmSession: () => ({ available, stoppedThread: available ? 1 : null, breakpoints: [], kernel: '/kernel' }),
+    pmSession: () => ({
+      available,
+      stoppedThread: available ? 1 : null,
+      exited: false,
+      breakpoints: [],
+      kernel: '/kernel',
+    }),
     stackTrace: () => ({
       stackFrames: [{ id: 7, name: 'pm_api::session::Session::handle', line: 2, column: 0, source: { path: SOURCE } }],
     }),

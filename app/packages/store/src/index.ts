@@ -30,6 +30,7 @@ export {
   drawnValues,
   opensAtStop,
   type ShownSource,
+  MAIN_THREAD,
   STACK_DEPTH,
 } from './debugger';
 export { addressIn, decodeDrawing, drawingCall, type DrawingCall, memberExpression } from './debug-drawing';

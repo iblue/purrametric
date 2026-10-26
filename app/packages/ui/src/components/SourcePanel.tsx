@@ -31,6 +31,7 @@ function OpenFile({ shown }: { readonly shown: string }) {
       <input
         className="source-path"
         value={path}
+        placeholder={t('debug.sourcePlaceholder')}
         aria-label={t('debug.source')}
         spellCheck={false}
         onChange={(event) => setPath(event.target.value)}

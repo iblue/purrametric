@@ -19,6 +19,11 @@ export interface SessionBody {
   readonly available: boolean;
   /** The thread the kernel stopped in, or none while it runs (or without a debugger). */
   readonly stoppedThread: number | null;
+  /**
+   * Whether the kernel under gdb has ended, e.g. because it could not listen on its port; its output in the terminal
+   * of the development server says why.
+   */
+  readonly exited: boolean;
   /** The breakpoints gdb has, as the last `setBreakpoints` of any page left them, per source. */
   readonly breakpoints: readonly SourceBreakpoints[];
   /** The kernel's directory, absolute: the root of the sources the bridge serves. */

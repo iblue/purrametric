@@ -230,12 +230,15 @@ export const en = {
   'debug.unavailable': 'No debugger runs the kernel. Start the development server with: npm run dev:native -- --debug',
   'debug.running': 'The kernel runs.',
   'debug.stopped': 'Stopped',
-  'debug.exited': 'The kernel has ended.',
+  'debug.exited':
+    'The kernel has ended. Its output in the terminal of the development server says why, e.g. that its port is taken; restart the development server.',
   'debug.stack': 'Call stack',
   'debug.variables': 'Variables',
   'debug.noVariables': 'No variables.',
   'debug.source': 'Source',
-  'debug.noSource': 'No source: the kernel runs, or this frame has none.',
+  'debug.noSource':
+    'Open a file of the kernel by its path in the field above and press Enter, then click on a line number to set a breakpoint. The kernel stops there as soon as an action of the app runs that line.',
+  'debug.sourcePlaceholder': 'Path relative to kernel/, e.g. crates/api/src/session.rs',
   'debug.sourceMissing': 'The development server does not serve this file.',
   'debug.breakpoint': 'Breakpoint on line {line}: click to set or remove',
   'debug.expand': 'Show the members',

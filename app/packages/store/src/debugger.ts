@@ -114,6 +114,13 @@ export function opensAtStop(scope: DebugProtocol.Scope): boolean {
   return !scope.expensive && scope.presentationHint !== 'registers';
 }
 
+/**
+ * The thread a pause names: gdb numbers the threads of the program from 1, the main thread first. In all-stop mode a
+ * pause stops every thread whichever it names, and gdb refuses to list the threads while the program runs, so the
+ * pause cannot ask which ones there are.
+ */
+export const MAIN_THREAD = 1;
+
 /** How many frames of the stack are loaded: deeper than the kernel's call chains, from the server's loop down. */
 export const STACK_DEPTH = 64;
 
@@ -338,6 +345,8 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
           store.setState({ breakpoints: breakpointMap(session.breakpoints), kernel: session.kernel });
           if (!session.available) {
             store.setState({ status: 'unavailable' });
+          } else if (session.exited) {
+            store.setState({ status: 'exited' });
           } else if (session.stoppedThread === null) {
             store.setState({ status: 'running' });
           } else {
@@ -351,12 +360,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     pause: () =>
       guarded(async () => {
         if (store.getState().status === 'running') {
-          // gdb stops every thread in all-stop mode; the thread named is the one the pause reports.
-          const { threads } = await client.request('threads', {});
-          const first = threads[0];
-          if (first !== undefined) {
-            await client.request('pause', { threadId: first.id });
-          }
+          await client.request('pause', { threadId: MAIN_THREAD });
         }
       }),
     stepOver: () => resume((threadId) => client.request('next', { threadId })),

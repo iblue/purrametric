@@ -70,7 +70,7 @@ Das baut den Kernel nach `apps/web/public/kernel/pm_wasm.wasm` und startet Vite.
 npm run dev:native
 ```
 
-Das startet `pm-server` (Port 7001) und Vite zusammen. Die App muss mit `?kernel=http` geöffnet werden, z. B. http://localhost:5173/?kernel=http. Der Server protokolliert jede Anfrage im Terminal. Fängt die Grenze eines Features einen Bug des Kernels, schreibt er eine Reproduktionsdatei nach `/tmp/purrametric-bugs`, statt die Session zu beenden.
+Das startet `pm-server` (Port 7001) und Vite zusammen; die Seiten dieses Vite sprechen ohne weiteres mit dem nativen Kernel. Eine Seite kann den Kernel auch selbst wählen: `?kernel=worker` nimmt den WebAssembly-Kernel, `?kernel=http` den nativen. Port 7001 muss frei sein; sonst beendet sich der Kernel mit einer Meldung, und der Entwicklungsserver bricht mit ab, auch unter `--debug`. Der Server protokolliert jede Anfrage im Terminal. Fängt die Grenze eines Features einen Bug des Kernels, schreibt er eine Reproduktionsdatei nach `/tmp/purrametric-bugs`, statt die Session zu beenden.
 
 **Mit dem Debugger:**
 
@@ -78,7 +78,7 @@ Das startet `pm-server` (Port 7001) und Vite zusammen. Die App muss mit `?kernel
 npm run dev:native -- --debug
 ```
 
-Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App (wieder mit `?kernel=http`) zeigt der Tab `Debug` den Kernel: Breakpoints per Klick in den Rand des Quelltexts, Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Eine Datei öffnet man über das Pfadfeld über dem Quelltext, relativ zu `kernel/`, z. B. `crates/api/src/session.rs`.
+Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App zeigt der Tab `Debug` den Kernel: Er läuft zunächst. Um ihn anzuhalten, öffnet man über das Pfadfeld unter der 3D-Ansicht eine Datei (relativ zu `kernel/`, z. B. `crates/api/src/session.rs`, Enter), klickt auf eine Zeilennummer, um einen Breakpoint zu setzen, und löst in der App eine Aktion aus, die diese Zeile ausführt; die erste Zeile von `Session::handle` in dieser Datei läuft bei jeder Anfrage. Dann gibt es Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Anhalten (F6) hält den Kernel dort an, wo er gerade wartet.
 
 Variablen der Typen, die der Kernel zeichnen kann (Punkt, Curve, Surface, World, State und die Handles von Body, Face, Edge und Vertex), haben in der Liste der Variablen ein Auge: Ein Klick zeichnet sie in der 3D-Ansicht, jede in ihrer Farbe, auch eine World mitten in einer Operation. Gezeichnete Variablen werden bei jedem Halt und bei jedem gewählten Frame neu gezeichnet. Dafür ruft gdb im angehaltenen Kernel Funktionen des Debug-Servers auf (`pm_server::debug`).
 
