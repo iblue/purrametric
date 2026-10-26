@@ -88,7 +88,9 @@ pub struct Triangulation {
     last: u32,
     boundary: Vec<(u32, u32, u32, Constraint)>,
     created: Vec<u32>,
+    changed: Vec<u32>,
     stack: Vec<u32>,
+    input: Vec<Vec<u32>>,
 }
 
 impl Triangulation {
@@ -137,7 +139,9 @@ impl Triangulation {
             last: 0,
             boundary: Vec::new(),
             created: Vec::new(),
+            changed: Vec::new(),
             stack: Vec::new(),
+            input: Vec::new(),
         };
         let mut rings: Vec<Vec<(u32, bool)>> = Vec::with_capacity(polygons.len());
         for polygon in polygons {
@@ -162,8 +166,26 @@ impl Triangulation {
                 }
             }
         }
+        t.input = rings
+            .iter()
+            .map(|ring| ring.iter().map(|&(v, _)| v - ENCLOSING).collect())
+            .collect();
         t.classify();
+        t.changed.clear();
         Ok(t)
+    }
+
+    /// The vertex of every point of the input: `input_vertices()[i][j]` for `polygons[i].points[j]`. Points equal bit
+    /// for bit share a vertex.
+    pub fn input_vertices(&self) -> &[Vec<u32>] {
+        &self.input
+    }
+
+    /// The triangles written by the last insertion ([`Triangulation::insert_in`] or [`Triangulation::split_side`]),
+    /// including some that a later flip of the same insertion replaced again; [`Triangulation::contains`] and
+    /// [`Triangulation::version`] tell which are current. For refinement, which has to look at them anew.
+    pub fn changed(&self) -> &[u32] {
+        &self.changed
     }
 
     /// The points, in the order of their vertex numbers (the input first, then the inserted ones).
@@ -236,6 +258,7 @@ impl Triangulation {
         if !strictly {
             return None;
         }
+        self.changed.clear();
         let v = self.push_point(point);
         self.split_triangle(triangle, v);
         self.legalize(v);
@@ -255,6 +278,7 @@ impl Triangulation {
         let c = self.corners[triangle as usize];
         let (q, r) = (c[(i + 1) % 3], c[(i + 2) % 3]);
         let mid = (self.pt(q) + self.pt(r)) * 0.5;
+        self.changed.clear();
         let v = self.push_point(mid);
         self.split_side_at(triangle, i, v);
         self.legalize(v);
@@ -470,6 +494,7 @@ impl Triangulation {
                 self.at_vertex[v as usize] = t;
             }
             self.created.push(t);
+            self.changed.push(t);
         }
         for k in 0..self.created.len() {
             let t = self.created[k];
@@ -860,6 +885,8 @@ mod tests {
         let before = t.version(k);
         let v = t.insert_in(k, center).expect("strictly inside");
         assert_eq!(t.point(v), center);
+        let current: Vec<u32> = t.changed().iter().copied().filter(|&c| t.contains(c)).collect();
+        assert!(current.len() >= 3 && current.iter().all(|&c| t.corners(c).contains(&v) || t.version(c) > 0));
         assert!(!t.contains(k) || t.version(k) != before);
         let first = t.triangles().next().expect("a triangle");
         assert_eq!(t.insert_in(first, Vec2::new(9.0, 9.0)), None);
@@ -897,6 +924,8 @@ mod tests {
         let other = polygon(&[(0.0, 0.0), (0.0, -1.0), (1.0, -1.0)], false);
         let t = Triangulation::new(&[touching, other]).expect("two triangles at a corner");
         assert_eq!(t.points().len(), 5);
+        assert_eq!(t.input_vertices(), &[vec![0, 1, 2], vec![0, 3, 4]]);
+        assert!(t.changed().is_empty());
         assert!((area(&t) - 1.0).abs() < 1e-12);
     }
 }

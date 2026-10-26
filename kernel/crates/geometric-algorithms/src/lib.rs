@@ -27,6 +27,7 @@
 //! below it.
 
 mod align;
+mod check;
 mod create;
 mod curve_curve;
 mod curve_distance;
@@ -138,6 +139,18 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(points) evaluations, five per piece; one allocation for the result and one for the stack.
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
+
+    /// The largest distance between curve(t) and surface(pcurve(t)) at the same parameter over [t0, t1], the check
+    /// of the geometry of a lane against the tolerance of its edge: measured at [`DISTANCE_SAMPLES`] places per span of
+    /// both curves and at t0. Not a proof (a deviation narrower than the spacing stays undetected), but
+    /// deterministic.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// O(spans · [`DISTANCE_SAMPLES`]) evaluations; one allocation for the spans.
+    fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
 }
 
 /// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
@@ -216,6 +229,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_curve(self, t0, t1, chord, angle)
+    }
+
+    fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
+        check::deviation_on_surface(self, surface, pcurve, t0, t1)
     }
 }
 
