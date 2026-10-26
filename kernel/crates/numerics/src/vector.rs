@@ -6,7 +6,7 @@
 
 use std::ops::{Add, Mul, Neg, Sub};
 
-use crate::math::sqrt;
+use crate::math::{atan2, sqrt};
 
 /// A vector in the plane, e.g. a point (u, v) in the parameter space of a surface.
 ///
@@ -52,6 +52,14 @@ impl Vec2 {
     pub fn normalized(self) -> Option<Vec2> {
         let length = self.length();
         (length > 0.0).then(|| self * (1.0 / length))
+    }
+
+    /// The angle from the direction of `self` to that of `other`, counterclockwise, in (−π, π]; 0 if one of them is
+    /// zero. As atan2(self × other, self · other): accurate also for small angles, where the arccosine of the dot
+    /// product loses half the digits, and without normalizing.
+    #[inline]
+    pub fn angle(self, other: Vec2) -> f64 {
+        atan2(self.cross(other), self.dot(other))
     }
 }
 
@@ -149,6 +157,21 @@ impl Vec3 {
     pub fn normalized(self) -> Option<Vec3> {
         let length = self.length();
         (length > 0.0).then(|| self * (1.0 / length))
+    }
+
+    /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
+    /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
+    /// loses half the digits, and without normalizing.
+    #[inline]
+    pub fn angle(self, other: Vec3) -> f64 {
+        atan2(self.cross(other).length(), self.dot(other))
+    }
+
+    /// The angle of (x, y) from the x axis, counterclockwise about z, in (−π, π]; 0 for a vector along z. Applied
+    /// to the local coordinates of a frame, the angle about its axis: the inverse of `Frame::radial`.
+    #[inline]
+    pub fn azimuth(self) -> f64 {
+        atan2(self.y, self.x)
     }
 
     /// The coordinate with index 0 (x), 1 (y) or 2 (z).
@@ -266,6 +289,36 @@ mod tests {
         assert_eq!(Vec2::new(a, 1.0).dot(Vec2::new(b, -1.0)), 0.0);
         assert_eq!(Vec3::new(a, 1.0, 0.0).dot(Vec3::new(b, -1.0, 0.0)), 0.0);
         assert_eq!(Vec2::new(a, 1.0).cross(Vec2::new(1.0, b)), 0.0);
+    }
+
+    #[test]
+    fn vec2_angle_is_signed_counterclockwise() {
+        let x = Vec2::new(2.0, 0.0);
+        assert!((x.angle(Vec2::new(0.0, 3.0)) - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
+        assert!((x.angle(Vec2::new(0.0, -3.0)) + std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
+        assert_eq!(x.angle(Vec2::new(-1.0, 0.0)), std::f64::consts::PI);
+        assert_eq!(x.angle(x), 0.0);
+        assert_eq!(x.angle(Vec2::ZERO), 0.0);
+    }
+
+    #[test]
+    fn vec3_angle_is_unsigned_and_accurate_for_small_angles() {
+        let a = Vec3::new(1.0, 0.0, 0.0);
+        assert!((a.angle(Vec3::new(1.0, 1.0, 0.0)) - std::f64::consts::FRAC_PI_4).abs() <= f64::EPSILON);
+        assert!((a.angle(Vec3::new(1.0, -1.0, 0.0)) - std::f64::consts::FRAC_PI_4).abs() <= f64::EPSILON);
+        assert_eq!(a.angle(-a), std::f64::consts::PI);
+        assert_eq!(a.angle(Vec3::ZERO), 0.0);
+        // 1e-9 rad: the arccosine of the dot product would give 0 or about 1.5e-8.
+        let tiny = 1e-9;
+        assert!((a.angle(Vec3::new(1.0, tiny, 0.0)) - tiny).abs() <= tiny * f64::EPSILON * 4.0);
+    }
+
+    #[test]
+    fn azimuth_is_the_angle_about_z() {
+        assert_eq!(Vec3::new(1.0, 0.0, 5.0).azimuth(), 0.0);
+        assert!((Vec3::new(0.0, 2.0, -1.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
+        assert_eq!(Vec3::new(-1.0, 0.0, 0.0).azimuth(), std::f64::consts::PI);
+        assert_eq!(Vec3::Z.azimuth(), 0.0);
     }
 
     #[test]

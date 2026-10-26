@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Vec3, asin, atan2, sin, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Vec3, asin, sin, sin_cos};
 
 use crate::frame::is_unit3;
 
@@ -18,12 +18,6 @@ use crate::frame::is_unit3;
 pub struct NormalCone {
     axis: Vec3,
     half_angle: f64,
-}
-
-/// The angle between two unit vectors in [0, π], as atan2(|a × b|, a · b): accurate also for small angles, where
-/// the arccosine of the dot product loses half the digits.
-pub(crate) fn angle_between(a: Vec3, b: Vec3) -> f64 {
-    atan2(a.cross(b).length(), a.dot(b))
 }
 
 impl NormalCone {
@@ -68,7 +62,7 @@ impl NormalCone {
 
     /// True if the unit vector `direction` lies in the cone (on its boundary included).
     pub fn contains(&self, direction: Vec3) -> bool {
-        angle_between(self.axis, direction) <= self.half_angle
+        self.axis.angle(direction) <= self.half_angle
     }
 
     /// True if neither a direction of `self` nor its opposite lies in `other`: the angle between the axes and the
@@ -76,7 +70,7 @@ impl NormalCone {
     /// the geometric algorithms.
     pub fn is_separated(&self, other: &NormalCone) -> bool {
         let sum = self.half_angle + other.half_angle;
-        let gamma = angle_between(self.axis, other.axis);
+        let gamma = self.axis.angle(other.axis);
         gamma > sum && PI - gamma > sum
     }
 
@@ -86,7 +80,7 @@ impl NormalCone {
     /// `other.axis`. If h is at least π, one of them makes no statement, or the axes are opposite (γ = π within the
     /// angular resolution), no statement. For types whose cone is assembled from pieces.
     pub fn merged(&self, other: &NormalCone) -> NormalCone {
-        let gamma = angle_between(self.axis, other.axis);
+        let gamma = self.axis.angle(other.axis);
         if gamma + other.half_angle <= self.half_angle {
             return *self;
         }
@@ -117,7 +111,7 @@ impl NormalCone {
     /// `d` is a unit vector.
     pub fn projected(&self, d: Vec3) -> NormalCone {
         assert!(is_unit3(d), "a cone is projected along a unit vector, got {d:?}");
-        let gamma = angle_between(self.axis, d);
+        let gamma = self.axis.angle(d);
         if self.half_angle >= gamma || self.half_angle >= PI - gamma {
             return NormalCone::all();
         }
@@ -165,7 +159,7 @@ mod tests {
                 let side = (cone.axis().cross(Vec3::Y)).normalized().expect("not parallel");
                 let up = cone.axis().cross(side);
                 let rim = cone.axis() * cos(cone.half_angle()) + (side * c + up * s) * sin(cone.half_angle());
-                assert!(angle_between(m.axis(), rim) <= m.half_angle() + 1e-12);
+                assert!(m.axis().angle(rim) <= m.half_angle() + 1e-12);
             }
         }
         assert!((m.half_angle() - (FRAC_PI_4 + 0.3) / 2.0).abs() < 1e-12);

@@ -91,7 +91,7 @@ impl Sphere {
         if v < region.min.y || v > region.max.y {
             return false;
         }
-        rho == 0.0 || contains_angle(region.min.x, region.max.x, atan2(local.y, local.x))
+        rho == 0.0 || contains_angle(region.min.x, region.max.x, local.azimuth())
     }
 }
 
@@ -205,7 +205,7 @@ impl AnalyticSurface for Sphere {
     /// (atan2(b, a), atan2(h, ρ_p)), u unrolled next to `near`.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), atan2(l.z, hypot(l.x, l.y)))
+        Vec2::new(unroll(l.azimuth(), near.x, TAU), atan2(l.z, hypot(l.x, l.y)))
     }
 }
 

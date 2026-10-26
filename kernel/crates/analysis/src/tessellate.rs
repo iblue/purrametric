@@ -25,7 +25,7 @@ use std::collections::{BTreeSet, BinaryHeap};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
 use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, unroll};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, atan2, same_parameter};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, LaneRef};
 
@@ -609,11 +609,6 @@ impl Ord for Queued {
     }
 }
 
-/// The angle between two directions.
-fn angle_between(a: Vec3, b: Vec3) -> f64 {
-    atan2(a.cross(b).length(), a.dot(b))
-}
-
 /// Refines the triangulation until every triangle meets the quality (or the mesh has [`MESH_MAX_POINTS`] points),
 /// keeping (u, v), points and normals of the new vertices.
 fn refine<S: Meshed>(
@@ -710,7 +705,7 @@ fn is_coarse<S: Meshed>(
         return true;
     }
     let n_centre = face.normal(uv_centre);
-    if c.iter().any(|&k| angle_between(normals[k], n_centre) > quality.angle()) {
+    if c.iter().any(|&k| normals[k].angle(n_centre) > quality.angle()) {
         return true;
     }
     (0..3).any(|i| {
@@ -719,8 +714,7 @@ fn is_coarse<S: Meshed>(
         }
         let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
         let mid = face.point((uvs[x] + uvs[y]) * 0.5);
-        mid.dist((points[x] + points[y]) * 0.5) > quality.chord()
-            || angle_between(normals[x], normals[y]) > quality.angle()
+        mid.dist((points[x] + points[y]) * 0.5) > quality.chord() || normals[x].angle(normals[y]) > quality.angle()
     })
 }
 

@@ -4,7 +4,6 @@
 use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3};
 
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
-use crate::normal_cone::angle_between;
 use crate::{MAX_DERIVATIVE_ORDER, NormalCone};
 
 /// Step of the central difference quotients.
@@ -108,7 +107,7 @@ pub(crate) fn check_surface_box_is_tight(s: &impl SurfaceEval, region: Box2, tig
 
 fn check_in_cone(cone: &NormalCone, direction: Vec3) {
     assert!(
-        angle_between(cone.axis(), direction) <= cone.half_angle() + SLACK,
+        cone.axis().angle(direction) <= cone.half_angle() + SLACK,
         "the direction {direction:?} lies outside the cone {cone:?}"
     );
 }

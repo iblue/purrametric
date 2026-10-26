@@ -6,7 +6,7 @@
 //! regions, the trace the curves of lanes.
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
-use pm_numerics::{Vec3, atan2, same_parameter};
+use pm_numerics::{Vec3, same_parameter};
 
 /// Where inside a piece of the curve its deviation from the chord is measured, as fractions of the piece: the middle
 /// and the quarters. The middle alone misses a piece that crosses its chord there (an S), the quarters catch it; more
@@ -90,11 +90,6 @@ fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     p.dist(a + d * s)
 }
 
-/// The angle between two directions, in [0, π]; 0 if one of them vanishes.
-fn angle_between(a: Vec3, b: Vec3) -> f64 {
-    atan2(a.cross(b).length(), a.dot(b))
-}
-
 /// True if the piece over [x, y] needs no further point: every probe lies within `chord` of the chord, and the
 /// tangents at the ends lie within `angle`.
 fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) -> bool {
@@ -105,7 +100,7 @@ fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) ->
     {
         return false;
     }
-    angle.is_none_or(|limit| angle_between(c.derivative(x), c.derivative(y)) <= limit)
+    angle.is_none_or(|limit| c.derivative(x).angle(c.derivative(y)) <= limit)
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::sample`]. Each span of the curve is halved until every piece is fine or

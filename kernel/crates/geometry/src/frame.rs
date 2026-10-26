@@ -149,6 +149,11 @@ impl Frame {
         Vec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
     }
 
+    /// The coordinates of the direction `d` in this frame: (d · x, d · y, d · z), without the origin.
+    pub fn local_vector(&self, d: Vec3) -> Vec3 {
+        Vec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
+    }
+
     /// The point with the coordinates `local` in this frame: origin + a·x + b·y + c·z. Inverse of [`Frame::local`].
     pub fn global(&self, local: Vec3) -> Vec3 {
         self.origin + self.x * local.x + self.y * local.y + self.z * local.z
@@ -279,6 +284,24 @@ mod tests {
         let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 1.0, 1.0), Vec3::X).expect("not parallel");
         let p = Vec3::new(3.0, 4.0, -5.0);
         assert!(close(f.global(f.local(p)), p));
+    }
+
+    #[test]
+    fn local_vector_ignores_the_origin() {
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let (a, b) = (Vec3::new(3.0, 4.0, -5.0), Vec3::new(-1.0, 2.0, 7.0));
+        assert!(close(f.local_vector(a - b), f.local(a) - f.local(b)));
+        let l = f.local_vector(Vec3::new(2.0, 0.0, 1.0));
+        assert!(close(f.x() * l.x + f.y() * l.y + f.z() * l.z, Vec3::new(2.0, 0.0, 1.0)));
+    }
+
+    #[test]
+    fn the_azimuth_of_local_coordinates_inverts_radial() {
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        for angle in [0.0, 1.0, 3.0, -2.5] {
+            let p = f.origin() + f.radial(angle) * 2.0 + f.z() * 0.7;
+            assert!((f.local(p).azimuth() - angle).abs() < 1e-14, "{angle}");
+        }
     }
 
     #[test]

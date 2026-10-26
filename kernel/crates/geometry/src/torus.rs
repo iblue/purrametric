@@ -204,7 +204,7 @@ impl AnalyticSurface for Torus {
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
         let rho = hypot(l.x, l.y);
-        let u = unroll(atan2(l.y, l.x), near.x, TAU);
+        let u = unroll(l.azimuth(), near.x, TAU);
         let v = atan2(l.z, rho - self.major);
         if !self.is_spindle() {
             return Vec2::new(u, unroll(v, near.y, TAU));

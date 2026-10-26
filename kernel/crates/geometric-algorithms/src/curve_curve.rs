@@ -118,17 +118,6 @@ fn local_range(curve: &Curve, t: f64) -> (f64, f64) {
     }
 }
 
-/// The direction of a vector of space in the coordinates of a frame.
-fn local_direction(frame: &pm_geometry::Frame, d: Vec3) -> Vec3 {
-    Vec3::new(d.dot(frame.x()), d.dot(frame.y()), d.dot(frame.z()))
-}
-
-/// The parameter of the point `p` on a circle: its angle about the axis.
-fn angle_on(circle: &Circle, p: Vec3) -> f64 {
-    let l = circle.frame().local(p);
-    atan2(l.y, l.x)
-}
-
 impl Pair<'_> {
     /// Brings a candidate of a closed form into the ranges and keeps it if the curves come within the tolerance
     /// there: inside both ranges as it is, otherwise moved into the range of `a`, projected onto `b` within its range
@@ -330,7 +319,7 @@ impl Pair<'_> {
     fn line_circle(&self, x: &Line, c: &Circle) -> CurveIntersection {
         let f = c.frame();
         let a = f.local(x.origin());
-        let u = local_direction(f, x.direction());
+        let u = f.local_vector(x.direction());
         let height = (a.z + self.t0 * u.z).abs().max((a.z + self.t1 * u.z).abs());
         let v = Vec2::new(u.x, u.y);
         let vv = v.dot(v);
@@ -350,14 +339,14 @@ impl Pair<'_> {
                 vec![(tau - h, Contact::Transversal), (tau + h, Contact::Transversal)]
             };
             for (t, contact) in candidates {
-                let s = angle_on(c, x.eval(t));
+                let s = c.frame().local(x.eval(t)).azimuth();
                 if let Some(ts) = self.settle(t, s) {
                     points.push(self.point(ts, contact));
                 }
             }
         } else if u.z != 0.0 {
             let t = -a.z / u.z;
-            let s = angle_on(c, x.eval(t));
+            let s = c.frame().local(x.eval(t)).azimuth();
             if let Some((t, s)) = self.settle(t, s) {
                 points.push(self.point((t, s), self.classify(t, s)));
             }
@@ -374,7 +363,7 @@ impl Pair<'_> {
         let (f1, f2) = (c1.frame(), c2.frame());
         let (r1, r2) = (c1.radius(), c2.radius());
         let centre = f1.local(f2.origin());
-        let (lx, ly) = (local_direction(f1, f2.x()), local_direction(f1, f2.y()));
+        let (lx, ly) = (f1.local_vector(f2.x()), f1.local_vector(f2.y()));
         let lift = centre.z.abs() + r2 * hypot(lx.z, ly.z);
         let mut points = Vec::new();
         let mut overlaps = Vec::new();
@@ -392,7 +381,7 @@ impl Pair<'_> {
             if outer > self.tol || inner > self.tol {
                 return self.finish(points, overlaps);
             }
-            let phi = atan2(c.y, c.x);
+            let phi = centre.azimuth();
             let candidates: Vec<(f64, Contact)> = if outer.abs() <= self.tol {
                 vec![(phi, Contact::Tangential)]
             } else if inner.abs() <= self.tol {
@@ -403,7 +392,7 @@ impl Pair<'_> {
                 vec![(phi - beta, Contact::Transversal), (phi + beta, Contact::Transversal)]
             };
             for (t, contact) in candidates {
-                let s = angle_on(c2, c1.eval(t));
+                let s = c2.frame().local(c1.eval(t)).azimuth();
                 if let Some(ts) = self.settle(t, s) {
                     points.push(self.point(ts, contact));
                 }
@@ -428,7 +417,7 @@ impl Pair<'_> {
             Vec::new()
         };
         for t in candidates {
-            let s = angle_on(c2, c1.eval(t));
+            let s = c2.frame().local(c1.eval(t)).azimuth();
             if let Some((t, s)) = self.settle(t, s) {
                 points.push(self.point((t, s), self.classify(t, s)));
             }
@@ -448,7 +437,7 @@ impl Pair<'_> {
         points: &mut Vec<CurvePoint>,
         overlaps: &mut Vec<CurveOverlap>,
     ) {
-        let phi0 = atan2(lx.y, lx.x);
+        let phi0 = lx.azimuth();
         let sign = if lx.x * ly.y - lx.y * ly.x >= 0.0 { 1.0 } else { -1.0 };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
         let (jl, jh) = (ja.min(jb), ja.max(jb));

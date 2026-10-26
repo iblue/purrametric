@@ -59,12 +59,6 @@ impl ParameterLines for Plane {
     }
 }
 
-/// The angle of `p` about the axis of `frame`; the circles v = const of every surface of revolution have it as foot.
-fn angle_about_axis(frame: &pm_geometry::Frame, p: Vec3) -> f64 {
-    let l = frame.local(p);
-    atan2(l.y, l.x)
-}
-
 impl ParameterLines for Cylinder {
     const U_LINES_ARE_CIRCLES: bool = false;
     const V_LINES_ARE_CIRCLES: bool = true;
@@ -74,7 +68,7 @@ impl ParameterLines for Cylinder {
     }
 
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        angle_about_axis(self.frame(), p)
+        self.frame().local(p).azimuth()
     }
 }
 
@@ -91,7 +85,7 @@ impl ParameterLines for Cone {
     }
 
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        angle_about_axis(self.frame(), p)
+        self.frame().local(p).azimuth()
     }
 }
 
@@ -106,7 +100,7 @@ impl ParameterLines for Sphere {
     }
 
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        angle_about_axis(self.frame(), p)
+        self.frame().local(p).azimuth()
     }
 }
 
@@ -121,7 +115,7 @@ impl ParameterLines for Torus {
     }
 
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        angle_about_axis(self.frame(), p)
+        self.frame().local(p).azimuth()
     }
 }
 

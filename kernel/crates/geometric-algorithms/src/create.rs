@@ -112,7 +112,8 @@ fn extrude_line(line: &Line, vector: Vec3, direction: Vec3) -> Parts {
     let plane = Plane::new(frame);
     let curve = Curve::Line(*line);
     let moved = Curve::Line(Line::new(line.origin() + vector, line.direction()));
-    let side = Vec2::new(direction.dot(frame.x()), direction.dot(frame.y()));
+    let local = frame.local_vector(direction);
+    let side = Vec2::new(local.x, local.y);
     (
         Surface::Plane(plane),
         on_plane(&curve, &plane),

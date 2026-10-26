@@ -12,7 +12,7 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -146,7 +146,7 @@ fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, Lan
     let (a, b) = (world.lane(incoming), world.lane(outgoing));
     let ta = a.tangent(a.range().1);
     let tb = b.tangent(b.range().0);
-    let angle = atan2(ta.cross(tb).length(), ta.dot(tb));
+    let angle = ta.angle(tb);
     let length = |e: pm_topology::EdgeRef<'_>| {
         e.curve()
             .length(e.t0(), e.t1())

@@ -6,7 +6,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveEval, Line};
-use pm_numerics::{Newton, Roots, Vec3, atan2};
+use pm_numerics::{Newton, Roots, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
@@ -40,7 +40,7 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
     if l.x == 0.0 && l.y == 0.0 {
         return (t0, point.dist(circle.eval(t0)));
     }
-    let angle = atan2(l.y, l.x);
+    let angle = l.azimuth();
     let first = (angle + TAU * ((t0 - angle) / TAU).ceil()).max(t0);
     if first <= t1 {
         return (first, point.dist(circle.eval(first)));

@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, hypot};
 
 use crate::analytic_box::{box3, conic_box3, plus3, sweep3};
 use crate::derivatives::SurfaceDerivatives;
@@ -142,7 +142,7 @@ impl AnalyticSurface for Cylinder {
     /// (atan2(b, a), h), u unrolled next to `near`. On the axis every u is nearest; then u = 0 unrolled.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), l.z)
+        Vec2::new(unroll(l.azimuth(), near.x, TAU), l.z)
     }
 }
 

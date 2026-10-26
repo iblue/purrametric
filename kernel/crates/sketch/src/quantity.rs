@@ -12,7 +12,7 @@
 
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector, atan2, sqrt};
+use pm_numerics::{Matrix, Vec2, Vector, sqrt};
 
 use crate::LENGTH_GUARD;
 
@@ -269,7 +269,7 @@ pub(crate) fn dot_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
 /// The angle from the direction of `a` to that of `b`, counterclockwise, in (−π, π], with its derivatives by `a` and
 /// by `b`: (−a.y, a.x) / |a|² turns the angle of `a`, so the angle between them falls by it.
 pub(crate) fn angle_between(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
-    let angle = atan2(a.cross(b), a.dot(b));
+    let angle = a.angle(b);
     let ka = guarded_inverse(length(a).0);
     let kb = guarded_inverse(length(b).0);
     let da = Vec2::new(a.y, -a.x) * (ka * ka);

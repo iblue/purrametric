@@ -3,14 +3,14 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot, sin_cos};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, hypot, sin_cos};
 
 use crate::analytic_box::{Range, box3, conic_box3, union3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
-use crate::normal_cone::{NormalCone, angle_between};
+use crate::normal_cone::NormalCone;
 use crate::periodic::{angle_spans, single_span, unroll};
 use crate::surface::Surface;
 
@@ -149,7 +149,7 @@ impl SurfaceEval for Cone {
             return NormalCone::new(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
         }
         let axis = self.normal((u0 + u1) / 2.0, 0.0);
-        NormalCone::new(axis, angle_between(axis, self.normal(u0, 0.0)))
+        NormalCone::new(axis, axis.angle(self.normal(u0, 0.0)))
     }
 
     /// Quarters of the period in u, one span in v.
@@ -198,7 +198,7 @@ impl AnalyticSurface for Cone {
         let rho = hypot(l.x, l.y);
         let (s, c) = sin_cos(self.half_angle);
         let v = ((rho - self.radius) * s + l.z * c).max(self.apex_v());
-        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), v)
+        Vec2::new(unroll(l.azimuth(), near.x, TAU), v)
     }
 }
 

@@ -529,7 +529,7 @@ mod tests {
         // The supplement of 120° to the reverse direction is 60° between the directions.
         let d = position(&s, &c[4][0]) - position(&s, &c[3][0]);
         let e = position(&s, &c[1][0]) - position(&s, &c[0][0]);
-        let between = pm_numerics::atan2(e.cross(d).z, e.dot(d)).abs();
+        let between = e.angle(d);
         assert!((between - PI / 3.0).abs() < 1e-6, "{between}");
     }
 }

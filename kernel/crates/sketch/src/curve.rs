@@ -12,7 +12,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, Frame, Line};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
@@ -100,7 +100,7 @@ impl Sketch {
                 let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
                 let frame = Frame::new(c, z, s - c).expect("the start of an arc lies off its centre");
                 let local = frame.local(en);
-                let mut phi = atan2(local.y, local.x);
+                let mut phi = local.azimuth();
                 if phi <= 0.0 {
                     phi += TAU;
                 }
