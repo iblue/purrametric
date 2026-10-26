@@ -537,7 +537,7 @@ impl SessionState {
                 part.features()[at].name().to_text()
             )));
         };
-        let solved = part.state_after(at).and_then(|s| s.sketch(f.name()));
+        let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
         let frame = match (solved, f.placement()) {
             (Some(entry), _) => *entry.sketch.frame(),
             (None, SketchPlacement::Base(plane)) => plane.frame(f.flip()),
@@ -546,7 +546,7 @@ impl SessionState {
         let mut input = Input::new(&part, at);
         let base = input.state()?.clone();
         self.sketch = Some(OpenSketch {
-            feature: f.name().clone(),
+            feature: f.header().name().clone(),
             history: Arc::new(SketchHistory::new(f.sketch().with_frame(frame))),
             dragged: None,
         });
@@ -594,7 +594,7 @@ impl SessionState {
             panic!("the feature of the open sketch is a sketch feature");
         };
         let mut feature = Feature::Sketch(SketchFeature::new(
-            old.name().clone(),
+            old.header().name().clone(),
             old.placement().clone(),
             old.flip(),
             open.history.current().clone(),

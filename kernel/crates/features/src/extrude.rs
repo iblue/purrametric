@@ -19,6 +19,7 @@ use pm_sketch::{SketchLoop, SketchProfile};
 use pm_topology::{Direction, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
 use crate::reference::{EntityKind, Located, Need, Reference};
 use crate::regeneration::{Regeneration, impossible};
 use crate::state::to_world;
@@ -65,8 +66,7 @@ pub enum ExtrudeOperation {
 /// Invariant: at least one region reference. Established by [`ExtrudeFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtrudeFeature {
-    name: Name,
-    suppressed: bool,
+    header: FeatureHeader,
     regions: Vec<Reference>,
     extent: ExtrudeExtent,
     flip: bool,
@@ -89,8 +89,7 @@ impl ExtrudeFeature {
     ) -> ExtrudeFeature {
         assert!(!regions.is_empty(), "an extrusion extrudes at least one region");
         ExtrudeFeature {
-            name,
-            suppressed: false,
+            header: FeatureHeader::new(name),
             regions,
             extent,
             flip,
@@ -98,19 +97,14 @@ impl ExtrudeFeature {
         }
     }
 
-    /// The name, e.g. Extrude 1.
-    pub fn name(&self) -> &Name {
-        &self.name
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
     }
 
-    /// True if the feature is suppressed.
-    pub fn is_suppressed(&self) -> bool {
-        self.suppressed
-    }
-
-    /// Suppresses the feature or brings it back.
-    pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
-        self.suppressed = suppressed;
+    /// The header, to suppress the feature or bring it back.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
     }
 
     /// The references to the regions, each resolved with [`Need::Many`].

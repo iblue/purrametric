@@ -318,7 +318,7 @@ impl Part {
         self.features
             .iter()
             .filter_map(|f| match f {
-                Feature::Sketch(s) if s.is_hidden() => Some(s.name()),
+                Feature::Sketch(s) if s.is_hidden() => Some(s.header().name()),
                 _ => None,
             })
             .collect()

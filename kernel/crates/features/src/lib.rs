@@ -39,7 +39,7 @@ pub use error::{
     OperationFailure, OperationKind, ParameterError,
 };
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation};
-pub use feature::Feature;
+pub use feature::{Feature, FeatureHeader};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use part::{Part, ReorderError};

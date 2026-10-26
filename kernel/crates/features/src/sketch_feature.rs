@@ -12,6 +12,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_sketch::Sketch;
 
 use crate::error::{FeatureError, ParameterError};
+use crate::feature::FeatureHeader;
 use crate::reference::{EntityKind, Located, Need, Reference};
 use crate::regeneration::Regeneration;
 use crate::state::SketchEntry;
@@ -96,8 +97,7 @@ pub enum SketchPlacement {
 /// (a sketch is about 300 bytes inline), so that a list of features stays compact.
 #[derive(Clone, Debug)]
 pub struct SketchFeature {
-    name: Name,
-    suppressed: bool,
+    header: FeatureHeader,
     hidden: bool,
     placement: SketchPlacement,
     flip: bool,
@@ -117,8 +117,7 @@ impl SketchFeature {
             name.to_text()
         );
         SketchFeature {
-            name,
-            suppressed: false,
+            header: FeatureHeader::new(name),
             hidden: false,
             placement,
             flip,
@@ -126,19 +125,14 @@ impl SketchFeature {
         }
     }
 
-    /// The name, e.g. Sketch 1; also the name of the sketch.
-    pub fn name(&self) -> &Name {
-        &self.name
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
     }
 
-    /// True if the feature is suppressed.
-    pub fn is_suppressed(&self) -> bool {
-        self.suppressed
-    }
-
-    /// Suppresses the feature or brings it back.
-    pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
-        self.suppressed = suppressed;
+    /// The header, to suppress the feature or bring it back.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
     }
 
     /// True if the sketch is hidden: the views of the application do not show it. Fills a gap: hiding is a setting
@@ -209,7 +203,7 @@ impl SketchFeature {
         let solved = self.sketch.with_frame(frame).solve().map_err(FeatureError::Sketch)?;
         let regions = solved.regions().map_err(FeatureError::Sketch)?;
         ctx.state_mut().push_sketch(SketchEntry {
-            name: self.name.clone(),
+            name: self.header.name().clone(),
             sketch: solved,
             regions,
         });

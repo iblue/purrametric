@@ -8,6 +8,45 @@ use crate::reference::Reference;
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::SketchFeature;
 
+/// What every feature has apart from its parameters: its name and whether it is suppressed.
+///
+/// Deviation: the documentation lists both as fields of every feature class. One type holds them once, so that a new
+/// feature brings them along instead of repeating two fields, their getters and setters and the dispatch of
+/// [`Feature`]. Rejected: a struct `Feature` around an enum of the parameters, which would hand the name to every
+/// `regenerate` separately and split each feature in two types.
+///
+/// Invariant: none beyond its fields. Not suppressed when a feature is created.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeatureHeader {
+    name: Name,
+    suppressed: bool,
+}
+
+impl FeatureHeader {
+    /// The header of a new feature named `name`, not suppressed.
+    pub(crate) fn new(name: Name) -> FeatureHeader {
+        FeatureHeader {
+            name,
+            suppressed: false,
+        }
+    }
+
+    /// The name, e.g. Extrude 1.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// True if the feature is suppressed: it acts like a feature that does nothing.
+    pub fn is_suppressed(&self) -> bool {
+        self.suppressed
+    }
+
+    /// Suppresses the feature or brings it back.
+    pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
+        self.suppressed = suppressed;
+    }
+}
+
 /// A feature: a description (parameters and references, no geometry) that translates itself into calls of
 /// operations when it regenerates. Every feature has a name of kind and number, e.g. Extrude 1, drawn once with
 /// [`crate::Part::new_feature_name`] and never changed.
@@ -29,12 +68,17 @@ pub enum Feature {
 }
 
 impl Feature {
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        match self {
+            Feature::Sketch(f) => f.header(),
+            Feature::Extrude(f) => f.header(),
+        }
+    }
+
     /// The name, e.g. Extrude 1.
     pub fn name(&self) -> &Name {
-        match self {
-            Feature::Sketch(f) => f.name(),
-            Feature::Extrude(f) => f.name(),
-        }
+        self.header().name()
     }
 
     /// The kind of feature, the token of its name.
@@ -47,18 +91,16 @@ impl Feature {
 
     /// True if the feature is suppressed: it acts like a feature that does nothing.
     pub fn is_suppressed(&self) -> bool {
-        match self {
-            Feature::Sketch(f) => f.is_suppressed(),
-            Feature::Extrude(f) => f.is_suppressed(),
-        }
+        self.header().is_suppressed()
     }
 
     /// Suppresses the feature or brings it back.
     pub fn set_suppressed(&mut self, suppressed: bool) {
-        match self {
-            Feature::Sketch(f) => f.set_suppressed(suppressed),
-            Feature::Extrude(f) => f.set_suppressed(suppressed),
-        }
+        let header = match self {
+            Feature::Sketch(f) => f.header_mut(),
+            Feature::Extrude(f) => f.header_mut(),
+        };
+        header.set_suppressed(suppressed);
     }
 
     /// Takes over what the user set on `old` apart from its parameters: whether it is suppressed and, from one sketch
@@ -115,5 +157,21 @@ impl Feature {
             Feature::Sketch(f) => f.regenerate(ctx),
             Feature::Extrude(f) => f.regenerate(ctx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_header_is_not_suppressed_until_set() {
+        let mut header = FeatureHeader::new(Name::numbered(None, Token::Extrude, 1));
+        assert_eq!(header.name(), &Name::numbered(None, Token::Extrude, 1));
+        assert!(!header.is_suppressed());
+        header.set_suppressed(true);
+        assert!(header.is_suppressed());
+        header.set_suppressed(false);
+        assert!(!header.is_suppressed());
     }
 }

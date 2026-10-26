@@ -559,7 +559,7 @@ fn a_replacement_adopts_suppression_and_hiding() {
         panic!("the block starts with its sketch");
     };
     let mut new = Feature::Sketch(SketchFeature::new(
-        old.name().clone(),
+        old.header().name().clone(),
         old.placement().clone(),
         old.flip(),
         old.sketch().clone(),
@@ -568,7 +568,7 @@ fn a_replacement_adopts_suppression_and_hiding() {
     let Feature::Sketch(adopted) = &new else {
         panic!("built as a sketch feature");
     };
-    assert!(adopted.is_hidden() && adopted.is_suppressed());
+    assert!(adopted.is_hidden() && adopted.header().is_suppressed());
 
     let mut extrusion = block.part.features()[1].clone();
     extrusion.adopt_settings(&block.part.features()[0]);
@@ -604,7 +604,7 @@ fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
                     .map(|r| Reference::restore(r.kind(), r.name().clone()))
                     .collect();
                 Feature::Extrude(ExtrudeFeature::new(
-                    e.name().clone(),
+                    e.header().name().clone(),
                     regions,
                     e.extent().clone(),
                     e.flip(),

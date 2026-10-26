@@ -668,8 +668,8 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
     };
     match feature {
         Feature::Sketch(f) => FeatureFile::Sketch {
-            name: table.name(f.name()),
-            suppressed: f.is_suppressed(),
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
             hidden: f.is_hidden(),
             placement: match f.placement() {
                 SketchPlacement::Base(plane) => PlacementFile::Base {
@@ -694,8 +694,8 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 },
             };
             FeatureFile::Extrude {
-                name: table.name(f.name()),
-                suppressed: f.is_suppressed(),
+                name: table.name(f.header().name()),
+                suppressed: f.header().is_suppressed(),
                 regions: f.regions().iter().map(|r| reference(r, table)).collect(),
                 extent: match f.extent() {
                     ExtrudeExtent::OneSide(e) => ExtentFile::OneSide { end: end(e, table) },
