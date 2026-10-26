@@ -1,0 +1,13 @@
+{
+  "name": "@purrametric/store",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@purrametric/kernel-client": "*",
+    "@purrametric/protocol": "*",
+    "zustand": "5.0.16"
+  }
+}

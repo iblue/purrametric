@@ -13,9 +13,38 @@
     "typescript/no-misused-promises": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "typescript/no-unnecessary-condition": "error",
-    "import/no-cycle": "error"
+    "import/no-cycle": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@purrametric/kernel-client/testing"],
+            "message": "Test doubles are for tests only."
+          }
+        ]
+      }
+    ]
   },
   "overrides": [
+    {
+      "files": ["packages/protocol/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@purrametric/*"],
+                "message": "protocol is the lowest package."
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["packages/viewer/**"],
       "rules": {
@@ -30,6 +59,84 @@
               {
                 "group": ["react", "react/*", "react-dom", "react-dom/*", "zustand", "zustand/*"],
                 "message": "The viewer is imperative and knows nothing of React or the store."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/kernel-client/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@purrametric/*", "!@purrametric/protocol"],
+                "message": "kernel-client may import only protocol."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/store/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@purrametric/*", "!@purrametric/protocol", "!@purrametric/kernel-client"],
+                "message": "store may import only kernel-client and protocol."
+              },
+              {
+                "group": ["@purrametric/kernel-client/testing"],
+                "message": "Test doubles are for tests only."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/store/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@purrametric/*",
+                  "!@purrametric/protocol",
+                  "!@purrametric/kernel-client",
+                  "!@purrametric/kernel-client/testing"
+                ],
+                "message": "store may import only kernel-client and protocol."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@purrametric/*", "!@purrametric/protocol", "!@purrametric/store", "!@purrametric/viewer"],
+                "message": "ui may import only store, protocol and the types of the viewer's api."
+              },
+              {
+                "group": ["@purrametric/viewer", "@purrametric/viewer/*"],
+                "allowTypeImports": true,
+                "message": "ui uses only the types of the viewer's api; the implementation is injected."
               }
             ]
           }

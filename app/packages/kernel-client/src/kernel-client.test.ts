@@ -1,0 +1,270 @@
+import { PROTOCOL_VERSION, type PartView, type ReplyBody, type Request } from '@purrametric/protocol';
+import { describe, expect, it } from 'vitest';
+
+import type { AutosaveStorage } from './autosave';
+import { AUTOSAVE_TAG, type ClientEvent, KernelClient } from './kernel-client';
+import { type ScriptedAnswer, ScriptedTransport } from './testing';
+
+const EMPTY_PART: PartView = { features: [], rollback: 0, canUndo: false, canRedo: false };
+const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };
+const HELLO: ScriptedAnswer = {
+  kind: 'ok',
+  body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] },
+};
+
+/** A kernel that answers every request successfully: hello, part files and parts. */
+function answer(request: Request): ScriptedAnswer {
+  if (request.body.type === 'hello') {
+    return HELLO;
+  }
+  if (request.body.type === 'savePart') {
+    return { kind: 'ok', body: { type: 'partFile', content: `file after ${request.id}` } };
+  }
+  return { kind: 'ok', body: PART_BODY };
+}
+
+/** Storage in memory. */
+class MemoryStorage implements AutosaveStorage {
+  content: string | null = null;
+  load(): string | null {
+    return this.content;
+  }
+  save(content: string): boolean {
+    this.content = content;
+    return true;
+  }
+}
+
+/** A client on a scripted transport, with its events. */
+function setup(script = answer, storage: AutosaveStorage | null = null) {
+  const transport = new ScriptedTransport(script);
+  const events: ClientEvent[] = [];
+  let clock = 0;
+  const client = new KernelClient(
+    transport,
+    storage,
+    (event) => events.push(event),
+    () => clock++,
+  );
+  return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
+}
+
+/** Lets the client's queue run until nothing more happens without the test. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('KernelClient', () => {
+  it('opens a session with the handshake', async () => {
+    const { client, transport, events } = setup();
+    const outcome = await client.connect();
+    expect(outcome.kind).toBe('ok');
+    expect(transport.requestsOf('hello')).toEqual([{ type: 'hello', version: PROTOCOL_VERSION }]);
+    expect(events).toContainEqual({ type: 'connected', build: 'test', basePlanes: [] });
+  });
+
+  it('refuses every request after a kernel of another version', async () => {
+    const { client, events } = setup(() => ({
+      kind: 'ok',
+      body: { type: 'hello', version: PROTOCOL_VERSION + 1, build: 'x', basePlanes: [] },
+    }));
+    expect((await client.connect()).kind).toBe('unavailable');
+    expect(events).toContainEqual({ type: 'incompatible', kernelVersion: PROTOCOL_VERSION + 1 });
+    expect((await client.request({ type: 'undo' })).kind).toBe('unavailable');
+  });
+
+  it('sends one request at a time, in order', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    await client.connect();
+    const first = client.request({ type: 'undoSketch' });
+    const second = client.request({ type: 'redoSketch' });
+    await settle();
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch']);
+    transport.release();
+    expect((await first).kind).toBe('ok');
+    expect((await second).kind).toBe('ok');
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+  });
+
+  it('supersedes a waiting request with the same replace tag', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    await client.connect();
+    const running = client.request({ type: 'undoSketch' });
+    const old = client.request({ type: 'endPreview' }, { replace: 'preview' });
+    const newer = client.request({ type: 'redoSketch' }, { replace: 'preview' });
+    expect((await old).kind).toBe('superseded');
+    transport.release();
+    await running;
+    expect((await newer).kind).toBe('ok');
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+  });
+
+  it('reports the names of a reply before the reply itself', async () => {
+    const names = [{ id: 7, body: { type: 'numbered' as const, owner: null, kind: 'Sketch', number: 1 } }];
+    const { client, events } = setup((request) =>
+      request.body.type === 'newPart' ? { kind: 'ok', body: PART_BODY, names } : answer(request),
+    );
+    await client.connect();
+    const outcome = client.request({ type: 'newPart' });
+    let seen = false;
+    void outcome.then(() => {
+      seen = events.some((event) => event.type === 'names');
+    });
+    await outcome;
+    await settle();
+    expect(seen).toBe(true);
+    expect(events).toContainEqual({ type: 'names', nodes: names });
+  });
+
+  it('autosaves after a change of the part, into the storage', async () => {
+    const storage = new MemoryStorage();
+    const { client, transport } = setup(answer, storage);
+    await client.connect();
+    await client.request({ type: 'edit', edit: { type: 'setRollback', position: 0 } });
+    await settle();
+    expect(transport.requestsOf('savePart')).toHaveLength(1);
+    expect(client.autosave).toBe('file after 3');
+    expect(storage.content).toBe('file after 3');
+  });
+
+  it('does not autosave after a preview', async () => {
+    const { client, transport } = setup();
+    await client.connect();
+    await client.request({ type: 'preview', edit: { type: 'setRollback', position: 0 } });
+    await settle();
+    expect(transport.requestsOf('savePart')).toHaveLength(0);
+  });
+
+  it('keeps one autosave waiting when several changes follow each other', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'savePart' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    await client.connect();
+    await client.request({ type: 'undo' });
+    await settle();
+    const redo = client.request({ type: 'redo' });
+    const undo = client.request({ type: 'undo' });
+    transport.release();
+    await redo;
+    await undo;
+    await settle();
+    transport.release();
+    await settle();
+    expect(transport.requestsOf('savePart')).toHaveLength(2);
+    expect(client.log.filter((entry) => entry.tag === AUTOSAVE_TAG && entry.status === 'superseded')).toHaveLength(1);
+  });
+
+  it('starts with the content of the storage', () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    expect(setup(answer, storage).client.autosave).toBe('kept');
+  });
+
+  it('restores the autosaved part after the session died', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    const { client, transport, types } = setup(
+      (request) => (request.body.type === 'undo' ? { kind: 'transport', failure: 'sessionLost' } : answer(request)),
+      storage,
+    );
+    await client.connect();
+    const lost = client.request({ type: 'undo' });
+    const queued = client.request({ type: 'redo' });
+    expect((await lost).kind).toBe('lost');
+    expect((await queued).kind).toBe('lost');
+    await settle();
+    expect(types().filter((type) => type !== 'busy')).toEqual(['connected', 'sessionLost', 'connected', 'restored']);
+    expect(transport.requests.map((request) => request.body.type)).toEqual([
+      'hello',
+      'undo',
+      'hello',
+      'openPart',
+      'savePart',
+    ]);
+    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
+  });
+
+  it('restores an empty part when nothing was saved', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'undo' ? { kind: 'transport', failure: 'sessionLost' } : answer(request),
+    );
+    await client.connect();
+    await client.request({ type: 'undo' });
+    await settle();
+    expect(transport.requestsOf('newPart')).toHaveLength(1);
+  });
+
+  it('falls back to an empty part when the autosave does not open', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'broken';
+    const { client, transport, events } = setup((request) => {
+      if (request.body.type === 'undo') {
+        return { kind: 'transport', failure: 'sessionLost' };
+      }
+      if (request.body.type === 'openPart') {
+        return { kind: 'failed', error: { type: 'badRequest', detail: 'unreadable' } };
+      }
+      return answer(request);
+    }, storage);
+    await client.connect();
+    await client.request({ type: 'undo' });
+    await settle();
+    expect(transport.requestsOf('newPart')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'restored')).toHaveLength(1);
+  });
+
+  it('cancels the running request and the waiting ones, then restores', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'undo' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    await client.connect();
+    const running = client.request({ type: 'undo' });
+    const waiting = client.request({ type: 'redo' });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect((await running).kind).toBe('cancelled');
+    expect((await waiting).kind).toBe('cancelled');
+    await settle();
+    expect(events).toContainEqual({ type: 'sessionLost', cause: 'cancelled' });
+    expect(transport.requestsOf('newPart')).toHaveLength(1);
+  });
+
+  it('cannot cancel when nothing runs', async () => {
+    const { client } = setup();
+    await client.connect();
+    expect(client.cancel()).toBe(false);
+  });
+
+  it('reports an unreachable kernel', async () => {
+    const { client, events } = setup(() => ({ kind: 'transport', failure: 'unreachable' }));
+    expect((await client.connect()).kind).toBe('unavailable');
+    expect(events.some((event) => event.type === 'unreachable')).toBe(true);
+  });
+
+  it('passes a refused request on', async () => {
+    const { client } = setup((request) =>
+      request.body.type === 'undo'
+        ? { kind: 'failed', error: { type: 'wrongState', code: 'NothingToUndo' } }
+        : answer(request),
+    );
+    await client.connect();
+    expect(await client.request({ type: 'undo' })).toEqual({
+      kind: 'failed',
+      error: { type: 'wrongState', code: 'NothingToUndo' },
+    });
+  });
+
+  it('logs every request with its end', async () => {
+    const { client } = setup();
+    await client.connect();
+    await client.request({ type: 'redoSketch' });
+    expect(client.log.map((entry) => [entry.type, entry.status, entry.purpose])).toEqual([
+      ['hello', 'ok', 'handshake'],
+      ['redoSketch', 'ok', 'user'],
+    ]);
+  });
+});

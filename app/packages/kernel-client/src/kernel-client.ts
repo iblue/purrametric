@@ -1,0 +1,386 @@
+// The client side of the kernel: one request at a time, a queue behind it, replace tags so that a newer preview
+// supersedes one still waiting, cancelling, the request log, the handshake, and the recovery of the part after the
+// kernel's session died.
+//
+// Recovery: after every request that changed the part, the client asks the kernel for the part in its file format
+// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`. When the session dies (a panic of the
+// kernel, or a cancelled request that ended it), the client starts a new session, opens the kept part in it and tells
+// its listener first that the old session is gone: names (`NameId`s) and views of the old session are invalid, and the
+// new session sends them again.
+import {
+  type BasePlaneView,
+  decodeEnvelope,
+  EnvelopeError,
+  type NameNode,
+  PROTOCOL_VERSION,
+  type Reply,
+  type ReplyBody,
+  type RequestBody,
+  type RequestError,
+  type Revived,
+} from '@purrametric/protocol';
+
+import type { AutosaveStorage } from './autosave';
+import { type Deferred, deferred } from './deferred';
+import { RequestLog, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';
+import { isCancellable, type Transport, TransportError } from './transport';
+
+/** The replace tag of the client's own `savePart` requests: a newer autosave supersedes one still waiting. */
+export const AUTOSAVE_TAG = 'autosave';
+
+/** How a request ended. */
+export type RequestOutcome =
+  /** The kernel carried it out. */
+  | { readonly kind: 'ok'; readonly body: Revived<ReplyBody> }
+  /** The kernel refused it as a whole; nothing changed. */
+  | { readonly kind: 'failed'; readonly error: Revived<RequestError> }
+  /** A newer request with the same replace tag took its place before it was sent. */
+  | { readonly kind: 'superseded' }
+  /** It was cancelled, running or waiting. */
+  | { readonly kind: 'cancelled' }
+  /** The kernel's session died before it was answered; the client restores the part in a new session. */
+  | { readonly kind: 'lost' }
+  /** No kernel can answer: none reachable, an incompatible one, or a reply that broke the protocol. */
+  | { readonly kind: 'unavailable' };
+
+/** What runs while the client is busy. */
+export interface BusyState {
+  readonly type: RequestBody['type'];
+  /** When it was sent, in milliseconds of the client's clock. */
+  readonly since: number;
+  /** Whether `cancel` can stop it. */
+  readonly cancellable: boolean;
+}
+
+/** Why a session ended. */
+export type SessionLossCause = 'crashed' | 'cancelled';
+
+/** What the client reports to its listener, in the order it happens. */
+export type ClientEvent =
+  /** Name nodes the session has not sent before; every reply's nodes, before the reply is delivered. */
+  | { readonly type: 'names'; readonly nodes: readonly Revived<NameNode>[] }
+  /** A request started, or the queue ran empty (`busy` null). */
+  | { readonly type: 'busy'; readonly busy: BusyState | null }
+  /** A session answered the handshake. */
+  | { readonly type: 'connected'; readonly build: string; readonly basePlanes: readonly Revived<BasePlaneView>[] }
+  /** The kernel speaks another version of the protocol; the client refuses every request. */
+  | { readonly type: 'incompatible'; readonly kernelVersion: number }
+  /** The kernel could not be reached. */
+  | { readonly type: 'unreachable'; readonly detail: string }
+  /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
+  | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
+  /** The new session holds the restored part: the reply of opening it (or of a new part, if nothing was kept). */
+  | { readonly type: 'restored'; readonly body: Revived<ReplyBody> }
+  /** The request log changed. */
+  | { readonly type: 'log'; readonly entries: readonly RequestLogEntry[] };
+
+/** Receives the client's events. */
+export type ClientListener = (event: ClientEvent) => void;
+
+/** A request in the queue or running. */
+interface Job {
+  readonly id: number;
+  readonly body: RequestBody;
+  readonly tag: string | null;
+  readonly purpose: RequestPurpose;
+  readonly done: Deferred<RequestOutcome>;
+}
+
+/** The requests whose successful reply means the part changed, so that it is autosaved afterwards. */
+const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
+  'newPart',
+  'openPart',
+  'edit',
+  'undo',
+  'redo',
+  'finishSketch',
+]);
+
+/** Options of a request. */
+export interface RequestOptions {
+  /** A queued request with the same tag is superseded by this one, which takes its place in the queue. */
+  readonly replace?: string;
+}
+
+/**
+ * The client of one kernel.
+ *
+ * Invariants: at most one job runs (`#running`); `#queue` holds the jobs in the order they are sent; a request is
+ * numbered once, when it is queued, and the reply must carry its number.
+ */
+export class KernelClient {
+  readonly #transport: Transport;
+  readonly #storage: AutosaveStorage | null;
+  readonly #listener: ClientListener;
+  readonly #now: () => number;
+  readonly #log = new RequestLog();
+  #queue: Job[] = [];
+  #running: Job | null = null;
+  #nextId = 1;
+  /** Set once a kernel answered the handshake with another protocol version; every request is refused then. */
+  #incompatible = false;
+  #autosave: string | null;
+  /** Set while the client restores the part after a lost session: what it opens. */
+  #restoring: 'autosave' | 'empty' | null = null;
+
+  /**
+   * Creates the client. It sends nothing before `connect`.
+   *
+   * # Preconditions
+   * `now` is monotonic, e.g. `performance.now`.
+   */
+  constructor(transport: Transport, storage: AutosaveStorage | null, listener: ClientListener, now: () => number) {
+    this.#transport = transport;
+    this.#storage = storage;
+    this.#listener = listener;
+    this.#now = now;
+    this.#autosave = storage?.load() ?? null;
+  }
+
+  /** The part as last saved, in the kernel's file format, or none. */
+  get autosave(): string | null {
+    return this.#autosave;
+  }
+
+  /** Whether the transport can stop a running request. */
+  get canCancel(): boolean {
+    return isCancellable(this.#transport);
+  }
+
+  /** The request log, oldest first. */
+  get log(): readonly RequestLogEntry[] {
+    return this.#log.entries;
+  }
+
+  /**
+   * Opens a session: the handshake. Resolves with the outcome of `hello`; on success the listener got `connected`.
+   *
+   * # Preconditions
+   * None; connecting again after `unreachable` retries.
+   *
+   * # Errors
+   * Resolves `unavailable` if the kernel is unreachable or speaks another protocol version (the listener got
+   * `unreachable` or `incompatible`).
+   */
+  connect(): Promise<RequestOutcome> {
+    return this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+  }
+
+  /**
+   * Queues a request and resolves with its outcome.
+   *
+   * # Preconditions
+   * `connect` was called. Names in the request belong to the current session (the listener has not reported
+   * `sessionLost` since they were received).
+   *
+   * # Errors
+   * Never rejects; every way a request can end is a `RequestOutcome`.
+   */
+  request(body: RequestBody, options: RequestOptions = {}): Promise<RequestOutcome> {
+    if (this.#incompatible) {
+      return Promise.resolve({ kind: 'unavailable' });
+    }
+    return this.#enqueue(body, options.replace ?? null, 'user', 'back');
+  }
+
+  /**
+   * Stops the running request and drops the waiting ones; all resolve `cancelled`. Stopping ends the kernel's
+   * session, so the client restores the part afterwards.
+   *
+   * # Errors
+   * Returns false if nothing runs or the transport cannot cancel.
+   */
+  cancel(): boolean {
+    if (!this.#running || !isCancellable(this.#transport)) {
+      return false;
+    }
+    this.#transport.cancel();
+    return true;
+  }
+
+  /** Puts a job into the queue, superseding a waiting one with the same tag. */
+  #enqueue(
+    body: RequestBody,
+    tag: string | null,
+    purpose: RequestPurpose,
+    where: 'front' | 'back',
+  ): Promise<RequestOutcome> {
+    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>() };
+    this.#log.add({
+      id: job.id,
+      type: body.type,
+      tag,
+      purpose,
+      status: 'queued',
+      queuedAt: this.#now(),
+      sentAt: null,
+      doneAt: null,
+      requestBytes: null,
+      replyBytes: null,
+      detail: null,
+    });
+    const replaced = tag === null ? -1 : this.#queue.findIndex((queued) => queued.tag === tag);
+    const superseded = this.#queue[replaced];
+    if (superseded) {
+      this.#queue[replaced] = job;
+      this.#settle(superseded, { kind: 'superseded' }, 'superseded', null);
+    } else if (where === 'front') {
+      this.#queue.unshift(job);
+    } else {
+      this.#queue.push(job);
+    }
+    this.#emitLog();
+    void this.#pump();
+    return job.done.promise;
+  }
+
+  /** Runs the next job if none runs. */
+  async #pump(): Promise<void> {
+    const job = this.#running ? undefined : this.#queue.shift();
+    if (!job) {
+      return;
+    }
+    this.#running = job;
+    const since = this.#now();
+    this.#listener({ type: 'busy', busy: { type: job.body.type, since, cancellable: this.canCancel } });
+    const bytes = new TextEncoder().encode(JSON.stringify({ id: job.id, body: job.body }));
+    this.#log.update(job.id, { status: 'running', sentAt: since, requestBytes: bytes.length });
+    this.#emitLog();
+    try {
+      const envelope = await this.#transport.exchange(bytes);
+      this.#log.update(job.id, { replyBytes: envelope.byteLength });
+      this.#receive(job, decodeEnvelope<Reply>(envelope));
+    } catch (error) {
+      this.#fail(job, error);
+    }
+    this.#running = null;
+    if (this.#queue.length === 0) {
+      this.#listener({ type: 'busy', busy: null });
+    }
+    void this.#pump();
+  }
+
+  /** Handles the reply of the running job. */
+  #receive(job: Job, reply: Revived<Reply>): void {
+    if (reply.id !== job.id) {
+      this.#unavailable(job, `reply ${reply.id} to request ${job.id}`);
+      return;
+    }
+    if (reply.names.length > 0) {
+      this.#listener({ type: 'names', nodes: reply.names });
+    }
+    if (reply.result.type === 'failed') {
+      this.#settle(job, { kind: 'failed', error: reply.result.error }, 'failed', reply.result.error.type);
+      if (job.purpose === 'restore') {
+        // The kept content does not open (e.g. written by another version of the kernel): start empty instead.
+        this.#restore();
+      }
+      return;
+    }
+    const body = reply.result.body;
+    if (body.type === 'hello') {
+      this.#handshake(job, body.version, body.build, body.basePlanes);
+      return;
+    }
+    if (body.type === 'partFile' && job.purpose === 'autosave') {
+      this.#autosave = body.content;
+      const stored = this.#storage?.save(body.content) ?? true;
+      this.#settle(job, { kind: 'ok', body }, 'ok', stored ? null : 'storage refused the autosave');
+      return;
+    }
+    if (PART_CHANGES.has(job.body.type) && (body.type === 'part' || (body.type === 'sketchClosed' && body.part))) {
+      void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
+    }
+    if (job.purpose === 'restore') {
+      this.#restoring = null;
+      this.#listener({ type: 'restored', body });
+    }
+    this.#settle(job, { kind: 'ok', body }, 'ok', null);
+  }
+
+  /** Compares the versions of the handshake. */
+  #handshake(job: Job, version: number, build: string, basePlanes: readonly Revived<BasePlaneView>[]): void {
+    if (version !== PROTOCOL_VERSION) {
+      this.#incompatible = true;
+      this.#listener({ type: 'incompatible', kernelVersion: version });
+      this.#settle(job, { kind: 'unavailable' }, 'unavailable', `kernel speaks version ${version}`);
+      this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
+      return;
+    }
+    this.#listener({ type: 'connected', build, basePlanes });
+    this.#settle(job, { kind: 'ok', body: { type: 'hello', version, build, basePlanes } }, 'ok', null);
+  }
+
+  /** Handles an exchange that brought no reply. */
+  #fail(job: Job, error: unknown): void {
+    if (error instanceof TransportError && error.failure !== 'unreachable') {
+      this.#lose(job, error.failure === 'cancelled' ? 'cancelled' : 'crashed', error.detail);
+      return;
+    }
+    if (error instanceof TransportError) {
+      this.#listener({ type: 'unreachable', detail: error.detail });
+      this.#unavailable(job, error.detail);
+      if (job.purpose === 'handshake' || job.purpose === 'restore') {
+        this.#restoring = null;
+        this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
+      }
+      return;
+    }
+    // A reply that is no valid envelope (EnvelopeError) breaks the protocol: a bug on one of the two sides.
+    this.#unavailable(job, error instanceof EnvelopeError ? error.message : String(error));
+  }
+
+  /** The session died with the running job: everything queued belonged to it. */
+  #lose(job: Job, cause: SessionLossCause, detail: string): void {
+    const outcome: RequestOutcome = cause === 'cancelled' ? { kind: 'cancelled' } : { kind: 'lost' };
+    const status: RequestStatus = cause === 'cancelled' ? 'cancelled' : 'lost';
+    this.#settle(job, outcome, status, detail);
+    this.#dropQueue(outcome, status);
+    this.#listener({ type: 'sessionLost', cause });
+    this.#restore();
+  }
+
+  /**
+   * Restores the part in a new session: the handshake, then the autosaved part. If the first attempt fails (the kept
+   * content kills the kernel or does not open), the client starts from an empty part instead; if even that fails, it
+   * gives up and reports the kernel unreachable.
+   */
+  #restore(): void {
+    if (this.#restoring === 'empty') {
+      this.#restoring = null;
+      this.#listener({ type: 'unreachable', detail: 'the kernel fails on an empty part' });
+      return;
+    }
+    const what = this.#restoring === null ? 'autosave' : 'empty';
+    this.#restoring = what;
+    const content = what === 'autosave' ? this.#autosave : null;
+    const body: RequestBody = content === null ? { type: 'newPart' } : { type: 'openPart', content };
+    void this.#enqueue(body, null, 'restore', 'front');
+    void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+  }
+
+  /** Resolves a job that got no usable reply as `unavailable`. */
+  #unavailable(job: Job, detail: string): void {
+    this.#settle(job, { kind: 'unavailable' }, 'unavailable', detail);
+  }
+
+  /** Settles every waiting job with the same outcome. */
+  #dropQueue(outcome: RequestOutcome, status: RequestStatus): void {
+    const dropped = this.#queue;
+    this.#queue = [];
+    for (const job of dropped) {
+      this.#settle(job, outcome, status, null);
+    }
+  }
+
+  /** Resolves a job and records how it ended. */
+  #settle(job: Job, outcome: RequestOutcome, status: RequestStatus, detail: string | null): void {
+    this.#log.update(job.id, { status, doneAt: this.#now(), detail });
+    this.#emitLog();
+    job.done.resolve(outcome);
+  }
+
+  #emitLog(): void {
+    this.#listener({ type: 'log', entries: this.#log.entries });
+  }
+}

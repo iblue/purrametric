@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+
+import { HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';
+import { KernelAbiError, KernelDied, KernelInstance, kernelExports, PanicRecorder } from './kernel-instance';
+import { TransportError } from './transport';
+import type { FromWorker, ToWorker } from './worker-messages';
+import { type WorkerPort, WorkerTransport } from './worker-transport';
+
+const REQUEST = new TextEncoder().encode('{"id":1}');
+
+describe('HttpTransport', () => {
+  it('posts the request with the session header', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const transport = new HttpTransport((url, init) => {
+      calls.push({ url, init });
+      return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
+    }, 'session-1');
+    const reply = await transport.exchange(REQUEST);
+    expect(new Uint8Array(reply)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(calls[0]?.url).toBe(KERNEL_ENDPOINT);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(new Headers(calls[0]?.init.headers).get(SESSION_HEADER)).toBe('session-1');
+  });
+
+  it('turns an error status into an unreachable kernel', async () => {
+    const transport = new HttpTransport(() => Promise.resolve(new Response(null, { status: 502 })), 's');
+    await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'unreachable' });
+  });
+
+  it('turns a network error into an unreachable kernel', async () => {
+    const transport = new HttpTransport(() => Promise.reject(new TypeError('offline')), 's');
+    await expect(transport.exchange(REQUEST)).rejects.toBeInstanceOf(TransportError);
+  });
+});
+
+/** A worker double that answers by a handler and records what it was sent. */
+class FakeWorker implements WorkerPort {
+  readonly received: ToWorker[] = [];
+  terminated = false;
+  #listener: ((event: MessageEvent<FromWorker>) => void) | null = null;
+
+  constructor(readonly respond: (message: ToWorker, worker: FakeWorker) => void) {}
+
+  postMessage(message: ToWorker): void {
+    this.received.push(message);
+    queueMicrotask(() => this.respond(message, this));
+  }
+
+  addEventListener(type: 'message' | 'error', listener: (event: MessageEvent<FromWorker>) => void): void {
+    if (type === 'message') {
+      this.#listener = listener;
+    }
+  }
+
+  send(message: FromWorker): void {
+    this.#listener?.(new MessageEvent('message', { data: message }));
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+/** A worker that starts and echoes every request, or dies on the given number of requests. */
+function echoWorker(dieOn: ReadonlySet<number> = new Set()) {
+  let requests = 0;
+  return (message: ToWorker, worker: FakeWorker) => {
+    if (message.type === 'start') {
+      worker.send({ type: 'ready', build: 'b1' });
+      return;
+    }
+    requests++;
+    worker.send(dieOn.has(requests) ? { type: 'died', detail: 'panic' } : { type: 'reply', bytes: message.bytes });
+  };
+}
+
+describe('WorkerTransport', () => {
+  it('starts a worker on the first exchange and passes the request', async () => {
+    const workers: FakeWorker[] = [];
+    const transport = new WorkerTransport(() => {
+      const worker = new FakeWorker(echoWorker());
+      workers.push(worker);
+      return worker;
+    }, '/kernel.wasm');
+    const reply = await transport.exchange(REQUEST);
+    expect(new Uint8Array(reply)).toEqual(REQUEST);
+    expect(workers).toHaveLength(1);
+    expect(workers[0]?.received[0]).toEqual({ type: 'start', wasmUrl: '/kernel.wasm' });
+    expect(transport.build).toBe('b1');
+  });
+
+  it('reports a panic as a lost session and starts a new worker afterwards', async () => {
+    const workers: FakeWorker[] = [];
+    const transport = new WorkerTransport(() => {
+      const worker = new FakeWorker(echoWorker(workers.length === 0 ? new Set([1]) : new Set()));
+      workers.push(worker);
+      return worker;
+    }, '/kernel.wasm');
+    await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'sessionLost', detail: 'panic' });
+    expect(workers[0]?.terminated).toBe(true);
+    await transport.exchange(REQUEST);
+    expect(workers).toHaveLength(2);
+  });
+
+  it('ends the worker when cancelled', async () => {
+    const workers: FakeWorker[] = [];
+    const transport = new WorkerTransport(() => {
+      const worker = new FakeWorker((message, self) => {
+        if (message.type === 'start') {
+          self.send({ type: 'ready', build: 'b' });
+        }
+      });
+      workers.push(worker);
+      return worker;
+    }, '/kernel.wasm');
+    const pending = transport.exchange(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    transport.cancel();
+    await expect(pending).rejects.toMatchObject({ failure: 'cancelled' });
+    expect(workers[0]?.terminated).toBe(true);
+  });
+
+  it('reports a module that does not load as unreachable', async () => {
+    const transport = new WorkerTransport(
+      () => new FakeWorker((message, self) => self.send({ type: 'failed', detail: `no ${message.type}` })),
+      '/missing.wasm',
+    );
+    await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'unreachable', detail: 'no start' });
+  });
+});
+
+/** Exports of a module double: requests are echoed with a prefix byte; a request of length 0 traps. */
+function fakeExports(memory: WebAssembly.Memory, panics: PanicRecorder) {
+  const REQUEST_AT = 64;
+  const REPLY_AT = 1024;
+  const BUILD_AT = 2048;
+  const build = new TextEncoder().encode('commit-1');
+  new Uint8Array(memory.buffer, BUILD_AT, build.length).set(build);
+  let replyLength = 0;
+  const exports: WebAssembly.Exports = {
+    memory,
+    pm_alloc: () => REQUEST_AT,
+    pm_request: (ptr: number, len: number) => {
+      if (len === 0) {
+        const message = new TextEncoder().encode('empty request');
+        new Uint8Array(memory.buffer, 0, message.length).set(message);
+        panics.record(0, message.length);
+        throw new WebAssembly.RuntimeError('unreachable');
+      }
+      const bytes = new Uint8Array(memory.buffer);
+      bytes[REPLY_AT] = 0xff;
+      bytes.copyWithin(REPLY_AT + 1, ptr, ptr + len);
+      replyLength = len + 1;
+      return replyLength;
+    },
+    pm_reply: () => REPLY_AT,
+    pm_build: () => BUILD_AT,
+    pm_build_len: () => build.length,
+  };
+  return exports;
+}
+
+/** A kernel instance on the module double. */
+function instance(): KernelInstance {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const panics = new PanicRecorder();
+  panics.attach(memory);
+  return new KernelInstance(kernelExports(fakeExports(memory, panics)), panics);
+}
+
+describe('KernelInstance', () => {
+  it('copies the request in and the reply out', () => {
+    const kernel = instance();
+    expect(Array.from(new Uint8Array(kernel.request(new Uint8Array([1, 2]))))).toEqual([0xff, 1, 2]);
+    expect(kernel.build).toBe('commit-1');
+  });
+
+  it('dies with the message of a panic and stays dead', () => {
+    const kernel = instance();
+    expect(() => kernel.request(new Uint8Array(0))).toThrow(new KernelDied('empty request'));
+    expect(() => kernel.request(new Uint8Array([1]))).toThrow(KernelDied);
+  });
+
+  it('rejects a module without the ABI', () => {
+    expect(() => kernelExports({ memory: new WebAssembly.Memory({ initial: 1 }) })).toThrow(KernelAbiError);
+    expect(() => kernelExports({})).toThrow(KernelAbiError);
+  });
+});
