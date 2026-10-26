@@ -151,6 +151,9 @@ export class DapBridge {
   private exited = false;
   private readonly breakpoints = new Map<string, readonly number[]>();
   private evaluating = 0;
+  private readonly outputs: BridgeOutputs;
+  private readonly available: boolean;
+  private readonly kernel: string;
 
   /**
    * Creates the bridge; `available` says whether gdb runs at all, `kernel` is the kernel's directory.
@@ -158,11 +161,11 @@ export class DapBridge {
    * # Preconditions
    * `kernel` is absolute.
    */
-  constructor(
-    private readonly outputs: BridgeOutputs,
-    private readonly available: boolean,
-    private readonly kernel: string,
-  ) {}
+  constructor(outputs: BridgeOutputs, available: boolean, kernel: string) {
+    this.outputs = outputs;
+    this.available = available;
+    this.kernel = kernel;
+  }
 
   /**
    * Starts the program under gdb: initialize, launch, and once gdb reports `initialized`, configurationDone, so that

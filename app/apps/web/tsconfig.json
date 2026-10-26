@@ -3,6 +3,8 @@
   "compilerOptions": {
     "outDir": "../../node_modules/.cache/tsc/web",
     "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "types": ["vite/client"]
   },
   "include": ["src", "server", "vite.config.ts"],

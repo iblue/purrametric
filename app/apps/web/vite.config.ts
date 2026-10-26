@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { defineConfig } from 'vite';
 
-import { debugBridge } from './server/debug-bridge';
+import { debugBridge } from './server/debug-bridge.ts';
 
 /**
  * The port of the native kernel's debug server: its default port, unless the environment variable names another
