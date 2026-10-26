@@ -243,17 +243,17 @@ Verworfen: **offener Trait für Fremdgeometrie und Formeln.** Manche Kernel lass
 | Revolution einer Linie | Plane, Cylinder oder Cone, je nach Lage zur Achse |
 | Revolution eines Kreisbogens mit Mittelpunkt auf der Achse | Sphere |
 | Revolution eines Kreisbogens mit Mittelpunkt in einer Ebene mit der Achse | Torus |
-| Rolling Ball mit konstantem Radius zwischen zwei Planes | Cylinder |
+| Rolling Ball mit konstantem Radius entlang einer Line zwischen Trägern, die entlang der Line gleich bleiben (Plane, Cylinder mit Achse parallel zur Line, ExtrusionSurface in Richtung der Line) | Cylinder |
 | Rolling Ball mit konstantem Radius an einer Kreiskante um eine Achse (Plane, Cylinder, Cone, Sphere, Torus um dieselbe Achse) | Torus, auch Apple; Sphere, wenn die Kugelmitte auf der Achse liegt |
-| Chamfer mit konstanten Abständen zwischen zwei Planes | Plane |
-| Chamfer mit konstanten Abständen an einer Kreiskante um eine Achse | Cone |
+| Chamfer mit konstanten Abständen entlang einer Line zwischen solchen Trägern | Plane |
+| Chamfer mit konstanten Abständen an einer Kreiskante um eine Achse | Cone; Cylinder bzw. Plane, wenn die Gerade parallel bzw. senkrecht zur Achse liegt |
 | Offset von Plane, Cylinder, Cone, Sphere, Torus | derselbe Typ, versetzt bzw. mit geändertem Radius |
 | Offset von Line, Circle in einer Ebene | Line bzw. Circle |
 | Offset einer Extrusion bzw. Revolution | Extrusion bzw. Revolution des versetzten Profils |
 | Offset eines Blends mit kreisförmigem Querschnitt um d | Blend zwischen den um d von der Mitte weg versetzten Nachbarn mit dem um d vergrößerten Verlauf des Radius, dieselben Mitten |
 | Offset eines Offsets | Offset der Basis um die Summe |
 
-Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier.
+Ob eine Konstruktion einen analytischen Typ ergibt, ist oft eine Entscheidung mit Toleranz (z. B. „Linie parallel zur Achse“). Sie liegt deshalb in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie), nicht hier. Folgt der Typ dagegen aus den Typen der Eingaben und aus Vorbedingungen, die der Aufrufer garantiert, faltet die Geometrie selbst und prüft exakt: der Offset (`Surface.offset`, siehe [Offset](#offset)) und der Blend (`Surface.blend`, siehe [Falten](#falten)).
 
 Nicht analytisch bei uns sind z. B. Hyperboloid (Revolution einer zur Achse windschiefen Linie), Rotationsellipsoid und elliptischer Zylinder. Sie werden als Extrusion bzw. Revolution dargestellt; das Hyperboloid als Revolution seines Meridians, einer Hyperbel, weil das Profil einer Revolution in einer Ebene durch die Achse liegt (siehe [Extrusion und Revolution](#extrusion-und-revolution)).
 
@@ -821,7 +821,7 @@ Wofür:
 
 - **Helix.** Eine `Line2` auf einem Cylinder. Das ist kein Fit, sondern exakt: eval ist der Cylinder an einer linear laufenden Stelle, die Geschwindigkeit ist konstant, die Bogenlänge linear im Parameter. Dank der unbeschränkten Parameter sind fünf Windungen u von 0 bis 10π ohne Teilung an einer Naht. Dieselbe Konstruktion liefert die konische Spirale als `Line2` auf einem Cone, die Helix mit variabler Steigung als `Nurbs2` auf dem Cylinder und die zum Ring gebogene Feder als `Line2` auf einem Torus. Gewinde und Federn sind Sweeps entlang solcher Kurven.
 - **Projektion auf ein Face.** Split Face, Project Curve, Wrap: Die Projektion einer Skizze auf eine gekrümmte Surface ergibt eine PCurve (im Allgemeinen ein `Nurbs2`-Fit), und die Kurve liegt dann exakt auf dem Face. Wie genau die Projektion ist, ist eine Toleranz der Operation, kein Fehler der Geometrie. Eine Projektion ohne Einprägen ist ein `Curve`-Objekt und kein Body (siehe [Topologie](topologie.md#projektion-ohne-imprint)).
-- **Kontaktkurven von Verrundungen.** Blend und Nachbarfläche berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine Kurve auf Fläche des Blends mit der PCurve aus `contact_pcurve`, keine Parameterlinie, weil v unabhängig von den Kontaktpunkten ist (siehe [Blend](#blend)).
+- **Kontaktkurven von Verrundungen.** Blend und Nachbarfläche berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine Kurve auf Fläche des Blends mit der PCurve aus `contact_pcurve`, keine Parameterlinie, weil v unabhängig von den Kontaktpunkten ist (siehe [Blend](#blend)). Ein gefalteter Blend hat stattdessen exakte Lines bzw. Circles ([Falten](#falten)).
 - **Import.** Eine Edge, deren 3D-Kurve nicht innerhalb der Toleranz zu ihren PCurves passt (Kernel erlauben das), wird als Kurve auf Fläche einer Seite neu definiert. Diese Seite ist dann exakt, die andere bekommt einen Fit, und die Toleranz der Edge wächst nur um den Fehler des Fits. Damit stellt der Import die Parametrisierung der PCurve her, ohne die 3D-Kurve zu fitten.
 
 **Analytisch, wenn möglich** gilt auch hier: `PCurve.on` in den [geometrischen Algorithmen](geometrische-algorithmen.md#erzeugen-von-geometrie) faltet eine `Line2` auf einer Plane zur Line, eine `Line2` mit konstantem v auf einem Cylinder zum Circle usw. Eine Kurve auf Fläche hat deshalb nie eine Plane als Surface.
@@ -1094,9 +1094,9 @@ end
 
 Warum prozedural und nicht NURBS-Näherung: Eine Näherung schwingt und erzeugt Fehler, die spätere Operationen verstärken, und die Definition bleibt erhalten, wenn der Blend über seine Kante hinaus gebraucht oder sein Radius geändert wird. Der Fit-Cache macht eval nach dem ersten Zugriff so schnell wie ein NURBS.
 
-- **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball mit konstantem Radius zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer mit konstanten Abständen zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Mit variablem Verlauf bleibt alles ein Blend, auch zwischen zwei Planes. Die Geometrie weiß nach dem Falten nicht mehr, dass die Fläche eine Verrundung ist; das steht am Face (siehe [Blend-Faces](topologie.md#blend-faces)).
+- **Analytisch, wenn möglich** (siehe [Typen](#typen)): Rolling Ball mit konstantem Radius zwischen zwei Planes ist ein Cylinder, an einer Kreiskante ein Torus, auch ein Apple, bei passendem Radius eine Sphere. Ein Chamfer mit konstanten Abständen zwischen Planes ist eine Plane, an einer Kreiskante ein Cone. Mit variablem Verlauf bleibt alles ein Blend, auch zwischen zwei Planes. Wann und wie gefaltet wird, steht in [Falten](#falten). Die Geometrie weiß nach dem Falten nicht mehr, dass die Fläche eine Verrundung ist; das steht am Face (siehe [Blend-Faces](topologie.md#blend-faces)).
 - **Variabler Radius ist kein Sonderfall**, nicht im Typ, nicht am Face, nicht beim Offset. Nur `Law` unterscheidet konstant und variabel. Die Stützstellen liegen als Anteil der Bogenlänge vor, damit derselbe Verlauf auf eine anders lange Kante abgebildet werden kann (Direct Editing, siehe Blend-Faces). Den Anteil liefert `Curve.length` über die Quadratur der Numerik.
-- **Kontaktkurven.** Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine [Kurve auf Fläche](#kurve-auf-flache) des Blends mit der PCurve aus `contact_pcurve`; die PCurve auf dem Träger ist ein Fit mit demselben Parameter u durch die `uv` aus `contact`. Am Auslauf enden beide PCurves auf dem Blend im selben Punkt (u, 0).
+- **Kontaktkurven.** Blend und Träger berühren sich tangential, der Tracer wäre dort schlecht konditioniert. Die Kontaktkurve ist eine [Kurve auf Fläche](#kurve-auf-flache) des Blends mit der PCurve aus `contact_pcurve`; die PCurve auf dem Träger ist ein Fit mit demselben Parameter u durch die `uv` aus `contact`. Beides zusammen liefert `Blended.contact` (siehe [Falten](#falten)). Am Auslauf enden beide PCurves auf dem Blend im selben Punkt (u, 0).
 - **Normale und Sinn von v.** Mit T der Tangente der Kante (steigendes u) und e der Normale des Querschnitts im Schulterpunkt, zur Kante hin, wächst v in Richtung e × T; `right` ist der Träger auf dieser Seite, `left` der andere. Dann ist ∂u × ∂v im Schulterpunkt e: Die Normale der Fläche zeigt von der Mitte des Querschnitts weg, zur verrundeten Kante hin. Die Operation leitet daraus das Facing ab, konvex `Outward`, konkav `Inward` (siehe [Das Sheet im Blend](blend.md#das-sheet)).
 - **Seite der Mitte.** Welche der vier Kugeln gemeint ist, steht in der Surface selbst (`BlendSupport.center`), weil `exact`, der Fit und `check_geometry` sie ohne Topologie auswerten und die Normale eines Trägers aus seiner Parametrisierung kommt, nicht aus dem `facing` seines Face. Die Operation setzt die Seiten aus Konvexität und `facing` ([B1 im Blend](blend.md#b-geometrie)). Bei einem Träger `Curve` liegen die beiden möglichen Mitten auf dem Kreis mit Radius r um den Fußpunkt P und auf dem Offset des anderen Trägers, spiegelbildlich zur Geraden durch P in Richtung von dessen Normale n; das Vorzeichen von (n × (M − P)) · T trennt sie genau. Fallen sie zusammen (M − P parallel zu n), endet der Querschnitt (`NoSection`). Dieselben Seiten bestimmen beim Chamfer und beim Kegelschnitt, auf welcher Seite der Kante die Kontaktpunkte liegen: Der Kontaktpunkt auf einem Träger liegt auf der Seite, auf der die Mitte bezüglich des anderen Trägers liegt. Beim Kreis zwischen ebenen Trägern folgt das aus σ_B · n_B · (C_A − E) = r · (1 − σ_A σ_B cos θ) ≥ 0 mit C_A dem Kontaktpunkt auf A, E dem Punkt der Kante und θ dem Winkel zwischen den Normalen, gleich null nur, wo die Träger tangential sind. `transformed` ändert die Seiten nicht: Die Träger bleiben im Raum der Definition, `placement` bildet erst das Ergebnis ab, auch unter einer Spiegelung. Kosten: ein Byte pro Träger, keine Rechnung. Verworfen: die Seite am Face (`Face.blend`), denn dann wäre die Surface nicht mehr in sich vollständig, `exact`, Fit und Prüfung bräuchten die Topologie, und geteilte Geometrie hätte keine eindeutige Bedeutung; die Mitte, die der Kante am nächsten liegt, denn bei zwei senkrechten Planes liegen alle vier Mitten im Abstand r√2 von der Kante; nur Stetigkeit (Newton vom vorigen Querschnitt aus), denn `exact` wird an beliebigem u aufgerufen und der Fit beginnt bei t0 ohne Vorgänger, sodass die Lösung von der Reihenfolge der Aufrufe abhinge, was weder deterministisch ist noch zum [Cache](cache.md) passt; ein Vorzeichen am Radius, denn ein Bit für zwei Träger unterscheidet nur zwei der vier Keile.
 - **Eckflächen**, wo drei oder mehr Verrundungen zusammenlaufen, sind NURBS: getrimmte Höhenfelder, gefittet an ein n-seitiges Patch (siehe [Eckfläche eines Blends](geometrische-algorithmen.md#eckflache-eines-blends)). Kernel haben dafür einen eigenen prozeduralen Typ mit n-seitigem Parameterraum.
@@ -1128,6 +1128,134 @@ Der **Fehler** eines Stücks wird an `FIT_SAMPLES_PER_SPAN` Stellen je Span in u
 Die **Ableitungen** folgen aus den Formeln der Tabelle: nach u aus den Ableitungen der Kurven (und von w), nach v in geschlossener Form (bei `Circular` die Ableitungen von cos und sin, bei `Conic` die einer rationalen Funktion in s).
 
 Preis: eval weicht von der exakten Fläche um `SectionFit.error` ab, höchstens um [`FIT_ACCURACY`](toleranzen.md#genauigkeit-von-naherungen). Diese Abweichung geht in die Toleranz der Kontakt-Edges ein. Dazu die Bogenlänge der Kante für die Verläufe, eine Quadratur pro exaktem Punkt, die nur beim Bauen des Fits und bei Prüfungen anfällt.
+
+#### Falten
+
+Ob ein Blend analytisch ist, folgt aus den Typen seiner Kante und seiner Träger, wenn die Kante auf beiden Trägern liegt. Ist die Kante eine Line und bleiben beide Träger unter Verschiebung entlang der Line gleich, ist jeder Querschnitt derselbe, nur verschoben; ist sie ein Circle und bleiben beide Träger unter Drehung um seine Achse gleich, ist jeder Querschnitt derselbe, nur gedreht. Dann genügt ein einziger Querschnitt, und die Fläche ist die Verschiebung bzw. Drehung seiner Kurve: Ein Kreis ergibt Cylinder, Torus oder Sphere, eine Gerade Plane, Cone oder Cylinder. Eine Toleranz braucht das nicht: Ob die Kante auf den Trägern liegt, hat die Topologie festgehalten, als die Edge entstand, und der Rest sind Typen.
+
+```
+extension Surface
+  def blend(BlendSupport left, BlendSupport right, Shared<BlendSection> section, Curve edge, f64 t0, f64 t1, bool on_supports) -> Result<Blended, BlendSurfaceError>
+    # Fläche eines Blend-Stücks mit ihren Kontakt- und Querkurven, gefaltet, wenn möglich. Parameter wie BlendSurface.new.
+    # on_supports: edge liegt auf beiden Trägern, z. B. weil sie die Edge zwischen deren Faces ist. Das weiß nur der Aufrufer aus
+    # der Topologie; ohne es wird nie gefaltet.
+    # Vorbedingung bei on_supports: Eine Line auf einer ExtrusionSurface ist eine ihrer Mantellinien (siehe Wann).
+    # 1. Symmetrie: symmetry = Symmetry.of(edge). Gefaltet wird nur, wenn on_supports, symmetry nicht leer, beide Träger
+    #    BlendSupport.Surface, beide surface.invariant_under?(symmetry) und section Circular oder Chamfer mit nur Law.Constant.
+    #    Sonst: Blended.new(BlendSurface.new(left, right, section, edge, t0, t1)?).
+    # 2. Querschnitt bei t0 (siehe Querschnitt): Mitte M bzw. Schulterpunkt S, Kontaktpunkte links und rechts, ihr v auf dem Blend.
+    # 3. Fläche aus Querschnitt und Symmetrie (siehe Ergebnis). Bei Rotation wird nicht gefaltet, wenn M jenseits der Achse liegt
+    #    (R < 0) oder ein Kontaktpunkt nicht echt auf der Seite der Achse, auf der edge(t0) liegt; weiter wie im Sonst von Schritt 1.
+    # 4. normal_reversed: Skalarprodukt der Normale von surface und der Normale des Blends im Schulterpunkt bei t0 (von der Mitte des
+    #    Querschnitts weg, siehe Normale und Sinn von v) ist negativ. Beide sind dort parallel, das Vorzeichen ist eindeutig.
+  end
+
+  def invariant_under?(Symmetry symmetry) -> bool
+    # Ob die Fläche unter der Bewegung von symmetry gleich bleibt. Vorbedingung: Die Kante, aus der symmetry stammt, liegt auf der
+    # Fläche. Siehe Wann.
+  end
+end
+
+enum Symmetry
+  # Eine Bewegung, unter der die Kante gleich bleibt und die den Querschnitt bei t in den bei t + dt bringt
+  Translation(Vec3 direction)   # Kante Line: ihre Richtung, ein Einheitsvektor; der Parameter der Line ist die Bogenlänge
+  Rotation(Frame frame)         # Kante Circle: Frame.new(o, x × y, x) aus o, x, y ihres Frames, rechtshändig; ihr Parameter ist
+                                # der Winkel um frame.z, von frame.x nach frame.y
+
+  def of(Curve edge) -> Symmetry?
+    # Translation bei einer Line, Rotation bei einem Circle, sonst leer
+  end
+
+  def motion(f64 dt) -> Transform
+    # Verschiebung um dt · direction bzw. Drehung um die Achse (frame.origin, frame.z) um den Winkel dt
+  end
+end
+
+class Blended
+  # Die Fläche eines Blend-Stücks mit allem, was die Operation für ein Stück braucht, gefaltet oder nicht, wie Extruded für Extrude:
+  # Wer die Fläche baut, kennt die Kurven auf ihr exakt, ein späteres Projizieren wäre langsamer und nur genähert.
+  Surface surface               # Gefaltet: Cylinder, Torus, Sphere, Plane oder Cone; sonst eine BlendSurface
+  bool normal_reversed          # Die Normale von surface zeigt gegen die Normale des Blends (von der Mitte des Querschnitts weg)
+  Symmetry? symmetry            # Gefaltet: die Symmetrie; leer bei einer BlendSurface
+  f64 t_ref                     # Gefaltet: Parameter der Kante des Querschnitts, aus dem gefaltet wurde (t0)
+  ContactPoint contact_ref[2]   # Gefaltet: die Kontaktpunkte links und rechts bei t_ref, mit (u, v) auf ihrem Träger und v auf dem Blend
+
+  def new(BlendSurface surface) -> Blended
+    # Nicht gefaltet: normal_reversed false, symmetry leer
+  end
+
+  def contact(SupportSide side, f64 u0, f64 u1) -> ContactCurve
+    # Die Kontaktkurve mit dem Träger side über [u0, u1], im Parameter der Kante.
+    # Gefaltet: die Bahn von contact_ref[side] unter symmetry.motion(t − t_ref), eine Line bzw. ein Circle um die Achse; auf surface
+    # die Isolinie, auf die das v des Kontaktpunkts nach der Tabelle in Ergebnis fällt; auf dem Träger die Isolinie durch sein (u, v),
+    # auf einer Plane die Line2 bzw. der Circle2 in den Koordinaten ihres Frames. Alle exakt, über [u0, u1] hinaus definiert.
+    # Sonst: SurfaceCurve auf der BlendSurface mit contact_pcurve(side, u0, u1), auf dem Träger ein Fit mit FIT_ACCURACY durch die
+    # (u, v) aus contact, mit demselben Parameter.
+  end
+
+  def cross(f64 u) -> PCurve
+    # Die Querkurve bei u als PCurve auf surface, mit v des Blends als Parameter: gefaltet die Isolinie nach der Tabelle in Ergebnis,
+    # sonst die Line2 u = const der BlendSurface. Die Curve dazu liefert PCurve.on.
+  end
+end
+
+class ContactCurve
+  Curve curve                   # Im Raum, im Parameter der Kante: gefaltet Line bzw. Circle, sonst SurfaceCurve auf der BlendSurface
+  PCurve on_blend               # Auf Blended.surface
+  PCurve on_support             # Auf dem Träger
+  f64 deviation                 # Größte Abweichung zwischen curve und den beiden PCurves: gefaltet 0, sonst die Fehler der Fits
+end
+```
+
+**Wann.** `invariant_under?` braucht keine Toleranz, weil die Vorbedingung festlegt, wie die Kante auf der Fläche liegt:
+
+| Träger | Translation (Kante Line) | Rotation (Kante Circle) | Warum |
+|---|---|---|---|
+| Plane | ja | ja | Eine Line in der Plane: Die Plane enthält ihre Richtung. Ein Circle in der Plane: Die Plane steht senkrecht auf seiner Achse. |
+| Cylinder | ja | ja | Eine Line auf einem Cylinder ist eine Mantellinie, parallel zur Achse. Ein Circle auf ihm ist ein Breitenkreis, weil jeder schräge ebene Schnitt eine Ellipse ist. |
+| Cone | nein | ja | Eine Line auf einem Cone ist eine Mantellinie durch die Spitze; entlang ihr bleibt er nicht gleich. Ein Circle auf ihm ist ein Breitenkreis. |
+| Sphere | – | ja | Jeder Circle auf einer Sphere hat seine Achse durch ihre Mitte. Lines gibt es auf ihr nicht. |
+| Torus | – | wenn der Abstand δ der Mitte des Circle von der Achse des Torus näher an 0 liegt als an min(r, \|R\|) | Circles auf einem Torus sind Breitenkreise (Mitte auf der Achse), Meridiane (δ = \|R\|) und Villarceau-Kreise (δ = r). Die Vorbedingung legt δ auf einen dieser Werte fest; einen knappen Fall gibt es nicht. |
+| ExtrusionSurface | ja | nein | Vorbedingung: Eine Line auf ihr ist eine Mantellinie. Lines auf einer ExtrusionSurface entstehen nur als Seitenkanten von [Extrude](operationen.md#extrude) und aus der geschlossenen Form der parallelen Richtung (Familie P in [Geschlossene Formen](geometrische-algorithmen.md#geschlossene-formen)); ein Schnitt quer über ein gerades Stück des Profils wird verfolgt und ist eine IntersectionCurve. |
+| alle anderen | nein | nein | RevolutionSurface: Ob ein Circle auf ihr ein Breitenkreis ist, lässt sich nicht ohne Toleranz entscheiden, weil ihr Profil Kreisbögen enthalten kann; sie entsteht weder aus Extrude noch aus Boolean oder Blend. NURBS, Offset und Blend haben keine Symmetrie, die ihr Typ verrät. |
+
+**Querschnitt.** Gerechnet wird in der Ebene Π senkrecht zur Kante durch E = edge(t0), bei einer Rotation in der Halbebene von E mit den Koordinaten ρ (Abstand von der Achse, positiv auf der Seite von E) und h (entlang frame.z). In Π ist jeder Träger eine Kurve: bei Translation die Plane eine Gerade, der Cylinder ein Kreis, die ExtrusionSurface ihr Profil, in Π verschoben; bei Rotation die Plane eine Gerade h = const, der Cylinder eine Gerade ρ = const, der Cone eine schräge Gerade, Sphere und Torus ein Kreis.
+
+- **Circular:** M ist der Schnitt der beiden Kurven, jede um r zur Seite `center` ihres Trägers versetzt (`Positive` entlang der Normale, `Negative` dagegen). Ein versetzter Kreis ist ein Kreis, eine versetzte Gerade eine Gerade; ihr Schnitt ist linear (Gerade mit Gerade) oder quadratisch (mit einem Kreis), bis zu zwei Lösungen. Die Seiten `center` legen den Keil fest; von zwei Lösungen gilt die, die näher an E liegt, denn die andere gehört zur gegenüberliegenden Seite des Kreises. Jeder Kontaktpunkt ist der Fußpunkt von M auf seinem Träger, M minus r mal die Normale zur Seite `center`, sein (u, v) auf dem Träger aus `uv_of` ([Abstand und Umkehrung](#abstand-und-umkehrung)); beim Torus mit \|R\| ≤ r, der `AnalyticSurface` nicht implementiert, aus derselben Formel für (u, v), die für Punkte auf der Fläche gilt. Mit einer ExtrusionSurface gibt es keine geschlossene Form; M und die Kontaktpunkte kommen aus demselben System wie `exact`, ein Newton bei t0. Das Ergebnis ist trotzdem ein Cylinder.
+- **Chamfer:** Die Kontaktpunkte liegen nach der Definition des Chamfers in den Abständen left und right von der Kante (zur Definition auf gekrümmten Trägern siehe [Offene Fragen](#offene-fragen)); auf Geraden und Kreisen in Π in geschlossener Form. Der Querschnitt ist die Gerade durch beide, mit S und X wie in [Darstellung des Fits](#blend).
+
+Weil M in geschlossener Form entsteht, ist R = ρ(M) bei einem Radius gleich dem Radius des Zapfens oder der Bohrung exakt null (R = ρ − r), nicht nur fast. Daraus folgt die Sphere in der Tabelle unten.
+
+**Ergebnis.** e ist die Einheitsrichtung von M zum Schulterpunkt, d die Richtung der Translation, o, x, y, z das Frame der Rotation und β der Winkel von e in der Halbebene, also e = cos β · r(t0) + sin β · z. (u, v) sind die Parameter des Blends, u = t.
+
+| Symmetrie | Querschnitt | Fläche | (u, v) auf surface |
+|---|---|---|---|
+| Translation | Kreis | Cylinder, `Frame.new(M − t0 · d, −d, e)`, Radius r | (v, −u) |
+| Translation | Gerade | Plane, `Frame.new(S − t0 · d, d × X, d)`, also x = d, y = X | (u, v) |
+| Rotation | Kreis, R > 0 | Torus, `Frame.new(o + h(M) · z, z, x)`, major R, minor r; Apple, wenn R < r | (u, v + β) |
+| Rotation | Kreis, R = 0 | Sphere, `Frame.new(M, z, x)`, Radius r | (u, v + β) |
+| Rotation | Kreis, R < 0 | nicht gefaltet: Die Kante ist stärker gekrümmt als der Radius, `BlendSurface.new` scheitert mit `NoSection` | – |
+| Rotation | Gerade, X_ρ ≠ 0 und X_h ≠ 0 | Cone mit ε = Vorzeichen von X_ρ, η = Vorzeichen von ε · X_h: `Frame.new(o + h(S) · z, η · z, x)`, radius ρ(S), α = atan2(\|X_ρ\|, \|X_h\|) | (η · u, ε · v) |
+| Rotation | Gerade, X_ρ = 0 | Cylinder, `Frame.new(o + h(S) · z, z, x)`, Radius ρ(S) | (u, X_h · v) |
+| Rotation | Gerade, X_h = 0 | Plane, `Frame.new(o + h(S) · z, z, x)` | nicht affin: (ρ(S) + X_ρ · v) · (cos u, sin u); Querkurven sind radiale Line2, Kontaktkurven Circle2 um (0, 0) |
+
+X_ρ und X_h sind die Komponenten von X entlang r(t0) und z. Die Vergleiche mit 0 sind exakt, wie die Prüfungen im Konstruktor des Offsets: Ob ein Wert fast null ist und z. B. die Topologie sich ändert (ein Deckel, der bei R ≈ 0 auf einen Punkt schrumpft), entscheidet die Operation, nicht die Geometrie. Die Frames sind so gewählt, dass u auf surface linear in t ist und Querkurven und Kontaktkurven Isolinien mit Steigung ±1 sind. Eine Querkurve, die ein gefaltetes Stück mit einem ungefalteten Nachbarn teilt, hat deshalb auf beiden Seiten v des Blends als Parameter.
+
+**Was das Falten nicht ändert.** Kante und Träger sind entlang der Symmetrie unbeschränkt bzw. periodisch, die Kontaktpunkte bleiben auf ihren Isolinien und verlassen den Bereich ihres Trägers nie. Die gefaltete Fläche reicht also so weit, wie die BlendSurface reichen würde, und [Verlängern im Blend](blend.md#verlangern) bleibt, wie es ist. Einen Auslauf gibt es nicht, weil die Öffnung entlang der Kante gleich bleibt. Kontaktkurven laufen nie rückwärts: Bei Translation sind sie parallele Lines, bei Rotation Circles mit ρ > 0 (Schritt 3) im Drehsinn der Kante.
+
+**Nach einem Trägerwechsel** bekommt ein Stück `on_supports` = false, weil die Kante nicht auf dem neuen Träger liegt; ohne diese Vorbedingung müsste das Falten mit Toleranz entscheiden. Häufige Fälle gehen dabei nicht verloren: War das Stück vor dem Wechsel gefaltet, bleibt die glatte Kante zwischen altem und neuem Träger unter der Symmetrie gleich, wenn auch der neue Träger es tut, ist also eine Gerade parallel zu d bzw. ein Breitenkreis, und die Kontaktkurve, selbst eine solche Linie, überquert sie nie. Ein Stück hinter einem Trägerwechsel ist deshalb nur in Fällen faltbar, in denen schon das Stück davor nicht gefaltet war.
+
+**Prüfung gegen den allgemeinen Fall.** Wie jeder Spezialfall liefert das Falten innerhalb der linearen Auflösung dieselbe Fläche wie die BlendSurface und wird dagegen getestet: `surface` bei den Parametern nach der Tabelle gegen `exact` derselben BlendSurface, `contact` gegen ihr `contact`, an Stichproben für jede Zeile der Tabellen, dazu R knapp über null und Kontaktpunkte nahe der Achse.
+
+**Kosten.** In geschlossener Form O(1): ein Schnitt zweier Geraden oder einer quadratischen Gleichung, einige Dutzend Gleitkommaoperationen, keine Allokation außer dem Ergebnis (eine analytische Fläche, Frame und bis zu zwei f64). Mit einer ExtrusionSurface ein Newton, je Schritt eine Auswertung des Profils. Der Fit einer BlendSurface (`BlendFits`, einige KB je Stück) wird für gefaltete Stücke nie gebaut, und spätere Booleans und Blends über diese Faces schneiden in geschlossener Form, statt zu verfolgen.
+
+Verworfen:
+
+- **In den geometrischen Algorithmen mit Toleranz**, wie `Curve.extrude`: Ob die Kante parallel zur Achse eines Trägers liegt, ist mit der Edge schon entschieden. Ein zweites Fragen widerspräche [Jede Frage nur einmal stellen](toleranzen.md#jede-frage-nur-einmal-stellen) und könnte im Grenzfall anders ausfallen als beim Anlegen der Edge.
+- **In der Operation:** `blend!` müsste die Formeln der analytischen Typen kennen, und Offset und Direct Editing, die Blends neu anlegen, bräuchten sie ebenfalls.
+- **Im Konstruktor `BlendSurface.new`:** Er liefert eine BlendSurface, keine Surface; das Falten steht deshalb wie `Surface.offset` neben dem Konstruktor des prozeduralen Typs.
+- **Eine Tabelle der Typpaare:** Sie wächst quadratisch mit den Typen und hat die ExtrusionSurface übersehen, die häufigste Wand eines Extrude-Kernels. Die Symmetrie wächst linear: eine Zeile je Typ.
+- **Mitte über `exact` auch für analytische Träger:** ein Newton, wo eine geschlossene Form genügt, und nur die geschlossene Form liefert R = 0 exakt.
 
 ### Methoden der prozeduralen Typen
 

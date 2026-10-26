@@ -463,6 +463,8 @@ end
 
 Ab wann zwei Richtungen als gleich gelten, steht in den [Entscheidungen im Toleranzmodell](toleranzen.md#entscheidungen): wenn sie über die Ausdehnung der Form höchstens `tol` voneinander abweichen.
 
+Der Blend faltet dagegen in der Geometrie ([Falten](geometrie.md#falten)): Ob er analytisch ist, folgt aus den Typen von Kante und Trägern und aus der Topologie, die festhält, dass die Kante auf beiden Trägern liegt. Eine zweite Entscheidung mit Toleranz, z. B. ob die Kante parallel zur Achse eines Cylinders liegt, könnte der ersten widersprechen.
+
 ## Ausrichten eines Loops
 
 Auf einer periodischen Surface hat jede PCurve unendlich viele Darstellungen, um Vielfache der Periode verschoben, und verschiedene Erzeuger liefern verschiedene (siehe [Periodische Flächen](geometrie.md#periodische-flachen)). Bevor eine Operation ein Face anlegt, richtet sie die PCurves jedes Loops aneinander aus:
@@ -492,7 +494,7 @@ Die Normierung des Anfangs macht die Darstellung eindeutig: Zwei Operationen, di
 
 ## Eckfläche eines Blends
 
-Füllt den Ring an einer Ecke, an der Blends mit Setback enden ([B5 im Blend](blend.md#b-geometrie)), mit einer Fläche, die an jeder Seite G1 an ihren Nachbarn anschließt. Der Ring besteht aus höchstens 2k Seiten: k Querkurven, je eine Parameterlinie u = const eines Blends, und dazwischen Verbindungskurven auf den Faces, von denen jede entfällt, deren Enden zusammenfallen. Die Funktion ist auf diesen Fall zugeschnitten, nicht auf beliebige Löcher: Sie nutzt, dass Lage und Tangentialebene an jedem Punkt des Rands exakt bekannt sind, dass benachbarte Seiten an ihrem gemeinsamen Punkt dieselbe Tangentialebene haben (Blend und Träger schließen dort G1 an) und dass eine Ecke eine Kappe ist.
+Füllt den Ring an einer Ecke, an der Blends mit Setback enden ([B5 im Blend](blend.md#b-geometrie)), mit einer Fläche, die an jeder Seite G1 an ihren Nachbarn anschließt. Der Ring besteht aus höchstens 2k Seiten: k Querkurven, je ein Querschnitt eines Blends (eine Parameterlinie seiner Fläche, siehe `Blended.cross` in [Falten](geometrie.md#falten)), und dazwischen Verbindungskurven auf den Faces, von denen jede entfällt, deren Enden zusammenfallen. Die Funktion ist auf diesen Fall zugeschnitten, nicht auf beliebige Löcher: Sie nutzt, dass Lage und Tangentialebene an jedem Punkt des Rands exakt bekannt sind, dass benachbarte Seiten an ihrem gemeinsamen Punkt dieselbe Tangentialebene haben (Blend und Träger schließen dort G1 an) und dass eine Ecke eine Kappe ist.
 
 ```
 class CornerSide
