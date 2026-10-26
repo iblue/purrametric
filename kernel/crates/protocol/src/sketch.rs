@@ -118,12 +118,20 @@ pub enum SketchOp {
 }
 
 /// What a derivation does with its sources.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum DerivationKindSpec {
     /// The orthogonal projection into the plane of the sketch (Convert Entities).
     Convert,
+    /// The projection moved sideways (Offset Entities): outward of a closed chain and to the left of an open one for
+    /// a positive distance.
+    Offset {
+        /// The distance in millimetres with the side as its sign, not zero.
+        distance: f64,
+    },
+    /// The points where the curves cross the plane of the sketch.
+    Intersection,
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation

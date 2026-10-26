@@ -12,15 +12,14 @@
 use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame};
-use pm_naming::{Name, Token};
+use pm_naming::{FIRST_NUMBER, Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_sketch::{
-    ArcEntity, CircleEntity, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, EntityGeometry,
-    EntityId, LineEntity, SketchPointId,
+    ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EntityGeometry, EntityId, LineEntity, SketchPointId,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
-use crate::error::ParameterError;
+use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
 use crate::state::State;
 
@@ -52,19 +51,12 @@ struct Yield<'a> {
 impl Yield<'_> {
     /// The index of the point with this key, added at the image of `world` if it is new.
     fn point(&mut self, key: DerivedKey, world: Vec3) -> usize {
-        self.point_at(key, self.frame.local(world).xy())
+        self.derived.point(key, self.frame.local(world))
     }
 
     /// The index of the point with this key, added at `at` in the plane if it is new.
     fn point_at(&mut self, key: DerivedKey, at: Vec2) -> usize {
-        if let Some(i) = self.derived.points.iter().position(|p| p.key == key) {
-            return i;
-        }
-        self.derived.points.push(DerivedPoint {
-            key,
-            position: at.with_z(0.0),
-        });
-        self.derived.points.len() - 1
+        self.derived.point(key, at.with_z(0.0))
     }
 
     /// The point projected from the object named `source` at `world`.
@@ -74,9 +66,7 @@ impl Yield<'_> {
 
     /// Adds an entity, once per key.
     fn entity(&mut self, key: DerivedKey, geometry: EntityGeometry<usize>) {
-        if self.derived.entities.iter().all(|e| e.key != key) {
-            self.derived.entities.push(DerivedEntity { key, geometry });
-        }
+        self.derived.entity(key, geometry);
     }
 
     /// Projects a curve: the entity of its image with its points.
@@ -138,61 +128,69 @@ fn projected(source: &Name) -> DerivedKey {
 
 /// The key of a point in role `role` on the curve named `curve`.
 fn role(role: Token, curve: &Name) -> DerivedKey {
-    DerivedKey {
-        role,
-        sources: vec![curve.clone()],
-    }
+    DerivedKey::new(role, vec![curve.clone()])
+}
+
+/// What an object of a state offers a derivation: curves (an edge, the edges of a face, an entity of a sketch) or a
+/// point (a vertex, a point of a sketch or a point entity), by name and place in the world. A curve is boxed: it is
+/// several times the size of a point.
+enum Source {
+    Curve(Box<CurveSource>),
+    Point(Name, Vec3),
 }
 
 impl State {
     /// What a derivation of kind `kind` yields from the objects `hits` of this state in the plane z = 0 of `frame`
-    /// (the frame of the sketch): see the module. The order of the result follows the order of `hits` and, for a
-    /// face, of its loops and lanes; points and entities each occur once.
+    /// (the frame of the sketch): see the module for `Convert`, [`Derived::offset`] for `Offset` (of the projection),
+    /// and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their curve and ranked in
+    /// the order along it where one curve crosses more than once. The order of the result follows the order of `hits`
+    /// and, for a face, of its loops and lanes; points and entities each occur once.
     ///
     /// # Preconditions
     /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]).
     ///
     /// # Errors
-    /// [`ParameterError::NotProjectable`] for a curve whose image is an ellipse.
+    /// [`FeatureError::Parameter`] with [`ParameterError::NotProjectable`] for a curve whose image is an ellipse;
+    /// [`FeatureError::Sketch`] with the error of an offset that degenerates.
     ///
     /// # Cost
-    /// O(1) per curve and point: a projection and a few lookups among the points yielded so far, O(points) each.
-    pub fn derived(&self, kind: DerivationKind, hits: &[Located], frame: &Frame) -> Result<Derived, ParameterError> {
+    /// O(1) per curve and point: a projection or the crossings with the plane, and a few lookups among the points
+    /// yielded so far, O(points) each; for an offset that of [`Derived::offset`].
+    pub fn derived(&self, kind: DerivationKind, hits: &[Located], frame: &Frame) -> Result<Derived, FeatureError> {
+        let sources: Vec<Source> = hits.iter().flat_map(|&hit| self.sources_of(hit)).collect();
         match kind {
-            DerivationKind::Convert => self.projection(hits, frame),
+            DerivationKind::Convert => projection(sources, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Offset { distance } => projection(sources, frame)
+                .map_err(FeatureError::Parameter)?
+                .offset(distance)
+                .map_err(FeatureError::Sketch),
+            DerivationKind::Intersection => Ok(crossings(&sources, frame)),
         }
     }
 
-    /// See [`State::derived`] for `Convert`.
-    fn projection(&self, hits: &[Located], frame: &Frame) -> Result<Derived, ParameterError> {
-        let mut yielded = Yield {
-            frame,
-            derived: Derived::default(),
-        };
-        for &hit in hits {
-            match hit {
-                Located::Face(f) => {
-                    for e in self.face_edges(f) {
-                        yielded.curve(self.edge_source(e))?;
-                    }
-                }
-                Located::Edge(e) => yielded.curve(self.edge_source(e))?,
-                Located::Vertex(v) => {
-                    let vertex = self.world().vertex(v);
-                    yielded.projected_point(&self.name_of(hit), vertex.point());
-                }
-                Located::SketchEntity(s, e) => self.entity_projection(s, e, &mut yielded)?,
-                Located::SketchPoint(s, p) => {
-                    let entry = self.sketch_at(s);
-                    let point = entry.sketch.point(p);
-                    yielded.projected_point(&point.name, entry.sketch.frame().global(point.position));
-                }
-                Located::Body(_) | Located::Sketch(_) | Located::Region(..) => {
-                    panic!("a projection takes faces, edges, vertices and the entities and points of sketches")
-                }
+    /// What an object offers a derivation.
+    fn sources_of(&self, hit: Located) -> Vec<Source> {
+        match hit {
+            Located::Face(f) => self
+                .face_edges(f)
+                .into_iter()
+                .map(|e| Source::Curve(Box::new(self.edge_source(e))))
+                .collect(),
+            Located::Edge(e) => vec![Source::Curve(Box::new(self.edge_source(e)))],
+            Located::Vertex(v) => vec![Source::Point(self.name_of(hit), self.world().vertex(v).point())],
+            Located::SketchEntity(s, e) => self.entity_source(s, e).into_iter().collect(),
+            Located::SketchPoint(s, p) => {
+                let entry = self.sketch_at(s);
+                let point = entry.sketch.point(p);
+                vec![Source::Point(
+                    point.name.clone(),
+                    entry.sketch.frame().global(point.position),
+                )]
+            }
+            Located::Body(_) | Located::Sketch(_) | Located::Region(..) => {
+                panic!("a derivation takes faces, edges, vertices and the entities and points of sketches")
             }
         }
-        Ok(yielded.derived)
     }
 
     /// The edges of a face, loop by loop in the direction of travel, each once.
@@ -200,7 +198,7 @@ impl State {
         self.world().edges_and_vertices(&[face]).0
     }
 
-    /// An edge as a curve to project: its vertices at the ends, its centre and middle keyed by the edge.
+    /// An edge as a curve: its vertices at the ends, its centre and middle keyed by the edge.
     fn edge_source(&self, edge: EdgeId) -> CurveSource {
         let e = self.world().edge(edge);
         let name = self.name_of(Located::Edge(edge));
@@ -221,8 +219,9 @@ impl State {
         }
     }
 
-    /// Projects an entity of another sketch: its curve carried into the world, its points by their names.
-    fn entity_projection(&self, s: u32, e: EntityId, yielded: &mut Yield<'_>) -> Result<(), ParameterError> {
+    /// An entity of a sketch: its curve carried into the world with its points by their names, or the point of a point
+    /// entity; nothing for an entity that is degenerate where it was solved (a solved sketch of a state has none).
+    fn entity_source(&self, s: u32, e: EntityId) -> Option<Source> {
         let entry = self.sketch_at(s);
         let sketch = &entry.sketch;
         let to_world = sketch.frame().to_world();
@@ -234,22 +233,18 @@ impl State {
         let (center, mid) = match &entity.geometry {
             EntityGeometry::Point(p) => {
                 let (name, at) = point(p.point);
-                yielded.projected_point(&name, at);
-                return Ok(());
+                return Some(Source::Point(name, at));
             }
             EntityGeometry::Line(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
             EntityGeometry::Circle(c) => (projected(&point(c.center).0), role(Token::Mid, &entity.name)),
             EntityGeometry::Arc(a) => (projected(&point(a.center).0), projected(&point(a.mid).0)),
         };
-        // A solved sketch of a state has valid curves; one that is degenerate gives nothing to project.
-        let Ok(Some(c)) = sketch.entity_curve(e) else {
-            return Ok(());
-        };
+        let c = sketch.entity_curve(e).ok()??;
         let ends = match (c.start, c.end) {
             (Some(a), Some(b)) => Some([point(a), point(b)]),
             _ => None,
         };
-        yielded.curve(CurveSource {
+        Some(Source::Curve(Box::new(CurveSource {
             name: entity.name.clone(),
             curve: c.curve.transformed(&to_world),
             t0: c.t0,
@@ -258,6 +253,44 @@ impl State {
             ends,
             center,
             mid,
-        })
+        })))
     }
+}
+
+/// The projection of the sources into the plane z = 0 of `frame` (`Convert`).
+fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterError> {
+    let mut yielded = Yield {
+        frame,
+        derived: Derived::default(),
+    };
+    for source in sources {
+        match source {
+            Source::Curve(curve) => yielded.curve(*curve)?,
+            Source::Point(name, at) => {
+                yielded.projected_point(&name, at);
+            }
+        }
+    }
+    Ok(yielded.derived)
+}
+
+/// The points where the curves among the sources cross the plane z = 0 of `frame` (`Intersection`).
+fn crossings(sources: &[Source], frame: &Frame) -> Derived {
+    let mut derived = Derived::default();
+    for source in sources {
+        let Source::Curve(c) = source else {
+            continue;
+        };
+        let crossings = c.curve.plane_crossings(c.t0, c.t1, frame, c.tol);
+        let ranked = crossings.len() > 1;
+        for (rank, &t) in (FIRST_NUMBER..).zip(&crossings) {
+            let key = if ranked {
+                DerivedKey::ranked(Token::Pierce, vec![c.name.clone()], rank)
+            } else {
+                role(Token::Pierce, &c.name)
+            };
+            derived.point(key, frame.local(c.curve.eval(t)));
+        }
+    }
+    derived
 }

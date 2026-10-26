@@ -42,6 +42,85 @@ pub struct EntityCurve {
     pub end: Option<SketchPointId>,
 }
 
+/// A curve of an entity placed at given positions, without the points it came from.
+///
+/// Invariant: as [`EntityCurve`]. Established by [`placed_curve`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlacedCurve {
+    /// The curve.
+    pub(crate) curve: Curve,
+    /// Start of the range.
+    pub(crate) t0: f64,
+    /// End of the range.
+    pub(crate) t1: f64,
+    /// A circle: no end points.
+    pub(crate) closed: bool,
+}
+
+/// An entity gives no valid curve at its positions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Degenerate;
+
+/// The curve of an entity whose points lie at the given positions (z = 0), by the table of the module. Empty for a
+/// point entity.
+///
+/// # Errors
+/// [`Degenerate`] for a line or a radius not above the linear resolution, or an arc whose start, mid and end lie on a
+/// straight line or whose length is not above the linear resolution.
+///
+/// # Cost
+/// O(1), a few square roots and one arc tangent.
+pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<PlacedCurve>, Degenerate> {
+    match geometry {
+        EntityGeometry::Point(_) => Ok(None),
+        EntityGeometry::Line(l) => {
+            let length = l.start.dist(l.end);
+            if length <= LINEAR_RESOLUTION {
+                return Err(Degenerate);
+            }
+            let direction = (l.end - l.start) * (1.0 / length);
+            Ok(Some(PlacedCurve {
+                curve: Curve::Line(Line::new(l.start, direction)),
+                t0: 0.0,
+                t1: length,
+                closed: false,
+            }))
+        }
+        EntityGeometry::Circle(c) => {
+            if c.radius <= LINEAR_RESOLUTION {
+                return Err(Degenerate);
+            }
+            let frame = Frame::new(c.center, Vec3::Z, Vec3::X).expect("x is not parallel to z");
+            Ok(Some(PlacedCurve {
+                curve: Curve::Circle(Circle::new(frame, c.radius)),
+                t0: 0.0,
+                t1: TAU,
+                closed: true,
+            }))
+        }
+        EntityGeometry::Arc(a) => {
+            let (c, s, m, en) = (a.center, a.start, a.mid, a.end);
+            let radius = s.dist(c);
+            let turn = arc_turn(s.xy(), m.xy(), en.xy());
+            if radius <= LINEAR_RESOLUTION || turn == 0.0 {
+                return Err(Degenerate);
+            }
+            let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
+            let frame = Frame::new(c, z, s - c).expect("the start of an arc lies off its centre");
+            let phi = representative_up_to(frame.local(en).azimuth(), TAU, TAU);
+            if radius * phi <= LINEAR_RESOLUTION {
+                return Err(Degenerate);
+            }
+            Ok(Some(PlacedCurve {
+                curve: Curve::Circle(Circle::new(frame, radius)),
+                t0: 0.0,
+                t1: phi,
+                closed: false,
+            }))
+        }
+    }
+}
+
 impl Sketch {
     /// The entity as a curve of the geometry, by the table of the module. Empty for a point entity.
     ///
@@ -57,64 +136,22 @@ impl Sketch {
     /// O(1), a few square roots and one arc tangent.
     pub fn entity_curve(&self, entity: EntityId) -> Result<Option<EntityCurve>, SketchError> {
         let e = self.entity(entity);
-        let degenerate = || SketchError::Degenerate(e.name.clone());
-        let at = |p: SketchPointId| self.point(p).position;
-        match &e.geometry {
-            EntityGeometry::Point(_) => Ok(None),
-            EntityGeometry::Line(l) => {
-                let (s, en) = (at(l.start), at(l.end));
-                let length = s.dist(en);
-                if length <= LINEAR_RESOLUTION {
-                    return Err(degenerate());
-                }
-                let direction = (en - s) * (1.0 / length);
-                Ok(Some(EntityCurve {
-                    curve: Curve::Line(Line::new(s, direction)),
-                    t0: 0.0,
-                    t1: length,
-                    closed: false,
-                    start: Some(l.start),
-                    end: Some(l.end),
-                }))
-            }
-            EntityGeometry::Circle(c) => {
-                if c.radius <= LINEAR_RESOLUTION {
-                    return Err(degenerate());
-                }
-                let frame = Frame::new(at(c.center), Vec3::Z, Vec3::X).expect("x is not parallel to z");
-                Ok(Some(EntityCurve {
-                    curve: Curve::Circle(Circle::new(frame, c.radius)),
-                    t0: 0.0,
-                    t1: TAU,
-                    closed: true,
-                    start: None,
-                    end: None,
-                }))
-            }
-            EntityGeometry::Arc(a) => {
-                let (c, s, m, en) = (at(a.center), at(a.start), at(a.mid), at(a.end));
-                let radius = s.dist(c);
-                let turn = arc_turn(s.xy(), m.xy(), en.xy());
-                if radius <= LINEAR_RESOLUTION || turn == 0.0 {
-                    return Err(degenerate());
-                }
-                let z = if turn > 0.0 { Vec3::Z } else { -Vec3::Z };
-                let frame = Frame::new(c, z, s - c).expect("the start of an arc lies off its centre");
-                let local = frame.local(en);
-                let phi = representative_up_to(local.azimuth(), TAU, TAU);
-                if radius * phi <= LINEAR_RESOLUTION {
-                    return Err(degenerate());
-                }
-                Ok(Some(EntityCurve {
-                    curve: Curve::Circle(Circle::new(frame, radius)),
-                    t0: 0.0,
-                    t1: phi,
-                    closed: false,
-                    start: Some(a.start),
-                    end: Some(a.end),
-                }))
-            }
-        }
+        let placed = e.geometry.map(|&p| self.point(p).position);
+        let Some(curve) = placed_curve(&placed).map_err(|Degenerate| SketchError::Degenerate(e.name.clone()))? else {
+            return Ok(None);
+        };
+        let (start, end) = match e.geometry.ends() {
+            Some((start, end)) if !curve.closed => (Some(start), Some(end)),
+            _ => (None, None),
+        };
+        Ok(Some(EntityCurve {
+            curve: curve.curve,
+            t0: curve.t0,
+            t1: curve.t1,
+            closed: curve.closed,
+            start,
+            end,
+        }))
     }
 }
 

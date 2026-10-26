@@ -1,6 +1,6 @@
 // The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, and taking
-// objects of the model before the sketch into it (Convert Entities).
-import type { NameId } from '@purrametric/protocol';
+// objects of the model before the sketch into it (Convert Entities, Offset Entities, Intersection).
+import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
 import type { SketchLookup } from './sketch-model';
@@ -35,13 +35,37 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
 }
 
 /**
- * The operation that takes the objects of the model before the sketch among the selection into it, projected into its
- * plane (Convert Entities), as construction geometry if asked to; none if the selection holds no such object.
+ * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them for a
+ * projection, the faces and curves (no vertices) for an offset and an intersection, as the kernel accepts them.
  *
  * # Cost
  * O(selection).
  */
-export function convertOps(selection: readonly NameId[], lookup: SketchLookup, construction: boolean): readonly Op[] {
-  const sources = selection.filter((name) => lookup.outside(name) !== null);
-  return sources.length === 0 ? [] : [{ type: 'derive', kind: 'convert', sources, construction }];
+export function derivationSources(
+  selection: readonly NameId[],
+  lookup: SketchLookup,
+  kind: DerivationKindSpec['type'],
+): readonly NameId[] {
+  return selection.filter((name) => {
+    const object = lookup.outside(name);
+    return object !== null && (kind === 'convert' || object.kind !== 'vertex');
+  });
+}
+
+/**
+ * The operation that takes the objects of the model among the selection into the sketch by a derivation (e.g. a
+ * projection, Convert Entities), as construction geometry if asked to; none if the selection holds no object the
+ * derivation takes.
+ *
+ * # Cost
+ * O(selection).
+ */
+export function derivationOps(
+  selection: readonly NameId[],
+  lookup: SketchLookup,
+  kind: DerivationKindSpec,
+  construction: boolean,
+): readonly Op[] {
+  const sources = derivationSources(selection, lookup, kind.type);
+  return sources.length === 0 ? [] : [{ type: 'derive', kind, sources: [...sources], construction }];
 }

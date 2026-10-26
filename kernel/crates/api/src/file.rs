@@ -321,9 +321,16 @@ struct DerivationFile {
 
 /// What a derivation does.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum DerivationKindFile {
     Convert,
+    Offset { distance: f64 },
+    Intersection,
 }
 
 /// An entity of a sketch.
@@ -776,6 +783,8 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 name: table.name(&d.name),
                 kind: match d.kind {
                     DerivationKind::Convert => DerivationKindFile::Convert,
+                    DerivationKind::Offset { distance } => DerivationKindFile::Offset { distance },
+                    DerivationKind::Intersection => DerivationKindFile::Intersection,
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
@@ -1308,6 +1317,13 @@ impl NameReader<'_> {
                     name: unique(self.at(d.name)?)?,
                     kind: match d.kind {
                         DerivationKindFile::Convert => DerivationKind::Convert,
+                        DerivationKindFile::Offset { distance } => {
+                            if !distance.is_finite() || distance == 0.0 {
+                                return Err(bad(format!("an offset by {distance}")));
+                            }
+                            DerivationKind::Offset { distance }
+                        }
+                        DerivationKindFile::Intersection => DerivationKind::Intersection,
                     },
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,

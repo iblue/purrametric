@@ -57,6 +57,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
   'command.construction': 'Konstruktionsgeometrie',
   'command.convertEntities': 'Elemente übernehmen',
+  'command.intersectionPoints': 'Durchstoßpunkte',
+  'command.offsetEntities': 'Elemente versetzen',
   'command.deleteSelection': 'Löschen',
   'command.editFeature': 'Feature bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
@@ -96,6 +98,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
   'tip.convertEntities':
     'Die gewählten Flächen, Kanten und Ecken des Modells in die Skizze übernehmen: In ihre Ebene projiziert, folgen sie dem Modell.',
+  'tip.intersectionPoints':
+    'Die Punkte, an denen die gewählten Kanten und die Kanten der gewählten Flächen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
+  'tip.offsetEntities':
+    'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen Seite.',
   'tip.deleteSelection': 'Die gewählten Elemente und Constraints löschen.',
   'tip.editFeature': 'Die Seite des Features öffnen und seine Parameter ändern.',
   'tip.editSketch': 'Die Skizze öffnen, um ihre Geometrie zu ändern.',
@@ -323,6 +329,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',
+  'dimension.title.offset': 'Versatz (mm, negativ: andere Seite)',
   'dimension.length': '{value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
@@ -471,6 +478,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Center': 'Mittelpunkt',
   'token.Mid': 'Mitte',
 
+  'token.Pierce': 'Durchstoßpunkt',
+  'token.Intersection': 'Schnitt',
   'link.Piece': 'Stück',
   'link.Twin': 'Zwilling',
   'evidence.Stored': 'Nummer',
@@ -555,6 +564,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':
     'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Das Verwendende entfernen oder die Geometrie neu wählen.',
+  'error.Sketch.NotOffsettable':
+    'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen kleineren Abstand oder die andere Seite wählen.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',

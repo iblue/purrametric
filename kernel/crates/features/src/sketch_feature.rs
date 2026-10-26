@@ -205,7 +205,8 @@ impl SketchFeature {
     /// # Errors
     /// [`FeatureError::Reference`] for the face or a source, with [`crate::ReferenceError::WrongKind`] for a source a
     /// derivation does not take; [`ParameterError::NotPlanarFace`]; [`ParameterError::NotProjectable`];
-    /// [`FeatureError::Sketch`] with `Lost` for what the derivations no longer yield although the sketch uses it,
+    /// [`FeatureError::Sketch`] with `NotOffsettable` for an offset that degenerates, with `Lost` for what the
+    /// derivations no longer yield although the sketch uses it,
     /// `NotConverged` or `Overconstrained` from solving, or the error of the regions.
     ///
     /// # Cost
@@ -244,11 +245,7 @@ impl SketchFeature {
                 hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
                 index += 1;
             }
-            derived.push(
-                ctx.input()
-                    .derived(derivation.kind, &hits, frame)
-                    .map_err(FeatureError::Parameter)?,
-            );
+            derived.push(ctx.input().derived(derivation.kind, &hits, frame)?);
         }
         Ok(derived)
     }

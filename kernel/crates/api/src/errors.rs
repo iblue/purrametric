@@ -242,6 +242,9 @@ impl Coded for SketchError {
             SketchError::Lost(names) => {
                 data.segment("Lost").objects(names);
             }
+            SketchError::NotOffsettable(name) => {
+                data.segment("NotOffsettable").objects([name]);
+            }
         }
     }
 }

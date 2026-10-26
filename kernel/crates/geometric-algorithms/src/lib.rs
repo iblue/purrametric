@@ -33,6 +33,7 @@ mod create;
 mod curve_curve;
 mod curve_distance;
 mod flatten;
+mod plane_crossing;
 mod predicates;
 mod result;
 mod sample;
@@ -178,6 +179,17 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(1): the box of the piece, a few evaluations, the eigenvalues of a 2 × 2 matrix for an ellipse.
     fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened;
+
+    /// The parameters in [t0, t1] where the curve crosses or touches the plane z = 0 of `frame`, ascending: at most
+    /// one for a line, two for a conic, in closed form. None for a curve that lies parallel to the plane (in it or
+    /// not), decided by the rule for directions of the tolerance model as in [`GeometricAlgorithmsCurve::flatten`].
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `tol` > 0.
+    ///
+    /// # Cost
+    /// O(1): the box of the piece and a few closed forms.
+    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64>;
 }
 
 /// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
@@ -283,6 +295,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened {
         flatten::flatten(self, t0, t1, frame, tol)
+    }
+
+    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64> {
+        plane_crossing::plane_crossings(self, t0, t1, frame, tol)
     }
 }
 

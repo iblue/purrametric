@@ -8,7 +8,7 @@
 use std::convert::Infallible;
 
 use pm_features::prelude::*;
-use pm_features::{Need, ReferenceError, SketchEntry, State};
+use pm_features::{FeatureError, Need, ReferenceError, SketchEntry, State};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, Frame};
 use pm_naming::{Name, Reference, Token};
@@ -218,7 +218,7 @@ impl<'a> Translation<'a> {
                     .iter()
                     .map(|&s| known(s, self.names))
                     .collect::<Result<Vec<_>, _>>()?;
-                derivation_edit(kernel_kind(*kind), &sources, *construction, self.scope)?
+                derivation_edit(kernel_kind(*kind)?, &sources, *construction, self.scope)?
             }
         })
     }
@@ -274,12 +274,7 @@ fn reference_geometry(sketch: &Sketch, source: &Name) -> Option<Name> {
         .filter(|(_, d)| {
             d.kind == DerivationKind::Convert && d.construction && d.sources.len() == 1 && d.sources[0].name() == source
         })
-        .map(|(_, d)| {
-            d.yielded_name(&DerivedKey {
-                role: Token::Projected,
-                sources: vec![source.clone()],
-            })
-        })
+        .map(|(_, d)| d.yielded_name(&DerivedKey::new(Token::Projected, vec![source.clone()])))
         .find(|yielded| sketch.object(yielded).is_ok())
 }
 
@@ -316,7 +311,11 @@ fn derivation_edit(
     let derived = scope
         .input
         .derived(kind, &hits, scope.sketch.frame())
-        .map_err(Refusal::Parameter)?;
+        .map_err(|error| match error {
+            FeatureError::Parameter(e) => Refusal::Parameter(e),
+            FeatureError::Sketch(e) => Refusal::Sketch(e),
+            other => panic!("a derivation fails only with its parameters or its sketch, got {other:?}"),
+        })?;
     Ok(SketchEdit::AddDerivation {
         kind,
         sources: references,
@@ -326,16 +325,28 @@ fn derivation_edit(
 }
 
 /// The kernel's kind of derivation of the wire.
-fn kernel_kind(kind: DerivationKindSpec) -> DerivationKind {
-    match kind {
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an offset whose distance is zero or not finite.
+fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
+    Ok(match kind {
         DerivationKindSpec::Convert => DerivationKind::Convert,
-    }
+        DerivationKindSpec::Offset { distance } => {
+            if !distance.is_finite() || distance == 0.0 {
+                return Err(Refusal::BadRequest(format!("an offset by {distance}")));
+            }
+            DerivationKind::Offset { distance }
+        }
+        DerivationKindSpec::Intersection => DerivationKind::Intersection,
+    })
 }
 
 /// The wire form of a kind of derivation.
 fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
     match kind {
         DerivationKind::Convert => DerivationKindSpec::Convert,
+        DerivationKind::Offset { distance } => DerivationKindSpec::Offset { distance },
+        DerivationKind::Intersection => DerivationKindSpec::Intersection,
     }
 }
 

@@ -3,4 +3,8 @@
 /**
  * What a derivation does with its sources.
  */
-export type DerivationKindSpec = "convert";
+export type DerivationKindSpec = { "type": "convert" } | { "type": "offset", 
+/**
+ * The distance in millimetres with the side as its sign, not zero.
+ */
+distance: number, } | { "type": "intersection" };

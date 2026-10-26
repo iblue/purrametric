@@ -1487,3 +1487,25 @@ fn converting_a_face_bounds_a_region_until_the_derivation_is_removed() {
     let (finished, _) = part(ui.send(RequestBody::FinishSketch));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
 }
+
+#[test]
+fn an_offset_of_a_face_closes_its_corners_and_refuses_no_distance() {
+    use pm_protocol::sketch::DerivationKindSpec;
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let derive = |distance| RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Offset { distance },
+            sources: vec![end.face],
+            construction: false,
+        }],
+    };
+    assert!(matches!(ui.refused(derive(0.0)), RequestError::BadRequest { .. }));
+    let (offset, _) = sketch(ui.send(derive(1.5)));
+    assert_eq!(offset.derivations[0].kind, DerivationKindSpec::Offset { distance: 1.5 });
+    // Four sides and four arcs around the corners, one region.
+    assert_eq!(offset.entities.len(), 8);
+    assert_eq!(offset.regions.len(), 1);
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+}

@@ -1,7 +1,7 @@
 import type { Revived, SketchView } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { convertOps, deletionOps } from './selection-ops';
+import { derivationOps, deletionOps } from './selection-ops';
 import { lookupSketch } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 
@@ -29,14 +29,22 @@ describe('deletionOps', () => {
   });
 });
 
-describe('convertOps', () => {
+describe('derivationOps', () => {
   it('takes the objects of the model among the selection, as construction geometry if asked', () => {
-    expect(convertOps([MODEL.face, LINE_1, MODEL.vertex], MODEL_LOOKUP, true)).toEqual([
-      { type: 'derive', kind: 'convert', sources: [MODEL.face, MODEL.vertex], construction: true },
+    expect(derivationOps([MODEL.face, LINE_1, MODEL.vertex], MODEL_LOOKUP, { type: 'convert' }, true)).toEqual([
+      { type: 'derive', kind: { type: 'convert' }, sources: [MODEL.face, MODEL.vertex], construction: true },
     ]);
   });
 
+  it('offsets and intersects faces and curves, not vertices', () => {
+    const offset = { type: 'offset', distance: 2 } as const;
+    expect(derivationOps([MODEL.vertex, MODEL.line], MODEL_LOOKUP, offset, false)).toEqual([
+      { type: 'derive', kind: offset, sources: [MODEL.line], construction: false },
+    ]);
+    expect(derivationOps([MODEL.vertex], MODEL_LOOKUP, { type: 'intersection' }, true)).toEqual([]);
+  });
+
   it('takes nothing from a selection of the sketch alone', () => {
-    expect(convertOps([LINE_1, 13], MODEL_LOOKUP, false)).toEqual([]);
+    expect(derivationOps([LINE_1, 13], MODEL_LOOKUP, { type: 'convert' }, false)).toEqual([]);
   });
 });

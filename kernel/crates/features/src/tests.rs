@@ -1155,3 +1155,65 @@ fn a_circular_edge_seen_edge_on_becomes_the_segment_it_covers() {
     // On Front, x is the x of the world and y its z: the rim at height 4 covers x from −3 to 3.
     assert!(near(a.x.min(b.x), -3.0) && near(a.x.max(b.x), 3.0) && near(a.y, 4.0) && near(b.y, 4.0));
 }
+
+#[test]
+fn the_top_face_offset_outward_has_round_corners_and_bounds_a_region() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face.clone()),
+        &[SketchEdit::AddDerivation {
+            kind: DerivationKind::Offset { distance: 2.0 },
+            sources: vec![top_face],
+            construction: false,
+            derived: Derived::default(),
+        }],
+    );
+    let sketch = solved_sketch(&block.part, at);
+    let arcs = sketch
+        .entities()
+        .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+        .count();
+    assert_eq!((sketch.entities().count(), arcs), (8, 4));
+    // The side along x lies 2 below the block, from (0, −2) to (20, −2), and the region extrudes.
+    point_at(&sketch, 0.0, -2.0);
+    point_at(&sketch, 20.0, -2.0);
+    let state = block.part.state_after(at).expect("computed");
+    assert_eq!(state.sketches().last().expect("the sketch").regions.len(), 1);
+}
+
+#[test]
+fn the_rims_of_a_cylinder_pierce_the_front_plane_twice_each() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let cylinder = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(4.0)),
+        false,
+    )
+    .expect("extrudes");
+    let (top, bottom) = (
+        face_reference(&part, cylinder, Token::End),
+        face_reference(&part, cylinder, Token::Start),
+    );
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Front),
+        &[SketchEdit::AddDerivation {
+            kind: DerivationKind::Intersection,
+            sources: vec![top, bottom],
+            construction: true,
+            derived: Derived::default(),
+        }],
+    );
+    let sketch = solved_sketch(&part, at);
+    assert_eq!(sketch.entities().count(), 0);
+    // On Front, x is the x of the world and y its z; the seam of the side lies in the plane and crosses it nowhere.
+    for (x, y) in [(-3.0, 0.0), (3.0, 0.0), (-3.0, 4.0), (3.0, 4.0)] {
+        let pierce = point_at(&sketch, x, y);
+        assert!(pierce.to_text().contains("Pierce("), "{}", pierce.to_text());
+    }
+    assert_eq!(sketch.points().count(), 5);
+}

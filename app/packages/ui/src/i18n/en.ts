@@ -55,6 +55,8 @@ export const en = {
   'command.cancelSketch': 'Discard sketch changes',
   'command.construction': 'Construction geometry',
   'command.convertEntities': 'Convert entities',
+  'command.intersectionPoints': 'Intersection points',
+  'command.offsetEntities': 'Offset entities',
   'command.deleteSelection': 'Delete',
   'command.editFeature': 'Edit feature',
   'command.editSketch': 'Edit sketch',
@@ -94,6 +96,10 @@ export const en = {
   'tip.construction': 'New entities are construction geometry: solved, but part of no region.',
   'tip.convertEntities':
     'Take the selected faces, edges and vertices of the model into the sketch: projected into its plane, they follow the model.',
+  'tip.intersectionPoints':
+    'Take the points where the selected edges and the edges of the selected faces cross the plane of the sketch into it.',
+  'tip.offsetEntities':
+    'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a closed chain, to the left of an open one; a negative distance moves the other way.',
   'tip.deleteSelection': 'Delete the selected entities and constraints.',
   'tip.editFeature': 'Open the page of the feature and change its parameters.',
   'tip.editSketch': 'Open the sketch to change its geometry.',
@@ -315,6 +321,7 @@ export const en = {
 
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',
+  'dimension.title.offset': 'Offset (mm, negative: other side)',
   'dimension.length': '{value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
@@ -459,6 +466,8 @@ export const en = {
   'token.Center': 'Center',
   'token.Mid': 'Mid',
 
+  'token.Pierce': 'Pierce point',
+  'token.Intersection': 'Intersection',
   'link.Piece': 'Piece',
   'link.Twin': 'Twin',
   'evidence.Stored': 'Number',
@@ -540,6 +549,8 @@ export const en = {
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
     'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the geometry again.',
+  'error.Sketch.NotOffsettable':
+    'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or the other side.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',

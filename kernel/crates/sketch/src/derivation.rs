@@ -20,7 +20,7 @@
 //! regeneration: an edge that is added to a face adds an entity, and the end points of two edges that meet at a
 //! vertex are one point.
 
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, Token};
 use pm_numerics::Vec3;
 
 use crate::analysis::analyze;
@@ -36,6 +36,15 @@ pub enum DerivationKind {
     /// The orthogonal projection of the sources into the plane of the sketch (Convert Entities, and the reference
     /// geometry a constraint or a dimension on an object outside the sketch takes).
     Convert,
+    /// The projection moved sideways by a distance (Offset Entities, see [`Derived::offset`]): positive outward of a
+    /// closed chain and to the left of an open one.
+    Offset {
+        /// The distance with the side as its sign, not zero.
+        distance: f64,
+    },
+    /// The points where the curves of the sources cross the plane of the sketch, e.g. where the path of a sweep
+    /// pierces the plane of its profile.
+    Intersection,
 }
 
 impl DerivationKind {
@@ -43,11 +52,14 @@ impl DerivationKind {
     pub fn token(self) -> Token {
         match self {
             DerivationKind::Convert => Token::Convert,
+            DerivationKind::Offset { .. } => Token::Offset,
+            DerivationKind::Intersection => Token::Intersection,
         }
     }
 
     /// True if the kind takes geometry from objects of this kind: a projection from faces (their edges), edges,
-    /// vertices, and the entities and points of other sketches.
+    /// vertices, and the entities and points of other sketches; an offset and an intersection from the curves among
+    /// them (faces, edges, entities).
     pub fn accepts(self, kind: EntityKind) -> bool {
         match self {
             DerivationKind::Convert => matches!(
@@ -58,6 +70,9 @@ impl DerivationKind {
                     | EntityKind::SketchEntity
                     | EntityKind::SketchPoint
             ),
+            DerivationKind::Offset { .. } | DerivationKind::Intersection => {
+                matches!(kind, EntityKind::Face | EntityKind::Edge | EntityKind::SketchEntity)
+            }
         }
     }
 }
@@ -83,20 +98,67 @@ pub struct Derivation {
 }
 
 impl Derivation {
-    /// The name of what the derivation yields under `key`: `created(derivation, role, sources)`.
+    /// The name of what the derivation yields under `key`: `created(derivation, role, sources)`, for a ranked key
+    /// with a link `Twin` in the sketch whose key stores the rank, as the naming tells same-named objects apart.
     pub fn yielded_name(&self, key: &DerivedKey) -> Name {
-        Name::created(self.name.clone(), key.role, key.sources.clone())
+        let stem = Name::created(self.name.clone(), key.role, key.sources.clone());
+        if key.rank == NO_RANK {
+            return stem;
+        }
+        let NameBody::Numbered {
+            owner: Some(sketch), ..
+        } = self.name.body()
+        else {
+            panic!("a derivation is named after its sketch, got {}", self.name.to_text());
+        };
+        Name::linked(
+            stem,
+            Link {
+                kind: LinkKind::Twin,
+                feature: sketch.clone(),
+                key: Key {
+                    evidence: Evidence::Stored(vec![key.rank]),
+                    rank: key.rank,
+                    ambiguous: false,
+                },
+                group: None,
+            },
+        )
     }
 }
 
 /// What tells an object a derivation yields from the others it yields: its role and the names of its sources, e.g.
-/// `Projected` and the edge a line was projected from, `Center` and the edge of an arc.
+/// `Projected` and the edge a line was projected from, `Center` and the edge of an arc; and where one source yields
+/// several objects in one role (the two points where a circle crosses a plane), their rank in the order along the
+/// source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DerivedKey {
     /// The role, e.g. `Projected`, `Center` or `Mid`.
     pub role: Token,
     /// The names of the sources in the model.
     pub sources: Vec<Name>,
+    /// [`NO_RANK`] for the only object of its role and sources, otherwise its rank from [`FIRST_NUMBER`] on.
+    pub rank: u32,
+}
+
+impl DerivedKey {
+    /// The key of the only object in `role` from `sources`.
+    pub fn new(role: Token, sources: Vec<Name>) -> DerivedKey {
+        DerivedKey {
+            role,
+            sources,
+            rank: NO_RANK,
+        }
+    }
+
+    /// The key of the object of rank `rank` (from [`FIRST_NUMBER`] on) among several in `role` from `sources`.
+    ///
+    /// # Preconditions
+    /// `rank` is at least [`FIRST_NUMBER`].
+    pub fn ranked(role: Token, sources: Vec<Name>, rank: u32) -> DerivedKey {
+        assert!(rank >= FIRST_NUMBER, "a rank counts from the first number, got {rank}");
+        DerivedKey { role, sources, rank }
+    }
 }
 
 /// A point a derivation yields, at its place in the coordinates of the sketch (z discarded).
@@ -127,6 +189,41 @@ pub struct Derived {
     pub points: Vec<DerivedPoint>,
     /// The entities, in a fixed order as well.
     pub entities: Vec<DerivedEntity>,
+}
+
+impl Derived {
+    /// The index of the point with this key, added at `position` (z discarded) if it is new. Whoever builds what a
+    /// derivation yields adds its points through here, so that every key occurs once.
+    ///
+    /// # Cost
+    /// O(points) to look for the key.
+    pub fn point(&mut self, key: DerivedKey, position: Vec3) -> usize {
+        if let Some(i) = self.points.iter().position(|p| p.key == key) {
+            return i;
+        }
+        self.points.push(DerivedPoint {
+            key,
+            position: position.xy().with_z(0.0),
+        });
+        self.points.len() - 1
+    }
+
+    /// Adds an entity on points of this yield, once per key: an entity with a key already present is left out.
+    ///
+    /// # Preconditions
+    /// Every index of `geometry` is below the number of points.
+    ///
+    /// # Cost
+    /// O(entities) to look for the key.
+    pub fn entity(&mut self, key: DerivedKey, geometry: EntityGeometry<usize>) {
+        assert!(
+            geometry.points().iter().all(|&i| i < self.points.len()),
+            "an entity of a yield lies on its points"
+        );
+        if self.entities.iter().all(|e| e.key != key) {
+            self.entities.push(DerivedEntity { key, geometry });
+        }
+    }
 }
 
 impl Sketch {
@@ -386,10 +483,7 @@ mod tests {
 
     /// The key of what is projected from model object `number`.
     fn projected(number: u32) -> DerivedKey {
-        DerivedKey {
-            role: Token::Projected,
-            sources: vec![model(number)],
-        }
+        DerivedKey::new(Token::Projected, vec![model(number)])
     }
 
     /// What converting edge 3 between vertices 1 and 2 yields: a line from `a` to `b`.
@@ -601,17 +695,11 @@ mod tests {
         // An entity that turns into an arc no longer serves a dimension to a line.
         let mut arc = diagonal();
         arc.points.push(DerivedPoint {
-            key: DerivedKey {
-                role: Token::Center,
-                sources: vec![model(3)],
-            },
+            key: DerivedKey::new(Token::Center, vec![model(3)]),
             position: Vec3::new(14.0, 4.0, 0.0),
         });
         arc.points.push(DerivedPoint {
-            key: DerivedKey {
-                role: Token::Mid,
-                sources: vec![model(3)],
-            },
+            key: DerivedKey::new(Token::Mid, vec![model(3)]),
             position: Vec3::new(9.0, 4.0, 0.0),
         });
         arc.entities[0].geometry = EntityGeometry::Arc(ArcEntity {
@@ -692,6 +780,10 @@ mod tests {
         assert!(DerivationKind::Convert.accepts(EntityKind::SketchPoint));
         assert!(!DerivationKind::Convert.accepts(EntityKind::Body));
         assert!(!DerivationKind::Convert.accepts(EntityKind::Region));
+        let offset = DerivationKind::Offset { distance: 2.0 };
+        assert!(offset.accepts(EntityKind::Edge) && !offset.accepts(EntityKind::Vertex));
+        assert!(DerivationKind::Intersection.accepts(EntityKind::Face));
+        assert_eq!(offset.token(), Token::Offset);
     }
 
     #[test]

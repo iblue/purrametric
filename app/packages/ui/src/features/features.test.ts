@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { matches, shortcutText } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
-import type { DimensionDraft } from '../modes/sketch/dimensions';
+import { DEFAULT_OFFSET, type DimensionDraft, offsetDraft } from '../modes/sketch/dimensions';
 import { translate } from '../i18n/i18n';
 
 import { extentKind, withExtentKind } from './extrude-feature';
@@ -122,6 +122,15 @@ describe('dimensionBatch', () => {
   it('refuses what is no positive number', () => {
     expect(dimensionBatch(draft, 'abc')).toBeNull();
     expect(dimensionBatch(draft, '-1')).toBeNull();
+  });
+
+  it('offsets by a distance whose sign is the side, and not by zero', () => {
+    const offset = offsetDraft([20, 21], true);
+    expect(offset.value).toBe(DEFAULT_OFFSET);
+    expect(dimensionBatch(offset, '-2')).toEqual([
+      { type: 'derive', kind: { type: 'offset', distance: -2 }, sources: [20, 21], construction: true },
+    ]);
+    expect(dimensionBatch(offset, '0')).toBeNull();
   });
 });
 

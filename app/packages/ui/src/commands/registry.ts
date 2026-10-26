@@ -1,6 +1,6 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
-import type { FeatureView, Revived } from '@purrametric/protocol';
+import type { DerivationKindSpec, FeatureView, Revived } from '@purrametric/protocol';
 import { type AppState, isReady, type Op, viewObjects } from '@purrametric/store';
 
 import { newExtrude } from '../features/extrude-feature';
@@ -10,7 +10,8 @@ import { newSketch } from '../features/sketch-feature';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
-import { convertOps, deletionOps } from '../modes/sketch/selection-ops';
+import { offsetDraft } from '../modes/sketch/dimensions';
+import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
@@ -240,10 +241,22 @@ function deletable({ state }: CommandContext): readonly Op[] {
   return state.sketch ? deletionOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
-/** The operation that takes the objects of the model among the open sketch's selection into it. */
-function conversion({ state, uiState }: CommandContext): readonly Op[] {
+/**
+ * Where the editor of a value opens that a command asks for, which has no click to place it at: near the upper left
+ * corner of the 3D view, in CSS pixels, where it hides the least of the sketch.
+ */
+export const COMMAND_EDITOR_AT = { x: 24, y: 24 } as const;
+
+/** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
+function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
-  return lookup ? convertOps(state.selection, lookup, uiState.construction) : [];
+  return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction) : [];
+}
+
+/** The objects of the model among the open sketch's selection that an offset takes. */
+function offsetSources({ state }: CommandContext): readonly number[] {
+  const lookup = openLookup(state);
+  return lookup ? derivationSources(state.selection, lookup, 'offset') : [];
 }
 
 const SKETCH_COMMANDS: readonly Command[] = [
@@ -288,8 +301,27 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'convert',
     label: 'command.convertEntities',
     tip: 'tip.convertEntities',
-    enabled: (context) => inSketch(context) && conversion(context).length > 0,
-    run: (context) => void context.app.actions.editSketch(conversion(context)),
+    enabled: (context) => inSketch(context) && derivation({ type: 'convert' }, context).length > 0,
+    run: (context) => void context.app.actions.editSketch(derivation({ type: 'convert' }, context)),
+  }),
+  command({
+    id: 'offsetEntities',
+    icon: 'offset',
+    label: 'command.offsetEntities',
+    tip: 'tip.offsetEntities',
+    enabled: (context) => inSketch(context) && offsetSources(context).length > 0,
+    run: (context) =>
+      context.ui.setState({
+        dimension: { draft: offsetDraft(offsetSources(context), context.uiState.construction), at: COMMAND_EDITOR_AT },
+      }),
+  }),
+  command({
+    id: 'intersectionPoints',
+    icon: 'pierce',
+    label: 'command.intersectionPoints',
+    tip: 'tip.intersectionPoints',
+    enabled: (context) => inSketch(context) && derivation({ type: 'intersection' }, context).length > 0,
+    run: (context) => void context.app.actions.editSketch(derivation({ type: 'intersection' }, context)),
   }),
   command({
     id: 'deleteSelection',
@@ -641,6 +673,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     SEPARATOR,
     'tool.trim',
     'convertEntities',
+    'offsetEntities',
+    'intersectionPoints',
     'construction',
     'deleteSelection',
   ],

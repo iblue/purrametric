@@ -1,7 +1,8 @@
-// Dimensions of the sketch: the drafts of a dimension's value as the user types it, and, for the smart dimension, which
-// of the dimensions the kernel offers for a pick the pointer points at, and the operations that place it. The kernel
-// measures every candidate (its value, the points it is drawn between), so that placing one changes no geometry; the
-// UI only chooses among them by where the pointer is, as it chooses what to hover.
+// Dimensions of the sketch: the drafts of a value as the user types it (of a dimension, or of the distance of an offset
+// of geometry taken from the model), and, for the smart dimension, which of the dimensions the kernel offers for a pick
+// the pointer points at, and the operations that place it. The kernel measures every candidate (its value, the points
+// it is drawn between), so that placing one changes no geometry; the UI only chooses among them by where the pointer
+// is, as it chooses what to hover.
 import type { DimensionCandidate, NameId, Revived } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 
@@ -16,10 +17,20 @@ export type ValueConstraint = Extract<ViewConstraint, { readonly value: number }
 /** A dimension in an operation, on references. */
 export type NewDimension = Extract<OpConstraint, { readonly value: number }>;
 
-/** What a dimension being typed applies to: a new dimension, or the value of an existing one. */
+/**
+ * What a value being typed applies to: a new dimension, the value of an existing one, or the distance of an offset of
+ * objects of the model before the sketch (Offset Entities), whose sign chooses the side.
+ */
 export type DimensionTarget =
   | { readonly kind: 'new'; readonly constraint: NewDimension }
-  | { readonly kind: 'existing'; readonly constraint: NameId };
+  | { readonly kind: 'existing'; readonly constraint: NameId }
+  | { readonly kind: 'offset'; readonly sources: readonly NameId[]; readonly construction: boolean };
+
+/**
+ * The distance an offset proposes when its editor opens, in millimetres: a round size the user overwrites, small
+ * against common parts so that the preview stays near what is offset.
+ */
+export const DEFAULT_OFFSET = 5;
 
 /** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
@@ -54,18 +65,40 @@ export function existingDimension(name: NameId, constraint: ValueConstraint): Di
   return { target: { kind: 'existing', constraint: name }, unit: unitOf(constraint.type), value: constraint.value };
 }
 
+/** The draft of the distance of an offset of objects of the model, starting at `DEFAULT_OFFSET`. */
+export function offsetDraft(sources: readonly NameId[], construction: boolean): DimensionDraft {
+  return { target: { kind: 'offset', sources, construction }, unit: 'length', value: DEFAULT_OFFSET };
+}
+
+/** Whether a draft takes a value below zero: the distance of an offset, whose sign is the side. */
+export function isSigned(draft: DimensionDraft): boolean {
+  return draft.target.kind === 'offset';
+}
+
 /**
- * The batch that applies a value to a draft: the new dimension with the value, or `SetValue` on the existing one,
- * which keeps its name.
+ * The batch that applies a value to a draft: the new dimension with the value, `SetValue` on the existing one, which
+ * keeps its name, or the offset by the value.
  *
  * # Preconditions
  * `value` is on the wire (millimetres or radians).
  */
 export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[] {
   const { target } = draft;
-  return target.kind === 'new'
-    ? [{ type: 'addConstraint', constraint: { ...target.constraint, value } }]
-    : [{ type: 'setValue', constraint: named(target.constraint), value }];
+  switch (target.kind) {
+    case 'new':
+      return [{ type: 'addConstraint', constraint: { ...target.constraint, value } }];
+    case 'existing':
+      return [{ type: 'setValue', constraint: named(target.constraint), value }];
+    case 'offset':
+      return [
+        {
+          type: 'derive',
+          kind: { type: 'offset', distance: value },
+          sources: [...target.sources],
+          construction: target.construction,
+        },
+      ];
+  }
 }
 
 /** A dimension the kernel offers for a pick, measured. */

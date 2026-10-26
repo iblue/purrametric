@@ -46,6 +46,9 @@ pub enum SketchError {
     /// The object belongs to a derivation and follows what it is derived from: it cannot be deleted, split, trimmed or
     /// extended on its own, and two of its points (or one and the origin) cannot be merged.
     Derived(Name),
+    /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
+    /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
+    NotOffsettable(Name),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
     Lost(Vec<Name>),

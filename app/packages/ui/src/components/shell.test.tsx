@@ -300,7 +300,7 @@ describe('Viewport', () => {
     fireEvent.click(convert);
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
-      { type: 'derive', kind: 'convert', sources: [13], construction: false },
+      { type: 'derive', kind: { type: 'convert' }, sources: [13], construction: false },
     ]);
   });
 

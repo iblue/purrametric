@@ -123,10 +123,14 @@ pub enum Token {
     Center = 54,
     /// Role: the point in the middle of an arc derived in a sketch from an edge, which fixes its direction.
     Mid = 55,
+    /// Derivation in a sketch from the model: where curves cross the plane of the sketch.
+    Intersection = 56,
+    /// Role: a point where a curve crosses the plane of a sketch.
+    Pierce = 57,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Mid as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Pierce as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -186,6 +190,8 @@ impl Token {
         Token::Origin,
         Token::Center,
         Token::Mid,
+        Token::Intersection,
+        Token::Pierce,
     ];
 
     /// The stored value.
@@ -266,6 +272,8 @@ impl Token {
             Token::Origin => "Origin",
             Token::Center => "Center",
             Token::Mid => "Mid",
+            Token::Intersection => "Intersection",
+            Token::Pierce => "Pierce",
         }
     }
 }
@@ -341,7 +349,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 55] = [
+    const STORED: [(Token, u16); 57] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -397,6 +405,8 @@ mod tests {
         (Token::Origin, 53),
         (Token::Center, 54),
         (Token::Mid, 55),
+        (Token::Intersection, 56),
+        (Token::Pierce, 57),
     ];
 
     #[test]
