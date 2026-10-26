@@ -1,0 +1,127 @@
+//! The ellipse in the parameter plane: c(t) = o + a·cos t·x + b·sin t·y.
+
+use std::f64::consts::TAU;
+
+use pm_numerics::{Box2, Vec2, sin_cos};
+
+use crate::analytic_box::{box2, conic_range};
+use crate::derivatives::PCurveDerivatives;
+use crate::domain::CurveDomain;
+use crate::eval::PCurveEval;
+use crate::frame::Frame2;
+use crate::pcurve::PCurve;
+use crate::periodic::angle_spans;
+use crate::sphere::trig_derivatives;
+
+/// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y; clockwise for
+/// a mirrored frame. Periodic with 2π.
+///
+/// Invariant: a ≥ b > 0, both finite. Established by [`Ellipse2::new`]. Fills a gap: the invariant is that of the
+/// ellipse in space.
+///
+/// # Cost
+/// 64 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipse2 {
+    frame: Frame2,
+    major: f64,
+    minor: f64,
+}
+
+impl Ellipse2 {
+    /// The ellipse of `frame` with the semi-axes `major` and `minor`.
+    ///
+    /// # Preconditions
+    /// `major` ≥ `minor` > 0, both finite.
+    pub fn new(frame: Frame2, major: f64, minor: f64) -> Ellipse2 {
+        assert!(
+            major >= minor && minor > 0.0 && major.is_finite(),
+            "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
+        );
+        Ellipse2 { frame, major, minor }
+    }
+
+    /// The frame: origin in the centre, x along the major axis.
+    pub fn frame(&self) -> &Frame2 {
+        &self.frame
+    }
+
+    /// The semi-axis a along x.
+    pub fn major(&self) -> f64 {
+        self.major
+    }
+
+    /// The semi-axis b along y.
+    pub fn minor(&self) -> f64 {
+        self.minor
+    }
+}
+
+impl PCurveEval for Ellipse2 {
+    fn eval(&self, t: f64) -> Vec2 {
+        let (s, c) = sin_cos(t);
+        self.frame.origin() + self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s)
+    }
+
+    /// c^(k) = a·cos^(k) t·x + b·sin^(k) t·y.
+    fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives {
+        let mut d = PCurveDerivatives::new(order);
+        d.set(0, self.eval(t));
+        for k in 1..=order {
+            let (c, s) = trig_derivatives(t, k);
+            d.set(k, self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s));
+        }
+        d
+    }
+
+    fn period(&self) -> Option<f64> {
+        Some(TAU)
+    }
+
+    /// Periodic.
+    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        CurveDomain::unlimited(t0, t1)
+    }
+
+    /// Exact from the extremes per axis.
+    fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
+        let (o, x, y) = (self.frame.origin(), self.frame.x(), self.frame.y());
+        let (a, b) = (self.major, self.minor);
+        box2([
+            conic_range(o.x, x.x * a, y.x * b, t0, t1),
+            conic_range(o.y, x.y * a, y.y * b, t0, t1),
+        ])
+    }
+
+    /// Quarters of the period.
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        angle_spans(t0, t1)
+    }
+
+    fn shifted(&self, d: Vec2) -> PCurve {
+        PCurve::Ellipse2(Ellipse2::new(self.frame.shifted(d), self.major, self.minor))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_numerics::sqrt;
+
+    use super::*;
+    use crate::test_support::check_pcurve;
+
+    #[test]
+    fn derivatives_and_box() {
+        let r = 1.0 / sqrt(2.0);
+        let e = Ellipse2::new(
+            Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(r, r), Vec2::new(r, -r)),
+            2.0,
+            0.5,
+        );
+        check_pcurve(&e, -1.0, 2.0);
+        check_pcurve(&e, 0.0, 7.0);
+        assert_eq!(e.period(), Some(TAU));
+        let moved = e.shifted(Vec2::new(0.0, 1.0));
+        assert!((moved.eval(1.0) - e.eval(1.0) - Vec2::new(0.0, 1.0)).length() < 1e-15);
+    }
+}

@@ -1,0 +1,200 @@
+//! The circular cylinder: S(u, v) = o + ρ·r(u) + v·z, u the angle, v the arc length along the axis.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot};
+
+use crate::analytic_box::{box3, conic_box3, plus3, sweep3};
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::Domain;
+use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::{angle_spans, single_span, unroll};
+use crate::surface::Surface;
+
+/// The cylinder with the axis through the origin of `frame` along z and the given radius. Periodic in u with 2π,
+/// unbounded in v. The normal σ·r(u) points away from the axis for a right-handed frame.
+///
+/// Invariant: `radius` > 0 and finite. Established by [`Cylinder::new`].
+///
+/// # Cost
+/// 112 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cylinder {
+    frame: Frame,
+    radius: f64,
+}
+
+impl Cylinder {
+    /// The cylinder of `frame` with `radius`.
+    ///
+    /// # Preconditions
+    /// `radius` > 0 and finite.
+    pub fn new(frame: Frame, radius: f64) -> Cylinder {
+        assert!(
+            radius > 0.0 && radius.is_finite(),
+            "the radius of a cylinder is positive, got {radius}"
+        );
+        Cylinder { frame, radius }
+    }
+
+    /// The frame: origin and z on the axis, x at u = 0.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The radius.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+}
+
+impl SurfaceEval for Cylinder {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.frame.origin() + self.frame.radial(u) * self.radius + self.frame.z() * v
+    }
+
+    /// ∂u^i S = ρ·r^(i)(u), S_v = z; mixed and higher derivatives in v are zero.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, self.eval(u, v));
+        for i in 1..=order {
+            d.set(i, 0, self.frame.radial_derivative(u, i) * self.radius);
+        }
+        if order >= 1 {
+            d.set(0, 1, self.frame.z());
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, _v: f64) -> Vec3 {
+        self.frame.radial(u) * self.frame.sigma()
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (Some(TAU), None)
+    }
+
+    /// Periodic in u, unbounded in v.
+    fn domain(&self, within: Box2) -> Domain {
+        Domain::unlimited(within)
+    }
+
+    /// The arc over [u0, u1], moved along the axis over [v0, v1]: exact, also for an unbounded v.
+    ///
+    /// # Cost
+    /// O(1).
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let f = &self.frame;
+        let arc = conic_box3(
+            f.origin(),
+            f.x() * self.radius,
+            f.y() * self.radius,
+            region.min.x,
+            region.max.x,
+        );
+        box3(plus3(arc, sweep3(f.z(), region.min.y, region.max.y)))
+    }
+
+    /// Axis σ·r(u_m) at the middle of [u0, u1], half angle (u1 − u0) / 2; from a width of π on, the axis z with the
+    /// half angle π/2, because every normal is perpendicular to z.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let (u0, u1) = (region.min.x, region.max.x);
+        if u1 - u0 >= PI {
+            return NormalCone::new(self.frame.z(), FRAC_PI_2);
+        }
+        NormalCone::new(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)
+    }
+
+    /// Quarters of the period in u, one span in v.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            angle_spans(region.min.x, region.max.x),
+            single_span(region.min.y, region.max.y),
+        )
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Cylinder(Cylinder::new(self.frame.transformed(t), self.radius))
+    }
+}
+
+impl AnalyticSurface for Cylinder {
+    fn is_implicit(&self) -> bool {
+        true
+    }
+
+    /// σ·(ρ_p − radius) with ρ_p the distance of `p` from the axis, gradient σ times the radial direction of `p`. Not
+    /// smooth on the axis, at the distance `radius` from the surface; there the gradient is σ·x.
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        let l = self.frame.local(p);
+        let rho = hypot(l.x, l.y);
+        let sigma = self.frame.sigma();
+        let radial = if rho > 0.0 {
+            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
+        } else {
+            self.frame.x()
+        };
+        (sigma * (rho - self.radius), radial * sigma)
+    }
+
+    /// (atan2(b, a), h), u unrolled next to `near`. On the axis every u is nearest; then u = 0 unrolled.
+    fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
+        let l = self.frame.local(p);
+        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), l.z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    fn cylinder() -> Cylinder {
+        Cylinder::new(
+            Frame::new(Vec3::new(1.0, -1.0, 0.5), Vec3::new(0.3, 1.0, 0.2), Vec3::X).expect("not parallel"),
+            2.5,
+        )
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        check_surface_derivatives(&cylinder(), 0.8, -0.4);
+        check_surface_derivatives(&cylinder(), 4.0, 2.0);
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        for (u0, u1) in [(0.2, 1.3), (-1.0, 2.5), (0.0, 7.0)] {
+            let region = Box2::new(Vec2::new(u0, -1.0), Vec2::new(u1, 2.0));
+            check_surface_bounds(&cylinder(), region);
+            check_surface_box_is_tight(&cylinder(), region, 5e-2);
+        }
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        check_surface_transform(&cylinder(), &motion(), 0.4, -1.2);
+        check_surface_transform(&cylinder(), &reflection(), 2.0, 0.3);
+    }
+
+    #[test]
+    fn signed_distance_and_uv_of_invert_eval() {
+        let c = cylinder();
+        let (u, v, h) = (2.0 + TAU, -0.6, -0.4);
+        let q = c.eval(u, v) + c.normal(u, v) * h;
+        let (d, gradient) = c.signed_distance(q);
+        assert!((d - h).abs() < 1e-13);
+        assert!((gradient - c.normal(u, v)).length() < 1e-14);
+        assert!((c.uv_of(q, Vec2::new(7.5, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+    }
+
+    #[test]
+    fn periods_and_spans() {
+        assert_eq!(cylinder().periods(), (Some(TAU), None));
+        let (us, vs) = cylinder().spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(PI, 1.0)));
+        assert_eq!(us, vec![0.0, FRAC_PI_2, PI]);
+        assert_eq!(vs, vec![0.0, 1.0]);
+    }
+}

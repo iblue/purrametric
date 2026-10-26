@@ -1,0 +1,15 @@
+[package]
+name = "pm-geometry"
+description = "Curves and surfaces and their evaluation in their own parametrization, without topology"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-numerics = { path = "../numerics" }
+pm-trace = { path = "../trace" }
+
+[lints]
+workspace = true

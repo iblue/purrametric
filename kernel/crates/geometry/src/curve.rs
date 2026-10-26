@@ -1,0 +1,93 @@
+//! The enum of all curves in space; it forwards every method of [`CurveEval`] to its variant with one `match`.
+
+use pm_numerics::{Box3, SolveError, Transform, Vec3};
+use pm_trace::{Counter, Trace};
+
+use crate::circle::Circle;
+use crate::derivatives::CurveDerivatives;
+use crate::domain::CurveDomain;
+use crate::ellipse::Ellipse;
+use crate::eval::CurveEval;
+use crate::line::Line;
+use crate::normal_cone::NormalCone;
+
+/// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
+///
+/// Invariant: those of the variant. Cloning is cheap.
+///
+/// # Cost
+/// 128 bytes (the largest analytic variant plus the tag).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Curve {
+    /// A line.
+    Line(Line),
+    /// A circle.
+    Circle(Circle),
+    /// An ellipse.
+    Ellipse(Ellipse),
+}
+
+/// Forwards a method to the variant.
+macro_rules! each {
+    ($self:expr, $c:ident => $body:expr) => {
+        match $self {
+            Curve::Line($c) => $body,
+            Curve::Circle($c) => $body,
+            Curve::Ellipse($c) => $body,
+        }
+    };
+}
+
+impl CurveEval for Curve {
+    fn eval(&self, t: f64) -> Vec3 {
+        Trace::count(Counter::CurveEvaluations, 1);
+        each!(self, c => c.eval(t))
+    }
+
+    fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
+        Trace::count(Counter::CurveEvaluations, 1);
+        each!(self, c => c.derivatives(t, order))
+    }
+
+    fn period(&self) -> Option<f64> {
+        each!(self, c => c.period())
+    }
+
+    fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        each!(self, c => c.tangent_cone(t0, t1))
+    }
+
+    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        each!(self, c => c.domain(t0, t1))
+    }
+
+    fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
+        each!(self, c => c.bounding_box(t0, t1))
+    }
+
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        each!(self, c => c.spans(t0, t1))
+    }
+
+    fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        each!(self, c => c.length(t0, t1))
+    }
+
+    fn transformed(&self, t: &Transform) -> Curve {
+        each!(self, c => c.transformed(t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_enum_forwards_to_the_variant() {
+        let c = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y));
+        assert_eq!(c.eval(2.0), Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(c.period(), None);
+        assert_eq!(c.length(0.0, 3.0), Ok(3.0));
+        assert!(std::mem::size_of::<Curve>() <= 128);
+    }
+}

@@ -1,0 +1,350 @@
+//! A point and its derivatives up to an order, evaluated in one call: for surfaces, curves in space and curves in the
+//! parameter plane, with what follows from them (normal, fundamental forms, curvature).
+
+use pm_numerics::{Vec2, Vec3};
+
+/// The highest order of the derivatives that `derivatives` delivers. The second is needed everywhere (curvature,
+/// fundamental forms, Newton on critical points, fits joined C2), the third for the second derivative of an offset,
+/// which contains the derivative of the normal of its base, and for the constraint G3 in the sketch.
+pub const MAX_DERIVATIVE_ORDER: usize = 3;
+
+/// The number of partial derivatives of a surface up to [`MAX_DERIVATIVE_ORDER`]: (o + 1)(o + 2) / 2 with o =
+/// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
+pub const DERIVATIVE_SLOTS: usize = (MAX_DERIVATIVE_ORDER + 1) * (MAX_DERIVATIVE_ORDER + 2) / 2;
+
+/// The slot of ∂^(i+j)S / ∂u^i ∂v^j: ordered by i + j and then by falling i.
+fn slot(i: usize, j: usize) -> usize {
+    let k = i + j;
+    k * (k + 1) / 2 + j
+}
+
+/// Asserts that an order of derivatives is supported.
+fn assert_order(order: usize) {
+    assert!(
+        order <= MAX_DERIVATIVE_ORDER,
+        "derivatives are delivered up to the order {MAX_DERIVATIVE_ORDER}, asked for {order}"
+    );
+}
+
+/// A point of a surface and all partial derivatives up to `order`.
+///
+/// Invariant: `order` ≤ [`MAX_DERIVATIVE_ORDER`]; slots above `order` are zero. Established by
+/// [`SurfaceDerivatives::new`].
+///
+/// # Cost
+/// 248 bytes, `Copy`, no heap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceDerivatives {
+    order: usize,
+    values: [Vec3; DERIVATIVE_SLOTS],
+}
+
+impl SurfaceDerivatives {
+    /// All derivatives up to `order` zero, to be filled with [`SurfaceDerivatives::set`] by the surface.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    pub fn new(order: usize) -> SurfaceDerivatives {
+        assert_order(order);
+        SurfaceDerivatives {
+            order,
+            values: [Vec3::ZERO; DERIVATIVE_SLOTS],
+        }
+    }
+
+    /// The order up to which the derivatives are present.
+    pub fn order(&self) -> usize {
+        self.order
+    }
+
+    /// Sets the derivative i times by u and j times by v.
+    ///
+    /// # Preconditions
+    /// i + j ≤ `order`.
+    pub fn set(&mut self, i: usize, j: usize, value: Vec3) {
+        assert!(
+            i + j <= self.order,
+            "the derivative ({i}, {j}) lies above the order {}",
+            self.order
+        );
+        self.values[slot(i, j)] = value;
+    }
+
+    /// The derivative i times by u and j times by v; (0, 0) is the point.
+    ///
+    /// # Preconditions
+    /// i + j ≤ `order`.
+    pub fn at(&self, i: usize, j: usize) -> Vec3 {
+        assert!(
+            i + j <= self.order,
+            "the derivative ({i}, {j}) lies above the order {}",
+            self.order
+        );
+        self.values[slot(i, j)]
+    }
+
+    /// S_u × S_v normalized; empty where the product vanishes (at a pole the surface's `normal` gives the limit).
+    ///
+    /// # Preconditions
+    /// `order` ≥ 1.
+    pub fn normal(&self) -> Option<Vec3> {
+        self.at(1, 0).cross(self.at(0, 1)).normalized()
+    }
+
+    /// The first and second fundamental form for the normal of [`SurfaceDerivatives::normal`]; empty where it is.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2.
+    pub fn fundamental_forms(&self) -> Option<FundamentalForms> {
+        assert!(
+            self.order >= 2,
+            "the fundamental forms need the order 2, got {}",
+            self.order
+        );
+        let n = self.normal()?;
+        let (su, sv) = (self.at(1, 0), self.at(0, 1));
+        Some(FundamentalForms {
+            e: su.dot(su),
+            f: su.dot(sv),
+            g: sv.dot(sv),
+            l: self.at(2, 0).dot(n),
+            m: self.at(1, 1).dot(n),
+            n: self.at(0, 2).dot(n),
+        })
+    }
+}
+
+/// The first fundamental form (e, f, g) and the second (l, m, n) of a surface at a point.
+///
+/// # Cost
+/// 48 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FundamentalForms {
+    /// S_u · S_u.
+    pub e: f64,
+    /// S_u · S_v.
+    pub f: f64,
+    /// S_v · S_v.
+    pub g: f64,
+    /// S_uu · n.
+    pub l: f64,
+    /// S_uv · n.
+    pub m: f64,
+    /// S_vv · n.
+    pub n: f64,
+}
+
+impl FundamentalForms {
+    /// The normal curvature in the direction (du, dv): (l du² + 2 m du dv + n dv²) / (e du² + 2 f du dv + g dv²),
+    /// positive where the surface bends towards the normal.
+    ///
+    /// # Preconditions
+    /// `direction` is not zero.
+    pub fn normal_curvature(&self, direction: Vec2) -> f64 {
+        let (du, dv) = (direction.x, direction.y);
+        let first = self.e * du * du + 2.0 * self.f * du * dv + self.g * dv * dv;
+        assert!(first > 0.0, "a normal curvature needs a direction, got {direction:?}");
+        (self.l * du * du + 2.0 * self.m * du * dv + self.n * dv * dv) / first
+    }
+}
+
+/// A point of a curve in space and its derivatives C, C′, C″, C‴ up to `order`.
+///
+/// Invariant: `order` ≤ [`MAX_DERIVATIVE_ORDER`]; entries above `order` are zero. Established by
+/// [`CurveDerivatives::new`].
+///
+/// # Cost
+/// 104 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveDerivatives {
+    order: usize,
+    values: [Vec3; MAX_DERIVATIVE_ORDER + 1],
+}
+
+impl CurveDerivatives {
+    /// All derivatives up to `order` zero, to be filled by the curve.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    pub fn new(order: usize) -> CurveDerivatives {
+        assert_order(order);
+        CurveDerivatives {
+            order,
+            values: [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1],
+        }
+    }
+
+    /// The order up to which the derivatives are present.
+    pub fn order(&self) -> usize {
+        self.order
+    }
+
+    /// Sets the k-th derivative.
+    ///
+    /// # Preconditions
+    /// k ≤ `order`.
+    pub fn set(&mut self, k: usize, value: Vec3) {
+        assert!(
+            k <= self.order,
+            "the derivative {k} lies above the order {}",
+            self.order
+        );
+        self.values[k] = value;
+    }
+
+    /// The k-th derivative; 0 is the point.
+    ///
+    /// # Preconditions
+    /// k ≤ `order`.
+    pub fn at(&self, k: usize) -> Vec3 {
+        assert!(
+            k <= self.order,
+            "the derivative {k} lies above the order {}",
+            self.order
+        );
+        self.values[k]
+    }
+
+    /// The curvature vector (C″ − (C″ · T) T) / |C′|² with T = C′ / |C′|; empty where C′ vanishes.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2.
+    pub fn curvature(&self) -> Option<Vec3> {
+        assert!(self.order >= 2, "the curvature needs the order 2, got {}", self.order);
+        let d1 = self.at(1);
+        let t = d1.normalized()?;
+        let d2 = self.at(2);
+        Some((d2 - t * d2.dot(t)) * (1.0 / d1.dot(d1)))
+    }
+}
+
+/// A point of a curve in the parameter plane and its derivatives up to `order`.
+///
+/// Invariant: `order` ≤ [`MAX_DERIVATIVE_ORDER`]; entries above `order` are zero. Established by
+/// [`PCurveDerivatives::new`].
+///
+/// # Cost
+/// 72 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PCurveDerivatives {
+    order: usize,
+    values: [Vec2; MAX_DERIVATIVE_ORDER + 1],
+}
+
+impl PCurveDerivatives {
+    /// All derivatives up to `order` zero, to be filled by the curve.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    pub fn new(order: usize) -> PCurveDerivatives {
+        assert_order(order);
+        PCurveDerivatives {
+            order,
+            values: [Vec2::ZERO; MAX_DERIVATIVE_ORDER + 1],
+        }
+    }
+
+    /// The order up to which the derivatives are present.
+    pub fn order(&self) -> usize {
+        self.order
+    }
+
+    /// Sets the k-th derivative.
+    ///
+    /// # Preconditions
+    /// k ≤ `order`.
+    pub fn set(&mut self, k: usize, value: Vec2) {
+        assert!(
+            k <= self.order,
+            "the derivative {k} lies above the order {}",
+            self.order
+        );
+        self.values[k] = value;
+    }
+
+    /// The k-th derivative; 0 is the point.
+    ///
+    /// # Preconditions
+    /// k ≤ `order`.
+    pub fn at(&self, k: usize) -> Vec2 {
+        assert!(
+            k <= self.order,
+            "the derivative {k} lies above the order {}",
+            self.order
+        );
+        self.values[k]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_follow_the_order_and_falling_i() {
+        let order = [
+            (0, 0),
+            (1, 0),
+            (0, 1),
+            (2, 0),
+            (1, 1),
+            (0, 2),
+            (3, 0),
+            (2, 1),
+            (1, 2),
+            (0, 3),
+        ];
+        for (index, (i, j)) in order.into_iter().enumerate() {
+            assert_eq!(slot(i, j), index);
+        }
+        assert_eq!(DERIVATIVE_SLOTS, order.len());
+    }
+
+    #[test]
+    fn fundamental_forms_of_a_sphere_point() {
+        // The sphere of radius 2 at the equator, u along x: S_u = (0, 2, 0), S_v = (0, 0, 2), normal (1, 0, 0),
+        // S_uu = S_vv = (−2, 0, 0), so both normal curvatures are −1/2.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(0, 0, Vec3::new(2.0, 0.0, 0.0));
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 0.0, 2.0));
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(0, 2, Vec3::new(-2.0, 0.0, 0.0));
+        assert_eq!(d.normal(), Some(Vec3::X));
+        let forms = d.fundamental_forms().expect("the normal exists");
+        assert_eq!((forms.e, forms.f, forms.g), (4.0, 0.0, 4.0));
+        assert_eq!(forms.normal_curvature(Vec2::new(1.0, 0.0)), -0.5);
+        assert_eq!(forms.normal_curvature(Vec2::new(1.0, 1.0)), -0.5);
+    }
+
+    #[test]
+    fn a_vanishing_tangent_plane_has_no_normal() {
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(0, 1, Vec3::Z);
+        assert_eq!(d.normal(), None);
+        assert_eq!(d.fundamental_forms(), None);
+    }
+
+    #[test]
+    fn curvature_of_a_circle_points_to_the_centre() {
+        let mut d = CurveDerivatives::new(2);
+        d.set(0, Vec3::new(3.0, 0.0, 0.0));
+        d.set(1, Vec3::new(0.0, 3.0, 0.0));
+        d.set(2, Vec3::new(-3.0, 0.0, 0.0));
+        let k = d.curvature().expect("C′ does not vanish");
+        assert!((k - Vec3::new(-1.0 / 3.0, 0.0, 0.0)).length() < 1e-15);
+        assert_eq!(CurveDerivatives::new(2).curvature(), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "lies above the order")]
+    fn reading_above_the_order_is_a_bug() {
+        PCurveDerivatives::new(1).at(2);
+    }
+
+    #[test]
+    #[should_panic(expected = "up to the order")]
+    fn an_order_above_the_maximum_is_a_bug() {
+        SurfaceDerivatives::new(MAX_DERIVATIVE_ORDER + 1);
+    }
+}

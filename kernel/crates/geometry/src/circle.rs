@@ -1,0 +1,142 @@
+//! The circle in space: C(t) = o + ρ·r(t), t the angle.
+
+use std::f64::consts::TAU;
+
+use pm_numerics::{Box3, SolveError, Transform, Vec3};
+
+use crate::analytic_box::{box3, conic_box3};
+use crate::curve::Curve;
+use crate::derivatives::CurveDerivatives;
+use crate::domain::CurveDomain;
+use crate::ellipse::conic_tangent_cone;
+use crate::eval::CurveEval;
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::angle_spans;
+
+/// The circle around the origin of `frame` in the plane of x and y, with the given radius, running from x towards y.
+/// Periodic with 2π.
+///
+/// Invariant: `radius` > 0 and finite. Established by [`Circle::new`].
+///
+/// # Cost
+/// 112 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Circle {
+    frame: Frame,
+    radius: f64,
+}
+
+impl Circle {
+    /// The circle of `frame` with `radius`.
+    ///
+    /// # Preconditions
+    /// `radius` > 0 and finite.
+    pub fn new(frame: Frame, radius: f64) -> Circle {
+        assert!(
+            radius > 0.0 && radius.is_finite(),
+            "the radius of a circle is positive, got {radius}"
+        );
+        Circle { frame, radius }
+    }
+
+    /// The frame: origin in the centre, z the axis, x at t = 0.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The radius.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+}
+
+impl CurveEval for Circle {
+    fn eval(&self, t: f64) -> Vec3 {
+        self.frame.origin() + self.frame.radial(t) * self.radius
+    }
+
+    /// C^(k) = ρ·r^(k)(t).
+    fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
+        let mut d = CurveDerivatives::new(order);
+        d.set(0, self.eval(t));
+        for k in 1..=order {
+            d.set(k, self.frame.radial_derivative(t, k) * self.radius);
+        }
+        d
+    }
+
+    fn period(&self) -> Option<f64> {
+        Some(TAU)
+    }
+
+    /// Axis r′ at the middle of [t0, t1], half angle (t1 − t0) / 2, grown by the angular resolution; from a width of
+    /// π on, the axis z with the half angle π/2. The formula of the ellipse with a = b.
+    fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        conic_tangent_cone(&self.frame, self.radius, self.radius, t0, t1)
+    }
+
+    /// Periodic.
+    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        CurveDomain::unlimited(t0, t1)
+    }
+
+    /// Exact from the extremes of the arc.
+    fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
+        let f = &self.frame;
+        box3(conic_box3(f.origin(), f.x() * self.radius, f.y() * self.radius, t0, t1))
+    }
+
+    /// Quarters of the period.
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        angle_spans(t0, t1)
+    }
+
+    /// ρ·(t1 − t0).
+    fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        Ok(self.radius * (t1 - t0))
+    }
+
+    fn transformed(&self, t: &Transform) -> Curve {
+        Curve::Circle(Circle::new(self.frame.transformed(t), self.radius))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use super::*;
+    use crate::ellipse::quadrature_length;
+    use crate::test_support::*;
+
+    fn circle() -> Circle {
+        Circle::new(
+            Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
+            2.0,
+        )
+    }
+
+    #[test]
+    fn derivatives_box_and_cone() {
+        check_curve_derivatives(&circle(), 0.7);
+        for (t0, t1) in [(0.1, 0.4), (-1.0, 2.0), (2.5, 2.5 + PI - 1e-3), (0.0, 7.0)] {
+            check_curve_bounds(&circle(), t0, t1);
+        }
+        let cone = circle().tangent_cone(0.0, 1.0);
+        assert!((cone.half_angle() - 0.5).abs() < 1e-10);
+    }
+
+    #[test]
+    fn the_length_in_closed_form_matches_the_quadrature() {
+        let closed = circle().length(-0.3, 4.0).expect("closed form");
+        let quadrature = quadrature_length(&circle(), -0.3, 4.0).expect("converges");
+        assert!((closed - quadrature).abs() < 1e-11);
+    }
+
+    #[test]
+    fn transformed_keeps_the_parameter() {
+        check_curve_transform(&circle(), &motion(), 1.5);
+        check_curve_transform(&circle(), &reflection(), -0.5);
+    }
+}

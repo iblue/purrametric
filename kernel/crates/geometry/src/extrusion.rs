@@ -1,0 +1,196 @@
+//! The extrusion: S(u, v) = P(u) + v·d, a profile curve moved along a unit direction.
+//!
+//! Why a type of its own, although the extrusion of a NURBS profile would be a NURBS: profiles that are no NURBS
+//! would only be approximated, and algorithms become problems in the plane (the intersection with a plane is the moved
+//! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
+//! profile, conservative where the profile's are; nothing is sampled.
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
+
+use crate::analytic_box::{box3, plus3, sweep3};
+use crate::curve::Curve;
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::{Domain, SurfaceSide};
+use crate::eval::{CurveEval, SurfaceEval};
+use crate::frame::is_unit3;
+use crate::normal_cone::NormalCone;
+use crate::periodic::single_span;
+use crate::surface::Surface;
+
+/// The surface the curve `profile` sweeps along the unit vector `direction`; u is the parameter of the profile, v the
+/// arc length along `direction`. The normal is (P′ × d) / |P′ × d|.
+///
+/// Invariant: `direction` is a unit vector; P′ × d ≠ 0 everywhere in the domain of the profile, so the surface is
+/// regular. Established by the caller of [`ExtrusionSurface::new`], which extrudes plane profiles along a direction
+/// outside their plane.
+///
+/// # Cost
+/// The size of the profile plus 24 bytes, on the heap behind the `Arc` of [`Surface::Extrusion`]. Every method costs
+/// what the profile costs plus O(1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtrusionSurface {
+    profile: Curve,
+    direction: Vec3,
+}
+
+impl ExtrusionSurface {
+    /// The extrusion of `profile` along `direction`.
+    ///
+    /// # Preconditions
+    /// `direction` is a unit vector; P′ × `direction` ≠ 0 everywhere in the domain of the profile.
+    pub fn new(profile: Curve, direction: Vec3) -> ExtrusionSurface {
+        assert!(
+            is_unit3(direction),
+            "the direction of an extrusion is a unit vector, got {direction:?}"
+        );
+        ExtrusionSurface { profile, direction }
+    }
+
+    /// The profile, shared.
+    pub fn profile(&self) -> &Curve {
+        &self.profile
+    }
+
+    /// The unit direction.
+    pub fn direction(&self) -> Vec3 {
+        self.direction
+    }
+}
+
+impl SurfaceEval for ExtrusionSurface {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.profile.eval(u) + self.direction * v
+    }
+
+    /// ∂u^i S = P^(i)(u) for i ≥ 1, S_v = d; every mixed derivative and every higher one in v is zero. One call
+    /// `profile.derivatives(u, order)`.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let p = self.profile.derivatives(u, order);
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, p.at(0) + self.direction * v);
+        for i in 1..=order {
+            d.set(i, 0, p.at(i));
+        }
+        if order >= 1 {
+            d.set(0, 1, self.direction);
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, _v: f64) -> Vec3 {
+        let tangent = self.profile.derivatives(u, 1).at(1);
+        tangent
+            .cross(self.direction)
+            .normalized()
+            .expect("an extrusion is regular: the tangent of its profile is never parallel to its direction")
+    }
+
+    /// (the period of the profile, empty).
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (self.profile.period(), None)
+    }
+
+    /// In u the domain of the profile with its reasons, in v unbounded.
+    fn domain(&self, within: Box2) -> Domain {
+        let curve = self.profile.domain(within.min.x, within.max.x);
+        let mut limits = [None; 4];
+        limits[SurfaceSide::UMin.index()] = curve.start;
+        limits[SurfaceSide::UMax.index()] = curve.end;
+        let range = if curve.t0 <= curve.t1 {
+            Box2::new(Vec2::new(curve.t0, within.min.y), Vec2::new(curve.t1, within.max.y))
+        } else {
+            Box2::empty()
+        };
+        Domain { range, limits }
+    }
+
+    /// The box of the profile over [u0, u1], swept along v·d for v in [v0, v1]: the Minkowski sum of the box with the
+    /// segment from v0·d to v1·d, exact for the box of the profile.
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let profile = self.profile.bounding_box(region.min.x, region.max.x);
+        let ranges = std::array::from_fn(|k| crate::analytic_box::Range {
+            lo: profile.min.component(k),
+            hi: profile.max.component(k),
+        });
+        box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
+    }
+
+    /// The normal is P′ × d: it depends only on the part of P′ perpendicular to d, turned by 90° about d. So the
+    /// tangent cone of the profile projected along d, its axis × d, with the same half angle.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let c = self
+            .profile
+            .tangent_cone(region.min.x, region.max.x)
+            .projected(self.direction);
+        if c.is_all() {
+            return NormalCone::all();
+        }
+        let axis = c
+            .axis()
+            .cross(self.direction)
+            .normalized()
+            .expect("the axis of a projected cone is perpendicular to the direction of the projection");
+        NormalCone::new(axis, c.half_angle())
+    }
+
+    /// (the spans of the profile, one span in v).
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            self.profile.spans(region.min.x, region.max.x),
+            single_span(region.min.y, region.max.y),
+        )
+    }
+
+    /// The transformed profile along the transformed direction.
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(
+            self.profile.transformed(t),
+            t.apply_vector(self.direction),
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use super::*;
+    use crate::frame::Frame;
+    use crate::test_support::*;
+    use crate::{Ellipse, Line};
+
+    fn extrusion() -> ExtrusionSurface {
+        let frame = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
+        let direction = Vec3::new(0.3, 0.1, 1.0).normalized().expect("not zero");
+        ExtrusionSurface::new(Curve::Ellipse(Ellipse::new(frame, 3.0, 1.2)), direction)
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        check_surface_derivatives(&extrusion(), 0.8, -0.4);
+        check_surface_derivatives(&extrusion(), 4.0, 2.0);
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        for (u0, u1) in [(0.2, 1.3), (-1.0, 0.5), (0.0, TAU)] {
+            check_surface_bounds(&extrusion(), Box2::new(Vec2::new(u0, -1.0), Vec2::new(u1, 2.0)));
+        }
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        check_surface_transform(&extrusion(), &motion(), 0.4, -1.2);
+        check_surface_transform(&extrusion(), &reflection(), 2.0, 0.3);
+    }
+
+    #[test]
+    fn periods_and_domain_follow_the_profile() {
+        assert_eq!(extrusion().periods(), (Some(TAU), None));
+        let line = ExtrusionSurface::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), Vec3::Z);
+        assert_eq!(line.periods(), (None, None));
+        let within = Box2::new(Vec2::new(-1.0, f64::NEG_INFINITY), Vec2::new(1.0, f64::INFINITY));
+        assert_eq!(line.domain(within), Domain::unlimited(within));
+        assert_eq!(line.normal(0.3, 2.0), -Vec3::Y);
+    }
+}

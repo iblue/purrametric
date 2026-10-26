@@ -1,0 +1,272 @@
+//! The sphere: S(u, v) = o + ρ·(cos v·r(u) + sin v·z), u the longitude, v the latitude.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot, sin_cos};
+
+use crate::analytic_box::{Range, box3, conic_box3, conic_range, union3};
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::{Domain, DomainLimit};
+use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::{angle_spans, contains_angle, unroll};
+use crate::surface::Surface;
+
+/// The k-th derivatives of cos and sin at `angle`: (cos^(k), sin^(k)).
+pub(crate) fn trig_derivatives(angle: f64, k: usize) -> (f64, f64) {
+    let (s, c) = sin_cos(angle);
+    match k % 4 {
+        0 => (c, s),
+        1 => (-s, c),
+        2 => (-c, -s),
+        _ => (s, -c),
+    }
+}
+
+/// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
+/// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
+/// over [v0, v1]. Fills a gap: the maximum of |cos v|, not of cos v, because on the inside of a torus cos v is
+/// negative and the latitude circles turn as fast as on the outside.
+pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
+    let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+    let cos = conic_range(0.0, 1.0, 0.0, v0, v1);
+    let widest = cos.lo.abs().max(cos.hi.abs());
+    let half = (v1 - v0) / 2.0 + (u1 - u0) / 2.0 * widest;
+    if half >= PI {
+        return NormalCone::all();
+    }
+    let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
+    let (s, c) = sin_cos(vm);
+    let axis = (frame.radial(um) * c + frame.z() * s) * frame.sigma();
+    NormalCone::new(axis, half)
+}
+
+/// The sphere around the origin of `frame` with the given radius. Periodic in u; v in [−π/2, π/2] with a pole at
+/// each end. The normal σ·(cos v·r(u) + sin v·z) points outwards for a right-handed frame and is ±σ·z at the poles.
+///
+/// Invariant: `radius` > 0 and finite. Established by [`Sphere::new`].
+///
+/// # Cost
+/// 112 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sphere {
+    frame: Frame,
+    radius: f64,
+}
+
+impl Sphere {
+    /// The sphere of `frame` with `radius`.
+    ///
+    /// # Preconditions
+    /// `radius` > 0 and finite.
+    pub fn new(frame: Frame, radius: f64) -> Sphere {
+        assert!(
+            radius > 0.0 && radius.is_finite(),
+            "the radius of a sphere is positive, got {radius}"
+        );
+        Sphere { frame, radius }
+    }
+
+    /// The frame: origin in the centre, z towards the pole at v = π/2, x at u = 0.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The radius.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The unit direction cos v·r(u) + sin v·z (without σ).
+    fn direction(&self, u: f64, v: f64) -> Vec3 {
+        let (s, c) = sin_cos(v);
+        self.frame.radial(u) * c + self.frame.z() * s
+    }
+
+    /// True if the point o + radius·e lies in the image of `region`, e a unit vector in local coordinates.
+    fn reaches(&self, local: Vec3, region: Box2) -> bool {
+        let rho = hypot(local.x, local.y);
+        let v = atan2(local.z, rho);
+        if v < region.min.y || v > region.max.y {
+            return false;
+        }
+        rho == 0.0 || contains_angle(region.min.x, region.max.x, atan2(local.y, local.x))
+    }
+}
+
+impl SurfaceEval for Sphere {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.frame.origin() + self.direction(u, v) * self.radius
+    }
+
+    /// ∂u^i ∂v^j S = ρ·cos^(j)(v)·r^(i)(u) for i ≥ 1, and ρ·(cos^(j)(v)·r(u) + sin^(j)(v)·z) for i = 0.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, self.eval(u, v));
+        for k in 1..=order {
+            for i in 0..=k {
+                let j = k - i;
+                let (cv, sv) = trig_derivatives(v, j);
+                let value = if i == 0 {
+                    self.frame.radial(u) * cv + self.frame.z() * sv
+                } else {
+                    self.frame.radial_derivative(u, i) * cv
+                };
+                d.set(i, j, value * self.radius);
+            }
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        self.direction(u, v) * self.frame.sigma()
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (Some(TAU), None)
+    }
+
+    /// Periodic in u; v in [−π/2, π/2] with a pole at each end.
+    fn domain(&self, within: Box2) -> Domain {
+        Domain::cut_in_v(within, -FRAC_PI_2, FRAC_PI_2, DomainLimit::Pole)
+    }
+
+    /// Exact: the four arcs of the rim of `region` (two latitude circles, two meridians) and the six points
+    /// o ± radius·e_k of the axes of space where their (u, v) lies in `region`.
+    ///
+    /// # Cost
+    /// O(1).
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let f = &self.frame;
+        let rho = self.radius;
+        let latitude = |v: f64| {
+            let (s, c) = sin_cos(v);
+            conic_box3(
+                f.origin() + f.z() * (rho * s),
+                f.x() * (rho * c),
+                f.y() * (rho * c),
+                u0,
+                u1,
+            )
+        };
+        let meridian = |u: f64| conic_box3(f.origin(), f.radial(u) * rho, f.z() * rho, v0, v1);
+        let mut ranges = union3(union3(latitude(v0), latitude(v1)), union3(meridian(u0), meridian(u1)));
+        for (k, range) in ranges.iter_mut().enumerate() {
+            let axis = Vec3::new(f.x().component(k), f.y().component(k), f.z().component(k));
+            let o = f.origin().component(k);
+            if self.reaches(axis, region) {
+                *range = range.union(Range::point(o + rho));
+            }
+            if self.reaches(-axis, region) {
+                *range = range.union(Range::point(o - rho));
+            }
+        }
+        box3(ranges)
+    }
+
+    /// Axis the normal at the middle of `region`, half angle (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        latitude_cone(&self.frame, region)
+    }
+
+    /// Quarters of the period in both directions.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            angle_spans(region.min.x, region.max.x),
+            angle_spans(region.min.y, region.max.y),
+        )
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Sphere(Sphere::new(self.frame.transformed(t), self.radius))
+    }
+}
+
+impl AnalyticSurface for Sphere {
+    fn is_implicit(&self) -> bool {
+        true
+    }
+
+    /// σ·(|p − o| − radius), gradient σ·(p − o) / |p − o|. Not smooth in the centre; there the gradient is σ·z.
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        let d = p - self.frame.origin();
+        let length = d.length();
+        let sigma = self.frame.sigma();
+        let direction = if length > 0.0 {
+            d * (1.0 / length)
+        } else {
+            self.frame.z()
+        };
+        (sigma * (length - self.radius), direction * sigma)
+    }
+
+    /// (atan2(b, a), atan2(h, ρ_p)), u unrolled next to `near`.
+    fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
+        let l = self.frame.local(p);
+        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), atan2(l.z, hypot(l.x, l.y)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::SurfaceSide;
+    use crate::test_support::*;
+
+    fn sphere() -> Sphere {
+        Sphere::new(
+            Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
+            1.5,
+        )
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        check_surface_derivatives(&sphere(), 0.8, -0.4);
+        check_surface_derivatives(&sphere(), 5.0, 1.2);
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        for (u0, u1, v0, v1) in [
+            (0.2, 1.3, -1.0, 0.5),
+            (-1.0, 2.5, -FRAC_PI_2, 1.0),
+            (0.0, 7.0, -FRAC_PI_2, FRAC_PI_2),
+            (3.0, 3.4, 0.1, 0.2),
+        ] {
+            let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+            check_surface_bounds(&sphere(), region);
+            check_surface_box_is_tight(&sphere(), region, 5e-2);
+        }
+    }
+
+    #[test]
+    fn the_poles_bound_v() {
+        let d = sphere().domain(Box2::new(Vec2::new(0.0, -3.0), Vec2::new(1.0, 3.0)));
+        assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
+        assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Pole));
+        assert_eq!((d.range.min.y, d.range.max.y), (-FRAC_PI_2, FRAC_PI_2));
+        let s = sphere();
+        assert!((s.normal(1.0, FRAC_PI_2) - s.frame().z()).length() < 1e-15);
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        check_surface_transform(&sphere(), &motion(), 0.4, -1.2);
+        check_surface_transform(&sphere(), &reflection(), 2.0, 0.3);
+    }
+
+    #[test]
+    fn signed_distance_and_uv_of_invert_eval() {
+        let s = sphere();
+        for (u, v, h) in [(2.0, 0.6, 0.3), (-1.0 + TAU, -1.0, -0.2)] {
+            let q = s.eval(u, v) + s.normal(u, v) * h;
+            let (d, gradient) = s.signed_distance(q);
+            assert!((d - h).abs() < 1e-13);
+            assert!((gradient - s.normal(u, v)).length() < 1e-13);
+            assert!((s.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+        }
+    }
+}

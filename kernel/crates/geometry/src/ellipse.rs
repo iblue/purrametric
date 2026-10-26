@@ -1,0 +1,206 @@
+//! The ellipse in space: C(t) = o + a·cos t·x + b·sin t·y.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, sin_cos,
+};
+
+use crate::analytic_box::{box3, conic_box3};
+use crate::curve::Curve;
+use crate::derivatives::CurveDerivatives;
+use crate::domain::CurveDomain;
+use crate::eval::CurveEval;
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::angle_spans;
+use crate::sphere::trig_derivatives;
+
+/// The tangent cone of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle. The angle ψ(t) =
+/// atan2(b·cos t, −a·sin t) of the tangent in the plane of the frame grows monotonically with t and by exactly π over
+/// half a period; the cone has the tangent at the middle angle as axis and half the turn as half angle. From a width of
+/// π on, the axis z with the half angle π/2, because every tangent lies in the plane. Grown by the angular resolution.
+pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64) -> NormalCone {
+    if t1 - t0 >= PI {
+        return NormalCone::new(frame.z(), FRAC_PI_2 + ANGULAR_RESOLUTION);
+    }
+    let psi = |t: f64| {
+        let (s, c) = sin_cos(t);
+        atan2(b * c, -a * s)
+    };
+    let psi0 = psi(t0);
+    let mut turn = psi(t1) - psi0;
+    if turn > PI {
+        turn -= TAU;
+    } else if turn <= -PI {
+        turn += TAU;
+    }
+    // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
+    let turn = turn.max(0.0);
+    let (s, c) = sin_cos(psi0 + turn / 2.0);
+    NormalCone::new(frame.x() * c + frame.y() * s, turn / 2.0 + ANGULAR_RESOLUTION)
+}
+
+/// The arc length of `curve` over [t0, t1] by the quadrature of |C′| per span, each with the target parameter
+/// resolution times the length of its chord. Shared by the curves without a closed form of their length.
+pub(crate) fn quadrature_length(curve: &impl CurveEval, t0: f64, t1: f64) -> Result<f64, SolveError> {
+    let spans = curve.spans(t0, t1);
+    let mut length = 0.0;
+    for w in spans.windows(2) {
+        let chord = curve.eval(w[0]).dist(curve.eval(w[1]));
+        if chord == 0.0 {
+            continue;
+        }
+        let speed = |t: f64| curve.derivatives(t, 1).at(1).length();
+        length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
+    }
+    Ok(length)
+}
+
+/// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y. Periodic with
+/// 2π.
+///
+/// Invariant: a ≥ b > 0, both finite. Established by [`Ellipse::new`].
+///
+/// # Cost
+/// 120 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipse {
+    frame: Frame,
+    major: f64,
+    minor: f64,
+}
+
+impl Ellipse {
+    /// The ellipse of `frame` with the semi-axes `major` and `minor`.
+    ///
+    /// # Preconditions
+    /// `major` ≥ `minor` > 0, both finite.
+    pub fn new(frame: Frame, major: f64, minor: f64) -> Ellipse {
+        assert!(
+            major >= minor && minor > 0.0 && major.is_finite(),
+            "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
+        );
+        Ellipse { frame, major, minor }
+    }
+
+    /// The frame: origin in the centre, x along the major axis, z the normal of the plane.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The semi-axis a along x.
+    pub fn major(&self) -> f64 {
+        self.major
+    }
+
+    /// The semi-axis b along y.
+    pub fn minor(&self) -> f64 {
+        self.minor
+    }
+}
+
+impl CurveEval for Ellipse {
+    fn eval(&self, t: f64) -> Vec3 {
+        let (s, c) = sin_cos(t);
+        self.frame.origin() + self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s)
+    }
+
+    /// C^(k) = a·cos^(k)(t)·x + b·sin^(k)(t)·y.
+    fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
+        let mut d = CurveDerivatives::new(order);
+        d.set(0, self.eval(t));
+        for k in 1..=order {
+            let (c, s) = trig_derivatives(t, k);
+            d.set(k, self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s));
+        }
+        d
+    }
+
+    fn period(&self) -> Option<f64> {
+        Some(TAU)
+    }
+
+    fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        conic_tangent_cone(&self.frame, self.major, self.minor, t0, t1)
+    }
+
+    /// Periodic.
+    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        CurveDomain::unlimited(t0, t1)
+    }
+
+    /// Exact from the extremes per axis k of space at t = atan2(b·y_k, a·x_k) and t + π.
+    fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
+        let f = &self.frame;
+        box3(conic_box3(f.origin(), f.x() * self.major, f.y() * self.minor, t0, t1))
+    }
+
+    /// Quarters of the period.
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        angle_spans(t0, t1)
+    }
+
+    /// The quadrature of √(a²·sin² t + b²·cos² t) per span.
+    ///
+    /// # Cost
+    /// 15 evaluations per subinterval of the quadrature, a few subintervals per span.
+    fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        quadrature_length(self, t0, t1)
+    }
+
+    fn transformed(&self, t: &Transform) -> Curve {
+        Curve::Ellipse(Ellipse::new(self.frame.transformed(t), self.major, self.minor))
+    }
+}
+
+/// The circumference of an ellipse after Ramanujan's second approximation, for the test of the quadrature.
+#[cfg(test)]
+fn ramanujan(a: f64, b: f64) -> f64 {
+    use pm_numerics::sqrt;
+    let h = (a - b) * (a - b) / ((a + b) * (a + b));
+    PI * (a + b) * (1.0 + 3.0 * h / (10.0 + sqrt(4.0 - 3.0 * h)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    fn ellipse() -> Ellipse {
+        Ellipse::new(
+            Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
+            3.0,
+            1.2,
+        )
+    }
+
+    #[test]
+    fn derivatives_box_and_cone() {
+        check_curve_derivatives(&ellipse(), 0.7);
+        check_curve_derivatives(&ellipse(), 4.0);
+        for (t0, t1) in [(0.1, 0.4), (-1.0, 2.0), (2.5, 2.5 + PI - 1e-3), (0.0, 7.0)] {
+            check_curve_bounds(&ellipse(), t0, t1);
+        }
+    }
+
+    #[test]
+    fn the_length_matches_ramanujan() {
+        let full = ellipse().length(0.0, TAU).expect("the quadrature converges");
+        assert!((full - ramanujan(3.0, 1.2)).abs() < 1e-4 * full);
+        let half = ellipse().length(0.3, 0.3 + PI).expect("the quadrature converges");
+        assert!((2.0 * half - full).abs() < 1e-9);
+    }
+
+    #[test]
+    fn transformed_keeps_the_parameter() {
+        check_curve_transform(&ellipse(), &motion(), 1.5);
+        check_curve_transform(&ellipse(), &reflection(), -0.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "major >= minor")]
+    fn the_major_axis_is_the_longer() {
+        Ellipse::new(*ellipse().frame(), 1.0, 2.0);
+    }
+}

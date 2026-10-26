@@ -1,0 +1,271 @@
+//! The circular cone: S(u, v) = o + ρ(v)·r(u) + v·cos α·z with ρ(v) = radius + v·sin α, u the angle, v the arc
+//! length along the generator.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot, sin_cos};
+
+use crate::analytic_box::{Range, box3, conic_box3, union3};
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::{Domain, DomainLimit};
+use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::frame::Frame;
+use crate::normal_cone::{NormalCone, angle_between};
+use crate::periodic::{angle_spans, single_span, unroll};
+use crate::surface::Surface;
+
+/// The half of a cone with the axis through the origin of `frame` along z, the radius `radius` at v = 0 and the half
+/// opening angle α; it widens towards +z for a right-handed frame. Periodic in u, in v bounded by the apex at v =
+/// −radius / sin α (a pole). The normal σ·(cos α·r(u) − sin α·z) depends only on u, also at the apex.
+///
+/// Invariant: `radius` ≥ 0 and finite; 0 < `half_angle` < π/2. Established by [`Cone::new`].
+///
+/// # Cost
+/// 120 bytes, `Copy`. Every evaluation computes sin α and cos α; caching them would cost 16 bytes per surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    frame: Frame,
+    radius: f64,
+    half_angle: f64,
+}
+
+impl Cone {
+    /// The cone of `frame` with `radius` at v = 0 and `half_angle`.
+    ///
+    /// # Preconditions
+    /// `radius` ≥ 0 and finite; 0 < `half_angle` < π/2.
+    pub fn new(frame: Frame, radius: f64, half_angle: f64) -> Cone {
+        assert!(
+            radius >= 0.0 && radius.is_finite(),
+            "the radius of a cone is not negative, got {radius}"
+        );
+        assert!(
+            half_angle > 0.0 && half_angle < FRAC_PI_2,
+            "the half angle of a cone lies in (0, π/2), got {half_angle}"
+        );
+        Cone {
+            frame,
+            radius,
+            half_angle,
+        }
+    }
+
+    /// The frame: origin and z on the axis, x at u = 0.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The radius at v = 0.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The half opening angle α.
+    pub fn half_angle(&self) -> f64 {
+        self.half_angle
+    }
+
+    /// The parameter v of the apex, −radius / sin α.
+    pub fn apex_v(&self) -> f64 {
+        let (s, _) = sin_cos(self.half_angle);
+        -self.radius / s
+    }
+
+    /// The radius ρ(v) = radius + v·sin α of the circle at v.
+    pub fn radius_at(&self, v: f64) -> f64 {
+        let (s, _) = sin_cos(self.half_angle);
+        self.radius + v * s
+    }
+}
+
+impl SurfaceEval for Cone {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        let (s, c) = sin_cos(self.half_angle);
+        self.frame.origin() + self.frame.radial(u) * (self.radius + v * s) + self.frame.z() * (v * c)
+    }
+
+    /// ∂u^i S = ρ(v)·r^(i)(u), ∂u^i ∂v S = sin α·r^(i)(u) (for i = 0 plus cos α·z); everything twice in v is zero.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let (s, c) = sin_cos(self.half_angle);
+        let rho = self.radius + v * s;
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, self.eval(u, v));
+        for i in 1..=order {
+            d.set(i, 0, self.frame.radial_derivative(u, i) * rho);
+        }
+        if order >= 1 {
+            d.set(0, 1, self.frame.radial(u) * s + self.frame.z() * c);
+        }
+        for i in 1..order {
+            d.set(i, 1, self.frame.radial_derivative(u, i) * s);
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, _v: f64) -> Vec3 {
+        let (s, c) = sin_cos(self.half_angle);
+        (self.frame.radial(u) * c - self.frame.z() * s) * self.frame.sigma()
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (Some(TAU), None)
+    }
+
+    /// Periodic in u; in v from the apex on (`Pole`).
+    fn domain(&self, within: Box2) -> Domain {
+        Domain::cut_in_v(within, self.apex_v(), f64::INFINITY, DomainLimit::Pole)
+    }
+
+    /// The arcs at v0 and v1: at fixed u the surface is linear in v, so the extremes lie on them. For an unbounded v
+    /// the box is unbounded in every coordinate (conservative).
+    ///
+    /// # Cost
+    /// O(1).
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let (v0, v1) = (region.min.y.max(self.apex_v()), region.max.y);
+        if !v1.is_finite() {
+            return box3([Range::ALL; 3]);
+        }
+        let (s, c) = sin_cos(self.half_angle);
+        let f = &self.frame;
+        let arc = |v: f64| {
+            let rho = (self.radius + v * s).max(0.0);
+            conic_box3(
+                f.origin() + f.z() * (v * c),
+                f.x() * rho,
+                f.y() * rho,
+                region.min.x,
+                region.max.x,
+            )
+        };
+        box3(union3(arc(v0), arc(v1)))
+    }
+
+    /// Axis the normal at the middle of [u0, u1], half angle the angle to the normals at the ends; from a width of π
+    /// on, the axis −σ·z with the half angle π/2 − α.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let (u0, u1) = (region.min.x, region.max.x);
+        if u1 - u0 >= PI {
+            return NormalCone::new(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
+        }
+        let axis = self.normal((u0 + u1) / 2.0, 0.0);
+        NormalCone::new(axis, angle_between(axis, self.normal(u0, 0.0)))
+    }
+
+    /// Quarters of the period in u, one span in v.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            angle_spans(region.min.x, region.max.x),
+            single_span(region.min.y, region.max.y),
+        )
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Cone(Cone::new(self.frame.transformed(t), self.radius, self.half_angle))
+    }
+}
+
+impl AnalyticSurface for Cone {
+    /// The signed distance holds for points whose foot lies on this half of the cone.
+    fn is_implicit(&self) -> bool {
+        true
+    }
+
+    /// σ·((ρ_p − radius)·cos α − h·sin α), the distance to the generator in the half plane of `p`, gradient
+    /// σ·(cos α·r̂ − sin α·z) with r̂ the radial direction of `p`. Not smooth at the apex and on the axis (there r̂ = x),
+    /// and only a distance for points whose foot lies on this half of the cone.
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        let l = self.frame.local(p);
+        let rho = hypot(l.x, l.y);
+        let (s, c) = sin_cos(self.half_angle);
+        let sigma = self.frame.sigma();
+        let radial = if rho > 0.0 {
+            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
+        } else {
+            self.frame.x()
+        };
+        (
+            sigma * ((rho - self.radius) * c - l.z * s),
+            (radial * c - self.frame.z() * s) * sigma,
+        )
+    }
+
+    /// (atan2(b, a), (ρ_p − radius)·sin α + h·cos α), the foot on the generator in the half plane of `p`, u unrolled
+    /// next to `near`. Fills a gap: if that foot lies beyond the apex, the nearest point of the half cone is the apex,
+    /// and v is the apex (the foot on the opposite generator lies beyond the apex too).
+    fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
+        let l = self.frame.local(p);
+        let rho = hypot(l.x, l.y);
+        let (s, c) = sin_cos(self.half_angle);
+        let v = ((rho - self.radius) * s + l.z * c).max(self.apex_v());
+        Vec2::new(unroll(atan2(l.y, l.x), near.x, TAU), v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::SurfaceSide;
+    use crate::test_support::*;
+
+    fn cone() -> Cone {
+        Cone::new(
+            Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
+            1.5,
+            0.4,
+        )
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        check_surface_derivatives(&cone(), 0.8, -0.4);
+        check_surface_derivatives(&cone(), 5.0, 3.0);
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        let apex = cone().apex_v();
+        for (u0, u1, v0, v1) in [(0.2, 1.3, -1.0, 2.0), (-1.0, 2.5, apex, 1.0), (0.0, 7.0, 0.0, 3.0)] {
+            let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+            check_surface_bounds(&cone(), region);
+            check_surface_box_is_tight(&cone(), region, 5e-2);
+        }
+    }
+
+    #[test]
+    fn the_apex_is_a_pole() {
+        let c = cone();
+        let d = c.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(1.0, 10.0)));
+        assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
+        assert_eq!(d.limit(SurfaceSide::VMax), None);
+        assert_eq!(d.range.min.y, c.apex_v());
+        assert!(c.radius_at(c.apex_v()).abs() < 1e-15);
+        let apex = c.eval(0.0, c.apex_v());
+        assert!(apex.dist(c.eval(2.0, c.apex_v())) < 1e-14);
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        check_surface_transform(&cone(), &motion(), 0.4, -1.2);
+        check_surface_transform(&cone(), &reflection(), 2.0, 0.3);
+    }
+
+    #[test]
+    fn signed_distance_and_uv_of_invert_eval() {
+        let c = cone();
+        for (u, v, h) in [(2.0, 0.6, 0.3), (-1.0, -1.0, -0.2)] {
+            let q = c.eval(u, v) + c.normal(u, v) * h;
+            let (d, gradient) = c.signed_distance(q);
+            assert!((d - h).abs() < 1e-13);
+            assert!((gradient - c.normal(u, v)).length() < 1e-13);
+            assert!((c.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn uv_of_beyond_the_apex_is_the_apex() {
+        let c = cone();
+        let below = c.frame().global(Vec3::new(0.0, 0.0, c.apex_v() - 5.0));
+        assert_eq!(c.uv_of(below, Vec2::ZERO).y, c.apex_v());
+    }
+}

@@ -1,0 +1,169 @@
+//! The plane: S(u, v) = o + u·x + v·y, u and v arc lengths.
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
+
+use crate::analytic_box::{box3, plus3, segment3, sweep3};
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::Domain;
+use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::single_span;
+use crate::surface::Surface;
+
+/// The whole plane through the origin of `frame`, spanned by its x and y axes. The normal is σ·z.
+///
+/// Invariant: those of [`Frame`]. Established by [`Plane::new`].
+///
+/// # Cost
+/// 104 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane {
+    frame: Frame,
+}
+
+impl Plane {
+    /// The plane of `frame`.
+    pub fn new(frame: Frame) -> Plane {
+        Plane { frame }
+    }
+
+    /// The frame: origin, the parameter axes x and y, the normal axis z.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+}
+
+impl SurfaceEval for Plane {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.frame.origin() + self.frame.x() * u + self.frame.y() * v
+    }
+
+    /// S_u = x and S_v = y; every higher derivative is zero.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, self.eval(u, v));
+        if order >= 1 {
+            d.set(1, 0, self.frame.x());
+            d.set(0, 1, self.frame.y());
+        }
+        d
+    }
+
+    fn normal(&self, _u: f64, _v: f64) -> Vec3 {
+        self.frame.z() * self.frame.sigma()
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (None, None)
+    }
+
+    /// Unbounded.
+    fn domain(&self, within: Box2) -> Domain {
+        Domain::unlimited(within)
+    }
+
+    /// The four corners, exact; also for an unbounded region.
+    ///
+    /// # Cost
+    /// O(1).
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let along_u = segment3(self.frame.origin(), self.frame.x(), region.min.x, region.max.x);
+        box3(plus3(along_u, sweep3(self.frame.y(), region.min.y, region.max.y)))
+    }
+
+    /// The normal with the opening 0.
+    fn normal_cone(&self, _region: Box2) -> NormalCone {
+        NormalCone::new(self.normal(0.0, 0.0), 0.0)
+    }
+
+    /// One span in each direction.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            single_span(region.min.x, region.max.x),
+            single_span(region.min.y, region.max.y),
+        )
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Plane(Plane::new(self.frame.transformed(t)))
+    }
+}
+
+impl AnalyticSurface for Plane {
+    fn is_implicit(&self) -> bool {
+        true
+    }
+
+    /// σ·h with (a, b, h) the local coordinates of `p`, gradient σ·z. Smooth everywhere.
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        let sigma = self.frame.sigma();
+        (sigma * self.frame.local(p).z, self.frame.z() * sigma)
+    }
+
+    /// (a, b), the local coordinates of `p`.
+    fn uv_of(&self, p: Vec3, _near: Vec2) -> Vec2 {
+        let l = self.frame.local(p);
+        Vec2::new(l.x, l.y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    fn plane() -> Plane {
+        Plane::new(Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel"))
+    }
+
+    fn region() -> Box2 {
+        Box2::new(Vec2::new(-2.0, 0.5), Vec2::new(1.0, 3.0))
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        check_surface_derivatives(&plane(), 0.3, -0.7);
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        check_surface_bounds(&plane(), region());
+        check_surface_box_is_tight(&plane(), region(), 1e-12);
+    }
+
+    #[test]
+    fn an_unbounded_region_has_an_unbounded_box_without_nan() {
+        let axis_aligned = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+        let b = axis_aligned.bounding_box(Box2::new(
+            Vec2::new(f64::NEG_INFINITY, 0.0),
+            Vec2::new(f64::INFINITY, 1.0),
+        ));
+        assert_eq!(b.min, Vec3::new(f64::NEG_INFINITY, 0.0, 0.0));
+        assert_eq!(b.max, Vec3::new(f64::INFINITY, 1.0, 0.0));
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        check_surface_transform(&plane(), &motion(), 0.4, -1.2);
+        check_surface_transform(&plane(), &reflection(), 0.4, -1.2);
+    }
+
+    #[test]
+    fn signed_distance_and_uv_of_invert_eval() {
+        let p = plane();
+        let (u, v, h) = (0.7, -1.1, 0.25);
+        let q = p.eval(u, v) + p.normal(u, v) * h;
+        let (d, gradient) = p.signed_distance(q);
+        assert!((d - h).abs() < 1e-14);
+        assert!((gradient - p.normal(u, v)).length() < 1e-15);
+        assert!((p.uv_of(q, Vec2::ZERO) - Vec2::new(u, v)).length() < 1e-14);
+    }
+
+    #[test]
+    fn one_span_per_direction() {
+        assert_eq!(plane().spans(region()), (vec![-2.0, 1.0], vec![0.5, 3.0]));
+        assert_eq!(plane().periods(), (None, None));
+        assert_eq!(plane().domain(region()), Domain::unlimited(region()));
+    }
+}

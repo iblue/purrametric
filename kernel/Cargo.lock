@@ -63,6 +63,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-geometric-algorithms"
+version = "0.1.0"
+dependencies = [
+ "pm-geometry",
+ "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
+name = "pm-geometry"
+version = "0.1.0"
+dependencies = [
+ "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-layers"
 version = "0.1.0"
 dependencies = [

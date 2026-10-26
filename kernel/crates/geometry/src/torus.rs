@@ -1,0 +1,315 @@
+//! The torus: S(u, v) = o + (R + r·cos v)·r(u) + r·sin v·z, u the angle about the axis, v the angle about the circle of
+//! the tube.
+
+use std::f64::consts::TAU;
+
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, acos, atan2, hypot, sin_cos, sqrt};
+
+use crate::analytic_box::{box3, conic_box3, conic_range, plus3, sweep3, union3};
+use crate::derivatives::SurfaceDerivatives;
+use crate::domain::{Domain, DomainLimit};
+use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::frame::Frame;
+use crate::normal_cone::NormalCone;
+use crate::periodic::{angle_spans, unroll};
+use crate::sphere::{latitude_cone, trig_derivatives};
+use crate::surface::Surface;
+
+/// The torus about the axis through the origin of `frame` along z with the major radius R (`major`, from the axis to
+/// the centre of the tube) and the minor radius r (`minor`, of the tube). For R ≥ r both directions are periodic (at
+/// R = r with a pole at v = π); for |R| < r only u is, and v is the arc with R + r·cos v > 0, between the two points
+/// on the axis (poles). The normal σ·(cos v·r(u) + sin v·z) points out of the tube for a right-handed frame.
+///
+/// Invariant: `minor` > 0, `major` > −`minor`, `major` ≠ 0 (that would be a sphere), both finite. Established by
+/// [`Torus::new`].
+///
+/// # Cost
+/// 120 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Torus {
+    frame: Frame,
+    major: f64,
+    minor: f64,
+}
+
+impl Torus {
+    /// The torus of `frame` with `major` R and `minor` r.
+    ///
+    /// # Preconditions
+    /// r > 0, R > −r, R ≠ 0, both finite.
+    pub fn new(frame: Frame, major: f64, minor: f64) -> Torus {
+        assert!(
+            minor > 0.0 && minor.is_finite(),
+            "the minor radius of a torus is positive, got {minor}"
+        );
+        assert!(
+            major > -minor && major != 0.0 && major.is_finite(),
+            "the major radius of a torus is above −minor and not zero, got {major} with the minor {minor}"
+        );
+        Torus { frame, major, minor }
+    }
+
+    /// The frame: origin and z on the axis, x at u = 0.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The major radius R.
+    pub fn major(&self) -> f64 {
+        self.major
+    }
+
+    /// The minor radius r.
+    pub fn minor(&self) -> f64 {
+        self.minor
+    }
+
+    /// True for the spindle torus (apple or lemon), |R| < r: v is bounded by the poles on the axis.
+    pub fn is_spindle(&self) -> bool {
+        self.major < self.minor
+    }
+
+    /// For the spindle torus the end v_a of the valid arc v ∈ [−v_a, v_a], with cos v_a = −R / r.
+    pub fn spindle_end(&self) -> f64 {
+        acos(-self.major / self.minor)
+    }
+
+    /// The unit direction cos v·r(u) + sin v·z (without σ).
+    fn direction(&self, u: f64, v: f64) -> Vec3 {
+        let (s, c) = sin_cos(v);
+        self.frame.radial(u) * c + self.frame.z() * s
+    }
+}
+
+impl SurfaceEval for Torus {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        let (s, c) = sin_cos(v);
+        self.frame.origin() + self.frame.radial(u) * (self.major + self.minor * c) + self.frame.z() * (self.minor * s)
+    }
+
+    /// With ρ_j the j-th derivative of R + r·cos v: ∂u^i ∂v^j S = ρ_j·r^(i)(u) for i ≥ 1, and ρ_j·r(u) +
+    /// r·sin^(j)(v)·z for i = 0.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let mut d = SurfaceDerivatives::new(order);
+        d.set(0, 0, self.eval(u, v));
+        for k in 1..=order {
+            for i in 0..=k {
+                let j = k - i;
+                let (cv, sv) = trig_derivatives(v, j);
+                let rho = if j == 0 {
+                    self.major + self.minor * cv
+                } else {
+                    self.minor * cv
+                };
+                let value = if i == 0 {
+                    self.frame.radial(u) * rho + self.frame.z() * (self.minor * sv)
+                } else {
+                    self.frame.radial_derivative(u, i) * rho
+                };
+                d.set(i, j, value);
+            }
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        self.direction(u, v) * self.frame.sigma()
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        if self.is_spindle() {
+            (Some(TAU), None)
+        } else {
+            (Some(TAU), Some(TAU))
+        }
+    }
+
+    /// For R ≥ r unbounded (periodic); for the spindle v ∈ [−v_a, v_a] with a pole at each end.
+    fn domain(&self, within: Box2) -> Domain {
+        if !self.is_spindle() {
+            return Domain::unlimited(within);
+        }
+        let end = self.spindle_end();
+        Domain::cut_in_v(within, -end, end, DomainLimit::Pole)
+    }
+
+    /// Conservative: the box of the two arcs with the smallest and the largest radius R + r·cos v over [v0, v1],
+    /// grown by the range of r·sin v along z. At fixed u the point is linear in the radius, so the extremes lie on
+    /// those arcs.
+    ///
+    /// # Cost
+    /// O(1).
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let cos = conic_range(self.major, self.minor, 0.0, v0, v1);
+        let height = conic_range(0.0, 0.0, self.minor, v0, v1);
+        let f = &self.frame;
+        let arc = |rho: f64| conic_box3(f.origin(), f.x() * rho, f.y() * rho, u0, u1);
+        let arcs = union3(arc(cos.lo.max(0.0)), arc(cos.hi.max(0.0)));
+        box3(plus3(arcs, sweep3(f.z(), height.lo, height.hi)))
+    }
+
+    /// The normal at the middle of `region`, half angle (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|, as for the sphere.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        latitude_cone(&self.frame, region)
+    }
+
+    /// Quarters of the period in both directions.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            angle_spans(region.min.x, region.max.x),
+            angle_spans(region.min.y, region.max.y),
+        )
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Torus(Torus::new(self.frame.transformed(t), self.major, self.minor))
+    }
+}
+
+impl AnalyticSurface for Torus {
+    /// Only for R > r: otherwise the distance is also zero on the part of the torus that is not the surface.
+    fn is_implicit(&self) -> bool {
+        self.major > self.minor
+    }
+
+    /// σ·(√((ρ_p − R)² + h²) − r), the distance to the circle of the tube in the half plane of `p`, gradient the
+    /// direction from that circle. Not smooth on the middle circle of the tube and on the axis.
+    ///
+    /// # Preconditions
+    /// R > r ([`AnalyticSurface::is_implicit`]).
+    fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        assert!(self.is_implicit(), "the signed distance of a torus needs R > r");
+        let l = self.frame.local(p);
+        let rho = hypot(l.x, l.y);
+        let radial = if rho > 0.0 {
+            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
+        } else {
+            self.frame.x()
+        };
+        let (a, h) = (rho - self.major, l.z);
+        let tube = sqrt(a * a + h * h);
+        let sigma = self.frame.sigma();
+        let gradient = if tube > 0.0 {
+            (radial * a + self.frame.z() * h) * (1.0 / tube)
+        } else {
+            radial
+        };
+        (sigma * (tube - self.minor), gradient * sigma)
+    }
+
+    /// (atan2(b, a), atan2(h, ρ_p − R)): the nearest point lies in the half plane of `p`, on the circle of the tube in
+    /// the direction of `p`. Periodic directions are unrolled next to `near`. For the spindle the arc ends at ±v_a;
+    /// a direction beyond it has its nearest point at the nearer end (the distance grows with the angle on the circle).
+    fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
+        let l = self.frame.local(p);
+        let rho = hypot(l.x, l.y);
+        let u = unroll(atan2(l.y, l.x), near.x, TAU);
+        let v = atan2(l.z, rho - self.major);
+        if !self.is_spindle() {
+            return Vec2::new(u, unroll(v, near.y, TAU));
+        }
+        let end = self.spindle_end();
+        Vec2::new(u, v.clamp(-end, end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use super::*;
+    use crate::domain::SurfaceSide;
+    use crate::test_support::*;
+
+    /// The angle π, where the horn torus has its pole.
+    const HORN_POLE: f64 = PI;
+
+    fn frame() -> Frame {
+        Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
+    }
+
+    fn tori() -> [Torus; 4] {
+        [
+            Torus::new(frame(), 3.0, 1.0),
+            Torus::new(frame(), 1.0, 1.0),
+            Torus::new(frame(), 2.0, 8.0),
+            Torus::new(frame(), -1.0, 2.0),
+        ]
+    }
+
+    #[test]
+    fn derivatives_match_differences() {
+        for t in tori() {
+            check_surface_derivatives(&t, 0.8, -0.4);
+            check_surface_derivatives(&t, 5.0, 0.9);
+        }
+    }
+
+    #[test]
+    fn box_and_cone_contain_the_region() {
+        for t in tori() {
+            let end = if t.is_spindle() { t.spindle_end() } else { HORN_POLE };
+            for (u0, u1, v0, v1) in [(0.2, 1.3, -1.0, 0.5), (-1.0, 2.5, -end, end), (3.0, 3.4, 0.1, 0.2)] {
+                let region = Box2::new(Vec2::new(u0, v0.max(-end)), Vec2::new(u1, v1.min(end)));
+                check_surface_bounds(&t, region);
+            }
+        }
+    }
+
+    #[test]
+    fn the_kinds_have_their_periods_and_poles() {
+        let [ring, horn, apple, lemon] = tori();
+        assert_eq!(ring.periods(), (Some(TAU), Some(TAU)));
+        assert_eq!(horn.periods(), (Some(TAU), Some(TAU)));
+        assert!(horn.eval(0.3, HORN_POLE).dist(horn.frame().origin()) < 1e-14);
+        for spindle in [apple, lemon] {
+            assert_eq!(spindle.periods(), (Some(TAU), None));
+            let d = spindle.domain(Box2::new(Vec2::new(0.0, -4.0), Vec2::new(1.0, 4.0)));
+            assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
+            assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Pole));
+            let pole = spindle.eval(1.0, spindle.spindle_end());
+            assert!(spindle.frame().local(pole).x.abs() < 1e-14 && spindle.frame().local(pole).y.abs() < 1e-14);
+        }
+        assert!(ring.is_implicit() && !horn.is_implicit() && !apple.is_implicit());
+    }
+
+    #[test]
+    fn transformed_keeps_the_parametrization() {
+        for t in tori() {
+            check_surface_transform(&t, &motion(), 0.4, -0.2);
+            check_surface_transform(&t, &reflection(), 2.0, 0.3);
+        }
+    }
+
+    #[test]
+    fn signed_distance_and_uv_of_invert_eval() {
+        let ring = tori()[0];
+        for (u, v, h) in [(2.0, 0.6 + TAU, 0.3), (-1.0, -2.5, -0.2)] {
+            let q = ring.eval(u, v) + ring.normal(u, v) * h;
+            let (d, gradient) = ring.signed_distance(q);
+            assert!((d - h).abs() < 1e-13);
+            assert!((gradient - ring.normal(u, v)).length() < 1e-13);
+            assert!((ring.uv_of(q, Vec2::new(u, v)) - Vec2::new(u, v)).length() < 1e-13);
+        }
+        for spindle in [tori()[2], tori()[3]] {
+            let (u, v) = (0.4, 0.3 * spindle.spindle_end());
+            let q = spindle.eval(u, v) + spindle.normal(u, v) * 0.1;
+            assert!((spindle.uv_of(q, Vec2::new(u, 0.0)) - Vec2::new(u, v)).length() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn uv_of_clamps_to_the_ends_of_the_spindle() {
+        let apple = tori()[2];
+        let beyond = apple.frame().global(Vec3::new(0.5, 0.0, 0.1));
+        let uv = apple.uv_of(beyond, Vec2::ZERO);
+        assert_eq!(uv.y, apple.spindle_end());
+    }
+
+    #[test]
+    #[should_panic(expected = "needs R > r")]
+    fn the_signed_distance_of_a_spindle_is_a_bug() {
+        tori()[2].signed_distance(Vec3::ZERO);
+    }
+}

@@ -1,0 +1,94 @@
+//! Geometry: curves and surfaces and their evaluation in their own parametrization. Geometry knows nothing of
+//! topology; which geometry belongs to which face, edge or lane the topology stores.
+//!
+//! | Class | Map | Belongs in the topology to |
+//! |---|---|---|
+//! | [`Surface`] | (u, v) → (x, y, z) | face |
+//! | [`Curve`] | t → (x, y, z) | edge |
+//! | [`PCurve`] | t → (u, v), a curve in the parameter plane of a surface | lane |
+//!
+//! # Representation
+//!
+//! `Surface`, `Curve` and `PCurve` are closed enums with data. Every variant is a type of its own implementing a common
+//! trait ([`SurfaceEval`], [`CurveEval`], [`PCurveEval`]); the enums implement the trait too, forwarding to the
+//! variant with a single `match`. What is stored, referenced by the topology and passed to higher layers is always
+//! the enum. Higher layers add operations (projection, intersection, recognition of shapes) as extensions with a
+//! `match` of their own and need the concrete type, which an enum gives them without a downcast; an operation on two
+//! objects distinguishes the pair in one place, and a `match` without a wildcard makes the compiler report every place
+//! a new type has to be handled. Rejected: an open trait for foreign geometry or formulas, as some kernels offer it
+//! because their customers cannot change the kernel. Callbacks into application code would break determinism, boxes
+//! and cones would get only generic approximations instead of guarantees, and a model would not load without the
+//! application.
+//!
+//! Every type computes its derivatives explicitly with its own formulas, in closed form for the analytic types and by
+//! the chain rule from their parts for the composite types; there is no automatic differentiation, and every
+//! derivative is tested against difference quotients.
+//!
+//! # Invariants of all geometry
+//!
+//! - **Every surface and every curve is unbounded**: defined wherever it is regular, not only where a face or an edge
+//!   shows it. Bounds exist only where the surface itself ends (at a pole); periodic directions are closed. `domain`
+//!   tells the range and why it ends. Faces and edges bound geometry, never the geometry itself.
+//! - **Immutable and shared.** Changing means building a new object. Variants with data on the heap hold it in an
+//!   [`Arc`](std::sync::Arc), the analytic variants are small and copied, so cloning an enum is always cheap.
+//! - **No kinks and no jumps of curvature**: every surface and curve is G1 (a kink is an edge), and smooth within its
+//!   parametrization. The analytic types are smooth anyway; a composite type inherits the continuity of its parts.
+//! - **Analytic if possible**: a construction whose result is an analytic type yields that type. Where deciding that
+//!   needs a tolerance, the decision lies in the geometric algorithms, not here.
+//! - **Periodic parameters are unbounded**: in a periodic direction with period P, (u, v) and (u + P, v) are the same
+//!   point, and a curve in the parameter plane runs on across the seam instead of jumping back.
+//!
+//! # Preconditions
+//!
+//! A violated precondition is a bug of the caller. Like the numerics below it, geometry aborts with `assert!` or
+//! `panic!` and a message explaining the violation; the boundary at the feature reports it as an unspecified bug.
+
+mod analytic_box;
+mod circle;
+mod circle2;
+mod cone;
+mod curve;
+mod cylinder;
+mod derivatives;
+mod domain;
+mod ellipse;
+mod ellipse2;
+mod eval;
+mod extrusion;
+mod frame;
+mod line;
+mod line2;
+mod normal_cone;
+mod pcurve;
+mod periodic;
+mod plane;
+mod sphere;
+mod surface;
+mod torus;
+
+#[cfg(test)]
+mod test_support;
+
+pub use circle::Circle;
+pub use circle2::Circle2;
+pub use cone::Cone;
+pub use curve::Curve;
+pub use cylinder::Cylinder;
+pub use derivatives::{
+    CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,
+};
+pub use domain::{CurveDomain, Domain, DomainLimit, SurfaceSide};
+pub use ellipse::Ellipse;
+pub use ellipse2::Ellipse2;
+pub use eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
+pub use extrusion::ExtrusionSurface;
+pub use frame::{Frame, Frame2};
+pub use line::Line;
+pub use line2::Line2;
+pub use normal_cone::NormalCone;
+pub use pcurve::PCurve;
+pub use periodic::{contains_angle, unroll};
+pub use plane::Plane;
+pub use sphere::Sphere;
+pub use surface::Surface;
+pub use torus::Torus;
