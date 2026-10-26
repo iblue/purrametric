@@ -493,6 +493,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',
+  'error.Reference.NotInInput':
+    'Das gewählte Objekt liegt nicht im Modell, auf dem dieses Feature aufbaut: Das Feature selbst oder ein späteres erzeugt es. Ein Objekt wählen, das es vor dem Feature schon gibt.',
   'error.Reference.Unclear': 'Eine Referenz ist unklar zwischen {objects}. Das gemeinte wählen.',
   'error.Reference.NotSingle': 'Eine Referenz trifft mehrere Objekte ({objects}). Eines wählen.',
   'error.Reorder.DependsOn': 'Das Feature hängt von {o0} ab und kann nicht davor stehen.',

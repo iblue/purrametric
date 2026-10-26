@@ -8,7 +8,7 @@ use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Par
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
-use pm_protocol::part::{FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
+use pm_protocol::part::{CapturedName, FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
 use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::debug::inspection;
 use crate::errors::{Refusal, error_view, request_error};
-use crate::features::{Input, apply_edit, base_plane_views, feature_at, part_view, sketch_feature};
+use crate::features::{Input, apply_edit, base_plane_views, feature_at, names_in_edit, part_view, sketch_feature};
 use crate::file::{read_part, write_part};
 use crate::names::NameTable;
 use crate::sketch::{SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view};
@@ -443,18 +443,36 @@ impl SessionState {
             }
             RequestBody::CaptureBug { edit } => {
                 let part = &self.history.current().part;
-                let attempted = match (&self.sketch, edit) {
-                    (Some(open), _) => Some(with_open_sketch(part, open)),
+                let (attempted, refused) = match (&self.sketch, edit) {
+                    (Some(open), _) => (Some(with_open_sketch(part, open)), None),
                     (None, Some(edit)) => {
                         let mut attempted = part.clone();
-                        apply_edit(&mut attempted, edit, &self.names)?;
-                        Some(attempted)
+                        match apply_edit(&mut attempted, edit, &self.names) {
+                            Ok(()) => (Some(attempted), None),
+                            // The edit that cannot be applied may be the bug: the capture keeps why.
+                            Err(refusal) => (None, Some(request_error(&refusal, &mut self.names))),
+                        }
                     }
-                    (None, None) => None,
+                    (None, None) => (None, None),
+                };
+                let names = match (&self.sketch, edit) {
+                    (None, Some(edit)) => names_in_edit(edit)
+                        .into_iter()
+                        .map(|id| CapturedName {
+                            id,
+                            text: self
+                                .names
+                                .name(id)
+                                .map_or_else(|| "(unknown)".to_string(), Name::to_text),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 Ok(ReplyBody::BugCapture {
                     part: write_part(part),
                     attempted: attempted.as_ref().map(write_part),
+                    refused,
+                    names,
                 })
             }
             RequestBody::CancelSketch => {

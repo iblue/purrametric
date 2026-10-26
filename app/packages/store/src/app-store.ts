@@ -14,6 +14,7 @@ import {
 } from '@purrametric/kernel-client';
 import type {
   BasePlaneView,
+  CapturedName,
   DebugInspection,
   DimensionCandidate,
   FeatureEdit,
@@ -23,6 +24,7 @@ import type {
   PartView,
   ReplyBody,
   RequestBody,
+  RequestError,
   Revived,
   SketchView,
 } from '@purrametric/protocol';
@@ -52,8 +54,12 @@ export type Connection =
 export interface BugCapture {
   /** The applied part. */
   readonly part: string;
-  /** The part with what the user tries, or none if the user tries nothing. */
+  /** The part with what the user tries, or none if the user tries nothing or the draft could not be applied. */
   readonly attempted: string | null;
+  /** Why the draft could not be applied to the part, if it could not. */
+  readonly refused: Revived<RequestError> | null;
+  /** The text of every name the draft refers to, for developers. */
+  readonly names: readonly Revived<CapturedName>[];
 }
 
 /** The state of the application. */
@@ -500,9 +506,11 @@ export function createApp(dependencies: AppDependencies): App {
       const { mode } = store.getState();
       const edit = mode.kind === 'editFeature' ? draftEdit(mode.draft) : null;
       const outcome = await send({ type: 'captureBug', edit });
-      return outcome.kind === 'ok' && outcome.body.type === 'bugCapture'
-        ? { part: outcome.body.part, attempted: outcome.body.attempted }
-        : null;
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'bugCapture') {
+        return null;
+      }
+      const { part, attempted, refused, names } = outcome.body;
+      return { part, attempted, refused, names };
     },
 
     async openPart(content) {

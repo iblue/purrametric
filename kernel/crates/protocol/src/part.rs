@@ -119,6 +119,17 @@ pub enum RequestBody {
     },
 }
 
+/// A name of the session with its text, as a bug report keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CapturedName {
+    /// Its number in the session.
+    pub id: NameId,
+    /// Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`.
+    pub text: String,
+}
+
 /// A change of the part's feature list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -224,8 +235,14 @@ pub enum ReplyBody {
         /// The applied part, as [`ReplyBody::PartFile`] writes it.
         part: String,
         /// The part with the attempt in it: the open sketch as it is now in place of its feature's sketch, or the
-        /// drafted edit applied; none if the user tries nothing. Not regenerated: whoever opens it regenerates it.
+        /// drafted edit applied; none if the user tries nothing, or if the edit could not be applied. Not
+        /// regenerated: whoever opens it regenerates it.
         attempted: Option<String>,
+        /// Why the drafted edit could not be applied to the part, if it could not; the bug may be just that.
+        refused: Option<RequestError>,
+        /// The text of every name the drafted edit refers to, for developers: the edit names objects by the numbers
+        /// of this session, which mean nothing outside of it.
+        names: Vec<CapturedName>,
     },
     /// The part changed (or was regenerated); the views changed with it.
     Part {

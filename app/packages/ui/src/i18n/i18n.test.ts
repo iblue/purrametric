@@ -90,6 +90,12 @@ describe('errorText', () => {
     );
     expect(requestErrorText('de', { type: 'sessionLost' }, nameOf)).toBe(DICTIONARIES.de['requestError.sessionLost']);
   });
+
+  it('writes a refused choice by the text of its error', () => {
+    expect(requestErrorText('en', { type: 'wrongState', code: 'Reference.NotInInput' }, nameOf)).toBe(
+      DICTIONARIES.en['error.Reference.NotInInput'],
+    );
+  });
 });
 
 describe('nameVocabulary', () => {

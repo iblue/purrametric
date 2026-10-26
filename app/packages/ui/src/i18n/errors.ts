@@ -52,8 +52,14 @@ export function requestErrorText(locale: Locale, error: Revived<RequestError>, n
         ? translate(locale, key)
         : translate(locale, 'requestError.unsupported', { code: error.code });
     }
-    case 'wrongState':
-      return translate(locale, 'requestError.wrongState', { code: error.code });
+    case 'wrongState': {
+      // A refusal of a choice of the user carries the code of an error of the kernel (e.g. `Reference.NotInInput`),
+      // which has its text among the errors.
+      const key = `error.${error.code}`;
+      return isMessageKey(key)
+        ? translate(locale, key)
+        : translate(locale, 'requestError.wrongState', { code: error.code });
+    }
     case 'sketch':
       return errorText(locale, error.error, nameOf);
     case 'sessionLost':

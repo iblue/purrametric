@@ -480,6 +480,8 @@ export const en = {
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',
   'error.Reference.WrongKind': 'A reference names the wrong kind of object.',
   'error.Reference.Lost': 'A reference is lost: its object no longer exists. Choose it again.',
+  'error.Reference.NotInInput':
+    'The chosen object is not in the model this feature builds on: the feature itself or a later one creates it. Choose an object that exists before the feature.',
   'error.Reference.Unclear': 'A reference is unclear between {objects}. Choose the one meant.',
   'error.Reference.NotSingle': 'A reference hits several objects ({objects}). Choose one.',
   'error.Reorder.DependsOn': 'The feature depends on {o0} and cannot move before it.',

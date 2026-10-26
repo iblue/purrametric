@@ -225,15 +225,68 @@ pub fn build_feature(
     }
 }
 
+/// The code of the refusal of a reference to an object the session knows but the input of the feature does not: one
+/// the feature itself creates (e.g. a vertex of its own preview) or a later feature. A choice of the user, not an
+/// error of the application, so a code of its own instead of a bad request.
+pub const NOT_IN_INPUT: &str = "Reference.NotInInput";
+
 /// The reference to the object named `id` in `input`.
+///
+/// # Errors
+/// [`Refusal::WrongState`] with [`NOT_IN_INPUT`] if the object is not in the input of the feature;
+/// [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a number the session never
+/// gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
     Reference::new(input.state()?, name.clone()).map_err(|error| match error {
-        ReferenceError::Lost => {
-            Refusal::BadRequest(format!("{} is not in the state the feature builds on", name.to_text()))
-        }
+        ReferenceError::Lost => Refusal::WrongState(NOT_IN_INPUT),
         other => Refusal::Reference(other),
     })
+}
+
+/// Every name a change of the feature list refers to, in the order of its fields, each once.
+pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
+    let mut found = Vec::new();
+    let spec = match edit {
+        FeatureEdit::Insert { spec } => Some(spec),
+        FeatureEdit::Replace { feature, spec } => {
+            found.push(*feature);
+            Some(spec)
+        }
+        FeatureEdit::Remove { feature }
+        | FeatureEdit::Move { feature, .. }
+        | FeatureEdit::Suppress { feature, .. }
+        | FeatureEdit::HideSketch { feature, .. } => {
+            found.push(*feature);
+            None
+        }
+        FeatureEdit::SetRollback { .. } => None,
+    };
+    match spec {
+        Some(FeatureSpec::Sketch {
+            placement: SketchPlacement::OnFace { face },
+            ..
+        }) => found.push(*face),
+        Some(FeatureSpec::Sketch { .. }) => {}
+        Some(FeatureSpec::Extrude { regions, extent, .. }) => {
+            found.extend(regions);
+            let ends = match extent {
+                ExtrudeExtent::OneSide { end } => vec![end],
+                ExtrudeExtent::TwoSides { first, second } => vec![first, second],
+                ExtrudeExtent::Symmetric { .. } => vec![],
+            };
+            for end in ends {
+                if let EndCondition::UpToVertex { vertex } = end {
+                    found.push(*vertex);
+                }
+            }
+        }
+        Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
+        None => {}
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    found.retain(|id| seen.insert(*id));
+    found
 }
 
 /// The index of the feature named `id`.

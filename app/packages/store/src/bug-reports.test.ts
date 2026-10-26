@@ -29,7 +29,16 @@ function kernel(capture: boolean) {
     }
     if (request.body.type === 'captureBug') {
       return capture
-        ? { kind: 'ok', body: { type: 'bugCapture', part: 'P', attempted: null } }
+        ? {
+            kind: 'ok',
+            body: {
+              type: 'bugCapture',
+              part: 'P',
+              attempted: null,
+              refused: { type: 'wrongState', code: 'Reference.NotInInput' },
+              names: [{ id: 4, text: 'Vertex(…)' }],
+            },
+          }
         : { kind: 'failed', error: { type: 'unsupported', code: 'CaptureBug' } };
     }
     return { kind: 'ok', body: { type: 'part', part, views: [empty] } };
@@ -70,7 +79,11 @@ describe('createBugReporter', () => {
     expect(reporter.store.getState()).toMatchObject({ status: 'written', directory: 'bug-reports/r', error: null });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ note: 'the sketch fails', part: 'P', attempted: null, kernelBugs: [7] });
-    expect(sent[0]?.context).toMatchObject({ mode: { kind: 'model' } });
+    expect(sent[0]?.context).toMatchObject({
+      mode: { kind: 'model' },
+      refused: { type: 'wrongState', code: 'Reference.NotInInput' },
+      names: [{ id: 4, text: 'Vertex(…)' }],
+    });
     reporter.actions.close();
     expect(reporter.store.getState().open).toBe(false);
   });

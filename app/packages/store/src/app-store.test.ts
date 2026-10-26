@@ -56,6 +56,8 @@ class FakeKernel {
             type: 'bugCapture',
             part: `part with ${this.features.length}`,
             attempted: body.edit === null ? null : `tried ${body.edit.type}`,
+            refused: null,
+            names: [],
           },
         };
       case 'edit': {
@@ -297,9 +299,14 @@ describe('createApp', () => {
 
   it('captures the part for a bug report with the draft of the open page', async () => {
     const { app, transport } = await started();
-    await expect(app.actions.captureBug()).resolves.toEqual({ part: 'part with 0', attempted: null });
+    await expect(app.actions.captureBug()).resolves.toEqual({
+      part: 'part with 0',
+      attempted: null,
+      refused: null,
+      names: [],
+    });
     app.actions.beginFeature(extrusion(3), null, false);
-    await expect(app.actions.captureBug()).resolves.toEqual({ part: 'part with 0', attempted: 'tried insert' });
+    await expect(app.actions.captureBug()).resolves.toMatchObject({ part: 'part with 0', attempted: 'tried insert' });
     expect(transport.requestsOf('captureBug').map((r) => r.edit?.type ?? null)).toEqual([null, 'insert']);
   });
 

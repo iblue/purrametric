@@ -7,7 +7,7 @@ import type { BugReportRequest } from '@purrametric/kernel-client';
 import type { ErrorView, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import type { App, AppState } from './app-store';
+import type { App, AppState, BugCapture } from './app-store';
 
 /** The code of a bug of the kernel, which ends with the number of its reproduction file among its numbers. */
 const BUG_CODE_PREFIX = 'Internal.';
@@ -97,10 +97,15 @@ function errorsOf(state: AppState): Revived<ErrorView>[] {
   return errors;
 }
 
-/** What the application knows, for developers: the mode with its draft, the feature tree, notices and requests. */
-function contextOf(state: AppState): unknown {
+/**
+ * What the application and the kernel know, for developers: the mode with its draft, the feature tree, notices and
+ * requests; why the draft could not be applied, if it could not, and the text of every name it refers to.
+ */
+function contextOf(state: AppState, captured: BugCapture): unknown {
   return {
     mode: state.mode,
+    refused: captured.refused,
+    names: captured.names,
     features: state.part?.features ?? null,
     notices: state.notices,
     requests: state.requestLog,
@@ -137,7 +142,7 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
             part: captured.part,
             attempted: captured.attempted,
             kernelBugs: kernelBugsIn(errorsOf(state)),
-            context: contextOf(state),
+            context: contextOf(state, captured),
           });
           store.setState({ status: 'written', directory });
         } catch (error) {

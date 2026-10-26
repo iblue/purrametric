@@ -958,7 +958,7 @@ fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
         panic!("a file")
     };
     let capture = |ui: &mut Ui, edit: Option<FeatureEdit>| match ui.send(RequestBody::CaptureBug { edit }) {
-        ReplyBody::BugCapture { part, attempted } => (part, attempted),
+        ReplyBody::BugCapture { part, attempted, .. } => (part, attempted),
         other => panic!("not a capture: {other:?}"),
     };
     let (file, attempted) = capture(&mut ui, None);
@@ -1046,4 +1046,55 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
     }));
     assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
     assert_eq!(views[0].bodies.len(), 1);
+}
+
+/// An extrusion of `region` blind by 10 on one side and up to `vertex` on the other.
+fn two_sides(region: NameId, vertex: NameId) -> FeatureSpec {
+    FeatureSpec::Extrude {
+        regions: vec![region],
+        extent: ExtrudeExtent::TwoSides {
+            first: EndCondition::Blind { length: 10.0 },
+            second: EndCondition::UpToVertex { vertex },
+        },
+        flip: false,
+        operation: ExtrudeOperation::NewBody,
+    }
+}
+
+#[test]
+fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_captured() {
+    let mut ui = Ui::new();
+    let (region, extrude, views) = block(&mut ui, 10.0);
+    // A corner of the block, which the extrusion itself creates: not in the model it builds on.
+    let vertex = views[0].faces[0].vertices[0].vertex;
+    let edit = FeatureEdit::Replace {
+        feature: extrude,
+        spec: two_sides(region, vertex),
+    };
+    let error = ui.refused(RequestBody::Preview { edit: edit.clone() });
+    assert_eq!(
+        error,
+        RequestError::WrongState {
+            code: "Reference.NotInInput".to_string()
+        }
+    );
+    let ReplyBody::BugCapture {
+        part,
+        attempted,
+        refused,
+        names,
+    } = ui.send(RequestBody::CaptureBug { edit: Some(edit) })
+    else {
+        panic!("a capture")
+    };
+    assert!(
+        crate::file::read_part(&part).is_ok(),
+        "the part is captured although the edit is refused"
+    );
+    assert_eq!(attempted, None);
+    assert_eq!(refused, Some(error));
+    let ids: Vec<NameId> = names.iter().map(|n| n.id).collect();
+    assert_eq!(ids, [extrude, region, vertex]);
+    assert!(names[0].text.starts_with("Extrude 1"));
+    assert!(names[2].text.starts_with("Vertex("), "{}", names[2].text);
 }
