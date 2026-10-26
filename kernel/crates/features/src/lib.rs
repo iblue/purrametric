@@ -1,0 +1,53 @@
+//! Features: the part with its list of features, their regeneration, references to the model and the names of the
+//! objects features create.
+//!
+//! A feature translates its parameters into calls of operations. It resolves references to the model for that and
+//! gives the new faces their names; at the end of every feature the feature layer names the new edges and vertices,
+//! tells same-named objects apart and updates the index of names ([`Namer`]).
+//!
+//! # The boundary
+//!
+//! The part runs every feature inside [`pm_errors::Bug::guard`] and records it with [`pm_trace::Trace::record`]. A
+//! feature fails completely or not at all: a failure is a [`FeatureError`] with data, a bug of the kernel is caught,
+//! its reproduction file goes to the [`BugSink`] of the application, and the feature fails with
+//! [`FeatureError::Internal`]. The state before the feature stays intact, because the feature worked on a clone of
+//! the world.
+//!
+//! # Names
+//!
+//! Names depend only on what a feature creates, never on how it is implemented. Operations invent no names: every new
+//! face gets its name from the feature, and the creator is always the feature, never an internal call of an
+//! operation. Sources are names (e.g. the entity of a side face), never a running number in the order of an
+//! algorithm.
+//!
+//! Present are the features Sketch and Extrude (with the result kind `NewBody`); booleans, extrusions that add or
+//! remove material, and fillets come with their operations.
+
+mod error;
+mod extrude;
+mod feature;
+mod index;
+mod namer;
+mod part;
+mod reference;
+mod regeneration;
+mod sketch_feature;
+mod state;
+
+pub use error::{
+    BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, OperationError,
+    OperationFailure, OperationKind, ParameterError,
+};
+pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation};
+pub use feature::Feature;
+pub use index::{IndexEntry, NameIndex};
+pub use namer::Namer;
+pub use part::{Part, ReorderError};
+pub use reference::{EntityKind, Located, Need, Reference, ReferenceError, Resolution};
+pub use regeneration::Regeneration;
+pub use sketch_feature::{BasePlane, SketchFeature, SketchPlacement};
+pub use state::{SketchEntry, State};
+
+/// The version of the kernel in bug reports and reproduction files: the version of this crate, the same for every
+/// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.
+pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");

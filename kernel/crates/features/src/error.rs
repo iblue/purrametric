@@ -1,0 +1,188 @@
+//! What a failed feature returns, and where the reproduction file of a bug goes.
+//!
+//! An error answers four questions: **what** (the variant), **when** (the feature, the operation in it), **where** (the
+//! objects as names, a place in space) and **why** (the numbers the decision fell from). Objects are names, never IDs:
+//! names outlive the feature, and the application resolves them in the state before the feature to mark the objects.
+//! An operation knows no names of its input in the sense of the feature; it reports IDs or indices, and the feature
+//! translates them, because only it knows what it built the input from.
+//!
+//! No error carries text for a user. Which text is shown is decided by the application by the variant; only the
+//! reproduction file of a bug carries text, for developers.
+
+use pm_errors::{BugId, BugKind, BugPayload};
+use pm_naming::Name;
+use pm_numerics::Vec3;
+use pm_operations::{ProfileError, SweepError};
+use pm_sketch::SketchError;
+use pm_trace::Module;
+
+use crate::feature::Feature;
+use crate::reference::ReferenceError;
+use crate::state::State;
+
+/// A feature failed: which one and why.
+#[derive(Clone, Debug)]
+pub struct FeatureFailure {
+    /// The index of the failed feature in the list of the part.
+    pub feature: usize,
+    /// Its name, e.g. Extrude 3.
+    pub feature_name: Name,
+    /// Why.
+    pub error: FeatureError,
+}
+
+/// Why a feature failed.
+#[derive(Clone, Debug)]
+pub enum FeatureError {
+    /// The parameters of the feature do not fit together or to the model.
+    Parameter(ParameterError),
+    /// The reference with this index (in the order of the references of the feature) could not be resolved.
+    Reference(usize, ReferenceError),
+    /// An operation failed.
+    Operation(OperationFailure),
+    /// The sketch feature could not solve its sketch or form its regions, or a feature could not form profiles from
+    /// the chosen regions.
+    Sketch(SketchError),
+    /// The result does not keep the minimum size.
+    Check(CheckFailure),
+    /// A bug of the kernel, caught at the boundary of the feature.
+    Internal(BugReport),
+}
+
+/// The parameters of a feature do not fit together or to the model.
+///
+/// Only the variants of the features that exist are present; those of booleans, of extrusions with a scope and of
+/// fillets come with them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParameterError {
+    /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
+    RegionsFromDifferentSketches(Vec<Name>),
+    /// Extrude with an end up to a vertex: the vertex does not lie on the side the extrusion goes to, or in the plane.
+    EndOnWrongSide {
+        /// The vertex.
+        vertex: Name,
+        /// Its distance from the plane of the sketch, with sign, in the direction of the side.
+        distance: f64,
+    },
+    /// Extrude: a blind or symmetric length not above 0.
+    LengthNotPositive {
+        /// The length.
+        length: f64,
+    },
+    /// Sketch on a face: the surface of the face is no plane.
+    NotPlanarFace {
+        /// The face.
+        face: Name,
+    },
+}
+
+/// An operation of a feature failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OperationFailure {
+    /// Which operation of the feature.
+    pub operation: OperationKind,
+    /// The error of the operation with its data.
+    pub error: OperationError,
+    /// The objects involved, translated by the feature from the IDs of the operation. Empty if the operation names
+    /// none.
+    pub objects: Vec<Name>,
+    /// Where in space, if the failure has a place.
+    pub position: Option<Vec3>,
+}
+
+/// An operation a feature calls.
+///
+/// Lives here, not with the operations: it only says which call of a feature failed or was running when a bug
+/// occurred, and the operations never need it. Only the operations that exist are present; booleans and blends come
+/// with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OperationKind {
+    /// The planar sheet of a profile.
+    PlanarSheet,
+    /// The extrusion of a sheet.
+    Extrude,
+}
+
+/// The error of an operation, as the operation reports it.
+///
+/// Lives here for the reason given at [`OperationKind`]: every operation has its own error type, and only the feature
+/// layer needs one type for all of them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OperationError {
+    /// The planar sheet of a profile.
+    Profile(ProfileError),
+    /// A sweep.
+    Sweep(SweepError),
+}
+
+/// The result of a feature does not keep the minimum size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckFailure {
+    /// The body of the result.
+    pub body: Name,
+    /// Every violation, not only the first, so that the application can mark every place.
+    pub errors: Vec<CheckError>,
+}
+
+/// A violation of the minimum size in the result of a feature: a failure, not a bug, because it depends on the model
+/// and the user has to change a dimension.
+///
+/// The other findings of the full check (a violated invariant of the topology, geometry beyond the tolerances) are
+/// bugs of the operation that left them and arrive as [`FeatureError::Internal`]. The width and the waist of faces are
+/// absent until the full check measures them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckError {
+    /// An edge of the result is shorter than its minimum size.
+    EdgeTooShort {
+        /// The edge.
+        edge: Name,
+        /// Its length.
+        length: f64,
+    },
+}
+
+/// A bug of the kernel as the application sees it: what, where and when, and the number of the reproduction file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BugReport {
+    /// The number under which the sink stored the reproduction file.
+    pub id: BugId,
+    /// The version of the kernel, [`crate::KERNEL_VERSION`].
+    pub version: String,
+    /// What.
+    pub kind: BugKind,
+    /// Where in the kernel; empty for an abort of the language, which does not say.
+    pub module: Option<Module>,
+    /// When: the index of the feature.
+    pub feature: usize,
+    /// When: the operation that was running, if one was.
+    pub operation: Option<OperationKind>,
+    /// Where: objects the place of the abort named, often empty.
+    pub objects: Vec<Name>,
+}
+
+/// Everything a developer needs to reproduce a bug bit for bit on another machine: the kernel computes
+/// deterministically and a state is an immutable value.
+#[derive(Clone, Debug)]
+pub struct BugFile {
+    /// The version of the kernel, to take the same build.
+    pub version: String,
+    /// The features of the part with their parameters and references, to build the model from the start.
+    pub features: Vec<Feature>,
+    /// The index of the feature that failed.
+    pub feature: usize,
+    /// The state before the feature, to run only this feature; a bug in an earlier feature then does not hide it.
+    pub input: State,
+    /// The place of the abort, the stack and the message.
+    pub payload: BugPayload,
+}
+
+/// Writes the reproduction file of a bug and returns its number. Set by the application when it creates the part:
+/// the kernel is a library and does not know whether it runs on a desktop, a server or in a browser; where the file
+/// goes is decided by the application, that it is written by the kernel.
+///
+/// Deviation: `write` takes `&self` and the sink is `Send + Sync`, so that every clone of a part (the history of a
+/// session holds many) shares one sink; an implementation that counts or collects uses interior mutability.
+pub trait BugSink: Send + Sync {
+    /// Stores the file and returns its number.
+    fn write(&self, file: BugFile) -> BugId;
+}

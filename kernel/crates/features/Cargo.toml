@@ -1,0 +1,24 @@
+[package]
+name = "pm-features"
+description = "The part: its features, their regeneration, references to the model and the names of new objects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-analysis = { path = "../analysis" }
+pm-arena = { path = "../arena" }
+pm-errors = { path = "../errors" }
+pm-geometry = { path = "../geometry" }
+pm-naming = { path = "../naming" }
+pm-numerics = { path = "../numerics" }
+pm-operations = { path = "../operations" }
+pm-oriented-geometry = { path = "../oriented-geometry" }
+pm-sketch = { path = "../sketch" }
+pm-topology = { path = "../topology" }
+pm-trace = { path = "../trace" }
+
+[lints]
+workspace = true

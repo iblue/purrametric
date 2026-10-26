@@ -1,0 +1,228 @@
+//! References: how a feature points at an object of the state before it, so that the pointer outlives changes of the
+//! model. A reference stores the name the object had when the reference was made; resolving it compares that name
+//! with the names of the objects of today that share a root with it.
+
+use pm_naming::{Name, Relation};
+use pm_sketch::EntityId;
+use pm_topology::{BodyId, EdgeId, FaceId, VertexId};
+
+use crate::state::State;
+
+/// The kind of object a reference points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EntityKind {
+    /// A body.
+    Body,
+    /// A face.
+    Face,
+    /// An edge.
+    Edge,
+    /// A vertex.
+    Vertex,
+    /// A sketch.
+    Sketch,
+    /// An entity of a sketch.
+    SketchEntity,
+    /// A region of a sketch.
+    Region,
+}
+
+/// An object of a state, by its ID. Internal to the kernel, for the index, resolving and distinguishing; to the
+/// outside objects are names.
+///
+/// # Cost
+/// 12 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Located {
+    /// A body; IDs are unique in the world of the state, so bodies need no index.
+    Body(BodyId),
+    /// A face.
+    Face(FaceId),
+    /// An edge.
+    Edge(EdgeId),
+    /// A vertex.
+    Vertex(VertexId),
+    /// A sketch, by its index in the sketches of the state.
+    Sketch(u32),
+    /// An entity of the sketch with this index.
+    SketchEntity(u32, EntityId),
+    /// A region: the index of the sketch, the index of the region in its entry.
+    Region(u32, u32),
+}
+
+impl Located {
+    /// The kind of the object.
+    pub fn kind(self) -> EntityKind {
+        match self {
+            Located::Body(_) => EntityKind::Body,
+            Located::Face(_) => EntityKind::Face,
+            Located::Edge(_) => EntityKind::Edge,
+            Located::Vertex(_) => EntityKind::Vertex,
+            Located::Sketch(_) => EntityKind::Sketch,
+            Located::SketchEntity(..) => EntityKind::SketchEntity,
+            Located::Region(..) => EntityKind::Region,
+        }
+    }
+}
+
+/// How many objects a feature needs from a reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Need {
+    /// Exactly one object. Several hits are allowed if they have the same geometry ([`State::same_geometry`]), e.g.
+    /// the pieces of a split face, which share their surface.
+    One,
+    /// At least one object.
+    Many,
+}
+
+/// What a reference corresponds to in a state.
+///
+/// Invariant: `hits` and `relations` have the same length, at least 1; the hits are sorted by the order of their
+/// names, and no relation is `Unclear` or `Disjoint`. Established by [`Reference::resolve`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolution {
+    /// The objects hit, sorted by the order of their names (not by IDs, which change with every regeneration).
+    pub hits: Vec<Located>,
+    /// The relation of every hit to the referenced object.
+    pub relations: Vec<Relation>,
+    /// At least one link was assigned by matching, not by equal trusted keys. The application can show that.
+    pub matched: bool,
+}
+
+/// Why a reference cannot be made or resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReferenceError {
+    /// Only when making a reference: the name of the object contains an ambiguous key, so it could not be found
+    /// again reliably.
+    Ambiguous,
+    /// The reference has another kind than the feature needs at this place.
+    WrongKind,
+    /// No object corresponds to the reference (when making one: no object has this name).
+    Lost,
+    /// At least one object cannot be assigned reliably. All hits and all unclear candidates, by name.
+    Unclear(Vec<Name>),
+    /// One object was needed, but the hits have different geometry. The hits, by name.
+    NotSingle(Vec<Name>),
+}
+
+/// A pointer of a feature at an object of the state before it.
+///
+/// Invariant: `kind` is the kind of the object `name` named when the reference was made. Established by
+/// [`Reference::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reference {
+    kind: EntityKind,
+    name: Name,
+}
+
+impl Reference {
+    /// The reference to the object that carries the name `name` in `state`, of the kind of that object.
+    ///
+    /// # Errors
+    /// [`ReferenceError::Lost`] if no object carries the name; [`ReferenceError::Ambiguous`] if the name contains an
+    /// ambiguous key somewhere, so that the object could not be found again reliably.
+    ///
+    /// # Cost
+    /// One lookup in the index, or a pass over the bodies or the sketch named in the name.
+    pub fn new(state: &State, name: Name) -> Result<Reference, ReferenceError> {
+        let object = state.locate(&name).ok_or(ReferenceError::Lost)?;
+        if name.is_ambiguous() {
+            return Err(ReferenceError::Ambiguous);
+        }
+        Ok(Reference {
+            kind: object.kind(),
+            name,
+        })
+    }
+
+    /// The kind of the referenced object.
+    pub fn kind(&self) -> EntityKind {
+        self.kind
+    }
+
+    /// The name of the object when the reference was made, or at its last refresh.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The objects of `state` that correspond to the reference: every candidate that shares a root with the name is
+    /// related to it. A candidate that cannot be assigned reliably fails the whole resolution, because otherwise it
+    /// would stay open whether the result is complete. If the referenced object itself is among the hits (`Same`),
+    /// same-named newcomers (twins) are no pieces of it and are dropped.
+    ///
+    /// # Errors
+    /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit;
+    /// [`ReferenceError::NotSingle`] for [`Need::One`] with hits of different geometry.
+    ///
+    /// # Cost
+    /// One lookup per root of the name plus one relation per candidate, usually O(1) candidates.
+    pub fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
+        let mut hits: Vec<(Name, Located, Relation)> = Vec::new();
+        let mut unclear: Vec<Name> = Vec::new();
+        let mut matched = false;
+        for candidate in state.candidates(&self.name, self.kind) {
+            let name = state.name_of(candidate);
+            let related = self.name.relate(&name, state);
+            match related.relation {
+                Relation::Disjoint => {}
+                Relation::Unclear => unclear.push(name),
+                relation => {
+                    matched |= related.matched;
+                    hits.push((name, candidate, relation));
+                }
+            }
+        }
+        if hits.iter().any(|(_, _, r)| *r == Relation::Same) {
+            hits.retain(|(_, _, r)| *r == Relation::Same);
+        }
+        if !unclear.is_empty() {
+            let mut candidates: Vec<Name> = hits.into_iter().map(|(n, _, _)| n).chain(unclear).collect();
+            candidates.sort();
+            return Err(ReferenceError::Unclear(candidates));
+        }
+        if hits.is_empty() {
+            return Err(ReferenceError::Lost);
+        }
+        hits.sort_by(|a, b| a.0.cmp(&b.0));
+        let located: Vec<Located> = hits.iter().map(|(_, l, _)| *l).collect();
+        if need == Need::One && located.len() > 1 && !state.same_geometry(&located) {
+            return Err(ReferenceError::NotSingle(hits.into_iter().map(|(n, _, _)| n).collect()));
+        }
+        Ok(Resolution {
+            relations: hits.iter().map(|(_, _, r)| *r).collect(),
+            hits: located,
+            matched,
+        })
+    }
+
+    /// The refreshed reference after a successful regeneration: the current name of the object, if the resolution has
+    /// exactly one hit with `Same`, its name has the same links as the stored one (feature and kind of every link) and
+    /// is not the same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
+    ///
+    /// Why refresh: the name holds the evidence for matching (neighbourhood and location); many small changes in a
+    /// row would carry the evidence of the selection ever farther from the model, until matching becomes unclear.
+    /// Why only `Same` with equal links: a reference to a piece that hits the whole after the split disappeared
+    /// (`Contains`) would become a reference to the whole, and when the split came back it would hit every piece.
+    ///
+    /// # Preconditions
+    /// `resolution` comes from resolving this reference in `state`.
+    pub fn refreshed(&self, state: &State, resolution: &Resolution) -> Option<Reference> {
+        if resolution.hits.len() != 1 || resolution.relations[0] != Relation::Same {
+            return None;
+        }
+        let current = state.name_of(resolution.hits[0]);
+        if current.same_node(&self.name) {
+            return None;
+        }
+        let (old, new) = (self.name.links(), current.links());
+        let same_links = old.len() == new.len()
+            && old
+                .iter()
+                .zip(&new)
+                .all(|(a, b)| a.kind == b.kind && a.feature == b.feature);
+        same_links.then(|| Reference {
+            kind: self.kind,
+            name: current,
+        })
+    }
+}

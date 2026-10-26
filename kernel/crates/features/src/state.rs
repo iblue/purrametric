@@ -1,0 +1,347 @@
+//! The state after a feature: the world with all bodies, their order, the index of names and the solved sketches.
+
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_geometry::{CurveEval, Frame};
+use pm_naming::{Locator, Name};
+use pm_numerics::{Box3, Mat3, Transform};
+use pm_sketch::{Region, Sketch, SketchObject};
+use pm_topology::{BodyId, World};
+
+use crate::index::NameIndex;
+use crate::reference::{EntityKind, Located};
+
+/// A solved sketch in a state, with its regions.
+///
+/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch`, sorted by name.
+/// Established by the sketch feature.
+#[derive(Clone, Debug)]
+pub struct SketchEntry {
+    /// The name of the sketch feature, e.g. Sketch 1.
+    pub name: Name,
+    /// The solved sketch, in the frame the feature placed it in.
+    pub sketch: Sketch,
+    /// The regions with their names.
+    pub regions: Vec<Region>,
+}
+
+/// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
+/// index of the names and the sketches solved so far.
+///
+/// A body is a body as the user sees it and always one connected piece. Bodies may touch and overlap; the invariants
+/// of the topology hold within a body. Solids and sheets stand in the same list. Bodies that arise from a body take
+/// its place in the list, among each other in the order of their names; never by geometry (e.g. the centre of mass),
+/// which would swap the order as soon as a parameter changes.
+///
+/// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
+/// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
+/// sketch name occurs once in `sketches`, in the order of their features. Established by [`State::empty`] and by the
+/// naming at the end of every feature.
+///
+/// # Cost
+/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch. Cloning is
+/// O(bodies + sketches) pointers and IDs.
+#[derive(Clone, Debug)]
+pub struct State {
+    world: World,
+    bodies: Vec<BodyId>,
+    index: NameIndex,
+    sketches: Vec<Arc<SketchEntry>>,
+}
+
+/// The transform from the coordinates of `frame` into the world: (a, b, c) ↦ origin + a·x + b·y + c·z.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn to_world(frame: &Frame) -> Transform {
+    Transform::new(Mat3::from_columns(frame.x(), frame.y(), frame.z()), frame.origin())
+}
+
+impl State {
+    /// The empty state before the first feature, on a new family of IDs. Fills a gap: a part needs the input of its
+    /// first feature.
+    pub fn empty() -> State {
+        State {
+            world: World::new(),
+            bodies: Vec::new(),
+            index: NameIndex::new(),
+            sketches: Vec::new(),
+        }
+    }
+
+    /// The world with all bodies.
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    /// The world, to write into while a feature regenerates.
+    pub(crate) fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    /// The bodies, in the order the user sees them.
+    pub fn bodies(&self) -> &[BodyId] {
+        &self.bodies
+    }
+
+    /// Replaces the order of the bodies, after naming.
+    pub(crate) fn set_bodies(&mut self, bodies: Vec<BodyId>) {
+        self.bodies = bodies;
+    }
+
+    /// The index of the names of faces, edges and vertices.
+    pub fn index(&self) -> &NameIndex {
+        &self.index
+    }
+
+    /// The index, to update after naming.
+    pub(crate) fn index_mut(&mut self) -> &mut NameIndex {
+        &mut self.index
+    }
+
+    /// The sketches solved so far, in the order of their features.
+    pub fn sketches(&self) -> impl Iterator<Item = &SketchEntry> + '_ {
+        self.sketches.iter().map(|s| &**s)
+    }
+
+    /// The solved sketch with this name, if there is one.
+    ///
+    /// # Cost
+    /// O(sketches).
+    pub fn sketch(&self, name: &Name) -> Option<&SketchEntry> {
+        self.sketches.iter().find(|s| s.name == *name).map(|s| &**s)
+    }
+
+    /// The sketch with this index.
+    ///
+    /// # Preconditions
+    /// The index is below the number of sketches.
+    pub fn sketch_at(&self, index: u32) -> &SketchEntry {
+        &self.sketches[index as usize]
+    }
+
+    /// Appends a solved sketch.
+    ///
+    /// # Preconditions
+    /// No sketch of the state has its name.
+    pub(crate) fn push_sketch(&mut self, entry: SketchEntry) {
+        assert!(
+            self.sketch(&entry.name).is_none(),
+            "the sketch {} is solved once per state",
+            entry.name.to_text()
+        );
+        self.sketches.push(Arc::new(entry));
+    }
+
+    /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
+    /// bodies by walking the few bodies, sketches, entities and regions by walking the sketches whose names occur in
+    /// `name`. Sorted by [`Located`], without duplicates.
+    ///
+    /// # Cost
+    /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(objects of the named sketches) for
+    /// the objects of sketches.
+    pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
+        let roots = name.roots();
+        let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
+        match kind {
+            EntityKind::Face | EntityKind::Edge | EntityKind::Vertex => self.index.candidates(name, kind),
+            EntityKind::Body => self
+                .bodies
+                .iter()
+                .filter(|&&b| shares(self.world.body(b).name()))
+                .map(|&b| Located::Body(b))
+                .collect(),
+            EntityKind::Sketch => (0..self.sketches.len())
+                .filter(|&s| shares(&self.sketches[s].name))
+                .map(|s| Located::Sketch(sketch_index(s)))
+                .collect(),
+            EntityKind::SketchEntity | EntityKind::Region => {
+                let features = name.features();
+                let mut found = Vec::new();
+                for (s, entry) in self.sketches.iter().enumerate() {
+                    if !features.contains(&entry.name) {
+                        continue;
+                    }
+                    let s = sketch_index(s);
+                    if kind == EntityKind::Region {
+                        found.extend(
+                            (0..entry.regions.len())
+                                .filter(|&r| shares(&entry.regions[r].name))
+                                .map(|r| Located::Region(s, sketch_index(r))),
+                        );
+                    } else {
+                        found.extend(
+                            entry
+                                .sketch
+                                .entities()
+                                .filter(|(_, e)| shares(&e.name))
+                                .map(|(e, _)| Located::SketchEntity(s, e)),
+                        );
+                    }
+                }
+                found
+            }
+        }
+    }
+
+    /// The name of the object.
+    ///
+    /// # Preconditions
+    /// The object lives in this state, and an edge or vertex has its name (every finished state names all of them).
+    pub fn name_of(&self, object: Located) -> Name {
+        match object {
+            Located::Body(b) => self.world.body(b).name().clone(),
+            Located::Face(f) => self.world.face(f).name().clone(),
+            Located::Edge(e) => self
+                .world
+                .edge(e)
+                .name()
+                .expect("every edge of a finished state has a name")
+                .clone(),
+            Located::Vertex(v) => self
+                .world
+                .vertex(v)
+                .name()
+                .expect("every vertex of a finished state has a name")
+                .clone(),
+            Located::Sketch(s) => self.sketch_at(s).name.clone(),
+            Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
+            Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
+        }
+    }
+
+    /// The living object with exactly the name `name`, if there is one.
+    ///
+    /// # Cost
+    /// One lookup in the index, else O(bodies), else O(sketches) plus a lookup in the named sketches.
+    pub fn locate(&self, name: &Name) -> Option<Located> {
+        let root = name.root();
+        let in_index = self
+            .index
+            .under(&root)
+            .iter()
+            .map(|e| e.located())
+            .find(|&l| self.name_of(l) == *name);
+        if in_index.is_some() {
+            return in_index;
+        }
+        if let Some(&b) = self.bodies.iter().find(|&&b| self.world.body(b).name() == name) {
+            return Some(Located::Body(b));
+        }
+        let features = name.features();
+        for (s, entry) in self.sketches.iter().enumerate() {
+            let s = sketch_index(s);
+            if entry.name == *name {
+                return Some(Located::Sketch(s));
+            }
+            if !features.contains(&entry.name) {
+                continue;
+            }
+            if let Ok(SketchObject::Entity(e)) = entry.sketch.object(name) {
+                return Some(Located::SketchEntity(s, e));
+            }
+            if let Some(r) = entry.regions.iter().position(|r| r.name == *name) {
+                return Some(Located::Region(s, sketch_index(r)));
+            }
+        }
+        None
+    }
+
+    /// The bounding box of the living object with exactly the name `name`, in the coordinate system of the location
+    /// of `base` ([`State::frame_of`]). Empty if no object carries the name, or for a sketch, which has no place of
+    /// its own. For matching (`box` in the pseudocode is a reserved word here).
+    ///
+    /// # Cost
+    /// [`State::locate`] plus the box of the object.
+    pub fn bounding_box(&self, name: &Name, base: &Name) -> Option<Box3> {
+        let object = self.locate(name)?;
+        self.box_of(object, &self.frame_of(base))
+    }
+
+    /// The box of an object in `frame` (a transform from the world into the coordinates of the box); empty for a
+    /// sketch. Regions and entities are carried from their sketch into the world first.
+    ///
+    /// # Cost
+    /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
+    /// a vertex, a box per segment for a region.
+    pub(crate) fn box_of(&self, object: Located, frame: &Transform) -> Option<Box3> {
+        match object {
+            Located::Body(b) => Some(self.world.body(b).bounding_box(frame)),
+            Located::Face(f) => Some(self.world.face(f).bounding_box(frame)),
+            Located::Edge(e) => Some(self.world.edge(e).bounding_box(frame)),
+            Located::Vertex(v) => Some(self.world.vertex(v).bounding_box(frame)),
+            Located::Sketch(_) => None,
+            Located::SketchEntity(s, e) => {
+                let entry = self.sketch_at(s);
+                let into = to_world(entry.sketch.frame()).then(frame);
+                match entry.sketch.entity_curve(e) {
+                    Ok(Some(c)) => Some(c.curve.transformed(&into).bounding_box(c.t0, c.t1)),
+                    Ok(None) => {
+                        let points = entry.sketch.entity(e).geometry.points();
+                        let at = |p| into.apply_point(entry.sketch.point(p).position);
+                        Some(
+                            points
+                                .into_iter()
+                                .fold(Box3::empty(), |b, p| b.union(&Box3::from_point(at(p)))),
+                        )
+                    }
+                    Err(_) => None,
+                }
+            }
+            Located::Region(s, r) => {
+                let entry = self.sketch_at(s);
+                let into = to_world(entry.sketch.frame()).then(frame);
+                let outer = &entry.regions[r as usize].loops[0];
+                Some(outer.segments.iter().fold(Box3::empty(), |b, segment| {
+                    b.union(&segment.curve.transformed(&into).bounding_box(segment.t0, segment.t1))
+                }))
+            }
+        }
+    }
+
+    /// The coordinate system of the location of objects whose name derives from `base`: the frame of the sketch with
+    /// the smallest name among those occurring in `base`, as a transform from the world into its coordinates. The
+    /// identity if no sketch occurs (e.g. imported faces) or the sketch is not in this state.
+    ///
+    /// Why the sketch: if the user turns the plane of a sketch or reverses its normal, the group turns with it; in
+    /// world coordinates left and right would swap, in those of the sketch they do not. Why the smallest: which
+    /// sketches occur in a name does not change when pieces get new links.
+    ///
+    /// # Cost
+    /// O(nodes of the name) plus O(sketches).
+    pub fn frame_of(&self, base: &Name) -> Transform {
+        base.smallest_sketch()
+            .and_then(|s| self.sketch(&s))
+            .map_or(Transform::IDENTITY, |entry| to_world(entry.sketch.frame()).inverse())
+    }
+
+    /// True if all objects have the same geometry: the same surface (faces), curve (edges) or point (vertices), the
+    /// same shared object or bit-identical analytic data. Purely combinatorial, without tolerance. Objects of other
+    /// kinds, or of mixed kinds, have the same geometry only if they are one object.
+    ///
+    /// # Cost
+    /// One comparison of geometry per object.
+    pub fn same_geometry(&self, objects: &[Located]) -> bool {
+        let Some((&first, rest)) = objects.split_first() else {
+            return true;
+        };
+        rest.iter().all(|&o| match (first, o) {
+            (Located::Face(a), Located::Face(b)) => self.world.face(a).surface() == self.world.face(b).surface(),
+            (Located::Edge(a), Located::Edge(b)) => self.world.edge(a).curve() == self.world.edge(b).curve(),
+            (Located::Vertex(a), Located::Vertex(b)) => self.world.vertex(a).point() == self.world.vertex(b).point(),
+            (a, b) => a == b,
+        })
+    }
+}
+
+impl Locator for State {
+    fn bounding_box(&self, name: &Name, base: &Name) -> Option<Box3> {
+        State::bounding_box(self, name, base)
+    }
+}
+
+/// An index into the sketches or the regions of a sketch as `u32`; a state has far fewer.
+fn sketch_index(i: usize) -> u32 {
+    u32::try_from(i).expect("a state has fewer than u32::MAX sketches and a sketch fewer regions")
+}

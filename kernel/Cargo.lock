@@ -77,6 +77,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-features"
+version = "0.1.0"
+dependencies = [
+ "pm-analysis",
+ "pm-arena",
+ "pm-errors",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-operations",
+ "pm-oriented-geometry",
+ "pm-sketch",
+ "pm-topology",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-geometric-algorithms"
 version = "0.1.0"
 dependencies = [
