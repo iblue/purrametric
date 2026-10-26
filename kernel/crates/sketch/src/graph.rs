@@ -63,13 +63,13 @@ pub(crate) struct Arrangement {
     pub(crate) edges: Vec<Edge>,
 }
 
-/// An intersection point of two curves.
-struct Hit {
-    a: usize,
-    b: usize,
-    t: f64,
-    s: f64,
-    position: Vec3,
+/// An intersection point of two curves: an index into the curves with a < b, the parameters on both and the point.
+pub(crate) struct Hit {
+    pub(crate) a: usize,
+    pub(crate) b: usize,
+    pub(crate) t: f64,
+    pub(crate) s: f64,
+    pub(crate) position: Vec3,
 }
 
 /// Where a curve passes a point of the arrangement: its parameter, the point, and whether it is an end of the curve.
@@ -103,7 +103,7 @@ impl Sketch {
                 });
             }
         }
-        let (hits, overlaps) = intersections(&curves)?;
+        let (hits, overlaps) = intersections(&curves, false)?;
         let (nodes, occurrences) = self.nodes(&curves, &hits)?;
         let mut edges = Vec::new();
         let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(curves.len());
@@ -211,10 +211,18 @@ impl Sketch {
     }
 }
 
-/// Step 2: the intersection points of every candidate pair, and the sections lying on each other.
-#[allow(clippy::type_complexity, reason = "a private step of the regions")]
-fn intersections(
+/// Step 2: the intersection points of every candidate pair, and the sections lying on each other. With `first_only`
+/// only the pairs of the first curve with the others, as trimming needs them; the hits then all have a = 0.
+///
+/// # Errors
+/// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
+///
+/// # Cost
+/// O(n log n) for the candidates of n curves and one intersection per candidate pair; the lists are allocated.
+#[allow(clippy::type_complexity, reason = "a step of the regions and of trimming")]
+pub(crate) fn intersections(
     curves: &[ArrangedCurve],
+    first_only: bool,
 ) -> Result<(Vec<Hit>, Vec<(usize, usize, pm_geometric_algorithms::CurveOverlap)>), SketchError> {
     let mut hits = Vec::new();
     let mut overlaps = Vec::new();
@@ -231,7 +239,8 @@ fn intersections(
         })
         .collect();
     let tree = BoxTree::new(boxes.clone());
-    for (i, b) in boxes.iter().enumerate() {
+    let firsts = if first_only { 1 } else { boxes.len() };
+    for (i, b) in boxes.iter().enumerate().take(firsts) {
         for j in tree.query(b) {
             if j <= i {
                 continue;

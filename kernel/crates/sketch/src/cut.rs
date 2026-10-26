@@ -36,6 +36,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::EntityCurve;
 use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
+use crate::graph::{ArrangedCurve, intersections};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::{Sketch, in_plane};
 
@@ -295,38 +296,30 @@ impl Sketch {
     /// one period from t0), without those at the ends of an open curve, and without duplicates within the linear
     /// resolution (the cutting entity with the smaller ID wins).
     fn cuts(&self, entity: EntityId, curve: &EntityCurve) -> Result<Vec<Cut>, SketchError> {
-        let mut cuts = Vec::new();
-        let others: Vec<EntityId> = self
-            .entities()
-            .filter(|(id, e)| *id != entity && !matches!(e.geometry, EntityGeometry::Point(_)))
-            .map(|(id, _)| id)
-            .collect();
-        for other in others {
-            let oc = self.curve_of(other)?;
-            let x = curve
-                .curve
-                .intersect_curve(&oc.curve, curve.t0, curve.t1, oc.t0, oc.t1, LINEAR_RESOLUTION)
-                .map_err(|_| SketchError::IntersectionFailed {
-                    a: self.entity(entity).name.clone(),
-                    b: self.entity(other).name.clone(),
-                })?;
-            for p in &x.points {
-                cuts.push(Cut {
-                    t: p.t,
-                    position: p.position,
-                    other,
+        // The entity first, then every other curve entity, also construction geometry: it cuts as well.
+        let mut ids = vec![entity];
+        let mut curves = vec![ArrangedCurve {
+            name: self.entity(entity).name.clone(),
+            curve: curve.clone(),
+        }];
+        for (other, e) in self.entities() {
+            if other != entity && !matches!(e.geometry, EntityGeometry::Point(_)) {
+                ids.push(other);
+                curves.push(ArrangedCurve {
+                    name: e.name.clone(),
+                    curve: self.curve_of(other)?,
                 });
             }
-            for o in &x.overlaps {
-                for t in [o.t0, o.t1] {
-                    cuts.push(Cut {
-                        t,
-                        position: curve.curve.eval(t),
-                        other,
-                    });
-                }
-            }
         }
+        let (hits, _) = intersections(&curves, true)?;
+        let mut cuts: Vec<Cut> = hits
+            .iter()
+            .map(|h| Cut {
+                t: h.t,
+                position: h.position,
+                other: ids[h.b],
+            })
+            .collect();
         let period = curve.t1 - curve.t0;
         if curve.closed {
             for c in &mut cuts {
