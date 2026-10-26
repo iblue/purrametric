@@ -9,11 +9,8 @@
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{
-    AnalyticSurface, Cone, CurveEval, Cylinder, ExtrusionSurface, Plane, Sphere, Surface, SurfaceEval, Torus,
-    representative_in,
-};
-use pm_numerics::{Box2, Newton, Vec2, Vec3, atan2};
+use pm_geometry::{AnalyticSurface, CurveEval, ExtrusionSurface, Surface, SurfaceEval, representative_in};
+use pm_numerics::{Box2, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, PROJECTION_TARGET};
@@ -29,94 +26,6 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
-    }
-}
-
-/// The feet on the parameter lines of an analytic surface, in closed form.
-trait ParameterLines: AnalyticSurface + SurfaceEval {
-    /// True if the lines u = const are circles in v (sphere, torus), false if they are lines (plane, cylinder, cone).
-    const U_LINES_ARE_CIRCLES: bool;
-    /// True if the lines v = const are circles in u (every surface of revolution), false for the plane.
-    const V_LINES_ARE_CIRCLES: bool;
-
-    /// The parameter v of the nearest point to `p` on the whole line u = `u`: on a circle its angle (any
-    /// representative), on a line the foot.
-    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64;
-
-    /// The parameter u of the nearest point to `p` on the whole line v = `v`.
-    fn foot_on_v_line(&self, p: Vec3, v: f64) -> f64;
-}
-
-impl ParameterLines for Plane {
-    const U_LINES_ARE_CIRCLES: bool = false;
-    const V_LINES_ARE_CIRCLES: bool = false;
-
-    fn foot_on_u_line(&self, p: Vec3, _u: f64) -> f64 {
-        self.frame().local(p).y
-    }
-
-    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        self.frame().local(p).x
-    }
-}
-
-impl ParameterLines for Cylinder {
-    const U_LINES_ARE_CIRCLES: bool = false;
-    const V_LINES_ARE_CIRCLES: bool = true;
-
-    fn foot_on_u_line(&self, p: Vec3, _u: f64) -> f64 {
-        self.frame().local(p).z
-    }
-
-    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        self.frame().local(p).azimuth()
-    }
-}
-
-impl ParameterLines for Cone {
-    const U_LINES_ARE_CIRCLES: bool = false;
-    const V_LINES_ARE_CIRCLES: bool = true;
-
-    /// The foot on the generator at u: ((p − o) · r(u) − radius)·sin α + h·cos α.
-    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = self.frame();
-        let along = (p - f.origin()).dot(f.radial(u));
-        let (s, c) = pm_numerics::sin_cos(self.half_angle());
-        (along - self.radius()) * s + f.local(p).z * c
-    }
-
-    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        self.frame().local(p).azimuth()
-    }
-}
-
-impl ParameterLines for Sphere {
-    const U_LINES_ARE_CIRCLES: bool = true;
-    const V_LINES_ARE_CIRCLES: bool = true;
-
-    /// The angle of `p` on the meridian circle in the plane of r(u) and z.
-    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = self.frame();
-        atan2(f.local(p).z, (p - f.origin()).dot(f.radial(u)))
-    }
-
-    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        self.frame().local(p).azimuth()
-    }
-}
-
-impl ParameterLines for Torus {
-    const U_LINES_ARE_CIRCLES: bool = true;
-    const V_LINES_ARE_CIRCLES: bool = true;
-
-    /// The angle of `p` on the circle of the tube at u, centred at o + R·r(u) in the plane of r(u) and z.
-    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = self.frame();
-        atan2(f.local(p).z, (p - f.origin()).dot(f.radial(u)) - self.major())
-    }
-
-    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
-        self.frame().local(p).azimuth()
     }
 }
 
@@ -167,7 +76,7 @@ fn better(best: &mut Option<(Vec2, f64)>, uv: Vec2, d: f64) {
 ///
 /// # Cost
 /// O(1): one inverse and at most four feet on the sides of the rim.
-fn project_analytic<S: ParameterLines>(s: &S, p: Vec3, uv: Box2) -> (Vec2, f64) {
+fn project_analytic<S: AnalyticSurface + SurfaceEval>(s: &S, p: Vec3, uv: Box2) -> (Vec2, f64) {
     let (u0, u1, v0, v1) = (uv.min.x, uv.max.x, uv.min.y, uv.max.y);
     let near = Vec2::new(reference(u0, u1), reference(v0, v1));
     let foot = s.uv_of(p, near);
@@ -343,7 +252,7 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
-    use pm_geometry::{Curve, Ellipse, Frame};
+    use pm_geometry::{Cone, Curve, Cylinder, Ellipse, Frame, Plane, Sphere, Torus};
 
     use super::*;
 

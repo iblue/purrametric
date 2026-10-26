@@ -91,6 +91,9 @@ impl SurfaceEval for Plane {
 }
 
 impl AnalyticSurface for Plane {
+    const U_LINES_ARE_CIRCLES: bool = false;
+    const V_LINES_ARE_CIRCLES: bool = false;
+
     fn is_implicit(&self) -> bool {
         true
     }
@@ -105,6 +108,16 @@ impl AnalyticSurface for Plane {
     fn uv_of(&self, p: Vec3, _near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
         Vec2::new(l.x, l.y)
+    }
+
+    /// b, the local y of `p`.
+    fn foot_on_u_line(&self, p: Vec3, _u: f64) -> f64 {
+        self.frame.local(p).y
+    }
+
+    /// a, the local x of `p`.
+    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
+        self.frame.local(p).x
     }
 }
 

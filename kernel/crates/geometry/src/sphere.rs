@@ -184,7 +184,16 @@ impl SurfaceEval for Sphere {
     }
 }
 
+/// The angle v of a point on the meridian circle, from its distance ρ from the axis in the half plane of the meridian
+/// and its height h: atan2(h, ρ). Shared by [`AnalyticSurface::uv_of`] and [`AnalyticSurface::foot_on_u_line`].
+fn meridian_angle(rho: f64, h: f64) -> f64 {
+    atan2(h, rho)
+}
+
 impl AnalyticSurface for Sphere {
+    const U_LINES_ARE_CIRCLES: bool = true;
+    const V_LINES_ARE_CIRCLES: bool = true;
+
     fn is_implicit(&self) -> bool {
         true
     }
@@ -205,7 +214,18 @@ impl AnalyticSurface for Sphere {
     /// (atan2(b, a), atan2(h, ρ_p)), u unrolled next to `near`.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        Vec2::new(unroll(l.azimuth(), near.x, TAU), atan2(l.z, hypot(l.x, l.y)))
+        Vec2::new(unroll(l.azimuth(), near.x, TAU), meridian_angle(hypot(l.x, l.y), l.z))
+    }
+
+    /// The angle of `p` on the meridian circle at u, with ρ = (p − o) · r(u).
+    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
+        let f = &self.frame;
+        meridian_angle((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+    }
+
+    /// The angle of `p` about the axis.
+    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
+        self.frame.local(p).azimuth()
     }
 }
 

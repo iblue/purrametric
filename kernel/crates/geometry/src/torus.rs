@@ -79,6 +79,13 @@ impl Torus {
         let (s, c) = sin_cos(v);
         self.frame.radial(u) * c + self.frame.z() * s
     }
+
+    /// The angle v of a point on the circle of the tube, from its distance ρ from the axis in the half plane of the
+    /// circle and its height h: atan2(h, ρ − R). Shared by [`AnalyticSurface::uv_of`] and
+    /// [`AnalyticSurface::foot_on_u_line`].
+    fn tube_angle(&self, rho: f64, h: f64) -> f64 {
+        atan2(h, rho - self.major)
+    }
 }
 
 impl SurfaceEval for Torus {
@@ -168,6 +175,9 @@ impl SurfaceEval for Torus {
 }
 
 impl AnalyticSurface for Torus {
+    const U_LINES_ARE_CIRCLES: bool = true;
+    const V_LINES_ARE_CIRCLES: bool = true;
+
     /// Only for R > r: otherwise the distance is also zero on the part of the torus that is not the surface.
     fn is_implicit(&self) -> bool {
         self.major > self.minor
@@ -203,14 +213,24 @@ impl AnalyticSurface for Torus {
     /// a direction beyond it has its nearest point at the nearer end (the distance grows with the angle on the circle).
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        let rho = hypot(l.x, l.y);
         let u = unroll(l.azimuth(), near.x, TAU);
-        let v = atan2(l.z, rho - self.major);
+        let v = self.tube_angle(hypot(l.x, l.y), l.z);
         if !self.is_spindle() {
             return Vec2::new(u, unroll(v, near.y, TAU));
         }
         let end = self.spindle_end();
         Vec2::new(u, v.clamp(-end, end))
+    }
+
+    /// The angle of `p` on the circle of the tube at u, with ρ = (p − o) · r(u).
+    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
+        let f = &self.frame;
+        self.tube_angle((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+    }
+
+    /// The angle of `p` about the axis.
+    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
+        self.frame.local(p).azimuth()
     }
 }
 

@@ -121,6 +121,9 @@ impl SurfaceEval for Cylinder {
 }
 
 impl AnalyticSurface for Cylinder {
+    const U_LINES_ARE_CIRCLES: bool = false;
+    const V_LINES_ARE_CIRCLES: bool = true;
+
     fn is_implicit(&self) -> bool {
         true
     }
@@ -143,6 +146,16 @@ impl AnalyticSurface for Cylinder {
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
         Vec2::new(unroll(l.azimuth(), near.x, TAU), l.z)
+    }
+
+    /// h, the height of `p` along the axis.
+    fn foot_on_u_line(&self, p: Vec3, _u: f64) -> f64 {
+        self.frame.local(p).z
+    }
+
+    /// The angle of `p` about the axis.
+    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
+        self.frame.local(p).azimuth()
     }
 }
 

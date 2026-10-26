@@ -76,6 +76,14 @@ impl Cone {
         let (s, _) = sin_cos(self.half_angle);
         self.radius + v * s
     }
+
+    /// The parameter v of the foot of a point on a generator, from its distance ρ from the axis in the half plane of
+    /// the generator and its height h: (ρ − radius)·sin α + h·cos α. Shared by [`AnalyticSurface::uv_of`] and
+    /// [`AnalyticSurface::foot_on_u_line`].
+    fn generator_foot(&self, rho: f64, h: f64) -> f64 {
+        let (s, c) = sin_cos(self.half_angle);
+        (rho - self.radius) * s + h * c
+    }
 }
 
 impl SurfaceEval for Cone {
@@ -166,6 +174,9 @@ impl SurfaceEval for Cone {
 }
 
 impl AnalyticSurface for Cone {
+    const U_LINES_ARE_CIRCLES: bool = false;
+    const V_LINES_ARE_CIRCLES: bool = true;
+
     /// The signed distance holds for points whose foot lies on this half of the cone.
     fn is_implicit(&self) -> bool {
         true
@@ -195,10 +206,19 @@ impl AnalyticSurface for Cone {
     /// and v is the apex (the foot on the opposite generator lies beyond the apex too).
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        let rho = hypot(l.x, l.y);
-        let (s, c) = sin_cos(self.half_angle);
-        let v = ((rho - self.radius) * s + l.z * c).max(self.apex_v());
+        let v = self.generator_foot(hypot(l.x, l.y), l.z).max(self.apex_v());
         Vec2::new(unroll(l.azimuth(), near.x, TAU), v)
+    }
+
+    /// The foot on the generator at u, with ρ = (p − o) · r(u).
+    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
+        let f = &self.frame;
+        self.generator_foot((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+    }
+
+    /// The angle of `p` about the axis.
+    fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
+        self.frame.local(p).azimuth()
     }
 }
 

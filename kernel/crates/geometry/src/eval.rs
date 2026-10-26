@@ -197,6 +197,12 @@ fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) ->
 /// such surface, because it is defined as the nearest point. Rejected: two traits by the kind of torus (the kind is a
 /// value, not a type).
 pub trait AnalyticSurface {
+    /// True if the lines u = const are circles in v (sphere, torus), false if they are lines (plane, cylinder, cone).
+    const U_LINES_ARE_CIRCLES: bool;
+
+    /// True if the lines v = const are circles in u (every surface of revolution), false for the plane.
+    const V_LINES_ARE_CIRCLES: bool;
+
     /// True if the signed distance is a distance near the whole surface: for plane, cylinder and sphere always, for a
     /// cone near its half (feet beyond the apex lie on the other half, which is not the surface), for a torus only if
     /// the major radius is above the minor (otherwise the distance is also zero on the part of the torus that is not
@@ -213,6 +219,15 @@ pub trait AnalyticSurface {
     /// (u, v) of the nearest point of the surface to `p`, periodic directions moved by multiples of the period to lie
     /// nearest to `near` (unrolled). Where the nearest point is not unique (on an axis, in a centre), one of them.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2;
+
+    /// The parameter v of the nearest point to `p` on the whole line u = `u`, in closed form: on a circle its angle
+    /// (any representative), on a line the foot. For `u` the u of [`AnalyticSurface::uv_of`] it is the v of `uv_of`
+    /// before any clamping, by the same formula.
+    fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64;
+
+    /// The parameter u of the nearest point to `p` on the whole line v = `v`, in closed form (any representative on a
+    /// circle).
+    fn foot_on_v_line(&self, p: Vec3, v: f64) -> f64;
 }
 
 #[cfg(test)]
@@ -220,7 +235,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
 
     use super::*;
-    use crate::{Circle, Circle2, Cylinder, Frame, Frame2, Line, Line2, Sphere};
+    use crate::{Circle, Circle2, Cone, Cylinder, Frame, Frame2, Line, Line2, Plane, Sphere, Torus, unroll};
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
@@ -256,5 +271,26 @@ mod tests {
             sphere.principal_region(Box2::unbounded()),
             Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2))
         );
+    }
+
+    /// The feet on the parameter lines through the nearest point are that point: the closed forms agree with
+    /// `uv_of` up to rounding.
+    fn feet_agree_with_uv_of(s: &impl AnalyticSurface, p: Vec3) {
+        let uv = s.uv_of(p, Vec2::ZERO);
+        let v = s.foot_on_u_line(p, uv.x);
+        let u = s.foot_on_v_line(p, uv.y);
+        assert!((v - uv.y).abs() < 1e-12, "v {v} against {}", uv.y);
+        assert!((unroll(u, uv.x, TAU) - uv.x).abs() < 1e-12, "u {u} against {}", uv.x);
+    }
+
+    #[test]
+    fn the_feet_on_the_parameter_lines_agree_with_the_inverse() {
+        let f = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
+        let p = Vec3::new(3.0, -1.5, 2.0);
+        feet_agree_with_uv_of(&Plane::new(f), p);
+        feet_agree_with_uv_of(&Cylinder::new(f, 1.5), p);
+        feet_agree_with_uv_of(&Cone::new(f, 1.0, 0.5), p);
+        feet_agree_with_uv_of(&Sphere::new(f, 2.0), p);
+        feet_agree_with_uv_of(&Torus::new(f, 3.0, 1.0), p);
     }
 }
