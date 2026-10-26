@@ -23,7 +23,11 @@ pub const MODEL_EXTENT: f64 = 5e5;
 pub const LINEAR_RESOLUTION: f64 = 1e-5;
 
 /// Divisor between [`LINEAR_RESOLUTION`] and the accuracies derived from it one order of magnitude finer.
-const TENTH: f64 = 10.0;
+pub const TENTH: f64 = 10.0;
+
+/// Divisor between an accuracy and the target of an iteration that has to meet it: two orders of magnitude, so that
+/// the iteration does not stop right at the edge of the accuracy and leaves room for the residuals of later steps.
+pub const TARGET_DIVISOR: f64 = 100.0;
 
 /// A sketch counts as solved when every residual is at most this, in mm.
 ///
@@ -32,9 +36,9 @@ pub const SKETCH_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 
 /// The solver of a sketch stops as soon as every residual is below this, in mm.
 ///
-/// Smaller than [`SKETCH_RESOLUTION`], so that the solver does not stop right at the edge of "solved"; two orders of
-/// magnitude leave room for the residuals of a later regeneration.
-pub const SKETCH_TARGET: f64 = 1e-8;
+/// [`SKETCH_RESOLUTION`] divided by [`TARGET_DIVISOR`], so that the solver does not stop right at the edge of
+/// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
+pub const SKETCH_TARGET: f64 = SKETCH_RESOLUTION / TARGET_DIVISOR;
 
 /// Angles below this count as 0, in rad.
 ///

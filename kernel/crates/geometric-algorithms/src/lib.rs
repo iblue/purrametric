@@ -46,7 +46,7 @@ pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
 use pm_geometry::{Curve, PCurve, Plane, Surface};
-use pm_numerics::{Box2, Vec2, Vec3};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
 ///
@@ -58,10 +58,11 @@ pub const DISTANCE_SAMPLES: usize = 8;
 /// Target of Newton when projecting a point: the residual (C − p) · C′ (or its two components on a surface) below
 /// this times the speed |C′| at the start, so the foot is accurate to about this distance along the curve, in mm.
 ///
-/// A thousandth of the linear resolution, like the target of the corrector of intersection curves: a projection then
-/// uses up nothing of a tolerance, and it lies two orders above the spacing of `f64` numbers at the edge of the model
-/// space (about 10⁻¹⁰ mm), so that Newton reaches it surely. Depends on the linear resolution and on the model space.
-pub const PROJECTION_TARGET: f64 = 1e-8;
+/// A thousandth of the linear resolution ([`TARGET_DIVISOR`] below a [`TENTH`] of it), like the target of the corrector
+/// of intersection curves: a projection then uses up nothing of a tolerance, and it lies two orders above the spacing
+/// of `f64` numbers at the edge of the model space (about 10⁻¹⁰ mm), so that Newton reaches it surely. Depends on the
+/// linear resolution and on the model space.
+pub const PROJECTION_TARGET: f64 = LINEAR_RESOLUTION / TENTH / TARGET_DIVISOR;
 
 /// Distance, in tolerances, at which two curves count as separated when the contact at a common point is
 /// classified: on each side of the point the curves are followed until they lie this far apart, and the sides of
