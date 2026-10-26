@@ -1,0 +1,19 @@
+[package]
+name = "pm-oriented-geometry"
+description = "Geometry evaluated in the orientation of the topology: normals of faces, tangents of lanes, signs applied once"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-geometry = { path = "../geometry" }
+pm-numerics = { path = "../numerics" }
+pm-topology = { path = "../topology" }
+
+[dev-dependencies]
+pm-naming = { path = "../naming" }
+
+[lints]
+workspace = true
