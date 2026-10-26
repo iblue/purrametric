@@ -1,6 +1,7 @@
 // The sketch feature: where a sketch lies (a base plane or a planar face) and from which side it looks at its plane.
 // Its content is edited in the sketcher, not on this page.
 import type { AppState } from '@purrametric/store';
+import type { PickHit } from '@purrametric/viewer/api';
 
 import { CheckField, SelectionBox, Section } from './fields';
 import type { FeatureModule, FeaturePageProps, SelectionField, SpecOf } from './feature-module';
@@ -33,13 +34,30 @@ const PLACEMENT: SelectionField<'sketch'> = {
 };
 
 /**
- * The parameters of a new sketch: on the selected face if exactly one face is selected, else on the default plane.
- * Whether the face is planar is the kernel's decision; it reports `NotPlanarFace` otherwise.
+ * Whether a sketch can be placed on an object of the main view: a base plane, or a face the kernel reports as planar.
+ *
+ * # Cost
+ * O(1).
+ */
+export function canSketchOn(state: AppState, hit: PickHit): boolean {
+  return hit.kind === 'basePlane' || (hit.kind === 'face' && (state.views.Main.faces.get(hit.name)?.planar ?? false));
+}
+
+/**
+ * The parameters of a new sketch: on `on` if it is a base plane or a face (e.g. what a context menu was opened on), else
+ * on the selected face if exactly one face is selected, else on the default plane. Whether the face is planar is the
+ * kernel's decision; it reports `NotPlanarFace` otherwise.
  *
  * # Preconditions
  * None.
  */
-export function newSketch(state: AppState): SketchSpec {
+export function newSketch(state: AppState, on: PickHit | null = null): SketchSpec {
+  if (on?.kind === 'basePlane') {
+    return { type: 'sketch', placement: { type: 'base', plane: on.plane }, flip: false };
+  }
+  if (on?.kind === 'face') {
+    return { type: 'sketch', placement: { type: 'onFace', face: on.name }, flip: false };
+  }
   const [face] = state.selection;
   if (state.selection.length === 1 && face !== undefined && state.views.Main.faces.has(face)) {
     return { type: 'sketch', placement: { type: 'onFace', face }, flip: false };

@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
+import { fullModelView, hoveredObjects, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
 import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -14,10 +14,11 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { VIEW_MENU } from '../commands/registry';
+import { PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { withFeature } from '../features/registry';
+import { canSketchOn } from '../features/sketch-feature';
 import { createController } from '../modes/create-controller';
 import type { ModeController, PointerInput } from '../modes/controller';
 import { sketchLabels } from '../modes/sketch/labels';
@@ -87,6 +88,11 @@ function useViewerState(viewer: Viewer | null) {
   const mode = useAppState((state) => state.mode);
   const selection = useAppState((state) => state.selection);
   const hover = useAppState((state) => state.hover);
+  const views = useAppState((state) => state.views);
+  const part = useAppState((state) => state.part);
+  const names = useAppState((state) => state.names);
+  // A hovered feature or body (e.g. a row of the tree) stands for the objects it consists of.
+  const hovered = useMemo(() => hoveredObjects({ hover, views, part, mode, names }), [hover, views, part, mode, names]);
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
@@ -109,10 +115,10 @@ function useViewerState(viewer: Viewer | null) {
     const sets: EmphasisSet[] = [
       { emphasis: 'selected', names: [...selection], basePlanes: placedOn },
       { emphasis: 'error', names: [...errorObjects] },
-      { emphasis: 'hover', names: hover === null ? [] : [hover], basePlanes: hoverPlane === null ? [] : [hoverPlane] },
+      { emphasis: 'hover', names: hovered, basePlanes: hoverPlane === null ? [] : [hoverPlane] },
     ];
     viewer?.setEmphasis(sets);
-  }, [viewer, selection, hover, hoverPlane, errorObjects, placedOn]);
+  }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn]);
   useEffect(() => {
     const planes = connection.status === 'ready' ? connection.basePlanes : [];
     viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? planes : []);
@@ -298,10 +304,12 @@ const SECONDARY_BUTTON = 2;
 
 /**
  * Opens the context menu of the view on a release of the right button that did not move: the viewer's navigation
- * pans with a right drag and suppresses the browser's context menu on the overlay.
+ * pans with a right drag and suppresses the browser's context menu on the overlay. Opened in the model on a base plane
+ * or a planar face, the menu offers a sketch on it first; a face it is opened on becomes the selection, as a feature
+ * does in the tree.
  */
-function useContextMenu() {
-  const { ui } = useUiContext();
+function useContextMenu(viewer: Viewer | null) {
+  const { app, ui } = useUiContext();
   const pressed = useRef<{ readonly x: number; readonly y: number } | null>(null);
   return {
     down(event: ReactPointerEvent) {
@@ -315,9 +323,18 @@ function useContextMenu() {
         return;
       }
       pressed.current = null;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= MENU_CLICK_PX) {
-        ui.setState({ menu: { at: { x: event.clientX, y: event.clientY }, commands: VIEW_MENU } });
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > MENU_CLICK_PX) {
+        return;
       }
+      const state = app.store.getState();
+      const hit = state.mode.kind === 'model' ? (viewer?.pick(pointerInput(event).screen) ?? null) : null;
+      const target = hit !== null && canSketchOn(state, hit) ? hit : null;
+      if (target?.kind === 'face') {
+        app.actions.select([target.name]);
+      }
+      ui.setState({
+        menu: { at: { x: event.clientX, y: event.clientY }, commands: target ? PLANE_MENU : VIEW_MENU, target },
+      });
     },
   };
 }
@@ -326,11 +343,11 @@ function useContextMenu() {
 export function Viewport() {
   const t = useTranslate();
   const { createViewer } = useUiContext();
-  const menu = useContextMenu();
   const unavailable = useUi((state) => state.viewerUnavailable);
   const [model, setModel] = useState<HTMLCanvasElement | null>(null);
   const [overlay, setOverlay] = useState<HTMLCanvasElement | null>(null);
   const viewer = useViewer(model, overlay);
+  const menu = useContextMenu(viewer);
   const controller = useController(viewer);
   useViewerState(viewer);
   useDebugDrawing(viewer);

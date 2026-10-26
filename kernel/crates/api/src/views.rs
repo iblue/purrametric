@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
 use pm_features::State;
+use pm_geometry::Surface;
 use pm_naming::Name;
 use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, ViewKind};
 use pm_protocol::{EnvelopeWriter, NameId};
@@ -125,7 +126,7 @@ impl ViewCache {
 }
 
 /// The wire form of the mesh of a face of the body `body`, with the names of its face, edges and vertices in `world`,
-/// the world the mesh was made for.
+/// the world the mesh was made for, and whether the face's surface is a plane.
 ///
 /// # Preconditions
 /// Every edge and vertex of the mesh has a name in `world` (a state after a feature).
@@ -139,9 +140,11 @@ fn face_mesh(
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> FaceMesh {
+    let face = world.face(mesh.face);
     FaceMesh {
-        face: names.id(world.face(mesh.face).name()),
+        face: names.id(face.name()),
         body,
+        planar: matches!(face.surface(), Surface::Plane(_)),
         positions: writer.push_f32(&flat(&mesh.points, None)),
         normals: writer.push_f32(&flat(&mesh.normals, None)),
         side_normals: writer.push_f32(&flat(&mesh.side_normals, None)),

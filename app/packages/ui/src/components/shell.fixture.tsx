@@ -3,7 +3,9 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   type DebugValue,
+  type FaceMesh,
   type FeatureView,
+  type ModelView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -12,20 +14,58 @@ import {
   type SketchView,
 } from '@purrametric/protocol';
 import { type App, createApp, type Debugger } from '@purrametric/store';
-import type { OverlayContext, OverlayPainter, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type {
+  EmphasisSet,
+  OverlayContext,
+  OverlayPainter,
+  PickHit,
+  ScreenPoint,
+  Viewer,
+} from '@purrametric/viewer/api';
 import { render } from '@testing-library/react';
 
 import type { UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { Shell } from './Shell';
 
-/** The names of the test part: Sketch 1 (10), Extrude 1 (11), a region (12), a face (13). */
+/**
+ * The names of the test part: Sketch 1 (10), Extrude 1 (11), a region (12), a planar face (13), a body (14), a curved
+ * face (15).
+ */
 export const NAMES: readonly NameNode[] = [
   { id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
   { id: 11, body: { type: 'numbered', owner: null, kind: 'Extrude', number: 1 } },
   { id: 12, body: { type: 'created', creator: 10, role: 'Region', sources: [] } },
   { id: 13, body: { type: 'created', creator: 11, role: 'End', sources: [12] } },
+  { id: 14, body: { type: 'created', creator: 11, role: 'Body', sources: [] } },
+  { id: 15, body: { type: 'created', creator: 11, role: 'Side', sources: [] } },
 ];
+
+/** A face of the body of the test part, without points: the components never look at them. */
+function face(name: number, planar: boolean): FaceMesh {
+  const empty = { $buffer: 'f32', offset: 0, len: 0 } as const;
+  return {
+    face: name,
+    body: 14,
+    planar,
+    positions: empty,
+    normals: empty,
+    sideNormals: empty,
+    triangles: { $buffer: 'u32', offset: 0, len: 0 },
+    edges: [],
+    vertices: [],
+  };
+}
+
+/** The main view of the test part: one body of a planar and a curved face. */
+const MAIN_VIEW: ModelView = {
+  kind: 'Main',
+  reset: true,
+  bodies: [{ name: 14, solid: true, faces: [13, 15] }],
+  faces: [face(13, true), face(15, false)],
+  removedFaces: [],
+  sketches: [],
+};
 
 const FEATURES: readonly FeatureView[] = [
   {
@@ -86,7 +126,7 @@ export function answer(request: Request): ScriptedAnswer {
         body: {
           type: 'part',
           part: PART,
-          views: [{ kind: 'Main', reset: true, bodies: [], faces: [], removedFaces: [], sketches: [] }],
+          views: [MAIN_VIEW],
         },
       };
     case 'savePart':
@@ -184,8 +224,11 @@ export class ViewerDouble implements Viewer {
   setVisibility(): void {
     this.calls.push('setVisibility');
   }
-  setEmphasis(): void {
+  /** The emphasized objects, as the last call of `setEmphasis` left them. */
+  emphasis: readonly EmphasisSet[] = [];
+  setEmphasis(sets: readonly EmphasisSet[]): void {
     this.calls.push('setEmphasis');
+    this.emphasis = sets;
   }
   setPickable(kinds: Parameters<Viewer['setPickable']>[0]): void {
     this.pickable = kinds;

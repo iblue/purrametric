@@ -1,7 +1,7 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
-import type { DebugHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { DebugHit, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type Locale, preferredLocale } from './i18n/i18n';
@@ -18,10 +18,14 @@ export interface DimensionEditing {
   readonly at: ScreenPoint;
 }
 
-/** An open context menu: the commands it offers at a position of the page. */
+/**
+ * An open context menu: the commands it offers at a position of the page, and the object of the 3D view it was opened
+ * on, which its commands act on (e.g. the plane a new sketch is placed on), or none.
+ */
 export interface ContextMenu {
   readonly at: ScreenPoint;
   readonly commands: readonly string[];
+  readonly target: PickHit | null;
 }
 
 /** A shape of a drawn debug value under the pointer, and where the pointer is, in CSS pixels of the viewport. */

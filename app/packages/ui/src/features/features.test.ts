@@ -1,5 +1,6 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { createApp, named } from '@purrametric/store';
+import type { FaceMesh, Revived } from '@purrametric/protocol';
+import { type AppState, composeView, createApp, EMPTY_VIEW, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { matches, shortcutText } from '../commands/command';
@@ -10,6 +11,7 @@ import { translate } from '../i18n/i18n';
 
 import { extentKind, withExtentKind } from './extrude-feature';
 import { FEATURES } from './registry';
+import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
 
 describe('withExtentKind', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
@@ -119,5 +121,73 @@ describe('dimensionBatch', () => {
   it('refuses what is no positive number', () => {
     expect(dimensionBatch(draft, 'abc')).toBeNull();
     expect(dimensionBatch(draft, '-1')).toBeNull();
+  });
+});
+
+/** A face of the main view, without points. */
+function face(name: number, planar: boolean): Revived<FaceMesh> {
+  const empty = new Float32Array(0);
+  const triangles = new Uint32Array(0);
+  return {
+    face: name,
+    body: 9,
+    planar,
+    positions: empty,
+    normals: empty,
+    sideNormals: empty,
+    triangles,
+    edges: [],
+    vertices: [],
+  };
+}
+
+/** The state of an app whose main view has a planar face 1 and a curved face 2, with a selection. */
+function stateWithFaces(selection: readonly number[]): AppState {
+  const initial = createApp({
+    transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
+    storage: null,
+    now: () => 0,
+  }).store.getState();
+  const main = composeView(EMPTY_VIEW, {
+    kind: 'Main',
+    reset: true,
+    bodies: [{ name: 9, solid: true, faces: [1, 2] }],
+    faces: [face(1, true), face(2, false)],
+    removedFaces: [],
+    sketches: [],
+  });
+  return { ...initial, selection, views: { ...initial.views, Main: main } };
+}
+
+describe('newSketch', () => {
+  const point = [0, 0, 0] as const;
+
+  it('places the sketch on the plane or face it is opened on, before the selection', () => {
+    expect(newSketch(stateWithFaces([1]), { kind: 'basePlane', plane: 'Front', point }).placement).toEqual({
+      type: 'base',
+      plane: 'Front',
+    });
+    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2, point }).placement).toEqual({
+      type: 'onFace',
+      face: 2,
+    });
+  });
+
+  it('places the sketch on the one selected face, else on the default plane', () => {
+    expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'onFace', face: 1 });
+    expect(newSketch(stateWithFaces([1, 2])).placement).toEqual({ type: 'base', plane: DEFAULT_SKETCH_PLANE });
+    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7, point }).placement).toEqual({
+      type: 'base',
+      plane: DEFAULT_SKETCH_PLANE,
+    });
+  });
+
+  it('can be placed on base planes and the faces the kernel reports as planar', () => {
+    const s = stateWithFaces([]);
+    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right', point })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 1, point })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 2, point })).toBe(false);
+    expect(canSketchOn(s, { kind: 'face', name: 3, point })).toBe(false);
+    expect(canSketchOn(s, { kind: 'edge', name: 7, point })).toBe(false);
   });
 });

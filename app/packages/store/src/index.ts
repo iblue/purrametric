@@ -40,6 +40,7 @@ export {
   type VariablePath,
 } from './debugger';
 export { holdsBytes } from './debug-text';
+export { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
 export {
   addressIn,
   decodeDrawing,

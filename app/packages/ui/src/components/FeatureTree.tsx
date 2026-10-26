@@ -1,9 +1,11 @@
 // The feature tree: the part, its bodies, the base planes and the features in the order of regeneration, with the
 // rollback bar between them. A feature shows its status (failed with the reason as tooltip, not computed, suppressed,
 // behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The rollback bar
-// can be dragged to another place.
+// can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering an object
+// anywhere lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
-import { useState } from 'react';
+import { hoveredRows } from '@purrametric/store';
+import { useMemo, useState } from 'react';
 
 import { FEATURE_MENU } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
@@ -27,6 +29,8 @@ interface RowProps {
   readonly depth: number;
   readonly className?: string;
   readonly selected?: boolean;
+  /** Whether the row stands for what is hovered, here or in the 3D view. */
+  readonly hovered?: boolean;
   readonly error?: string | null;
   readonly onClick?: (toggle: boolean) => void;
   readonly onDoubleClick?: () => void;
@@ -35,10 +39,11 @@ interface RowProps {
   readonly onPointerLeave?: () => void;
 }
 
-function Row({ icon, text, depth, className, selected, error, onClick, onDoubleClick, onMenu, ...hover }: RowProps) {
+function Row(props: RowProps) {
+  const { icon, text, depth, className, selected, hovered, error, onClick, onDoubleClick, onMenu, ...hover } = props;
   return (
     <div
-      className={`tree-row ${className ?? ''}${selected ? ' selected' : ''}`}
+      className={`tree-row ${className ?? ''}${selected ? ' selected' : ''}${hovered ? ' hovered' : ''}`}
       style={{ paddingLeft: ROOT_INDENT + depth * INDENT }}
       role="treeitem"
       aria-selected={selected ?? false}
@@ -75,12 +80,23 @@ export function FeatureTree() {
   const part = useAppState((state) => state.part);
   const bodies = useAppState((state) => state.views.Main.bodies);
   const selection = useAppState((state) => state.selection);
-  const modeKind = useAppState((state) => state.mode.kind);
+  const mode = useAppState((state) => state.mode);
+  const modeKind = mode.kind;
+  const hover = useAppState((state) => state.hover);
+  const names = useAppState((state) => state.names);
+  const views = useAppState((state) => state.views);
+  const hoverPlane = useUi((state) => state.hoverPlane);
   const locale = useUi((state) => state.locale);
   const [bodiesOpen, setBodiesOpen] = useState(false);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const features = part?.features ?? [];
   const rollback = part?.rollback ?? 0;
+  const lit = useMemo(() => hoveredRows({ hover, views, part, mode, names }), [hover, views, part, mode, names]);
+  const hoverRow = (name: NameId) => ({
+    hovered: lit.has(name),
+    onPointerEnter: () => app.actions.setHover(name),
+    onPointerLeave: () => app.actions.setHover(null),
+  });
 
   const select = (name: NameId, toggle: boolean) => {
     if (modeKind !== 'model') {
@@ -142,6 +158,7 @@ export function FeatureTree() {
             text={t('tree.bodies', { count: bodies.length })}
             depth={1}
             className="tree-folder"
+            hovered={bodies.some((body) => lit.has(body.name))}
             onClick={() => setBodiesOpen(!bodiesOpen)}
           />
           {bodiesOpen &&
@@ -152,8 +169,7 @@ export function FeatureTree() {
                 text={nameText(body.name)}
                 depth={2}
                 selected={selection.includes(body.name)}
-                onPointerEnter={() => app.actions.setHover(body.name)}
-                onPointerLeave={() => app.actions.setHover(null)}
+                {...hoverRow(body.name)}
               />
             ))}
         </>
@@ -164,6 +180,7 @@ export function FeatureTree() {
           icon="plane"
           text={t(`plane.${plane}`)}
           depth={1}
+          hovered={hoverPlane === plane}
           onClick={() => basePlane(plane)}
           onPointerEnter={() => ui.setState({ hoverPlane: plane })}
           onPointerLeave={() => ui.setState({ hoverPlane: null })}
@@ -191,6 +208,7 @@ export function FeatureTree() {
               depth={1}
               className={classes}
               selected={selection.includes(feature.name)}
+              {...hoverRow(feature.name)}
               error={failed}
               onClick={(toggle) => select(feature.name, toggle)}
               onDoubleClick={() => {
@@ -207,7 +225,7 @@ export function FeatureTree() {
               onMenu={(at) => {
                 if (modeKind === 'model') {
                   app.actions.select([feature.name]);
-                  ui.setState({ menu: { at, commands: FEATURE_MENU } });
+                  ui.setState({ menu: { at, commands: FEATURE_MENU, target: null } });
                 }
               }}
             />

@@ -30,9 +30,24 @@ async function row(text: string): Promise<HTMLElement> {
   return found;
 }
 
-/** The item of the open context menu with a label. */
+/** The overlay canvas of the 3D view, which takes the pointer events. */
+function overlayOf(container: HTMLElement): HTMLElement {
+  const overlay = container.querySelector('canvas.overlay');
+  if (!(overlay instanceof HTMLElement)) {
+    throw new Error('no overlay canvas');
+  }
+  return overlay;
+}
+
+/** A right click that does not move, which opens the context menu of the 3D view. */
+function rightClick(overlay: HTMLElement): void {
+  fireEvent.pointerDown(overlay, { button: 2, clientX: 10, clientY: 10 });
+  fireEvent.pointerUp(overlay, { button: 2, clientX: 10, clientY: 10 });
+}
+
+/** The item of the open context menu with a label, followed by its shortcut if it has one. */
 function menuItem(key: MessageKey): HTMLElement {
-  return screen.getByRole('menuitem', { name: t(key) });
+  return screen.getByRole('menuitem', { name: (name) => name.startsWith(t(key)) });
 }
 
 describe('Shell', () => {
@@ -125,7 +140,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     expect(viewer.views).toEqual(['Main reset', 'Preview reset', 'Base reset', 'Main reset']);
     expect(viewer.calls).toContain('enableNavigation');
-    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region']);
+    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'basePlane']);
   });
 
   it('shows the origin of the world until the HUD hides it', async () => {
@@ -260,6 +275,74 @@ describe('Viewport', () => {
     fireEvent.pointerDown(overlay, { button: 2, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(overlay, { button: 2, clientX: 11, clientY: 10 });
     expect(screen.getByRole('menu').textContent).toContain(t('command.fit'));
+  });
+
+  it('lights up the rows of the feature and the body of the object under the pointer', async () => {
+    const viewer = new ViewerDouble();
+    const { container } = renderShell({ viewer });
+    const extrusion = await row(feature('Extrude', 1));
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    fireEvent.pointerMove(overlayOf(container), { clientX: 5, clientY: 5 });
+    await waitFor(() => expect(extrusion.className).toContain('hovered'));
+    expect((await row(feature('Sketch', 1))).className).not.toContain('hovered');
+    expect((await row(t('tree.bodies', { count: 1 }))).className).toContain('hovered');
+    viewer.hit = { kind: 'basePlane', plane: 'Front', point: [0, 0, 0] };
+    fireEvent.pointerMove(overlayOf(container), { clientX: 6, clientY: 5 });
+    await waitFor(() => expect(extrusion.className).not.toContain('hovered'));
+    expect((await row(t('plane.Front'))).className).toContain('hovered');
+  });
+
+  it('emphasizes in the view the faces of a hovered feature and a hovered base plane', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer });
+    const hovered = () => viewer.emphasis.find((set) => set.emphasis === 'hover');
+    fireEvent.pointerEnter(await row(feature('Extrude', 1)));
+    await waitFor(() => expect(hovered()?.names).toEqual([13, 15]));
+    fireEvent.pointerLeave(await row(feature('Extrude', 1)));
+    fireEvent.pointerEnter(await row(t('plane.Front')));
+    await waitFor(() => expect(hovered()?.basePlanes).toEqual(['Front']));
+    expect(hovered()?.names).toEqual([]);
+  });
+
+  it('offers a sketch on a planar face from its context menu', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(app.store.getState().selection).toEqual([13]);
+    fireEvent.click(menuItem('command.sketch'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'onFace', face: 13 },
+      flip: false,
+    });
+  });
+
+  it('offers a sketch on a base plane from its context menu', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'basePlane', plane: 'Right', point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('command.sketch'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'base', plane: 'Right' },
+      flip: false,
+    });
+  });
+
+  it('offers no sketch on a curved face', async () => {
+    const viewer = new ViewerDouble();
+    const { container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(screen.queryByRole('menuitem', { name: (name) => name.startsWith(t('command.sketch')) })).toBeNull();
+    expect(menuItem('command.fit')).toBeDefined();
   });
 
   it('shows that the browser cannot run the 3D view', async () => {

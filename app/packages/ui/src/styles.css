@@ -16,6 +16,9 @@
   --ok: #2da44e;
   --warn: #b58100;
   --err: #d1242f;
+  /* The hover of the 3D view and the sketcher, so that a lit tree row matches what is lit in the view. */
+  --hover: #ff8a00;
+  --hover-soft: #fff1df;
   --vp-top: #cfd8e4;
   --vp-bottom: #fbfcfd;
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -296,6 +299,10 @@ button {
 }
 .tree-row.selected {
   background: #d6e6fb;
+}
+.tree-row.hovered {
+  background: var(--hover-soft);
+  box-shadow: inset 3px 0 var(--hover);
 }
 .tree-root {
   font-weight: 600;
@@ -995,6 +1002,11 @@ button {
 }
 .ctx-item:hover {
   background: var(--accent-soft);
+}
+.ctx-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line-soft);
 }
 .ctx-item.disabled {
   opacity: 0.4;

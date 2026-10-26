@@ -20,6 +20,10 @@ face: NameId,
  */
 body: NameId, 
 /**
+ * Whether its surface is a plane, so that a sketch can be placed on it.
+ */
+planar: boolean, 
+/**
  * Corner points of all triangles, each once: `x, y, z` per point.
  */
 positions: F32Buffer, 

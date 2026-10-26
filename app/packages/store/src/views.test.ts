@@ -11,6 +11,7 @@ function mesh(face: number, body: number): Revived<FaceMesh> {
   return {
     face,
     body,
+    planar: true,
     positions: empty,
     normals: empty,
     sideNormals: empty,

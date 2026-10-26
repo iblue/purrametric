@@ -142,7 +142,8 @@ const FEATURE_COMMANDS: readonly Command[] = [
     tip: 'tip.sketch',
     shortcut: key('s'),
     enabled: inModel,
-    run: ({ app, ui, state }) => openFeaturePage(app, ui, newSketch(state), null),
+    run: ({ app, ui, state, uiState }) =>
+      openFeaturePage(app, ui, newSketch(state, uiState.menu?.target ?? null), null),
   }),
   command({
     id: 'extrude',
@@ -592,3 +593,6 @@ export const FEATURE_MENU: readonly string[] = [
 
 /** The commands of the context menu of the 3D view, by mode. */
 export const VIEW_MENU: readonly string[] = ['fit', 'view.front', 'view.top', 'view.right', 'view.isometric'];
+
+/** The commands of the context menu of the 3D view opened on a base plane or a planar face of the model. */
+export const PLANE_MENU: readonly string[] = ['sketch', SEPARATOR, ...VIEW_MENU];

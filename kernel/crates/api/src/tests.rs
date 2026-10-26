@@ -249,6 +249,57 @@ fn a_rectangle_extrudes_into_a_block_of_six_faces() {
 }
 
 #[test]
+fn faces_tell_whether_they_are_planar() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    assert!(views[0].faces.iter().all(|face| face.planar));
+
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart);
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+    }));
+    ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+    });
+    ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [0.0, 0.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius: 5.0,
+                },
+                construction: false,
+            },
+        ],
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch));
+    let region = views[0].sketches[0].regions[0].name;
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+    }));
+    let planar = views[0].faces.iter().filter(|face| face.planar).count();
+    assert_eq!(
+        (views[0].faces.len(), planar),
+        (3, 2),
+        "a cylinder: two planar caps and a mantle"
+    );
+}
+
+#[test]
 fn every_name_a_reply_refers_to_is_sent_once() {
     let mut ui = Ui::new();
     let mut known = std::collections::BTreeSet::new();

@@ -1,6 +1,6 @@
-// The context menu: commands at the pointer, disabled where they do not apply. A click outside closes it.
+// The context menu: commands at the pointer in groups, disabled where they do not apply. A click outside closes it.
 import { shortcutText } from '../commands/command';
-import { commandById } from '../commands/registry';
+import { commandById, SEPARATOR } from '../commands/registry';
 import { useUiContext } from '../context';
 import { Icon } from '../icons';
 import { useCommandContext } from './use-commands';
@@ -22,7 +22,11 @@ export function ContextMenu() {
         style={{ left: menu.at.x, top: menu.at.y }}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        {menu.commands.map((id) => {
+        {menu.commands.map((id, i) => {
+          if (id === SEPARATOR) {
+            // oxlint-disable-next-line react/no-array-index-key
+            return <div key={`separator-${i}`} className="ctx-sep" role="separator" />;
+          }
           const command = commandById(id);
           const enabled = command.enabled(context);
           return (

@@ -67,6 +67,8 @@ pub struct FaceMesh {
     pub face: NameId,
     /// The body the face belongs to.
     pub body: NameId,
+    /// Whether its surface is a plane, so that a sketch can be placed on it.
+    pub planar: bool,
     /// Corner points of all triangles, each once: `x, y, z` per point.
     pub positions: F32Buffer,
     /// The face's normal at each point, out of the material: `x, y, z` per point.

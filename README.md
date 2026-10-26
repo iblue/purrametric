@@ -14,6 +14,7 @@ Implementiert ist der erste durchgehende Weg:
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
   - Ursprung (im Modell und im offenen Sketch, im HUD ein- und ausblendbar) und ein Achsenkreuz X/Y/Z unten links.
+  - Hover verbindet 3D-Ansicht und Feature-Baum: Ein Objekt unter dem Zeiger leuchtet auch im Baum auf (die Features, die es erzeugt haben, und sein Body), eine Zeile im Baum lässt ihre Faces bzw. die Kurven und Regionen ihres Sketches aufleuchten. Ein Rechtsklick auf eine Basisebene oder eine planare Face bietet einen Sketch darauf an.
   - Im Sketcher rasten Punkte am Ursprung ein; Coincident, Midpoint und Concentric verbinden Objekte (z. B. einen Kreismittelpunkt mit dem Ursprung).
   - Smart Dimension (Taste D): ein oder zwei Objekte wählen; der Kernel bietet die möglichen Bemaßungen an, der Zeiger wählt horizontal, vertikal oder ausgerichtet bzw. den Winkelsektor; ein Klick setzt die Bemaßung, der Editor nimmt Ausdrücke mit Einheiten (`2*(10+5)`, `1in`, `90-30deg`).
   - Beschriftungen von Bemaßungen und ganze Entities lassen sich ziehen (eine Linie verschiebt sich, ein Kreis oder Bogen ändert den Radius).

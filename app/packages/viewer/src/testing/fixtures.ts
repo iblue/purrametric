@@ -39,6 +39,7 @@ export function quadFace(names: QuadNames, corners: readonly [Vec3, Vec3, Vec3, 
   return {
     face: names.face,
     body: names.body,
+    planar: true,
     positions: Float32Array.from(corners.flat()),
     normals: Float32Array.from([n, n, n, n].flat()),
     sideNormals: Float32Array.from(Array.from({ length: triangles.length }, () => n).flat()),

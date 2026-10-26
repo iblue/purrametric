@@ -1,0 +1,190 @@
+import type { FaceMesh, FeatureView, NameNode, PartView, Revived } from '@purrametric/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
+import { MODEL_MODE } from './mode';
+import { addNames, EMPTY_NAMES } from './names';
+import { composeView, EMPTY_VIEW, EMPTY_VIEWS } from './views';
+
+const SKETCH = 1;
+const LINE = 2;
+const EXTRUDE_1 = 3;
+const SIDE = 4;
+const END = 5;
+const EDGE = 6;
+const VERTEX = 7;
+const MERGED = 8;
+const LINKED = 9;
+const EXTRUDE_2 = 10;
+const BODY_1 = 11;
+const REGION = 12;
+const OTHER_SIDE = 13;
+const SHARED_EDGE = 14;
+const BODY_2 = 15;
+const UNKNOWN = 99;
+
+const NODES: NameNode[] = [
+  { id: SKETCH, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
+  { id: LINE, body: { type: 'numbered', owner: SKETCH, kind: 'Line', number: 1 } },
+  { id: EXTRUDE_1, body: { type: 'numbered', owner: null, kind: 'Extrude', number: 1 } },
+  { id: SIDE, body: { type: 'created', creator: EXTRUDE_1, role: 'Side', sources: [LINE] } },
+  { id: END, body: { type: 'created', creator: EXTRUDE_1, role: 'End', sources: [REGION] } },
+  { id: EDGE, body: { type: 'edge', faces: [SIDE, END] } },
+  { id: VERTEX, body: { type: 'vertex', around: [SIDE, END] } },
+  { id: MERGED, body: { type: 'merged', parts: [SIDE, END] } },
+  {
+    id: LINKED,
+    body: {
+      type: 'linked',
+      base: END,
+      link: {
+        kind: 'Piece',
+        feature: EXTRUDE_2,
+        evidence: { kind: 'Stored', names: [], numbers: [] },
+        ambiguous: false,
+      },
+    },
+  },
+  { id: EXTRUDE_2, body: { type: 'numbered', owner: null, kind: 'Extrude', number: 2 } },
+  { id: BODY_1, body: { type: 'created', creator: EXTRUDE_1, role: 'Body', sources: [] } },
+  { id: REGION, body: { type: 'created', creator: SKETCH, role: 'Region', sources: [] } },
+  { id: OTHER_SIDE, body: { type: 'created', creator: EXTRUDE_2, role: 'Side', sources: [] } },
+  { id: SHARED_EDGE, body: { type: 'edge', faces: [SIDE, OTHER_SIDE] } },
+];
+
+const TABLE = addNames(EMPTY_NAMES, NODES);
+
+/** A face mesh without triangles, with the given edges and vertices; hover never looks at the points. */
+function mesh(face: number, body: number, edges: readonly number[], vertices: readonly number[]): Revived<FaceMesh> {
+  const empty = new Float32Array(0);
+  return {
+    face,
+    body,
+    planar: true,
+    positions: empty,
+    normals: empty,
+    sideNormals: empty,
+    triangles: new Uint32Array(0),
+    edges: edges.map((edge) => ({ edge, indices: new Uint32Array(0), tangents: empty, curvatures: empty })),
+    vertices: vertices.map((vertex) => ({ vertex, index: 0 })),
+  };
+}
+
+/** Two bodies touching along an edge, and the sketch the first was extruded from. */
+const VIEW = composeView(EMPTY_VIEW, {
+  kind: 'Main',
+  reset: true,
+  bodies: [
+    { name: BODY_1, solid: true, faces: [SIDE, END] },
+    { name: BODY_2, solid: true, faces: [OTHER_SIDE] },
+  ],
+  faces: [
+    mesh(SIDE, BODY_1, [EDGE, SHARED_EDGE], [VERTEX]),
+    mesh(END, BODY_1, [EDGE], [VERTEX]),
+    mesh(OTHER_SIDE, BODY_2, [SHARED_EDGE], []),
+  ],
+  removedFaces: [],
+  sketches: [
+    {
+      feature: SKETCH,
+      frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+      curves: [{ entity: LINE, polyline: new Float32Array(0) }],
+      regions: [{ name: REGION, positions: new Float32Array(0), triangles: new Uint32Array(0) }],
+    },
+  ],
+});
+
+function feature(name: number): Revived<FeatureView> {
+  return {
+    name,
+    spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
+    suppressed: false,
+    hidden: false,
+    status: { type: 'ok' },
+  };
+}
+
+const PART: Revived<PartView> = {
+  features: [SKETCH, EXTRUDE_1, EXTRUDE_2].map(feature),
+  rollback: 3,
+  canUndo: false,
+  canRedo: false,
+};
+
+function source(hover: number | null): HoverSource {
+  return { hover, views: { ...EMPTY_VIEWS, Main: VIEW }, part: PART, mode: MODEL_MODE, names: TABLE };
+}
+
+describe('makersOf', () => {
+  it('is a feature itself for a feature, and the owner for a numbered object', () => {
+    expect([...makersOf(TABLE, EXTRUDE_1)]).toEqual([EXTRUDE_1]);
+    expect([...makersOf(TABLE, LINE)]).toEqual([SKETCH]);
+  });
+
+  it('follows the creator but not the sources', () => {
+    expect([...makersOf(TABLE, SIDE)]).toEqual([EXTRUDE_1]);
+    expect([...makersOf(TABLE, REGION)]).toEqual([SKETCH]);
+  });
+
+  it('follows faces, objects around, parts, the base and the feature of a link', () => {
+    expect([...makersOf(TABLE, EDGE)]).toEqual([EXTRUDE_1]);
+    expect([...makersOf(TABLE, VERTEX)]).toEqual([EXTRUDE_1]);
+    expect([...makersOf(TABLE, MERGED)]).toEqual([EXTRUDE_1]);
+    expect(new Set(makersOf(TABLE, SHARED_EDGE))).toEqual(new Set([EXTRUDE_1, EXTRUDE_2]));
+    expect(new Set(makersOf(TABLE, LINKED))).toEqual(new Set([EXTRUDE_1, EXTRUDE_2]));
+  });
+
+  it('has none for a name missing from the table', () => {
+    expect(makersOf(TABLE, UNKNOWN).size).toBe(0);
+  });
+});
+
+describe('bodiesOf', () => {
+  it('finds a body itself, the body of a face, and the bodies an edge or a vertex bounds', () => {
+    expect([...bodiesOf(VIEW, BODY_2)]).toEqual([BODY_2]);
+    expect([...bodiesOf(VIEW, END)]).toEqual([BODY_1]);
+    expect([...bodiesOf(VIEW, VERTEX)]).toEqual([BODY_1]);
+    expect(new Set(bodiesOf(VIEW, SHARED_EDGE))).toEqual(new Set([BODY_1, BODY_2]));
+  });
+
+  it('finds none for anything else', () => {
+    expect(bodiesOf(VIEW, EXTRUDE_1).size).toBe(0);
+    expect(bodiesOf(VIEW, UNKNOWN).size).toBe(0);
+  });
+});
+
+describe('hoveredObjects', () => {
+  it('is nothing without a hover, and an object of the model as itself', () => {
+    expect(hoveredObjects(source(null))).toEqual([]);
+    expect(hoveredObjects(source(EDGE))).toEqual([EDGE]);
+  });
+
+  it('is the faces of a body', () => {
+    expect(hoveredObjects(source(BODY_1))).toEqual([SIDE, END]);
+  });
+
+  it('is the faces a feature made, and the curves and regions of a sketch', () => {
+    expect(hoveredObjects(source(EXTRUDE_1))).toEqual([SIDE, END]);
+    expect(hoveredObjects(source(EXTRUDE_2))).toEqual([OTHER_SIDE]);
+    expect(hoveredObjects(source(SKETCH))).toEqual([LINE, REGION]);
+  });
+});
+
+describe('hoveredRows', () => {
+  it('is nothing without a hover', () => {
+    expect(hoveredRows(source(null)).size).toBe(0);
+  });
+
+  it('is the features that made the object and the bodies it belongs to', () => {
+    expect(hoveredRows(source(SIDE))).toEqual(new Set([EXTRUDE_1, BODY_1]));
+    expect(hoveredRows(source(SHARED_EDGE))).toEqual(new Set([EXTRUDE_1, EXTRUDE_2, BODY_1, BODY_2]));
+    expect(hoveredRows(source(LINE))).toEqual(new Set([SKETCH]));
+  });
+
+  it('is a hovered feature or body itself', () => {
+    expect(hoveredRows(source(EXTRUDE_2))).toEqual(new Set([EXTRUDE_2]));
+    expect(hoveredRows(source(BODY_2))).toEqual(new Set([BODY_2]));
+    // A body named by the feature that created it lights that feature up as well.
+    expect(hoveredRows(source(BODY_1))).toEqual(new Set([EXTRUDE_1, BODY_1]));
+  });
+});
