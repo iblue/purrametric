@@ -1,0 +1,1336 @@
+//! The kernel's file format of a part, and the reproduction file of a bug.
+//!
+//! A part file is JSON:
+//!
+//! ```text
+//! { "format": "purrametric-part", "version": 1,
+//!   "names":    [node, …]        every name once, embedded names as indices into this table, before the names that
+//!                                embed them
+//!   "groups":   [group, …]       the split groups of links, each once, as indices from the links
+//!   "counters": [{kind, next}]   the next number of every kind of feature that has drawn one
+//!   "features": [feature, …]     the features with their parameters, references and sketches, names as indices
+//!   "rollback": n }              the number of features before the rollback marker
+//! ```
+//!
+//! The truth of a part is its list of features, so the file holds only that; the states are computed again when
+//! the file is opened, bit for bit the same thanks to determinism. Tokens are stored as their fixed values
+//! ([`Token::value`]), which never change; the variants of this module's types are stored by their names, which are
+//! the file's own and do not follow renamings in the kernel. Hashes of names are computed again when they are read.
+//!
+//! Content a kernel did not write may also break preconditions this module does not check (e.g. a dimension out of
+//! its range); the boundary of the request reports that as an internal error and the session stays as it was.
+//!
+//! Rejected: storing the edits that built each sketch instead of its content (numbers of deleted objects would be
+//! drawn again, so names would differ); a binary format (the file is small, and JSON can be read and compared by
+//! developers); names as text (the text of a name is not unique and cannot be parsed back).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pm_arena::PersistentMap;
+use pm_features::{
+    BasePlane, BugFile, EndCondition, EntityKind, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, Part,
+    Reference, SketchFeature, SketchPlacement,
+};
+use pm_naming::{
+    Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, RegionSide, SplitGroup, Token,
+};
+use pm_numerics::{Box3, Vec3};
+use pm_sketch::{
+    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentEntity, ContentPoint, EntityGeometry,
+    GeometricConstraint as G, LineEntity, PointEntity, Sketch, SketchContent, ValueConstraint as V,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::errors::Refusal;
+
+/// The value of `format` in a part file, so that another JSON file is recognised as none.
+pub const PART_FORMAT: &str = "purrametric-part";
+
+/// The value of `format` in a reproduction file of a bug.
+pub const BUG_FORMAT: &str = "purrametric-bug";
+
+/// The version of the file format, counted up with every change an older kernel could misread. Files of another
+/// version are refused.
+pub const FILE_VERSION: u32 = 1;
+
+/// The index of a name in the table of a file.
+type NameIndex = u32;
+
+/// A part file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PartFile {
+    format: String,
+    version: u32,
+    names: Vec<NodeFile>,
+    groups: Vec<GroupFile>,
+    counters: Vec<CounterFile>,
+    features: Vec<FeatureFile>,
+    rollback: usize,
+}
+
+/// The next number of a kind.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CounterFile {
+    kind: u16,
+    next: u32,
+}
+
+/// A node of a name.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum NodeFile {
+    Numbered {
+        owner: Option<NameIndex>,
+        kind: u16,
+        number: u32,
+    },
+    Created {
+        creator: NameIndex,
+        role: u16,
+        sources: Vec<NameIndex>,
+    },
+    Edge {
+        faces: Vec<NameIndex>,
+    },
+    Vertex {
+        around: Vec<NameIndex>,
+    },
+    Merged {
+        parts: Vec<NameIndex>,
+    },
+    Linked {
+        base: NameIndex,
+        link: LinkFile,
+    },
+}
+
+/// A link.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LinkFile {
+    kind: LinkKindFile,
+    feature: NameIndex,
+    key: KeyFile,
+    group: Option<u32>,
+}
+
+/// The kind of a link.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum LinkKindFile {
+    Piece,
+    Twin,
+}
+
+/// A key of a link.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeyFile {
+    evidence: EvidenceFile,
+    rank: u32,
+    ambiguous: bool,
+}
+
+/// The evidence of a key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum EvidenceFile {
+    Stored { numbers: Vec<u32> },
+    Bounded { bounds: Vec<BoundFile> },
+    Around { names: Vec<NameIndex> },
+}
+
+/// A bound of a region.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BoundFile {
+    entity: NameIndex,
+    side: SideFile,
+}
+
+/// The side of a bound.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum SideFile {
+    Left,
+    Right,
+}
+
+/// A split group: the keys and boxes of its members; an empty box is `null`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GroupFile {
+    keys: Vec<KeyFile>,
+    boxes: Vec<Option<[[f64; 3]; 2]>>,
+}
+
+/// A feature.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum FeatureFile {
+    Sketch {
+        name: NameIndex,
+        suppressed: bool,
+        placement: PlacementFile,
+        flip: bool,
+        sketch: SketchFile,
+    },
+    Extrude {
+        name: NameIndex,
+        suppressed: bool,
+        regions: Vec<ReferenceFile>,
+        extent: ExtentFile,
+        flip: bool,
+        operation: OperationFile,
+    },
+}
+
+/// A reference.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReferenceFile {
+    kind: KindFile,
+    name: NameIndex,
+}
+
+/// The kind of object a reference points at.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum KindFile {
+    Body,
+    Face,
+    Edge,
+    Vertex,
+    Sketch,
+    SketchEntity,
+    Region,
+}
+
+/// Where a sketch lies.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PlacementFile {
+    Base { plane: PlaneFile },
+    OnFace { face: ReferenceFile },
+}
+
+/// A base plane.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum PlaneFile {
+    Top,
+    Front,
+    Right,
+}
+
+/// How far an extrusion goes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ExtentFile {
+    OneSide { end: EndFile },
+    TwoSides { first: EndFile, second: EndFile },
+    Symmetric { length: f64 },
+}
+
+/// Where one side of an extrusion ends.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum EndFile {
+    Blind { length: f64 },
+    UpToVertex { vertex: ReferenceFile },
+}
+
+/// What happens to the bodies of an extrusion.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum OperationFile {
+    NewBody,
+}
+
+/// The content of a sketch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SketchFile {
+    counters: Vec<CounterFile>,
+    next_piece: u32,
+    points: Vec<PointFile>,
+    entities: Vec<EntityFile>,
+    constraints: Vec<ConstraintFile>,
+}
+
+/// A point of a sketch, at (x, y) in its plane.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PointFile {
+    name: NameIndex,
+    position: [f64; 2],
+}
+
+/// An entity of a sketch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EntityFile {
+    name: NameIndex,
+    geometry: GeometryFile,
+    construction: bool,
+}
+
+/// The kind of an entity on its points.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum GeometryFile {
+    Point {
+        point: NameIndex,
+    },
+    Line {
+        start: NameIndex,
+        end: NameIndex,
+    },
+    Circle {
+        center: NameIndex,
+        radius: f64,
+    },
+    Arc {
+        center: NameIndex,
+        start: NameIndex,
+        mid: NameIndex,
+        end: NameIndex,
+    },
+}
+
+/// A constraint of a sketch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConstraintFile {
+    name: NameIndex,
+    condition: ConditionFile,
+}
+
+/// The condition of a constraint, one variant per constraint of the kernel's sketch, on indices of names.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ConditionFile {
+    HorizontalLine {
+        line: NameIndex,
+    },
+    HorizontalPoints {
+        a: NameIndex,
+        b: NameIndex,
+    },
+    VerticalLine {
+        line: NameIndex,
+    },
+    VerticalPoints {
+        a: NameIndex,
+        b: NameIndex,
+    },
+    Parallel {
+        line_a: NameIndex,
+        line_b: NameIndex,
+    },
+    Perpendicular {
+        line_a: NameIndex,
+        line_b: NameIndex,
+    },
+    Collinear {
+        line_a: NameIndex,
+        line_b: NameIndex,
+    },
+    Tangent {
+        curve_a: NameIndex,
+        curve_b: NameIndex,
+    },
+    CurvatureContinuous {
+        curve_a: NameIndex,
+        curve_b: NameIndex,
+    },
+    G3 {
+        curve_a: NameIndex,
+        curve_b: NameIndex,
+    },
+    Concentric {
+        a: NameIndex,
+        b: NameIndex,
+    },
+    EqualLength {
+        line_a: NameIndex,
+        line_b: NameIndex,
+    },
+    EqualRadius {
+        a: NameIndex,
+        b: NameIndex,
+    },
+    Midpoint {
+        point: NameIndex,
+        line: NameIndex,
+    },
+    Symmetric {
+        a: NameIndex,
+        b: NameIndex,
+        line: NameIndex,
+    },
+    PointOnCurve {
+        point: NameIndex,
+        curve: NameIndex,
+    },
+    Fix {
+        point: NameIndex,
+    },
+    PointPointDistance {
+        a: NameIndex,
+        b: NameIndex,
+        value: f64,
+    },
+    PointLineDistance {
+        point: NameIndex,
+        line: NameIndex,
+        value: f64,
+    },
+    LineLineDistance {
+        line_a: NameIndex,
+        line_b: NameIndex,
+        value: f64,
+    },
+    HorizontalDistance {
+        a: NameIndex,
+        b: NameIndex,
+        value: f64,
+    },
+    VerticalDistance {
+        a: NameIndex,
+        b: NameIndex,
+        value: f64,
+    },
+    Angle {
+        line_a: NameIndex,
+        line_b: NameIndex,
+        value: f64,
+    },
+    Radius {
+        circle: NameIndex,
+        value: f64,
+    },
+    Diameter {
+        circle: NameIndex,
+        value: f64,
+    },
+    ArcAngle {
+        arc: NameIndex,
+        value: f64,
+    },
+}
+
+/// A reproduction file of a bug: everything to build the model from the start and run the failed feature again.
+/// The input state of the feature is not stored: it is computed bit for bit the same from the features before.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BugFileJson {
+    format: &'static str,
+    version: u32,
+    kernel: String,
+    feature: usize,
+    kind: String,
+    module: Option<&'static str>,
+    objects: Vec<String>,
+    detail: String,
+    part: PartFile,
+}
+
+/// The content of a part file for the features of `part`.
+///
+/// # Cost
+/// O(features + objects of their sketches + nodes of their names).
+pub fn write_part(part: &Part) -> String {
+    let file = part_file(part.features(), part.rollback(), part.counters());
+    serde_json::to_string(&file).expect("a part file serializes to JSON")
+}
+
+/// The content of the reproduction file of a bug: the part up to and with the failed feature, which feature, what
+/// kind of bug, where in the kernel, the objects it named (as text, for developers) and the detail with place and
+/// stack. Opening its `part` as a part file regenerates up to the bug.
+///
+/// # Cost
+/// As [`write_part`].
+pub fn write_bug(file: &BugFile) -> String {
+    let mut counters = NameCounters::new();
+    for feature in &file.features {
+        if let NameBody::Numbered { kind, number, .. } = feature.name().body() {
+            counters.raise(*kind, number.saturating_add(1));
+        }
+    }
+    let json = BugFileJson {
+        format: BUG_FORMAT,
+        version: FILE_VERSION,
+        kernel: file.version.clone(),
+        feature: file.feature,
+        kind: format!("{:?}", file.payload.kind),
+        module: file.payload.module.map(|m| m.name()),
+        objects: file.payload.objects.iter().map(Name::to_text).collect(),
+        detail: file.payload.detail.clone(),
+        part: part_file(&file.features, (file.feature + 1).min(file.features.len()), &counters),
+    };
+    serde_json::to_string_pretty(&json).expect("a bug file serializes to JSON")
+}
+
+/// The file of a list of features.
+fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters) -> PartFile {
+    let mut table = NameWriter::default();
+    let features = features.iter().map(|f| feature_file(f, &mut table)).collect();
+    PartFile {
+        format: PART_FORMAT.to_string(),
+        version: FILE_VERSION,
+        names: table.nodes,
+        groups: table.groups,
+        counters: counter_files(counters),
+        features,
+        rollback,
+    }
+}
+
+/// The counters that have drawn a number, in the order of the tokens.
+fn counter_files(counters: &NameCounters) -> Vec<CounterFile> {
+    Token::ALL
+        .iter()
+        .filter(|&&t| counters.peek(t) > FIRST_NUMBER)
+        .map(|&t| CounterFile {
+            kind: t.value(),
+            next: counters.peek(t),
+        })
+        .collect()
+}
+
+/// The table of names of a file being written.
+///
+/// Invariant: `index` holds the index of every node in `nodes`, `groups_at` the index of every group in `groups` by
+/// the address of its shared value (the same group is shared by all links of its members).
+#[derive(Default)]
+struct NameWriter {
+    nodes: Vec<NodeFile>,
+    index: PersistentMap<Name, NameIndex>,
+    groups: Vec<GroupFile>,
+    groups_at: BTreeMap<usize, u32>,
+}
+
+impl NameWriter {
+    /// The index of a name, writing its node after those of its embedded names if it has none yet.
+    fn name(&mut self, name: &Name) -> NameIndex {
+        if let Some(&i) = self.index.get(name) {
+            return i;
+        }
+        let node = match name.body() {
+            NameBody::Numbered { owner, kind, number } => NodeFile::Numbered {
+                owner: owner.as_ref().map(|o| self.name(o)),
+                kind: kind.value(),
+                number: *number,
+            },
+            NameBody::Created { creator, role, sources } => NodeFile::Created {
+                creator: self.name(creator),
+                role: role.value(),
+                sources: self.names(sources),
+            },
+            NameBody::Edge { faces } => NodeFile::Edge {
+                faces: self.names(faces),
+            },
+            NameBody::Vertex { around } => NodeFile::Vertex {
+                around: self.names(around),
+            },
+            NameBody::Merged { parts } => NodeFile::Merged {
+                parts: self.names(parts),
+            },
+            NameBody::Linked { base, link } => NodeFile::Linked {
+                base: self.name(base),
+                link: LinkFile {
+                    kind: match link.kind {
+                        LinkKind::Piece => LinkKindFile::Piece,
+                        LinkKind::Twin => LinkKindFile::Twin,
+                    },
+                    feature: self.name(&link.feature),
+                    key: self.key(&link.key),
+                    group: link.group.as_ref().map(|g| self.group(g)),
+                },
+            },
+        };
+        let i = u32::try_from(self.nodes.len()).expect("a file has fewer than u32::MAX names");
+        self.nodes.push(node);
+        self.index.set(name.clone(), i);
+        i
+    }
+
+    /// The indices of names.
+    fn names(&mut self, names: &[Name]) -> Vec<NameIndex> {
+        names.iter().map(|n| self.name(n)).collect()
+    }
+
+    /// A key.
+    fn key(&mut self, key: &Key) -> KeyFile {
+        KeyFile {
+            evidence: match &key.evidence {
+                Evidence::Stored(numbers) => EvidenceFile::Stored {
+                    numbers: numbers.clone(),
+                },
+                Evidence::Bounded(bounds) => EvidenceFile::Bounded {
+                    bounds: bounds
+                        .iter()
+                        .map(|b| BoundFile {
+                            entity: self.name(&b.entity),
+                            side: match b.side {
+                                RegionSide::Left => SideFile::Left,
+                                RegionSide::Right => SideFile::Right,
+                            },
+                        })
+                        .collect(),
+                },
+                Evidence::Around(names) => EvidenceFile::Around {
+                    names: self.names(names),
+                },
+            },
+            rank: key.rank,
+            ambiguous: key.ambiguous,
+        }
+    }
+
+    /// The index of a group, writing it after the names of its keys if it has none yet.
+    fn group(&mut self, group: &Arc<SplitGroup>) -> u32 {
+        let address = Arc::as_ptr(group) as usize;
+        if let Some(&i) = self.groups_at.get(&address) {
+            return i;
+        }
+        let file = GroupFile {
+            keys: group.keys.iter().map(|k| self.key(k)).collect(),
+            boxes: group
+                .boxes
+                .iter()
+                .map(|b| (!b.is_empty()).then(|| [vec3(b.min), vec3(b.max)]))
+                .collect(),
+        };
+        let i = u32::try_from(self.groups.len()).expect("a file has fewer than u32::MAX groups");
+        self.groups.push(file);
+        self.groups_at.insert(address, i);
+        i
+    }
+}
+
+/// A vector as an array.
+fn vec3(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+/// The file form of a feature.
+fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
+    let reference = |r: &Reference, table: &mut NameWriter| ReferenceFile {
+        kind: kind_file(r.kind()),
+        name: table.name(r.name()),
+    };
+    match feature {
+        Feature::Sketch(f) => FeatureFile::Sketch {
+            name: table.name(f.name()),
+            suppressed: f.is_suppressed(),
+            placement: match f.placement() {
+                SketchPlacement::Base(plane) => PlacementFile::Base {
+                    plane: match plane {
+                        BasePlane::Top => PlaneFile::Top,
+                        BasePlane::Front => PlaneFile::Front,
+                        BasePlane::Right => PlaneFile::Right,
+                    },
+                },
+                SketchPlacement::OnFace(face) => PlacementFile::OnFace {
+                    face: reference(face, table),
+                },
+            },
+            flip: f.flip(),
+            sketch: sketch_file(f.sketch(), table),
+        },
+        Feature::Extrude(f) => {
+            let end = |end: &EndCondition, table: &mut NameWriter| match end {
+                EndCondition::Blind(length) => EndFile::Blind { length: *length },
+                EndCondition::UpToVertex(vertex) => EndFile::UpToVertex {
+                    vertex: reference(vertex, table),
+                },
+            };
+            FeatureFile::Extrude {
+                name: table.name(f.name()),
+                suppressed: f.is_suppressed(),
+                regions: f.regions().iter().map(|r| reference(r, table)).collect(),
+                extent: match f.extent() {
+                    ExtrudeExtent::OneSide(e) => ExtentFile::OneSide { end: end(e, table) },
+                    ExtrudeExtent::TwoSides { first, second } => ExtentFile::TwoSides {
+                        first: end(first, table),
+                        second: end(second, table),
+                    },
+                    ExtrudeExtent::Symmetric(length) => ExtentFile::Symmetric { length: *length },
+                },
+                flip: f.flip(),
+                operation: match f.operation() {
+                    ExtrudeOperation::NewBody => OperationFile::NewBody,
+                },
+            }
+        }
+    }
+}
+
+/// The file form of a kind of reference.
+fn kind_file(kind: EntityKind) -> KindFile {
+    match kind {
+        EntityKind::Body => KindFile::Body,
+        EntityKind::Face => KindFile::Face,
+        EntityKind::Edge => KindFile::Edge,
+        EntityKind::Vertex => KindFile::Vertex,
+        EntityKind::Sketch => KindFile::Sketch,
+        EntityKind::SketchEntity => KindFile::SketchEntity,
+        EntityKind::Region => KindFile::Region,
+    }
+}
+
+/// The file form of the content of a sketch.
+fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
+    let content = sketch.content();
+    SketchFile {
+        counters: counter_files(&content.counters),
+        next_piece: content.next_piece,
+        points: content
+            .points
+            .iter()
+            .map(|p| PointFile {
+                name: table.name(&p.name),
+                position: [p.position.x, p.position.y],
+            })
+            .collect(),
+        entities: content
+            .entities
+            .iter()
+            .map(|e| EntityFile {
+                name: table.name(&e.name),
+                geometry: match &e.geometry {
+                    EntityGeometry::Point(p) => GeometryFile::Point {
+                        point: table.name(&p.point),
+                    },
+                    EntityGeometry::Line(l) => GeometryFile::Line {
+                        start: table.name(&l.start),
+                        end: table.name(&l.end),
+                    },
+                    EntityGeometry::Circle(c) => GeometryFile::Circle {
+                        center: table.name(&c.center),
+                        radius: c.radius,
+                    },
+                    EntityGeometry::Arc(a) => GeometryFile::Arc {
+                        center: table.name(&a.center),
+                        start: table.name(&a.start),
+                        mid: table.name(&a.mid),
+                        end: table.name(&a.end),
+                    },
+                },
+                construction: e.construction,
+            })
+            .collect(),
+        constraints: content
+            .constraints
+            .iter()
+            .map(|c| ConstraintFile {
+                name: table.name(&c.name),
+                condition: condition_file(&c.constraint, &mut |n| table.name(n)),
+            })
+            .collect(),
+    }
+}
+
+/// The file form of a condition.
+fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameIndex) -> ConditionFile {
+    use ConditionFile as F;
+    match c {
+        Constraint::Geometric(g) => match g {
+            G::HorizontalLine { line } => F::HorizontalLine { line: r(line) },
+            G::HorizontalPoints { a, b } => F::HorizontalPoints { a: r(a), b: r(b) },
+            G::VerticalLine { line } => F::VerticalLine { line: r(line) },
+            G::VerticalPoints { a, b } => F::VerticalPoints { a: r(a), b: r(b) },
+            G::Parallel { line_a, line_b } => F::Parallel {
+                line_a: r(line_a),
+                line_b: r(line_b),
+            },
+            G::Perpendicular { line_a, line_b } => F::Perpendicular {
+                line_a: r(line_a),
+                line_b: r(line_b),
+            },
+            G::Collinear { line_a, line_b } => F::Collinear {
+                line_a: r(line_a),
+                line_b: r(line_b),
+            },
+            G::Tangent { curve_a, curve_b } => F::Tangent {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
+            },
+            G::CurvatureContinuous { curve_a, curve_b } => F::CurvatureContinuous {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
+            },
+            G::G3 { curve_a, curve_b } => F::G3 {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
+            },
+            G::Concentric { a, b } => F::Concentric { a: r(a), b: r(b) },
+            G::EqualLength { line_a, line_b } => F::EqualLength {
+                line_a: r(line_a),
+                line_b: r(line_b),
+            },
+            G::EqualRadius { a, b } => F::EqualRadius { a: r(a), b: r(b) },
+            G::Midpoint { point, line } => F::Midpoint {
+                point: r(point),
+                line: r(line),
+            },
+            G::Symmetric { a, b, line } => F::Symmetric {
+                a: r(a),
+                b: r(b),
+                line: r(line),
+            },
+            G::PointOnCurve { point, curve } => F::PointOnCurve {
+                point: r(point),
+                curve: r(curve),
+            },
+            G::Fix { point } => F::Fix { point: r(point) },
+        },
+        Constraint::Value(v) => match v {
+            V::PointPointDistance { a, b, value } => F::PointPointDistance {
+                a: r(a),
+                b: r(b),
+                value: *value,
+            },
+            V::PointLineDistance { point, line, value } => F::PointLineDistance {
+                point: r(point),
+                line: r(line),
+                value: *value,
+            },
+            V::LineLineDistance { line_a, line_b, value } => F::LineLineDistance {
+                line_a: r(line_a),
+                line_b: r(line_b),
+                value: *value,
+            },
+            V::HorizontalDistance { a, b, value } => F::HorizontalDistance {
+                a: r(a),
+                b: r(b),
+                value: *value,
+            },
+            V::VerticalDistance { a, b, value } => F::VerticalDistance {
+                a: r(a),
+                b: r(b),
+                value: *value,
+            },
+            V::Angle { line_a, line_b, value } => F::Angle {
+                line_a: r(line_a),
+                line_b: r(line_b),
+                value: *value,
+            },
+            V::Radius { circle, value } => F::Radius {
+                circle: r(circle),
+                value: *value,
+            },
+            V::Diameter { circle, value } => F::Diameter {
+                circle: r(circle),
+                value: *value,
+            },
+            V::ArcAngle { arc, value } => F::ArcAngle {
+                arc: r(arc),
+                value: *value,
+            },
+        },
+    }
+}
+
+/// What a part file holds: the features, the rollback marker and the counters, ready for [`Part::restore`].
+pub struct OpenedPart {
+    /// The features with their parameters, references and sketches.
+    pub features: Vec<Feature>,
+    /// The number of features before the rollback marker.
+    pub rollback: usize,
+    /// The counters the numbers of the features were drawn from.
+    pub counters: NameCounters,
+}
+
+/// Reads a part file. Every check whose violation would break a precondition of the kernel is made here, so that a
+/// broken file is refused instead of aborting.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for content that is no part file of this version: invalid JSON, another format or
+/// version, an index that refers to nothing or to a later name, an unknown token, a set of the wrong size, two
+/// features or objects of a sketch with the same name, a feature number not below its counter, a marker outside the
+/// list, an extrusion without regions, or a sketch whose content does not build (see [`Sketch::from_content`]).
+///
+/// # Cost
+/// O(size of the file), plus one solve and analysis per sketch.
+pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
+    let file: PartFile = serde_json::from_str(content).map_err(|e| bad(format!("not a part file: {e}")))?;
+    if file.format != PART_FORMAT || file.version != FILE_VERSION {
+        return Err(bad(format!(
+            "a file of format {} version {}, not {PART_FORMAT} version {FILE_VERSION}",
+            file.format, file.version
+        )));
+    }
+    let mut reader = NameReader {
+        groups: &file.groups,
+        built_groups: vec![None; file.groups.len()],
+        names: Vec::with_capacity(file.names.len()),
+    };
+    for node in &file.names {
+        let name = reader.node(node)?;
+        reader.names.push(name);
+    }
+    let counters = counters(&file.counters)?;
+    let mut features = Vec::with_capacity(file.features.len());
+    for feature in &file.features {
+        let feature = reader.feature(feature)?;
+        if features.iter().any(|f: &Feature| f.name() == feature.name()) {
+            return Err(bad(format!("the feature {} occurs twice", feature.name().to_text())));
+        }
+        match feature.name().body() {
+            NameBody::Numbered {
+                owner: None,
+                kind,
+                number,
+            } if *kind == feature.kind() => {
+                if *number >= counters.peek(*kind) {
+                    return Err(bad(format!("{} lies above its counter", feature.name().to_text())));
+                }
+            }
+            _ => return Err(bad(format!("{} is no name of a feature", feature.name().to_text()))),
+        }
+        features.push(feature);
+    }
+    if file.rollback > features.len() {
+        return Err(bad(format!("the marker {} lies outside the list", file.rollback)));
+    }
+    Ok(OpenedPart {
+        features,
+        rollback: file.rollback,
+        counters,
+    })
+}
+
+/// A refusal of the file.
+fn bad(detail: String) -> Refusal {
+    Refusal::BadRequest(detail)
+}
+
+/// The counters of a file.
+fn counters(files: &[CounterFile]) -> Result<NameCounters, Refusal> {
+    let mut counters = NameCounters::new();
+    for c in files {
+        counters.raise(token(c.kind)?, c.next);
+    }
+    Ok(counters)
+}
+
+/// The token of a stored value.
+fn token(value: u16) -> Result<Token, Refusal> {
+    Token::from_value(value).ok_or_else(|| bad(format!("no token has the value {value}")))
+}
+
+/// The names of a file being read, in the order of the table, and its groups as far as they are built.
+struct NameReader<'f> {
+    groups: &'f [GroupFile],
+    built_groups: Vec<Option<Arc<SplitGroup>>>,
+    names: Vec<Name>,
+}
+
+impl NameReader<'_> {
+    /// The name at an index that was read before.
+    fn at(&self, i: NameIndex) -> Result<Name, Refusal> {
+        self.names
+            .get(i as usize)
+            .cloned()
+            .ok_or_else(|| bad(format!("name {i} is not in the table before it is used")))
+    }
+
+    /// The names at indices.
+    fn all(&self, indices: &[NameIndex]) -> Result<Vec<Name>, Refusal> {
+        indices.iter().map(|&i| self.at(i)).collect()
+    }
+
+    /// The name of a node.
+    fn node(&mut self, node: &NodeFile) -> Result<Name, Refusal> {
+        Ok(match node {
+            NodeFile::Numbered { owner, kind, number } => {
+                let owner = owner.map(|o| self.at(o)).transpose()?;
+                Name::numbered(owner, token(*kind)?, *number)
+            }
+            NodeFile::Created { creator, role, sources } => {
+                Name::created(self.at(*creator)?, token(*role)?, self.all(sources)?)
+            }
+            NodeFile::Edge { faces } => {
+                if !(1..=2).contains(&faces.len()) {
+                    return Err(bad(format!("an edge between {} faces", faces.len())));
+                }
+                Name::edge(self.all(faces)?)
+            }
+            NodeFile::Vertex { around } => {
+                if around.is_empty() {
+                    return Err(bad("a vertex with nothing around it".to_string()));
+                }
+                Name::vertex(self.all(around)?)
+            }
+            NodeFile::Merged { parts } => {
+                let mut parts = self.all(parts)?;
+                parts.sort();
+                parts.dedup();
+                if parts.len() < 2 || parts.iter().any(|p| matches!(p.body(), NameBody::Merged { .. })) {
+                    return Err(bad(
+                        "a merged name of fewer than two distinct unmerged parts".to_string()
+                    ));
+                }
+                Name::merged(parts)
+            }
+            NodeFile::Linked { base, link } => Name::linked(
+                self.at(*base)?,
+                Link {
+                    kind: match link.kind {
+                        LinkKindFile::Piece => LinkKind::Piece,
+                        LinkKindFile::Twin => LinkKind::Twin,
+                    },
+                    feature: self.at(link.feature)?,
+                    key: self.key(&link.key)?,
+                    group: link.group.map(|g| self.group(g)).transpose()?,
+                },
+            ),
+        })
+    }
+
+    /// A key.
+    fn key(&self, key: &KeyFile) -> Result<Key, Refusal> {
+        Ok(Key {
+            evidence: match &key.evidence {
+                EvidenceFile::Stored { numbers } => Evidence::Stored(numbers.clone()),
+                EvidenceFile::Bounded { bounds } => Evidence::bounded(
+                    bounds
+                        .iter()
+                        .map(|b| {
+                            Ok(Bound {
+                                entity: self.at(b.entity)?,
+                                side: match b.side {
+                                    SideFile::Left => RegionSide::Left,
+                                    SideFile::Right => RegionSide::Right,
+                                },
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
+                ),
+                EvidenceFile::Around { names } => Evidence::around(self.all(names)?),
+            },
+            rank: key.rank,
+            ambiguous: key.ambiguous,
+        })
+    }
+
+    /// The group at an index, built from the names read so far the first time it is used.
+    fn group(&mut self, g: u32) -> Result<Arc<SplitGroup>, Refusal> {
+        let i = g as usize;
+        let Some(file) = self.groups.get(i) else {
+            return Err(bad(format!("group {g} is not in the file")));
+        };
+        if let Some(built) = &self.built_groups[i] {
+            return Ok(built.clone());
+        }
+        if file.keys.len() != file.boxes.len() {
+            return Err(bad(format!("group {g} has not one box per key")));
+        }
+        let keys = file.keys.iter().map(|k| self.key(k)).collect::<Result<Vec<_>, _>>()?;
+        let mut boxes = Vec::with_capacity(file.boxes.len());
+        for b in &file.boxes {
+            boxes.push(match b {
+                None => Box3::empty(),
+                Some([min, max]) => {
+                    if (0..3).any(|k| min[k] > max[k]) {
+                        return Err(bad(format!("group {g} has a box with min above max")));
+                    }
+                    Box3::new(Vec3::new(min[0], min[1], min[2]), Vec3::new(max[0], max[1], max[2]))
+                }
+            });
+        }
+        let group = Arc::new(SplitGroup { keys, boxes });
+        self.built_groups[i] = Some(group.clone());
+        Ok(group)
+    }
+
+    /// A reference.
+    fn reference(&self, r: &ReferenceFile) -> Result<Reference, Refusal> {
+        let kind = match r.kind {
+            KindFile::Body => EntityKind::Body,
+            KindFile::Face => EntityKind::Face,
+            KindFile::Edge => EntityKind::Edge,
+            KindFile::Vertex => EntityKind::Vertex,
+            KindFile::Sketch => EntityKind::Sketch,
+            KindFile::SketchEntity => EntityKind::SketchEntity,
+            KindFile::Region => EntityKind::Region,
+        };
+        Ok(Reference::restore(kind, self.at(r.name)?))
+    }
+
+    /// An end condition.
+    fn end(&self, end: &EndFile) -> Result<EndCondition, Refusal> {
+        Ok(match end {
+            EndFile::Blind { length } => EndCondition::Blind(*length),
+            EndFile::UpToVertex { vertex } => EndCondition::UpToVertex(self.reference(vertex)?),
+        })
+    }
+
+    /// A feature.
+    fn feature(&self, feature: &FeatureFile) -> Result<Feature, Refusal> {
+        let mut built = match feature {
+            FeatureFile::Sketch {
+                name,
+                placement,
+                flip,
+                sketch,
+                ..
+            } => {
+                let name = self.at(*name)?;
+                let placement = match placement {
+                    PlacementFile::Base { plane } => SketchPlacement::Base(match plane {
+                        PlaneFile::Top => BasePlane::Top,
+                        PlaneFile::Front => BasePlane::Front,
+                        PlaneFile::Right => BasePlane::Right,
+                    }),
+                    PlacementFile::OnFace { face } => SketchPlacement::OnFace(self.reference(face)?),
+                };
+                let sketch = self.sketch(name.clone(), sketch)?;
+                Feature::Sketch(SketchFeature::new(name, placement, *flip, sketch))
+            }
+            FeatureFile::Extrude {
+                name,
+                regions,
+                extent,
+                flip,
+                operation,
+                ..
+            } => {
+                if regions.is_empty() {
+                    return Err(bad("an extrusion without regions".to_string()));
+                }
+                let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let extent = match extent {
+                    ExtentFile::OneSide { end } => ExtrudeExtent::OneSide(self.end(end)?),
+                    ExtentFile::TwoSides { first, second } => ExtrudeExtent::TwoSides {
+                        first: self.end(first)?,
+                        second: self.end(second)?,
+                    },
+                    ExtentFile::Symmetric { length } => ExtrudeExtent::Symmetric(*length),
+                };
+                let operation = match operation {
+                    OperationFile::NewBody => ExtrudeOperation::NewBody,
+                };
+                Feature::Extrude(ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, operation))
+            }
+        };
+        let (FeatureFile::Sketch { suppressed, .. } | FeatureFile::Extrude { suppressed, .. }) = feature;
+        built.set_suppressed(*suppressed);
+        Ok(built)
+    }
+
+    /// The sketch of a sketch feature named `name`, solved from its content. Its frame does not matter: the feature
+    /// places the sketch at every regeneration.
+    fn sketch(&self, name: Name, file: &SketchFile) -> Result<Sketch, Refusal> {
+        let mut seen = Vec::new();
+        let mut unique = |n: Name| -> Result<Name, Refusal> {
+            if seen.contains(&n) {
+                return Err(bad(format!("{} occurs twice in its sketch", n.to_text())));
+            }
+            seen.push(n.clone());
+            Ok(n)
+        };
+        let points = file
+            .points
+            .iter()
+            .map(|p| {
+                Ok(ContentPoint {
+                    name: unique(self.at(p.name)?)?,
+                    position: Vec3::new(p.position[0], p.position[1], 0.0),
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        let entities = file
+            .entities
+            .iter()
+            .map(|e| {
+                let r = |i: &NameIndex| self.at(*i);
+                Ok(ContentEntity {
+                    name: unique(self.at(e.name)?)?,
+                    geometry: match &e.geometry {
+                        GeometryFile::Point { point } => EntityGeometry::Point(PointEntity { point: r(point)? }),
+                        GeometryFile::Line { start, end } => EntityGeometry::Line(LineEntity {
+                            start: r(start)?,
+                            end: r(end)?,
+                        }),
+                        GeometryFile::Circle { center, radius } => EntityGeometry::Circle(CircleEntity {
+                            center: r(center)?,
+                            radius: *radius,
+                        }),
+                        GeometryFile::Arc {
+                            center,
+                            start,
+                            mid,
+                            end,
+                        } => EntityGeometry::Arc(ArcEntity {
+                            center: r(center)?,
+                            start: r(start)?,
+                            mid: r(mid)?,
+                            end: r(end)?,
+                        }),
+                    },
+                    construction: e.construction,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        let constraints = file
+            .constraints
+            .iter()
+            .map(|c| {
+                Ok(ContentConstraint {
+                    name: unique(self.at(c.name)?)?,
+                    constraint: self.condition(&c.condition)?,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        let content = SketchContent {
+            counters: counters(&file.counters)?,
+            next_piece: file.next_piece.max(FIRST_NUMBER),
+            points,
+            entities,
+            constraints,
+        };
+        Sketch::from_content(name, BasePlane::Top.frame(false), content)
+            .map_err(|e| bad(format!("a sketch does not build: {e:?}")))
+    }
+
+    /// A condition.
+    fn condition(&self, c: &ConditionFile) -> Result<Constraint<Name, Name>, Refusal> {
+        use ConditionFile as F;
+        let r = |i: &NameIndex| self.at(*i);
+        Ok(match c {
+            F::HorizontalLine { line } => Constraint::Geometric(G::HorizontalLine { line: r(line)? }),
+            F::HorizontalPoints { a, b } => Constraint::Geometric(G::HorizontalPoints { a: r(a)?, b: r(b)? }),
+            F::VerticalLine { line } => Constraint::Geometric(G::VerticalLine { line: r(line)? }),
+            F::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
+            F::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+            }),
+            F::Perpendicular { line_a, line_b } => Constraint::Geometric(G::Perpendicular {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+            }),
+            F::Collinear { line_a, line_b } => Constraint::Geometric(G::Collinear {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+            }),
+            F::Tangent { curve_a, curve_b } => Constraint::Geometric(G::Tangent {
+                curve_a: r(curve_a)?,
+                curve_b: r(curve_b)?,
+            }),
+            F::CurvatureContinuous { curve_a, curve_b } => Constraint::Geometric(G::CurvatureContinuous {
+                curve_a: r(curve_a)?,
+                curve_b: r(curve_b)?,
+            }),
+            F::G3 { curve_a, curve_b } => Constraint::Geometric(G::G3 {
+                curve_a: r(curve_a)?,
+                curve_b: r(curve_b)?,
+            }),
+            F::Concentric { a, b } => Constraint::Geometric(G::Concentric { a: r(a)?, b: r(b)? }),
+            F::EqualLength { line_a, line_b } => Constraint::Geometric(G::EqualLength {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+            }),
+            F::EqualRadius { a, b } => Constraint::Geometric(G::EqualRadius { a: r(a)?, b: r(b)? }),
+            F::Midpoint { point, line } => Constraint::Geometric(G::Midpoint {
+                point: r(point)?,
+                line: r(line)?,
+            }),
+            F::Symmetric { a, b, line } => Constraint::Geometric(G::Symmetric {
+                a: r(a)?,
+                b: r(b)?,
+                line: r(line)?,
+            }),
+            F::PointOnCurve { point, curve } => Constraint::Geometric(G::PointOnCurve {
+                point: r(point)?,
+                curve: r(curve)?,
+            }),
+            F::Fix { point } => Constraint::Geometric(G::Fix { point: r(point)? }),
+            F::PointPointDistance { a, b, value } => Constraint::Value(V::PointPointDistance {
+                a: r(a)?,
+                b: r(b)?,
+                value: *value,
+            }),
+            F::PointLineDistance { point, line, value } => Constraint::Value(V::PointLineDistance {
+                point: r(point)?,
+                line: r(line)?,
+                value: *value,
+            }),
+            F::LineLineDistance { line_a, line_b, value } => Constraint::Value(V::LineLineDistance {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+                value: *value,
+            }),
+            F::HorizontalDistance { a, b, value } => Constraint::Value(V::HorizontalDistance {
+                a: r(a)?,
+                b: r(b)?,
+                value: *value,
+            }),
+            F::VerticalDistance { a, b, value } => Constraint::Value(V::VerticalDistance {
+                a: r(a)?,
+                b: r(b)?,
+                value: *value,
+            }),
+            F::Angle { line_a, line_b, value } => Constraint::Value(V::Angle {
+                line_a: r(line_a)?,
+                line_b: r(line_b)?,
+                value: *value,
+            }),
+            F::Radius { circle, value } => Constraint::Value(V::Radius {
+                circle: r(circle)?,
+                value: *value,
+            }),
+            F::Diameter { circle, value } => Constraint::Value(V::Diameter {
+                circle: r(circle)?,
+                value: *value,
+            }),
+            F::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
+                arc: r(arc)?,
+                value: *value,
+            }),
+        })
+    }
+}

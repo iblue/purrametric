@@ -1,0 +1,473 @@
+//! The errors of the kernel on the wire: the one mapping of every error enum to an [`ErrorView`], and the requests a
+//! session refuses as a whole ([`Refusal`]) to a [`RequestError`].
+//!
+//! # The code
+//!
+//! The code of an error is the path of its variants, outer to inner, joined by dots: each enum appends the name of
+//! its variant and the enum inside it continues the path. The first segment names the kind of failure as the feature
+//! reports it (`Parameter`, `Reference`, `Operation`, `Sketch`, `Check`), or `Internal` for a bug, `Reorder` for a
+//! feature that cannot move. Examples: `Parameter.LengthNotPositive`, `Operation.Profile.GapAtCorner`,
+//! `Internal.InvalidId`. The segments are the identifiers of the kernel's variants, so the UI's translations are keyed
+//! by what the kernel names.
+//!
+//! The data follow the fields of the variants, outer to inner: names go to `objects`, numbers (indices, lengths,
+//! angles) to `numbers`, a point in space to `position`. Every enum describes itself in [`Coded::describe`], so the
+//! convention is written once and every error follows it.
+
+use pm_errors::{BugKind, BugPayload};
+use pm_features::{
+    BugReport, CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, ParameterError,
+    ReferenceError, ReorderError,
+};
+use pm_naming::Name;
+use pm_numerics::Vec3;
+use pm_operations::{ProfileError, SweepError};
+use pm_protocol::ErrorView;
+use pm_protocol::error::RequestError;
+use pm_sketch::SketchError;
+
+use crate::names::NameTable;
+
+/// The code and the data of an error while it is described.
+#[derive(Debug, Default)]
+pub struct ErrorData {
+    segments: Vec<&'static str>,
+    objects: Vec<Name>,
+    numbers: Vec<f64>,
+    position: Option<Vec3>,
+}
+
+impl ErrorData {
+    /// Appends a segment of the code.
+    fn segment(&mut self, segment: &'static str) -> &mut ErrorData {
+        self.segments.push(segment);
+        self
+    }
+
+    /// Appends objects.
+    fn objects<'a>(&mut self, names: impl IntoIterator<Item = &'a Name>) -> &mut ErrorData {
+        self.objects.extend(names.into_iter().cloned());
+        self
+    }
+
+    /// Appends a number.
+    fn number(&mut self, value: f64) -> &mut ErrorData {
+        self.numbers.push(value);
+        self
+    }
+
+    /// Appends an index as a number; indices of a model are far below 2⁵³, where `f64` stops being exact.
+    fn index(&mut self, index: usize) -> &mut ErrorData {
+        self.numbers.push(index as f64);
+        self
+    }
+}
+
+/// An error of the kernel that describes itself for the wire by the convention of the module.
+pub trait Coded {
+    /// Appends the segment of the variant and its data, then those of the error inside it.
+    fn describe(&self, data: &mut ErrorData);
+}
+
+/// The wire form of an error; its objects are numbered in `names`.
+///
+/// # Cost
+/// O(segments + objects + numbers), plus the numbering of new names.
+pub fn error_view(error: &impl Coded, names: &mut NameTable) -> ErrorView {
+    let mut data = ErrorData::default();
+    error.describe(&mut data);
+    ErrorView {
+        code: data.segments.join("."),
+        objects: names.ids(&data.objects),
+        numbers: data.numbers,
+        position: data.position.map(|p| [p.x, p.y, p.z]),
+    }
+}
+
+impl Coded for FeatureError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            FeatureError::Parameter(error) => {
+                data.segment("Parameter");
+                error.describe(data);
+            }
+            FeatureError::Reference(index, error) => {
+                data.segment("Reference");
+                error.describe(data);
+                data.index(*index);
+            }
+            FeatureError::Operation(failure) => failure.describe(data),
+            FeatureError::Sketch(error) => error.describe(data),
+            FeatureError::Check(failure) => failure.describe(data),
+            FeatureError::Internal(report) => report.describe(data),
+        }
+    }
+}
+
+impl Coded for ParameterError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            ParameterError::RegionsFromDifferentSketches(sketches) => {
+                data.segment("RegionsFromDifferentSketches").objects(sketches);
+            }
+            ParameterError::EndOnWrongSide { vertex, distance } => {
+                data.segment("EndOnWrongSide").objects([vertex]).number(*distance);
+            }
+            ParameterError::LengthNotPositive { length } => {
+                data.segment("LengthNotPositive").number(*length);
+            }
+            ParameterError::NotPlanarFace { face } => {
+                data.segment("NotPlanarFace").objects([face]);
+            }
+        }
+    }
+}
+
+/// Without the segment `Reference`: a reference fails inside a feature ([`FeatureError::Reference`]) and when the
+/// session makes one, and both add it.
+impl Coded for ReferenceError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            ReferenceError::Ambiguous => {
+                data.segment("Ambiguous");
+            }
+            ReferenceError::WrongKind => {
+                data.segment("WrongKind");
+            }
+            ReferenceError::Lost => {
+                data.segment("Lost");
+            }
+            ReferenceError::Unclear(candidates) => {
+                data.segment("Unclear").objects(candidates);
+            }
+            ReferenceError::NotSingle(hits) => {
+                data.segment("NotSingle").objects(hits);
+            }
+        }
+    }
+}
+
+impl Coded for OperationFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Operation");
+        match &self.error {
+            OperationError::Profile(error) => {
+                data.segment("Profile");
+                error.describe(data);
+            }
+            OperationError::Sweep(error) => {
+                data.segment("Sweep");
+                error.describe(data);
+            }
+        }
+        data.objects(&self.objects);
+        data.position = self.position;
+    }
+}
+
+impl Coded for ProfileError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            ProfileError::GapAtCorner { r#loop, corner } => {
+                data.segment("GapAtCorner").index(*r#loop).index(*corner);
+            }
+        }
+    }
+}
+
+impl Coded for SweepError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            SweepError::NotPlanarSheet => {
+                data.segment("NotPlanarSheet");
+            }
+            SweepError::TooShort(height) => {
+                data.segment("TooShort").number(*height);
+            }
+            // The cell names objects by their IDs, which mean nothing outside the kernel; the feature translates
+            // what it can into the objects of the failure.
+            SweepError::Unnamed(_) => {
+                data.segment("Unnamed");
+            }
+        }
+    }
+}
+
+impl Coded for SketchError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Sketch");
+        match self {
+            SketchError::Overconstrained(constraints) => {
+                data.segment("Overconstrained").objects(constraints);
+            }
+            SketchError::NotConverged(worst) => {
+                data.segment("NotConverged").objects(worst);
+            }
+            SketchError::Unknown(name) => {
+                data.segment("Unknown").objects([name]);
+            }
+            SketchError::WrongEntityKind(name) => {
+                data.segment("WrongEntityKind").objects([name]);
+            }
+            SketchError::Degenerate(name) => {
+                data.segment("Degenerate").objects([name]);
+            }
+            SketchError::NotOnEntity { point, entity } => {
+                data.segment("NotOnEntity").objects([point, entity]);
+            }
+            SketchError::NoIntersection(name) => {
+                data.segment("NoIntersection").objects([name]);
+            }
+            SketchError::IntersectionFailed { a, b } => {
+                data.segment("IntersectionFailed").objects([a, b]);
+            }
+            SketchError::Crowded(names) => {
+                data.segment("Crowded").objects(names);
+            }
+            SketchError::BelowMinimumSize(names) => {
+                data.segment("BelowMinimumSize").objects(names);
+            }
+        }
+    }
+}
+
+/// The code of the first violation, the body and then the objects and numbers of every violation, so that the UI
+/// can mark every place. Only one kind of violation exists so far; with more, the first one names the code.
+impl Coded for CheckFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Check");
+        let mut violations = Vec::new();
+        for error in &self.errors {
+            match error {
+                CheckError::EdgeTooShort { edge, length } => violations.push(("EdgeTooShort", edge, *length)),
+            }
+        }
+        if let Some((segment, _, _)) = violations.first() {
+            data.segment(segment);
+        }
+        data.objects([&self.body]);
+        for (_, edge, length) in violations {
+            data.objects([edge]).number(length);
+        }
+    }
+}
+
+/// `Internal.<kind>`, the objects the bug named, and the number of its reproduction file.
+impl Coded for BugReport {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Internal")
+            .segment(bug_kind(self.kind))
+            .objects(&self.objects);
+        // The number of a reproduction file counts the bugs of one sink, far below 2⁵³.
+        data.number(self.id.number as f64);
+    }
+}
+
+/// A bug outside a feature, caught at the boundary of a request: `Internal.<kind>` and the objects it named. It has
+/// no reproduction file, because only a feature has an input to reproduce it on.
+impl Coded for BugPayload {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Internal")
+            .segment(bug_kind(self.kind))
+            .objects(&self.objects);
+    }
+}
+
+impl Coded for ReorderError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Reorder");
+        match self {
+            ReorderError::DependsOn(feature) => {
+                data.segment("DependsOn").objects([feature]);
+            }
+        }
+    }
+}
+
+/// The identifier of a kind of bug.
+fn bug_kind(kind: BugKind) -> &'static str {
+    match kind {
+        BugKind::InvalidId => "InvalidId",
+        BugKind::LocalInvariant => "LocalInvariant",
+        BugKind::Check => "Check",
+        BugKind::Unnamed => "Unnamed",
+        BugKind::DuplicateName => "DuplicateName",
+        BugKind::ImpossibleFailure => "ImpossibleFailure",
+        BugKind::Unspecified => "Unspecified",
+    }
+}
+
+/// Why the session refuses a request as a whole; the session's state stays as it was. Carries the kernel's errors,
+/// which become an [`ErrorView`] only when the reply is written, with the names of the state that is kept.
+#[derive(Clone, Debug)]
+pub enum Refusal {
+    /// The request does not decode, or names something the session does not have. The detail is for developers.
+    BadRequest(String),
+    /// The kernel does not implement what is asked, by the code of what is missing (e.g. `Feature.Fillet`).
+    Unsupported(&'static str),
+    /// The request does not fit the session's state, by the code of the state it needs (e.g. `SketchOpen`).
+    WrongState(&'static str),
+    /// A sketch operation failed.
+    Sketch(SketchError),
+    /// A feature cannot move. The protocol has no request error with data for a failed edit yet, so it goes as a
+    /// wrong state with the code of the error (`Reorder.DependsOn`); the object it names is lost on the way.
+    Reorder(ReorderError),
+    /// A reference of a new parameter cannot be made: the object cannot be found again reliably. Goes as a wrong
+    /// state with the code `Reference.<variant>`, for the reason given at [`Refusal::Reorder`].
+    Reference(ReferenceError),
+}
+
+/// The wire form of a refusal.
+///
+/// # Cost
+/// That of [`error_view`] for a sketch error, O(1) otherwise.
+pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
+    match refusal {
+        Refusal::BadRequest(detail) => RequestError::BadRequest { detail: detail.clone() },
+        Refusal::Unsupported(code) => RequestError::Unsupported { code: code.to_string() },
+        Refusal::WrongState(code) => RequestError::WrongState { code: code.to_string() },
+        Refusal::Sketch(error) => RequestError::Sketch {
+            error: error_view(error, names),
+        },
+        Refusal::Reorder(error) => RequestError::WrongState { code: code_of(error) },
+        Refusal::Reference(error) => RequestError::WrongState {
+            code: code_of(&MadeReference(error)),
+        },
+    }
+}
+
+/// The code of an error, without its data.
+fn code_of(error: &impl Coded) -> String {
+    let mut data = ErrorData::default();
+    error.describe(&mut data);
+    data.segments.join(".")
+}
+
+/// A reference that could not be made: `Reference.<variant>`.
+struct MadeReference<'a>(&'a ReferenceError);
+
+impl Coded for MadeReference<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Reference");
+        self.0.describe(data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_errors::BugId;
+    use pm_features::OperationKind;
+    use pm_naming::Token;
+
+    use super::*;
+
+    fn face() -> Name {
+        Name::numbered(None, Token::Extrude, 1)
+    }
+
+    #[test]
+    fn the_code_is_the_path_of_the_variants() {
+        let mut names = NameTable::new();
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::LengthNotPositive { length: -2.0 }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.LengthNotPositive");
+        assert_eq!(view.numbers, vec![-2.0]);
+        assert!(view.objects.is_empty());
+        let failure = OperationFailure {
+            operation: OperationKind::PlanarSheet,
+            error: OperationError::Profile(ProfileError::GapAtCorner { r#loop: 1, corner: 4 }),
+            objects: vec![face()],
+            position: Some(Vec3::new(1.0, 2.0, 3.0)),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Profile.GapAtCorner");
+        assert_eq!(view.numbers, vec![1.0, 4.0]);
+        assert_eq!(view.objects, vec![names.id(&face())]);
+        assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_reference_error_keeps_the_index_of_the_reference() {
+        let mut names = NameTable::new();
+        let view = error_view(
+            &FeatureError::Reference(2, ReferenceError::NotSingle(vec![face()])),
+            &mut names,
+        );
+        assert_eq!(view.code, "Reference.NotSingle");
+        assert_eq!(view.numbers, vec![2.0]);
+        assert_eq!(view.objects.len(), 1);
+    }
+
+    #[test]
+    fn sketch_errors_and_bugs_have_their_first_segment() {
+        let mut names = NameTable::new();
+        let sketch = error_view(&SketchError::Crowded(vec![face()]), &mut names);
+        assert_eq!(sketch.code, "Sketch.Crowded");
+        let report = BugReport {
+            id: BugId { number: 7 },
+            version: String::new(),
+            kind: BugKind::DuplicateName,
+            module: None,
+            feature: 0,
+            operation: None,
+            objects: vec![face()],
+        };
+        let bug = error_view(&FeatureError::Internal(report), &mut names);
+        assert_eq!(bug.code, "Internal.DuplicateName");
+        assert_eq!(bug.numbers, vec![7.0]);
+    }
+
+    #[test]
+    fn a_check_failure_lists_every_violation() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![
+                CheckError::EdgeTooShort {
+                    edge: edge(1),
+                    length: 0.001,
+                },
+                CheckError::EdgeTooShort {
+                    edge: edge(2),
+                    length: 0.002,
+                },
+            ],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.EdgeTooShort");
+        assert_eq!(view.objects.len(), 3);
+        assert_eq!(view.numbers, vec![0.001, 0.002]);
+    }
+
+    #[test]
+    fn refusals_become_request_errors() {
+        let mut names = NameTable::new();
+        assert_eq!(
+            request_error(&Refusal::Unsupported("Feature.Fillet"), &mut names),
+            RequestError::Unsupported {
+                code: "Feature.Fillet".to_string()
+            }
+        );
+        assert_eq!(
+            request_error(&Refusal::Reorder(ReorderError::DependsOn(face())), &mut names),
+            RequestError::WrongState {
+                code: "Reorder.DependsOn".to_string()
+            }
+        );
+        assert_eq!(
+            request_error(&Refusal::Reference(ReferenceError::Ambiguous), &mut names),
+            RequestError::WrongState {
+                code: "Reference.Ambiguous".to_string()
+            }
+        );
+        let RequestError::Sketch { error } =
+            request_error(&Refusal::Sketch(SketchError::NotConverged(None)), &mut names)
+        else {
+            panic!("a sketch error")
+        };
+        assert_eq!(error.code, "Sketch.NotConverged");
+    }
+}

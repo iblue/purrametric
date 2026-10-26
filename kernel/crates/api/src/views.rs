@@ -1,0 +1,147 @@
+//! The model views: what the UI shows of a state, sent per [`ViewKind`] as a change against the view sent last for
+//! the same kind. The one place where meshes and states become [`ModelView`]s.
+//!
+//! Per kind the session keeps the world of the last state it sent, its tessellation and the meshes the UI holds by
+//! the names of their faces. The next state of the same family is tessellated incrementally from it
+//! ([`Tessellation::updated`]), so only faces whose meshes can have changed are tessellated; a face is sent when its
+//! mesh or its body differs from what the UI holds, and the faces the UI holds that the state lacks are removed.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
+use pm_features::State;
+use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, ViewKind};
+use pm_protocol::{EnvelopeWriter, NameId};
+use pm_topology::{BodyKind, World};
+
+use crate::names::NameTable;
+use crate::sketch::{flat, sketch_display};
+use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
+
+/// What the UI holds of a view: the world of the state sent last, its tessellation, and per face the mesh and the
+/// body it was sent with.
+///
+/// Invariant: `tessellation` was made for `world`; `faces` holds exactly the faces of `world`, by name. Established
+/// by [`ViewCache::update`].
+#[derive(Clone, Debug)]
+struct Sent {
+    world: World,
+    tessellation: Tessellation,
+    faces: BTreeMap<NameId, (Arc<KernelMesh>, NameId)>,
+}
+
+/// The views of one kind as the UI last received them.
+///
+/// # Cost
+/// A pointer; the sent view is shared between clones of the session until one of them sends the next view. A view
+/// holds the meshes of its state (shared with the tessellation) and an entry of 40 bytes per face.
+#[derive(Clone, Debug)]
+pub struct ViewCache {
+    kind: ViewKind,
+    sent: Option<Arc<Sent>>,
+}
+
+impl ViewCache {
+    /// The cache of a kind before anything was sent.
+    pub fn new(kind: ViewKind) -> ViewCache {
+        ViewCache { kind, sent: None }
+    }
+
+    /// The change that brings the UI's view of this kind to `state`, and the state taken as sent. The first change
+    /// resets the view.
+    ///
+    /// # Preconditions
+    /// `state` is the state after a feature: every edge and vertex has a name.
+    ///
+    /// # Cost
+    /// The tessellation of the faces whose meshes can have changed (all of them in a new family), O(faces · log
+    /// faces) for the comparison, the sampling of every sketch of the state, and the copy of the changed meshes into
+    /// the envelope.
+    pub fn update(&mut self, state: &State, names: &mut NameTable, writer: &mut EnvelopeWriter) -> ModelView {
+        let quality = MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE);
+        let world = state.world();
+        let tessellation = match &self.sent {
+            Some(sent) if sent.world.faces().same_family(world.faces()) => {
+                sent.tessellation.updated(&sent.world, world, quality)
+            }
+            _ => Tessellation::new(world, quality),
+        };
+        let mut bodies = Vec::with_capacity(state.bodies().len());
+        let mut faces = BTreeMap::new();
+        let mut changed = Vec::new();
+        for &b in state.bodies() {
+            let body = world.body(b);
+            let body_id = names.id(body.name());
+            let mut face_ids = Vec::new();
+            for face in body.faces() {
+                let mesh = tessellation
+                    .face(face.id())
+                    .expect("the tessellation has a mesh of every face of its world");
+                let face_id = names.id(&mesh.face);
+                face_ids.push(face_id);
+                let held = self.sent.as_ref().and_then(|s| s.faces.get(&face_id));
+                if !held.is_some_and(|(m, held_body)| Arc::ptr_eq(m, mesh) && *held_body == body_id) {
+                    changed.push(face_mesh(mesh, body_id, names, writer));
+                }
+                faces.insert(face_id, (mesh.clone(), body_id));
+            }
+            bodies.push(BodyView {
+                name: body_id,
+                solid: body.kind() == BodyKind::Solid,
+                faces: face_ids,
+            });
+        }
+        let removed_faces = self.sent.as_ref().map_or_else(Vec::new, |s| {
+            s.faces.keys().filter(|f| !faces.contains_key(f)).copied().collect()
+        });
+        let sketches = state.sketches().map(|s| sketch_display(s, names, writer)).collect();
+        let reset = self.sent.is_none();
+        self.sent = Some(Arc::new(Sent {
+            world: world.clone(),
+            tessellation,
+            faces,
+        }));
+        ModelView {
+            kind: self.kind,
+            reset,
+            bodies,
+            faces: changed,
+            removed_faces,
+            sketches,
+        }
+    }
+}
+
+/// The wire form of the mesh of a face of the body `body`.
+///
+/// # Cost
+/// The copy of the mesh into the envelope, one conversion to `f32` per coordinate.
+fn face_mesh(mesh: &KernelMesh, body: NameId, names: &mut NameTable, writer: &mut EnvelopeWriter) -> FaceMesh {
+    FaceMesh {
+        face: names.id(&mesh.face),
+        body,
+        positions: writer.push_f32(&flat(&mesh.points, None)),
+        normals: writer.push_f32(&flat(&mesh.normals, None)),
+        side_normals: writer.push_f32(&flat(&mesh.side_normals, None)),
+        triangles: writer.push_u32(&mesh.triangles),
+        edges: mesh
+            .edges
+            .iter()
+            .map(|e| MeshEdge {
+                edge: names.id(&e.edge),
+                indices: writer.push_u32(&e.indices),
+                tangents: writer.push_f32(&flat(&e.tangents, None)),
+                curvatures: writer.push_f32(&flat(&e.curvatures, None)),
+            })
+            .collect(),
+        vertices: mesh
+            .vertices
+            .iter()
+            .map(|v| MeshVertex {
+                vertex: names.id(&v.vertex),
+                index: v.index,
+            })
+            .collect(),
+    }
+}

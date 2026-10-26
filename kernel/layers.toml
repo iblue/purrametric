@@ -10,7 +10,10 @@
 [crates]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
-api = ["protocol", "features", "analysis", "sketch", "topology", "geometry", "numerics", "naming", "errors", "trace"]
+api = [
+  "protocol", "features", "operations", "analysis", "topology", "sketch", "geometric-algorithms", "geometry",
+  "numerics", "naming", "errors", "trace", "arena",
+]
 protocol = []
 features = [
   "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "geometric-algorithms",

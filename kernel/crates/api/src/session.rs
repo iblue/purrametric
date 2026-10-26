@@ -1,0 +1,564 @@
+//! The session: one part, its history for undo and redo, the open sketch with its own history, the names and views
+//! sent so far, and the handling of one request from its JSON to the envelope of its reply.
+
+use std::sync::{Arc, Mutex};
+
+use pm_errors::Bug;
+use pm_features::{BugSink, Feature, FeatureFailure, Part, SketchFeature, SketchPlacement};
+use pm_naming::Name;
+use pm_protocol::error::RequestError;
+use pm_protocol::model::{ModelView, ViewKind};
+use pm_protocol::part::{FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
+use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
+use pm_sketch::{Sketch, SketchHistory};
+use pm_trace::{Clock, TraceLevel, TraceSink};
+use serde::Deserialize;
+
+use crate::errors::{Refusal, error_view, request_error};
+use crate::features::{Input, apply_edit, base_plane_views, feature_at, part_view};
+use crate::file::{read_part, write_part};
+use crate::names::NameTable;
+use crate::sketch::{SketchViewParts, inexpressible, known, sketch_edits, sketch_view};
+use crate::views::ViewCache;
+
+/// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
+/// answers none of them, and the UI treats the reply as a broken exchange.
+pub const UNKNOWN_REQUEST_ID: u32 = 0;
+
+/// How many steps the history of the part keeps besides the current one. A step shares everything unchanged with
+/// its neighbours, so it costs what the edit changed (one regenerated feature and the states after it); a hundred
+/// steps reach back further than a user undoes in practice, as in common CAD systems, while a long session does not
+/// accumulate the states of every edit.
+pub const HISTORY_DEPTH: usize = 100;
+
+/// How the parts of a session record their features. The protocol has no request for traces yet, so only a transport
+/// that keeps them itself (e.g. the native debug server, which logs them) sets one.
+#[derive(Clone)]
+pub struct TraceConfig {
+    /// How much is recorded.
+    pub level: TraceLevel,
+    /// Where the recordings go.
+    pub sink: Arc<Mutex<dyn TraceSink>>,
+    /// The clock of the platform.
+    pub clock: Clock,
+}
+
+/// What the transport gives the session: where reproduction files go, the version of the build, and the trace.
+#[derive(Clone)]
+pub struct SessionConfig {
+    /// Writes the reproduction file of a bug in a feature.
+    pub sink: Arc<dyn BugSink>,
+    /// The version of the build, for the handshake and bug reports.
+    pub build: String,
+    /// The trace of the features, if the transport keeps one. Without, nothing is recorded and no clock is read, so a
+    /// platform without a clock (WebAssembly without a host) needs none.
+    pub trace: Option<TraceConfig>,
+}
+
+/// A part and the failure of its last regeneration, which the part does not keep.
+#[derive(Clone)]
+struct Step {
+    part: Part,
+    failure: Option<FeatureFailure>,
+}
+
+/// The history of the part: clones of it, which share what is unchanged.
+///
+/// Invariant: `steps` is not empty, `current` < its length, and it holds at most [`HISTORY_DEPTH`] + 1 steps.
+/// Established by [`History::new`] and kept by every method.
+#[derive(Clone)]
+struct History {
+    steps: Arc<Vec<Step>>,
+    current: usize,
+}
+
+impl History {
+    /// A history with one step.
+    fn new(step: Step) -> History {
+        History {
+            steps: Arc::new(vec![step]),
+            current: 0,
+        }
+    }
+
+    /// The current step.
+    fn current(&self) -> &Step {
+        &self.steps[self.current]
+    }
+
+    /// Drops the steps after the current one, appends `step` and makes it current; the oldest step goes when there
+    /// are more than [`HISTORY_DEPTH`] before it.
+    fn push(&mut self, step: Step) {
+        let steps = Arc::make_mut(&mut self.steps);
+        steps.truncate(self.current + 1);
+        steps.push(step);
+        if steps.len() > HISTORY_DEPTH + 1 {
+            steps.remove(0);
+        }
+        self.current = steps.len() - 1;
+    }
+
+    /// True if there is a step to go back to.
+    fn can_undo(&self) -> bool {
+        self.current > 0
+    }
+
+    /// True if there is a step to go forward to.
+    fn can_redo(&self) -> bool {
+        self.current + 1 < self.steps.len()
+    }
+}
+
+/// The sketch open for editing.
+///
+/// Invariant: `feature` names a sketch feature of the current part, which does not change while the sketch is open
+/// (requests that change the part are refused); `dragged` is the result of the drag in progress, if one is.
+#[derive(Clone)]
+struct OpenSketch {
+    feature: Name,
+    history: Arc<SketchHistory>,
+    dragged: Option<Sketch>,
+}
+
+impl OpenSketch {
+    /// What the UI sees of the sketch: the dragged state during a drag, the current state of the history otherwise.
+    fn shown(&self) -> &Sketch {
+        self.dragged.as_ref().unwrap_or_else(|| self.history.current())
+    }
+}
+
+/// Everything a request can change. Cloned for every request, which then works on the clone: a request that is
+/// refused or stopped by a bug leaves the session as it was.
+///
+/// # Cost
+/// A clone is O(1): the history, the sketch's history, the name table and the views share their contents.
+#[derive(Clone)]
+struct SessionState {
+    history: History,
+    sketch: Option<OpenSketch>,
+    names: NameTable,
+    main: ViewCache,
+    preview: ViewCache,
+    base: ViewCache,
+}
+
+/// The session of one UI: it holds the part, the UI shows what the session reports.
+///
+/// Invariants: no sketch of the session has a constraint the protocol cannot express (opening a file with one is
+/// refused); the views sent are those of [`ViewCache`] per kind. Established by [`Session::new`] and kept by
+/// [`Session::handle`].
+pub struct Session {
+    config: SessionConfig,
+    state: SessionState,
+}
+
+/// The part of a request that is read when the rest does not decode.
+#[derive(Deserialize)]
+struct RequestNumber {
+    id: u32,
+}
+
+impl Session {
+    /// A session with an empty part.
+    pub fn new(config: SessionConfig) -> Session {
+        let part = new_part(&config);
+        Session {
+            state: SessionState {
+                history: History::new(Step { part, failure: None }),
+                sketch: None,
+                names: NameTable::new(),
+                main: ViewCache::new(ViewKind::Main),
+                preview: ViewCache::new(ViewKind::Preview),
+                base: ViewCache::new(ViewKind::Base),
+            },
+            config,
+        }
+    }
+
+    /// Handles one request: the JSON of a [`Request`] in, the envelope of its [`Reply`] out.
+    ///
+    /// The request works on a clone of the session's state, which replaces the state only if the request is carried
+    /// out. A refused request and a bug of the kernel (caught at this boundary, as at every feature) leave the
+    /// session as it was; the reply then carries the [`RequestError`].
+    ///
+    /// # Cost
+    /// The work of the request; the clone is O(1).
+    pub fn handle(&mut self, request: &[u8]) -> Vec<u8> {
+        let request: Request = match serde_json::from_slice(request) {
+            Ok(request) => request,
+            Err(error) => {
+                let id = serde_json::from_slice::<RequestNumber>(request).map_or(UNKNOWN_REQUEST_ID, |r| r.id);
+                let error = RequestError::BadRequest {
+                    detail: format!("the request does not decode: {error}"),
+                };
+                return failure(id, Vec::new(), error);
+            }
+        };
+        let mut work = self.state.clone();
+        let mut writer = EnvelopeWriter::new();
+        let config = &self.config;
+        let outcome = Bug::guard(|| work.dispatch(&request.body, config, &mut writer));
+        let result = match outcome {
+            Ok(Ok(body)) => {
+                self.state = work;
+                ReplyResult::Ok { body }
+            }
+            Ok(Err(refusal)) => {
+                writer = EnvelopeWriter::new();
+                ReplyResult::Failed {
+                    error: request_error(&refusal, &mut self.state.names),
+                }
+            }
+            Err(payload) => {
+                writer = EnvelopeWriter::new();
+                ReplyResult::Failed {
+                    error: RequestError::Internal {
+                        error: error_view(&payload, &mut self.state.names),
+                    },
+                }
+            }
+        };
+        let reply = Reply {
+            id: request.id,
+            names: self.state.names.take_fresh(),
+            result,
+        };
+        writer.finish(&reply)
+    }
+
+    /// True if the request opens a session: the handshake. A transport that keeps sessions by an ID starts a new one
+    /// for it when the ID is unknown.
+    ///
+    /// # Cost
+    /// Decoding the request.
+    pub fn opens_session(request: &[u8]) -> bool {
+        matches!(
+            serde_json::from_slice::<Request>(request),
+            Ok(Request {
+                body: RequestBody::Hello { .. },
+                ..
+            })
+        )
+    }
+
+    /// The reply of a transport to a request for a session it does not know: [`RequestError::SessionLost`].
+    pub fn lost(request: &[u8]) -> Vec<u8> {
+        let id = serde_json::from_slice::<RequestNumber>(request).map_or(UNKNOWN_REQUEST_ID, |r| r.id);
+        failure(id, Vec::new(), RequestError::SessionLost)
+    }
+}
+
+/// The envelope of a failed reply.
+fn failure(id: u32, names: Vec<pm_protocol::NameNode>, error: RequestError) -> Vec<u8> {
+    EnvelopeWriter::new().finish(&Reply {
+        id,
+        names,
+        result: ReplyResult::Failed { error },
+    })
+}
+
+/// An empty part with the session's sink and trace.
+fn new_part(config: &SessionConfig) -> Part {
+    let mut part = Part::new(config.sink.clone());
+    configure(&mut part, config);
+    part
+}
+
+/// Sets the session's trace on a part.
+fn configure(part: &mut Part, config: &SessionConfig) {
+    if let Some(trace) = &config.trace {
+        part.set_trace(trace.level, Some(trace.sink.clone()), trace.clock);
+    }
+}
+
+/// Regenerates what the last change left uncomputed, and rebuilds the part into a new family when its IDs run out.
+/// Returns the failure, if a feature failed.
+///
+/// # Cost
+/// The features from the first uncomputed one to the rollback marker; a rebuild regenerates every feature.
+fn regenerate(part: &mut Part) -> Option<FeatureFailure> {
+    let failure = part.first_uncomputed().and_then(|from| part.regenerate(from).err());
+    if part.needs_rebuild() {
+        return part.rebuild().err();
+    }
+    failure
+}
+
+impl SessionState {
+    /// Carries out a request on this state.
+    fn dispatch(
+        &mut self,
+        body: &RequestBody,
+        config: &SessionConfig,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
+        match body {
+            RequestBody::Hello { .. } => Ok(ReplyBody::Hello {
+                version: PROTOCOL_VERSION,
+                build: config.build.clone(),
+                base_planes: base_plane_views(),
+            }),
+            RequestBody::NewPart => {
+                self.sketch = None;
+                self.history = History::new(Step {
+                    part: new_part(config),
+                    failure: None,
+                });
+                Ok(self.part_changed(writer))
+            }
+            RequestBody::SavePart => Ok(ReplyBody::PartFile {
+                content: write_part(&self.history.current().part),
+            }),
+            RequestBody::OpenPart { content } => {
+                let opened = read_part(content)?;
+                for feature in &opened.features {
+                    if let Feature::Sketch(f) = feature
+                        && inexpressible(f.sketch()).is_some()
+                    {
+                        return Err(Refusal::Unsupported("Sketch.Constraint"));
+                    }
+                }
+                let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
+                configure(&mut part, config);
+                let failure = regenerate(&mut part);
+                self.sketch = None;
+                self.history = History::new(Step { part, failure });
+                Ok(self.part_changed(writer))
+            }
+            RequestBody::Edit { edit } => {
+                self.closed()?;
+                let step = self.edited(edit)?;
+                self.history.push(step);
+                Ok(self.part_changed(writer))
+            }
+            RequestBody::Preview { edit } => {
+                self.closed()?;
+                self.preview(edit, writer)
+            }
+            RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
+            RequestBody::Undo => {
+                self.closed()?;
+                if !self.history.can_undo() {
+                    return Err(Refusal::WrongState("CanUndo"));
+                }
+                self.history.current -= 1;
+                Ok(self.part_changed(writer))
+            }
+            RequestBody::Redo => {
+                self.closed()?;
+                if !self.history.can_redo() {
+                    return Err(Refusal::WrongState("CanRedo"));
+                }
+                self.history.current += 1;
+                Ok(self.part_changed(writer))
+            }
+            RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
+            RequestBody::EditSketch { ops } => {
+                let edits = sketch_edits(ops, &self.names)?;
+                let open = self.open()?;
+                let (sketch, created) = open.history.current().edit(&edits).map_err(Refusal::Sketch)?;
+                Arc::make_mut(&mut open.history).push(sketch);
+                open.dragged = None;
+                Ok(self.sketch_body(&created, true, Vec::new(), writer))
+            }
+            RequestBody::DragSketch { point, target } => {
+                let point = known(*point, &self.names)?;
+                let open = self.open()?;
+                let target = pm_numerics::Vec3::new(target[0], target[1], target[2]);
+                let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
+                open.dragged = Some(dragged);
+                Ok(self.sketch_body(&[], false, Vec::new(), writer))
+            }
+            RequestBody::EndDrag => {
+                let open = self.open()?;
+                if let Some(dragged) = open.dragged.take() {
+                    let (sketch, _) = dragged.edit(&[]).map_err(Refusal::Sketch)?;
+                    Arc::make_mut(&mut open.history).push(sketch);
+                }
+                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+            }
+            RequestBody::UndoSketch => {
+                let open = self.open()?;
+                open.dragged = None;
+                Arc::make_mut(&mut open.history)
+                    .undo()
+                    .ok_or(Refusal::WrongState("SketchCanUndo"))?;
+                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+            }
+            RequestBody::RedoSketch => {
+                let open = self.open()?;
+                open.dragged = None;
+                Arc::make_mut(&mut open.history)
+                    .redo()
+                    .ok_or(Refusal::WrongState("SketchCanRedo"))?;
+                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+            }
+            RequestBody::FinishSketch => self.finish_sketch(writer),
+            RequestBody::CancelSketch => {
+                self.open()?;
+                self.sketch = None;
+                Ok(ReplyBody::SketchClosed {
+                    part: None,
+                    views: Vec::new(),
+                })
+            }
+        }
+    }
+
+    /// Refuses a change of the part while a sketch is open: the sketch belongs to a feature of the part.
+    fn closed(&self) -> Result<(), Refusal> {
+        match self.sketch {
+            Some(_) => Err(Refusal::WrongState("SketchClosed")),
+            None => Ok(()),
+        }
+    }
+
+    /// The open sketch.
+    fn open(&mut self) -> Result<&mut OpenSketch, Refusal> {
+        self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))
+    }
+
+    /// The current part with `edit` applied and regenerated.
+    fn edited(&self, edit: &FeatureEdit) -> Result<Step, Refusal> {
+        let mut part = self.history.current().part.clone();
+        apply_edit(&mut part, edit, &self.names)?;
+        let failure = regenerate(&mut part);
+        Ok(Step { part, failure })
+    }
+
+    /// The reply after the applied part changed: the part and the change of the main view.
+    fn part_changed(&mut self, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let main = self.main_view(writer);
+        self.part_body(vec![main])
+    }
+
+    /// The change of the main view to the state the applied part shows.
+    fn main_view(&mut self, writer: &mut EnvelopeWriter) -> ModelView {
+        let state = self.history.current().part.current();
+        self.main.update(state, &mut self.names, writer)
+    }
+
+    /// The applied part with the changes of the views.
+    fn part_body(&mut self, views: Vec<ModelView>) -> ReplyBody {
+        ReplyBody::Part {
+            part: self.part_view(),
+            views,
+        }
+    }
+
+    /// The applied part as the feature tree shows it.
+    fn part_view(&mut self) -> PartView {
+        let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
+        let step = self.history.current();
+        part_view(&step.part, step.failure.as_ref(), can_undo, can_redo, &mut self.names)
+    }
+
+    /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
+    /// change of an existing feature also the state before it in the base view.
+    fn preview(&mut self, edit: &FeatureEdit, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+        let step = self.edited(edit)?;
+        let mut views = vec![self.preview.update(step.part.current(), &mut self.names, writer)];
+        if let FeatureEdit::Replace { feature, .. } = edit
+            && let Some(base) = feature_at(&step.part, *feature, &self.names)
+                .ok()
+                .and_then(|at| step.part.state_before(at))
+        {
+            views.push(self.base.update(base, &mut self.names, writer));
+        }
+        Ok(ReplyBody::Part {
+            part: part_view(
+                &step.part,
+                step.failure.as_ref(),
+                self.history.can_undo(),
+                self.history.can_redo(),
+                &mut self.names,
+            ),
+            views,
+        })
+    }
+
+    /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on.
+    ///
+    /// The sketch opens in the frame its last regeneration placed it in; a sketch on a base plane that was not
+    /// computed takes the frame of its plane.
+    fn open_sketch(&mut self, feature: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+        let part = self.history.current().part.clone();
+        let at = feature_at(&part, feature, &self.names)?;
+        let Feature::Sketch(f) = &part.features()[at] else {
+            return Err(Refusal::BadRequest(format!(
+                "{} is no sketch feature",
+                part.features()[at].name().to_text()
+            )));
+        };
+        let solved = part.state_after(at).and_then(|s| s.sketch(f.name()));
+        let frame = match (solved, f.placement()) {
+            (Some(entry), _) => *entry.sketch.frame(),
+            (None, SketchPlacement::Base(plane)) => plane.frame(f.flip()),
+            (None, SketchPlacement::OnFace(_)) => return Err(Refusal::WrongState("SketchComputed")),
+        };
+        let mut input = Input::new(&part, at);
+        let base = input.state()?.clone();
+        self.sketch = Some(OpenSketch {
+            feature: f.name().clone(),
+            history: Arc::new(SketchHistory::new(f.sketch().with_frame(frame))),
+            dragged: None,
+        });
+        let base = self.base.update(&base, &mut self.names, writer);
+        Ok(self.sketch_body(&[], true, vec![base], writer))
+    }
+
+    /// The reply with the open sketch as the UI draws it.
+    ///
+    /// # Preconditions
+    /// A sketch is open.
+    fn sketch_body(
+        &mut self,
+        created: &[Vec<Name>],
+        regions: bool,
+        views: Vec<ModelView>,
+        writer: &mut EnvelopeWriter,
+    ) -> ReplyBody {
+        let open = self.sketch.as_ref().expect("a sketch is open");
+        let feature = self.names.id(&open.feature);
+        let parts = SketchViewParts {
+            feature,
+            created,
+            regions,
+            can_undo: open.history.has_previous(),
+            can_redo: open.history.has_next(),
+        };
+        ReplyBody::Sketch {
+            sketch: Box::new(sketch_view(open.shown(), parts, &mut self.names, writer)),
+            views,
+        }
+    }
+
+    /// Closes the open sketch: its feature takes the edited sketch (a drag in progress is dropped) and the part
+    /// regenerates as one step of the history.
+    fn finish_sketch(&mut self, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+        let open = self.open()?.clone();
+        let mut part = self.history.current().part.clone();
+        let at = part
+            .position(&open.feature)
+            .expect("the feature of the open sketch is in the part, which does not change while it is open");
+        let Feature::Sketch(old) = &part.features()[at] else {
+            panic!("the feature of the open sketch is a sketch feature");
+        };
+        let mut feature = Feature::Sketch(SketchFeature::new(
+            old.name().clone(),
+            old.placement().clone(),
+            old.flip(),
+            open.history.current().clone(),
+        ));
+        feature.set_suppressed(old.is_suppressed());
+        part.replace(at, feature);
+        let failure = regenerate(&mut part);
+        self.history.push(Step { part, failure });
+        self.sketch = None;
+        let main = self.main_view(writer);
+        Ok(ReplyBody::SketchClosed {
+            part: Some(self.part_view()),
+            views: vec![main],
+        })
+    }
+}
