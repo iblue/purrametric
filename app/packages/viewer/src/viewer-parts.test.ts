@@ -13,6 +13,7 @@ import {
 } from './emphasis';
 import { dragZoomFactor, gestureFor, wheelZoomFactor } from './navigation';
 import { projectForOverlay } from './overlay';
+import { drawingBufferSize, fitDrawingBuffer } from './viewer';
 
 const NONE = { ctrl: false, shift: false, alt: false };
 
@@ -89,5 +90,58 @@ describe('projectForOverlay', () => {
   it('gives none for points behind the camera', () => {
     expect(projectForOverlay(projection, reach, [0, 0, reach * 2])).toBeNull();
     expect(projectForOverlay(projection, reach, [0, 0, -reach * 2])).not.toBeNull();
+  });
+});
+
+describe('drawingBufferSize', () => {
+  it('scales the CSS size by the pixel ratio and rounds to whole pixels', () => {
+    expect(drawingBufferSize({ width: 200, height: 100 }, 1)).toEqual({ width: 200, height: 100 });
+    expect(drawingBufferSize({ width: 201, height: 101 }, 1.5)).toEqual({ width: 302, height: 152 });
+  });
+
+  it('keeps at least one pixel each way', () => {
+    expect(drawingBufferSize({ width: 1, height: 1 }, 0.25)).toEqual({ width: 1, height: 1 });
+  });
+});
+
+/** A canvas that counts the writes of its size, each of which would clear its drawing buffer. */
+function countingCanvas(width: number, height: number) {
+  const canvas = {
+    writes: 0,
+    get width() {
+      return width;
+    },
+    set width(value: number) {
+      canvas.writes += 1;
+      width = value;
+    },
+    get height() {
+      return height;
+    },
+    set height(value: number) {
+      canvas.writes += 1;
+      height = value;
+    },
+  };
+  return canvas;
+}
+
+describe('fitDrawingBuffer', () => {
+  it('writes a changed size and reports the change', () => {
+    const canvas = countingCanvas(200, 100);
+    expect(fitDrawingBuffer(canvas, { width: 300, height: 150 })).toBe(true);
+    expect([canvas.width, canvas.height, canvas.writes]).toEqual([300, 150, 2]);
+  });
+
+  it('writes only the side that changed', () => {
+    const canvas = countingCanvas(200, 100);
+    expect(fitDrawingBuffer(canvas, { width: 200, height: 93 })).toBe(true);
+    expect([canvas.width, canvas.height, canvas.writes]).toEqual([200, 93, 1]);
+  });
+
+  it('leaves a canvas of the same size untouched, so that what it shows is not cleared', () => {
+    const canvas = countingCanvas(200, 100);
+    expect(fitDrawingBuffer(canvas, { width: 200, height: 100 })).toBe(false);
+    expect(canvas.writes).toBe(0);
   });
 });

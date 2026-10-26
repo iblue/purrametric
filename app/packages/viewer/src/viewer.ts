@@ -52,6 +52,37 @@ interface Uploaded {
   emphasis: number | null;
 }
 
+/** The size of a drawing buffer in device pixels. */
+export interface BufferSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** The size of the drawing buffer for a view: its CSS size times the pixel ratio, at least one pixel each way. */
+export function drawingBufferSize(viewport: Viewport, pixelRatio: number): BufferSize {
+  return {
+    width: Math.max(1, Math.round(viewport.width * pixelRatio)),
+    height: Math.max(1, Math.round(viewport.height * pixelRatio)),
+  };
+}
+
+/**
+ * Gives a canvas's drawing buffer a size and returns whether it changed. Only a changed side is written: writing the
+ * size of a canvas clears its drawing buffer even when the value is the same.
+ */
+export function fitDrawingBuffer(canvas: { width: number; height: number }, size: BufferSize): boolean {
+  let changed = false;
+  if (canvas.width !== size.width) {
+    canvas.width = size.width;
+    changed = true;
+  }
+  if (canvas.height !== size.height) {
+    canvas.height = size.height;
+    changed = true;
+  }
+  return changed;
+}
+
 /** The viewer. Invariant: until disposed, the GPU copies are brought up to date with the scene before each frame. */
 class ViewerImpl implements Viewer {
   private readonly scene = new Scene();
@@ -181,15 +212,27 @@ class ViewerImpl implements Viewer {
     });
   }
 
+  /**
+   * Sizes the drawing buffers to the canvases' layout. Resizing a drawing buffer clears it, and the browser shows the
+   * cleared buffer if the frame comes later: a resize therefore renders at once, so that the resize (called from a
+   * `ResizeObserver`, after layout and before paint) and its frame reach the screen together. A size that did not
+   * change leaves the buffers and what they show alone.
+   */
   resize(): void {
     const { model, overlay } = this.canvases;
     this.pixelRatio = window.devicePixelRatio;
     this.viewport = { width: Math.max(1, model.clientWidth), height: Math.max(1, model.clientHeight) };
-    for (const canvas of [model, overlay]) {
-      canvas.width = Math.max(1, Math.round(this.viewport.width * this.pixelRatio));
-      canvas.height = Math.max(1, Math.round(this.viewport.height * this.pixelRatio));
+    const size = drawingBufferSize(this.viewport, this.pixelRatio);
+    const resizedModel = fitDrawingBuffer(model, size);
+    const resizedOverlay = fitDrawingBuffer(overlay, size);
+    if (!resizedModel && !resizedOverlay) {
+      return;
     }
-    this.requestRender();
+    if (this.frameRequest !== null) {
+      cancelAnimationFrame(this.frameRequest);
+      this.frameRequest = null;
+    }
+    this.render();
   }
 
   requestRender(): void {

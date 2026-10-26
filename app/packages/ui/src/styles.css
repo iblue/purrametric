@@ -135,7 +135,6 @@ button {
   gap: 1px;
   padding: 4px 6px 2px;
   overflow-x: auto;
-  min-height: 64px;
 }
 .cm-btn {
   display: flex;
@@ -154,6 +153,15 @@ button {
   line-height: 1.15;
   text-align: center;
   color: var(--text);
+}
+/* Every label has room for two lines, so that the bar, and the 3D view under it, keep their height on every tab. */
+.cm-btn > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  height: 2lh;
+  overflow: hidden;
 }
 .cm-btn svg {
   width: 26px;
@@ -1012,7 +1020,6 @@ button {
     display: none;
   }
   .cm-tools {
-    min-height: 58px;
     padding: 3px 4px 2px;
   }
   .cm-btn {

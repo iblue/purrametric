@@ -104,7 +104,10 @@ export interface Viewer {
   fit(): void;
   /** Orbits, pans and zooms with pointer and wheel input on the canvas, until disposed. */
   enableNavigation(): void;
-  /** Adapts to a changed canvas size. */
+  /**
+   * Adapts to a changed canvas size and renders the frame at once, so that the canvas never shows a cleared buffer;
+   * called after layout and before paint, e.g. from a `ResizeObserver`.
+   */
   resize(): void;
   /** Requests a new frame, e.g. after an overlay painter's data changed. */
   requestRender(): void;
