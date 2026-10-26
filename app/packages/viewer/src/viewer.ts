@@ -5,6 +5,7 @@ import type { BasePlaneView, DebugValue, FrameView, ModelView, Revived, ViewKind
 
 import type {
   AxisLabels,
+  CameraState,
   CreateViewer,
   EmphasisSet,
   OverlayPainter,
@@ -27,6 +28,7 @@ import {
   orbit,
   pan,
   pixelSize,
+  poseOf,
   ScreenProjection,
   screenRay,
   standardOrientation,
@@ -221,6 +223,18 @@ class ViewerImpl implements Viewer {
 
   fit(): void {
     this.animateTo(fitPose(this.currentPose().orientation, this.scene.fitPoints(), this.viewport));
+  }
+
+  camera(): CameraState {
+    const { orientation, target, height } = this.pose;
+    return { orientation: [...orientation], target, height };
+  }
+
+  setCamera(camera: CameraState): void {
+    const pose = poseOf(camera);
+    if (pose !== null) {
+      this.setPose(pose);
+    }
   }
 
   enableNavigation(): void {

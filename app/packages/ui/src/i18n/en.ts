@@ -543,6 +543,7 @@ export const en = {
   'tip.bugReport':
     'Saves the part, what you are trying and your note as a bug report in bug-reports/ of the repository',
   'log.request.captureBug': 'Capture for a bug report',
+  'log.request.resync': 'Number held names anew',
   'bug.title': 'Report a bug',
   'bug.note': 'What did you try, and what went wrong?',
   'bug.hint':

@@ -160,7 +160,7 @@ mod tests {
         }
     }
 
-    const HELLO: &[u8] = br#"{"id":1,"body":{"type":"hello","version":2}}"#;
+    const HELLO: &[u8] = br#"{"id":1,"body":{"type":"hello","version":3}}"#;
     const NEW_PART: &[u8] = br#"{"id":2,"body":{"type":"newPart"}}"#;
 
     fn header(envelope: &[u8]) -> String {

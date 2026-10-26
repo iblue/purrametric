@@ -54,6 +54,7 @@ export {
   kernelBugsIn,
 } from './bug-reports';
 export { holdsBytes } from './debug-text';
+export { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 export {
   createPartTests,
   type PartTests,

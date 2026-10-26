@@ -12,7 +12,7 @@ use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchRef, SketchView};
-use pm_protocol::{NameId, PROTOCOL_VERSION};
+use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceConfig, TraceLevel, TraceRecord, TraceSink};
 
@@ -42,6 +42,8 @@ impl TraceSink for Records {
 struct Ui {
     session: Session,
     next: u32,
+    /// Every name node the session sent, as the UI's table of names keeps them.
+    nodes: Vec<NameNode>,
 }
 
 impl Ui {
@@ -51,7 +53,11 @@ impl Ui {
             build: "test".to_string(),
             trace: None,
         });
-        Ui { session, next: 1 }
+        Ui {
+            session,
+            next: 1,
+            nodes: Vec::new(),
+        }
     }
 
     /// Sends a request and returns the reply and the header as JSON (for the buffers).
@@ -62,7 +68,49 @@ impl Ui {
         let envelope = self.session.handle(&request);
         let (reply, header) = decode(&envelope);
         assert_eq!(reply.id, id);
+        self.nodes.extend(reply.names.iter().cloned());
         (reply, header, envelope)
+    }
+
+    /// The structure of the name `id` as text, from the nodes the session sent: equal for the same name in any
+    /// session.
+    fn text(&self, id: NameId) -> String {
+        let node = self
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .expect("the session sent the node");
+        let list = |ids: &[NameId]| ids.iter().map(|&i| self.text(i)).collect::<Vec<_>>().join(", ");
+        match &node.body {
+            NameBody::Numbered { owner, kind, number } => {
+                format!(
+                    "{}{kind} {number}",
+                    owner.map_or(String::new(), |o| format!("{} / ", self.text(o)))
+                )
+            }
+            NameBody::Created { creator, role, sources } => {
+                format!("{} · {role}({})", self.text(*creator), list(sources))
+            }
+            NameBody::Edge { faces } => format!("Edge({})", list(faces)),
+            NameBody::Vertex { around } => format!("Vertex({})", list(around)),
+            NameBody::Merged { parts } => format!("Merged({})", list(parts)),
+            NameBody::Linked { base, link } => format!(
+                "{} <{} {} {}({} / {}) {:?} {:?}>",
+                self.text(*base),
+                self.text(link.feature),
+                link.kind,
+                link.evidence.kind,
+                list(&link.evidence.names),
+                link.evidence
+                    .numbers
+                    .iter()
+                    .map(f64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                link.rank,
+                link.ambiguous,
+            ),
+        }
     }
 
     fn send(&mut self, body: RequestBody) -> ReplyBody {
@@ -746,7 +794,11 @@ fn a_trace_records_every_feature() {
             clock: crate::monotonic_clock,
         }),
     });
-    let mut ui = Ui { session, next: 1 };
+    let mut ui = Ui {
+        session,
+        next: 1,
+        nodes: Vec::new(),
+    };
     block(&mut ui, 10.0);
     let recorded = records.lock().expect("not poisoned").0.clone();
     assert!(recorded.contains(&"Extrude 1".to_string()), "{recorded:?}");
@@ -1140,5 +1192,46 @@ fn a_bug_capture_tells_what_the_kernel_knows_about_the_marked_objects() {
     assert!(
         objects[3].fields.is_empty(),
         "nothing is known about a name the session never gave"
+    );
+}
+
+#[test]
+fn names_held_across_a_new_session_get_the_numbers_it_shows_them_by() {
+    let mut ui = Ui::new();
+    let (region, extrude, views) = block(&mut ui, 10.0);
+    let face = views[0].faces[0].face;
+    let vertex = views[0].faces[0].vertices[0].vertex;
+    let held = vec![region, extrude, face, vertex];
+    // Every node the UI received in the first session, as its table of names keeps them.
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let nodes: Vec<NameNode> = ui.nodes.clone();
+    // A new session, as after a reload or a restart of the kernel: it numbers the names in its own order.
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content }));
+    let ReplyBody::Resynced { names } = fresh.send(RequestBody::Resync {
+        nodes,
+        names: held.clone(),
+    }) else {
+        panic!("resynced")
+    };
+    let shown_face = views[0]
+        .faces
+        .iter()
+        .find(|f| fresh.text(f.face) == ui.text(face))
+        .expect("the face is shown")
+        .face;
+    assert_eq!(names[0], views[0].sketches[0].regions[0].name);
+    assert_eq!(names[1], opened.features[1].name);
+    assert_eq!(names[2], shown_face);
+    assert!(
+        views[0]
+            .faces
+            .iter()
+            .any(|f| f.vertices.iter().any(|v| v.vertex == names[3]))
     );
 }

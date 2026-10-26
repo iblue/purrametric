@@ -144,6 +144,13 @@ export interface Viewer {
   lookAt(frame: Revived<FrameView>): void;
   /** Fits the camera to the visible model. */
   fit(): void;
+  /** Where the camera looks from, at the end of a running transition. */
+  camera(): CameraState;
+  /**
+   * Puts the camera at once where `camera` says, its orientation normalized and its height kept within the range of
+   * the viewer. A state that is no camera (a number that is not finite, an orientation of length 0) is ignored.
+   */
+  setCamera(camera: CameraState): void;
   /** Orbits, pans and zooms with pointer and wheel input on the canvas, until disposed. */
   enableNavigation(): void;
   /**
@@ -155,6 +162,17 @@ export interface Viewer {
   requestRender(): void;
   /** Releases the GPU resources and event listeners. */
   dispose(): void;
+}
+
+/**
+ * Where the camera looks from, as a plain value: e.g. to keep the view across a reload of the page. The orientation is a
+ * unit quaternion (x, y, z, w) from world axes to the camera's right, up and back directions; `target` is the point in
+ * the middle of the view; `height` the world height the view shows, in millimetres.
+ */
+export interface CameraState {
+  readonly orientation: readonly [number, number, number, number];
+  readonly target: Vec3;
+  readonly height: number;
 }
 
 /** The canvases a viewer draws on. */

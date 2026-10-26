@@ -32,6 +32,7 @@ import { DimensionEditor } from './DimensionEditor';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
+import { forgetCamera, restoredSketchOpened } from '../view-memory';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
@@ -71,7 +72,14 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
-    created.showStandardView('isometric');
+    // After a reload the view starts where it was; otherwise isometric.
+    const restored = ui.getState().restoring?.camera ?? null;
+    if (restored === null) {
+      created.showStandardView('isometric');
+    } else {
+      created.setCamera(restored);
+      forgetCamera(ui);
+    }
     ui.setState({ viewer: created });
     return () => {
       unsubscribe();
@@ -85,7 +93,7 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
 
 /** Keeps what the viewer shows in step with the state: views, emphasis, base planes, the open sketch's plane. */
 function useViewerState(viewer: Viewer | null) {
-  const { app } = useUiContext();
+  const { app, ui } = useUiContext();
   const mode = useAppState((state) => state.mode);
   const applied = useAppState((state) => state.selection);
   // While a bug report is open, the objects it marks are shown as selected instead of the selection of the mode.
@@ -142,10 +150,11 @@ function useViewerState(viewer: Viewer | null) {
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const frame = app.store.getState().sketch?.frame;
-    if (viewer && sketchFeature !== null && frame) {
+    // A sketch opened again after a reload keeps the camera where it was.
+    if (viewer && sketchFeature !== null && frame && !restoredSketchOpened(app.store.getState(), ui)) {
       viewer.lookAt(frame);
     }
-  }, [viewer, sketchFeature, app]);
+  }, [viewer, sketchFeature, app, ui]);
 }
 
 /**

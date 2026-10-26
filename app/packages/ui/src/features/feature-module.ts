@@ -37,6 +37,13 @@ export interface SelectionField<K extends FeatureKind> {
   pick(spec: SpecOf<K>, hit: PickHit, state: AppState): SpecOf<K> | null;
   /** The parameters without an item. */
   remove(spec: SpecOf<K>, item: PickedItem): SpecOf<K>;
+  /**
+   * The parameters with every name of the field replaced by `rename`, e.g. by the numbers of a new session.
+   *
+   * # Preconditions
+   * `rename` knows every name of the field's items.
+   */
+  renamed(spec: SpecOf<K>, rename: (name: NameId) => NameId): SpecOf<K>;
 }
 
 /** Properties of a feature's page. */

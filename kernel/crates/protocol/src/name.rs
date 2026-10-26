@@ -88,6 +88,9 @@ pub struct LinkView {
     pub feature: NameId,
     /// The evidence that tells the object apart.
     pub evidence: EvidenceView,
+    /// The rank by location among the members with equal evidence, from 1; none if the evidence tells the member
+    /// apart.
+    pub rank: Option<u32>,
     /// The evidence does not tell the object apart reliably; a reference to it could not be resolved again.
     pub ambiguous: bool,
 }

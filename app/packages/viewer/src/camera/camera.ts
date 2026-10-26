@@ -1,6 +1,6 @@
 // The orthographic camera: its pose (orientation, target, visible height), the matrices and projections it defines,
 // and the navigation steps (orbit, pan, zoom, fit) as pure functions from pose to pose.
-import type { ScreenPoint, StandardView, Vec3 } from '../api';
+import type { CameraState, ScreenPoint, StandardView, Vec3 } from '../api';
 import type { Bounds } from '../math/bounds';
 import { boundsCenter, boundsDiagonal } from '../math/bounds';
 import type { Frame } from '../math/frame';
@@ -307,6 +307,23 @@ export function standardOrientation(view: StandardView): Quat {
 /** The orientation that looks straight at the plane z = 0 of a frame from the side of its normal, its y axis up. */
 export function frameOrientation(frame: Frame): Quat {
   return lookingAlong(frame.z, frame.y);
+}
+
+/**
+ * The pose a plain camera state stands for, e.g. one kept across a reload: its orientation normalized and its height
+ * clamped to [`MIN_HEIGHT`, `MAX_HEIGHT`]; none if a number is not finite or the orientation has length 0.
+ */
+export function poseOf(state: CameraState): CameraPose | null {
+  const numbers = [...state.orientation, ...state.target, state.height];
+  const [x, y, z, w] = state.orientation;
+  if (!numbers.every(Number.isFinite) || Math.hypot(x, y, z, w) === 0) {
+    return null;
+  }
+  return {
+    orientation: normalizeQuat(state.orientation),
+    target: state.target,
+    height: Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, state.height)),
+  };
 }
 
 /** The pose before anything is shown: isometric, looking at the origin. */

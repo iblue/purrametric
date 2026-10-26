@@ -100,6 +100,7 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
       const evidence = [
         ...link.evidence.names.map(inner),
         ...link.evidence.numbers.map((value) => words.number(value)),
+        ...(link.rank === null ? [] : [words.number(link.rank)]),
       ].join(', ');
       return (
         `${inner(body.base)} ‹${inner(link.feature)}: ${words.linkKind(link.kind)}, ` +

@@ -1,9 +1,10 @@
 // The registry of features: one module per kind. Everything that handles a feature of any kind goes through
 // `withFeature`, which pairs the parameters with the module of their kind.
-import type { Spec } from '@purrametric/store';
+import type { NameId } from '@purrametric/protocol';
+import type { Spec, SpecNames } from '@purrametric/store';
 
 import { EXTRUDE_FEATURE } from './extrude-feature';
-import type { FeatureKind, FeatureModule, SpecOf } from './feature-module';
+import { type FeatureKind, type FeatureModule, itemName, type SpecOf } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 
@@ -33,3 +34,24 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.fillet, spec);
   }
 }
+
+/**
+ * The names in the parameters of features, read and replaced through the fields of their kind: every name of a draft
+ * is in a selection field of its page.
+ */
+export const SPEC_NAMES: SpecNames = {
+  names: (spec) =>
+    withFeature(spec, (module, typed) => [
+      ...new Set(
+        module
+          .fields(typed)
+          .flatMap((field) => field.items(typed))
+          .map(itemName)
+          .filter((name): name is NameId => name !== null),
+      ),
+    ]),
+  renamed: (spec, rename) =>
+    withFeature(spec, (module, typed) =>
+      module.fields(typed).reduce((renamed, field) => field.renamed(renamed, rename), typed),
+    ),
+};

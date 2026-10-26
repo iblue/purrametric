@@ -1,7 +1,8 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
-import type { DebugHit, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { Held } from '@purrametric/store';
+import type { CameraState, DebugHit, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type Locale, preferredLocale } from './i18n/i18n';
@@ -71,6 +72,32 @@ export interface UiState {
   readonly hoverPlane: BasePlane | null;
   /** The shape of a drawn debug value under the pointer, while the Debug tab is open. */
   readonly debugHover: DebugHover | null;
+  /**
+   * What the start brings back of the view before the reload (see `view-memory`), until it is back: the camera, which
+   * the 3D view takes when it is created, and whether a sketch opens again, whose opening then keeps the camera.
+   */
+  readonly restoring: Restoring | null;
+}
+
+/** Where the user was before a reload of the page, as `view-memory` keeps it. */
+export interface ViewMemory {
+  /** Where the camera looked from, or none without a 3D view. */
+  readonly camera: CameraState | null;
+  readonly basePlanesShown: boolean;
+  readonly originShown: boolean;
+  readonly commandTab: CommandTab;
+  readonly debugColumn: DebugColumn;
+  /** The selection field of the open page that took picks, or none. */
+  readonly activeField: string | null;
+  /** What the application held by name: the open sketch or page with its draft, and the selection. */
+  readonly held: Held | null;
+}
+
+/** What the start brings back of the view before a reload. */
+export interface Restoring {
+  readonly camera: CameraState | null;
+  /** Whether the sketch that was open opens again: its opening keeps the camera instead of turning to the sketch. */
+  readonly sketch: boolean;
 }
 
 /** The key under which the chosen language is stored. */
@@ -157,23 +184,27 @@ export function initialLocale(preferences: Preferences | null, languages: readon
 export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
 
 /**
- * Creates the UI's state.
+ * Creates the UI's state, with the view before a reload if one was `recalled`.
  *
  * # Preconditions
  * None.
  */
-export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANELS): StoreApi<UiState> {
+export function createUiStore(
+  locale: Locale,
+  panels: PanelSizes = DEFAULT_PANELS,
+  recalled: ViewMemory | null = null,
+): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
-    commandTab: 'features',
+    commandTab: recalled?.commandTab ?? 'features',
     sketchTool: 'select',
     construction: false,
     activeField: null,
-    basePlanesShown: true,
-    originShown: true,
+    basePlanesShown: recalled?.basePlanesShown ?? true,
+    originShown: recalled?.originShown ?? true,
     logOpen: false,
     debugModelHidden: false,
-    debugColumn: 'debugger',
+    debugColumn: recalled?.debugColumn ?? 'debugger',
     cursor: null,
     menu: null,
     dimension: null,
@@ -182,5 +213,6 @@ export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANEL
     panels,
     hoverPlane: null,
     debugHover: null,
+    restoring: recalled === null ? null : { camera: recalled.camera, sketch: recalled.held?.mode.kind === 'sketch' },
   }));
 }

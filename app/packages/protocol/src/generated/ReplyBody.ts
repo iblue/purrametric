@@ -5,6 +5,7 @@ import type { CapturedObject } from "./CapturedObject";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { ModelView } from "./ModelView";
+import type { NameId } from "./NameId";
 import type { PartView } from "./PartView";
 import type { RequestError } from "./RequestError";
 import type { SketchView } from "./SketchView";
@@ -28,7 +29,11 @@ basePlanes: Array<BasePlaneView>, } | { "type": "partFile",
 /**
  * The content of the file.
  */
-content: string, } | { "type": "bugCapture", 
+content: string, } | { "type": "resynced", 
+/**
+ * The numbers of the names in this session, in the order asked for.
+ */
+names: Array<NameId>, } | { "type": "bugCapture", 
 /**
  * The applied part, as [`ReplyBody::PartFile`] writes it.
  */

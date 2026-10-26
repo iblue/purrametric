@@ -558,6 +558,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.bugReport':
     'Speichert das Teil, was du gerade versuchst, und deine Notiz als Bug-Report in bug-reports/ des Repositorys',
   'log.request.captureBug': 'Für Bug-Report festhalten',
+  'log.request.resync': 'Gehaltene Namen neu nummerieren',
   'bug.title': 'Bug melden',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':

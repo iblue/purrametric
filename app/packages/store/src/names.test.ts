@@ -31,7 +31,13 @@ const NODES: NameNode[] = [
     body: {
       type: 'linked',
       base: 5,
-      link: { kind: 'Piece', feature: 3, evidence: { kind: 'Stored', names: [], numbers: [2] }, ambiguous: false },
+      link: {
+        kind: 'Piece',
+        feature: 3,
+        evidence: { kind: 'Stored', names: [], numbers: [2] },
+        rank: null,
+        ambiguous: false,
+      },
     },
   },
 ];
@@ -70,12 +76,18 @@ describe('nameText', () => {
         body: {
           type: 'linked',
           base: 5,
-          link: { kind: 'Twin', feature: 3, evidence: { kind: 'Around', names: [4], numbers: [] }, ambiguous: true },
+          link: {
+            kind: 'Twin',
+            feature: 3,
+            evidence: { kind: 'Around', names: [4], numbers: [] },
+            rank: 2,
+            ambiguous: true,
+          },
         },
       },
     ]);
     expect(nameText(table, 20, WORDS)).toBe(
-      '<Extrude> 1 · <End>() ‹<Extrude> 1: [Twin], {Around}(<Extrude> 1 · <Side>(<Sketch> 1 / <Line> 4)), A›',
+      '<Extrude> 1 · <End>() ‹<Extrude> 1: [Twin], {Around}(<Extrude> 1 · <Side>(<Sketch> 1 / <Line> 4), 2), A›',
     );
   });
 

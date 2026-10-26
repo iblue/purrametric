@@ -8,6 +8,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../commands/command';
 import { UiProvider, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
+import { currentView, keepView, recallView, restoreView } from '../view-memory';
 import {
   createUiStore,
   initialLocale,
@@ -52,6 +53,8 @@ export interface ShellProps {
   readonly partTests: PartTests | null;
   /** The bug reports, or none where the build offers none. */
   readonly bugReporter: BugReporter | null;
+  /** Where the page keeps where the user was across a reload, for this tab only (e.g. `sessionStorage`), or none. */
+  readonly memory: Preferences | null;
 }
 
 /** The narrowest left column, in CSS pixels: the names of the tree and the frames of the debugger stay legible. */
@@ -106,13 +109,21 @@ export function Shell({
   debugger: debug,
   partTests,
   bugReporter,
+  memory,
 }: ShellProps) {
+  const [recalled] = useState(() => recallView(memory));
   const [ui] = useState<StoreApi<UiState>>(() =>
-    createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences)),
+    createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences), recalled),
   );
   useEffect(() => {
-    void app.actions.start();
-  }, [app]);
+    void app.actions.start().then(() => restoreView(app, ui, recalled));
+  }, [app, ui, recalled]);
+  useEffect(() => {
+    // Kept when the page goes away, e.g. reloaded by the development server after an edit.
+    const keep = () => keepView(memory, currentView(ui.getState(), app));
+    window.addEventListener('pagehide', keep);
+    return () => window.removeEventListener('pagehide', keep);
+  }, [app, ui, memory]);
   useEffect(() => {
     void debug?.actions.start();
   }, [debug]);

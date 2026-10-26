@@ -8,7 +8,8 @@ import type { PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
-import { CREATED_NAMES, renderShell, ViewerDouble } from './shell.fixture';
+import { keepView, recallView } from '../view-memory';
+import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -708,6 +709,97 @@ describe('Shell with part tests', () => {
     renderShell({ debugger: debug });
     fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
     expect(screen.queryByRole('tab', { name: t('debug.tabTests') })).toBeNull();
+  });
+});
+
+/** A storage of this tab in memory. */
+function tabStorage() {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  };
+}
+
+/** The nodes of the region of the fixture's sketch and the sketch, as an earlier session sent them. */
+const HELD_NODES = NAMES.filter((node) => node.id === 10 || node.id === 12);
+
+describe('Shell after a reload', () => {
+  it('starts where the page was: the camera, the view, the open page with its draft and its active field', async () => {
+    const memory = tabStorage();
+    const camera = { orientation: [0, 0, 0.6, 0.8], target: [1, 2, 3], height: 40 } as const;
+    keepView(memory, {
+      camera,
+      basePlanesShown: false,
+      originShown: false,
+      commandTab: 'features',
+      debugColumn: 'debugger',
+      activeField: 'regions',
+      held: {
+        mode: {
+          kind: 'editFeature',
+          spec: {
+            type: 'extrude',
+            regions: [12],
+            extent: { type: 'oneSide', end: { type: 'blind', length: 7 } },
+            flip: false,
+            operation: { type: 'newBody' },
+          },
+          target: null,
+          preview: true,
+        },
+        selection: [],
+        nodes: HELD_NODES,
+      },
+    });
+    const viewer = new ViewerDouble();
+    const { app, transport, getByRole } = renderShell({ viewer, memory });
+    await waitFor(() => expect(app.store.getState().mode.kind).toBe('editFeature'));
+    expect(transport.requestsOf('resync')).toEqual([{ type: 'resync', nodes: HELD_NODES, names: [12] }]);
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
+      regions: [12],
+      extent: { end: { length: 7 } },
+    });
+    expect(getByRole('listbox', { name: 'Bereiche' }).classList).toContain('active');
+    expect(viewer.cameraState).toEqual(camera);
+    expect(viewer.calls).not.toContain('showStandardView isometric');
+    expect(viewer.originShown).toBe(false);
+
+    // Leaving the page keeps where it is now, with the nodes of the names it holds.
+    viewer.cameraState = { orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 };
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(recallView(memory)).toMatchObject({
+      camera: { target: [5, 5, 5], height: 9 },
+      basePlanesShown: false,
+      held: { mode: { kind: 'editFeature' } },
+    });
+  });
+
+  it('opens the sketch again and keeps the camera instead of turning to the sketch', async () => {
+    const memory = tabStorage();
+    const camera = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 12 } as const;
+    keepView(memory, {
+      camera,
+      basePlanesShown: true,
+      originShown: true,
+      commandTab: 'sketch',
+      debugColumn: 'debugger',
+      activeField: null,
+      held: {
+        mode: { kind: 'sketch', feature: 10 },
+        selection: [],
+        nodes: [{ id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } }],
+      },
+    });
+    const viewer = new ViewerDouble();
+    const { app, transport } = renderShell({ viewer, memory });
+    await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10 }]);
+    expect(viewer.calls).not.toContain('lookAt');
+    expect(viewer.cameraState).toEqual(camera);
   });
 });
 

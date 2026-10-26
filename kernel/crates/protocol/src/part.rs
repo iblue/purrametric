@@ -110,6 +110,15 @@ pub enum RequestBody {
         /// The object.
         object: NameId,
     },
+    /// The numbers in this session of names the UI held in a session that ended (after a reload of the page or a
+    /// restart of the kernel), given in their wire form: the numbers of a session mean nothing in another one, the
+    /// names do. Changes nothing but the numbering of names.
+    Resync {
+        /// The nodes of the names and of every name they embed, by the numbers of the session that sent them.
+        nodes: Vec<NameNode>,
+        /// The names to number, by the numbers of the session that sent them.
+        names: Vec<NameId>,
+    },
     /// Capture the part for a bug report: the applied part and, if the user is trying something, the part with that
     /// attempt in it, both in the kernel's file format. Changes nothing.
     CaptureBug {
@@ -243,6 +252,11 @@ pub enum ReplyBody {
     PartFile {
         /// The content of the file.
         content: String,
+    },
+    /// The answer to [`RequestBody::Resync`].
+    Resynced {
+        /// The numbers of the names in this session, in the order asked for.
+        names: Vec<NameId>,
     },
     /// The answer to [`RequestBody::CaptureBug`].
     BugCapture {

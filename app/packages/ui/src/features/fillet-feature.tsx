@@ -53,6 +53,10 @@ function setField(index: number): SelectionField<'fillet'> {
       }
       return withSet(spec, index, { ...set, targets: set.targets.filter((target) => target !== item.name) });
     },
+    renamed(spec, rename) {
+      const set = spec.sets[index];
+      return set ? withSet(spec, index, { ...set, targets: set.targets.map(rename) }) : spec;
+    },
   };
 }
 

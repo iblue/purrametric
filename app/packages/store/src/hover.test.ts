@@ -41,6 +41,7 @@ const NODES: NameNode[] = [
         kind: 'Piece',
         feature: EXTRUDE_2,
         evidence: { kind: 'Stored', names: [], numbers: [] },
+        rank: null,
         ambiguous: false,
       },
     },

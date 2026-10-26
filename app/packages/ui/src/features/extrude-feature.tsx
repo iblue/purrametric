@@ -136,6 +136,7 @@ const REGIONS: SelectionField<'extrude'> = {
   pick: (spec, hit) => (hit.kind === 'region' ? { ...spec, regions: toggled(spec.regions, hit.name) } : null),
   remove: (spec, item) =>
     item.kind === 'name' ? { ...spec, regions: spec.regions.filter((r) => r !== item.name) } : spec,
+  renamed: (spec, rename) => ({ ...spec, regions: spec.regions.map(rename) }),
 };
 
 const SCOPE: SelectionField<'extrude'> = {
@@ -163,6 +164,10 @@ const SCOPE: SelectionField<'extrude'> = {
       ),
     };
   },
+  renamed: (spec, rename) =>
+    spec.operation.type === 'newBody'
+      ? spec
+      : { ...spec, operation: operationOf(spec.operation.type, spec.operation.scope.map(rename)) },
 };
 
 /** The field of the vertex an end goes up to. */
@@ -184,6 +189,12 @@ function vertexField(slot: EndSlot, label: MessageKey): SelectionField<'extrude'
       ...spec,
       extent: withEnd(spec.extent, slot, { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH }),
     }),
+    renamed(spec, rename) {
+      const end = endAt(spec.extent, slot);
+      return end?.type === 'upToVertex'
+        ? { ...spec, extent: withEnd(spec.extent, slot, { type: 'upToVertex', vertex: rename(end.vertex) }) }
+        : spec;
+    },
   };
 }
 

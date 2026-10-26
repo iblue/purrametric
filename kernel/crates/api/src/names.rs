@@ -1,15 +1,20 @@
 //! The names of the session on the wire: the one place where a name of the kernel becomes a [`NameId`] and a
-//! [`NameNode`], and where a `NameId` of a request becomes a name again.
+//! [`NameNode`], where a `NameId` of a request becomes a name again, and where names in their wire form, held by a UI
+//! across the end of a session, get the numbers of the new session (see [`NameTable::resync`]).
 //!
 //! A name gets its number the first time a reply refers to it, and its node travels in that reply; the numbers of its
 //! embedded names are given first, so a node only refers to numbers the UI has, or receives in the same reply. A
 //! number is never given twice, so "numbered" and "sent" are the same: the table numbers a name only while it builds
 //! a reply.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use pm_arena::PersistentMap;
-use pm_naming::{Evidence, LinkKind, Name, NameBody as KernelBody, RegionSide};
+use pm_naming::{Bound, Evidence, Key, Link, LinkKind, NO_RANK, Name, NameBody as KernelBody, RegionSide, Token};
 use pm_protocol::name::{EvidenceView, LinkView, NameBody};
 use pm_protocol::{NameId, NameNode};
+
+use crate::errors::Refusal;
 
 /// The first number of a name. 0 stays free, so that a number read from memory filled with zeros names nothing.
 pub const FIRST_NAME_ID: u32 = 1;
@@ -85,6 +90,26 @@ impl NameTable {
         self.names.get(&id)
     }
 
+    /// The numbers in this session of names in their wire form, e.g. those a UI held in a session that ended: `nodes`
+    /// hold every name of `names` and every name they embed, by the numbers of the session that sent them, in any
+    /// order. A name this session has not numbered gets the next number, and its node goes with the reply, as for
+    /// [`NameTable::id`]; equality decides as everywhere in the kernel (split groups do not count).
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] if the nodes are no names (see the reading of a node), and nothing is numbered then.
+    ///
+    /// # Cost
+    /// O(nodes) to read them, each once; one lookup per name.
+    pub fn resync(&mut self, nodes: &[NameNode], names: &[NameId]) -> Result<Vec<NameId>, Refusal> {
+        let mut wire = WireNames {
+            bodies: nodes.iter().map(|n| (n.id, &n.body)).collect(),
+            read: BTreeMap::new(),
+            open: BTreeSet::new(),
+        };
+        let read = wire.names(names)?;
+        Ok(read.iter().map(|name| self.id(name)).collect())
+    }
+
     /// The nodes numbered since the last call, in the order they were numbered: for the reply being built.
     pub fn take_fresh(&mut self) -> Vec<NameNode> {
         std::mem::take(&mut self.fresh)
@@ -111,16 +136,14 @@ impl NameTable {
             KernelBody::Linked { base, link } => {
                 let base = self.id(base);
                 let feature = self.id(&link.feature);
-                let mut evidence = self.evidence(&link.key.evidence);
-                if !link.key.is_trusted() {
-                    evidence.numbers.push(f64::from(link.key.rank));
-                }
+                let evidence = self.evidence(&link.key.evidence);
                 NameBody::Linked {
                     base,
                     link: LinkView {
                         kind: link_kind(link.kind).to_string(),
                         feature,
                         evidence,
+                        rank: (!link.key.is_trusted()).then_some(link.key.rank),
                         ambiguous: link.key.ambiguous,
                     },
                 }
@@ -159,9 +182,152 @@ fn link_kind(kind: LinkKind) -> &'static str {
     }
 }
 
+/// The kind of link with this identifier (see [`link_kind`]).
+fn link_kind_named(name: &str) -> Option<LinkKind> {
+    [LinkKind::Piece, LinkKind::Twin]
+        .into_iter()
+        .find(|&k| link_kind(k) == name)
+}
+
 /// The stored value of a side.
 fn side_value(side: RegionSide) -> u8 {
     side as u8
+}
+
+/// The side with this stored value (see [`side_value`]).
+fn side_of_value(value: f64) -> Option<RegionSide> {
+    [RegionSide::Left, RegionSide::Right]
+        .into_iter()
+        .find(|&s| f64::from(side_value(s)) == value)
+}
+
+/// The names of the wire form of names, by their numbers in the session that sent them; reads each once.
+struct WireNames<'a> {
+    bodies: BTreeMap<NameId, &'a NameBody>,
+    read: BTreeMap<NameId, Name>,
+    /// The names being read, to refuse a cycle instead of recursing for ever.
+    open: BTreeSet<NameId>,
+}
+
+impl WireNames<'_> {
+    /// The name `id`, read from its node and those it embeds.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] if a node is missing, the nodes refer in a cycle, or a node holds an unknown token,
+    /// kind of link or evidence, a side or number out of range, or a set of the wrong size.
+    fn name(&mut self, id: NameId) -> Result<Name, Refusal> {
+        if let Some(name) = self.read.get(&id) {
+            return Ok(name.clone());
+        }
+        let body = *self
+            .bodies
+            .get(&id)
+            .ok_or_else(|| bad(format!("the name {id:?} has no node")))?;
+        if !self.open.insert(id) {
+            return Err(bad(format!("the name {id:?} embeds itself")));
+        }
+        let name = self.body(body)?;
+        self.open.remove(&id);
+        self.read.insert(id, name.clone());
+        Ok(name)
+    }
+
+    /// The names of several numbers, in their order.
+    fn names(&mut self, ids: &[NameId]) -> Result<Vec<Name>, Refusal> {
+        ids.iter().map(|&id| self.name(id)).collect()
+    }
+
+    /// The name of a node: the reverse of [`NameTable::id`]'s wire form.
+    fn body(&mut self, body: &NameBody) -> Result<Name, Refusal> {
+        let token = |name: &str| Token::named(name).ok_or_else(|| bad(format!("no token is named {name}")));
+        Ok(match body {
+            NameBody::Numbered { owner, kind, number } => {
+                let owner = owner.map(|o| self.name(o)).transpose()?;
+                Name::numbered(owner, token(kind)?, *number)
+            }
+            NameBody::Created { creator, role, sources } => {
+                Name::created(self.name(*creator)?, token(role)?, self.names(sources)?)
+            }
+            NameBody::Edge { faces } => {
+                if !(1..=2).contains(&faces.len()) {
+                    return Err(bad(format!("an edge between {} faces", faces.len())));
+                }
+                Name::edge(self.names(faces)?)
+            }
+            NameBody::Vertex { around } => {
+                if around.is_empty() {
+                    return Err(bad("a vertex with nothing around it".to_string()));
+                }
+                Name::vertex(self.names(around)?)
+            }
+            NameBody::Merged { parts } => {
+                let parts = self.names(parts)?;
+                let mut distinct = parts.clone();
+                distinct.sort();
+                distinct.dedup();
+                if distinct.len() < 2 {
+                    return Err(bad("a merged name of fewer than two parts".to_string()));
+                }
+                Name::merged(parts)
+            }
+            NameBody::Linked { base, link } => {
+                let kind = link_kind_named(&link.kind).ok_or_else(|| bad(format!("no link is a {}", link.kind)))?;
+                let evidence = self.evidence(&link.evidence)?;
+                Name::linked(
+                    self.name(*base)?,
+                    Link {
+                        kind,
+                        feature: self.name(link.feature)?,
+                        key: Key {
+                            evidence,
+                            rank: link.rank.unwrap_or(NO_RANK),
+                            ambiguous: link.ambiguous,
+                        },
+                        group: None,
+                    },
+                )
+            }
+        })
+    }
+
+    /// The evidence of its wire form: the reverse of [`NameTable::evidence`].
+    fn evidence(&mut self, view: &EvidenceView) -> Result<Evidence, Refusal> {
+        match view.kind.as_str() {
+            "Stored" => view
+                .numbers
+                .iter()
+                .map(|&n| u32_of(n).ok_or_else(|| bad(format!("{n} is no stored number"))))
+                .collect::<Result<Vec<u32>, Refusal>>()
+                .map(Evidence::Stored),
+            "Bounded" => {
+                if view.names.len() != view.numbers.len() {
+                    return Err(bad("bounds without a side each".to_string()));
+                }
+                let entities = self.names(&view.names)?;
+                let bounds = entities
+                    .into_iter()
+                    .zip(&view.numbers)
+                    .map(|(entity, &side)| {
+                        let side = side_of_value(side).ok_or_else(|| bad(format!("{side} is no side")))?;
+                        Ok(Bound { entity, side })
+                    })
+                    .collect::<Result<Vec<Bound>, Refusal>>()?;
+                Ok(Evidence::bounded(bounds))
+            }
+            "Around" => Ok(Evidence::Around(self.names(&view.names)?)),
+            other => Err(bad(format!("no evidence is {other}"))),
+        }
+    }
+}
+
+/// A number of a wire form as `u32`, if it is one.
+fn u32_of(value: f64) -> Option<u32> {
+    (value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value)).then_some(value as u32)
+}
+
+/// A refusal of names that are no names, with what is wrong for developers.
+fn bad(detail: String) -> Refusal {
+    Refusal::BadRequest(detail)
 }
 
 #[cfg(test)]
@@ -244,6 +410,118 @@ mod tests {
         assert_eq!(link.evidence.kind, "Bounded");
         let lines: Vec<NameId> = [line(1), line(2)].iter().map(|l| table.id(l)).collect();
         assert_eq!(link.evidence.names, lines);
-        assert_eq!(link.evidence.numbers, vec![1.0, 2.0, 3.0]);
+        assert_eq!(link.evidence.numbers, vec![1.0, 2.0], "the sides, the rank apart");
+        assert_eq!(link.rank, Some(3));
+    }
+
+    /// A region of the sketch bounded by lines 1 and 2, ranked `rank`, and a stored piece: names of every kind of
+    /// link and evidence.
+    fn linked(rank: u32) -> Vec<Name> {
+        let region = Name::linked(
+            Name::created(sketch(), Token::Region, Vec::new()),
+            Link {
+                kind: LinkKind::Twin,
+                feature: sketch(),
+                key: Key {
+                    evidence: Evidence::bounded(vec![
+                        Bound {
+                            entity: line(1),
+                            side: RegionSide::Left,
+                        },
+                        Bound {
+                            entity: line(2),
+                            side: RegionSide::Right,
+                        },
+                    ]),
+                    rank,
+                    ambiguous: false,
+                },
+                group: None,
+            },
+        );
+        let extrude = Name::numbered(None, Token::Extrude, 1);
+        let side = Name::created(extrude.clone(), Token::Side, vec![line(1)]);
+        let piece = Name::linked(
+            side.clone(),
+            Link {
+                kind: LinkKind::Piece,
+                feature: extrude.clone(),
+                key: Key {
+                    evidence: Evidence::Stored(vec![2, 7]),
+                    rank: NO_RANK,
+                    ambiguous: false,
+                },
+                group: None,
+            },
+        );
+        let top = Name::created(extrude, Token::End, vec![region.clone()]);
+        let edge = Name::edge(vec![side, top.clone()]);
+        let vertex = Name::vertex(vec![edge.clone(), Name::merged(vec![top.clone(), piece.clone()])]);
+        vec![region, piece, edge, vertex]
+    }
+
+    #[test]
+    fn names_held_by_another_session_get_the_numbers_of_this_one() {
+        let mut before = NameTable::new();
+        let names = linked(2);
+        let old: Vec<NameId> = names.iter().map(|n| before.id(n)).collect();
+        let nodes = before.take_fresh();
+        // A session that numbered other names first: the same names get other numbers.
+        let mut after = NameTable::new();
+        after.id(&line(9));
+        let new = after.resync(&nodes, &old).expect("the nodes are names");
+        assert_eq!(new.len(), names.len());
+        for (name, id) in names.iter().zip(&new) {
+            assert_eq!(after.name(*id), Some(name), "{}", name.to_text());
+        }
+        assert_ne!(new, old);
+        // The rank is part of the identity: the region ranked otherwise is another name.
+        let mut ranked = NameTable::new();
+        let other = ranked.id(&linked(3)[0]);
+        let same = ranked.resync(&nodes, &old[..1]).expect("the nodes are names");
+        assert_ne!(same[0], other);
+    }
+
+    #[test]
+    fn nodes_that_are_no_names_are_refused() {
+        let mut table = NameTable::new();
+        let id = |n: u32| NameId(n);
+        let node = |n: u32, body: NameBody| NameNode { id: id(n), body };
+        let numbered = |kind: &str| NameBody::Numbered {
+            owner: None,
+            kind: kind.to_string(),
+            number: 1,
+        };
+        let refused = |table: &mut NameTable, nodes: &[NameNode], names: &[NameId]| {
+            matches!(table.resync(nodes, names), Err(Refusal::BadRequest(_)))
+        };
+        assert!(refused(&mut table, &[], &[id(1)]), "a missing node");
+        assert!(
+            refused(&mut table, &[node(1, numbered("NoToken"))], &[id(1)]),
+            "an unknown token"
+        );
+        let cycle = node(1, NameBody::Edge { faces: vec![id(1)] });
+        assert!(refused(&mut table, &[cycle], &[id(1)]), "a name that embeds itself");
+        let three = node(
+            2,
+            NameBody::Edge {
+                faces: vec![id(1), id(1), id(1)],
+            },
+        );
+        assert!(
+            refused(&mut table, &[node(1, numbered("Extrude")), three], &[id(2)]),
+            "an edge of three faces"
+        );
+        let merged = node(
+            2,
+            NameBody::Merged {
+                parts: vec![id(1), id(1)],
+            },
+        );
+        assert!(
+            refused(&mut table, &[node(1, numbered("Extrude")), merged], &[id(2)]),
+            "one part merged"
+        );
+        assert!(table.take_fresh().is_empty(), "nothing is numbered on a refusal");
     }
 }

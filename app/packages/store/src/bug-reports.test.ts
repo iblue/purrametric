@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app-store';
 import { createBugReporter, kernelBugsIn } from './bug-reports';
+import { REGION_NAMES } from './held.fixture';
 
 /** An error with a code and numbers. */
 function error(code: string, numbers: number[]): ErrorView {
@@ -52,7 +53,12 @@ function kernel(capture: boolean) {
 
 /** A started application on `kernel` with its bug reports on a server that records the reports or refuses them. */
 async function setup(capture = true, refuse = false) {
-  const app = createApp({ transport: new ScriptedTransport(kernel(capture)), storage: null, now: () => 0 });
+  const app = createApp({
+    transport: new ScriptedTransport(kernel(capture)),
+    storage: null,
+    now: () => 0,
+    specNames: REGION_NAMES,
+  });
   await app.actions.start();
   const sent: BugReportRequest[] = [];
   const reporter = createBugReporter({

@@ -3,6 +3,7 @@
 export { browserEnvironment } from './browser-environment';
 export type { UiEnvironment } from './commands/command';
 export { PART_FILE_EXTENSION } from './commands/registry';
+export { SPEC_NAMES } from './features/registry';
 export { Shell, type ShellProps } from './components/Shell';
 export type { ViewerFactory } from './context';
 export type { Preferences } from './ui-store';

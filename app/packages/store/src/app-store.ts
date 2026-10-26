@@ -33,6 +33,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable } from './names';
+import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
@@ -132,6 +133,17 @@ export interface AppActions {
   /** Adds an object to the selection, or removes it if it is selected. */
   toggleSelected(name: NameId): void;
   setHover(name: NameId | null): void;
+  /** What the application holds by name now, with the nodes of the names (see `held`). */
+  held(): Held;
+  /**
+   * Brings back what the application held in a session that ended (after a reload of the page): the kernel gives the
+   * numbers of its names in this session, then the sketch or the page of the draft opens again and the selection is
+   * set. Resolves when it is back, or when the kernel refused the names.
+   *
+   * # Preconditions
+   * The application has started and is in the model.
+   */
+  restore(held: Held): Promise<void>;
   /** Opens the page of a feature with a draft; previews it if `preview` is set. */
   beginFeature(spec: Spec, target: NameId | null, preview: boolean): void;
   /** Changes the draft of the open page; previews it if `preview` is set, else ends the preview. */
@@ -191,6 +203,8 @@ export interface AppDependencies {
   readonly storage: AutosaveStorage | null;
   /** A monotonic clock in milliseconds, e.g. `performance.now`. */
   readonly now: () => number;
+  /** The names in the parameters of features, to keep and restore a draft across sessions. */
+  readonly specNames: SpecNames;
 }
 
 const INITIAL_STATE: AppState = {
@@ -285,6 +299,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** What the application holds by name now. */
+  const heldNow = (): Held => {
+    const { mode, selection, names } = store.getState();
+    const held: HeldMode =
+      mode.kind === 'editFeature'
+        ? {
+            kind: 'editFeature',
+            spec: mode.draft.spec,
+            target: mode.draft.target,
+            preview: mode.draft.preview.status !== 'none',
+          }
+        : mode;
+    return heldNames(held, selection, names, dependencies.specNames);
+  };
+
+  /** What was held when the session was lost, to bring back once the part is restored. */
+  let heldAtLoss: Held | null = null;
+
   const onClientEvent = (event: ClientEvent) => {
     switch (event.type) {
       case 'names':
@@ -304,13 +336,20 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'unreachable' });
         break;
       case 'sessionLost':
+        heldAtLoss = heldNow();
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
-      case 'restored':
+      case 'restored': {
         applyViewsOf(event.body);
         applyPartBody(event.body);
+        const held = heldAtLoss;
+        heldAtLoss = null;
+        if (held !== null) {
+          void actions.restore(held);
+        }
         break;
+      }
       case 'log':
         store.setState({ requestLog: event.entries });
         break;
@@ -575,6 +614,43 @@ export function createApp(dependencies: AppDependencies): App {
       const next = { ...draft, spec };
       setDraft(next);
       void preview(next, wanted);
+    },
+
+    held: heldNow,
+
+    async restore(held) {
+      const ids = heldIds(held, dependencies.specNames);
+      let renamed = held;
+      if (ids.length > 0) {
+        const outcome = await send({ type: 'resync', nodes: [...held.nodes], names: ids });
+        // The kernel numbers every name asked for, in order; anything else counts as refused.
+        if (outcome.kind !== 'ok' || outcome.body.type !== 'resynced' || outcome.body.names.length !== ids.length) {
+          return;
+        }
+        const { names } = outcome.body;
+        const now = new Map(ids.map((id, i) => [id, names[i]]));
+        renamed = renamedHeld(
+          held,
+          (id) => {
+            const next = now.get(id);
+            if (next === undefined) {
+              throw new Error(`the name ${id} is held, so it was asked for and numbered`);
+            }
+            return next;
+          },
+          dependencies.specNames,
+        );
+      }
+      if (store.getState().mode.kind !== 'model') {
+        return;
+      }
+      const { mode } = renamed;
+      if (mode.kind === 'sketch') {
+        await openSketch(mode.feature);
+      } else if (mode.kind === 'editFeature') {
+        actions.beginFeature(mode.spec, mode.target, mode.preview);
+      }
+      store.setState({ selection: renamed.selection });
     },
 
     async commitFeature() {

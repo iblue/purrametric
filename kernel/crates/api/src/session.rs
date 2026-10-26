@@ -445,6 +445,9 @@ impl SessionState {
                     candidates: dimension_candidates(&shown, picks, &mut self.names)?,
                 })
             }
+            RequestBody::Resync { nodes, names } => Ok(ReplyBody::Resynced {
+                names: self.names.resync(nodes, names)?,
+            }),
             RequestBody::CaptureBug { edit, objects } => {
                 let part = &self.history.current().part;
                 let (attempted, refused) = match (&self.sketch, edit) {

@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
 import { type App, createApp, PREVIEW_TAG } from './app-store';
 import { viewChoice } from './selectors';
 import { named, resolveRef, SketchBatch } from './sketch-batch';
+import type { Held } from './held';
+import { REGION_NAMES } from './held.fixture';
 import { EMPTY_VIEWS } from './views';
 
 const FRAME = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } satisfies SketchView['frame'];
@@ -49,6 +51,8 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
+      case 'resync':
+        return { kind: 'ok', body: { type: 'resynced', names: body.names } };
       case 'captureBug':
         return {
           kind: 'ok',
@@ -155,6 +159,7 @@ async function started(kernel = new FakeKernel(), autosave: string | null = null
     transport,
     storage: { load: () => autosave, save: () => true },
     now: () => clock++,
+    specNames: REGION_NAMES,
   });
   await app.actions.start();
   return { app, transport, kernel };
@@ -204,7 +209,7 @@ describe('createApp', () => {
 
   it('passes the views of every reply to its listeners', async () => {
     const transport = new ScriptedTransport(new FakeKernel().answer);
-    const app = createApp({ transport, storage: null, now: () => 0 });
+    const app = createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES });
     const kinds: string[] = [];
     app.onModelView((view) => kinds.push(view.kind));
     await app.actions.start();
@@ -407,21 +412,82 @@ describe('createApp', () => {
     expect(app.store.getState().part?.features).toHaveLength(1);
   });
 
-  it('drops the session state when the kernel dies and takes the restored part', async () => {
+  it('drops the session state when the kernel dies, takes the restored part and opens the sketch again', async () => {
     const kernel = new FakeKernel();
     const { app, transport } = await started(kernel);
     await openNewSketch(app);
+    const before = app.store.getState().mode;
+    const held = app.actions.held();
     transport.setScript((request) =>
       request.body.type === 'editSketch' ? { kind: 'transport', failure: 'sessionLost' } : kernel.answer(request),
     );
     await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     await settle();
     const state = app.store.getState();
-    expect(state.mode.kind).toBe('model');
-    expect(state.sketch).toBeNull();
-    expect(state.names.size).toBe(0);
     expect(state.part?.features).toHaveLength(1);
+    expect(transport.requestsOf('resync')).toEqual([
+      { type: 'resync', nodes: held.nodes, names: before.kind === 'sketch' ? [before.feature] : [] },
+    ]);
+    expect(state.mode).toEqual(before);
     expect(state.notices.map((notice) => notice.message)).toContainEqual({ kind: 'sessionLost', cause: 'crashed' });
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'part with 1' }]);
+  });
+});
+
+describe('restore', () => {
+  /** What a page of an extrusion of region 7 with face 8 selected held in an earlier session. */
+  const HELD: Held = {
+    mode: {
+      kind: 'editFeature',
+      spec: {
+        type: 'extrude',
+        regions: [7],
+        extent: { type: 'symmetric', length: 3 },
+        flip: false,
+        operation: { type: 'newBody' },
+      },
+      target: null,
+      preview: false,
+    },
+    selection: [8],
+    nodes: [
+      { id: 7, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
+      { id: 8, body: { type: 'numbered', owner: null, kind: 'Extrude', number: 1 } },
+    ],
+  };
+
+  it('opens the page again with the names numbered by this session and selects again', async () => {
+    const kernel = new FakeKernel();
+    const { app, transport } = await started(kernel);
+    transport.setScript((request) =>
+      request.body.type === 'resync'
+        ? { kind: 'ok', body: { type: 'resynced', names: request.body.names.map((id) => id + 1000) } }
+        : kernel.answer(request),
+    );
+    await app.actions.restore(HELD);
+    expect(transport.requestsOf('resync')).toEqual([{ type: 'resync', nodes: HELD.nodes, names: [7, 8] }]);
+    const { mode, selection } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ regions: [1007] });
+    expect(selection).toEqual([1008]);
+  });
+
+  it('stays in the model when the kernel refuses the names', async () => {
+    const kernel = new FakeKernel();
+    const { app, transport } = await started(kernel);
+    transport.setScript((request) =>
+      request.body.type === 'resync'
+        ? { kind: 'failed', error: { type: 'badRequest', detail: 'no names' } }
+        : kernel.answer(request),
+    );
+    await app.actions.restore(HELD);
+    expect(app.store.getState().mode.kind).toBe('model');
+    expect(app.store.getState().selection).toEqual([]);
+  });
+
+  it('asks nothing when nothing is held by name', async () => {
+    const { app, transport } = await started();
+    await app.actions.restore({ mode: { kind: 'model' }, selection: [], nodes: [] });
+    expect(transport.requestsOf('resync')).toEqual([]);
+    expect(app.store.getState().mode.kind).toBe('model');
   });
 });

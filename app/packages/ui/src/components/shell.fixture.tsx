@@ -15,6 +15,7 @@ import {
 } from '@purrametric/protocol';
 import { type App, type BugReporter, createApp, type Debugger, type PartTests } from '@purrametric/store';
 import type {
+  CameraState,
   EmphasisSet,
   OverlayContext,
   OverlayPainter,
@@ -26,6 +27,8 @@ import { render } from '@testing-library/react';
 
 import type { UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
+import { SPEC_NAMES } from '../features/registry';
+import type { Preferences } from '../ui-store';
 import { Shell } from './Shell';
 
 /**
@@ -131,6 +134,8 @@ export function answer(request: Request): ScriptedAnswer {
       };
     case 'savePart':
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
+    case 'resync':
+      return { kind: 'ok', body: { type: 'resynced', names: body.names } };
     case 'captureBug':
       return {
         kind: 'ok',
@@ -275,6 +280,15 @@ export class ViewerDouble implements Viewer {
   fit(): void {
     this.calls.push('fit');
   }
+  /** Where the camera looks from, as set or as the double starts. */
+  cameraState: CameraState = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 100 };
+  camera(): CameraState {
+    return this.cameraState;
+  }
+  setCamera(camera: CameraState): void {
+    this.calls.push('setCamera');
+    this.cameraState = camera;
+  }
   enableNavigation(): void {
     this.calls.push('enableNavigation');
   }
@@ -320,6 +334,8 @@ export function renderShell(
     readonly partTests?: (app: App) => PartTests;
     /** The bug reports, made for the application of the frame. */
     readonly bugReporter?: (app: App) => BugReporter;
+    /** Where the page keeps the view across a reload. */
+    readonly memory?: Preferences;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -332,7 +348,7 @@ export function renderShell(
   }
   const transport = new ScriptedTransport(answer);
   let clock = 0;
-  const app: App = createApp({ transport, storage: null, now: () => clock++ });
+  const app: App = createApp({ transport, storage: null, now: () => clock++, specNames: SPEC_NAMES });
   const environment = new EnvironmentDouble();
   const viewer = options.viewer;
   const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;
@@ -343,6 +359,7 @@ export function renderShell(
       environment={environment}
       preferences={null}
       languages={options.languages ?? ['de']}
+      memory={options.memory ?? null}
       debugger={options.debugger ?? null}
       partTests={options.partTests?.(app) ?? null}
       bugReporter={options.bugReporter?.(app) ?? null}

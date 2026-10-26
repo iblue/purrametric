@@ -21,6 +21,7 @@ import {
   orbit,
   pan,
   pixelSize,
+  poseOf,
   ScreenProjection,
   screenRay,
   standardOrientation,
@@ -205,5 +206,20 @@ describe('camera animation', () => {
     }
     const middle = animation.poseAt(1000 + TRANSITION_MILLISECONDS / 2).height;
     expect(middle).toBeCloseTo((INITIAL_POSE.height + to.height) / 2, PRECISION);
+  });
+});
+
+describe('poseOf', () => {
+  it('takes a camera state as it was given, its orientation normalized and its height in range', () => {
+    const pose = poseOf({ orientation: [0, 0, 0, 2], target: [1, 2, 3], height: 50 });
+    expect(pose).toEqual({ orientation: [0, 0, 0, 1], target: [1, 2, 3], height: 50 });
+    expect(poseOf({ orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 1e9 })?.height).toBe(MAX_HEIGHT);
+    expect(poseOf({ orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 0 })?.height).toBe(MIN_HEIGHT);
+  });
+
+  it('refuses what is no camera', () => {
+    expect(poseOf({ orientation: [0, 0, 0, 0], target: [0, 0, 0], height: 1 })).toBeNull();
+    expect(poseOf({ orientation: [0, 0, 0, 1], target: [Number.NaN, 0, 0], height: 1 })).toBeNull();
+    expect(poseOf({ orientation: [0, 0, 0, 1], target: [0, 0, 0], height: Number.POSITIVE_INFINITY })).toBeNull();
   });
 });

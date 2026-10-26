@@ -5,6 +5,7 @@
 // reports.
 import { join } from 'node:path';
 
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { bugReports } from './server/bug-reports.ts';
@@ -31,6 +32,9 @@ const DEBUG_PROGRAM = process.env['PM_DEBUG_PROGRAM'] ?? null;
 
 export default defineConfig({
   plugins: [
+    // Fast Refresh: an edited component is swapped in place, so that the page keeps its part, its mode and its view
+    // instead of reloading. An edit of a module that is no component (the store, the viewer) still reloads the page.
+    react(),
     debugBridge({
       program: DEBUG_PROGRAM === null ? null : { program: DEBUG_PROGRAM, args: ['--port', KERNEL_PORT], cwd: KERNEL },
       kernel: KERNEL,

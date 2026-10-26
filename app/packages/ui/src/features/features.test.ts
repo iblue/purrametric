@@ -10,7 +10,7 @@ import type { DimensionDraft } from '../modes/sketch/dimensions';
 import { translate } from '../i18n/i18n';
 
 import { extentKind, withExtentKind } from './extrude-feature';
-import { FEATURES } from './registry';
+import { FEATURES, SPEC_NAMES } from './registry';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
 
 describe('withExtentKind', () => {
@@ -59,6 +59,7 @@ describe('the feature modules', () => {
       transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
       storage: null,
       now: () => 0,
+      specNames: SPEC_NAMES,
     }).store.getState();
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.regions).toEqual([5]);
@@ -147,6 +148,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
     now: () => 0,
+    specNames: SPEC_NAMES,
   }).store.getState();
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
@@ -189,5 +191,65 @@ describe('newSketch', () => {
     expect(canSketchOn(s, { kind: 'face', name: 2, point })).toBe(false);
     expect(canSketchOn(s, { kind: 'face', name: 3, point })).toBe(false);
     expect(canSketchOn(s, { kind: 'edge', name: 7, point })).toBe(false);
+  });
+});
+
+/** A renaming for tests: every name 100 further. */
+const plus = (id: number) => id + 100;
+
+describe('SPEC_NAMES', () => {
+  it('reads and replaces the face of a sketch on a face, and nothing of one on a base plane', () => {
+    const onFace = { type: 'sketch', placement: { type: 'onFace', face: 3 }, flip: false } as const;
+    expect(SPEC_NAMES.names(onFace)).toEqual([3]);
+    expect(SPEC_NAMES.renamed(onFace, plus)).toEqual({ ...onFace, placement: { type: 'onFace', face: 103 } });
+    const onBase = { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false } as const;
+    expect(SPEC_NAMES.names(onBase)).toEqual([]);
+    expect(SPEC_NAMES.renamed(onBase, plus)).toEqual(onBase);
+  });
+
+  it('reads and replaces the regions, the vertices of both ends and the scope of an extrusion', () => {
+    const spec = {
+      type: 'extrude',
+      regions: [1, 2],
+      extent: { type: 'twoSides', first: { type: 'upToVertex', vertex: 3 }, second: { type: 'upToVertex', vertex: 4 } },
+      flip: true,
+      operation: { type: 'add', scope: [5] },
+    } as const;
+    expect(SPEC_NAMES.names(spec).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    expect(SPEC_NAMES.renamed(spec, plus)).toEqual({
+      ...spec,
+      regions: [101, 102],
+      extent: {
+        type: 'twoSides',
+        first: { type: 'upToVertex', vertex: 103 },
+        second: { type: 'upToVertex', vertex: 104 },
+      },
+      operation: { type: 'add', scope: [105] },
+    });
+    const blind = {
+      ...spec,
+      extent: { type: 'oneSide', end: { type: 'blind', length: 2 } },
+      operation: { type: 'newBody' },
+    } as const;
+    expect(SPEC_NAMES.renamed(blind, plus)).toEqual({ ...blind, regions: [101, 102] });
+  });
+
+  it('reads and replaces the targets of every set of a fillet, a name in two sets once', () => {
+    const spec = {
+      type: 'fillet',
+      sets: [
+        { targets: [1, 2], radius: 1 },
+        { targets: [2, 3], radius: 2 },
+      ],
+      propagate: true,
+    } as const;
+    expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
+    expect(SPEC_NAMES.renamed(spec, plus)).toEqual({
+      ...spec,
+      sets: [
+        { targets: [101, 102], radius: 1 },
+        { targets: [102, 103], radius: 2 },
+      ],
+    });
   });
 });

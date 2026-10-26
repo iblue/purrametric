@@ -31,6 +31,10 @@ const PLACEMENT: SelectionField<'sketch'> = {
   },
   // The placement cannot be empty: removing it falls back to the default plane.
   remove: (spec) => ({ ...spec, placement: { type: 'base', plane: DEFAULT_SKETCH_PLANE } }),
+  renamed: (spec, rename) =>
+    spec.placement.type === 'onFace'
+      ? { ...spec, placement: { type: 'onFace', face: rename(spec.placement.face) } }
+      : spec,
 };
 
 /**

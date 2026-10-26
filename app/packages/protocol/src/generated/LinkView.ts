@@ -19,6 +19,11 @@ feature: NameId,
  */
 evidence: EvidenceView, 
 /**
+ * The rank by location among the members with equal evidence, from 1; none if the evidence tells the member
+ * apart.
+ */
+rank: number | null, 
+/**
  * The evidence does not tell the object apart reliably; a reference to it could not be resolved again.
  */
 ambiguous: boolean, };

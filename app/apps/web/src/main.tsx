@@ -4,7 +4,7 @@ import '@purrametric/ui/styles.css';
 
 import { keyValueAutosave } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
-import { browserEnvironment, PART_FILE_EXTENSION, Shell } from '@purrametric/ui';
+import { browserEnvironment, PART_FILE_EXTENSION, Shell, SPEC_NAMES } from '@purrametric/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -22,6 +22,15 @@ function localStorageOrNone(): Storage | null {
   }
 }
 
+/** The browser's storage of this tab, which outlives a reload of the page, or none where it is disabled. */
+function sessionStorageOrNone(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 const root = document.getElementById('app');
 if (!root) {
   throw new Error('index.html has no element #app');
@@ -31,6 +40,7 @@ const app = createApp({
   transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
   storage: storage && keyValueAutosave(storage),
   now: () => performance.now(),
+  specNames: SPEC_NAMES,
 });
 exposeInDevelopment(app);
 createRoot(root).render(
@@ -44,6 +54,7 @@ createRoot(root).render(
       debugger={createDevelopmentDebugger()}
       partTests={createDevelopmentPartTests(app)}
       bugReporter={createDevelopmentBugReporter(app)}
+      memory={sessionStorageOrNone()}
     />
   </StrictMode>,
 );

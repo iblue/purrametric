@@ -193,6 +193,14 @@ impl Token {
         Token::ALL.get(index).copied()
     }
 
+    /// The token with this identifier (see [`Token::name`]); empty for any other text.
+    ///
+    /// # Cost
+    /// O(tokens), comparing their identifiers.
+    pub fn named(name: &str) -> Option<Token> {
+        Token::ALL.iter().copied().find(|t| t.name() == name)
+    }
+
     /// The identifier of the token, in English, e.g. `"SplitBody"`. For developers (logs, traces) and as the code a
     /// user interface translates; never shown to a user as it is.
     pub fn name(self) -> &'static str {
@@ -403,6 +411,9 @@ mod tests {
 
     #[test]
     fn invalid_and_unknown_values_have_no_token() {
+        assert_eq!(Token::named("Extrude"), Some(Token::Extrude));
+        assert_eq!(Token::named("no token"), None);
+        assert!(Token::ALL.iter().all(|&t| Token::named(t.name()) == Some(t)));
         assert_eq!(Token::from_value(TOKEN_INVALID), None);
         assert_eq!(Token::from_value(TOKEN_SLOTS as u16), None);
     }
