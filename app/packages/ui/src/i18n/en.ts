@@ -286,6 +286,10 @@ export const en = {
   'requestError.sessionLost': 'The kernel no longer knows the session.',
   'requestError.internal': 'Internal error of the kernel: {error}',
   'unsupported.Feature.Fillet': 'The kernel cannot build fillets yet.',
+  'unsupported.Feature.Extrude.Add': 'The kernel cannot add an extrusion to bodies yet.',
+  'unsupported.Feature.Extrude.Remove': 'The kernel cannot cut with an extrusion yet.',
+  'unsupported.Feature.Extrude.Intersect': 'The kernel cannot intersect an extrusion with bodies yet.',
+  'unsupported.Sketch.Constraint': 'The part has a sketch constraint this application cannot show yet.',
 
   'name.edge': 'Edge',
   'name.vertex': 'Vertex',

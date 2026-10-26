@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../node_modules/.cache/tsc/e2e",
+    "types": ["node"]
+  },
+  "include": [".", "../playwright.config.ts"],
+  "references": [{ "path": "../apps/web" }, { "path": "../packages/store" }]
+}

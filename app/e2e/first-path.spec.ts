@@ -1,0 +1,158 @@
+// The first path through every layer, as a user takes it: a new part, a sketch on the base plane Top, a rectangle,
+// the sketch closed, its region picked, an extrusion blind by 10 mm, the length changed to 20 mm with a preview, the
+// part saved, the page reloaded and the file opened again. Every step is checked against what the kernel reported
+// (the part and the model views in the store), never against pixels.
+import { readFile } from 'node:fs/promises';
+
+import type { Page } from '@playwright/test';
+
+import { appUrl, expect, type Snapshot, snapshot, test } from './fixtures';
+
+/** The length of the extrusion as the page proposes it, in mm. */
+const FIRST_LENGTH = 10;
+
+/** The length it is changed to, in mm. */
+const SECOND_LENGTH = 20;
+
+/** The faces of a box: the extrusion of a rectangle. */
+const BOX_FACES = 6;
+
+/**
+ * Where the rectangle is drawn, in pixels from the centre of the 3D view: two opposite corners right of and above
+ * the centre, away from the origin and the axes the sketcher snaps to.
+ */
+const FIRST_CORNER = { x: 40, y: -40 } as const;
+const SECOND_CORNER = { x: 160, y: -120 } as const;
+
+/** How far the kernel's model may be from what a check expects, in mm: the meshes are sent as `f32`. */
+const LENGTH_TOLERANCE = 1e-4;
+
+/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
+const CONNECT_TIMEOUT = 30_000;
+
+/** The centre of the 3D view in page coordinates. */
+async function viewCentre(page: Page): Promise<{ x: number; y: number }> {
+  const box = await page.locator('section.viewport canvas').first().boundingBox();
+  if (!box) {
+    throw new Error('the 3D view has a canvas');
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Clicks the 3D view at an offset from its centre, after moving there, as a hand would. */
+async function clickView(page: Page, offset: { readonly x: number; readonly y: number }): Promise<void> {
+  const centre = await viewCentre(page);
+  await page.mouse.move(centre.x + offset.x, centre.y + offset.y, { steps: 4 });
+  await page.mouse.click(centre.x + offset.x, centre.y + offset.y);
+}
+
+/** Waits until the kernel has answered everything sent so far, then reads the store. */
+async function settled(page: Page): Promise<Snapshot> {
+  await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
+  return snapshot(page);
+}
+
+/** What must be the same after saving and opening: everything but the numbers of the names, which are per session. */
+function persistent(state: Snapshot) {
+  return { features: state.features, bodies: state.bodies, faces: state.faces, top: state.top };
+}
+
+/** Opens the page and waits for the kernel. */
+async function start(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).features).toBeDefined();
+}
+
+test('a sketched rectangle becomes a box, changes its length and survives saving and opening', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await start(page, appUrl(kernel));
+
+  // A new part.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  expect((await settled(page)).features).toEqual([]);
+
+  // A sketch on Top, the plane the page proposes when nothing is selected.
+  await page.getByRole('button', { name: 'Sketch', exact: true }).click();
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+  expect((await settled(page)).features).toEqual([{ type: 'sketch', status: 'ok', plane: 'Top', length: null }]);
+
+  // A rectangle: two opposite corners; the kernel solves it and finds its region.
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await clickView(page, FIRST_CORNER);
+  await clickView(page, SECOND_CORNER);
+  await expect.poll(async () => (await snapshot(page)).sketchRegions).toBe(1);
+
+  // The sketch closed: the main view shows its region.
+  await page.getByRole('button', { name: 'Exit sketch' }).first().click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  const closed = await settled(page);
+  expect(closed.regions).toHaveLength(1);
+  expect(closed.features[0]?.status).toBe('ok');
+
+  // The region picked in the 3D view, between the corners.
+  await clickView(page, { x: (FIRST_CORNER.x + SECOND_CORNER.x) / 2, y: (FIRST_CORNER.y + SECOND_CORNER.y) / 2 });
+  await expect.poll(async () => (await snapshot(page)).selection).toEqual(closed.regions);
+
+  // Extrude, blind by the proposed length, previewed while the page is open, then applied.
+  await page.getByRole('button', { name: 'Extrude', exact: true }).click();
+  await expect(page.getByLabel('Depth')).toHaveValue(String(FIRST_LENGTH));
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  expect((await snapshot(page)).previewFaces).toBe(BOX_FACES);
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  const extruded = await settled(page);
+  expect(extruded.features).toEqual([
+    { type: 'sketch', status: 'ok', plane: 'Top', length: null },
+    { type: 'extrude', status: 'ok', plane: null, length: FIRST_LENGTH },
+  ]);
+  expect(extruded.bodies).toBe(1);
+  expect(extruded.faces).toBe(BOX_FACES);
+  expect(extruded.facesOfBodies).toBe(BOX_FACES);
+  expect(extruded.top).toBeCloseTo(FIRST_LENGTH, -Math.log10(LENGTH_TOLERANCE));
+  const row = page.getByRole('treeitem', { name: 'Extrude 1' });
+  await expect(row).toBeVisible();
+  await expect(row.locator('.tree-err')).toHaveCount(0);
+
+  // The length changed to 20 on the feature's page: the preview follows, OK applies it.
+  await row.dblclick();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('editFeature');
+  await page.getByLabel('Depth').fill(String(SECOND_LENGTH));
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  const previewed = await settled(page);
+  expect(previewed.previewFaces).toBe(BOX_FACES);
+  expect(previewed.features[1]?.length).toBe(FIRST_LENGTH);
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  const changed = await settled(page);
+  expect(changed.features[1]).toEqual({ type: 'extrude', status: 'ok', plane: null, length: SECOND_LENGTH });
+  expect(changed.faces).toBe(BOX_FACES);
+  expect(changed.top).toBeCloseTo(SECOND_LENGTH, -Math.log10(LENGTH_TOLERANCE));
+
+  expect(changed.notices).toEqual([]);
+
+  // Saved as a file.
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const file = testInfo.outputPath('part.purr');
+  await (await download).saveAs(file);
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ format: 'purrametric-part' });
+
+  // Reloaded: a new session restores the part from the autosave.
+  await start(page, appUrl(kernel));
+  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(changed));
+
+  // A new part, then the file opened: the same part again.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  expect((await settled(page)).features).toEqual([]);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await (await chooser).setFiles(file);
+  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(changed));
+  expect((await snapshot(page)).notices).toEqual(['opened']);
+});

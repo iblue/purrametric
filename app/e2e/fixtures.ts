@@ -1,0 +1,105 @@
+// The fixtures of the end-to-end tests: which kernel the page talks to, and reading what the store holds (the part as
+// the kernel reported it, the main view's bodies and faces) through the app the development build exposes.
+import { type Page, test as base } from '@playwright/test';
+
+import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
+
+/** Which kernel a test project uses: the WebAssembly module in a worker, or the native kernel over HTTP. */
+export interface KernelOption {
+  readonly kernel: 'wasm' | 'http';
+}
+
+/** The tests, with the kernel of their project. */
+export const test = base.extend<KernelOption>({
+  kernel: ['wasm', { option: true }],
+});
+
+export { expect } from '@playwright/test';
+
+/** The address of the app for a kernel. */
+export function appUrl(kernel: KernelOption['kernel']): string {
+  return kernel === 'http' ? '/?kernel=http' : '/';
+}
+
+/** What a test reads of the store: plain data, so that it crosses from the page to the test. */
+export interface Snapshot {
+  readonly connection: string;
+  readonly mode: string;
+  readonly busy: boolean;
+  readonly features: readonly {
+    readonly type: string;
+    readonly status: string;
+    /** The base plane of a sketch feature. */
+    readonly plane: string | null;
+    /** The blind length of a one-sided extrusion. */
+    readonly length: number | null;
+  }[];
+  readonly bodies: number;
+  readonly faces: number;
+  readonly facesOfBodies: number;
+  readonly regions: readonly number[];
+  readonly selection: readonly number[];
+  /** The largest z of every point of the main view's meshes. */
+  readonly top: number | null;
+  /** The status of the preview of the page that is open. */
+  readonly preview: string | null;
+  readonly previewFaces: number;
+  readonly sketchRegions: number;
+  readonly notices: readonly string[];
+}
+
+/**
+ * The store's state as a snapshot.
+ *
+ * # Preconditions
+ * The page runs a development build, which exposes the app.
+ */
+export function snapshot(page: Page): Promise<Snapshot> {
+  return page.evaluate((): Snapshot => {
+    const app: DevelopmentHandle | undefined = window.purrametric;
+    if (!app) {
+      throw new Error('the development build exposes the app');
+    }
+    const state = app.store.getState();
+    const main = state.views.Main;
+    return {
+      connection: state.connection.status,
+      mode: state.mode.kind,
+      busy: state.busy !== null,
+      features: (state.part?.features ?? []).map((feature) => ({
+        type: feature.spec.type,
+        status: feature.status.type,
+        plane:
+          feature.spec.type === 'sketch' && feature.spec.placement.type === 'base'
+            ? feature.spec.placement.plane
+            : null,
+        length:
+          feature.spec.type === 'extrude' &&
+          feature.spec.extent.type === 'oneSide' &&
+          feature.spec.extent.end.type === 'blind'
+            ? feature.spec.extent.end.length
+            : null,
+      })),
+      bodies: main.bodies.length,
+      faces: main.faces.size,
+      facesOfBodies: main.bodies.reduce((sum, body) => sum + body.faces.length, 0),
+      regions: main.sketches.flatMap((sketch) => sketch.regions.map((region) => region.name)),
+      selection: [...state.selection],
+      top: [...main.faces.values()].reduce<number | null>((top, mesh) => {
+        // Positions are `x, y, z` per point: z is the third of every three numbers.
+        const coordinates = 3;
+        const z0 = 2;
+        let highest = top;
+        for (let z = z0; z < mesh.positions.length; z += coordinates) {
+          const value = mesh.positions[z] ?? Number.NEGATIVE_INFINITY;
+          highest = highest === null ? value : Math.max(highest, value);
+        }
+        return highest;
+      }, null),
+      preview: state.mode.kind === 'editFeature' ? state.mode.draft.preview.status : null,
+      previewFaces: state.views.Preview.faces.size,
+      sketchRegions: state.sketch?.regions.length ?? 0,
+      notices: state.notices.map((notice) => notice.message.kind),
+    };
+  });
+}

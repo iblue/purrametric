@@ -8,6 +8,7 @@ import { browserEnvironment, PART_FILE_EXTENSION, Shell } from '@purrametric/ui'
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { exposeInDevelopment } from './debug-handle';
 import { createTransport } from './transport';
 import { createWebViewer } from './viewer';
 
@@ -30,6 +31,7 @@ const app = createApp({
   storage: storage && keyValueAutosave(storage),
   now: () => performance.now(),
 });
+exposeInDevelopment(app);
 createRoot(root).render(
   <StrictMode>
     <Shell

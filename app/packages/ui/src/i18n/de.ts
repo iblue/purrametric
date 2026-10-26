@@ -292,6 +292,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
   'unsupported.Feature.Fillet': 'Verrundungen kann der Kernel noch nicht bauen.',
+  'unsupported.Feature.Extrude.Add': 'Eine Extrusion mit Körpern vereinigen kann der Kernel noch nicht.',
+  'unsupported.Feature.Extrude.Remove': 'Mit einer Extrusion schneiden kann der Kernel noch nicht.',
+  'unsupported.Feature.Extrude.Intersect':
+    'Eine Extrusion mit Körpern schneiden (Schnittmenge) kann der Kernel noch nicht.',
+  'unsupported.Sketch.Constraint':
+    'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
 
   'name.edge': 'Kante',
   'name.vertex': 'Ecke',
