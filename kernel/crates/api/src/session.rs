@@ -3,21 +3,20 @@
 
 use std::sync::{Arc, Mutex};
 
-use pm_arena::Id;
 use pm_errors::Bug;
-use pm_features::{BugSink, Feature, FeatureFailure, Located, Part, SketchFeature, SketchPlacement};
+use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlacement};
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::part::{FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
-use pm_trace::{Clock, TopologyKind, TraceLevel, TraceObject, TraceSink};
+use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
 use serde::Deserialize;
 
 use crate::debug::inspection;
 use crate::errors::{Refusal, error_view, request_error};
-use crate::features::{Input, apply_edit, base_plane_views, feature_at, part_view};
+use crate::features::{Input, apply_edit, base_plane_views, feature_at, part_view, sketch_feature};
 use crate::file::{read_part, write_part};
 use crate::names::NameTable;
 use crate::sketch::{SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view};
@@ -55,6 +54,18 @@ pub struct SessionConfig {
     /// The trace of the features, if the transport keeps one. Without, nothing is recorded and no clock is read, so a
     /// platform without a clock (WebAssembly without a host) needs none.
     pub trace: Option<TraceConfig>,
+}
+
+impl SessionConfig {
+    /// The configuration of a transport that keeps no recordings: the build of this kernel ([`KERNEL_VERSION`]) and
+    /// no trace.
+    pub fn untraced(sink: Arc<dyn BugSink>) -> SessionConfig {
+        SessionConfig {
+            sink,
+            build: KERNEL_VERSION.to_string(),
+            trace: None,
+        }
+    }
 }
 
 /// A part and the failure of its last regeneration, which the part does not keep.
@@ -273,6 +284,18 @@ fn configure(part: &mut Part, config: &SessionConfig) {
     }
 }
 
+/// A step as the feature tree shows it, with what undo and redo can do from `history`: the applied step or the step of
+/// a preview.
+fn step_view(step: &Step, history: &History, names: &mut NameTable) -> PartView {
+    part_view(
+        &step.part,
+        step.failure.as_ref(),
+        history.can_undo(),
+        history.can_redo(),
+        names,
+    )
+}
+
 /// Regenerates what the last change left uncomputed, and rebuilds the part into a new family when its IDs run out.
 /// Returns the failure, if a feature failed.
 ///
@@ -437,9 +460,9 @@ impl SessionState {
             .locate(&name)
             .ok_or_else(|| Refusal::BadRequest(format!("{} is not in the state shown", name.to_text())))?;
         let traced = match located {
-            Located::Face(f) => TraceObject::new(TopologyKind::Face, f.index()),
-            Located::Edge(e) => TraceObject::new(TopologyKind::Edge, e.index()),
-            Located::Vertex(v) => TraceObject::new(TopologyKind::Vertex, v.index()),
+            Located::Face(f) => TraceObject::from(f),
+            Located::Edge(e) => TraceObject::from(e),
+            Located::Vertex(v) => TraceObject::from(v),
             _ => return Err(Refusal::Unsupported("Inspect.Kind")),
         };
         let inspection =
@@ -491,9 +514,7 @@ impl SessionState {
 
     /// The applied part as the feature tree shows it.
     fn part_view(&mut self) -> PartView {
-        let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
-        let step = self.history.current();
-        part_view(&step.part, step.failure.as_ref(), can_undo, can_redo, &mut self.names)
+        step_view(self.history.current(), &self.history, &mut self.names)
     }
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
@@ -513,13 +534,7 @@ impl SessionState {
             views.push(self.base.update(base, &hidden, &mut self.names, writer));
         }
         Ok(ReplyBody::Part {
-            part: part_view(
-                &step.part,
-                step.failure.as_ref(),
-                self.history.can_undo(),
-                self.history.can_redo(),
-                &mut self.names,
-            ),
+            part: step_view(&step, &self.history, &mut self.names),
             views,
         })
     }
@@ -531,12 +546,7 @@ impl SessionState {
     fn open_sketch(&mut self, feature: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let part = self.history.current().part.clone();
         let at = feature_at(&part, feature, &self.names)?;
-        let Feature::Sketch(f) = &part.features()[at] else {
-            return Err(Refusal::BadRequest(format!(
-                "{} is no sketch feature",
-                part.features()[at].name().to_text()
-            )));
-        };
+        let f = sketch_feature(&part, at)?;
         let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
         let frame = match (solved, f.placement()) {
             (Some(entry), _) => *entry.sketch.frame(),

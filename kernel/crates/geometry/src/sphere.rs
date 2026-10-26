@@ -2,9 +2,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, hypot, sin_cos};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, atan2, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{Range, box3, conic_box3, conic_range, union3};
+use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
@@ -12,17 +12,6 @@ use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{angle_spans, contains_angle, unroll};
 use crate::surface::Surface;
-
-/// The k-th derivatives of cos and sin at `angle`: (cos^(k), sin^(k)).
-pub(crate) fn trig_derivatives(angle: f64, k: usize) -> (f64, f64) {
-    let (s, c) = sin_cos(angle);
-    match k % 4 {
-        0 => (c, s),
-        1 => (-s, c),
-        2 => (-c, -s),
-        _ => (s, -c),
-    }
-}
 
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
 /// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
@@ -37,8 +26,7 @@ pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
         return NormalCone::all();
     }
     let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
-    let (s, c) = sin_cos(vm);
-    let axis = (frame.radial(um) * c + frame.z() * s) * frame.sigma();
+    let axis = frame.direction_at(um, vm) * frame.sigma();
     NormalCone::new(axis, half)
 }
 
@@ -78,15 +66,9 @@ impl Sphere {
         self.radius
     }
 
-    /// The unit direction cos v·r(u) + sin v·z (without σ).
-    fn direction(&self, u: f64, v: f64) -> Vec3 {
-        let (s, c) = sin_cos(v);
-        self.frame.radial(u) * c + self.frame.z() * s
-    }
-
     /// True if the point o + radius·e lies in the image of `region`, e a unit vector in local coordinates.
     fn reaches(&self, local: Vec3, region: Box2) -> bool {
-        let rho = hypot(local.x, local.y);
+        let rho = local.radial_distance();
         let v = atan2(local.z, rho);
         if v < region.min.y || v > region.max.y {
             return false;
@@ -97,7 +79,7 @@ impl Sphere {
 
 impl SurfaceEval for Sphere {
     fn eval(&self, u: f64, v: f64) -> Vec3 {
-        self.frame.origin() + self.direction(u, v) * self.radius
+        self.frame.origin() + self.frame.direction_at(u, v) * self.radius
     }
 
     /// ∂u^i ∂v^j S = ρ·cos^(j)(v)·r^(i)(u) for i ≥ 1, and ρ·(cos^(j)(v)·r(u) + sin^(j)(v)·z) for i = 0.
@@ -107,7 +89,7 @@ impl SurfaceEval for Sphere {
         for k in 1..=order {
             for i in 0..=k {
                 let j = k - i;
-                let (cv, sv) = trig_derivatives(v, j);
+                let (cv, sv) = cos_sin_derivative(v, j);
                 let value = if i == 0 {
                     self.frame.radial(u) * cv + self.frame.z() * sv
                 } else {
@@ -120,7 +102,7 @@ impl SurfaceEval for Sphere {
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        self.direction(u, v) * self.frame.sigma()
+        self.frame.direction_at(u, v) * self.frame.sigma()
     }
 
     fn periods(&self) -> (Option<f64>, Option<f64>) {
@@ -143,7 +125,7 @@ impl SurfaceEval for Sphere {
         let rho = self.radius;
         let latitude = |v: f64| {
             let (s, c) = sin_cos(v);
-            conic_box3(
+            conic_box(
                 f.origin() + f.z() * (rho * s),
                 f.x() * (rho * c),
                 f.y() * (rho * c),
@@ -151,7 +133,7 @@ impl SurfaceEval for Sphere {
                 u1,
             )
         };
-        let meridian = |u: f64| conic_box3(f.origin(), f.radial(u) * rho, f.z() * rho, v0, v1);
+        let meridian = |u: f64| conic_box(f.origin(), f.radial(u) * rho, f.z() * rho, v0, v1);
         let mut ranges = union3(union3(latitude(v0), latitude(v1)), union3(meridian(u0), meridian(u1)));
         for (k, range) in ranges.iter_mut().enumerate() {
             let axis = Vec3::new(f.x().component(k), f.y().component(k), f.z().component(k));
@@ -214,13 +196,16 @@ impl AnalyticSurface for Sphere {
     /// (atan2(b, a), atan2(h, ρ_p)), u unrolled next to `near`.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        Vec2::new(unroll(l.azimuth(), near.x, TAU), meridian_angle(hypot(l.x, l.y), l.z))
+        Vec2::new(
+            unroll(l.azimuth(), near.x, TAU),
+            meridian_angle(l.radial_distance(), l.z),
+        )
     }
 
     /// The angle of `p` on the meridian circle at u, with ρ = (p − o) · r(u).
     fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = &self.frame;
-        meridian_angle((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+        let h = self.frame.in_half_plane(p, u);
+        meridian_angle(h.x, h.y)
     }
 
     /// The angle of `p` about the axis.

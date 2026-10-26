@@ -99,6 +99,60 @@ pub struct ArcEntity<P> {
     pub end: P,
 }
 
+/// A circle or an arc: the entities with a centre and a radius, e.g. what `EqualRadius` or `Concentric` refer to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RoundEntity<'a, P> {
+    /// A circle, with a radius of its own.
+    Circle(&'a CircleEntity<P>),
+    /// An arc, whose radius follows from its points.
+    Arc(&'a ArcEntity<P>),
+}
+
+impl<P> EntityGeometry<P> {
+    /// The line.
+    ///
+    /// # Preconditions
+    /// The entity is a line, e.g. one a constraint refers to as a line: the kinds of a constraint are checked when it
+    /// is added.
+    pub fn line(&self) -> &LineEntity<P> {
+        match self {
+            EntityGeometry::Line(l) => l,
+            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
+                panic!("the entity is a line, as the kinds of a constraint are checked when it is added")
+            }
+        }
+    }
+
+    /// The arc.
+    ///
+    /// # Preconditions
+    /// The entity is an arc, e.g. one a constraint refers to as an arc: the kinds of a constraint are checked when it
+    /// is added.
+    pub fn arc(&self) -> &ArcEntity<P> {
+        match self {
+            EntityGeometry::Arc(a) => a,
+            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {
+                panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
+            }
+        }
+    }
+
+    /// The circle or the arc.
+    ///
+    /// # Preconditions
+    /// The entity is a circle or an arc, e.g. one a constraint refers to as such: the kinds of a constraint are
+    /// checked when it is added.
+    pub fn round(&self) -> RoundEntity<'_, P> {
+        match self {
+            EntityGeometry::Circle(c) => RoundEntity::Circle(c),
+            EntityGeometry::Arc(a) => RoundEntity::Arc(a),
+            EntityGeometry::Point(_) | EntityGeometry::Line(_) => {
+                panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
+            }
+        }
+    }
+}
+
 impl<P: Clone> EntityGeometry<P> {
     /// The token of the kind, which names the entity (Sketch 1 / Line 3).
     pub fn token(&self) -> Token {
@@ -191,6 +245,43 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kinds_give_their_entities() {
+        let line = EntityGeometry::Line(LineEntity { start: 1, end: 2 });
+        assert_eq!(line.line(), &LineEntity { start: 1, end: 2 });
+        let arc = ArcEntity {
+            center: 1,
+            start: 2,
+            mid: 3,
+            end: 4,
+        };
+        assert_eq!(EntityGeometry::Arc(arc.clone()).arc(), &arc);
+        assert_eq!(EntityGeometry::Arc(arc.clone()).round(), RoundEntity::Arc(&arc));
+        let circle = CircleEntity { center: 5, radius: 2.0 };
+        assert_eq!(
+            EntityGeometry::Circle(circle.clone()).round(),
+            RoundEntity::Circle(&circle)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the entity is a line")]
+    fn a_circle_is_no_line() {
+        EntityGeometry::Circle(CircleEntity { center: 1, radius: 2.0 }).line();
+    }
+
+    #[test]
+    #[should_panic(expected = "the entity is an arc")]
+    fn a_line_is_no_arc() {
+        EntityGeometry::Line(LineEntity { start: 1, end: 2 }).arc();
+    }
+
+    #[test]
+    #[should_panic(expected = "the entity is a circle or an arc")]
+    fn a_point_is_not_round() {
+        EntityGeometry::Point(PointEntity { point: 1 }).round();
+    }
 
     #[test]
     fn mapping_keeps_the_kind_and_the_radius() {

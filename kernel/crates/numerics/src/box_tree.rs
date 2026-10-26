@@ -54,11 +54,8 @@ impl BoxTree {
     pub fn new(boxes: Vec<Box3>) -> BoxTree {
         let count = u32::try_from(boxes.len()).unwrap_or_else(|_| panic!("a box tree indexes at most u32::MAX boxes"));
         for (i, b) in boxes.iter().enumerate() {
-            let finite = [b.min, b.max]
-                .iter()
-                .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
             assert!(
-                !b.is_empty() && finite,
+                !b.is_empty() && b.is_finite(),
                 "box {i} of a box tree must be non-empty and finite, got {b:?}"
             );
         }

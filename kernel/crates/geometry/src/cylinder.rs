@@ -2,9 +2,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, hypot};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
 
-use crate::analytic_box::{box3, conic_box3, plus3, sweep3};
+use crate::analytic_box::{box3, conic_box, plus3, sweep3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
@@ -87,7 +87,7 @@ impl SurfaceEval for Cylinder {
     /// O(1).
     fn bounding_box(&self, region: Box2) -> Box3 {
         let f = &self.frame;
-        let arc = conic_box3(
+        let arc = conic_box(
             f.origin(),
             f.x() * self.radius,
             f.y() * self.radius,
@@ -131,14 +131,8 @@ impl AnalyticSurface for Cylinder {
     /// σ·(ρ_p − radius) with ρ_p the distance of `p` from the axis, gradient σ times the radial direction of `p`. Not
     /// smooth on the axis, at the distance `radius` from the surface; there the gradient is σ·x.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
-        let l = self.frame.local(p);
-        let rho = hypot(l.x, l.y);
+        let (rho, radial) = self.frame.radial_of(self.frame.local(p));
         let sigma = self.frame.sigma();
-        let radial = if rho > 0.0 {
-            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
-        } else {
-            self.frame.x()
-        };
         (sigma * (rho - self.radius), radial * sigma)
     }
 

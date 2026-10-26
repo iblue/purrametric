@@ -6,7 +6,7 @@
 //! regions, the trace the curves of lanes.
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
-use pm_numerics::{Vec3, same_parameter};
+use pm_numerics::{Vec3, is_finite_range, same_parameter};
 
 /// Where inside a piece of the curve its deviation from the chord is measured, as fractions of the piece: the middle
 /// and the quarters. The middle alone misses a piece that crosses its chord there (an S), the quarters catch it; more
@@ -27,7 +27,7 @@ impl Sampled for Curve {
     }
 
     fn derivative(&self, t: f64) -> Vec3 {
-        self.derivatives(t, 1).at(1)
+        CurveEval::derivative(self, t)
     }
 
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
@@ -39,12 +39,12 @@ impl Sampled for Curve {
 impl Sampled for PCurve {
     fn point(&self, t: f64) -> Vec3 {
         let p = self.eval(t);
-        Vec3::new(p.x, p.y, 0.0)
+        p.with_z(0.0)
     }
 
     fn derivative(&self, t: f64) -> Vec3 {
-        let d = self.derivatives(t, 1).at(1);
-        Vec3::new(d.x, d.y, 0.0)
+        let d = PCurveEval::derivative(self, t);
+        d.with_z(0.0)
     }
 
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
@@ -60,14 +60,13 @@ struct OnSurface<'a> {
 
 impl Sampled for OnSurface<'_> {
     fn point(&self, t: f64) -> Vec3 {
-        let uv = self.pcurve.eval(t);
-        self.surface.eval(uv.x, uv.y)
+        self.pcurve.eval_on(self.surface, t)
     }
 
     /// By the chain rule: S_u · u′ + S_v · v′.
     fn derivative(&self, t: f64) -> Vec3 {
         let uv = self.pcurve.eval(t);
-        let d = self.pcurve.derivatives(t, 1).at(1);
+        let d = PCurveEval::derivative(self.pcurve, t);
         let s = self.surface.derivatives(uv.x, uv.y, 1);
         s.at(1, 0) * d.x + s.at(0, 1) * d.y
     }
@@ -112,7 +111,7 @@ fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) ->
 /// is the number of halvings.
 fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        is_finite_range(t0, t1),
         "a curve is sampled over a finite range t0 <= t1, got [{t0}, {t1}]"
     );
     assert!(chord > 0.0, "the deviation of a chord is positive, got {chord}");

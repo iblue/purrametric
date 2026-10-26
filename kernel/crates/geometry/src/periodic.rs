@@ -7,6 +7,8 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use pm_numerics::is_finite_range;
+
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
 /// k that minimizes the distance (ties rounded away from zero).
 ///
@@ -123,7 +125,7 @@ pub fn contains_angle(t0: f64, t1: f64, angle: f64) -> bool {
 /// O(number of quarters in the range), one allocation.
 pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        is_finite_range(t0, t1),
         "the spans of an angle need a finite range, got [{t0}, {t1}]"
     );
     let mut spans = vec![t0];

@@ -5,7 +5,7 @@
 //! analytically of a sphere; it is therefore no transform but an operation that rebuilds geometry.
 
 use crate::accuracy::ANGULAR_RESOLUTION;
-use crate::math::{sin_cos, sqrt};
+use crate::math::sin_cos;
 use crate::matrix3::Mat3;
 use crate::vector::Vec3;
 
@@ -145,8 +145,7 @@ impl Transform {
 
     /// The scaling factor s > 0.
     pub fn scale(&self) -> f64 {
-        let c = self.linear.column(0);
-        sqrt(c.dot(c))
+        self.linear.column(0).length()
     }
 
     /// The inverse transform. For a similarity the inverse of the linear part is its transpose divided by s².

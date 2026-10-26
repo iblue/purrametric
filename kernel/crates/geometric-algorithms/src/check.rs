@@ -1,32 +1,24 @@
 //! The geometric check of an edge: how far the curve of a lane on its surface lies from the curve of the edge at the
 //! same parameter. Without topology: it gets the geometry, and the caller compares with the tolerance.
 
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface};
+use pm_numerics::is_finite_range;
 
-use crate::DISTANCE_SAMPLES;
+use crate::curve_distance::distance_samples;
 
 /// See [`crate::GeometricAlgorithmsCurve::deviation_on_surface`].
 pub(crate) fn deviation_on_surface(curve: &Curve, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        is_finite_range(t0, t1),
         "a deviation is measured over a finite range t0 <= t1, got [{t0}, {t1}]"
     );
     let mut bounds = CurveEval::spans(curve, t0, t1);
     bounds.extend(PCurveEval::spans(pcurve, t0, t1));
     bounds.sort_by(f64::total_cmp);
     bounds.dedup();
-    let deviation = |t: f64| {
-        let uv = pcurve.eval(t);
-        surface.eval(uv.x, uv.y).dist(curve.eval(t))
-    };
-    let mut worst = deviation(t0);
-    for w in bounds.windows(2) {
-        for k in 1..=DISTANCE_SAMPLES {
-            let t = w[0] + (w[1] - w[0]) * k as f64 / DISTANCE_SAMPLES as f64;
-            worst = worst.max(deviation(t));
-        }
-    }
-    worst
+    distance_samples(&bounds).into_iter().fold(0.0, |worst, t| {
+        worst.max(pcurve.eval_on(surface, t).dist(curve.eval(t)))
+    })
 }
 
 #[cfg(test)]

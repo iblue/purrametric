@@ -42,7 +42,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
-use pm_naming::{Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, RegionSide, SplitGroup, Token};
+use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
 use pm_numerics::{Box3, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::error::SketchError;
@@ -90,11 +90,7 @@ impl Region {
     pub fn mesh(&self, chord: f64, angle: f64) -> (Vec<Vec3>, Vec<u32>) {
         let polygons: Vec<Polygon> = self.loops.iter().map(|l| l.polygon(chord, angle)).collect();
         let triangulation = Triangulation::new(&polygons).expect("the sampled loops of a region do not cross");
-        let points = triangulation
-            .points()
-            .iter()
-            .map(|p| Vec3::new(p.x, p.y, 0.0))
-            .collect();
+        let points = triangulation.points().iter().map(|p| p.with_z(0.0)).collect();
         let triangles = triangulation
             .triangles()
             .flat_map(|t| triangulation.corners(t))
@@ -175,31 +171,10 @@ impl Sketch {
     /// Step 12: names the regions and sorts them by name.
     fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)>) -> Vec<Region> {
         let base = Name::created(self.name().clone(), Token::Region, Vec::new());
-        let boxes: Vec<Box3> = regions.iter().map(|r| r.2).collect();
-        let keys: Vec<Key> = (0..regions.len())
-            .map(|i| {
-                let same: Vec<usize> = (0..regions.len()).filter(|&j| regions[j].0 == regions[i].0).collect();
-                let (rank, ambiguous) = if same.len() == 1 {
-                    (NO_RANK, false)
-                } else {
-                    let mut ordered = same.clone();
-                    ordered.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
-                    let position = ordered.iter().position(|&j| j == i).expect("a member of its group");
-                    let rank = FIRST_NUMBER + u32::try_from(position).expect("fewer than u32::MAX regions");
-                    let ambiguous = same.iter().any(|&j| j != i && alike(&boxes[i], &boxes[j]));
-                    (rank, ambiguous)
-                };
-                Key {
-                    evidence: Evidence::Bounded(regions[i].0.clone()),
-                    rank,
-                    ambiguous,
-                }
-            })
-            .collect();
-        let group = Arc::new(SplitGroup {
-            keys: keys.clone(),
-            boxes: boxes.clone(),
-        });
+        let evidence = regions.iter().map(|r| Evidence::Bounded(r.0.clone())).collect();
+        let boxes = regions.iter().map(|r| r.2).collect();
+        let group = Arc::new(SplitGroup::ranked(evidence, boxes));
+        let keys = group.keys.clone();
         let mut named: Vec<Region> = regions
             .into_iter()
             .zip(keys)
@@ -221,16 +196,6 @@ impl Sketch {
         named.sort_by(|a, b| a.name.cmp(&b.name));
         named
     }
-}
-
-/// True if two boxes agree in all six numbers within the linear resolution.
-fn alike(a: &Box3, b: &Box3) -> bool {
-    let close = |x: Vec3, y: Vec3| {
-        (x.x - y.x).abs() <= LINEAR_RESOLUTION
-            && (x.y - y.y).abs() <= LINEAR_RESOLUTION
-            && (x.z - y.z).abs() <= LINEAR_RESOLUTION
-    };
-    close(a.min, b.min) && close(a.max, b.max)
 }
 
 /// Steps 6 to 8 and the components of step 9: every cycle of the arrangement with its loop, area and component.
@@ -390,7 +355,7 @@ fn winding(p: Vec3, cycle: &Cycle) -> Option<i32> {
             if hit.contact == pm_geometric_algorithms::Contact::Tangential || hit.t < LINEAR_RESOLUTION || at_corner {
                 return None;
             }
-            let dy = segment.curve.derivatives(hit.s, 1).at(1).y;
+            let dy = segment.curve.derivative(hit.s).y;
             let dy = if segment.reversed { -dy } else { dy };
             match dy.partial_cmp(&0.0) {
                 Some(Ordering::Greater) => sum += 1,

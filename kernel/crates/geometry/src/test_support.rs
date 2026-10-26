@@ -142,7 +142,7 @@ pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
     let cone = c.tangent_cone(t0, t1);
     for t in samples(t0, t1) {
         assert!(b.contains(c.eval(t)), "the point at {t} lies outside {b:?}");
-        let tangent = c.derivatives(t, 1).at(1).normalized().expect("regular");
+        let tangent = c.derivative(t).normalized().expect("regular");
         check_in_cone(&cone, tangent);
     }
 }

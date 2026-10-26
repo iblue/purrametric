@@ -85,28 +85,33 @@ impl EnvelopeWriter {
     /// # Cost
     /// O(n) copy into the envelope, one growth of the buffer at most.
     pub fn push_f32(&mut self, values: &[f32]) -> F32Buffer {
-        let offset = self.start_buffer();
-        for value in values {
-            self.buffers.extend_from_slice(&value.to_le_bytes());
-        }
+        let (offset, len) = self.push(values.iter().map(|v| v.to_le_bytes()));
         F32Buffer {
             kind: F32Tag::F32,
             offset,
-            len: length(values.len()),
+            len,
         }
     }
 
     /// Appends `values` as a buffer and returns its reference for the header. Cost as for [`Self::push_f32`].
     pub fn push_u32(&mut self, values: &[u32]) -> U32Buffer {
-        let offset = self.start_buffer();
-        for value in values {
-            self.buffers.extend_from_slice(&value.to_le_bytes());
-        }
+        let (offset, len) = self.push(values.iter().map(|v| v.to_le_bytes()));
         U32Buffer {
             kind: U32Tag::U32,
             offset,
-            len: length(values.len()),
+            len,
         }
+    }
+
+    /// Appends a buffer of elements of four bytes each, given little endian, at the next aligned offset. Returns its
+    /// offset in bytes and its length in elements.
+    fn push(&mut self, elements: impl ExactSizeIterator<Item = [u8; 4]>) -> (u32, u32) {
+        let offset = self.start_buffer();
+        let len = length(elements.len());
+        for bytes in elements {
+            self.buffers.extend_from_slice(&bytes);
+        }
+        (offset, len)
     }
 
     /// Writes the envelope: the header serialized as JSON, then the buffers.

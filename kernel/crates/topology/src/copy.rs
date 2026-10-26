@@ -1,10 +1,10 @@
 //! Copying a body within the world and compacting the world.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pm_arena::{Arena, Id};
 
-use crate::ids::{BodyId, EdgeId, FaceId, VertexId};
+use crate::ids::{BodyId, FaceId};
 use crate::spec::{LaneSpec, LoopSpec};
 use crate::world::World;
 
@@ -24,23 +24,7 @@ impl World {
     pub fn copy_body(&mut self, body: BodyId) -> BodyId {
         let original = self.bodies.get(body).clone();
         let faces: Vec<FaceId> = self.body(body).faces().map(|f| f.id()).collect();
-        let mut edges: Vec<EdgeId> = Vec::new();
-        let mut vertices: Vec<VertexId> = Vec::new();
-        let mut seen_edges = BTreeSet::new();
-        let mut seen_vertices = BTreeSet::new();
-        for &face in &faces {
-            for lane in self.face(face).lanes() {
-                let edge = lane.edge();
-                if seen_edges.insert(edge.id()) {
-                    edges.push(edge.id());
-                    for v in [edge.data().start, edge.data().end].into_iter().flatten() {
-                        if seen_vertices.insert(v) {
-                            vertices.push(v);
-                        }
-                    }
-                }
-            }
-        }
+        let (edges, vertices) = self.edges_and_vertices(&faces);
         let copy = self.add_body(original.kind, original.name.clone());
         let mut shell_map = BTreeMap::new();
         for shell in original.shells.iter() {

@@ -5,8 +5,6 @@ use std::f64::consts::PI;
 
 use pm_numerics::{ANGULAR_RESOLUTION, Vec3, asin, sin, sin_cos};
 
-use crate::frame::is_unit3;
-
 /// A cone of directions around a unit axis.
 ///
 /// Invariant: `axis` is a unit vector; 0 ≤ `half_angle` ≤ π, where π means "no statement" (every direction).
@@ -26,7 +24,7 @@ impl NormalCone {
     /// # Preconditions
     /// `axis` is a unit vector (within the angular resolution); `half_angle` ≥ 0.
     pub fn new(axis: Vec3, half_angle: f64) -> NormalCone {
-        assert!(is_unit3(axis), "the axis of a cone is a unit vector, got {axis:?}");
+        assert!(axis.is_unit(), "the axis of a cone is a unit vector, got {axis:?}");
         assert!(
             half_angle >= 0.0,
             "the half angle of a cone is not negative, got {half_angle}"
@@ -91,7 +89,7 @@ impl NormalCone {
         if h >= PI || self.is_all() || other.is_all() || PI - gamma <= ANGULAR_RESOLUTION {
             return NormalCone::all();
         }
-        let towards = other.axis - self.axis * self.axis.dot(other.axis);
+        let towards = other.axis.perpendicular_to(self.axis);
         let Some(w) = towards.normalized() else {
             return NormalCone::all();
         };
@@ -110,12 +108,12 @@ impl NormalCone {
     /// # Preconditions
     /// `d` is a unit vector.
     pub fn projected(&self, d: Vec3) -> NormalCone {
-        assert!(is_unit3(d), "a cone is projected along a unit vector, got {d:?}");
+        assert!(d.is_unit(), "a cone is projected along a unit vector, got {d:?}");
         let gamma = self.axis.angle(d);
         if self.half_angle >= gamma || self.half_angle >= PI - gamma {
             return NormalCone::all();
         }
-        let Some(axis) = (self.axis - d * self.axis.dot(d)).normalized() else {
+        let Some(axis) = self.axis.perpendicular_to(d).normalized() else {
             return NormalCone::all();
         };
         let ratio = (sin(self.half_angle) / sin(gamma)).min(1.0);

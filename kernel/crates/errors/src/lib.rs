@@ -111,27 +111,30 @@ impl Bug {
     pub fn guard<T>(call: impl FnOnce() -> T) -> Result<T, BugPayload> {
         panic::catch_unwind(AssertUnwindSafe(call)).map_err(payload)
     }
+
+    /// The message of an abort of the language: the text of a `panic!` with a formatted or a fixed message; empty for
+    /// any other payload, e.g. a [`BugPayload`]. Also for whoever catches aborts outside the boundary, such as a
+    /// debugger's call into the stopped kernel.
+    pub fn message(abort: &(dyn Any + Send)) -> Option<&str> {
+        abort
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| abort.downcast_ref::<&'static str>().copied())
+    }
 }
 
 /// The payload of an abort, or an unspecified bug with the message of the language.
 fn payload(abort: Box<dyn Any + Send>) -> BugPayload {
     match abort.downcast::<BugPayload>() {
         Ok(payload) => *payload,
-        Err(other) => {
-            let detail = match other.downcast::<String>() {
-                Ok(message) => *message,
-                Err(other) => match other.downcast::<&'static str>() {
-                    Ok(message) => (*message).to_string(),
-                    Err(_) => "an abort without a message".to_string(),
-                },
-            };
-            BugPayload {
-                kind: BugKind::Unspecified,
-                module: None,
-                objects: Vec::new(),
-                detail,
-            }
-        }
+        Err(other) => BugPayload {
+            kind: BugKind::Unspecified,
+            module: None,
+            objects: Vec::new(),
+            detail: Bug::message(&*other)
+                .unwrap_or("an abort without a message")
+                .to_string(),
+        },
     }
 }
 
@@ -167,6 +170,16 @@ mod tests {
         assert_eq!(payload.kind, BugKind::Unspecified);
         assert_eq!(payload.module, None);
         assert!(payload.detail.contains("index out of bounds"));
+    }
+
+    #[test]
+    fn the_message_of_an_abort_is_its_text() {
+        let formatted: Box<dyn Any + Send> = Box::new(format!("index {}", 3));
+        let fixed: Box<dyn Any + Send> = Box::new("fixed");
+        let other: Box<dyn Any + Send> = Box::new(7_u32);
+        assert_eq!(Bug::message(&*formatted), Some("index 3"));
+        assert_eq!(Bug::message(&*fixed), Some("fixed"));
+        assert_eq!(Bug::message(&*other), None);
     }
 
     #[test]

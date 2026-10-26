@@ -137,17 +137,13 @@ impl Quadrature {
     /// # Cost
     /// 225 evaluations of `f` per cell.
     pub fn integrate_2d(mut f: impl FnMut(f64, f64) -> f64, region: Box2, target: f64) -> Result<f64, SolveError> {
-        let finite = [region.min, region.max]
-            .iter()
-            .all(|p| p.x.is_finite() && p.y.is_finite());
         assert!(
-            !region.is_empty() && finite,
+            !region.is_empty() && region.is_finite(),
             "integration over a non-empty, finite rectangle"
         );
         assert!(target > 0.0, "the target of an integration is positive, got {target}");
         let rule = kronrod_rule();
-        let area = |b: &Box2| (b.max.x - b.min.x) * (b.max.y - b.min.y);
-        let total = area(&region);
+        let total = region.area();
         let mut sum = 0.0;
         let mut pieces = 0;
         let mut stack = vec![region];
@@ -165,7 +161,7 @@ impl Quadrature {
             }
             let jacobian = half.x * half.y;
             let (kronrod, error) = (kronrod * jacobian, ((kronrod - gauss) * jacobian).abs());
-            if total == 0.0 || error <= target * area(&cell) / total {
+            if total == 0.0 || error <= target * cell.area() / total {
                 sum += kronrod;
             } else {
                 let quadrants = [
@@ -201,7 +197,7 @@ impl Quadrature {
         target: f64,
     ) -> Result<f64, SolveError> {
         assert!(
-            [a, b, c].iter().all(|p| p.x.is_finite() && p.y.is_finite()),
+            [a, b, c].iter().all(|p| p.is_finite()),
             "integration over a finite triangle"
         );
         assert!(target > 0.0, "the target of an integration is positive, got {target}");

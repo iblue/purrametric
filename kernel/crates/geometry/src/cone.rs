@@ -3,9 +3,9 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, hypot, sin_cos};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, sin_cos};
 
-use crate::analytic_box::{Range, box3, conic_box3, union3};
+use crate::analytic_box::{Range, box3, conic_box, union3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
@@ -138,7 +138,7 @@ impl SurfaceEval for Cone {
         let f = &self.frame;
         let arc = |v: f64| {
             let rho = (self.radius + v * s).max(0.0);
-            conic_box3(
+            conic_box(
                 f.origin() + f.z() * (v * c),
                 f.x() * rho,
                 f.y() * rho,
@@ -187,14 +187,9 @@ impl AnalyticSurface for Cone {
     /// r̂ = x), and only a distance for points whose foot lies on this half of the cone.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         let l = self.frame.local(p);
-        let rho = hypot(l.x, l.y);
+        let (rho, radial) = self.frame.radial_of(l);
         let (s, c) = sin_cos(self.half_angle);
         let sigma = self.frame.sigma();
-        let radial = if rho > 0.0 {
-            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
-        } else {
-            self.frame.x()
-        };
         (
             sigma * ((rho - self.radius) * c - l.z * s),
             (radial * c - self.frame.z() * s) * sigma,
@@ -206,14 +201,14 @@ impl AnalyticSurface for Cone {
     /// and v is the apex (the foot on the opposite generator lies beyond the apex too).
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        let v = self.generator_foot(hypot(l.x, l.y), l.z).max(self.apex_v());
+        let v = self.generator_foot(l.radial_distance(), l.z).max(self.apex_v());
         Vec2::new(unroll(l.azimuth(), near.x, TAU), v)
     }
 
     /// The foot on the generator at u, with ρ = (p − o) · r(u).
     fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = &self.frame;
-        self.generator_foot((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+        let h = self.frame.in_half_plane(p, u);
+        self.generator_foot(h.x, h.y)
     }
 
     /// The angle of `p` about the axis.

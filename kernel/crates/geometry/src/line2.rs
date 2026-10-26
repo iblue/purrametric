@@ -2,7 +2,7 @@
 
 use pm_numerics::{Box2, Vec2};
 
-use crate::analytic_box::{Range, box2, scaled};
+use crate::analytic_box::{box2, segment};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
@@ -30,7 +30,7 @@ impl Line2 {
     /// `direction` is not zero and finite.
     pub fn new(origin: Vec2, direction: Vec2) -> Line2 {
         assert!(
-            direction != Vec2::ZERO && direction.x.is_finite() && direction.y.is_finite(),
+            direction != Vec2::ZERO && direction.is_finite(),
             "the direction of a line in the plane is finite and not zero, got {direction:?}"
         );
         Line2 { origin, direction }
@@ -73,10 +73,7 @@ impl PCurveEval for Line2 {
 
     /// The box of the two ends, exact; also for an unbounded range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
-        box2([
-            Range::point(self.origin.x).plus(scaled(t0, t1, self.direction.x)),
-            Range::point(self.origin.y).plus(scaled(t0, t1, self.direction.y)),
-        ])
+        box2(segment(self.origin, self.direction, t0, t1))
     }
 
     /// One span.

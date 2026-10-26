@@ -12,7 +12,6 @@ use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::frame::is_unit3;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
 use crate::surface::Surface;
@@ -40,7 +39,7 @@ impl ExtrusionSurface {
     /// `direction` is a unit vector; P′ × `direction` ≠ 0 everywhere in the domain of the profile.
     pub fn new(profile: Curve, direction: Vec3) -> ExtrusionSurface {
         assert!(
-            is_unit3(direction),
+            direction.is_unit(),
             "the direction of an extrusion is a unit vector, got {direction:?}"
         );
         ExtrusionSurface { profile, direction }
@@ -78,7 +77,7 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     fn normal(&self, u: f64, _v: f64) -> Vec3 {
-        let tangent = self.profile.derivatives(u, 1).at(1);
+        let tangent = self.profile.derivative(u);
         tangent
             .cross(self.direction)
             .normalized()

@@ -6,7 +6,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveEval, Line, representative_from};
-use pm_numerics::{Newton, Roots, Vec3};
+use pm_numerics::{Newton, Roots, Vec3, is_finite_range};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
@@ -33,8 +33,8 @@ fn project_line(line: &Line, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
 /// distances t0. On the axis every point is nearest; then t0.
 fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
     assert!(
-        t0.is_finite() && t1.is_finite(),
-        "a projection onto a circle needs a finite range"
+        is_finite_range(t0, t1),
+        "a projection onto a circle needs a finite range t0 <= t1, got [{t0}, {t1}]"
     );
     let l = circle.frame().local(point);
     if l.x == 0.0 && l.y == 0.0 {
@@ -54,17 +54,29 @@ fn nearer_end(curve: &impl CurveEval, point: Vec3, t0: f64, t1: f64) -> (f64, f6
     if d1 < d0 { (t1, d1) } else { (t0, d0) }
 }
 
-/// The start values of the general way: [`DISTANCE_SAMPLES`] per span, from the start of each span, and t1.
-pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
-    let spans = curve.spans(t0, t1);
+/// The start values of the general ways (projections, distances, checks) on a range divided into `spans`:
+/// [`DISTANCE_SAMPLES`] equal pieces per span, from the start of each span, and the end of the last.
+///
+/// # Preconditions
+/// `spans` is not empty and ascending, as [`CurveEval::spans`] delivers it.
+///
+/// # Cost
+/// One allocation of spans · [`DISTANCE_SAMPLES`] + 1 values.
+pub(crate) fn distance_samples(spans: &[f64]) -> Vec<f64> {
+    let last = *spans.last().expect("spans contain the ends of the range");
     let mut samples = Vec::with_capacity(spans.len() * DISTANCE_SAMPLES + 1);
     for w in spans.windows(2) {
         for j in 0..DISTANCE_SAMPLES {
             samples.push(w[0] + (w[1] - w[0]) * (j as f64 / DISTANCE_SAMPLES as f64));
         }
     }
-    samples.push(t1);
+    samples.push(last);
     samples
+}
+
+/// The start values of the general way on `curve` over [t0, t1]: [`distance_samples`] of its spans.
+pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
+    distance_samples(&curve.spans(t0, t1))
 }
 
 /// The general projection: from every start value Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
@@ -78,8 +90,8 @@ pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
 /// O(spans · [`DISTANCE_SAMPLES`]) Newton solves; one allocation for the start values.
 pub(crate) fn project_general(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
     assert!(
-        t0.is_finite() && t1.is_finite(),
-        "the general projection needs a finite range, got [{t0}, {t1}]"
+        is_finite_range(t0, t1),
+        "the general projection needs a finite range t0 <= t1, got [{t0}, {t1}]"
     );
     let mut best = nearer_end(curve, point, t0, t1);
     let mut consider = |t: f64| {
@@ -90,14 +102,13 @@ pub(crate) fn project_general(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (
     };
     for start in samples(curve, t0, t1) {
         consider(start);
-        let speed = curve.derivatives(start, 1).at(1).length();
+        let speed = curve.derivative(start).length();
         if speed == 0.0 {
             continue;
         }
         let gradient = |x: &[f64; 1]| {
-            let d = curve.derivatives(x[0], 2);
-            let offset = d.at(0) - point;
-            ([offset.dot(d.at(1))], [[d.at(1).dot(d.at(1)) + offset.dot(d.at(2))]])
+            let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
+            ([slope], [[curvature]])
         };
         if let Ok([t]) = Newton::solve(gradient, [start], [t0], [t1], PROJECTION_TARGET * speed) {
             consider(t);
@@ -125,8 +136,7 @@ pub(crate) fn separation(a: &Curve, b: &Curve, t: f64, s0: f64, s1: f64) -> Sepa
     let (s, distance) = project(b, da.at(0), s0, s1);
     let db = b.derivatives(s, 2);
     let offset = da.at(0) - db.at(0);
-    let slope = offset.dot(da.at(1));
-    let mut curvature = da.at(1).dot(da.at(1)) + offset.dot(da.at(2));
+    let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
     let denominator = db.at(1).dot(db.at(1)) - offset.dot(db.at(2));
     if s > s0 && s < s1 && denominator > 0.0 {
         let coupling = da.at(1).dot(db.at(1));
@@ -138,6 +148,13 @@ pub(crate) fn separation(a: &Curve, b: &Curve, t: f64, s0: f64, s1: f64) -> Sepa
         slope,
         curvature,
     }
+}
+
+/// D′ and D″ of the separation of `a` at `x` from `b` over [s0, s1] (see [`Separation`]): the function whose roots the
+/// searches for the extremes of the distance refine.
+pub(crate) fn separation_slope(a: &Curve, b: &Curve, x: f64, s0: f64, s1: f64) -> (f64, f64) {
+    let s = separation(a, b, x, s0, s1);
+    (s.slope, s.curvature)
 }
 
 /// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: at every start value, and at the local maxima
@@ -169,18 +186,13 @@ pub(crate) fn max_distance_between(
         if let Some((tp, before)) = previous
             && before.slope > 0.0
             && here.slope < 0.0
+            && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x, s0, s1), tp, t, 0.0)
         {
-            let slope = |x: f64| {
-                let s = separation(a, b, x, s0, s1);
-                (s.slope, s.curvature)
-            };
-            if let Ok(x) = Roots::find_in(slope, tp, t, 0.0) {
-                let d = separation(a, b, x, s0, s1).distance;
-                if d > tol {
-                    return DistanceCheck::Exceeds(a.eval(x), d);
-                }
-                largest = largest.max(d);
+            let d = separation(a, b, x, s0, s1).distance;
+            if d > tol {
+                return DistanceCheck::Exceeds(a.eval(x), d);
             }
+            largest = largest.max(d);
         }
         previous = Some((t, here));
     }
@@ -190,7 +202,7 @@ pub(crate) fn max_distance_between(
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
 pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        is_finite_range(t0, t1),
         "the largest distance needs a finite range, got [{t0}, {t1}]"
     );
     let (s0, s1) = b.principal_range(f64::NEG_INFINITY, f64::INFINITY);

@@ -118,6 +118,12 @@ pub trait OrientedEdgeRef {
 
     /// C′(t), in the direction of the edge (rising parameter), without orientation. Not normalized.
     fn tangent(self, t: f64) -> Vec3;
+
+    /// The length of the curve over the range of the edge.
+    ///
+    /// # Cost
+    /// Closed form for lines and circles, an adaptive quadrature otherwise.
+    fn length(self) -> f64;
 }
 
 /// The normal of a face on `surface` with `facing` at (u, v); shared by created and planned faces.
@@ -127,7 +133,7 @@ fn face_normal(surface: &Surface, facing: Facing, uv: Vec2) -> Vec3 {
 
 /// The tangent in the parameter plane with the face on the left; shared by lanes and planned lanes.
 fn face_uv_tangent(pcurve: &PCurve, facing: Facing, direction: Direction, t: f64) -> Vec2 {
-    pcurve.derivatives(t, 1).at(1) * sign::uv_tangent(facing, direction)
+    pcurve.derivative(t) * sign::uv_tangent(facing, direction)
 }
 
 /// The (u, v) range of a face from the curves of its lanes over their ranges; the domain of the surface without
@@ -197,7 +203,7 @@ impl OrientedFaceSpecRef for FaceSpecRef<'_> {
 
 impl OrientedLaneRef for LaneRef<'_> {
     fn tangent(self, t: f64) -> Vec3 {
-        self.edge().curve().derivatives(t, 1).at(1) * sign::tangent(self.direction())
+        self.edge().tangent(t) * sign::tangent(self.direction())
     }
 
     fn uv_tangent(self, t: f64) -> Vec2 {
@@ -226,11 +232,11 @@ impl OrientedLaneRef for LaneRef<'_> {
     }
 
     fn start_point(self) -> Vec3 {
-        self.edge().curve().eval(self.range().0)
+        self.edge().point(self.range().0)
     }
 
     fn end_point(self) -> Vec3 {
-        self.edge().curve().eval(self.range().1)
+        self.edge().point(self.range().1)
     }
 }
 
@@ -240,7 +246,13 @@ impl OrientedEdgeRef for EdgeRef<'_> {
     }
 
     fn tangent(self, t: f64) -> Vec3 {
-        self.curve().derivatives(t, 1).at(1)
+        self.curve().derivative(t)
+    }
+
+    fn length(self) -> f64 {
+        self.curve()
+            .length(self.t0(), self.t1())
+            .expect("the length of an analytic curve over a finite range converges")
     }
 }
 

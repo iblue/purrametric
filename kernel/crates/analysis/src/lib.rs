@@ -106,12 +106,7 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
     }
 
     fn polyline(self, chord: f64) -> Vec<Vec3> {
-        let curve = self.curve();
-        curve
-            .sample(self.t0(), self.t1(), chord, None)
-            .into_iter()
-            .map(|t| curve.eval(t))
-            .collect()
+        self.curve().polyline(self.t0(), self.t1(), chord, None)
     }
 }
 

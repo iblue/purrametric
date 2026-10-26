@@ -3,14 +3,15 @@
 
 use std::fmt;
 
-use pm_numerics::{Box2, Vec2};
+use pm_numerics::{Box2, Vec2, Vec3};
 
 use crate::circle2::Circle2;
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse2::Ellipse2;
-use crate::eval::PCurveEval;
+use crate::eval::{PCurveEval, SurfaceEval};
 use crate::line2::Line2;
+use crate::surface::Surface;
 
 /// A curve in the parameter plane of a surface. Only the variants of the types that exist are present.
 ///
@@ -71,6 +72,15 @@ impl PCurveEval for PCurve {
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle2 r=5`. Never shown to the user of the
 /// application.
+impl PCurve {
+    /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
+    /// E.g. the point of a lane on the surface of its face.
+    pub fn eval_on(&self, surface: &Surface, t: f64) -> Vec3 {
+        let uv = self.eval(t);
+        surface.eval(uv.x, uv.y)
+    }
+}
+
 impl fmt::Display for PCurve {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -97,5 +107,23 @@ mod tests {
     fn the_description_names_the_type_and_its_sizes() {
         let frame = crate::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
         assert_eq!(PCurve::Circle2(Circle2::new(frame, 0.5)).to_string(), "circle2 r=0.5");
+    }
+
+    #[test]
+    fn the_derivative_is_the_first_of_the_derivatives() {
+        let frame = crate::Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0));
+        let c = PCurve::Circle2(Circle2::new(frame, 0.5));
+        assert_eq!(c.derivative(1.1), c.derivatives(1.1, 3).at(1));
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(3.0, 4.0)));
+        assert_eq!(line.derivative(-2.0), Vec2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn eval_on_maps_the_parameter_point_onto_the_surface() {
+        let frame = crate::Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(crate::Cylinder::new(frame, 2.0));
+        let c = PCurve::Line2(Line2::new(Vec2::new(0.5, -1.0), Vec2::new(1.0, 2.0)));
+        let uv = c.eval(0.7);
+        assert_eq!(c.eval_on(&cylinder, 0.7), cylinder.eval(uv.x, uv.y));
     }
 }

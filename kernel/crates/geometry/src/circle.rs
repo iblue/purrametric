@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 
-use crate::analytic_box::{box3, conic_box3};
+use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
@@ -84,7 +84,7 @@ impl CurveEval for Circle {
     /// Exact from the extremes of the arc.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
         let f = &self.frame;
-        box3(conic_box3(f.origin(), f.x() * self.radius, f.y() * self.radius, t0, t1))
+        box3(conic_box(f.origin(), f.x() * self.radius, f.y() * self.radius, t0, t1))
     }
 
     /// Quarters of the period.

@@ -83,9 +83,7 @@ pub(crate) struct Patch {
 /// O(points · log points), as for a face.
 pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> Patch {
     assert!(
-        uv.min.x < uv.max.x
-            && uv.min.y < uv.max.y
-            && [uv.min.x, uv.min.y, uv.max.x, uv.max.y].iter().all(|c| c.is_finite()),
+        uv.is_finite() && uv.area() > 0.0,
         "a patch is a finite rectangle with area, got {uv:?}"
     );
     let corners = vec![
@@ -601,11 +599,13 @@ fn refine<S: Meshed>(
     points: &mut Vec<Vec3>,
     normals: &mut Vec<Vec3>,
 ) {
+    let side_length = |points: &[Vec3], c: [u32; 3], i: usize| {
+        let (a, b) = Triangulation::side_ends(c, i);
+        points[a as usize].dist(points[b as usize])
+    };
     let longest = |tri: &Triangulation, points: &[Vec3], t: u32| {
         let c = tri.corners(t);
-        (0..3)
-            .map(|i| points[c[(i + 1) % 3] as usize].dist(points[c[(i + 2) % 3] as usize]))
-            .fold(0.0, f64::max)
+        (0..3).map(|i| side_length(points, c, i)).fold(0.0, f64::max)
     };
     let mut queue = BinaryHeap::new();
     for t in tri.triangles() {
@@ -628,19 +628,18 @@ fn refine<S: Meshed>(
             continue;
         }
         let c = tri.corners(t);
-        let side_length = |i: usize| points[c[(i + 1) % 3] as usize].dist(points[c[(i + 2) % 3] as usize]);
         let mut order = [0, 1, 2];
-        order.sort_by(|&x, &y| side_length(y).total_cmp(&side_length(x)));
+        order.sort_by(|&x, &y| side_length(points, c, y).total_cmp(&side_length(points, c, x)));
         let can_split = [0, 1, 2].map(|i| {
-            let (a, b) = (uvs[c[(i + 1) % 3] as usize], uvs[c[(i + 2) % 3] as usize]);
+            let (a, b) = Triangulation::side_ends(c, i);
+            let (a, b) = (uvs[a as usize], uvs[b as usize]);
             let m = (a + b) * 0.5;
             tri.side(t, i) != Side::Fixed && !(same_parameter(m.x, a.x) && same_parameter(m.y, a.y))
         });
         let inserted = if can_split[order[0]] {
             Some(tri.split_side(t, order[0]))
         } else {
-            let centre = (uvs[c[0] as usize] + uvs[c[1] as usize] + uvs[c[2] as usize]) * (1.0 / 3.0);
-            tri.insert_in(t, centre).or_else(|| {
+            tri.insert_in(t, uv_centre(uvs, c)).or_else(|| {
                 order
                     .iter()
                     .copied()
@@ -680,8 +679,9 @@ fn is_coarse<S: Meshed>(
     normals: &[Vec3],
     t: u32,
 ) -> bool {
-    let c = tri.corners(t).map(|v| v as usize);
-    let uv_centre = (uvs[c[0]] + uvs[c[1]] + uvs[c[2]]) * (1.0 / 3.0);
+    let corners = tri.corners(t);
+    let uv_centre = uv_centre(uvs, corners);
+    let c = corners.map(|v| v as usize);
     let centre = (points[c[0]] + points[c[1]] + points[c[2]]) * (1.0 / 3.0);
     if face.point(uv_centre).dist(centre) > quality.chord() {
         return true;
@@ -694,10 +694,17 @@ fn is_coarse<S: Meshed>(
         if tri.side(t, i) == Side::Fixed {
             return false;
         }
-        let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+        let (x, y) = Triangulation::side_ends(corners, i);
+        let (x, y) = (x as usize, y as usize);
         let mid = face.point((uvs[x] + uvs[y]) * 0.5);
         mid.dist((points[x] + points[y]) * 0.5) > quality.chord() || normals[x].angle(normals[y]) > quality.angle()
     })
+}
+
+/// The centre of a triangle in the parameter plane: the mean of the (u, v) of its corners.
+fn uv_centre(uvs: &[Vec2], corners: [u32; 3]) -> Vec2 {
+    let [a, b, c] = corners.map(|v| uvs[v as usize]);
+    (a + b + c) * (1.0 / 3.0)
 }
 
 /// The polyline of a lane from its points (mesh index and parameter) in the direction of travel.

@@ -2,7 +2,7 @@
 
 use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
 
-use crate::analytic_box::{box3, plus3, segment3, sweep3};
+use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
@@ -68,7 +68,7 @@ impl SurfaceEval for Plane {
     /// # Cost
     /// O(1).
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let along_u = segment3(self.frame.origin(), self.frame.x(), region.min.x, region.max.x);
+        let along_u = segment(self.frame.origin(), self.frame.x(), region.min.x, region.max.x);
         box3(plus3(along_u, sweep3(self.frame.y(), region.min.y, region.max.y)))
     }
 
@@ -107,7 +107,7 @@ impl AnalyticSurface for Plane {
     /// (a, b), the local coordinates of `p`.
     fn uv_of(&self, p: Vec3, _near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
-        Vec2::new(l.x, l.y)
+        l.xy()
     }
 
     /// b, the local y of `p`.

@@ -38,6 +38,13 @@ pub struct ErrorData {
 }
 
 impl ErrorData {
+    /// The data of an error as it describes itself.
+    fn of(error: &impl Coded) -> ErrorData {
+        let mut data = ErrorData::default();
+        error.describe(&mut data);
+        data
+    }
+
     /// Appends a segment of the code.
     fn segment(&mut self, segment: &'static str) -> &mut ErrorData {
         self.segments.push(segment);
@@ -74,8 +81,7 @@ pub trait Coded {
 /// # Cost
 /// O(segments + objects + numbers), plus the numbering of new names.
 pub fn error_view(error: &impl Coded, names: &mut NameTable) -> ErrorView {
-    let mut data = ErrorData::default();
-    error.describe(&mut data);
+    let data = ErrorData::of(error);
     ErrorView {
         code: data.segments.join("."),
         objects: names.ids(&data.objects),
@@ -255,9 +261,7 @@ impl Coded for CheckFailure {
 /// `Internal.<kind>`, the objects the bug named, and the number of its reproduction file.
 impl Coded for BugReport {
     fn describe(&self, data: &mut ErrorData) {
-        data.segment("Internal")
-            .segment(bug_kind(self.kind))
-            .objects(&self.objects);
+        describe_bug(self.kind, &self.objects, data);
         // The number of a reproduction file counts the bugs of one sink, far below 2⁵³.
         data.number(self.id.number as f64);
     }
@@ -267,10 +271,13 @@ impl Coded for BugReport {
 /// no reproduction file, because only a feature has an input to reproduce it on.
 impl Coded for BugPayload {
     fn describe(&self, data: &mut ErrorData) {
-        data.segment("Internal")
-            .segment(bug_kind(self.kind))
-            .objects(&self.objects);
+        describe_bug(self.kind, &self.objects, data);
     }
+}
+
+/// `Internal` and the kind of a bug, with the objects it names: the code of a bug, as a report or as caught.
+fn describe_bug(kind: BugKind, objects: &[Name], data: &mut ErrorData) {
+    data.segment("Internal").segment(bug_kind(kind)).objects(objects);
 }
 
 impl Coded for ReorderError {
@@ -338,9 +345,7 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
 
 /// The code of an error, without its data.
 fn code_of(error: &impl Coded) -> String {
-    let mut data = ErrorData::default();
-    error.describe(&mut data);
-    data.segments.join(".")
+    ErrorData::of(error).segments.join(".")
 }
 
 /// A reference that could not be made: `Reference.<variant>`.

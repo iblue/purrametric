@@ -15,7 +15,7 @@
 use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
 use crate::link::{Evidence, Key};
-use crate::{NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
+use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
 
 /// The evidence of all members of a group of same-named objects: their keys and their bounding boxes in the
 /// coordinate system of their location.
@@ -53,6 +53,45 @@ pub enum Correspondence {
 }
 
 impl SplitGroup {
+    /// The group of members told apart by their `evidence`, located by their `boxes`, with one key per member: a
+    /// member whose evidence no other shares is trusted ([`NO_RANK`]); members with equal evidence are ranked by their
+    /// boxes ([`Box3::total_cmp`], equal boxes in the order of the members) from [`FIRST_NUMBER`], and a member is
+    /// ambiguous if the box of another member of equal evidence agrees with its own within [`LINEAR_RESOLUTION`] in all
+    /// six numbers: then nothing tells them apart reliably.
+    ///
+    /// # Preconditions
+    /// One box per evidence.
+    ///
+    /// # Cost
+    /// O(members²) comparisons of evidence, members · log members comparisons of boxes; the keys and one list per
+    /// member.
+    pub fn ranked(evidence: Vec<Evidence>, boxes: Vec<Box3>) -> SplitGroup {
+        assert_eq!(evidence.len(), boxes.len(), "a split group has one box per member");
+        let coincide = |a: &Box3, b: &Box3| {
+            (a.min - b.min).max_norm() <= LINEAR_RESOLUTION && (a.max - b.max).max_norm() <= LINEAR_RESOLUTION
+        };
+        let keys = (0..evidence.len())
+            .map(|i| {
+                let mut same: Vec<usize> = (0..evidence.len()).filter(|&j| evidence[j] == evidence[i]).collect();
+                if same.len() == 1 {
+                    return Key {
+                        evidence: evidence[i].clone(),
+                        rank: NO_RANK,
+                        ambiguous: false,
+                    };
+                }
+                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
+                let position = same.iter().position(|&j| j == i).expect("a member is in its own group");
+                Key {
+                    evidence: evidence[i].clone(),
+                    rank: FIRST_NUMBER + index(position),
+                    ambiguous: same.iter().any(|&j| j != i && coincide(&boxes[i], &boxes[j])),
+                }
+            })
+            .collect();
+        SplitGroup { keys, boxes }
+    }
+
     /// A group of one member without key (an empty `Around`) and with this box, for an object without a link when a
     /// reference with a `Twin` link is resolved.
     pub fn single(bounds: Box3) -> SplitGroup {
@@ -175,10 +214,7 @@ impl SplitGroup {
             (normalize(a.min, own), normalize(b.min, other)),
             (normalize(a.max, own), normalize(b.max, other)),
         ];
-        pairs.iter().fold(0.0, |m: f64, (p, q)| {
-            let d = *p - *q;
-            m.max(d.x.abs()).max(d.y.abs()).max(d.z.abs())
-        })
+        pairs.iter().fold(0.0, |m: f64, (p, q)| m.max((*p - *q).max_norm()))
     }
 }
 
@@ -190,12 +226,36 @@ fn index(i: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::FIRST_NUMBER;
     use crate::name::Name;
     use crate::token::Token;
 
     fn n(k: u32) -> Name {
         Name::numbered(None, Token::Extrude, k)
+    }
+
+    #[test]
+    fn ranked_groups_rank_equal_evidence_by_box() {
+        let at = |x: f64| Box3::new(Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 1.0));
+        let evidence = vec![
+            Evidence::Around(vec![n(1)]),
+            Evidence::Around(vec![n(2)]),
+            Evidence::Around(vec![n(1)]),
+            Evidence::Around(vec![n(1)]),
+        ];
+        let boxes = vec![at(5.0), at(0.0), at(-3.0), at(-3.0 + 0.5 * LINEAR_RESOLUTION)];
+        let group = SplitGroup::ranked(evidence.clone(), boxes.clone());
+        assert_eq!(group.boxes, boxes);
+        let ranks: Vec<u32> = group.keys.iter().map(|k| k.rank).collect();
+        assert_eq!(ranks, vec![FIRST_NUMBER + 2, NO_RANK, FIRST_NUMBER, FIRST_NUMBER + 1]);
+        let ambiguous: Vec<bool> = group.keys.iter().map(|k| k.ambiguous).collect();
+        assert_eq!(ambiguous, vec![false, false, true, true]);
+        assert!(group.keys.iter().zip(&evidence).all(|(k, e)| k.evidence == *e));
+        let equal = SplitGroup::ranked(vec![Evidence::Around(Vec::new()); 2], vec![at(0.0); 2]);
+        assert_eq!(
+            equal.keys[0].rank, FIRST_NUMBER,
+            "equal boxes rank in the order of the members"
+        );
+        assert_eq!(equal.keys[1].rank, FIRST_NUMBER + 1);
     }
 
     fn key(around: Vec<Name>, rank: u32) -> Key {

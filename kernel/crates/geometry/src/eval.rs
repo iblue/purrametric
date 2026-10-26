@@ -33,6 +33,12 @@ pub trait SurfaceEval {
     /// The period in u and in v; empty where the direction is not periodic.
     fn periods(&self) -> (Option<f64>, Option<f64>);
 
+    /// True if the surface is periodic in u and in v, e.g. a ring torus: a face on it may have no boundary at all.
+    fn is_doubly_periodic(&self) -> bool {
+        let (pu, pv) = self.periods();
+        pu.is_some() && pv.is_some()
+    }
+
     /// The part of `within` in which the surface is defined and regular, with the reason at each side where it ends.
     /// For the whole range: `within` unbounded.
     fn domain(&self, within: Box2) -> Domain;
@@ -85,6 +91,11 @@ pub trait CurveEval {
     /// # Preconditions
     /// `order` ≤ [`crate::MAX_DERIVATIVE_ORDER`].
     fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives;
+
+    /// The first derivative C′(t): the tangent, scaled by the speed of the parametrization.
+    fn derivative(&self, t: f64) -> Vec3 {
+        self.derivatives(t, 1).at(1)
+    }
 
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;
@@ -147,6 +158,11 @@ pub trait PCurveEval {
     /// # Preconditions
     /// `order` ≤ [`crate::MAX_DERIVATIVE_ORDER`].
     fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives;
+
+    /// The first derivative c′(t): the tangent in the parameter plane, scaled by the speed of the parametrization.
+    fn derivative(&self, t: f64) -> Vec2 {
+        self.derivatives(t, 1).at(1)
+    }
 
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;

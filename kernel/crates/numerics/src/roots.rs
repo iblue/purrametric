@@ -3,6 +3,7 @@
 use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, same_parameter};
+use crate::linalg::max_abs;
 use crate::math::sqrt;
 use crate::solve::SolveError;
 
@@ -267,8 +268,7 @@ const BERNSTEIN_ROUNDING: f64 = 4.0;
 /// of evaluating it, degree · [`BERNSTEIN_ROUNDING`] · ε · max |cᵢ|. Below it, whether the polynomial touches zero or
 /// passes just above is not decided by the bits.
 fn touch_tolerance(c: &[f64]) -> f64 {
-    let largest = c.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
-    (c.len() - 1) as f64 * BERNSTEIN_ROUNDING * f64::EPSILON * largest
+    (c.len() - 1) as f64 * BERNSTEIN_ROUNDING * f64::EPSILON * max_abs(c)
 }
 
 /// The roots in t ∈ [0, 1] of the Bernstein form `c`: those with a sign change by subdivision, and touching roots

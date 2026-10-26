@@ -52,9 +52,11 @@ pub use accuracy::{
     SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, same_parameter,
 };
 pub use box_tree::{BOX_TREE_LEAF, BoxTree};
-pub use boxes::{Box2, Box3};
+pub use boxes::{Box2, Box3, is_finite_range};
 pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, Vector};
-pub use math::{acos, asin, atan, atan2, cbrt, cos, exp, exp2, hypot, ln, log2, log10, pow, sin, sin_cos, sqrt, tan};
+pub use math::{
+    acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
+};
 pub use matrix3::Mat3;
 pub use quadrature::{QUADRATURE_MAX_INTERVALS, Quadrature};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};

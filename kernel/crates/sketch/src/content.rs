@@ -7,7 +7,7 @@
 
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3};
 
 use crate::constraint::Constraint;
 use crate::entity::EntityGeometry;
@@ -121,32 +121,17 @@ impl Sketch {
         let mut sketch = Sketch::new(name, frame);
         sketch.restore_counters(content.counters, content.next_piece);
         for point in content.points {
-            assert!(
-                point.position.x.is_finite() && point.position.y.is_finite(),
-                "a point has finite coordinates, got {:?}",
-                point.position
-            );
             sketch.insert_named_point(point.name, point.position);
         }
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
-            if let EntityGeometry::Circle(c) = &geometry {
-                assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
-                if c.radius <= LINEAR_RESOLUTION {
-                    return Err(SketchError::Degenerate(entity.name));
-                }
-            }
-            if geometry.is_degenerate() {
-                return Err(SketchError::Degenerate(entity.name));
-            }
-            sketch.insert_entity(entity.name, geometry, entity.construction);
+            sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
         }
         for constraint in content.constraints {
             let condition = constraint
                 .constraint
                 .try_map(|p| sketch.point_id(p), |e| sketch.entity_id(e))?;
-            condition.assert_valid_value();
-            sketch.check_kinds(&condition)?;
+            sketch.check_constraint(&condition)?;
             let id = sketch.insert_named_constraint(constraint.name, condition);
             sketch.set_label(id, constraint.label);
         }

@@ -112,6 +112,20 @@ impl SurfaceDerivatives {
             n: self.at(0, 2).dot(n),
         })
     }
+
+    /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` 0, v fixed)
+    /// with the derivatives (k, 0), or the v line (`axis` 1, u fixed) with (0, k).
+    ///
+    /// # Preconditions
+    /// `axis` is 0 or 1.
+    pub fn along(&self, axis: usize) -> CurveDerivatives {
+        assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
+        let mut line = CurveDerivatives::new(self.order);
+        for k in 0..=self.order {
+            line.set(k, if axis == 0 { self.at(k, 0) } else { self.at(0, k) });
+        }
+        line
+    }
 }
 
 /// The first fundamental form (e, f, g) and the second (l, m, n) of a surface at a point.
@@ -214,7 +228,7 @@ impl CurveDerivatives {
         let d1 = self.at(1);
         let t = d1.normalized()?;
         let d2 = self.at(2);
-        Some((d2 - t * d2.dot(t)) * (1.0 / d1.dot(d1)))
+        Some(d2.perpendicular_to(t) * (1.0 / d1.dot(d1)))
     }
 
     /// The signed curvature about `axis`: (C′ × C″) · axis / |C′|³, positive where the curve bends counterclockwise
@@ -228,6 +242,22 @@ impl CurveDerivatives {
         let (d1, d2) = (self.at(1), self.at(2));
         let speed = d1.length();
         (speed > 0.0).then(|| d1.cross(d2).dot(axis) / (speed * speed * speed))
+    }
+
+    /// The first and second derivative of D(t) = ½·|C(t) − p|² at the point: ((C − p) · C′, C′ · C′ + (C − p) · C″).
+    /// D′ vanishes where `p` projects onto the curve; D″ is the derivative Newton needs for that projection.
+    ///
+    /// # Preconditions
+    /// The order is at least 2.
+    pub fn squared_distance_derivatives(&self, p: Vec3) -> (f64, f64) {
+        assert!(
+            self.order >= 2,
+            "the derivatives of a distance need the order 2, got {}",
+            self.order
+        );
+        let (d1, d2) = (self.at(1), self.at(2));
+        let offset = self.at(0) - p;
+        (offset.dot(d1), d1.dot(d1) + offset.dot(d2))
     }
 }
 
@@ -359,6 +389,45 @@ mod tests {
         assert!((k - length).abs() < 1e-15 && k > 0.0);
         assert_eq!(d.curvature_about(-Vec3::Z), Some(-k));
         assert_eq!(CurveDerivatives::new(2).curvature_about(Vec3::Z), None);
+    }
+
+    #[test]
+    fn the_parameter_lines_take_their_derivatives_from_one_index() {
+        let mut d = SurfaceDerivatives::new(2);
+        let value = |i: usize, j: usize| Vec3::new(i as f64, j as f64, 1.0);
+        for (i, j) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
+            d.set(i, j, value(i, j));
+        }
+        let (u_line, v_line) = (d.along(0), d.along(1));
+        assert_eq!((u_line.order(), v_line.order()), (2, 2));
+        for k in 0..=2 {
+            assert_eq!(u_line.at(k), value(k, 0));
+            assert_eq!(v_line.at(k), value(0, k));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "parameter axes")]
+    fn a_third_parameter_axis_is_a_bug() {
+        SurfaceDerivatives::new(1).along(2);
+    }
+
+    #[test]
+    fn the_squared_distance_is_stationary_at_the_foot() {
+        // The circle of radius 3 about the origin at t = 0, against the point (5, 0, 0) on its normal: D′ = 0 and
+        // D″ = |C′|² + (C − p) · C″ = 9 + (−2)·(−3) = 15. A point off the normal gives D′ = (C − p) · C′.
+        let mut d = CurveDerivatives::new(2);
+        d.set(0, Vec3::new(3.0, 0.0, 0.0));
+        d.set(1, Vec3::new(0.0, 3.0, 0.0));
+        d.set(2, Vec3::new(-3.0, 0.0, 0.0));
+        assert_eq!(d.squared_distance_derivatives(Vec3::new(5.0, 0.0, 0.0)), (0.0, 15.0));
+        assert_eq!(d.squared_distance_derivatives(Vec3::new(3.0, 1.0, 0.0)).0, -3.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "need the order 2")]
+    fn the_derivatives_of_a_distance_need_the_second_order() {
+        CurveDerivatives::new(1).squared_distance_derivatives(Vec3::ZERO);
     }
 
     #[test]

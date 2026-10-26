@@ -26,7 +26,7 @@
 
 use std::sync::Arc;
 
-use pm_api::{BugFile, BugId, BugSink, KERNEL_VERSION, Session, SessionConfig};
+use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};
 
 #[cfg(target_arch = "wasm32")]
 pub mod exports;
@@ -64,11 +64,7 @@ impl Kernel {
     /// A kernel with a new session.
     pub fn new() -> Kernel {
         Kernel {
-            session: Session::new(SessionConfig {
-                sink: Arc::new(Uncaught::default()),
-                build: KERNEL_VERSION.to_string(),
-                trace: None,
-            }),
+            session: Session::new(SessionConfig::untraced(Arc::new(Uncaught::default()))),
             request: Vec::new(),
             reply: Vec::new(),
         }
@@ -148,7 +144,7 @@ mod tests {
         let mut kernel = Kernel::new();
         let header = send(&mut kernel, HELLO);
         assert!(header.0.contains(r#""type":"hello""#), "{}", header.0);
-        assert!(header.0.contains(KERNEL_VERSION));
+        assert!(header.0.contains(pm_api::KERNEL_VERSION));
         let header = send(&mut kernel, br#"{"id":2,"body":{"type":"newPart"}}"#);
         assert!(header.0.contains(r#""id":2"#));
         assert!(header.0.contains(r#""type":"part""#), "{}", header.0);

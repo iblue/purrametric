@@ -24,7 +24,7 @@ use pm_numerics::Box3;
 
 use crate::group::{Correspondence, SplitGroup};
 use crate::link::{Link, LinkKind};
-use crate::name::{Name, NameBody};
+use crate::name::{Name, NameBody, flatten_merged};
 
 /// How an object of a state relates to the object a reference names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,7 +183,7 @@ impl<L: Locator> Relater<'_, L> {
                 }
             }
             (Edge { faces: fa }, Edge { faces: fb }) => self.sets(fa, fb),
-            (Vertex { around: va }, Vertex { around: vb }) => self.sets(&flatten(va), &flatten(vb)),
+            (Vertex { around: va }, Vertex { around: vb }) => self.sets(&flatten_merged(va), &flatten_merged(vb)),
             (Merged { parts: pa }, Merged { parts: pb }) => self.partial_sets(pa, pb),
             (Merged { parts }, _) => {
                 let best = parts.iter().map(|p| self.relate(p, b)).min_by_key(|r| r.preference());
@@ -322,18 +322,6 @@ impl<L: Locator> Relater<'_, L> {
         }
         Relation::from_correspondence(c)
     }
-}
-
-/// The objects around a vertex with every `Merged` replaced by its parts.
-fn flatten(names: &[Name]) -> Vec<Name> {
-    let mut flat = Vec::with_capacity(names.len());
-    for n in names {
-        match n.body() {
-            NameBody::Merged { parts } => flat.extend(parts.iter().cloned()),
-            _ => flat.push(n.clone()),
-        }
-    }
-    flat
 }
 
 #[cfg(test)]

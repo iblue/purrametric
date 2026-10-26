@@ -5,8 +5,8 @@
 //! kernel, which lies in this layer; the geometry cannot reach it, and a second sampling there would be a second
 //! implementation of the same algorithm.
 
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
-use pm_numerics::Vec3;
+use pm_geometry::{Curve, PCurve, Surface};
+use pm_numerics::{Vec3, is_finite_range};
 use pm_trace::{TraceCanvas, TraceValue};
 
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
@@ -14,7 +14,7 @@ use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
 /// Asserts a finite range t0 ≤ t1, the precondition of drawing a curve.
 fn assert_range(t0: f64, t1: f64) {
     assert!(
-        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        is_finite_range(t0, t1),
         "a curve is drawn over a finite range t0 <= t1, got [{t0}, {t1}]"
     );
 }
@@ -63,10 +63,10 @@ impl TraceValue for TracedCurve {
     /// The polyline of [`GeometricAlgorithmsCurve::sample`] with the chord and the angle of the canvas, and its points
     /// if asked for.
     fn render(&self, canvas: &mut TraceCanvas) {
-        let ts = self
-            .curve
-            .sample(self.t0, self.t1, canvas.chord(), Some(canvas.angle()));
-        let xyz = Vec3::flatten(ts.iter().map(|&t| self.curve.eval(t)));
+        let xyz = Vec3::flatten(
+            self.curve
+                .polyline(self.t0, self.t1, canvas.chord(), Some(canvas.angle())),
+        );
         canvas.polyline(&xyz);
         if self.points {
             canvas.points(&xyz);
@@ -115,10 +115,7 @@ impl TraceValue for TracedPCurve {
         let ts = self
             .pcurve
             .sample_on(&self.surface, self.t0, self.t1, canvas.chord(), Some(canvas.angle()));
-        let xyz = Vec3::flatten(ts.iter().map(|&t| {
-            let uv = self.pcurve.eval(t);
-            self.surface.eval(uv.x, uv.y)
-        }));
+        let xyz = Vec3::flatten(ts.iter().map(|&t| self.pcurve.eval_on(&self.surface, t)));
         canvas.polyline(&xyz);
     }
 }
@@ -127,7 +124,7 @@ impl TraceValue for TracedPCurve {
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_geometry::{Circle, Cylinder, Frame, Line2, Plane};
+    use pm_geometry::{Circle, CurveEval, Cylinder, Frame, Line2, Plane};
     use pm_numerics::Vec2;
     use pm_trace::{RenderedValue, TraceShape};
 

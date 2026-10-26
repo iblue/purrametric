@@ -169,13 +169,7 @@ impl Name {
     /// # Preconditions
     /// At least two distinct parts after that.
     pub fn merged(parts: Vec<Name>) -> Name {
-        let mut flat = Vec::with_capacity(parts.len());
-        for part in parts {
-            match &part.0.body {
-                NameBody::Merged { parts: inner } => flat.extend(inner.iter().cloned()),
-                _ => flat.push(part),
-            }
-        }
+        let mut flat = flatten_merged(&parts);
         flat.sort();
         flat.dedup();
         assert!(flat.len() >= 2, "a merged object has at least two distinct parts");
@@ -454,16 +448,7 @@ fn compute_root(name: &Name) -> Option<Name> {
 fn compute_variants(name: &Name) -> Vec<Name> {
     let mut variants = match &name.0.body {
         NameBody::Merged { parts } => parts.iter().flat_map(Name::roots).collect(),
-        NameBody::Vertex { around } if around.iter().any(is_merged) => {
-            let flat: Vec<Name> = around
-                .iter()
-                .flat_map(|n| match &n.0.body {
-                    NameBody::Merged { parts } => parts.clone(),
-                    _ => vec![n.clone()],
-                })
-                .collect();
-            vec![Name::vertex(flat)]
-        }
+        NameBody::Vertex { around } if around.iter().any(is_merged) => vec![Name::vertex(flatten_merged(around))],
         NameBody::Edge { faces } => combinations(faces).into_iter().map(Name::edge).collect(),
         NameBody::Created { creator, role, sources } => combinations(sources)
             .into_iter()
@@ -478,6 +463,18 @@ fn compute_variants(name: &Name) -> Vec<Name> {
         variants.clear();
     }
     variants
+}
+
+/// The names with every `Merged` replaced by its parts, in their order: the objects a merged object consists of.
+pub(crate) fn flatten_merged(names: &[Name]) -> Vec<Name> {
+    let mut flat = Vec::with_capacity(names.len());
+    for n in names {
+        match &n.0.body {
+            NameBody::Merged { parts } => flat.extend(parts.iter().cloned()),
+            _ => flat.push(n.clone()),
+        }
+    }
+    flat
 }
 
 fn is_merged(name: &Name) -> bool {

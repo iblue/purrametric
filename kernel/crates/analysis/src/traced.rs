@@ -8,12 +8,11 @@
 
 use std::collections::BTreeSet;
 
-use pm_arena::Id;
 use pm_geometric_algorithms::TracedCurve;
 use pm_geometry::Surface;
 use pm_numerics::{Box2, Vec3};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
-use pm_trace::{TopologyKind, TraceCanvas, TraceObject, TraceValue};
+use pm_trace::{TraceCanvas, TraceObject, TraceValue};
 
 use crate::mesh::MeshQuality;
 use crate::tessellate::{mesh_patch, tessellate};
@@ -39,9 +38,7 @@ impl TracedSurface {
     /// `uv` is finite, has an extent in both directions and lies in the domain of the surface.
     pub fn new(surface: Surface, uv: Box2) -> TracedSurface {
         assert!(
-            uv.min.x < uv.max.x
-                && uv.min.y < uv.max.y
-                && [uv.min.x, uv.min.y, uv.max.x, uv.max.y].iter().all(|c| c.is_finite()),
+            uv.is_finite() && uv.area() > 0.0,
             "a surface is drawn over a finite rectangle with area, got {uv:?}"
         );
         TracedSurface { surface, uv }
@@ -59,11 +56,7 @@ impl TraceValue for TracedSurface {
     /// The mesh of the refinement of the tessellation with the chord and the angle of the canvas.
     fn render(&self, canvas: &mut TraceCanvas) {
         let patch = mesh_patch(&self.surface, self.uv, MeshQuality::new(canvas.chord(), canvas.angle()));
-        canvas.triangles(
-            &Vec3::flatten(patch.points.iter().copied()),
-            &Vec3::flatten(patch.normals.iter().copied()),
-            &patch.triangles,
-        );
+        draw_mesh(canvas, &patch.points, &patch.normals, &patch.triangles);
     }
 }
 
@@ -105,12 +98,8 @@ impl TraceValue for TracedTessellation {
             self.world.face(self.face),
             MeshQuality::new(canvas.chord(), canvas.angle()),
         );
-        canvas.set_object(Some(TraceObject::new(TopologyKind::Face, self.face.index())));
-        canvas.triangles(
-            &Vec3::flatten(mesh.points.iter().copied()),
-            &Vec3::flatten(mesh.normals.iter().copied()),
-            &mesh.triangles,
-        );
+        canvas.set_object(Some(TraceObject::from(self.face)));
+        draw_mesh(canvas, &mesh.points, &mesh.normals, &mesh.triangles);
         let sides: BTreeSet<(u32, u32)> = mesh
             .triangles
             .as_chunks::<3>()
@@ -184,12 +173,7 @@ impl TracedWorld {
             .collect();
         let vertices: BTreeSet<VertexId> = edges
             .iter()
-            .flat_map(|&e| {
-                let edge = self.world.edge(e);
-                [edge.start(), edge.end()]
-            })
-            .flatten()
-            .map(|v| v.id())
+            .flat_map(|&e| self.world.edge(e).vertices().map(|v| v.id()))
             .collect();
         (faces, edges, vertices)
     }
@@ -220,18 +204,14 @@ impl TraceValue for TracedWorld {
         for f in faces {
             let face = self.world.face(f);
             let mesh = tessellate(face, quality);
-            let object = TraceObject::new(TopologyKind::Face, f.index());
+            let object = TraceObject::from(f);
             canvas.name_object(object, face.name().to_text());
             canvas.set_object(Some(object));
-            canvas.triangles(
-                &Vec3::flatten(mesh.points.iter().copied()),
-                &Vec3::flatten(mesh.normals.iter().copied()),
-                &mesh.triangles,
-            );
+            draw_mesh(canvas, &mesh.points, &mesh.normals, &mesh.triangles);
         }
         for e in edges {
             let edge = self.world.edge(e);
-            let object = TraceObject::new(TopologyKind::Edge, e.index());
+            let object = TraceObject::from(e);
             if let Some(name) = edge.name() {
                 canvas.name_object(object, name.to_text());
             }
@@ -241,7 +221,7 @@ impl TraceValue for TracedWorld {
         for v in vertices {
             let vertex = self.world.vertex(v);
             let p = vertex.point();
-            let object = TraceObject::new(TopologyKind::Vertex, v.index());
+            let object = TraceObject::from(v);
             if let Some(name) = vertex.name() {
                 canvas.name_object(object, name.to_text());
             }
@@ -250,4 +230,13 @@ impl TraceValue for TracedWorld {
         }
         canvas.set_object(None);
     }
+}
+
+/// Draws a mesh: its points with their normals, three indices per triangle.
+fn draw_mesh(canvas: &mut TraceCanvas, points: &[Vec3], normals: &[Vec3], triangles: &[u32]) {
+    canvas.triangles(
+        &Vec3::flatten(points.iter().copied()),
+        &Vec3::flatten(normals.iter().copied()),
+        triangles,
+    );
 }

@@ -20,7 +20,7 @@ disallowed-methods = [
   { path = "f64::log10", reason = "use pm_numerics (determinism)" },
   { path = "f64::powf", reason = "use pm_numerics (determinism)" },
   { path = "f64::powi", reason = "target-dependent expansion; multiply out (determinism)" },
-  { path = "f64::hypot", reason = "use pm_numerics (determinism)" },
+  { path = "f64::hypot", reason = "use Vec2::length (determinism, one length)" },
   { path = "f64::mul_add", reason = "no FMA (determinism)" },
   { path = "f32::mul_add", reason = "no FMA (determinism)" },
 ]

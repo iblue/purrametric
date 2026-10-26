@@ -2,12 +2,12 @@
 
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, SolveError, Transform, Vec3};
 
-use crate::analytic_box::{box3, segment3};
+use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
-use crate::frame::{assert_rigid, is_unit3};
+use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
 
@@ -31,7 +31,7 @@ impl Line {
     /// `direction` is a unit vector within [`ANGULAR_RESOLUTION`].
     pub fn new(origin: Vec3, direction: Vec3) -> Line {
         assert!(
-            is_unit3(direction),
+            direction.is_unit(),
             "the direction of a line is a unit vector, got {direction:?}"
         );
         Line { origin, direction }
@@ -79,7 +79,7 @@ impl CurveEval for Line {
 
     /// The box of the two ends, exact; also for an unbounded range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        box3(segment3(self.origin, self.direction, t0, t1))
+        box3(segment(self.origin, self.direction, t0, t1))
     }
 
     /// One span.

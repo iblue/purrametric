@@ -7,7 +7,7 @@
 
 use pm_features::SketchEntry;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::Frame;
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::EnvelopeWriter;
@@ -75,15 +75,10 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
                 constraint: r(constraint)?,
                 value: *value,
             },
-            SketchOp::SetLabel { constraint, label } => {
-                if !label.iter().all(|c| c.is_finite()) {
-                    return Err(Refusal::BadRequest(format!("a label at {label:?}")));
-                }
-                SketchEdit::SetLabel {
-                    constraint: r(constraint)?,
-                    label: Vec2::from(*label),
-                }
-            }
+            SketchOp::SetLabel { constraint, label } => SketchEdit::SetLabel {
+                constraint: r(constraint)?,
+                label: label_of(*label)?,
+            },
         });
     }
     Ok(edits)
@@ -186,6 +181,19 @@ fn sketch_ref(reference: &WireRef, at: usize, ops: &[SketchOp], names: &NameTabl
                 index: index as usize,
             })
         }
+    }
+}
+
+/// The place of the label of a dimension as it arrives, in the plane of the sketch.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] if a coordinate is not finite.
+pub(crate) fn label_of(label: [f64; 2]) -> Result<Vec2, Refusal> {
+    let at = Vec2::from(label);
+    if at.is_finite() {
+        Ok(at)
+    } else {
+        Err(Refusal::BadRequest(format!("a label at {label:?}")))
     }
 }
 
@@ -587,12 +595,7 @@ fn entity_polyline(sketch: &Sketch, id: EntityId) -> Vec<Vec3> {
             .collect()
     };
     match sketch.entity_curve(id) {
-        Ok(Some(c)) => c
-            .curve
-            .sample(c.t0, c.t1, DISPLAY_CHORD, Some(DISPLAY_ANGLE))
-            .into_iter()
-            .map(|t| c.curve.eval(t))
-            .collect(),
+        Ok(Some(c)) => c.curve.polyline(c.t0, c.t1, DISPLAY_CHORD, Some(DISPLAY_ANGLE)),
         Ok(None) | Err(_) => points(),
     }
 }

@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 
+use crate::accuracy::ANGULAR_RESOLUTION;
 use crate::math::{atan2, sqrt};
 
 /// A vector in the plane, e.g. a point (u, v) in the parameter space of a surface.
@@ -55,6 +56,20 @@ impl Vec2 {
         (length > 0.0).then(|| self * (1.0 / length))
     }
 
+    /// True if the length is 1 within [`ANGULAR_RESOLUTION`]: a direction, e.g. an axis of a frame. Relative deviations
+    /// of a unit vector after normalizing and rigid motions are a few ulps, far below it; the squared length is
+    /// compared, which deviates twice as much as the length near 1.
+    #[inline]
+    pub fn is_unit(self) -> bool {
+        (self.dot(self) - 1.0).abs() <= ANGULAR_RESOLUTION
+    }
+
+    /// True if both coordinates are finite.
+    #[inline]
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite()
+    }
+
     /// The coordinate with index 0 (x) or 1 (y), e.g. u or v of a point in a parameter plane.
     ///
     /// # Preconditions
@@ -79,6 +94,19 @@ impl Vec2 {
             1 => Vec2::new(self.x, value),
             _ => panic!("a vector in the plane has the axes 0 and 1, not {axis}"),
         }
+    }
+
+    /// The vector turned by +90° (counterclockwise): (−y, x).
+    #[inline]
+    pub fn perpendicular(self) -> Vec2 {
+        Vec2::new(-self.y, self.x)
+    }
+
+    /// The point (x, y, z) in space: the one place where a point of the plane gains a third coordinate, e.g. a point of
+    /// a sketch or of a parameter plane drawn in the plane z = 0.
+    #[inline]
+    pub fn with_z(self, z: f64) -> Vec3 {
+        Vec3::new(self.x, self.y, z)
     }
 
     /// The angle from the direction of `self` to that of `other`, counterclockwise, in (−π, π]; 0 if one of them is
@@ -202,6 +230,30 @@ impl Vec3 {
         (length > 0.0).then(|| self * (1.0 / length))
     }
 
+    /// True if the length is 1 within [`ANGULAR_RESOLUTION`]: a direction, e.g. an axis of a frame or of a cone.
+    /// Relative deviations of a unit vector after normalizing and rigid motions are a few ulps, far below it; the
+    /// squared length is compared, which deviates twice as much as the length near 1.
+    #[inline]
+    pub fn is_unit(self) -> bool {
+        (self.dot(self) - 1.0).abs() <= ANGULAR_RESOLUTION
+    }
+
+    /// True if all three coordinates are finite.
+    #[inline]
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+
+    /// The part of the vector perpendicular to the direction `unit`: v − u·(v·u).
+    ///
+    /// # Preconditions
+    /// `unit` has length 1 ([`Vec3::is_unit`]).
+    #[inline]
+    pub fn perpendicular_to(self, unit: Vec3) -> Vec3 {
+        assert!(unit.is_unit(), "a vector is split along a unit vector, got {unit:?}");
+        self - unit * self.dot(unit)
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -215,6 +267,27 @@ impl Vec3 {
     #[inline]
     pub fn azimuth(self) -> f64 {
         atan2(self.y, self.x)
+    }
+
+    /// The largest absolute coordinate (the maximum norm), e.g. how far two points lie apart in the coordinate that
+    /// differs most. NaN if a coordinate is NaN.
+    #[inline]
+    pub fn max_norm(self) -> f64 {
+        crate::linalg::max_abs(&[self.x, self.y, self.z])
+    }
+
+    /// The coordinates x and y, z dropped: the one place where a point in space becomes a point of the plane, e.g. the
+    /// local coordinates of a point in the plane of a frame, or a point of a sketch.
+    #[inline]
+    pub fn xy(self) -> Vec2 {
+        Vec2::new(self.x, self.y)
+    }
+
+    /// The length of (x, y): the distance from the z axis. Applied to the local coordinates of a frame, the distance
+    /// from its axis, e.g. the radius of the circle about the axis of a surface of revolution through the point.
+    #[inline]
+    pub fn radial_distance(self) -> f64 {
+        self.xy().length()
     }
 
     /// The coordinates x, y, z of every point in order: the flat lists that drawings take, e.g. the trace and the
@@ -397,6 +470,72 @@ mod tests {
         assert!((Vec3::new(0.0, 2.0, -1.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
         assert_eq!(Vec3::new(-1.0, 0.0, 0.0).azimuth(), std::f64::consts::PI);
         assert_eq!(Vec3::Z.azimuth(), 0.0);
+    }
+
+    #[test]
+    fn the_maximum_norm_is_the_largest_absolute_coordinate() {
+        assert_eq!(Vec3::new(1.0, -4.0, 2.5).max_norm(), 4.0);
+        assert_eq!(Vec3::ZERO.max_norm(), 0.0);
+        assert!(Vec3::new(1.0, f64::NAN, 0.0).max_norm().is_nan());
+    }
+
+    #[test]
+    fn perpendicular_turns_counterclockwise() {
+        let v = Vec2::new(3.0, 1.0);
+        assert_eq!(v.perpendicular(), Vec2::new(-1.0, 3.0));
+        assert_eq!(v.perpendicular().dot(v), 0.0);
+        assert!(v.cross(v.perpendicular()) > 0.0);
+        assert_eq!(v.perpendicular().perpendicular(), -v);
+    }
+
+    #[test]
+    fn points_move_between_the_plane_and_space_by_their_coordinates() {
+        let p = Vec3::new(1.5, -2.0, 7.0);
+        assert_eq!(p.xy(), Vec2::new(1.5, -2.0));
+        assert_eq!(p.xy().with_z(0.0), Vec3::new(1.5, -2.0, 0.0));
+        assert_eq!(Vec2::new(3.0, 4.0).with_z(-1.0), Vec3::new(3.0, 4.0, -1.0));
+        assert_eq!(Vec2::new(3.0, 4.0).with_z(9.0).xy(), Vec2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn radial_distance_ignores_z() {
+        assert_eq!(Vec3::new(3.0, 4.0, 7.0).radial_distance(), 5.0);
+        assert_eq!(Vec3::new(0.0, 0.0, -2.0).radial_distance(), 0.0);
+        let p = Vec3::new(-1.5, 0.25, 9.0);
+        assert_eq!(p.radial_distance(), Vec2::new(p.x, p.y).length());
+    }
+
+    #[test]
+    fn unit_vectors_within_the_angular_resolution() {
+        assert!(Vec3::X.is_unit() && Vec2::new(0.6, 0.8).is_unit());
+        assert!(Vec3::new(1.0, 2.0, 3.0).normalized().is_some_and(Vec3::is_unit));
+        assert!(Vec3::new(1.0 + 0.1 * ANGULAR_RESOLUTION, 0.0, 0.0).is_unit());
+        assert!(!Vec3::new(1.0 + ANGULAR_RESOLUTION, 0.0, 0.0).is_unit());
+        assert!(!Vec2::ZERO.is_unit() && !Vec2::new(0.5, 0.0).is_unit());
+    }
+
+    #[test]
+    fn finite_vectors_have_no_infinite_or_nan_coordinate() {
+        assert!(Vec2::new(1.0, -2.0).is_finite() && Vec3::new(1.0, -2.0, 3.0).is_finite());
+        assert!(!Vec2::new(f64::INFINITY, 0.0).is_finite() && !Vec2::new(0.0, f64::NAN).is_finite());
+        assert!(!Vec3::new(0.0, 0.0, f64::NEG_INFINITY).is_finite() && !Vec3::new(f64::NAN, 0.0, 0.0).is_finite());
+    }
+
+    #[test]
+    fn the_perpendicular_part_has_no_component_along_the_unit() {
+        let v = Vec3::new(3.0, -2.0, 5.0);
+        let u = Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero");
+        let p = v.perpendicular_to(u);
+        assert!(p.dot(u).abs() <= 4.0 * f64::EPSILON * v.length());
+        assert!((p + u * v.dot(u)).dist(v) <= 4.0 * f64::EPSILON * v.length());
+        assert_eq!(Vec3::Z.perpendicular_to(Vec3::Z), Vec3::ZERO);
+        assert_eq!(Vec3::X.perpendicular_to(Vec3::Z), Vec3::X);
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vector")]
+    fn perpendicular_to_a_vector_that_is_no_unit_is_a_bug() {
+        let _ = Vec3::X.perpendicular_to(Vec3::new(0.0, 2.0, 0.0));
     }
 
     #[test]

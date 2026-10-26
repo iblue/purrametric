@@ -214,6 +214,63 @@ fn lanes_know_their_neighbours_partner_and_vertices() {
 }
 
 #[test]
+fn the_edges_and_vertices_of_faces_come_once_in_the_order_of_their_loops() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let (edges, vertices) = world.edges_and_vertices(&faces);
+    assert_eq!((edges.len(), vertices.len()), (12, 8));
+    let first = world.face(faces[0]);
+    let (own_edges, own_vertices) = world.edges_and_vertices(&faces[..1]);
+    let lane_edges: Vec<EdgeId> = first.lanes().map(|l| l.edge().id()).collect();
+    assert_eq!(own_edges, lane_edges);
+    assert_eq!(own_vertices.len(), 4);
+    assert_eq!(edges[..4], own_edges[..]);
+    assert_eq!(vertices[..4], own_vertices[..]);
+    assert_eq!(world.edges_and_vertices(&[]), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn edges_list_their_vertices_and_order_them_along_a_lane() {
+    assert_eq!(Direction::Along.ordered(1, 2), (1, 2));
+    assert_eq!(Direction::Against.ordered(1, 2), (2, 1));
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let lane = world
+        .body(body)
+        .faces()
+        .next()
+        .expect("faces")
+        .lanes()
+        .next()
+        .expect("lanes");
+    let edge = lane.edge().data();
+    let (start, end) = (edge.start().expect("a vertex"), edge.end().expect("a vertex"));
+    assert_eq!(edge.vertices().collect::<Vec<_>>(), vec![start, end]);
+    let handles: Vec<VertexId> = lane.edge().vertices().map(|v| v.id()).collect();
+    assert_eq!(handles, vec![start, end]);
+    assert_eq!(edge.vertices_along(Direction::Along), (Some(start), Some(end)));
+    assert_eq!(edge.vertices_along(Direction::Against), (Some(end), Some(start)));
+    assert_eq!(
+        lane.start_vertex().map(|v| v.id()),
+        edge.vertices_along(lane.direction()).0
+    );
+    assert_eq!(lane.range(), lane.direction().ordered(edge.t0(), edge.t1()));
+    let ring = cylinder(&mut world);
+    let ring = world
+        .body(ring)
+        .faces()
+        .next()
+        .expect("the mantle")
+        .lanes()
+        .next()
+        .expect("a lane");
+    assert_eq!(ring.edge().data().vertices().count(), 0);
+    assert_eq!(ring.edge().vertices().count(), 0);
+    assert_eq!(ring.edge().data().vertices_along(ring.direction()), (None, None));
+}
+
+#[test]
 fn a_cylinder_has_rings_windings_and_genus_zero() {
     let mut world = World::new();
     let body = cylinder(&mut world);
@@ -321,6 +378,22 @@ fn a_third_lane_is_a_bug() {
     .expect_err("a third lane");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
     let _ = ring;
+}
+
+#[test]
+fn a_sheet_gets_no_second_shell_by_adding_or_moving() {
+    let mut world = World::new();
+    let sheet = world.add_body(BodyKind::Sheet, name(1));
+    world.add_shell(sheet);
+    let solid = world.add_body(BodyKind::Solid, name(2));
+    let other = world.add_shell(solid);
+    let mut adding = world.clone();
+    let payload = Bug::guard(move || adding.add_shell(sheet)).expect_err("a second shell");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    assert_eq!(payload.objects, vec![name(1)]);
+    let payload = Bug::guard(move || world.move_shell(other, sheet)).expect_err("a second shell");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    assert!(payload.detail.starts_with("a sheet has exactly one shell"));
 }
 
 #[test]

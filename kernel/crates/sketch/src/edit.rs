@@ -320,21 +320,14 @@ impl Sketch {
         let point = |s: &Sketch, r: &SketchRef| s.point_id(&s.reference(r, created));
         let entity = |s: &Sketch, r: &SketchRef| s.entity_id(&s.reference(r, created));
         match edit {
-            SketchEdit::AddPoint { position } => {
-                assert!(
-                    position.x.is_finite() && position.y.is_finite(),
-                    "a point has finite coordinates, got {position:?}"
-                );
-                Ok(vec![self.insert_point(*position).1])
-            }
+            SketchEdit::AddPoint { position } => Ok(vec![self.insert_point(*position).1]),
             SketchEdit::AddEntity { geometry, construction } => {
                 let geometry = geometry.try_map(|r| point(self, r))?;
                 self.add_checked_entity(geometry, *construction)
             }
             SketchEdit::AddConstraint { constraint } => {
                 let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;
-                constraint.assert_valid_value();
-                self.check_kinds(&constraint)?;
+                self.check_constraint(&constraint)?;
                 Ok(vec![self.insert_constraint(constraint).1])
             }
             SketchEdit::RemoveConstraint { constraint } => {
@@ -383,13 +376,32 @@ impl Sketch {
         }
     }
 
-    /// Adds an entity after checking that it is not degenerate.
+    /// Adds an entity with a new name after checking that it is not degenerate.
     fn add_checked_entity(
         &mut self,
         geometry: EntityGeometry<SketchPointId>,
         construction: bool,
     ) -> Result<Vec<Name>, SketchError> {
         let name = self.new_entity_name(geometry.token());
+        self.insert_checked_entity(name.clone(), geometry, construction)?;
+        Ok(vec![name])
+    }
+
+    /// Appends an entity with this name after checking that it is not degenerate: a circle needs a radius above the
+    /// linear resolution, a line or an arc distinct points. The check of every entity that comes from outside the
+    /// sketch (an edit or a file).
+    ///
+    /// # Preconditions
+    /// The name is new in the sketch; the radius of a circle is finite.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
+    pub(crate) fn insert_checked_entity(
+        &mut self,
+        name: Name,
+        geometry: EntityGeometry<SketchPointId>,
+        construction: bool,
+    ) -> Result<EntityId, SketchError> {
         if let EntityGeometry::Circle(c) = &geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
             if c.radius <= LINEAR_RESOLUTION {
@@ -399,8 +411,7 @@ impl Sketch {
         if geometry.is_degenerate() {
             return Err(SketchError::Degenerate(name));
         }
-        self.insert_entity(name.clone(), geometry, construction);
-        Ok(vec![name])
+        Ok(self.insert_entity(name, geometry, construction))
     }
 
     /// Deletes an entity, its constraints and its points that nothing uses afterwards.
@@ -439,9 +450,17 @@ impl Sketch {
         Ok(())
     }
 
-    /// Checks that every entity of the constraint has the kind it needs.
-    pub(crate) fn check_kinds(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
+    /// Checks a constraint that comes from outside the sketch (an edit or a file): its value lies in its range, and
+    /// every entity has the kind it needs.
+    ///
+    /// # Preconditions
+    /// The value of a dimension lies in its range (see [`Constraint::assert_valid_value`]).
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind.
+    pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
+        constraint.assert_valid_value();
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
         let kind = |e: EntityId| &self.entity(e).geometry;

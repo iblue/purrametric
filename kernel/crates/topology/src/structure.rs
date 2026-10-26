@@ -16,17 +16,9 @@ impl World {
     /// # Cost
     /// O(shells of both bodies).
     pub fn move_shell(&mut self, shell: ShellId, to: BodyId) {
-        let target = self.bodies.get(to);
-        if target.kind == crate::BodyKind::Sheet && !target.shells.is_empty() {
-            local_invariant(vec![target.name.clone()], "a sheet has exactly one shell".to_string());
-        }
+        self.check_room_for_shell(to);
         let from = self.shells.get(shell).body;
-        let old = self.bodies.get_mut(from);
-        let i = old
-            .shells
-            .position(shell)
-            .expect("a shell is listed at its body, kept by every method");
-        old.shells.remove(i);
+        self.unlist_shell(from, shell);
         self.bodies.get_mut(to).shells.push(shell);
         self.shells.get_mut(shell).body = to;
     }
@@ -37,13 +29,8 @@ impl World {
     /// O(shells of the body).
     pub fn set_outer_shell(&mut self, shell: ShellId) {
         let body = self.shells.get(shell).body;
-        let b = self.bodies.get_mut(body);
-        let i = b
-            .shells
-            .position(shell)
-            .expect("a shell is listed at its body, kept by every method");
-        b.shells.remove(i);
-        b.shells.insert(0, shell);
+        self.unlist_shell(body, shell);
+        self.bodies.get_mut(body).shells.insert(0, shell);
     }
 
     /// Moves the face into another shell. That edges then connect two shells is an allowed intermediate state that
@@ -86,7 +73,7 @@ impl World {
                 let other = partner.r#loop().face().id();
                 let j = faces
                     .binary_search(&other)
-                    .unwrap_or_else(|_| local_invariant(vec![], "an edge connects two bodies".to_string()));
+                    .unwrap_or_else(|_| local_invariant([], "an edge connects two bodies".to_string()));
                 // The smaller position becomes the representative, the smallest face of the component.
                 sets.union(i, j);
             }
@@ -121,15 +108,20 @@ impl World {
             self.faces.get_mut(face).shell = shells[c];
         }
         for shell in unused {
-            let b = self.bodies.get_mut(body);
-            let i = b
-                .shells
-                .position(shell)
-                .expect("a shell is listed at its body, kept by every method");
-            b.shells.remove(i);
+            self.unlist_shell(body, shell);
             self.shells.remove(shell);
         }
         shells
+    }
+
+    /// Removes `shell` from the list of `body`, without touching the shell itself: the first half of moving it or of
+    /// removing it.
+    fn unlist_shell(&mut self, body: BodyId, shell: ShellId) {
+        let shells = &mut self.bodies.get_mut(body).shells;
+        let i = shells
+            .position(shell)
+            .expect("a shell is listed at its body, kept by every method");
+        shells.remove(i);
     }
 
     /// A new shell for `body`, without the check that a sheet has only one: regrouping may split a sheet before the

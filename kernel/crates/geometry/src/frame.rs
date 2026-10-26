@@ -3,7 +3,7 @@
 //! All axes are stored, not computed from two of them: a transformed frame then has exactly the bits the transform
 //! delivers, and a mirrored surface keeps its parametrization. For that a frame may be left-handed (`mirrored`).
 
-use pm_numerics::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, cos_sin_derivative, sin_cos};
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
 ///
@@ -20,17 +20,6 @@ pub struct Frame {
     y: Vec3,
     z: Vec3,
     mirrored: bool,
-}
-
-/// True if `v` has length 1 within [`ANGULAR_RESOLUTION`] (relative deviations of a unit vector after normalizing and
-/// rigid motions are a few ulps, far below it).
-pub(crate) fn is_unit3(v: Vec3) -> bool {
-    (v.dot(v) - 1.0).abs() <= ANGULAR_RESOLUTION
-}
-
-/// True if `v` has length 1 within [`ANGULAR_RESOLUTION`].
-pub(crate) fn is_unit2(v: Vec2) -> bool {
-    (v.dot(v) - 1.0).abs() <= ANGULAR_RESOLUTION
 }
 
 /// Asserts that a transform is a rigid motion: scale 1 within [`PARAMETER_RESOLUTION`]. A scaling would change the
@@ -56,7 +45,7 @@ impl Frame {
         let Some(z) = z.normalized() else {
             panic!("the axis of a frame must not be zero");
         };
-        let along = x_hint - z * x_hint.dot(z);
+        let along = x_hint.perpendicular_to(z);
         if along.length() <= ANGULAR_RESOLUTION * x_hint.length() {
             return None;
         }
@@ -78,7 +67,7 @@ impl Frame {
     /// `x`, `y`, `z` are unit vectors, pairwise perpendicular, within [`ANGULAR_RESOLUTION`].
     pub fn from_axes(origin: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Frame {
         assert!(
-            is_unit3(x) && is_unit3(y) && is_unit3(z),
+            x.is_unit() && y.is_unit() && z.is_unit(),
             "the axes of a frame are unit vectors, got {x:?}, {y:?}, {z:?}"
         );
         assert!(
@@ -143,6 +132,15 @@ impl Frame {
         }
     }
 
+    /// The transform from the coordinates of this frame into space: (a, b, c) ↦ origin + a·x + b·y + c·z, the
+    /// transform form of [`Frame::global`], e.g. to place a sketch.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn to_world(&self) -> Transform {
+        Transform::new(Mat3::from_columns(self.x, self.y, self.z), self.origin)
+    }
+
     /// The coordinates of `p` in this frame: ((p − origin) · x, (p − origin) · y, (p − origin) · z).
     pub fn local(&self, p: Vec3) -> Vec3 {
         let d = p - self.origin;
@@ -159,23 +157,48 @@ impl Frame {
         self.origin + self.x * local.x + self.y * local.y + self.z * local.z
     }
 
+    /// The vector a·x + b·y of the plane of x and y for d = (a, b), e.g. a direction in the parameter plane of a plane
+    /// mapped into space.
+    pub fn in_plane(&self, d: Vec2) -> Vec3 {
+        self.x * d.x + self.y * d.y
+    }
+
     /// The radial direction r(angle) = cos(angle)·x + sin(angle)·y.
     pub fn radial(&self, angle: f64) -> Vec3 {
-        let (s, c) = sin_cos(angle);
-        self.x * c + self.y * s
+        self.radial_derivative(angle, 0)
     }
 
     /// The k-th derivative of the radial direction: r, r′ = −sin·x + cos·y, r″ = −r, r‴ = −r′, repeating.
     pub fn radial_derivative(&self, angle: f64, k: usize) -> Vec3 {
-        let (s, c) = sin_cos(angle);
-        let r = self.x * c + self.y * s;
-        let dr = self.y * c - self.x * s;
-        match k % 4 {
-            0 => r,
-            1 => dr,
-            2 => -r,
-            _ => -dr,
-        }
+        let (c, s) = cos_sin_derivative(angle, k);
+        self.in_plane(Vec2::new(c, s))
+    }
+
+    /// The unit direction at `azimuth` about the axis and `elevation` above the plane of x and y:
+    /// cos(elevation)·r(azimuth) + sin(elevation)·z, e.g. from the centre of a sphere to the point at longitude u and
+    /// latitude v.
+    pub fn direction_at(&self, azimuth: f64, elevation: f64) -> Vec3 {
+        let (s, c) = sin_cos(elevation);
+        self.radial(azimuth) * c + self.z * s
+    }
+
+    /// For a point in local coordinates: its distance from the axis and the unit direction from the axis towards it,
+    /// perpendicular to the axis (the radial at its azimuth); x for a point on the axis, where every direction is one.
+    pub fn radial_of(&self, local: Vec3) -> (f64, Vec3) {
+        let rho = local.radial_distance();
+        let direction = if rho > 0.0 {
+            self.in_plane(local.xy()) * (1.0 / rho)
+        } else {
+            self.x
+        };
+        (rho, direction)
+    }
+
+    /// The coordinates of the point `p` in the half plane through the axis at `angle`: along r(angle) and along z.
+    /// For a surface of revolution, the plane of the profile through the u line at `angle`.
+    pub fn in_half_plane(&self, p: Vec3, angle: f64) -> Vec2 {
+        let d = p - self.origin;
+        Vec2::new(d.dot(self.radial(angle)), d.dot(self.z))
     }
 }
 
@@ -201,7 +224,7 @@ impl Frame2 {
     /// `x` is a unit vector and `y` is `x` turned by +90° or −90°, within [`ANGULAR_RESOLUTION`].
     pub fn new(origin: Vec2, x: Vec2, y: Vec2) -> Frame2 {
         assert!(
-            is_unit2(x) && is_unit2(y) && x.dot(y).abs() <= ANGULAR_RESOLUTION,
+            x.is_unit() && y.is_unit() && x.dot(y).abs() <= ANGULAR_RESOLUTION,
             "the axes of a frame in the plane are perpendicular unit vectors, got {x:?} and {y:?}"
         );
         Frame2 { origin, x, y }
@@ -236,6 +259,17 @@ impl Frame2 {
     pub fn local(&self, p: Vec2) -> Vec2 {
         let d = p - self.origin;
         Vec2::new(d.dot(self.x), d.dot(self.y))
+    }
+
+    /// The radial direction r(angle) = cos(angle)·x + sin(angle)·y, as [`Frame::radial`] in the plane.
+    pub fn radial(&self, angle: f64) -> Vec2 {
+        self.radial_derivative(angle, 0)
+    }
+
+    /// The k-th derivative of the radial direction, as [`Frame::radial_derivative`] in the plane.
+    pub fn radial_derivative(&self, angle: f64, k: usize) -> Vec2 {
+        let (c, s) = cos_sin_derivative(angle, k);
+        self.x * c + self.y * s
     }
 
     /// The same frame with the origin moved by `d`.
@@ -333,6 +367,70 @@ mod tests {
         assert!(close(f.radial_derivative(0.0, 1), Vec3::Y));
         assert!(close(f.radial_derivative(0.3, 2), -f.radial(0.3)));
         assert!(close(f.radial_derivative(0.3, 5), f.radial_derivative(0.3, 1)));
+        assert_eq!(f.radial_derivative(0.3, 0), f.radial(0.3));
+    }
+
+    #[test]
+    fn to_world_maps_local_coordinates_like_global() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let local = Vec3::new(0.5, -2.0, 4.0);
+        assert!(close(f.to_world().apply_point(local), f.global(local)));
+        assert!(close(f.to_world().inverse().apply_point(f.global(local)), local));
+    }
+
+    #[test]
+    fn in_plane_combines_the_first_two_axes() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        assert_eq!(f.in_plane(Vec2::new(2.0, -1.0)), f.x() * 2.0 + f.y() * -1.0);
+        assert_eq!(f.in_plane(Vec2::ZERO), Vec3::ZERO);
+        assert!(close(
+            f.in_plane(Vec2::new(0.6, 0.8)),
+            f.global(Vec3::new(0.6, 0.8, 0.0)) - f.origin()
+        ));
+    }
+
+    #[test]
+    fn radial_in_the_plane_matches_the_radial_in_space() {
+        let f2 = Frame2::new(Vec2::new(1.0, -1.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0));
+        let f3 = Frame::from_axes(Vec3::ZERO, Vec3::Y, -Vec3::X, Vec3::Z);
+        for k in 0..5 {
+            let (planar, spatial) = (f2.radial_derivative(0.3, k), f3.radial_derivative(0.3, k));
+            assert_eq!((planar.x, planar.y), (spatial.x, spatial.y));
+        }
+        assert_eq!(f2.radial(0.3), f2.radial_derivative(0.3, 0));
+        assert!((f2.radial(FRAC_PI_2) - f2.y()).length() <= 1e-15);
+    }
+
+    #[test]
+    fn direction_at_azimuth_and_elevation() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        assert!(close(f.direction_at(0.0, 0.0), f.x()));
+        assert!(close(f.direction_at(1.2, FRAC_PI_2), f.z()));
+        assert!(close(f.direction_at(FRAC_PI_2, 0.0), f.radial(FRAC_PI_2)));
+        let d = f.direction_at(0.4, -0.9);
+        assert!(d.is_unit());
+        assert!((f.local_vector(d).azimuth() - 0.4).abs() <= 1e-12);
+        assert!((d.dot(f.z()) - pm_numerics::sin(-0.9)).abs() <= 1e-12);
+    }
+
+    #[test]
+    fn radial_of_inverts_the_radial_direction() {
+        let f = Frame::new(Vec3::new(1.0, -1.0, 0.5), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let local = Vec3::new(1.5 * pm_numerics::cos(0.8), 1.5 * pm_numerics::sin(0.8), -4.0);
+        let (rho, direction) = f.radial_of(local);
+        assert!((rho - 1.5).abs() <= 1e-12);
+        assert!(close(direction, f.radial(0.8)));
+        assert_eq!(f.radial_of(Vec3::new(0.0, 0.0, 2.0)), (0.0, f.x()));
+    }
+
+    #[test]
+    fn coordinates_in_the_half_plane_through_the_axis() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let p = f.origin() + f.radial(0.6) * 2.5 + f.z() * -1.25;
+        let h = f.in_half_plane(p, 0.6);
+        assert!((h.x - 2.5).abs() <= 1e-12 && (h.y + 1.25).abs() <= 1e-12);
+        let opposite = f.in_half_plane(p, 0.6 + std::f64::consts::PI);
+        assert!((opposite.x + 2.5).abs() <= 1e-12 && (opposite.y + 1.25).abs() <= 1e-12);
     }
 
     #[test]

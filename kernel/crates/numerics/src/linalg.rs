@@ -230,9 +230,9 @@ impl Matrix {
             let mut pivot = k;
             let mut best = f64::NEG_INFINITY;
             for j in k..n {
-                let norm2 = (k..m).fold(0.0, |s, i| s + r[(i, j)] * r[(i, j)]);
-                if norm2 > best {
-                    best = norm2;
+                let norm = r.column_norm(k, j);
+                if norm > best {
+                    best = norm;
                     pivot = j;
                 }
             }
@@ -263,13 +263,13 @@ impl Matrix {
     pub fn dependent_rows(&self, threshold: f64) -> Vec<usize> {
         assert!(threshold >= 0.0, "a rank threshold is not negative, got {threshold}");
         let mut t = self.transposed();
-        let (n, m) = (t.rows, t.columns);
+        let m = t.columns;
         let mut rank = 0;
         let mut dependent = Vec::new();
         for i in 0..m {
             // Every reflection so far was applied to this column when it was built (see reflect_column), so the
             // entries from row `rank` on are the part of row i outside the span of the independent rows before it.
-            let residual = sqrt((rank..n).fold(0.0, |s, row| s + t[(row, i)] * t[(row, i)]));
+            let residual = t.column_norm(rank, i);
             if residual <= threshold {
                 dependent.push(i);
                 continue;
@@ -278,6 +278,12 @@ impl Matrix {
             rank += 1;
         }
         dependent
+    }
+
+    /// The Euclidean norm of column `column` from row `from` down, the squares summed in row order: the part of the
+    /// column a Householder reflection at row `from` acts on.
+    fn column_norm(&self, from: usize, column: usize) -> f64 {
+        sqrt((from..self.rows).fold(0.0, |s, i| s + self[(i, column)] * self[(i, column)]))
     }
 }
 
@@ -306,7 +312,6 @@ impl IndexMut<(usize, usize)> for Matrix {
     }
 }
 
-/// Sum of the products of two slices of equal length, in index order.
 /// The largest absolute value of `values`, 0 for none; NaN if any value is NaN, so that a NaN never counts as small,
 /// e.g. as an improvement of a residual. For vectors of fixed size as well as for [`Vector`].
 pub(crate) fn max_abs(values: &[f64]) -> f64 {
@@ -319,6 +324,7 @@ pub(crate) fn max_abs(values: &[f64]) -> f64 {
     })
 }
 
+/// Sum of the products of two slices of equal length, in index order.
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y)
 }
@@ -329,8 +335,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 fn reflect_column(r: &mut Matrix, k: usize, column: usize) -> f64 {
     let m = r.rows;
     let x0 = r[(k, column)];
-    let sigma = (k + 1..m).fold(0.0, |s, i| s + r[(i, column)] * r[(i, column)]);
-    let norm = sqrt(x0 * x0 + sigma);
+    let norm = r.column_norm(k, column);
     if norm == 0.0 {
         return 0.0;
     }

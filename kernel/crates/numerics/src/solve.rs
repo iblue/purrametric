@@ -129,9 +129,9 @@ impl Newton {
 }
 
 /// Solves the small system a·x = b by Gaussian elimination with partial pivoting, on the stack. Empty if a pivot is
-/// at most [`SINGULAR_PIVOT`] times the largest entry of `a`.
+/// at most [`SINGULAR_PIVOT`] times the largest entry of `a`, or if `a` contains a NaN.
 fn solve_small<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
-    let largest = a.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
+    let largest = max_abs(a.as_flattened());
     for k in 0..N {
         let mut pivot = k;
         for i in k + 1..N {
@@ -139,7 +139,8 @@ fn solve_small<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<
                 pivot = i;
             }
         }
-        if a[pivot][k].is_nan() || a[pivot][k].abs() <= SINGULAR_PIVOT * largest {
+        // A NaN anywhere in the matrix makes `largest` NaN and counts as singular, like a NaN pivot.
+        if largest.is_nan() || a[pivot][k].is_nan() || a[pivot][k].abs() <= SINGULAR_PIVOT * largest {
             return None;
         }
         a.swap(k, pivot);
@@ -388,6 +389,12 @@ mod tests {
         let x = solve_small([[0.0, 1.0], [1.0, 0.0]], [2.0, 3.0]).expect("regular");
         assert_eq!(x, [3.0, 2.0]);
         assert_eq!(solve_small([[1.0, 2.0], [2.0, 4.0]], [1.0, 1.0]), None);
+    }
+
+    #[test]
+    fn small_solve_treats_nan_as_singular() {
+        assert_eq!(solve_small([[f64::NAN, 0.0], [0.0, 1.0]], [1.0, 1.0]), None);
+        assert_eq!(solve_small([[1.0, 0.0], [0.0, f64::NAN]], [1.0, 1.0]), None);
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceC
 pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
-use pm_geometry::{Curve, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, PCurve, Plane, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
@@ -143,6 +143,15 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(points) evaluations, five per piece; one allocation for the result and one for the stack.
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
+
+    /// The points of the curve at the parameters of [`GeometricAlgorithmsCurve::sample`]: the polyline that draws it.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given.
+    ///
+    /// # Cost
+    /// The sampling and one evaluation per point; one more allocation.
+    fn polyline(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<Vec3>;
 
     /// The largest distance between curve(t) and surface(pcurve(t)) at the same parameter over [t0, t1], the check
     /// of the geometry of a lane against the tolerance of its edge: measured at [`DISTANCE_SAMPLES`] places per span of
@@ -247,6 +256,13 @@ impl GeometricAlgorithmsCurve for Curve {
         sample::sample_curve(self, t0, t1, chord, angle)
     }
 
+    fn polyline(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<Vec3> {
+        GeometricAlgorithmsCurve::sample(self, t0, t1, chord, angle)
+            .into_iter()
+            .map(|t| self.eval(t))
+            .collect()
+    }
+
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
     }
@@ -294,6 +310,16 @@ mod tests {
     /// The sketch plane z = 0.
     fn ground() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_polyline_evaluates_the_samples() {
+        let circle = Curve::Circle(Circle::new(ground(), 2.0));
+        let (chord, angle) = (0.01, Some(0.2));
+        let ts = GeometricAlgorithmsCurve::sample(&circle, 0.5, 4.0, chord, angle);
+        let points = circle.polyline(0.5, 4.0, chord, angle);
+        assert_eq!(points.len(), ts.len());
+        assert!(points.iter().zip(&ts).all(|(&p, &t)| p == circle.eval(t)));
     }
 
     #[test]

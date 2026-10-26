@@ -21,9 +21,9 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
-use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, hypot, sqrt};
+use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
 
-use crate::curve_distance::{max_distance_between, project, samples, separation};
+use crate::curve_distance::{max_distance_between, project, samples, separation, separation_slope};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError,
     PROJECTION_TARGET,
@@ -44,7 +44,7 @@ pub(crate) fn intersect_curve(
     tol: f64,
 ) -> Result<CurveIntersection, IntersectionError> {
     assert!(
-        t0 <= t1 && s0 <= s1 && t0.is_finite() && t1.is_finite() && s0.is_finite() && s1.is_finite(),
+        is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "an intersection of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
@@ -144,7 +144,7 @@ impl Pair<'_> {
     /// crossing; also crossing if one side never separates within the model space.
     fn classify(&self, t: f64, s: f64) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
-        let speed = self.a.derivatives(t, 1).at(1).length();
+        let speed = self.a.derivative(t).length();
         if speed == 0.0 {
             return Contact::Transversal;
         }
@@ -195,7 +195,7 @@ impl Pair<'_> {
         };
         let middle = (ta + tb) / 2.0;
         let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
-        let along = self.a.derivatives(middle, 1).at(1).dot(self.b.derivatives(sm, 1).at(1));
+        let along = self.a.derivative(middle).dot(self.b.derivative(sm));
         Some(CurveOverlap {
             t0: ta,
             t1: tb,
@@ -263,9 +263,8 @@ impl Pair<'_> {
     /// tolerance on an interval from a quadratic; cut to the range of x and to the range of y carried over to x.
     fn parallel_lines(&self, x: &Line, y: &Line) -> CurveIntersection {
         let (u, w) = (x.direction(), y.direction());
-        let perpendicular = |v: Vec3| v - w * v.dot(w);
         let offset = x.origin() - y.origin();
-        let (q0, q1) = (perpendicular(offset), perpendicular(u));
+        let (q0, q1) = (offset.perpendicular_to(w), u.perpendicular_to(w));
         let (qa, qb, qc) = (q1.dot(q1), q0.dot(q1), q0.dot(q0) - self.tol * self.tol);
         let (near_lo, near_hi) = if qa == 0.0 {
             if qc > 0.0 {
@@ -310,11 +309,11 @@ impl Pair<'_> {
         let a = f.local(x.origin());
         let u = f.local_vector(x.direction());
         let height = (a.z + self.t0 * u.z).abs().max((a.z + self.t1 * u.z).abs());
-        let v = Vec2::new(u.x, u.y);
-        let vv = v.dot(v);
+        let v = u.xy();
+        let (vv, speed) = (v.dot(v), v.length());
         let mut points = Vec::new();
-        if height <= self.tol && u.z.abs() <= sqrt(vv) {
-            let p0 = Vec2::new(a.x, a.y);
+        if height <= self.tol && u.z.abs() <= speed {
+            let p0 = a.xy();
             let tau = -p0.dot(v) / vv;
             let foot = p0 + v * tau;
             let distance = foot.length();
@@ -324,7 +323,7 @@ impl Pair<'_> {
             } else if depth.abs() <= self.tol {
                 vec![(tau, Contact::Tangential)]
             } else {
-                let h = sqrt(c.radius() * c.radius() - distance * distance) / sqrt(vv);
+                let h = sqrt(c.radius() * c.radius() - distance * distance) / speed;
                 vec![(tau - h, Contact::Transversal), (tau + h, Contact::Transversal)]
             };
             for (t, contact) in candidates {
@@ -353,11 +352,11 @@ impl Pair<'_> {
         let (r1, r2) = (c1.radius(), c2.radius());
         let centre = f1.local(f2.origin());
         let (lx, ly) = (f1.local_vector(f2.x()), f1.local_vector(f2.y()));
-        let lift = centre.z.abs() + r2 * hypot(lx.z, ly.z);
+        let lift = centre.z.abs() + r2 * Vec2::new(lx.z, ly.z).length();
         let mut points = Vec::new();
         let mut overlaps = Vec::new();
         if lift <= self.tol {
-            let c = Vec2::new(centre.x, centre.y);
+            let c = centre.xy();
             let distance = c.length();
             if distance <= self.tol {
                 if (r1 - r2).abs() <= self.tol {
@@ -392,7 +391,7 @@ impl Pair<'_> {
         let n2 = f2.z();
         let gamma = (f1.origin() - f2.origin()).dot(n2);
         let (alpha, beta) = (r1 * f1.x().dot(n2), r1 * f1.y().dot(n2));
-        let m = hypot(alpha, beta);
+        let m = Vec2::new(alpha, beta).length();
         if m == 0.0 {
             return self.finish(points, overlaps);
         }
@@ -427,7 +426,7 @@ impl Pair<'_> {
         overlaps: &mut Vec<CurveOverlap>,
     ) {
         let phi0 = lx.azimuth();
-        let sign = if lx.x * ly.y - lx.y * ly.x >= 0.0 { 1.0 } else { -1.0 };
+        let sign = if lx.cross(ly).z >= 0.0 { 1.0 } else { -1.0 };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
         let (jl, jh) = (ja.min(jb), ja.max(jb));
         let first = periods_from(jh, self.t0, TAU);
@@ -566,10 +565,7 @@ fn scan(
     let ts = samples(a, t0, t1);
     let seps: Vec<_> = ts.iter().map(|&t| separation(a, b, t, s0, s1)).collect();
     let n = ts.len();
-    let slope = |x: f64| {
-        let s = separation(a, b, x, s0, s1);
-        (s.slope, s.curvature)
-    };
+    let slope = |x: f64| separation_slope(a, b, x, s0, s1);
     candidate(ts[0], seps[0].s);
     candidate(ts[n - 1], seps[n - 1].s);
     for i in 0..n {

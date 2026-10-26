@@ -97,6 +97,7 @@ fn outward_along_follows_the_geometry() {
         "the edge has no orientation"
     );
     assert!((edge.point(0.0) - Vec3::new(2.0, 0.0, 1.0)).length() < EPS);
+    assert!((edge.length() - 2.0 * TAU).abs() < EPS, "a full circle of radius 2");
 }
 
 #[test]

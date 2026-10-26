@@ -11,7 +11,7 @@ use pm_trace::TopologyKind;
 
 use crate::handles::ShellRef;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
-use crate::objects::{BodyKind, Direction};
+use crate::objects::BodyKind;
 use crate::world::World;
 
 /// A violated invariant of the topology. Every one is a bug of the operation that left it.
@@ -147,8 +147,7 @@ fn terms_of(world: &World, faces: &[FaceId]) -> EulerTerms {
     for &f in faces {
         let face = world.face(f);
         face_term += 2 - face.data().loops.len() as i64;
-        let (pu, pv) = face.surface().periods();
-        if pu.is_some() && pv.is_some() {
+        if face.surface().is_doubly_periodic() {
             doubly_periodic += 1;
         }
         for lane in face.lanes() {
@@ -180,7 +179,7 @@ fn boundary_chains(world: &World, boundary: &[EdgeId]) -> i64 {
     let mut at_vertex: BTreeMap<VertexId, usize> = BTreeMap::new();
     for (i, &e) in boundary.iter().enumerate() {
         let data = world.edges.get(e);
-        for v in [data.start, data.end].into_iter().flatten() {
+        for v in data.vertices() {
             match at_vertex.get(&v) {
                 Some(&j) => sets.union(i, j),
                 None => {
@@ -311,7 +310,7 @@ impl World {
                 errors.push(one_way(TopologyKind::Edge, e.index()));
                 continue;
             }
-            for v in [edge.start, edge.end].into_iter().flatten() {
+            for v in edge.vertices() {
                 if self.vertices.try_get(v).is_some_and(|x| x.edges.contains(e)) {
                     vertices.insert(v);
                 } else {
@@ -379,11 +378,7 @@ impl World {
         }
         let ends = |lane: LaneId| {
             let l = self.lanes.get(lane);
-            let e = self.edges.get(l.edge);
-            match l.direction {
-                Direction::Along => (e.start, e.end),
-                Direction::Against => (e.end, e.start),
-            }
+            self.edges.get(l.edge).vertices_along(l.direction)
         };
         (0..lanes.len()).all(|i| {
             let (start, end) = ends(lanes.get(i));

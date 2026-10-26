@@ -3,16 +3,16 @@
 
 use std::f64::consts::TAU;
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, acos, atan2, hypot, sin_cos, sqrt};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{box3, conic_box3, conic_range, plus3, sweep3, union3};
+use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{angle_spans, unroll};
-use crate::sphere::{latitude_cone, trig_derivatives};
+use crate::sphere::latitude_cone;
 use crate::surface::Surface;
 
 /// The torus about the axis through the origin of `frame` along z with the major radius R (`major`, from the axis to
@@ -74,12 +74,6 @@ impl Torus {
         acos(-self.major / self.minor)
     }
 
-    /// The unit direction cos v·r(u) + sin v·z (without σ).
-    fn direction(&self, u: f64, v: f64) -> Vec3 {
-        let (s, c) = sin_cos(v);
-        self.frame.radial(u) * c + self.frame.z() * s
-    }
-
     /// The angle v of a point on the circle of the tube, from its distance ρ from the axis in the half plane of the
     /// circle and its height h: atan2(h, ρ − R). Shared by [`AnalyticSurface::uv_of`] and
     /// [`AnalyticSurface::foot_on_u_line`].
@@ -102,7 +96,7 @@ impl SurfaceEval for Torus {
         for k in 1..=order {
             for i in 0..=k {
                 let j = k - i;
-                let (cv, sv) = trig_derivatives(v, j);
+                let (cv, sv) = cos_sin_derivative(v, j);
                 let rho = if j == 0 {
                     self.major + self.minor * cv
                 } else {
@@ -120,7 +114,7 @@ impl SurfaceEval for Torus {
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        self.direction(u, v) * self.frame.sigma()
+        self.frame.direction_at(u, v) * self.frame.sigma()
     }
 
     fn periods(&self) -> (Option<f64>, Option<f64>) {
@@ -151,7 +145,7 @@ impl SurfaceEval for Torus {
         let cos = conic_range(self.major, self.minor, 0.0, v0, v1);
         let height = conic_range(0.0, 0.0, self.minor, v0, v1);
         let f = &self.frame;
-        let arc = |rho: f64| conic_box3(f.origin(), f.x() * rho, f.y() * rho, u0, u1);
+        let arc = |rho: f64| conic_box(f.origin(), f.x() * rho, f.y() * rho, u0, u1);
         let arcs = union3(arc(cos.lo.max(0.0)), arc(cos.hi.max(0.0)));
         box3(plus3(arcs, sweep3(f.z(), height.lo, height.hi)))
     }
@@ -191,14 +185,9 @@ impl AnalyticSurface for Torus {
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         assert!(self.is_implicit(), "the signed distance of a torus needs R > r");
         let l = self.frame.local(p);
-        let rho = hypot(l.x, l.y);
-        let radial = if rho > 0.0 {
-            (self.frame.x() * l.x + self.frame.y() * l.y) * (1.0 / rho)
-        } else {
-            self.frame.x()
-        };
+        let (rho, radial) = self.frame.radial_of(l);
         let (a, h) = (rho - self.major, l.z);
-        let tube = sqrt(a * a + h * h);
+        let tube = Vec2::new(a, h).length();
         let sigma = self.frame.sigma();
         let gradient = if tube > 0.0 {
             (radial * a + self.frame.z() * h) * (1.0 / tube)
@@ -214,7 +203,7 @@ impl AnalyticSurface for Torus {
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
         let l = self.frame.local(p);
         let u = unroll(l.azimuth(), near.x, TAU);
-        let v = self.tube_angle(hypot(l.x, l.y), l.z);
+        let v = self.tube_angle(l.radial_distance(), l.z);
         if !self.is_spindle() {
             return Vec2::new(u, unroll(v, near.y, TAU));
         }
@@ -224,8 +213,8 @@ impl AnalyticSurface for Torus {
 
     /// The angle of `p` on the circle of the tube at u, with ρ = (p − o) · r(u).
     fn foot_on_u_line(&self, p: Vec3, u: f64) -> f64 {
-        let f = &self.frame;
-        self.tube_angle((p - f.origin()).dot(f.radial(u)), f.local(p).z)
+        let h = self.frame.in_half_plane(p, u);
+        self.tube_angle(h.x, h.y)
     }
 
     /// The angle of `p` about the axis.

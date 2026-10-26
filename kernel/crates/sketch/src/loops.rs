@@ -4,7 +4,7 @@ use pm_geometric_algorithms::Polygon;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, Vec2, Vec3};
+use pm_numerics::{Box3, Vec3};
 
 use crate::order::{Departure, departure};
 
@@ -113,7 +113,7 @@ impl SketchLoop {
                     Some(&corner) if k == 0 => corner,
                     _ => segment.curve.eval(t),
                 };
-                points.push(Vec2::new(p.x, p.y));
+                points.push(p.xy());
             }
         }
         let splittable = vec![false; points.len()];

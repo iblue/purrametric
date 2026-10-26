@@ -292,6 +292,23 @@ impl<'a> Input<'a> {
     }
 }
 
+/// The sketch feature at `at`.
+///
+/// # Preconditions
+/// `at` < the number of features.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] if the feature there is no sketch feature.
+pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal> {
+    match &part.features()[at] {
+        Feature::Sketch(f) => Ok(f),
+        other => Err(Refusal::BadRequest(format!(
+            "{} is no sketch feature",
+            other.name().to_text()
+        ))),
+    }
+}
+
 /// Applies an edit to the part; the caller regenerates it.
 ///
 /// # Errors
@@ -341,12 +358,7 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
         }
         FeatureEdit::HideSketch { feature, hidden } => {
             let at = feature_at(part, *feature, names)?;
-            if !matches!(part.features()[at], Feature::Sketch(_)) {
-                return Err(Refusal::BadRequest(format!(
-                    "{} is no sketch feature",
-                    part.features()[at].name().to_text()
-                )));
-            }
+            sketch_feature(part, at)?;
             part.hide_sketch(at, *hidden);
         }
         FeatureEdit::SetRollback { position } => {

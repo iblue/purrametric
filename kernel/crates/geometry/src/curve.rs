@@ -114,4 +114,12 @@ mod tests {
             "ellipse a=5 b=1.5"
         );
     }
+
+    #[test]
+    fn the_derivative_is_the_first_of_the_derivatives() {
+        let frame = crate::Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let c = Curve::Ellipse(Ellipse::new(frame, 5.0, 1.5));
+        assert_eq!(c.derivative(0.4), c.derivatives(0.4, 2).at(1));
+        assert_eq!(Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)).derivative(7.0), Vec3::Y);
+    }
 }

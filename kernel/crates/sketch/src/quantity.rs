@@ -12,7 +12,7 @@
 
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector, sqrt};
+use pm_numerics::{Matrix, Vec2, Vector};
 
 use pm_geometry::representative_from;
 
@@ -243,7 +243,7 @@ pub(crate) fn guarded_inverse(length: f64) -> f64 {
 
 /// |v| and its derivative v / (|v| + [`LENGTH_GUARD`]).
 pub(crate) fn length(v: Vec2) -> (f64, Vec2) {
-    let n = sqrt(v.dot(v));
+    let n = v.length();
     (n, v * guarded_inverse(n))
 }
 
@@ -253,8 +253,8 @@ pub(crate) fn cross_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
     let (n, _) = length(b);
     let k = guarded_inverse(n);
     let c = a.cross(b);
-    let da = Vec2::new(b.y, -b.x) * k;
-    let db = Vec2::new(-a.y, a.x) * k - b * (c * k * k * k);
+    let da = -b.perpendicular() * k;
+    let db = a.perpendicular() * k - b * (c * k * k * k);
     (c * k, da, db)
 }
 
@@ -274,8 +274,8 @@ pub(crate) fn angle_between(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
     let angle = a.angle(b);
     let ka = guarded_inverse(length(a).0);
     let kb = guarded_inverse(length(b).0);
-    let da = Vec2::new(a.y, -a.x) * (ka * ka);
-    let db = Vec2::new(-b.y, b.x) * (kb * kb);
+    let da = -a.perpendicular() * (ka * ka);
+    let db = b.perpendicular() * (kb * kb);
     (angle, da, db)
 }
 
@@ -284,15 +284,30 @@ pub(crate) fn opening(angle: f64) -> f64 {
     representative_from(angle, 0.0, TAU)
 }
 
-/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: (mid − start) × (end − mid) has a
-/// positive z.
+/// The turn of an arc from `start` through `mid` to `end`: (mid − start) × (end − mid), positive if it runs
+/// counterclockwise, 0 if the three points lie on a line.
+pub(crate) fn arc_turn(start: Vec2, mid: Vec2, end: Vec2) -> f64 {
+    (mid - start).cross(end - mid)
+}
+
+/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: its [`arc_turn`] is positive.
 pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
-    (mid - start).cross(end - mid) > 0.0
+    arc_turn(start, mid, end) > 0.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_turn_of_an_arc_tells_its_sense() {
+        let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
+        assert!(arc_turn(s, Vec2::new(0.0, 1.0), e) > 0.0);
+        assert!(arc_counterclockwise(s, Vec2::new(0.0, 1.0), e));
+        assert!(arc_turn(s, Vec2::new(0.0, -1.0), e) < 0.0);
+        assert!(!arc_counterclockwise(s, Vec2::new(0.0, -1.0), e));
+        assert_eq!(arc_turn(s, Vec2::ZERO, e), 0.0);
+    }
 
     /// Central difference quotient of `f` by the coordinates of `v`.
     fn numeric(f: impl Fn(Vec2) -> f64, v: Vec2) -> Vec2 {

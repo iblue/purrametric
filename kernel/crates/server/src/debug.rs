@@ -24,6 +24,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use pm_api::Bug;
 use pm_api::debug::{
     BodyId, BodyRef, Curve, DebugTarget, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LoopId, Name, PCurve, ShellId,
     State, Surface, TopologyKind, TraceObject, Vec3, VertexId, VertexRef, World, debug_failure_envelope,
@@ -49,20 +50,12 @@ trait Drawable {
 /// see their path as a module (of the closure) instead of a function it can call.
 fn render<T: Drawable>(value: &T) -> *const u8 {
     let draw = std::panic::AssertUnwindSafe(|| debug_target_envelope(value.target()));
-    let envelope =
-        std::panic::catch_unwind(draw).unwrap_or_else(|payload| debug_failure_envelope(panic_detail(&*payload)));
+    let envelope = std::panic::catch_unwind(draw).unwrap_or_else(|payload| {
+        debug_failure_envelope(Bug::message(&*payload).unwrap_or("a panic without a message"))
+    });
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
     *drawn = envelope;
     drawn.as_ptr()
-}
-
-/// The message of a panic, as far as it has one.
-fn panic_detail(payload: &(dyn std::any::Any + Send)) -> &str {
-    payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .unwrap_or("a panic without a message")
 }
 
 /// The text the last call of [`pm_debug_name_text`] returned; its address is what the call returned. Apart from
@@ -94,7 +87,12 @@ pub unsafe extern "C" fn pm_debug_name_text(value: *const Name) -> *const u8 {
 /// [`render`]: a closure in the body of an export would hide the export from the debugger.
 fn name_text(name: &Name) -> String {
     let format = std::panic::AssertUnwindSafe(|| name.to_text());
-    std::panic::catch_unwind(format).unwrap_or_else(|payload| format!("not formatted: {}", panic_detail(&*payload)))
+    std::panic::catch_unwind(format).unwrap_or_else(|payload| {
+        format!(
+            "not formatted: {}",
+            Bug::message(&*payload).unwrap_or("a panic without a message")
+        )
+    })
 }
 
 /// The length of the text the last call of [`pm_debug_name_text`] returned, in bytes.

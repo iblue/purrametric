@@ -2,16 +2,15 @@
 
 use std::f64::consts::TAU;
 
-use pm_numerics::{Box2, Vec2, sin_cos};
+use pm_numerics::{Box2, Vec2, cos_sin_derivative, sin_cos};
 
-use crate::analytic_box::{box2, conic_range};
+use crate::analytic_box::{box2, conic_box};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
 use crate::frame::Frame2;
 use crate::pcurve::PCurve;
 use crate::periodic::angle_spans;
-use crate::sphere::trig_derivatives;
 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y; clockwise for
 /// a mirrored frame. Periodic with 2π.
@@ -68,7 +67,7 @@ impl PCurveEval for Ellipse2 {
         let mut d = PCurveDerivatives::new(order);
         d.set(0, self.eval(t));
         for k in 1..=order {
-            let (c, s) = trig_derivatives(t, k);
+            let (c, s) = cos_sin_derivative(t, k);
             d.set(k, self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s));
         }
         d
@@ -85,12 +84,8 @@ impl PCurveEval for Ellipse2 {
 
     /// Exact from the extremes per axis.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
-        let (o, x, y) = (self.frame.origin(), self.frame.x(), self.frame.y());
-        let (a, b) = (self.major, self.minor);
-        box2([
-            conic_range(o.x, x.x * a, y.x * b, t0, t1),
-            conic_range(o.y, x.y * a, y.y * b, t0, t1),
-        ])
+        let f = &self.frame;
+        box2(conic_box(f.origin(), f.x() * self.major, f.y() * self.minor, t0, t1))
     }
 
     /// Quarters of the period.

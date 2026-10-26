@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pm_api::file::write_bug;
-use pm_api::{BugFile, BugId, BugSink, KERNEL_VERSION, Session, SessionConfig};
+use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};
 
 /// The port the server listens on unless the command line names another: the port the development server of the web
 /// app forwards `/api` to. Above the well-known ports and away from the common ports of development servers (3000,
@@ -127,11 +127,7 @@ impl Sessions {
             if !Session::opens_session(request) {
                 return Session::lost(request);
             }
-            let session = Session::new(SessionConfig {
-                sink: self.sink.clone(),
-                build: KERNEL_VERSION.to_string(),
-                trace: None,
-            });
+            let session = Session::new(SessionConfig::untraced(self.sink.clone()));
             self.sessions.insert(id.to_string(), session);
         }
         self.sessions

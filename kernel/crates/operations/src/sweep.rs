@@ -6,7 +6,7 @@
 //! | edge | edge (bottom or top) | face (side face) |
 //! | face | face (cap) | the volume, no object of its own |
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
@@ -96,24 +96,12 @@ fn profile(world: &World, body: BodyId) -> Option<Profile> {
     if faces.next().is_some() || !matches!(face.surface(), Surface::Plane(_)) {
         return None;
     }
+    let (edges, vertices) = world.edges_and_vertices(&[face.id()]);
     let mut loops = Vec::new();
-    let mut edges = Vec::new();
-    let mut vertices = Vec::new();
-    let mut seen_edges = BTreeSet::new();
-    let mut seen_vertices = BTreeSet::new();
     let mut joins = BTreeMap::new();
     for lp in face.loops() {
         let lanes: Vec<LaneId> = lp.lanes().map(|l| l.id()).collect();
         for lane in lp.lanes() {
-            let e = lane.edge();
-            if seen_edges.insert(e.id()) {
-                edges.push(e.id());
-                for v in [e.start(), e.end()].into_iter().flatten() {
-                    if seen_vertices.insert(v.id()) {
-                        vertices.push(v.id());
-                    }
-                }
-            }
             if let Some(v) = lane.end_vertex() {
                 joins.entry(v.id()).or_insert((lane.id(), lane.next().id()));
             }
@@ -147,12 +135,7 @@ fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, Lan
     let ta = a.tangent(a.range().1);
     let tb = b.tangent(b.range().0);
     let angle = ta.angle(tb);
-    let length = |e: pm_topology::EdgeRef<'_>| {
-        e.curve()
-            .length(e.t0(), e.t1())
-            .expect("the length of an analytic curve over a finite range converges")
-    };
-    let shorter = length(a.edge()).min(length(b.edge()));
+    let shorter = a.edge().length().min(b.edge().length());
     angle * shorter <= world.vertex(vertex).tolerance()
 }
 
@@ -323,10 +306,7 @@ impl Sweep {
         };
         let loops = match (e.start(), e.end()) {
             (Some(start), Some(end)) => {
-                let (a, b, ta, tb) = match bottom {
-                    Direction::Along => (start.id(), end.id(), e.t0(), e.t1()),
-                    Direction::Against => (end.id(), start.id(), e.t1(), e.t0()),
-                };
+                let ((a, b), (ta, tb)) = (bottom.ordered(start.id(), end.id()), bottom.ordered(e.t0(), e.t1()));
                 vec![vec![
                     (
                         lane_spec(self.bottom_edge[&edge], bottom, extruded.start.clone()),

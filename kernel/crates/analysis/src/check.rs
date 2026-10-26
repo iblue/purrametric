@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, LoopId, VertexId, World};
 
 /// A violation the full check finds.
@@ -69,13 +70,7 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
     for &b in &bodies {
         for shell in world.body(b).shells() {
             if let Err(characteristic) = shell.genus() {
-                let doubly_periodic = shell
-                    .faces()
-                    .filter(|f| {
-                        let (pu, pv) = f.surface().periods();
-                        pu.is_some() && pv.is_some()
-                    })
-                    .count();
+                let doubly_periodic = shell.faces().filter(|f| f.surface().is_doubly_periodic()).count();
                 errors.push(DeepCheckError::Topology(CheckError::EulerPoincare {
                     shell: shell.id(),
                     characteristic,
@@ -89,7 +84,7 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
                 for lane in lp.lanes() {
                     let e = lane.edge();
                     edges.insert(e.id());
-                    vertices.extend([e.start(), e.end()].into_iter().flatten().map(|v| v.id()));
+                    vertices.extend(e.vertices().map(|v| v.id()));
                 }
             }
         }
@@ -111,12 +106,9 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// The minimum size and the deviation of the lanes of an edge.
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
-    let ends = [edge.start(), edge.end()].into_iter().flatten().map(|v| v.tolerance());
+    let ends = edge.vertices().map(|v| v.tolerance());
     let largest = ends.fold(edge.tolerance().max(LINEAR_RESOLUTION), f64::max);
-    let length = edge
-        .curve()
-        .length(edge.t0(), edge.t1())
-        .expect("the length of an analytic curve over a finite range converges");
+    let length = edge.length();
     if length < MIN_FEATURE_FACTOR * largest {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
@@ -148,8 +140,7 @@ fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
             }
             deviation = deviation.max(edge.curve().eval(t).dist(p));
             for lane in edge.lanes() {
-                let uv = lane.pcurve().eval(t);
-                deviation = deviation.max(lane.face().surface().eval(uv.x, uv.y).dist(p));
+                deviation = deviation.max(lane.pcurve().eval_on(lane.face().surface(), t).dist(p));
             }
         }
     }

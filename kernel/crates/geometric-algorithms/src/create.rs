@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Circle2, Curve, CurveEval, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, Line, Line2, PCurve,
-    PCurveEval, Plane, Surface, SurfaceEval,
+    AnalyticSurface, Circle, Circle2, Curve, CurveEval, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, Line,
+    Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3};
 
@@ -79,7 +79,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
     };
     let (surface, start, end, side_direction) = extruded;
     let uv = start.eval(0.0);
-    let swept_normal = curve.derivatives(0.0, 1).at(1).cross(vector);
+    let swept_normal = curve.derivative(0.0).cross(vector);
     let normal_reversed = surface.normal(uv.x, uv.y).dot(swept_normal) < 0.0;
     Extruded {
         surface,
@@ -113,7 +113,7 @@ fn extrude_line(line: &Line, vector: Vec3, direction: Vec3) -> Parts {
     let curve = Curve::Line(*line);
     let moved = Curve::Line(Line::new(line.origin() + vector, line.direction()));
     let local = frame.local_vector(direction);
-    let side = Vec2::new(local.x, local.y);
+    let side = local.xy();
     (
         Surface::Plane(plane),
         on_plane(&curve, &plane),
@@ -138,12 +138,6 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     (surface, rim(0.0), rim(height), Vec2::new(0.0, 1.0))
 }
 
-/// The coordinates of a point in the parameter plane of `plane`.
-fn uv(plane: &Plane, p: Vec3) -> Vec2 {
-    let l = plane.frame().local(p);
-    Vec2::new(l.x, l.y)
-}
-
 /// The components of a direction along the parameter axes of `plane`.
 fn along(plane: &Plane, d: Vec3) -> Vec2 {
     Vec2::new(d.dot(plane.frame().x()), d.dot(plane.frame().y()))
@@ -155,13 +149,13 @@ fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
     let x = along(plane, frame.x())
         .normalized()
         .expect("the axes of a curve in a plane lie in the plane");
-    let turned = Vec2::new(-x.y, x.x);
+    let turned = x.perpendicular();
     let y = if along(plane, frame.y()).dot(turned) >= 0.0 {
         turned
     } else {
         -turned
     };
-    Frame2::new(uv(plane, frame.origin()), x, y)
+    Frame2::new(plane.uv_of(frame.origin(), Vec2::ZERO), x, y)
 }
 
 /// Asserts that a curve with the frame `frame` lies in `plane`: its centre on the plane within the linear resolution,
@@ -185,7 +179,10 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
                 height.abs() <= LINEAR_RESOLUTION && tilt.abs() <= ANGULAR_RESOLUTION,
                 "the line does not lie in the plane: height {height}, tilt {tilt}"
             );
-            PCurve::Line2(Line2::new(uv(plane, line.origin()), along(plane, line.direction())))
+            PCurve::Line2(Line2::new(
+                plane.uv_of(line.origin(), Vec2::ZERO),
+                along(plane, line.direction()),
+            ))
         }
         Curve::Circle(circle) => {
             assert_in_plane(plane, circle.frame());
@@ -206,8 +203,7 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
 /// a clockwise curve in the plane gets the axis against the normal of the plane).
 fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
     let f = plane.frame();
-    let map = |d: Vec2| f.x() * d.x + f.y() * d.y;
-    let (x, y) = (map(frame.x()), map(frame.y()));
+    let (x, y) = (f.in_plane(frame.x()), f.in_plane(frame.y()));
     Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
 }
 
@@ -215,10 +211,11 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
         PCurve::Line2(line) => {
-            let f = plane.frame();
-            let d = line.direction();
             let origin = line.origin();
-            Curve::Line(Line::new(plane.eval(origin.x, origin.y), f.x() * d.x + f.y() * d.y))
+            Curve::Line(Line::new(
+                plane.eval(origin.x, origin.y),
+                plane.frame().in_plane(line.direction()),
+            ))
         }
         PCurve::Circle2(circle) => Curve::Circle(Circle::new(frame_of(plane, circle.frame()), circle.radius())),
         PCurve::Ellipse2(ellipse) => Curve::Ellipse(Ellipse::new(
@@ -263,7 +260,7 @@ mod tests {
                 );
             }
             let uv = e.start.eval(t);
-            let swept = curve.derivatives(t, 1).at(1).cross(vector);
+            let swept = curve.derivative(t).cross(vector);
             let n = e.surface.normal(uv.x, uv.y);
             assert_eq!(n.dot(swept) < 0.0, e.normal_reversed, "the orientation at {t}");
         }

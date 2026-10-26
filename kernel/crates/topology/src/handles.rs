@@ -155,8 +155,7 @@ impl<'w> ShellRef<'w> {
         let terms = euler_terms(self);
         let mut left = terms.vertices - terms.edges + terms.face_term;
         for face in self.faces() {
-            let (pu, pv) = face.surface().periods();
-            if pu.is_some() && pv.is_some() && face.loops().all(|l| l.winding() == (0, 0)) {
+            if face.surface().is_doubly_periodic() && face.loops().all(|l| l.winding() == (0, 0)) {
                 left -= 2;
             }
         }
@@ -351,10 +350,7 @@ impl<'w> LaneRef<'w> {
     /// (t1, t0) against it.
     pub fn range(self) -> (f64, f64) {
         let e = self.edge().data();
-        match self.direction() {
-            Direction::Along => (e.t0, e.t1),
-            Direction::Against => (e.t1, e.t0),
-        }
+        self.direction().ordered(e.t0, e.t1)
     }
 
     /// The start in the parameter plane, in the direction of travel: the curve of the lane at its first parameter.
@@ -370,22 +366,14 @@ impl<'w> LaneRef<'w> {
     /// The vertex at the start in the direction of travel: the start of the edge along it, the end against it. Empty
     /// for a ring edge.
     pub fn start_vertex(self) -> Option<VertexRef<'w>> {
-        let e = self.edge().data();
-        let v = match self.direction() {
-            Direction::Along => e.start,
-            Direction::Against => e.end,
-        };
-        v.map(|v| VertexRef::new(self.world, v))
+        let (start, _) = self.edge().data().vertices_along(self.direction());
+        start.map(|v| VertexRef::new(self.world, v))
     }
 
     /// The vertex at the end in the direction of travel. Empty for a ring edge.
     pub fn end_vertex(self) -> Option<VertexRef<'w>> {
-        let e = self.edge().data();
-        let v = match self.direction() {
-            Direction::Along => e.end,
-            Direction::Against => e.start,
-        };
-        v.map(|v| VertexRef::new(self.world, v))
+        let (_, end) = self.edge().data().vertices_along(self.direction());
+        end.map(|v| VertexRef::new(self.world, v))
     }
 
     /// The other lane of the same edge, empty at the boundary of a sheet.
@@ -472,6 +460,13 @@ impl<'w> EdgeRef<'w> {
     /// The vertex at t1, empty for a ring edge.
     pub fn end(self) -> Option<VertexRef<'w>> {
         self.data().end.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The vertices at the start and the end (see [`Edge::vertices`]): the same vertex twice for a closed curve
+    /// between them, none for a ring.
+    pub fn vertices(self) -> impl Iterator<Item = VertexRef<'w>> + 'w {
+        let world = self.world;
+        self.data().vertices().map(move |v| VertexRef::new(world, v))
     }
 
     /// The curve.

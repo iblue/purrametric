@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::CurveEval;
 use pm_naming::{Locator, Name};
-use pm_numerics::{Box3, Mat3, Transform};
+use pm_numerics::{Box3, Transform};
 use pm_sketch::{Region, Sketch, SketchObject};
 use pm_topology::{BodyId, World};
 
@@ -48,14 +48,6 @@ pub struct State {
     bodies: Vec<BodyId>,
     index: NameIndex,
     sketches: Vec<Arc<SketchEntry>>,
-}
-
-/// The transform from the coordinates of `frame` into the world: (a, b, c) ↦ origin + a·x + b·y + c·z.
-///
-/// # Cost
-/// O(1).
-pub(crate) fn to_world(frame: &Frame) -> Transform {
-    Transform::new(Mat3::from_columns(frame.x(), frame.y(), frame.z()), frame.origin())
 }
 
 impl State {
@@ -274,7 +266,7 @@ impl State {
             Located::Sketch(_) => None,
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
-                let into = to_world(entry.sketch.frame()).then(frame);
+                let into = entry.sketch.frame().to_world().then(frame);
                 match entry.sketch.entity_curve(e) {
                     Ok(Some(c)) => Some(c.curve.transformed(&into).bounding_box(c.t0, c.t1)),
                     Ok(None) => {
@@ -287,7 +279,7 @@ impl State {
             }
             Located::Region(s, r) => {
                 let entry = self.sketch_at(s);
-                let into = to_world(entry.sketch.frame()).then(frame);
+                let into = entry.sketch.frame().to_world().then(frame);
                 let outer = &entry.regions[r as usize].loops[0];
                 Some(outer.segments.iter().fold(Box3::empty(), |b, segment| {
                     b.union(&segment.curve.transformed(&into).bounding_box(segment.t0, segment.t1))
@@ -309,7 +301,7 @@ impl State {
     pub fn frame_of(&self, base: &Name) -> Transform {
         base.smallest_sketch()
             .and_then(|s| self.sketch(&s))
-            .map_or(Transform::IDENTITY, |entry| to_world(entry.sketch.frame()).inverse())
+            .map_or(Transform::IDENTITY, |entry| entry.sketch.frame().to_world().inverse())
     }
 
     /// True if all objects have the same geometry: the same surface (faces), curve (edges) or point (vertices), the

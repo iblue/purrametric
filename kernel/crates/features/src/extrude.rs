@@ -22,7 +22,6 @@ use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind
 use crate::feature::FeatureHeader;
 use crate::reference::{EntityKind, Located, Need, Reference};
 use crate::regeneration::{Regeneration, impossible};
-use crate::state::to_world;
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,7 +331,7 @@ fn tool(
     vector: Vec3,
 ) -> Result<(), FeatureError> {
     let shift = Transform::from_translation(start);
-    let loops = profile_loops(&profile.loops, &to_world(frame).then(&shift));
+    let loops = profile_loops(&profile.loops, &frame.to_world().then(&shift));
     let plane = Plane::new(frame.transformed(&shift));
     let feature = ctx.feature().clone();
     let regions = profile.regions.clone();

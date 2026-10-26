@@ -24,7 +24,7 @@ pub mod session;
 pub mod sketch;
 pub mod views;
 
-pub use pm_errors::BugId;
+pub use pm_errors::{Bug, BugId};
 pub use pm_features::{BugFile, BugSink, KERNEL_VERSION};
 pub use pm_trace::{Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 pub use session::{Session, SessionConfig, TraceConfig};

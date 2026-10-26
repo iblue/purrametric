@@ -107,10 +107,7 @@ impl Triangulation {
     /// O(n^1.5) for n points; a few allocations, none per point.
     pub fn new(polygons: &[Polygon]) -> Result<Triangulation, TriangulationError> {
         for p in polygons.iter().flat_map(|p| &p.points) {
-            assert!(
-                p.x.is_finite() && p.y.is_finite(),
-                "a point to triangulate is finite, got {p:?}"
-            );
+            assert!(p.is_finite(), "a point to triangulate is finite, got {p:?}");
         }
         let bounds = Box2::from_points(polygons.iter().flat_map(|p| p.points.iter().copied()));
         let (lo, hi) = if bounds.is_empty() {
@@ -224,6 +221,15 @@ impl Triangulation {
         self.corners[triangle as usize].map(|v| v - ENCLOSING)
     }
 
+    /// The ends of side `i` of a triangle with the corners `c` (as [`Triangulation::corners`] gives them): the side
+    /// opposite corner i, from corner i + 1 to corner i + 2, counterclockwise.
+    ///
+    /// # Preconditions
+    /// `i` < 3.
+    pub fn side_ends(c: [u32; 3], i: usize) -> (u32, u32) {
+        (c[(i + 1) % 3], c[(i + 2) % 3])
+    }
+
     /// What side `i` (opposite corner `i`) of the triangle is.
     ///
     /// # Preconditions
@@ -274,7 +280,7 @@ impl Triangulation {
     pub fn split_side(&mut self, triangle: u32, i: usize) -> u32 {
         assert!(self.side(triangle, i) != Side::Fixed, "a fixed side is not split");
         let c = self.corners[triangle as usize];
-        let (q, r) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+        let (q, r) = Triangulation::side_ends(c, i);
         let mid = (self.pt(q) + self.pt(r)) * 0.5;
         self.changed.clear();
         let v = self.push_point(mid);
@@ -324,7 +330,7 @@ impl Triangulation {
         'walk: loop {
             let c = self.corners[t as usize];
             for i in 0..3 {
-                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                let (x, y) = Triangulation::side_ends(c, i);
                 if orient(self.pt(x), self.pt(y), p) < 0.0 {
                     t = self.neighbours[t as usize][i];
                     assert_ne!(t, NONE, "every point lies inside the enclosing triangle");
@@ -338,7 +344,7 @@ impl Triangulation {
                 }
             }
             for i in 0..3 {
-                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                let (x, y) = Triangulation::side_ends(c, i);
                 if orient(self.pt(x), self.pt(y), p) == 0.0 {
                     return (t, Location::OnSide(i));
                 }
@@ -358,7 +364,7 @@ impl Triangulation {
     /// of a constrained side keep its constraint.
     fn split_side_at(&mut self, t: u32, i: usize, v: u32) {
         let c = self.corners[t as usize];
-        let (p, q, r) = (c[i], c[(i + 1) % 3], c[(i + 2) % 3]);
+        let (p, (q, r)) = (c[i], Triangulation::side_ends(c, i));
         let u = self.neighbours[t as usize][i];
         assert_ne!(
             u, NONE,
@@ -393,10 +399,10 @@ impl Triangulation {
             if !self.alive[t as usize] {
                 continue;
             }
-            let c = self.corners[t as usize];
-            let Some(i) = c.iter().position(|&w| w == v) else {
+            let Some(i) = self.corner_index(t, v) else {
                 continue;
             };
+            let c = self.corners[t as usize];
             if self.constraints[t as usize][i].count > 0 {
                 continue;
             }
@@ -404,7 +410,7 @@ impl Triangulation {
             if n == NONE {
                 continue;
             }
-            let (q, r) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+            let (q, r) = Triangulation::side_ends(c, i);
             let d = self.apex(n, q, r);
             if in_circle(self.pt(c[0]), self.pt(c[1]), self.pt(c[2]), self.pt(d)) > 0.0 {
                 let inside = self.inside[t as usize];
@@ -425,24 +431,38 @@ impl Triangulation {
 
     /// The triangle with the directed side from x to y, and the index of that side.
     fn find_side(&self, x: u32, y: u32) -> Option<(u32, usize)> {
+        self.fan(x).find_map(|(t, k)| {
+            (Triangulation::side_ends(self.corners[t as usize], k).0 == y).then_some((t, (k + 2) % 3))
+        })
+    }
+
+    /// The triangles around vertex `x`, counterclockwise from the one it was last placed in, each with the index of `x`
+    /// among its corners; up to the enclosing triangle if `x` lies on its rim.
+    fn fan(&self, x: u32) -> impl Iterator<Item = (u32, usize)> + '_ {
         let start = self.at_vertex[x as usize];
-        let mut t = start;
-        loop {
-            let c = self.corners[t as usize];
-            let k = c
-                .iter()
-                .position(|&w| w == x)
+        let mut next = Some(start);
+        std::iter::from_fn(move || {
+            let t = next?;
+            let k = self
+                .corner_index(t, x)
                 .expect("the triangle at a vertex has it as a corner");
-            if c[(k + 1) % 3] == y {
-                return Some((t, (k + 2) % 3));
-            }
             // The next triangle counterclockwise around x lies across the side from x to the corner after the
             // next, the side opposite the next corner.
-            t = self.neighbours[t as usize][(k + 1) % 3];
-            if t == NONE || t == start {
-                return None;
-            }
-        }
+            let n = self.neighbours[t as usize][(k + 1) % 3];
+            next = (n != NONE && n != start).then_some(n);
+            Some((t, k))
+        })
+    }
+
+    /// The index of `v` among the corners of triangle `t`; empty if it is none of them.
+    fn corner_index(&self, t: u32, v: u32) -> Option<usize> {
+        self.corners[t as usize].iter().position(|&w| w == v)
+    }
+
+    /// The index of the directed side from x to y in triangle `t`; empty if `t` has no such side.
+    fn side_index(&self, t: u32, x: u32, y: u32) -> Option<usize> {
+        let c = self.corners[t as usize];
+        (0..3).find(|&i| Triangulation::side_ends(c, i) == (x, y))
     }
 
     /// Replaces the triangles `old` by `new` (corners and whether inside), which must tile the same region; the
@@ -456,7 +476,8 @@ impl Triangulation {
                 let n = self.neighbours[t as usize][i];
                 if !old.contains(&n) {
                     let constraint = self.constraints[t as usize][i];
-                    self.boundary.push((c[(i + 1) % 3], c[(i + 2) % 3], n, constraint));
+                    let (x, y) = Triangulation::side_ends(c, i);
+                    self.boundary.push((x, y, n, constraint));
                 }
             }
         }
@@ -498,11 +519,12 @@ impl Triangulation {
             let t = self.created[k];
             let c = self.corners[t as usize];
             for i in 0..3 {
-                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
-                let twin = self.created.iter().find_map(|&u| {
-                    let d = self.corners[u as usize];
-                    (0..3).find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x).map(|_| u)
-                });
+                let (x, y) = Triangulation::side_ends(c, i);
+                let twin = self
+                    .created
+                    .iter()
+                    .copied()
+                    .find(|&u| self.side_index(u, y, x).is_some());
                 if let Some(u) = twin {
                     self.neighbours[t as usize][i] = u;
                     continue;
@@ -515,9 +537,8 @@ impl Triangulation {
                 self.neighbours[t as usize][i] = n;
                 self.constraints[t as usize][i] = constraint;
                 if n != NONE {
-                    let d = self.corners[n as usize];
-                    let j = (0..3)
-                        .find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x)
+                    let j = self
+                        .side_index(n, y, x)
                         .expect("a neighbour has the side in the other direction");
                     self.neighbours[n as usize][j] = t;
                 }
@@ -561,15 +582,8 @@ impl Triangulation {
     /// side the segment crosses first.
     fn find_start(&self, a: u32, b: u32) -> Result<(Start, u32), TriangulationError> {
         let (pa, pb) = (self.pt(a), self.pt(b));
-        let start = self.at_vertex[a as usize];
-        let mut t = start;
-        loop {
-            let c = self.corners[t as usize];
-            let k = c
-                .iter()
-                .position(|&w| w == a)
-                .expect("the triangle at a vertex has it as a corner");
-            let (q, r) = (c[(k + 1) % 3], c[(k + 2) % 3]);
+        for (t, k) in self.fan(a) {
+            let (q, r) = Triangulation::side_ends(self.corners[t as usize], k);
             for w in [q, r] {
                 if w == b {
                     return Ok((Start::Vertex, b));
@@ -585,27 +599,22 @@ impl Triangulation {
             if orient(pa, pb, self.pt(q)) < 0.0 && orient(pa, pb, self.pt(r)) > 0.0 {
                 return Ok((Start::Side(t), b));
             }
-            t = self.neighbours[t as usize][(k + 1) % 3];
-            if t == NONE || t == start {
-                return Err(TriangulationError::Crossing);
-            }
         }
+        Err(TriangulationError::Crossing)
     }
 
     /// Removes the triangles the segment from a towards b crosses, beginning with t, up to b or a vertex on the
     /// segment, and triangulates the polygons on both sides; returns the vertex reached.
     fn cut(&mut self, a: u32, b: u32, t: u32) -> Result<u32, TriangulationError> {
         let (pa, pb) = (self.pt(a), self.pt(b));
-        let c = self.corners[t as usize];
-        let k = c.iter().position(|&w| w == a).expect("the start has a as a corner");
-        let (mut q, mut r) = (c[(k + 1) % 3], c[(k + 2) % 3]);
+        let k = self.corner_index(t, a).expect("the start has a as a corner");
+        let (mut q, mut r) = Triangulation::side_ends(self.corners[t as usize], k);
         let mut cavity = vec![t];
         let (mut left, mut right) = (vec![r], vec![q]);
         let mut current = t;
         let end = loop {
-            let ci = self.corners[current as usize];
-            let side = (0..3)
-                .find(|&i| ci[(i + 1) % 3] == q && ci[(i + 2) % 3] == r)
+            let side = self
+                .side_index(current, q, r)
                 .expect("the crossed side is a side of the current triangle");
             if self.constraints[current as usize][side].count > 0 {
                 return Err(TriangulationError::Crossing);
@@ -705,6 +714,14 @@ enum Start {
 mod tests {
     use super::*;
 
+    #[test]
+    fn side_i_lies_opposite_corner_i() {
+        let c = [7, 8, 9];
+        assert_eq!(Triangulation::side_ends(c, 0), (8, 9));
+        assert_eq!(Triangulation::side_ends(c, 1), (9, 7));
+        assert_eq!(Triangulation::side_ends(c, 2), (7, 8));
+    }
+
     fn polygon(points: &[(f64, f64)], splittable: bool) -> Polygon {
         Polygon {
             points: points.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
@@ -729,8 +746,8 @@ mod tests {
                     continue;
                 }
                 let n = t.neighbours[k as usize][i];
-                let own = t.corners[k as usize];
-                let d = t.apex(n, own[(i + 1) % 3], own[(i + 2) % 3]);
+                let (x, y) = Triangulation::side_ends(t.corners[k as usize], i);
+                let d = t.apex(n, x, y);
                 let inside = in_circle(t.point(a), t.point(b), t.point(c), t.pt(d));
                 assert!(inside <= 0.0, "triangle {k} is not Delaunay");
             }
@@ -749,11 +766,8 @@ mod tests {
                 if n == NONE {
                     continue;
                 }
-                let d = t.corners[n as usize];
-                let (x, y) = (c[(i + 1) % 3], c[(i + 2) % 3]);
-                let j = (0..3)
-                    .find(|&j| d[(j + 1) % 3] == y && d[(j + 2) % 3] == x)
-                    .expect("the neighbour has the side reversed");
+                let (x, y) = Triangulation::side_ends(c, i);
+                let j = t.side_index(n, y, x).expect("the neighbour has the side reversed");
                 assert_eq!(t.neighbours[n as usize][j], k as u32);
                 assert_eq!(t.constraints[n as usize][j], t.constraints[k][i]);
             }

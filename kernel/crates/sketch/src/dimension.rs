@@ -11,7 +11,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec2};
 
 use crate::PARALLEL_SINE;
 use crate::constraint::{Constraint, ValueConstraint};
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, RoundEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
 use crate::quantity::{angle_between, arc_counterclockwise, opening};
@@ -287,9 +287,7 @@ impl Sketch {
                 }
             }
             V::ArcAngle { arc, .. } => {
-                let EntityGeometry::Arc(a) = &self.entity(arc).geometry else {
-                    panic!("an arc angle is a dimension of an arc, which was checked when it was added");
-                };
+                let a = self.entity(arc).geometry.arc();
                 let (c, s, m, e) = (self.at(a.center), self.at(a.start), self.at(a.mid), self.at(a.end));
                 let sign = if arc_counterclockwise(s, m, e) { 1.0 } else { -1.0 };
                 let (beta, _, _) = angle_between(s - c, e - c);
@@ -310,17 +308,13 @@ impl Sketch {
     /// The position of a point in the plane.
     fn at(&self, p: SketchPointId) -> Vec2 {
         let v = self.point(p).position;
-        Vec2::new(v.x, v.y)
+        v.xy()
     }
 
     /// The start and end of a line.
     fn line_ends(&self, e: EntityId) -> (SketchPointId, SketchPointId) {
-        match &self.entity(e).geometry {
-            EntityGeometry::Line(l) => (l.start, l.end),
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
-                panic!("the dimension refers to a line, which was checked when it was added")
-            }
-        }
+        let l = self.entity(e).geometry.line();
+        (l.start, l.end)
     }
 
     /// The direction of a line, from its start to its end.
@@ -349,14 +343,11 @@ impl Sketch {
 
     /// The centre and the radius of a circle or an arc.
     fn round(&self, e: EntityId) -> (Vec2, f64) {
-        match &self.entity(e).geometry {
-            EntityGeometry::Circle(c) => (self.at(c.center), c.radius),
-            EntityGeometry::Arc(a) => {
+        match self.entity(e).geometry.round() {
+            RoundEntity::Circle(c) => (self.at(c.center), c.radius),
+            RoundEntity::Arc(a) => {
                 let center = self.at(a.center);
                 (center, (self.at(a.start) - center).length())
-            }
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) => {
-                panic!("the dimension refers to a circle or an arc, which was checked when it was added")
             }
         }
     }

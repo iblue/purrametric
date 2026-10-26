@@ -231,11 +231,12 @@ impl Sketch {
         (self.insert_named_point(name.clone(), position), name)
     }
 
-    /// Appends a point with this name at `position` (its z discarded).
+    /// Appends a point with this name at `position` (its z discarded). Every point of a sketch comes from here.
     ///
     /// # Preconditions
-    /// The name is new in the sketch.
+    /// The name is new in the sketch; `position` is finite.
     pub(crate) fn insert_named_point(&mut self, name: Name, position: Vec3) -> SketchPointId {
+        assert!(position.is_finite(), "a point has finite coordinates, got {position:?}");
         assert!(
             !self.index.contains_key(&name),
             "the name {name:?} is new in the sketch"
@@ -465,7 +466,7 @@ impl Sketch {
 
 /// The point in the plane of the sketch: z discarded.
 pub(crate) fn in_plane(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, p.y, 0.0)
+    p.xy().with_z(0.0)
 }
 
 #[cfg(test)]

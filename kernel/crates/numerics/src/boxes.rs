@@ -1,13 +1,19 @@
-//! Axis-aligned boxes in the plane and in space.
+//! Axis-aligned boxes in the plane and in space, and the test for a finite range on the line, e.g. of a curve
+//! parameter.
 //!
 //! A box is closed: points on its boundary are inside, and boxes that touch intersect. The empty box has `min` = +∞
 //! and `max` = −∞ in every coordinate; it is the neutral element of `union`, contains nothing and intersects nothing.
 
 use std::cmp::Ordering;
 
-use crate::math::sqrt;
 use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
+
+/// True if [`lo`, `hi`] is a finite range: `lo` ≤ `hi`, both finite. The precondition of every algorithm that samples
+/// or subdivides a range of a curve parameter.
+pub fn is_finite_range(lo: f64, hi: f64) -> bool {
+    lo <= hi && lo.is_finite() && hi.is_finite()
+}
 
 /// An axis-aligned rectangle, e.g. a parameter range (u, v). `min` and `max` may be ±∞, e.g. the range of a plane.
 ///
@@ -70,6 +76,20 @@ impl Box2 {
     /// True if the box contains no point.
     pub fn is_empty(&self) -> bool {
         self.min.x > self.max.x || self.min.y > self.max.y
+    }
+
+    /// True if both corners are finite; false for the empty and for an unbounded box.
+    pub fn is_finite(&self) -> bool {
+        self.min.is_finite() && self.max.is_finite()
+    }
+
+    /// The area: the product of the extents. 0 for the empty box and for a box without extent in one direction.
+    pub fn area(&self) -> f64 {
+        if self.is_empty() {
+            return 0.0;
+        }
+        let d = self.max - self.min;
+        d.x * d.y
     }
 
     /// The smallest box containing both.
@@ -160,14 +180,24 @@ impl Box3 {
         if self.is_empty() {
             return *self;
         }
-        Box3::from_points((0..8).map(|k| {
+        Box3::from_points(self.corners().map(|c| t.apply_point(c)))
+    }
+
+    /// The eight corners: corner k takes `max` in the coordinates whose bit is set in k (x = 1, y = 2, z = 4), `min` in
+    /// the others.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn corners(&self) -> [Vec3; 8] {
+        assert!(!self.is_empty(), "the empty box has no corners");
+        std::array::from_fn(|k| {
             let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
-            t.apply_point(Vec3::new(
+            Vec3::new(
                 pick(1, self.min.x, self.max.x),
                 pick(2, self.min.y, self.max.y),
                 pick(4, self.min.z, self.max.z),
-            ))
-        }))
+            )
+        })
     }
 
     /// The empty box, neutral for [`Box3::union`].
@@ -181,6 +211,11 @@ impl Box3 {
     /// True if the box contains no point.
     pub fn is_empty(&self) -> bool {
         self.min.x > self.max.x || self.min.y > self.max.y || self.min.z > self.max.z
+    }
+
+    /// True if both corners are finite; false for the empty and for an unbounded box.
+    pub fn is_finite(&self) -> bool {
+        self.min.is_finite() && self.max.is_finite()
     }
 
     /// The smallest box containing both.
@@ -272,8 +307,7 @@ impl Box3 {
         if self.is_empty() {
             return 0.0;
         }
-        let d = self.max - self.min;
-        sqrt(d.dot(d))
+        self.max.dist(self.min)
     }
 
     /// The centre, (min + max) / 2.
@@ -380,6 +414,48 @@ mod tests {
         assert_eq!(Box3::new(Vec3::ZERO, Vec3::new(2.0, 3.0, 6.0)).diagonal(), 7.0);
         assert_eq!(unit3().center(), Vec3::new(0.5, 0.5, 0.5));
         assert_eq!(Box3::from_point(Vec3::X).diagonal(), 0.0);
+    }
+
+    #[test]
+    fn finite_ranges() {
+        assert!(is_finite_range(-1.0, 2.0) && is_finite_range(3.0, 3.0));
+        assert!(!is_finite_range(2.0, 1.0));
+        assert!(!is_finite_range(f64::NEG_INFINITY, 0.0) && !is_finite_range(0.0, f64::INFINITY));
+        assert!(!is_finite_range(f64::NAN, 1.0));
+    }
+
+    #[test]
+    fn the_corners_of_a_box_follow_the_bits_of_their_index() {
+        let b = Box3::new(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0));
+        let corners = b.corners();
+        assert_eq!(corners[0], b.min);
+        assert_eq!(corners[7], b.max);
+        assert_eq!(corners[1], Vec3::new(1.0, -2.0, -3.0));
+        assert_eq!(corners[6], Vec3::new(-1.0, 2.0, 3.0));
+        assert_eq!(Box3::from_points(corners), b);
+    }
+
+    #[test]
+    #[should_panic(expected = "no corners")]
+    fn the_empty_box_has_no_corners() {
+        Box3::empty().corners();
+    }
+
+    #[test]
+    fn finite_boxes() {
+        assert!(unit2().is_finite() && unit3().is_finite());
+        assert!(!Box2::empty().is_finite() && !Box3::empty().is_finite());
+        assert!(!Box2::unbounded().is_finite());
+        assert!(!Box2::new(Vec2::ZERO, Vec2::new(f64::INFINITY, 1.0)).is_finite());
+        assert!(!Box3::new(Vec3::new(f64::NEG_INFINITY, 0.0, 0.0), Vec3::X).is_finite());
+    }
+
+    #[test]
+    fn area_of_boxes_in_the_plane() {
+        assert_eq!(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(2.0, 4.0)).area(), 6.0);
+        assert_eq!(Box2::empty().area(), 0.0);
+        assert_eq!(Box2::new(Vec2::ZERO, Vec2::new(0.0, 5.0)).area(), 0.0);
+        assert_eq!(Box2::unbounded().area(), f64::INFINITY);
     }
 
     #[test]

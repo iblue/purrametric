@@ -66,7 +66,7 @@ pub use content::{ContentConstraint, ContentEntity, ContentPoint, SketchContent}
 pub use curve::EntityCurve;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{SketchEdit, SketchRef};
-pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, SketchPoint};
+pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, RoundEntity, SketchPoint};
 pub use error::SketchError;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, EntityId, SketchObject, SketchPointId};

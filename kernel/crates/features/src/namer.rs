@@ -42,8 +42,8 @@ use std::sync::Arc;
 
 use pm_arena::{Arena, ArenaChange, Id};
 use pm_errors::{Bug, BugKind};
-use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, SplitGroup};
-use pm_numerics::{Box3, LINEAR_RESOLUTION};
+use pm_naming::{Evidence, Link, LinkKind, Name, SplitGroup};
+use pm_numerics::Box3;
 use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -136,31 +136,8 @@ impl Namer {
             .iter()
             .map(|&m| state.box_of(m, &frame).expect("objects of the topology have a box"))
             .collect();
-        let keys: Vec<Key> = (0..members.len())
-            .map(|i| {
-                let mut same: Vec<usize> = (0..members.len()).filter(|&j| evidence[j] == evidence[i]).collect();
-                if same.len() == 1 {
-                    return Key {
-                        evidence: evidence[i].clone(),
-                        rank: NO_RANK,
-                        ambiguous: false,
-                    };
-                }
-                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]));
-                let position = same.iter().position(|&j| j == i).expect("a member is in its own group");
-                let rank = FIRST_NUMBER + u32::try_from(position).expect("a group has fewer than u32::MAX members");
-                let ambiguous = same.iter().any(|&j| j != i && coincide(&boxes[i], &boxes[j]));
-                Key {
-                    evidence: evidence[i].clone(),
-                    rank,
-                    ambiguous,
-                }
-            })
-            .collect();
-        let group = Arc::new(SplitGroup {
-            keys: keys.clone(),
-            boxes,
-        });
+        let group = Arc::new(SplitGroup::ranked(evidence, boxes));
+        let keys = group.keys.clone();
         let existed = ctx.input().locate(base).is_some_and(|l| l.kind() == members[0].kind());
         let kind = if !kept.iter().any(|&k| k) && existed {
             LinkKind::Piece
@@ -217,7 +194,7 @@ impl Namer {
                 let edge = world.edge(e);
                 let own: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
                 let mut names = Vec::new();
-                for vertex in [edge.start(), edge.end()].into_iter().flatten() {
+                for vertex in edge.vertices() {
                     for other in vertex.edges() {
                         for lane in other.lanes() {
                             let face = lane.face();
@@ -241,17 +218,6 @@ impl Namer {
         names.dedup();
         names
     }
-}
-
-/// True if all six numbers of the boxes agree within the linear resolution: geometrically the same box.
-fn coincide(a: &Box3, b: &Box3) -> bool {
-    let close = |x: f64, y: f64| (x - y).abs() <= LINEAR_RESOLUTION;
-    close(a.min.x, b.min.x)
-        && close(a.min.y, b.min.y)
-        && close(a.min.z, b.min.z)
-        && close(a.max.x, b.max.x)
-        && close(a.max.y, b.max.y)
-        && close(a.max.z, b.max.z)
 }
 
 /// The steps of the module.
@@ -494,13 +460,17 @@ fn update_index(
     updates.extend(
         removed
             .into_iter()
-            .map(|o| (Some(named(input, o)), None, index_entry(o))),
+            .map(|o| (Some(named(input, o)), None, IndexEntry::of(o))),
     );
-    updates.extend(added.into_iter().map(|o| (None, Some(named(world, o)), index_entry(o))));
+    updates.extend(
+        added
+            .into_iter()
+            .map(|o| (None, Some(named(world, o)), IndexEntry::of(o))),
+    );
     for o in changed {
         let (old, new) = (named(input, o), named(world, o));
         if old != new {
-            updates.push((Some(old), Some(new), index_entry(o)));
+            updates.push((Some(old), Some(new), IndexEntry::of(o)));
         }
     }
     let index = ctx.state_mut().index_mut();
@@ -522,16 +492,6 @@ fn located(faces: &[FaceId], edges: &[EdgeId], vertices: &[VertexId]) -> Vec<Loc
         .chain(edges.iter().map(|&e| Located::Edge(e)))
         .chain(vertices.iter().map(|&v| Located::Vertex(v)))
         .collect()
-}
-
-/// The entry of a face, edge or vertex in the index.
-fn index_entry(object: Located) -> IndexEntry {
-    match object {
-        Located::Face(f) => IndexEntry::Face(f),
-        Located::Edge(e) => IndexEntry::Edge(e),
-        Located::Vertex(v) => IndexEntry::Vertex(v),
-        other => panic!("only faces, edges and vertices are in the index, got {other:?}"),
-    }
 }
 
 /// Raises [`BugKind::DuplicateName`] if another object of the index carries the name of one of `touched`.

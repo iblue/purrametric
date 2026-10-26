@@ -1,5 +1,7 @@
 //! The world: the arenas of all objects of a state, and the methods that create objects, from the bottom up.
 
+use std::collections::BTreeSet;
+
 use pm_arena::Arena;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface};
@@ -12,7 +14,7 @@ use crate::handles::{
     VertexRef,
 };
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
-use crate::objects::{BlendKind, Body, BodyKind, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
+use crate::objects::{BlendKind, Body, BodyKind, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
 use crate::small::SmallList;
 use crate::spec::{FaceSpec, LaneSpec, LoopSpec};
 
@@ -41,11 +43,17 @@ pub struct World {
     pub(crate) vertices: Arena<VertexId, Vertex>,
 }
 
-/// Raises [`BugKind::LocalInvariant`] from the topology.
+/// Raises [`BugKind::LocalInvariant`] from the topology, naming the objects concerned (an edge or a vertex may have
+/// none yet).
 #[cold]
 #[track_caller]
-pub(crate) fn local_invariant(objects: Vec<Name>, detail: String) -> ! {
-    Bug::raise(BugKind::LocalInvariant, Module::Topology, objects, detail)
+pub(crate) fn local_invariant<'a>(objects: impl IntoIterator<Item = &'a Name>, detail: String) -> ! {
+    Bug::raise(
+        BugKind::LocalInvariant,
+        Module::Topology,
+        objects.into_iter().cloned().collect(),
+        detail,
+    )
 }
 
 /// The stored form of a local tolerance: empty at or below the linear resolution, which an empty tolerance means.
@@ -56,10 +64,7 @@ pub(crate) fn local_invariant(objects: Vec<Name>, detail: String) -> ! {
 pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>) -> Option<f64> {
     let tol = tol?;
     if tol > MAX_LOCAL_TOL || tol.is_nan() {
-        local_invariant(
-            name.into_iter().cloned().collect(),
-            format!("a local tolerance is at most {MAX_LOCAL_TOL}, got {tol}"),
-        );
+        local_invariant(name, format!("a local tolerance is at most {MAX_LOCAL_TOL}, got {tol}"));
     }
     (tol > LINEAR_RESOLUTION).then_some(tol)
 }
@@ -141,6 +146,30 @@ impl World {
         VertexRef::new(self, id)
     }
 
+    /// The edges and the vertices of `faces`, each once, in the order the loops of the faces reach them first: per face
+    /// its loops, per loop its lanes, per edge its start and end vertex.
+    ///
+    /// # Cost
+    /// O(lanes of the faces · log); two sets of the IDs seen, freed afterwards.
+    pub fn edges_and_vertices(&self, faces: &[FaceId]) -> (Vec<EdgeId>, Vec<VertexId>) {
+        let (mut edges, mut vertices) = (Vec::new(), Vec::new());
+        let (mut seen_edges, mut seen_vertices) = (BTreeSet::new(), BTreeSet::new());
+        for &face in faces {
+            for lane in self.face(face).lanes() {
+                let edge = lane.edge();
+                if seen_edges.insert(edge.id()) {
+                    edges.push(edge.id());
+                    for v in edge.data().vertices() {
+                        if seen_vertices.insert(v) {
+                            vertices.push(v);
+                        }
+                    }
+                }
+            }
+        }
+        (edges, vertices)
+    }
+
     /// The reading handle of a planned face, so that face algorithms treat it like a created one.
     pub fn face_spec<'w>(&'w self, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
         FaceSpecRef::new(self, spec)
@@ -189,10 +218,7 @@ impl World {
     /// # Preconditions
     /// `body` is alive; a sheet gets no second shell ([`BugKind::LocalInvariant`]).
     pub fn add_shell(&mut self, body: BodyId) -> ShellId {
-        let b = self.bodies.get(body);
-        if b.kind == BodyKind::Sheet && !b.shells.is_empty() {
-            local_invariant(vec![b.name.clone()], "a sheet has exactly one shell".to_string());
-        }
+        self.check_room_for_shell(body);
         let shell = self.shells.insert(Shell { body });
         self.bodies.get_mut(body).shells.push(shell);
         shell
@@ -234,12 +260,11 @@ impl World {
         tol: Option<f64>,
         name: Option<Name>,
     ) -> EdgeId {
-        let names = || name.iter().cloned().collect::<Vec<_>>();
         if t0.partial_cmp(&t1) != Some(std::cmp::Ordering::Less) {
-            local_invariant(names(), format!("an edge runs over t0 < t1, got [{t0}, {t1}]"));
+            local_invariant(&name, format!("an edge runs over t0 < t1, got [{t0}, {t1}]"));
         }
         if start.is_some() != end.is_some() {
-            local_invariant(names(), "an edge has two vertices or none".to_string());
+            local_invariant(&name, "an edge has two vertices or none".to_string());
         }
         let tol = local_tol(tol, name.as_ref());
         let edge = self.edges.insert(Edge {
@@ -311,10 +336,18 @@ impl World {
         face
     }
 
+    /// Raises [`BugKind::LocalInvariant`] if `body` is a sheet that has its shell already: a sheet has exactly one.
+    pub(crate) fn check_room_for_shell(&self, body: BodyId) {
+        let b = self.bodies.get(body);
+        if b.kind == BodyKind::Sheet && !b.shells.is_empty() {
+            local_invariant([&b.name], "a sheet has exactly one shell".to_string());
+        }
+    }
+
     /// Checks the local invariants of a loop before it is created: not empty, chained, a ring edge alone, a single
     /// lane only on a ring or closed edge, no edge with a third lane.
     fn check_loop_spec(&self, spec: &LoopSpec, face: &Name) {
-        let fail = |detail: &str| -> ! { local_invariant(vec![face.clone()], detail.to_string()) };
+        let fail = |detail: &str| -> ! { local_invariant([face], detail.to_string()) };
         if spec.lanes.is_empty() {
             fail("a loop has at least one lane");
         }
@@ -339,20 +372,12 @@ impl World {
 
     /// The vertex at the start of a lane that is to be created, in its direction of travel.
     pub(crate) fn spec_start_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        let edge = self.edges.get(lane.edge);
-        match lane.direction {
-            Direction::Along => edge.start,
-            Direction::Against => edge.end,
-        }
+        self.edges.get(lane.edge).vertices_along(lane.direction).0
     }
 
     /// The vertex at the end of a lane that is to be created, in its direction of travel.
     pub(crate) fn spec_end_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        let edge = self.edges.get(lane.edge);
-        match lane.direction {
-            Direction::Along => edge.end,
-            Direction::Against => edge.start,
-        }
+        self.edges.get(lane.edge).vertices_along(lane.direction).1
     }
 
     /// Creates a lane in `loop` at position `at` and enters it into the lanes of its edge.
@@ -375,8 +400,7 @@ impl World {
             [None, _] => e.lanes[0] = Some(lane),
             [Some(_), None] => e.lanes[1] = Some(lane),
             [Some(_), Some(_)] => {
-                let names = e.name.iter().cloned().collect();
-                local_invariant(names, "an edge gets a third lane".to_string());
+                local_invariant(&e.name, "an edge gets a third lane".to_string());
             }
         }
         self.loops.get_mut(r#loop).lanes.insert(at, lane);

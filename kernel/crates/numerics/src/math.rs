@@ -47,6 +47,19 @@ pub fn sin_cos(x: f64) -> (f64, f64) {
     libm::sincos(x)
 }
 
+/// The k-th derivatives of cosine and sine at `x`: (cos⁽ᵏ⁾ x, sin⁽ᵏ⁾ x), repeating every four orders: (cos, sin),
+/// (−sin, cos), (−cos, −sin), (sin, −cos). E.g. the derivatives of a point on a circle or an ellipse by its angle.
+#[inline]
+pub fn cos_sin_derivative(x: f64, k: usize) -> (f64, f64) {
+    let (s, c) = sin_cos(x);
+    match k % 4 {
+        0 => (c, s),
+        1 => (-s, c),
+        2 => (-c, -s),
+        _ => (s, -c),
+    }
+}
+
 /// Tangent of an angle in radians.
 #[inline]
 pub fn tan(x: f64) -> f64 {
@@ -113,12 +126,6 @@ pub fn pow(x: f64, y: f64) -> f64 {
     libm::pow(x, y)
 }
 
-/// √(x² + y²) without intermediate overflow or underflow.
-#[inline]
-pub fn hypot(x: f64, y: f64) -> f64 {
-    libm::hypot(x, y)
-}
-
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{E, FRAC_PI_2, FRAC_PI_4, PI};
@@ -148,6 +155,20 @@ mod tests {
     }
 
     #[test]
+    fn derivatives_of_cos_and_sin_repeat_every_four() {
+        let (s, c) = sin_cos(0.7);
+        assert_eq!(cos_sin_derivative(0.7, 0), (c, s));
+        assert_eq!(cos_sin_derivative(0.7, 1), (-s, c));
+        assert_eq!(cos_sin_derivative(0.7, 2), (-c, -s));
+        assert_eq!(cos_sin_derivative(0.7, 3), (s, -c));
+        assert_eq!(cos_sin_derivative(0.7, 6), cos_sin_derivative(0.7, 2));
+        let h = 1e-6;
+        let (c1, s1) = cos_sin_derivative(0.7, 1);
+        assert!(((cos(0.7 + h) - cos(0.7 - h)) / (2.0 * h) - c1).abs() <= 1e-9);
+        assert!(((sin(0.7 + h) - sin(0.7 - h)) / (2.0 * h) - s1).abs() <= 1e-9);
+    }
+
+    #[test]
     fn atan2_takes_the_quadrant_from_both_signs() {
         assert!((atan2(1.0, -1.0) - 3.0 * FRAC_PI_4).abs() <= 2.0 * f64::EPSILON);
         assert!((atan2(-1.0, -1.0) + 3.0 * FRAC_PI_4).abs() <= 2.0 * f64::EPSILON);
@@ -163,7 +184,5 @@ mod tests {
         assert_eq!(log10(1000.0), 3.0);
         assert!((pow(2.0, 0.5) - sqrt(2.0)).abs() <= f64::EPSILON);
         assert_eq!(cbrt(27.0), 3.0);
-        assert_eq!(hypot(3.0, 4.0), 5.0);
-        assert!((hypot(1e300, 1e300) / 1e300 - std::f64::consts::SQRT_2).abs() <= 2.0 * f64::EPSILON);
     }
 }

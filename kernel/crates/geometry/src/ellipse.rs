@@ -3,10 +3,11 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, sin_cos,
+    ANGULAR_RESOLUTION, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, cos_sin_derivative,
+    sin_cos,
 };
 
-use crate::analytic_box::{box3, conic_box3};
+use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
@@ -14,7 +15,6 @@ use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{angle_spans, representative_up_to};
-use crate::sphere::trig_derivatives;
 
 /// The tangent cone of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle. The angle ψ(t) =
 /// atan2(b·cos t, −a·sin t) of the tangent in the plane of the frame grows monotonically with t and by exactly π over
@@ -32,8 +32,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
     let turn = representative_up_to(psi(t1) - psi0, PI, TAU);
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
     let turn = turn.max(0.0);
-    let (s, c) = sin_cos(psi0 + turn / 2.0);
-    NormalCone::new(frame.x() * c + frame.y() * s, turn / 2.0 + ANGULAR_RESOLUTION)
+    NormalCone::new(frame.radial(psi0 + turn / 2.0), turn / 2.0 + ANGULAR_RESOLUTION)
 }
 
 /// The arc length of `curve` over [t0, t1] by the quadrature of |C′| per span, each with the target parameter
@@ -46,7 +45,7 @@ pub(crate) fn quadrature_length(curve: &impl CurveEval, t0: f64, t1: f64) -> Res
         if chord == 0.0 {
             continue;
         }
-        let speed = |t: f64| curve.derivatives(t, 1).at(1).length();
+        let speed = |t: f64| curve.derivative(t).length();
         length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
     }
     Ok(length)
@@ -106,7 +105,7 @@ impl CurveEval for Ellipse {
         let mut d = CurveDerivatives::new(order);
         d.set(0, self.eval(t));
         for k in 1..=order {
-            let (c, s) = trig_derivatives(t, k);
+            let (c, s) = cos_sin_derivative(t, k);
             d.set(k, self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s));
         }
         d
@@ -128,7 +127,7 @@ impl CurveEval for Ellipse {
     /// Exact from the extremes per axis k of space at t = atan2(b·y_k, a·x_k) and t + π.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
         let f = &self.frame;
-        box3(conic_box3(f.origin(), f.x() * self.major, f.y() * self.minor, t0, t1))
+        box3(conic_box(f.origin(), f.x() * self.major, f.y() * self.minor, t0, t1))
     }
 
     /// Quarters of the period.

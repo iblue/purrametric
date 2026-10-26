@@ -7,7 +7,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use pm_numerics::{Box2, Box3, Vec2, Vec3, atan2, hypot, sin_cos};
+use pm_numerics::{Box2, Box3, Vec2, Vec3, atan2, sin_cos};
 
 use crate::periodic::contains_angle;
 
@@ -70,7 +70,7 @@ pub(crate) fn scaled(a: f64, b: f64, factor: f64) -> Range {
 /// # Cost
 /// O(1): two evaluations of sine and cosine and one `atan2`.
 pub(crate) fn conic_range(c: f64, p: f64, q: f64, t0: f64, t1: f64) -> Range {
-    let amplitude = hypot(p, q);
+    let amplitude = Vec2::new(p, q).length();
     if amplitude == 0.0 {
         return Range::point(c);
     }
@@ -117,17 +117,32 @@ pub(crate) fn box2(ranges: [Range; 2]) -> Box2 {
     )
 }
 
-/// The box of the conic arc `center + cos t · p + sin t · q` over [t0, t1] in space, exact.
+/// The coordinate ranges of the conic arc `center + cos t · p + sin t · q` over [t0, t1], exact; in space or in the
+/// parameter plane (N = 3 or 2, from the type of the vectors).
 ///
 /// # Preconditions
 /// t0 ≤ t1.
-pub(crate) fn conic_box3(center: Vec3, p: Vec3, q: Vec3, t0: f64, t1: f64) -> [Range; 3] {
-    std::array::from_fn(|k| conic_range(center.component(k), p.component(k), q.component(k), t0, t1))
+pub(crate) fn conic_box<const N: usize>(
+    center: impl Into<[f64; N]>,
+    p: impl Into<[f64; N]>,
+    q: impl Into<[f64; N]>,
+    t0: f64,
+    t1: f64,
+) -> [Range; N] {
+    let (center, p, q) = (center.into(), p.into(), q.into());
+    std::array::from_fn(|k| conic_range(center[k], p[k], q[k], t0, t1))
 }
 
-/// The coordinate ranges of the segment `origin + s · direction` for s in [a, b], also unbounded.
-pub(crate) fn segment3(origin: Vec3, direction: Vec3, a: f64, b: f64) -> [Range; 3] {
-    std::array::from_fn(|k| Range::point(origin.component(k)).plus(scaled(a, b, direction.component(k))))
+/// The coordinate ranges of the segment `origin + s · direction` for s in [a, b], also unbounded; in space or in the
+/// parameter plane (N = 3 or 2, from the type of the vectors).
+pub(crate) fn segment<const N: usize>(
+    origin: impl Into<[f64; N]>,
+    direction: impl Into<[f64; N]>,
+    a: f64,
+    b: f64,
+) -> [Range; N] {
+    let (origin, direction) = (origin.into(), direction.into());
+    std::array::from_fn(|k| Range::point(origin[k]).plus(scaled(a, b, direction[k])))
 }
 
 /// The coordinate ranges of the segment `direction · s` for s in [a, b] (without an origin), also unbounded.
@@ -186,5 +201,40 @@ mod tests {
             let value = c + p * co + q * s;
             assert!(range.lo <= value + 1e-15 && value <= range.hi + 1e-15);
         }
+    }
+
+    #[test]
+    fn conic_box_takes_its_dimension_from_the_vectors() {
+        let (t0, t1) = (-0.4, 2.0);
+        let planar = conic_box(Vec2::new(1.0, 2.0), Vec2::new(3.0, 0.5), Vec2::new(-0.5, 2.0), t0, t1);
+        let spatial = conic_box(
+            Vec3::new(1.0, 2.0, 7.0),
+            Vec3::new(3.0, 0.5, 0.0),
+            Vec3::new(-0.5, 2.0, 0.0),
+            t0,
+            t1,
+        );
+        assert_eq!(planar[..], spatial[..2]);
+        assert_eq!(spatial[2], Range::point(7.0));
+        assert_eq!(planar[0], conic_range(1.0, 3.0, -0.5, t0, t1));
+    }
+
+    #[test]
+    fn segment_takes_its_dimension_from_the_vectors() {
+        let planar = segment(Vec2::new(1.0, 2.0), Vec2::new(-2.0, 0.5), 1.0, 3.0);
+        assert_eq!(planar, [Range { lo: -5.0, hi: -1.0 }, Range { lo: 2.5, hi: 3.5 }]);
+        let spatial = segment(Vec3::new(1.0, 2.0, 0.0), Vec3::new(-2.0, 0.5, 0.0), 1.0, 3.0);
+        assert_eq!(spatial[..2], planar[..]);
+        let unbounded = segment(Vec2::ZERO, Vec2::new(0.0, 1.0), f64::NEG_INFINITY, 0.0);
+        assert_eq!(
+            unbounded,
+            [
+                Range::point(0.0),
+                Range {
+                    lo: f64::NEG_INFINITY,
+                    hi: 0.0
+                }
+            ]
+        );
     }
 }

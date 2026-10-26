@@ -17,6 +17,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::quantity::arc_turn;
 use crate::sketch::Sketch;
 
 /// An entity as a curve of the geometry, in the coordinates of the sketch (z = 0), running in the direction of the
@@ -93,7 +94,7 @@ impl Sketch {
             EntityGeometry::Arc(a) => {
                 let (c, s, m, en) = (at(a.center), at(a.start), at(a.mid), at(a.end));
                 let radius = s.dist(c);
-                let turn = (m - s).cross(en - m).z;
+                let turn = arc_turn(s.xy(), m.xy(), en.xy());
                 if radius <= LINEAR_RESOLUTION || turn == 0.0 {
                     return Err(degenerate());
                 }

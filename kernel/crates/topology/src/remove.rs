@@ -61,13 +61,9 @@ impl World {
     pub fn remove_edge(&mut self, edge: EdgeId) {
         let e = self.edges.get(edge);
         if e.lane_count() != 0 {
-            local_invariant(
-                e.name.iter().cloned().collect(),
-                "only an edge without lanes is removed".to_string(),
-            );
+            local_invariant(&e.name, "only an edge without lanes is removed".to_string());
         }
-        let ends = [e.start, e.end];
-        for vertex in ends.into_iter().flatten() {
+        for vertex in e.vertices() {
             self.unlink_edge(vertex, edge);
         }
         self.edges.remove(edge);
@@ -97,8 +93,7 @@ impl World {
             [Some(a), b] if a == lane => e.lanes = [b, None],
             [a, Some(b)] if b == lane => e.lanes = [a, None],
             _ => {
-                let names = e.name.iter().cloned().collect();
-                local_invariant(names, "a lane is listed at its edge".to_string());
+                local_invariant(&e.name, "a lane is listed at its edge".to_string());
             }
         }
     }

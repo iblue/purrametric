@@ -52,11 +52,7 @@ pub enum ProfileError {
 
 /// The ends of a segment in its direction of travel.
 fn ends(s: &ProfileSegment) -> (Vec3, Vec3) {
-    let (a, b) = (s.curve.eval(s.t0), s.curve.eval(s.t1));
-    match s.direction {
-        Direction::Along => (a, b),
-        Direction::Against => (b, a),
-    }
+    s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1))
 }
 
 /// Checks that the corners match the ends of the segments and that a loop without corners is one closed segment.
@@ -115,11 +111,7 @@ pub(crate) fn planar_sheet(
                     let (start, end) = if corners.is_empty() {
                         (None, None)
                     } else {
-                        let (a, b) = (corners[i], corners[(i + 1) % n]);
-                        match s.direction {
-                            Direction::Along => (Some(a), Some(b)),
-                            Direction::Against => (Some(b), Some(a)),
-                        }
+                        s.direction.ordered(Some(corners[i]), Some(corners[(i + 1) % n]))
                     };
                     let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, None, Some(s.name.clone()));
                     LaneSpec {

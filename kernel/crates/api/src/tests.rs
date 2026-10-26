@@ -543,7 +543,21 @@ fn a_broken_file_is_a_bad_request_and_changes_nothing() {
 #[test]
 fn unsupported_and_wrong_requests_are_refused() {
     let mut ui = Ui::new();
-    let (region, _, _) = block(&mut ui, 10.0);
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    for not_a_sketch in [
+        RequestBody::OpenSketch { feature: extrude },
+        RequestBody::Edit {
+            edit: FeatureEdit::HideSketch {
+                feature: extrude,
+                hidden: true,
+            },
+        },
+    ] {
+        assert!(matches!(
+            ui.refused(not_a_sketch),
+            RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
+        ));
+    }
     let remove = FeatureSpec::Extrude {
         regions: vec![region],
         extent: ExtrudeExtent::Symmetric { length: 4.0 },
@@ -711,6 +725,13 @@ fn a_transport_without_the_session_answers_session_lost() {
             error: RequestError::SessionLost
         }
     );
+}
+
+#[test]
+fn an_untraced_session_reports_the_build_of_the_kernel() {
+    let config = SessionConfig::untraced(Arc::new(Count::default()));
+    assert_eq!(config.build, crate::KERNEL_VERSION);
+    assert!(config.trace.is_none());
 }
 
 #[test]

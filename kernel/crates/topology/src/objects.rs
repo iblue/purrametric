@@ -66,6 +66,15 @@ impl Direction {
             Direction::Against => Direction::Along,
         }
     }
+
+    /// The pair (`start`, `end`) of an edge in the direction of travel: unchanged `Along`, swapped `Against`, e.g. the
+    /// vertices or the parameters of an edge in the order a lane runs over them.
+    pub fn ordered<T>(self, start: T, end: T) -> (T, T) {
+        match self {
+            Direction::Along => (start, end),
+            Direction::Against => (end, start),
+        }
+    }
 }
 
 /// That a face is a blend, set by the operation that builds it, so that direct editing can remove and rebuild blends
@@ -289,6 +298,17 @@ impl Edge {
     /// The vertex at t1, empty for a ring edge.
     pub fn end(&self) -> Option<VertexId> {
         self.end
+    }
+
+    /// The vertices at the start and the end, the same vertex twice for a closed curve between them, none for a ring.
+    /// The iterator holds copies of the IDs, not a borrow of the edge, so the world may change while it runs.
+    pub fn vertices(&self) -> impl Iterator<Item = VertexId> + use<> {
+        [self.start, self.end].into_iter().flatten()
+    }
+
+    /// The start and the end vertex in the direction of travel of a lane (see [`Direction::ordered`]).
+    pub fn vertices_along(&self, direction: Direction) -> (Option<VertexId>, Option<VertexId>) {
+        direction.ordered(self.start, self.end)
     }
 
     /// True for an edge without vertices: a closed curve, e.g. the circle of a cylinder.

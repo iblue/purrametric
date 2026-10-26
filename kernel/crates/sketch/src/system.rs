@@ -23,7 +23,7 @@ use pm_numerics::{Matrix, Vec2, Vector};
 use pm_geometry::unroll;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
     Grad, Planar, Rows, Scalar, angle_between, arc_counterclockwise, cross_over_length, dot_over_length, opening,
@@ -549,30 +549,23 @@ impl Builder<'_> {
     }
 
     fn line(&self, e: EntityId) -> LineColumns {
-        match self.geometry(e) {
-            EntityGeometry::Line(l) => LineColumns {
-                start: self.column(l.start),
-                end: self.column(l.end),
-            },
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
-                panic!("the constraint refers to a line, which was checked when it was added")
-            }
+        let l = self.geometry(e).line();
+        LineColumns {
+            start: self.column(l.start),
+            end: self.column(l.end),
         }
     }
 
     fn round(&self, e: EntityId) -> RoundColumns {
-        match self.geometry(e) {
-            EntityGeometry::Circle(c) => RoundColumns::Circle {
+        match self.geometry(e).round() {
+            RoundEntity::Circle(c) => RoundColumns::Circle {
                 center: self.column(c.center),
                 radius: self.radii[&e],
             },
-            EntityGeometry::Arc(a) => RoundColumns::Arc {
+            RoundEntity::Arc(a) => RoundColumns::Arc {
                 center: self.column(a.center),
                 start: self.column(a.start),
             },
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) => {
-                panic!("the constraint refers to a circle or an arc, which was checked when it was added")
-            }
         }
     }
 
@@ -589,16 +582,12 @@ impl Builder<'_> {
 
     /// Whether the arc runs counterclockwise: (mid − start) × (end − mid) has a positive z.
     fn counterclockwise(&self, e: EntityId) -> bool {
-        match self.geometry(e) {
-            EntityGeometry::Arc(a) => arc_counterclockwise(
-                self.at(self.column(a.start)),
-                self.at(self.column(a.mid)),
-                self.at(self.column(a.end)),
-            ),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {
-                panic!("the constraint refers to an arc, which was checked when it was added")
-            }
-        }
+        let a = self.geometry(e).arc();
+        arc_counterclockwise(
+            self.at(self.column(a.start)),
+            self.at(self.column(a.mid)),
+            self.at(self.column(a.end)),
+        )
     }
 
     /// The common end point of two curves, the start of `a` before its end.
@@ -776,7 +765,7 @@ impl Builder<'_> {
                     let p = source.point(point).position;
                     Equation::Fix {
                         point: self.column(point),
-                        at: Vec2::new(p.x, p.y),
+                        at: p.xy(),
                     }
                 }
             },
@@ -851,19 +840,11 @@ impl Builder<'_> {
                     value,
                 },
                 V::ArcAngle { arc, value } => {
-                    let RoundColumns::Arc { center, start } = self.round(arc) else {
-                        panic!("the constraint refers to an arc, which was checked when it was added");
-                    };
-                    let end = match self.geometry(arc) {
-                        EntityGeometry::Arc(a) => self.column(a.end),
-                        EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {
-                            panic!("the constraint refers to an arc, which was checked when it was added")
-                        }
-                    };
+                    let a = self.geometry(arc).arc();
                     Equation::ArcAngle {
-                        center,
-                        start,
-                        end,
+                        center: self.column(a.center),
+                        start: self.column(a.start),
+                        end: self.column(a.end),
                         sign: if self.counterclockwise(arc) { 1.0 } else { -1.0 },
                         value,
                     }

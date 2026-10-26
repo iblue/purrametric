@@ -43,6 +43,7 @@ use pm_sketch::{
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Refusal;
+use crate::sketch::label_of;
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
 pub const PART_FORMAT: &str = "purrametric-part";
@@ -738,7 +739,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .iter()
             .map(|p| PointFile {
                 name: table.name(&p.name),
-                position: [p.position.x, p.position.y],
+                position: p.position.xy().into(),
             })
             .collect(),
         entities: content
@@ -1195,7 +1196,7 @@ impl NameReader<'_> {
             .map(|p| {
                 Ok(ContentPoint {
                     name: unique(self.at(p.name)?)?,
-                    position: Vec3::new(p.position[0], p.position[1], 0.0),
+                    position: Vec2::from(p.position).with_z(0.0),
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -1236,11 +1237,7 @@ impl NameReader<'_> {
             .constraints
             .iter()
             .map(|c| {
-                let label = match c.label {
-                    Some(label) if label.iter().all(|c| c.is_finite()) => Some(Vec2::from(label)),
-                    Some(label) => return Err(bad(format!("a label at {label:?}"))),
-                    None => None,
-                };
+                let label = c.label.map(label_of).transpose()?;
                 Ok(ContentConstraint {
                     name: unique(self.at(c.name)?)?,
                     constraint: self.condition(&c.condition)?,

@@ -29,6 +29,19 @@ pub enum IndexEntry {
 }
 
 impl IndexEntry {
+    /// The entry of a located face, edge or vertex: the inverse of [`IndexEntry::located`].
+    ///
+    /// # Preconditions
+    /// `object` is a face, an edge or a vertex; nothing else is in the index.
+    pub fn of(object: Located) -> IndexEntry {
+        match object {
+            Located::Face(f) => IndexEntry::Face(f),
+            Located::Edge(e) => IndexEntry::Edge(e),
+            Located::Vertex(v) => IndexEntry::Vertex(v),
+            other => panic!("only faces, edges and vertices are in the index, got {other:?}"),
+        }
+    }
+
     /// The object as it is located in a state.
     pub fn located(self) -> Located {
         match self {
@@ -131,6 +144,24 @@ mod tests {
     use pm_naming::Token;
 
     use super::*;
+
+    #[test]
+    fn entries_and_located_objects_convert_both_ways() {
+        let entries = [
+            IndexEntry::Face(FaceId::from_index(1)),
+            IndexEntry::Edge(EdgeId::from_index(2)),
+            IndexEntry::Vertex(VertexId::from_index(3)),
+        ];
+        for entry in entries {
+            assert_eq!(IndexEntry::of(entry.located()), entry);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only faces, edges and vertices")]
+    fn a_body_has_no_entry() {
+        IndexEntry::of(Located::Body(pm_topology::BodyId::from_index(0)));
+    }
 
     fn face(role: Token) -> Name {
         Name::created(Name::numbered(None, Token::Extrude, 1), role, vec![])
