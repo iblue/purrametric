@@ -32,6 +32,7 @@ mod check;
 mod create;
 mod curve_curve;
 mod curve_distance;
+mod flatten;
 mod predicates;
 mod result;
 mod sample;
@@ -41,11 +42,12 @@ mod triangulation;
 
 pub use align::LoopPiece;
 pub use create::Extruded;
+pub use flatten::Flattened;
 pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError};
 pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
-use pm_geometry::{Curve, CurveEval, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Frame, PCurve, Plane, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
@@ -164,6 +166,18 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(spans · [`DISTANCE_SAMPLES`]) evaluations; one allocation for the spans.
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
+
+    /// What the curve over [t0, t1] becomes when it is projected along the normal into the plane z = 0 of `frame`, in
+    /// the coordinates of the frame (see [`Flattened`]): a point, a segment, a circle or an ellipse. A direction (of a
+    /// line, of the normal of a conic) counts as parallel to the plane or to its normal if the sine of the angle times
+    /// the diagonal of the box of the piece is at most `tol`, the rule for directions of the tolerance model.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `tol` > 0.
+    ///
+    /// # Cost
+    /// O(1): the box of the piece, a few evaluations, the eigenvalues of a 2 × 2 matrix for an ellipse.
+    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened;
 }
 
 /// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
@@ -265,6 +279,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
+    }
+
+    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened {
+        flatten::flatten(self, t0, t1, frame, tol)
     }
 }
 

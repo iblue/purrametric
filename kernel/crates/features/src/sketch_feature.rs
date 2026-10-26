@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Surface};
-use pm_naming::Name;
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::Sketch;
+use pm_sketch::{Derived, Sketch};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::reference::{EntityKind, Located, Need, Reference};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::state::SketchEntry;
 
@@ -162,20 +162,30 @@ impl SketchFeature {
         &self.sketch
     }
 
-    /// The references: the face for [`SketchPlacement::OnFace`], otherwise none.
+    /// The references: the face for [`SketchPlacement::OnFace`], then the sources of the derivations of the sketch
+    /// ([`Sketch::sources`]).
     pub fn references(&self) -> Vec<&Reference> {
-        match &self.placement {
-            SketchPlacement::Base(_) => Vec::new(),
-            SketchPlacement::OnFace(face) => vec![face],
-        }
+        let placement = match &self.placement {
+            SketchPlacement::Base(_) => None,
+            SketchPlacement::OnFace(face) => Some(face),
+        };
+        placement.into_iter().chain(self.sketch.sources()).collect()
     }
 
-    /// The references, to refresh them; the same order as [`SketchFeature::references`].
-    pub fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match &mut self.placement {
-            SketchPlacement::Base(_) => Vec::new(),
-            SketchPlacement::OnFace(face) => vec![face],
-        }
+    /// Replaces reference number `index` in the order of [`SketchFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub fn set_reference(&mut self, index: usize, reference: Reference) {
+        let source = match &mut self.placement {
+            SketchPlacement::OnFace(face) if index == 0 => {
+                *face = reference;
+                return;
+            }
+            SketchPlacement::OnFace(_) => index - 1,
+            SketchPlacement::Base(_) => index,
+        };
+        Arc::make_mut(&mut self.sketch).set_source(source, reference);
     }
 
     /// Regenerates the sketch:
@@ -185,22 +195,33 @@ impl SketchFeature {
     /// 2. **Frame** by the rule of the base planes, with the normal of the face out of the material (reversed with
     ///    `flip`); parallel to Z by the rule for directions: |Z × n| times the diagonal of the box of the face at most
     ///    the linear resolution.
-    /// 3. **Solve** from the stored state, in that frame.
-    /// 4. **Regions** of the solved sketch.
-    /// 5. **State:** the sketch with its regions joins the sketches of the state; the world does not change.
+    /// 3. **Derivations** (a gap the plain steps leave): every source resolved with [`Need::Many`] in the input, and
+    ///    what each derivation yields from its hits in the plane of the frame ([`State::derived`]).
+    /// 4. **Solve** from the stored state, in that frame, with the derivations brought up to date
+    ///    ([`Sketch::with_derived`]).
+    /// 5. **Regions** of the solved sketch.
+    /// 6. **State:** the sketch with its regions joins the sketches of the state; the world does not change.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for the face; [`ParameterError::NotPlanarFace`]; [`FeatureError::Sketch`] with
+    /// [`FeatureError::Reference`] for the face or a source, with [`crate::ReferenceError::WrongKind`] for a source a
+    /// derivation does not take; [`ParameterError::NotPlanarFace`]; [`ParameterError::NotProjectable`];
+    /// [`FeatureError::Sketch`] with `Lost` for what the derivations no longer yield although the sketch uses it,
     /// `NotConverged` or `Overconstrained` from solving, or the error of the regions.
     ///
     /// # Cost
-    /// The solve, the regions, and a box of the face for the threshold of step 2, O(lanes of the face).
+    /// The derivations (a resolution per source, a projection per curve), the solve, the regions, and a box of the
+    /// face for the threshold of step 2, O(lanes of the face).
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let frame = match &self.placement {
             SketchPlacement::Base(plane) => plane.frame(self.flip),
             SketchPlacement::OnFace(_) => self.face_frame(ctx)?,
         };
-        let solved = self.sketch.with_frame(frame).solve().map_err(FeatureError::Sketch)?;
+        let derived = self.derive(ctx, &frame)?;
+        let solved = self
+            .sketch
+            .with_frame(frame)
+            .with_derived(&derived)
+            .map_err(FeatureError::Sketch)?;
         let regions = solved.regions().map_err(FeatureError::Sketch)?;
         ctx.state_mut().push_sketch(SketchEntry {
             name: self.header.name().clone(),
@@ -208,6 +229,28 @@ impl SketchFeature {
             regions,
         });
         Ok(())
+    }
+
+    /// What every derivation of the sketch yields now from the input, in the plane of `frame`.
+    fn derive(&self, ctx: &mut Regeneration<'_>, frame: &Frame) -> Result<Vec<Derived>, FeatureError> {
+        let mut index = usize::from(matches!(self.placement, SketchPlacement::OnFace(_)));
+        let mut derived = Vec::new();
+        for (_, derivation) in self.sketch.derivations() {
+            let mut hits = Vec::new();
+            for source in &derivation.sources {
+                if !derivation.kind.accepts(source.kind()) {
+                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                }
+                hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
+                index += 1;
+            }
+            derived.push(
+                ctx.input()
+                    .derived(derivation.kind, &hits, frame)
+                    .map_err(FeatureError::Parameter)?,
+            );
+        }
+        Ok(derived)
     }
 
     /// The frame on the planar face of the reference.

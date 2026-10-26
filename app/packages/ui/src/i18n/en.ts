@@ -453,6 +453,8 @@ export const en = {
   'token.SketchPoint': 'Point',
   'token.Origin': 'Origin',
   'token.Constraint': 'Constraint',
+  'token.Center': 'Center',
+  'token.Mid': 'Mid',
 
   'link.Piece': 'Piece',
   'link.Twin': 'Twin',
@@ -467,6 +469,8 @@ export const en = {
     'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face.',
+  'error.Parameter.NotProjectable':
+    '{o0} cannot be taken into the sketch: its projection is a curve the sketch has no entity for.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
   'error.Parameter.NoContact': 'The extrusion of {objects} does not touch any body to add to.',
@@ -530,6 +534,9 @@ export const en = {
   'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
+  'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
+  'error.Sketch.Lost':
+    'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the geometry again.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',

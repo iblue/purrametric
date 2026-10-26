@@ -1235,3 +1235,71 @@ fn names_held_across_a_new_session_get_the_numbers_it_shows_them_by() {
             .any(|f| f.vertices.iter().any(|v| v.vertex == names[3]))
     );
 }
+
+#[test]
+fn a_part_file_keeps_the_derivations_of_its_sketches() {
+    use pm_features::prelude::*;
+    use pm_features::{BasePlane as Plane, Feature, Part, SketchFeature, SketchPlacement as Placement};
+    use pm_naming::{Reference, Token};
+    use pm_numerics::Vec3;
+    use pm_sketch::{DerivationKind, Derived, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef as Ref};
+
+    // Sketch 1 with a line, Sketch 2 with the line converted.
+    let mut kernel = Part::new(Arc::new(Count::default()));
+    let first = kernel.new_feature_name(Token::Sketch);
+    let created = |edit| Ref::Created { edit, index: 0 };
+    let (line, names) = Sketch::new(first.clone(), Plane::Top.frame(false))
+        .edit(&[
+            SketchEdit::AddPoint {
+                position: Vec3::new(1.0, 2.0, 0.0),
+            },
+            SketchEdit::AddPoint {
+                position: Vec3::new(6.0, 2.0, 0.0),
+            },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: created(0),
+                    end: created(1),
+                }),
+                construction: false,
+            },
+        ])
+        .expect("solves");
+    kernel.insert(Feature::Sketch(SketchFeature::new(
+        first,
+        Placement::Base(Plane::Top),
+        false,
+        line,
+    )));
+    kernel.regenerate(0).expect("regenerates");
+    let source = Reference::new(kernel.current(), names[2][0].clone()).expect("the line exists");
+    let second = kernel.new_feature_name(Token::Sketch);
+    let (converted, _) = Sketch::new(second.clone(), Plane::Front.frame(false))
+        .edit(&[SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![source],
+            construction: true,
+            derived: Derived::default(),
+        }])
+        .expect("solves");
+    kernel.insert(Feature::Sketch(SketchFeature::new(
+        second,
+        Placement::Base(Plane::Front),
+        false,
+        converted,
+    )));
+    kernel.regenerate(1).expect("regenerates");
+    let regenerated = kernel.current().sketches().last().expect("Sketch 2").sketch.clone();
+    let Feature::Sketch(stored) = &kernel.features()[1] else {
+        panic!("a sketch");
+    };
+    let content = crate::file::write_part(&kernel);
+    let opened = crate::file::read_part(&content).expect("reads");
+    let Feature::Sketch(read) = &opened.features[1] else {
+        panic!("a sketch");
+    };
+    assert_eq!(read.sketch().content(), stored.sketch().content());
+    assert_eq!(regenerated.derivations().count(), 1);
+    // Seen on Front the line along x keeps its length, at the height 0 of Top.
+    assert_eq!(regenerated.entities().count(), 1);
+}

@@ -13,6 +13,11 @@
 //! coordinates and radii are both the result of the last solve and the start values of the next one, so that the
 //! solver picks the solution nearest to what the user sees.
 //!
+//! Geometry from outside the sketch (edges, vertices and faces of the model, entities and points of other sketches)
+//! enters through derivations ([`Derivation`]): fixed points and entities named after their sources, which constraints
+//! use like any other. The sketch holds references to the sources and what they yield, but resolves nothing; the
+//! sketch feature brings the derivations up to date at every regeneration.
+//!
 //! Every sketch is planar: its points lie in the plane z = 0 of its frame, and z is never an unknown. Spatial
 //! sketches, ellipses and splines do not exist yet; their entities, constraints and errors are absent, not half
 //! present.
@@ -35,6 +40,7 @@ mod constraint;
 mod content;
 mod curve;
 mod cut;
+mod derivation;
 mod dimension;
 mod edit;
 mod entity;
@@ -62,14 +68,15 @@ mod regions_tests;
 
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
-pub use content::{ContentConstraint, ContentEntity, ContentPoint, SketchContent};
+pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
 pub use curve::EntityCurve;
+pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{SketchEdit, SketchRef};
 pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, RoundEntity, SketchPoint};
 pub use error::SketchError;
 pub use history::SketchHistory;
-pub use id::{ConstraintId, EntityId, SketchObject, SketchPointId};
+pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 pub use loops::{SketchLoop, SketchSegment};
 pub use profiles::SketchProfile;
 pub use regions::Region;

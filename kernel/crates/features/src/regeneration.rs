@@ -6,14 +6,14 @@ use std::cell::Cell;
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_errors::{Bug, BugKind};
-use pm_naming::{Name, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_topology::{BodyId, World};
 use pm_trace::Module;
 
 use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationKind};
 use crate::feature::Feature;
 use crate::namer::Namer;
-use crate::reference::{EntityKind, Located, Need, Reference, ReferenceError, Resolution};
+use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 use crate::state::State;
 
 /// What a feature works with while it regenerates.

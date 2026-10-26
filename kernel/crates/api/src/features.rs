@@ -1,12 +1,13 @@
 //! The features on the wire: the one place where a [`FeatureSpec`] becomes a feature of the kernel and back, where a
 //! [`FeatureEdit`] changes a part, and where a part becomes a [`PartView`].
 
+use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeOperation as KernelOperation, Feature, FeatureFailure, Part, Reference, ReferenceError, SketchFeature,
+    ExtrudeOperation as KernelOperation, Feature, FeatureFailure, Part, ReferenceError, SketchFeature,
     SketchPlacement as KernelPlacement, State,
 };
-use pm_naming::Token;
+use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{BasePlane, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement};
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};

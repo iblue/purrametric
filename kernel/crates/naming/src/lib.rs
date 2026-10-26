@@ -15,6 +15,9 @@
 //! model, matching compares the group of back then with the group of today, by neighbourhood first, then by location,
 //! each with safety margins; whatever cannot be assigned clearly is `Unclear`.
 //!
+//! References ([`Reference`]) are data here: the kind and the name of an object; resolving them belongs to the
+//! features.
+//!
 //! This crate lies below topology, sketch and features, which all use it, and knows none of them. Its order
 //! ([`Name::cmp`]) is std's [`Ordering`], re-exported here.
 
@@ -23,6 +26,7 @@ mod hash;
 mod link;
 mod name;
 mod order;
+mod reference;
 mod relation;
 mod token;
 
@@ -31,6 +35,7 @@ pub use std::cmp::Ordering;
 pub use group::{Choice, Correspondence, SplitGroup};
 pub use link::{Bound, Evidence, Key, Link, LinkKind, RegionSide};
 pub use name::{Name, NameBody, NameNode};
+pub use reference::{EntityKind, Reference};
 pub use relation::{Locator, Related, Relation};
 pub use token::{NameCounters, TOKEN_INVALID, TOKEN_SLOTS, Token};
 

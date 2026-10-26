@@ -174,9 +174,10 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
 
 impl Sketch {
     /// Solves every constraint from the stored state as the start and returns the sketch with the solved coordinates
-    /// and radii. The analysis stays that of the last structural change. Used by the sketch feature at every
-    /// regeneration: because the stored state is the start and the solver is deterministic, a sketch solved while it
-    /// was edited comes out the same.
+    /// and radii. The analysis stays that of the last structural change. The sketch feature solves at every
+    /// regeneration through [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the
+    /// stored state is the start and the solver is deterministic, a sketch solved while it was edited comes out the
+    /// same.
     ///
     /// # Errors
     /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::NotConverged`] if the

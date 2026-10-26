@@ -1,31 +1,15 @@
 //! References: how a feature points at an object of the state before it, so that the pointer outlives changes of the
 //! model. A reference stores the name the object had when the reference was made; resolving it compares that name
 //! with the names of the objects of today that share a root with it.
+//!
+//! The data of a reference ([`Reference`], [`EntityKind`]) lie in the naming, so that a sketch can hold references
+//! in its derivations; making, resolving and refreshing them against a state is the extension [`FeaturesReference`].
 
-use pm_naming::{Name, Relation};
-use pm_sketch::EntityId;
+use pm_naming::{EntityKind, Name, Reference, Relation};
+use pm_sketch::{EntityId, SketchPointId};
 use pm_topology::{BodyId, EdgeId, FaceId, VertexId};
 
 use crate::state::State;
-
-/// The kind of object a reference points at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum EntityKind {
-    /// A body.
-    Body,
-    /// A face.
-    Face,
-    /// An edge.
-    Edge,
-    /// A vertex.
-    Vertex,
-    /// A sketch.
-    Sketch,
-    /// An entity of a sketch.
-    SketchEntity,
-    /// A region of a sketch.
-    Region,
-}
 
 /// An object of a state, by its ID. Internal to the kernel, for the index, resolving and distinguishing; to the
 /// outside objects are names.
@@ -46,6 +30,8 @@ pub enum Located {
     Sketch(u32),
     /// An entity of the sketch with this index.
     SketchEntity(u32, EntityId),
+    /// A point of the sketch with this index.
+    SketchPoint(u32, SketchPointId),
     /// A region: the index of the sketch, the index of the region in its entry.
     Region(u32, u32),
 }
@@ -60,6 +46,7 @@ impl Located {
             Located::Vertex(_) => EntityKind::Vertex,
             Located::Sketch(_) => EntityKind::Sketch,
             Located::SketchEntity(..) => EntityKind::SketchEntity,
+            Located::SketchPoint(..) => EntityKind::SketchPoint,
             Located::Region(..) => EntityKind::Region,
         }
     }
@@ -105,17 +92,8 @@ pub enum ReferenceError {
     NotSingle(Vec<Name>),
 }
 
-/// A pointer of a feature at an object of the state before it.
-///
-/// Invariant: `kind` is the kind of the object `name` named when the reference was made. Established by
-/// [`Reference::new`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reference {
-    kind: EntityKind,
-    name: Name,
-}
-
-impl Reference {
+/// The extension of the features on [`Reference`]: making a reference from a state, resolving it and refreshing it.
+pub trait FeaturesReference {
     /// The reference to the object that carries the name `name` in `state`, of the kind of that object. It keeps the
     /// name as the object carries it in `state`, not `name` itself: an equal name may come from another state (e.g. a
     /// view sent before a sketch gained regions), and its split groups, which do not belong to the identity of a name
@@ -127,36 +105,9 @@ impl Reference {
     ///
     /// # Cost
     /// One lookup in the index, or a pass over the bodies or the sketch named in the name.
-    pub fn new(state: &State, name: Name) -> Result<Reference, ReferenceError> {
-        let object = state.locate(&name).ok_or(ReferenceError::Lost)?;
-        if name.is_ambiguous() {
-            return Err(ReferenceError::Ambiguous);
-        }
-        Ok(Reference {
-            kind: object.kind(),
-            name: state.name_of(object),
-        })
-    }
-
-    /// The reference of kind `kind` to the object that was named `name` when the reference was made. Fills a gap: a
-    /// file stores references, and a part opened from it has no state the references could be made in; they are
-    /// resolved as usual when their features regenerate.
-    ///
-    /// # Preconditions
-    /// `kind` and `name` are those of a reference made by [`Reference::new`] (e.g. written to a file before).
-    pub fn restore(kind: EntityKind, name: Name) -> Reference {
-        Reference { kind, name }
-    }
-
-    /// The kind of the referenced object.
-    pub fn kind(&self) -> EntityKind {
-        self.kind
-    }
-
-    /// The name of the object when the reference was made, or at its last refresh.
-    pub fn name(&self) -> &Name {
-        &self.name
-    }
+    fn new(state: &State, name: Name) -> Result<Self, ReferenceError>
+    where
+        Self: Sized;
 
     /// The objects of `state` that correspond to the reference: every candidate that shares a root with the name is
     /// related to it. A candidate that cannot be assigned reliably fails the whole resolution, because otherwise it
@@ -171,13 +122,38 @@ impl Reference {
     ///
     /// # Cost
     /// One lookup per root of the name plus one relation per candidate, usually O(1) candidates.
-    pub fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
+    fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError>;
+
+    /// The refreshed reference after a successful regeneration: the current name of the object, if the resolution has
+    /// exactly one hit with `Same`, its name has the same links as the stored one (feature and kind of every link) and
+    /// is not the same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
+    ///
+    /// Why refresh: the name holds the evidence for matching (neighbourhood and location); many small changes in a
+    /// row would carry the evidence of the selection ever farther from the model, until matching becomes unclear.
+    /// Why only `Same` with equal links: a reference to a piece that hits the whole after the split disappeared
+    /// (`Contains`) would become a reference to the whole, and when the split came back it would hit every piece.
+    ///
+    /// # Preconditions
+    /// `resolution` comes from resolving this reference in `state`.
+    fn refreshed(&self, state: &State, resolution: &Resolution) -> Option<Reference>;
+}
+
+impl FeaturesReference for Reference {
+    fn new(state: &State, name: Name) -> Result<Reference, ReferenceError> {
+        let object = state.locate(&name).ok_or(ReferenceError::Lost)?;
+        if name.is_ambiguous() {
+            return Err(ReferenceError::Ambiguous);
+        }
+        Ok(Reference::restore(object.kind(), state.name_of(object)))
+    }
+
+    fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
         let mut hits: Vec<(Name, Located, Relation)> = Vec::new();
         let mut unclear: Vec<Name> = Vec::new();
         let mut matched = false;
-        for candidate in state.candidates(&self.name, self.kind) {
+        for candidate in state.candidates(self.name(), self.kind()) {
             let name = state.name_of(candidate);
-            let related = self.name.relate(&name, state);
+            let related = self.name().relate(&name, state);
             match related.relation {
                 Relation::Disjoint => {}
                 Relation::Unclear => unclear.push(name),
@@ -211,34 +187,20 @@ impl Reference {
         })
     }
 
-    /// The refreshed reference after a successful regeneration: the current name of the object, if the resolution has
-    /// exactly one hit with `Same`, its name has the same links as the stored one (feature and kind of every link) and
-    /// is not the same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
-    ///
-    /// Why refresh: the name holds the evidence for matching (neighbourhood and location); many small changes in a
-    /// row would carry the evidence of the selection ever farther from the model, until matching becomes unclear.
-    /// Why only `Same` with equal links: a reference to a piece that hits the whole after the split disappeared
-    /// (`Contains`) would become a reference to the whole, and when the split came back it would hit every piece.
-    ///
-    /// # Preconditions
-    /// `resolution` comes from resolving this reference in `state`.
-    pub fn refreshed(&self, state: &State, resolution: &Resolution) -> Option<Reference> {
+    fn refreshed(&self, state: &State, resolution: &Resolution) -> Option<Reference> {
         if resolution.hits.len() != 1 || resolution.relations[0] != Relation::Same {
             return None;
         }
         let current = state.name_of(resolution.hits[0]);
-        if current.same_node(&self.name) {
+        if current.same_node(self.name()) {
             return None;
         }
-        let (old, new) = (self.name.links(), current.links());
+        let (old, new) = (self.name().links(), current.links());
         let same_links = old.len() == new.len()
             && old
                 .iter()
                 .zip(&new)
                 .all(|(a, b)| a.kind == b.kind && a.feature == b.feature);
-        same_links.then(|| Reference {
-            kind: self.kind,
-            name: current,
-        })
+        same_links.then(|| Reference::restore(self.kind(), current))
     }
 }

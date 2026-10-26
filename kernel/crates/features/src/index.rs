@@ -9,10 +9,10 @@
 //! a face the boundary edge still carries Edge(A, B), but there is no face A to find it through.
 
 use pm_arena::PersistentMap;
-use pm_naming::Name;
+use pm_naming::{EntityKind, Name};
 use pm_topology::{EdgeId, FaceId, VertexId};
 
-use crate::reference::{EntityKind, Located};
+use crate::reference::Located;
 
 /// An object of the world in the index.
 ///

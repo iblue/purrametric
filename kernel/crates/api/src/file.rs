@@ -29,16 +29,18 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    BasePlane, BugFile, EndCondition, EntityKind, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, Part,
-    Reference, SketchFeature, SketchPlacement,
+    BasePlane, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, Part, SketchFeature,
+    SketchPlacement,
 };
 use pm_naming::{
-    Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, RegionSide, SplitGroup, Token,
+    Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
+    RegionSide, SplitGroup, Token,
 };
 use pm_numerics::{Box3, Vec2, Vec3};
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentEntity, ContentPoint, EntityGeometry,
-    GeometricConstraint as G, LineEntity, PointEntity, Sketch, SketchContent, ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
+    DerivationKind, EntityGeometry, GeometricConstraint as G, LineEntity, PointEntity, Sketch, SketchContent,
+    ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -223,6 +225,7 @@ enum KindFile {
     Vertex,
     Sketch,
     SketchEntity,
+    SketchPoint,
     Region,
 }
 
@@ -287,6 +290,9 @@ enum OperationFile {
 struct SketchFile {
     counters: Vec<CounterFile>,
     next_piece: u32,
+    /// The derivations; missing in files written before sketches had them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    derivations: Vec<DerivationFile>,
     points: Vec<PointFile>,
     entities: Vec<EntityFile>,
     constraints: Vec<ConstraintFile>,
@@ -298,6 +304,26 @@ struct SketchFile {
 struct PointFile {
     name: NameIndex,
     position: [f64; 2],
+    /// The derivation the point belongs to; missing for a point of the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    derivation: Option<NameIndex>,
+}
+
+/// A derivation of a sketch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DerivationFile {
+    name: NameIndex,
+    kind: DerivationKindFile,
+    sources: Vec<ReferenceFile>,
+    construction: bool,
+}
+
+/// What a derivation does.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum DerivationKindFile {
+    Convert,
 }
 
 /// An entity of a sketch.
@@ -307,6 +333,9 @@ struct EntityFile {
     name: NameIndex,
     geometry: GeometryFile,
     construction: bool,
+    /// The derivation the entity belongs to; missing for an entity of the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    derivation: Option<NameIndex>,
 }
 
 /// The kind of an entity on its points.
@@ -663,10 +692,7 @@ impl NameWriter {
 
 /// The file form of a feature.
 fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
-    let reference = |r: &Reference, table: &mut NameWriter| ReferenceFile {
-        kind: kind_file(r.kind()),
-        name: table.name(r.name()),
-    };
+    let reference = reference_file;
     match feature {
         Feature::Sketch(f) => FeatureFile::Sketch {
             name: table.name(f.header().name()),
@@ -715,6 +741,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
     }
 }
 
+/// The file form of a reference.
+fn reference_file(r: &Reference, table: &mut NameWriter) -> ReferenceFile {
+    ReferenceFile {
+        kind: kind_file(r.kind()),
+        name: table.name(r.name()),
+    }
+}
+
 /// The file form of a kind of reference.
 fn kind_file(kind: EntityKind) -> KindFile {
     match kind {
@@ -724,6 +758,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::Vertex => KindFile::Vertex,
         EntityKind::Sketch => KindFile::Sketch,
         EntityKind::SketchEntity => KindFile::SketchEntity,
+        EntityKind::SketchPoint => KindFile::SketchPoint,
         EntityKind::Region => KindFile::Region,
     }
 }
@@ -734,12 +769,25 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
     SketchFile {
         counters: counter_files(&content.counters),
         next_piece: content.next_piece,
+        derivations: content
+            .derivations
+            .iter()
+            .map(|d| DerivationFile {
+                name: table.name(&d.name),
+                kind: match d.kind {
+                    DerivationKind::Convert => DerivationKindFile::Convert,
+                },
+                sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
+                construction: d.construction,
+            })
+            .collect(),
         points: content
             .points
             .iter()
             .map(|p| PointFile {
                 name: table.name(&p.name),
                 position: p.position.xy().into(),
+                derivation: p.derivation.as_ref().map(|d| table.name(d)),
             })
             .collect(),
         entities: content
@@ -767,6 +815,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     },
                 },
                 construction: e.construction,
+                derivation: e.derivation.as_ref().map(|d| table.name(d)),
             })
             .collect(),
         constraints: content
@@ -1110,6 +1159,7 @@ impl NameReader<'_> {
             KindFile::Vertex => EntityKind::Vertex,
             KindFile::Sketch => EntityKind::Sketch,
             KindFile::SketchEntity => EntityKind::SketchEntity,
+            KindFile::SketchPoint => EntityKind::SketchPoint,
             KindFile::Region => EntityKind::Region,
         };
         Ok(Reference::restore(kind, self.at(r.name)?))
@@ -1197,6 +1247,7 @@ impl NameReader<'_> {
                 Ok(ContentPoint {
                     name: unique(self.at(p.name)?)?,
                     position: Vec2::from(p.position).with_z(0.0),
+                    derivation: p.derivation.map(|d| self.at(d)).transpose()?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -1230,6 +1281,7 @@ impl NameReader<'_> {
                         }),
                     },
                     construction: e.construction,
+                    derivation: e.derivation.map(|d| self.at(d)).transpose()?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -1245,9 +1297,27 @@ impl NameReader<'_> {
                 })
             })
             .collect::<Result<_, Refusal>>()?;
+        let derivations = file
+            .derivations
+            .iter()
+            .map(|d| {
+                if d.sources.is_empty() {
+                    return Err(bad("a derivation without sources".to_string()));
+                }
+                Ok(ContentDerivation {
+                    name: unique(self.at(d.name)?)?,
+                    kind: match d.kind {
+                        DerivationKindFile::Convert => DerivationKind::Convert,
+                    },
+                    sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
+                    construction: d.construction,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
         let content = SketchContent {
             counters: counters(&file.counters)?,
             next_piece: file.next_piece.max(FIRST_NUMBER),
+            derivations,
             points,
             entities,
             constraints,

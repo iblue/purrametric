@@ -23,6 +23,7 @@
 //! Present are the features Sketch and Extrude (with the result kind `NewBody`); booleans, extrusions that add or
 //! remove material, and fillets come with their operations.
 
+mod derive;
 mod error;
 mod extrude;
 mod feature;
@@ -43,10 +44,15 @@ pub use feature::{Feature, FeatureHeader};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use part::{Part, ReorderError};
-pub use reference::{EntityKind, Located, Need, Reference, ReferenceError, Resolution};
+pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use sketch_feature::{BasePlane, SketchFeature, SketchPlacement};
 pub use state::{SketchEntry, State};
+
+/// The extensions of the features, to import with `use pm_features::prelude::*`.
+pub mod prelude {
+    pub use crate::reference::FeaturesReference;
+}
 
 /// The version of the kernel in bug reports and reproduction files: the version of this crate, the same for every
 /// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.

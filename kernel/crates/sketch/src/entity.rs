@@ -7,23 +7,26 @@
 use std::convert::Infallible;
 
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
-use crate::id::SketchPointId;
+use crate::id::{DerivationId, SketchPointId};
 
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
 /// Invariant: `position.z` is exactly 0 (every sketch is planar). Established by the sketch, which never writes a
-/// different z.
+/// different z. A point of a derivation lies where the derivation puts it.
 ///
 /// # Cost
-/// 32 bytes.
+/// 40 bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPoint {
     /// Sketch 1 / Point 7, given when the point is created.
     pub name: Name,
     /// The solved coordinates in the coordinate system of the sketch.
     pub position: Vec3,
+    /// The derivation the point belongs to, if it is taken from outside the sketch: the solver holds it where the
+    /// derivation puts it.
+    pub derivation: Option<DerivationId>,
 }
 
 /// An entity of a sketch.
@@ -38,6 +41,9 @@ pub struct Entity {
     pub geometry: EntityGeometry<SketchPointId>,
     /// Construction geometry: solved like everything else, but part of no region.
     pub construction: bool,
+    /// The derivation the entity belongs to, if it is taken from outside the sketch: its points and its radius are
+    /// held where the derivation puts them.
+    pub derivation: Option<DerivationId>,
 }
 
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the
@@ -243,11 +249,12 @@ impl<P: Clone> EntityGeometry<P> {
 }
 
 impl<P: Clone + PartialEq> EntityGeometry<P> {
-    /// True if two points that must differ for the kind are the same: the ends of a line, or any two of centre,
-    /// start, mid and end of an arc.
+    /// True if two points that must differ for the kind are the same (the ends of a line, or any two of centre,
+    /// start, mid and end of an arc), or a circle has no radius above the linear resolution.
     pub fn is_degenerate(&self) -> bool {
         match self {
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) => false,
+            EntityGeometry::Point(_) => false,
+            EntityGeometry::Circle(c) => c.radius <= LINEAR_RESOLUTION,
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Arc(a) => {
                 let p = [&a.center, &a.start, &a.mid, &a.end];

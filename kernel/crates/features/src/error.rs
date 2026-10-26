@@ -74,6 +74,12 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
+    /// Sketch: an object a derivation takes geometry from projects into the plane of the sketch as a curve the sketch
+    /// has no entity for (an ellipse, as long as the sketch has no ellipses).
+    NotProjectable {
+        /// The object.
+        object: Name,
+    },
 }
 
 /// An operation of a feature failed.

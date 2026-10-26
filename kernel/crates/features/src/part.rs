@@ -11,7 +11,7 @@ use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, m
 use crate::KERNEL_VERSION;
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, OperationKind};
 use crate::feature::Feature;
-use crate::reference::Resolution;
+use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::Regeneration;
 use crate::state::State;
 
@@ -466,9 +466,9 @@ impl Part {
         if refreshed.is_empty() {
             return;
         }
-        let mut references = Arc::make_mut(&mut self.features)[at].references_mut();
+        let feature = &mut Arc::make_mut(&mut self.features)[at];
         for (i, reference) in refreshed {
-            *references[i] = reference;
+            feature.set_reference(i, reference);
         }
     }
 

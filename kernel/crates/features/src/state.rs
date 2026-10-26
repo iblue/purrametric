@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometry::CurveEval;
-use pm_naming::{Locator, Name};
+use pm_naming::{EntityKind, Locator, Name};
 use pm_numerics::{Box3, Transform};
 use pm_sketch::{Region, Sketch, SketchObject};
 use pm_topology::{BodyId, World};
 
 use crate::index::NameIndex;
-use crate::reference::{EntityKind, Located};
+use crate::reference::Located;
 
 /// A solved sketch in a state, with its regions.
 ///
@@ -148,7 +148,7 @@ impl State {
                 .filter(|&s| shares(&self.sketches[s].name))
                 .map(|s| Located::Sketch(sketch_index(s)))
                 .collect(),
-            EntityKind::SketchEntity | EntityKind::Region => {
+            EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region => {
                 let features = name.features();
                 let mut found = Vec::new();
                 for (s, entry) in self.sketches.iter().enumerate() {
@@ -156,20 +156,27 @@ impl State {
                         continue;
                     }
                     let s = sketch_index(s);
-                    if kind == EntityKind::Region {
-                        found.extend(
+                    match kind {
+                        EntityKind::Region => found.extend(
                             (0..entry.regions.len())
                                 .filter(|&r| shares(&entry.regions[r].name))
                                 .map(|r| Located::Region(s, sketch_index(r))),
-                        );
-                    } else {
-                        found.extend(
+                        ),
+                        EntityKind::SketchPoint => found.extend(
+                            entry
+                                .sketch
+                                .points()
+                                .filter(|(_, p)| shares(&p.name))
+                                .map(|(p, _)| Located::SketchPoint(s, p)),
+                        ),
+                        // The remaining kind of this arm.
+                        _ => found.extend(
                             entry
                                 .sketch
                                 .entities()
                                 .filter(|(_, e)| shares(&e.name))
                                 .map(|(e, _)| Located::SketchEntity(s, e)),
-                        );
+                        ),
                     }
                 }
                 found
@@ -199,6 +206,7 @@ impl State {
                 .clone(),
             Located::Sketch(s) => self.sketch_at(s).name.clone(),
             Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
+            Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
         }
     }
@@ -230,8 +238,10 @@ impl State {
             if !features.contains(&entry.name) {
                 continue;
             }
-            if let Ok(SketchObject::Entity(e)) = entry.sketch.object(name) {
-                return Some(Located::SketchEntity(s, e));
+            match entry.sketch.object(name) {
+                Ok(SketchObject::Entity(e)) => return Some(Located::SketchEntity(s, e)),
+                Ok(SketchObject::Point(p)) => return Some(Located::SketchPoint(s, p)),
+                Ok(SketchObject::Constraint(_) | SketchObject::Derivation(_)) | Err(_) => {}
             }
             if let Some(r) = entry.regions.iter().position(|r| r.name == *name) {
                 return Some(Located::Region(s, sketch_index(r)));
@@ -276,6 +286,11 @@ impl State {
                     }
                     Err(_) => None,
                 }
+            }
+            Located::SketchPoint(s, p) => {
+                let entry = self.sketch_at(s);
+                let into = entry.sketch.frame().to_world().then(frame);
+                Some(Box3::from_points([into.apply_point(entry.sketch.point(p).position)]))
             }
             Located::Region(s, r) => {
                 let entry = self.sketch_at(s);

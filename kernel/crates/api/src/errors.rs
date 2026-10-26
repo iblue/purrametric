@@ -125,6 +125,9 @@ impl Coded for ParameterError {
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }
+            ParameterError::NotProjectable { object } => {
+                data.segment("NotProjectable").objects([object]);
+            }
         }
     }
 }
@@ -232,6 +235,12 @@ impl Coded for SketchError {
             }
             SketchError::BelowMinimumSize(names) => {
                 data.segment("BelowMinimumSize").objects(names);
+            }
+            SketchError::Derived(name) => {
+                data.segment("Derived").objects([name]);
+            }
+            SketchError::Lost(names) => {
+                data.segment("Lost").objects(names);
             }
         }
     }

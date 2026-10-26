@@ -465,6 +465,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.SketchPoint': 'Punkt',
   'token.Origin': 'Ursprung',
   'token.Constraint': 'Constraint',
+  'token.Center': 'Mittelpunkt',
+  'token.Mid': 'Mitte',
 
   'link.Piece': 'Stück',
   'link.Twin': 'Zwilling',
@@ -479,6 +481,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche wählen.',
+  'error.Parameter.NotProjectable':
+    '{o0} lässt sich nicht in die Skizze übernehmen: Seine Projektion ist eine Kurve, für die die Skizze keine Entity hat.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NoContact': 'Die Extrusion von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
@@ -544,6 +548,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
+  'error.Sketch.Derived':
+    '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
+  'error.Sketch.Lost':
+    'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Das Verwendende entfernen oder die Geometrie neu wählen.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',

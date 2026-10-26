@@ -1,10 +1,9 @@
 //! The features of a part: a closed enum of the kinds that exist.
 
-use pm_naming::{Name, Token};
+use pm_naming::{Name, Reference, Token};
 
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
-use crate::reference::Reference;
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::SketchFeature;
 
@@ -127,11 +126,15 @@ impl Feature {
         }
     }
 
-    /// The references, to refresh them; the same order as [`Feature::references`].
-    pub fn references_mut(&mut self) -> Vec<&mut Reference> {
+    /// Replaces reference number `index` in the order of [`Feature::references`], when it is refreshed. Fills a gap:
+    /// the references of a sketch feature lie partly in its sketch, which hands out no writable borrows of them.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub fn set_reference(&mut self, index: usize, reference: Reference) {
         match self {
-            Feature::Sketch(f) => f.references_mut(),
-            Feature::Extrude(f) => f.references_mut(),
+            Feature::Sketch(f) => f.set_reference(index, reference),
+            Feature::Extrude(f) => f.set_reference(index, reference),
         }
     }
 

@@ -603,17 +603,19 @@ impl SessionState {
         let part = self.history.current().part.clone();
         let at = feature_at(&part, feature, &self.names)?;
         let f = sketch_feature(&part, at)?;
+        // The solved sketch has its derivations up to date with the model; a sketch that failed (e.g. because a
+        // derivation lost its source) opens as it was stored, so that the user can repair it.
         let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
-        let frame = match (solved, f.placement()) {
-            (Some(entry), _) => *entry.sketch.frame(),
-            (None, SketchPlacement::Base(plane)) => plane.frame(f.flip()),
+        let sketch = match (solved, f.placement()) {
+            (Some(entry), _) => entry.sketch.clone(),
+            (None, SketchPlacement::Base(plane)) => f.sketch().with_frame(plane.frame(f.flip())),
             (None, SketchPlacement::OnFace(_)) => return Err(Refusal::WrongState("SketchComputed")),
         };
         let mut input = Input::new(&part, at);
         let base = input.state()?.clone();
         self.sketch = Some(OpenSketch {
             feature: f.header().name().clone(),
-            history: Arc::new(SketchHistory::new(f.sketch().with_frame(frame))),
+            history: Arc::new(SketchHistory::new(sketch)),
             dragged: None,
         });
         let base = self

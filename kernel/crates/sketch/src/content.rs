@@ -6,10 +6,11 @@
 //! the original.
 
 use pm_geometry::Frame;
-use pm_naming::{Name, NameCounters};
+use pm_naming::{Name, NameCounters, Reference};
 use pm_numerics::{Vec2, Vec3};
 
 use crate::constraint::Constraint;
+use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::sketch::Sketch;
@@ -21,6 +22,8 @@ pub struct ContentPoint {
     pub name: Name,
     /// The solved position; z is 0.
     pub position: Vec3,
+    /// The name of the derivation it belongs to, if any.
+    pub derivation: Option<Name>,
 }
 
 /// An entity of the content, on the names of its points.
@@ -31,6 +34,22 @@ pub struct ContentEntity {
     /// The kind on the names of its points; the radius of a circle is the solved one.
     pub geometry: EntityGeometry<Name>,
     /// Construction geometry.
+    pub construction: bool,
+    /// The name of the derivation it belongs to, if any.
+    pub derivation: Option<Name>,
+}
+
+/// A derivation of the content: everything but what it yields, which the points and entities of the content name it
+/// for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentDerivation {
+    /// The name, e.g. Sketch 2 / Convert 1.
+    pub name: Name,
+    /// What it does with its sources.
+    pub kind: DerivationKind,
+    /// The objects outside the sketch, at least one.
+    pub sources: Vec<Reference>,
+    /// Whether its entities are construction geometry.
     pub construction: bool,
 }
 
@@ -56,6 +75,8 @@ pub struct SketchContent {
     pub counters: NameCounters,
     /// The next number of a piece after a split or trim.
     pub next_piece: u32,
+    /// The derivations.
+    pub derivations: Vec<ContentDerivation>,
     /// The points, without the origin.
     pub points: Vec<ContentPoint>,
     /// The entities.
@@ -74,12 +95,22 @@ impl Sketch {
         SketchContent {
             counters: self.counters().clone(),
             next_piece: self.next_piece(),
+            derivations: self
+                .derivations()
+                .map(|(_, d)| ContentDerivation {
+                    name: d.name.clone(),
+                    kind: d.kind,
+                    sources: d.sources.clone(),
+                    construction: d.construction,
+                })
+                .collect(),
             points: self
                 .points()
                 .filter(|&(id, _)| id != self.origin())
                 .map(|(_, p)| ContentPoint {
                     name: p.name.clone(),
                     position: p.position,
+                    derivation: p.derivation.map(|d| self.derivation(d).name.clone()),
                 })
                 .collect(),
             entities: self
@@ -88,6 +119,7 @@ impl Sketch {
                     name: e.name.clone(),
                     geometry: self.named_geometry(id),
                     construction: e.construction,
+                    derivation: e.derivation.map(|d| self.derivation(d).name.clone()),
                 })
                 .collect(),
             constraints: self
@@ -105,9 +137,12 @@ impl Sketch {
     /// a part is opened from a file. The content of a solved sketch is a solution, so the solve keeps every position
     /// and the result equals the sketch the content was taken from.
     ///
+    /// The points and entities of a derivation keep the place they had when the content was taken; the sketch
+    /// feature brings them up to date with the model at its next regeneration.
+    ///
     /// # Preconditions
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite and every value
-    /// is valid for its dimension.
+    /// is valid for its dimension; every derivation has at least one source.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
@@ -120,12 +155,33 @@ impl Sketch {
     pub fn from_content(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
         let mut sketch = Sketch::new(name, frame);
         sketch.restore_counters(content.counters, content.next_piece);
+        for derivation in content.derivations {
+            assert!(!derivation.sources.is_empty(), "a derivation has at least one source");
+            sketch.insert_derivation(Derivation {
+                name: derivation.name,
+                kind: derivation.kind,
+                sources: derivation.sources,
+                construction: derivation.construction,
+            });
+        }
         for point in content.points {
-            sketch.insert_named_point(point.name, point.position);
+            match &point.derivation {
+                Some(d) => {
+                    let d = sketch.derivation_id(d)?;
+                    sketch.insert_derived_point(point.name, point.position, d);
+                }
+                None => {
+                    sketch.insert_named_point(point.name, point.position);
+                }
+            }
         }
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
-            sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
+            let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
+            if let Some(d) = &entity.derivation {
+                let d = sketch.derivation_id(d)?;
+                sketch.set_entity_derivation(id, d);
+            }
         }
         for constraint in content.constraints {
             let condition = constraint

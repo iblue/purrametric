@@ -11,7 +11,7 @@
 //! become Cut 1.
 
 use pm_geometry::{CurveEval, Frame, Plane};
-use pm_naming::{Name, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
@@ -20,7 +20,7 @@ use pm_topology::{Direction, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::reference::{EntityKind, Located, Need, Reference};
+use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 
 /// Where one side of an extrusion ends.
@@ -145,8 +145,16 @@ impl ExtrudeFeature {
         self.regions.iter().chain(vertices).collect()
     }
 
-    /// The references, to refresh them; the same order as [`ExtrudeFeature::references`].
-    pub fn references_mut(&mut self) -> Vec<&mut Reference> {
+    /// Replaces reference number `index` in the order of [`ExtrudeFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub fn set_reference(&mut self, index: usize, reference: Reference) {
+        *self.references_mut().swap_remove(index) = reference;
+    }
+
+    /// The references, writable; the same order as [`ExtrudeFeature::references`].
+    fn references_mut(&mut self) -> Vec<&mut Reference> {
         let ends: Vec<&mut EndCondition> = match &mut self.extent {
             ExtrudeExtent::OneSide(end) => vec![end],
             ExtrudeExtent::TwoSides { first, second } => vec![first, second],

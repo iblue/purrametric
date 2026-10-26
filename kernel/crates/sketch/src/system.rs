@@ -5,17 +5,21 @@
 //! ID. An arc has no radius of its own; it follows from its points.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
-//! equally far from its centre and mid equally far from start and end), then the constraints ascending by ID, each
-//! with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
+//! equally far from its centre and mid equally far from start and end), the held points (the origin at (0, 0), then
+//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
+//! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
 //!
 //! **Formulations** avoid gradients that vanish where they matter: tangency at a common point is "radius
 //! perpendicular to the line" (line and arc) or "centres and common point on a straight line" (two arcs) instead of a
 //! distance equal to a radius. A common point is any point that the structure of the sketch puts on both curves: a
 //! shared end, or a point that a constraint puts on one curve and that lies on the other. Every residual is a length,
-//! so that "solved" means the same for every constraint: at most the sketch resolution. Signs that a distance or an
-//! angle keeps (the side of a point, the sense of rotation) are taken from the stored state when the system is built,
-//! so a solve never flips them.
+//! so that "solved" means the same for every constraint: at most the sketch resolution.
+//!
+//! **Signs** that a distance or an angle keeps (the side of a point, the sense of rotation) are taken when the system
+//! is built, so a solve never flips them: from the sketch before the change being solved where an object existed
+//! there (before the edits, or before the derivations moved with the model), otherwise from the stored state. A
+//! derivation that jumps past a point of the user therefore keeps the side the point was on.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -394,8 +398,9 @@ pub(crate) struct System {
 
 impl System {
     /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
-    /// sketch before the edits being solved, so that an edit cannot move it; a point new in `sketch` stays where it
-    /// was created.
+    /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
+    /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the
+    /// objects existed there (see the module).
     ///
     /// # Preconditions
     /// The invariants of the sketch hold (the kinds of every constraint were checked when it was added).
@@ -427,13 +432,25 @@ impl System {
                 on_curve.entry(entity).or_default().push(point);
             }
         }
+        let mut signs = start.clone();
+        for (&id, &c) in &points {
+            if let Some(p) = before.try_point(id) {
+                signs[c] = p.position.x;
+                signs[c + 1] = p.position.y;
+            }
+        }
+        for (&id, &c) in &radii {
+            if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
+                signs[c] = k.radius;
+            }
+        }
         let mut builder = Builder {
             sketch,
             before,
             points: &points,
             radii: &radii,
             on_curve: &on_curve,
-            x: &start,
+            signs: &signs,
             equations: Vec::new(),
             owners: Vec::new(),
         };
@@ -458,6 +475,31 @@ impl System {
                 at: Vec2::ZERO,
             },
         );
+        // What derivations yield stays where they put it, owned by no constraint as the origin: a constraint that
+        // contradicts the model is the one in conflict.
+        for (id, p) in sketch.points() {
+            if p.derivation.is_some() {
+                builder.push(
+                    None,
+                    Equation::Fix {
+                        point: builder.column(id),
+                        at: p.position.xy(),
+                    },
+                );
+            }
+        }
+        for (id, e) in sketch.entities() {
+            if let (Some(_), EntityGeometry::Circle(c)) = (e.derivation, &e.geometry) {
+                builder.push(
+                    None,
+                    Equation::Radius {
+                        round: builder.round(id),
+                        factor: 1.0,
+                        value: c.radius,
+                    },
+                );
+            }
+        }
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
@@ -543,7 +585,9 @@ struct Builder<'a> {
     /// The points that constraints put on each entity (`PointOnCurve`, `Midpoint`), ascending by the ID of the
     /// constraint.
     on_curve: &'a BTreeMap<EntityId, Vec<SketchPointId>>,
-    x: &'a [f64],
+    /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
+    /// there.
+    signs: &'a [f64],
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
 }
@@ -585,12 +629,12 @@ impl Builder<'_> {
         }
     }
 
-    /// The point whose x coordinate is in `column`, in the start state.
+    /// The point whose x coordinate is in `column`, where signs are taken from.
     fn at(&self, column: usize) -> Vec2 {
-        Vec2::new(self.x[column], self.x[column + 1])
+        Vec2::new(self.signs[column], self.signs[column + 1])
     }
 
-    /// The signed distance of `point` from the straight line through `line`, in the start state.
+    /// The signed distance of `point` from the straight line through `line`, where signs are taken from.
     fn side(&self, line: LineColumns, point: Vec2) -> f64 {
         let s = self.at(line.start);
         cross_over_length(point - s, self.at(line.end) - s).0
@@ -671,7 +715,7 @@ impl Builder<'_> {
                     },
                     None => {
                         let distance = (self.at(ra.center_column()) - self.at(rb.center_column())).length();
-                        let (va, vb) = (ra.radius(self.x).value, rb.radius(self.x).value);
+                        let (va, vb) = (ra.radius(self.signs).value, rb.radius(self.signs).value);
                         Equation::RoundsTouch {
                             a: ra,
                             b: rb,
@@ -839,11 +883,11 @@ impl Builder<'_> {
                 }
                 V::HorizontalDistance { a, b, value } => {
                     let (ca, cb) = (self.column(a), self.column(b));
-                    coordinate(ca, cb, sign_of(self.x[cb] - self.x[ca]), value)
+                    coordinate(ca, cb, sign_of(self.signs[cb] - self.signs[ca]), value)
                 }
                 V::VerticalDistance { a, b, value } => {
                     let (ca, cb) = (self.column(a) + 1, self.column(b) + 1);
-                    coordinate(ca, cb, sign_of(self.x[cb] - self.x[ca]), value)
+                    coordinate(ca, cb, sign_of(self.signs[cb] - self.signs[ca]), value)
                 }
                 V::Angle {
                     line_a,

@@ -119,10 +119,14 @@ pub enum Token {
     Constraint = 52,
     /// The origin of a sketch: the fixed point (0, 0) every sketch has.
     Origin = 53,
+    /// Role: the centre of a circle or an arc derived in a sketch from an edge, which has no vertex there.
+    Center = 54,
+    /// Role: the point in the middle of an arc derived in a sketch from an edge, which fixes its direction.
+    Mid = 55,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Origin as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Mid as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -180,6 +184,8 @@ impl Token {
         Token::SketchPoint,
         Token::Constraint,
         Token::Origin,
+        Token::Center,
+        Token::Mid,
     ];
 
     /// The stored value.
@@ -258,6 +264,8 @@ impl Token {
             Token::SketchPoint => "SketchPoint",
             Token::Constraint => "Constraint",
             Token::Origin => "Origin",
+            Token::Center => "Center",
+            Token::Mid => "Mid",
         }
     }
 }
@@ -333,7 +341,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 53] = [
+    const STORED: [(Token, u16); 55] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -387,6 +395,8 @@ mod tests {
         (Token::SketchPoint, 51),
         (Token::Constraint, 52),
         (Token::Origin, 53),
+        (Token::Center, 54),
+        (Token::Mid, 55),
     ];
 
     #[test]

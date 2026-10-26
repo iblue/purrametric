@@ -214,7 +214,7 @@ impl Sketch {
     }
 
     /// The point an object stands for in a distance: a point, the point of a point entity, the centre of a circle or
-    /// an arc; none for a line or a constraint.
+    /// an arc; none for a line, a constraint or a derivation.
     fn point_of(&self, o: SketchObject) -> Option<SketchPointId> {
         match o {
             SketchObject::Point(p) => Some(p),
@@ -224,7 +224,7 @@ impl Sketch {
                 EntityGeometry::Arc(a) => Some(a.center),
                 EntityGeometry::Line(_) => None,
             },
-            SketchObject::Constraint(_) => None,
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
         }
     }
 

@@ -18,6 +18,11 @@ pm_arena::define_id! {
     pub struct ConstraintId;
 }
 
+pm_arena::define_id! {
+    /// A derivation of a sketch: geometry taken from outside the sketch.
+    pub struct DerivationId;
+}
+
 /// What a name of a sketch denotes, for the index name → ID.
 ///
 /// # Cost
@@ -30,4 +35,6 @@ pub enum SketchObject {
     Entity(EntityId),
     /// A constraint.
     Constraint(ConstraintId),
+    /// A derivation.
+    Derivation(DerivationId),
 }

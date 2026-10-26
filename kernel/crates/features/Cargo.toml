@@ -11,6 +11,7 @@ publish.workspace = true
 pm-analysis = { path = "../analysis" }
 pm-arena = { path = "../arena" }
 pm-errors = { path = "../errors" }
+pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }

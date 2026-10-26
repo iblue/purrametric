@@ -1,0 +1,224 @@
+//! The orthogonal projection of a piece of a curve into a plane, e.g. of an edge of the model into the plane of a
+//! sketch: what the piece becomes there, decided with a tolerance.
+//!
+//! The projection along the normal is affine, so a line stays a line and a conic a conic. Which of them the image is
+//! depends on how the curve lies to the plane, and that decision needs a tolerance: a line along the normal shrinks to
+//! a point, a circle in a parallel plane keeps its shape, one whose plane contains the normal (seen edge-on) becomes a
+//! segment, every other one an ellipse. The rule is that for directions in the tolerance model: a direction counts as
+//! parallel if the sine of its angle times the size of the piece is at most the tolerance, because that is how far the
+//! image can be off.
+
+use std::f64::consts::PI;
+
+use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, contains_angle};
+use pm_numerics::{Vec2, Vec3, atan2, sin_cos, sqrt};
+
+/// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flattened {
+    /// One point: a line along the normal.
+    Point(Vec2),
+    /// A segment from the first point to the second: a line (the images of its ends), or a circle or an ellipse seen
+    /// edge-on (the images of the outermost points of the piece, the one nearer to the image of its start first).
+    Segment(Vec2, Vec2),
+    /// A circle in a plane parallel to the plane, shown at its size: the image of every point of the piece lies on
+    /// it, at the same angle.
+    Circle {
+        /// The image of the centre.
+        center: Vec2,
+        /// The radius, unchanged.
+        radius: f64,
+    },
+    /// An ellipse: a circle in a tilted plane, or an ellipse not seen edge-on. The same set of points as the image;
+    /// its parameter is its own, not that of the curve.
+    Ellipse(Ellipse2),
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::flatten`].
+pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened {
+    assert!(
+        t0 <= t1 && t0.is_finite() && t1.is_finite(),
+        "a piece of a curve has a finite range t0 <= t1, got {t0} and {t1}"
+    );
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let size = curve.bounding_box(t0, t1).diagonal();
+    let image = |p: Vec3| frame.local(p).xy();
+    let parallel = |d: Vec3| d.cross(frame.z()).length() * size <= tol;
+    // A conic c(t) = o + a·cos t·x + b·sin t·y (a circle has a = b): a segment if its plane contains the normal,
+    // otherwise its image is o′ + cos t·u + sin t·v with u and v the images of a·x and b·y.
+    let conic = |f: &Frame, a: f64, b: f64| {
+        let center = image(f.origin());
+        let u = frame.local_vector(f.x() * a).xy();
+        let v = frame.local_vector(f.y() * b).xy();
+        if f.z().dot(frame.z()).abs() * size <= tol {
+            edge_on(curve, center, u, v, t0, t1, frame)
+        } else {
+            Flattened::Ellipse(ellipse_of(center, u, v))
+        }
+    };
+    match curve {
+        Curve::Line(line) => {
+            if parallel(line.direction()) {
+                Flattened::Point(image(line.eval(t0)))
+            } else {
+                Flattened::Segment(image(line.eval(t0)), image(line.eval(t1)))
+            }
+        }
+        Curve::Circle(circle) => {
+            if parallel(circle.frame().z()) {
+                Flattened::Circle {
+                    center: image(circle.frame().origin()),
+                    radius: circle.radius(),
+                }
+            } else {
+                conic(circle.frame(), circle.radius(), circle.radius())
+            }
+        }
+        Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
+    }
+}
+
+/// The ellipse o + cos t·u + sin t·v given by the conjugate semi-diameters u and v: its semi-axes are the square
+/// roots of the eigenvalues of u·uᵀ + v·vᵀ, along its eigenvectors, and it runs counterclockwise if u × v is positive.
+fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
+    let (xx, xy, yy) = (u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y);
+    let half_trace = (xx + yy) / 2.0;
+    let half_difference = (xx - yy) / 2.0;
+    let spread = sqrt(half_difference * half_difference + xy * xy);
+    let major = sqrt(half_trace + spread);
+    let minor = sqrt((half_trace - spread).max(0.0)).min(major);
+    let (sin, cos) = sin_cos(atan2(xy, half_difference) / 2.0);
+    let axis = Vec2::new(cos, sin);
+    let turn = if u.cross(v) >= 0.0 { 1.0 } else { -1.0 };
+    Ellipse2::new(Frame2::new(center, axis, axis.perpendicular() * turn), major, minor)
+}
+
+/// A conic seen edge-on: its image runs along one direction w, at s(t) = R·cos(t − φ) from the image of the centre.
+/// The segment reaches from the smallest to the largest s over [t0, t1], at ±R where the piece turns and at its ends
+/// otherwise, from the end nearer to the image of the start.
+fn edge_on(curve: &Curve, center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64, frame: &Frame) -> Flattened {
+    let Some(w) = (if u.length() >= v.length() { u } else { v }).normalized() else {
+        return Flattened::Point(center);
+    };
+    let along = |t: f64| (frame.local(curve.eval(t)).xy() - center).dot(w);
+    let (p, q) = (u.dot(w), v.dot(w));
+    let radius = sqrt(p * p + q * q);
+    let phase = atan2(q, p);
+    let (mut lo, mut hi) = (along(t0).min(along(t1)), along(t0).max(along(t1)));
+    if contains_angle(t0, t1, phase) {
+        hi = radius;
+    }
+    if contains_angle(t0, t1, phase + PI) {
+        lo = -radius;
+    }
+    let start = along(t0);
+    let (first, second) = if (start - lo).abs() <= (hi - start).abs() {
+        (lo, hi)
+    } else {
+        (hi, lo)
+    };
+    Flattened::Segment(center + w * first, center + w * second)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    use pm_geometry::{Circle, Line, PCurveEval};
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    use super::*;
+
+    fn ground() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    fn near(a: Vec2, b: Vec2) -> bool {
+        (a - b).length() <= 1e-12
+    }
+
+    #[test]
+    fn a_line_keeps_its_ends_and_one_along_the_normal_is_a_point() {
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 5.0), Vec3::new(0.6, 0.0, 0.8)));
+        let Flattened::Segment(a, b) = flatten(&line, 0.0, 10.0, &ground(), LINEAR_RESOLUTION) else {
+            panic!("a segment");
+        };
+        assert!(near(a, Vec2::new(1.0, 2.0)) && near(b, Vec2::new(7.0, 2.0)));
+        let along = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 5.0), Vec3::Z));
+        assert_eq!(
+            flatten(&along, 0.0, 10.0, &ground(), LINEAR_RESOLUTION),
+            Flattened::Point(Vec2::new(1.0, 2.0))
+        );
+    }
+
+    #[test]
+    fn a_circle_in_a_parallel_plane_keeps_its_size() {
+        let frame = Frame::new(Vec3::new(3.0, 4.0, 7.0), -Vec3::Z, Vec3::Y).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.5));
+        assert_eq!(
+            flatten(&circle, 0.0, 1.0, &ground(), LINEAR_RESOLUTION),
+            Flattened::Circle {
+                center: Vec2::new(3.0, 4.0),
+                radius: 2.5
+            }
+        );
+    }
+
+    #[test]
+    fn a_circle_seen_edge_on_is_the_segment_it_covers() {
+        // A circle of radius 2 around (1, 0, 0) in the plane y = 0: its image runs along x from −1 to 3.
+        let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let Flattened::Segment(a, b) = flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION) else {
+            panic!("a segment");
+        };
+        let (lo, hi) = if a.x <= b.x { (a, b) } else { (b, a) };
+        assert!(
+            near(lo, Vec2::new(-1.0, 0.0)) && near(hi, Vec2::new(3.0, 0.0)),
+            "{a:?} {b:?}"
+        );
+        // A quarter from the start at x = 3 does not turn: from 3 to the centre.
+        let Flattened::Segment(a, b) = flatten(&circle, 0.0, FRAC_PI_2, &ground(), LINEAR_RESOLUTION) else {
+            panic!("a segment");
+        };
+        assert!(
+            near(a, Vec2::new(3.0, 0.0)) && near(b, Vec2::new(1.0, 0.0)),
+            "{a:?} {b:?}"
+        );
+    }
+
+    #[test]
+    fn a_tilted_circle_is_an_ellipse_through_its_images() {
+        let normal = Vec3::new(0.0, 0.6, 0.8);
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), normal, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 5.0));
+        let Flattened::Ellipse(ellipse) = flatten(&circle, 0.0, PI, &ground(), LINEAR_RESOLUTION) else {
+            panic!("an ellipse");
+        };
+        assert!((ellipse.major() - 5.0).abs() <= 1e-12 && (ellipse.minor() - 4.0).abs() <= 1e-12);
+        // Every image of a point of the circle lies on the ellipse: its own parameter is the angle in its frame.
+        for k in 0..8 {
+            let p = ground().local(circle.eval(f64::from(k) * 0.7)).xy();
+            let local = ellipse.frame().local(p);
+            let (x, y) = (local.x / ellipse.major(), local.y / ellipse.minor());
+            let on = x * x + y * y;
+            assert!((on - 1.0).abs() <= 1e-12, "{on}");
+        }
+        assert!(near(
+            ellipse.eval(0.0) - ellipse.frame().origin(),
+            ellipse.frame().x() * 5.0
+        ));
+    }
+
+    #[test]
+    fn a_tilt_within_the_tolerance_counts_as_parallel() {
+        // Tilted so that the rim of a circle of radius 1 lies 10⁻⁷ off its plane: parallel.
+        let normal = Vec3::new(0.0, 5e-8, 1.0).normalized().expect("not zero");
+        let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 1.0));
+        assert!(matches!(
+            flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION),
+            Flattened::Circle { .. }
+        ));
+    }
+}

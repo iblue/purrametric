@@ -10,10 +10,13 @@
 //! Every single method (`add_point`, `split`, …) is a batch of one edit, so there is one way of editing, not two.
 
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3};
+
+use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::derivation::{DerivationKind, Derived};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
@@ -37,8 +40,9 @@ pub enum SketchRef {
 }
 
 /// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
-/// `Split` and `Trim` the pieces in the order along the entity, then the new points, then the new constraints;
-/// `Extend` the constraint that keeps the new end on the target; the others nothing.
+/// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
+/// the pieces in the order along the entity, then the new points, then the new constraints; `Extend` the constraint
+/// that keeps the new end on the target; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; its z is discarded.
@@ -115,6 +119,24 @@ pub enum SketchEdit {
         constraint: SketchRef,
         /// The offset of the label from the anchor of the dimension, in the sketch's coordinates.
         label: Vec2,
+    },
+    /// A new derivation (e.g. Sketch 2 / Convert 1) with what it yields from its sources now, computed by whoever
+    /// resolves them (see [`crate::derivation`]).
+    AddDerivation {
+        /// What it does with its sources.
+        kind: DerivationKind,
+        /// The objects outside the sketch, at least one.
+        sources: Vec<Reference>,
+        /// Whether its entities are construction geometry.
+        construction: bool,
+        /// What it yields, with the invariants of [`Derived`].
+        derived: Derived,
+    },
+    /// Delete a derivation with its entities and the constraints on them; a point of it the user still uses becomes
+    /// a point of the user.
+    RemoveDerivation {
+        /// The derivation.
+        derivation: SketchRef,
     },
 }
 
@@ -199,10 +221,11 @@ impl Sketch {
 
     /// Deletes an entity, every constraint that uses it, and those of its points that afterwards no entity and no
     /// constraint uses. Decision: the points go, because a point left over from a deleted line is a ghost the user
-    /// did not draw; a point the user created on its own, or one something still uses, stays.
+    /// did not draw; a point the user created on its own, one something still uses, or one of a derivation stays.
     ///
     /// # Errors
-    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; those of the solve.
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; [`SketchError::Derived`]
+    /// for an entity of a derivation, which goes only with its derivation; those of the solve.
     pub fn remove_entity(&self, entity: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::RemoveEntity {
             entity: SketchRef::Name(entity.clone()),
@@ -210,12 +233,14 @@ impl Sketch {
     }
 
     /// Replaces `remove` by `keep` in every entity and constraint and deletes `remove`. Merging a point with itself
-    /// changes nothing.
+    /// changes nothing. A held point ([`Sketch::is_held`]: the origin or a point of a derivation) always stays,
+    /// whichever of the two it is, so that e.g. the end of a line drawn onto a vertex of the model becomes the point of
+    /// the derivation there.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if a name is no point;
     /// [`SketchError::Degenerate`] if an entity would use one point twice where it needs two (both ends of a line);
-    /// those of the solve.
+    /// [`SketchError::Derived`] with the point of a derivation if both points are held; those of the solve.
     pub fn merge_points(&self, keep: &Name, remove: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::MergePoints {
             keep: SketchRef::Name(keep.clone()),
@@ -231,8 +256,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a circle (it has no ends to split between) or a point entity;
-    /// [`SketchError::NotOnEntity`] if `at` lies farther than the linear resolution from the entity;
-    /// [`SketchError::Degenerate`] if `at` lies at an end; those of the solve.
+    /// [`SketchError::Derived`] for an entity of a derivation; [`SketchError::NotOnEntity`] if `at` lies farther than
+    /// the linear resolution from the entity; [`SketchError::Degenerate`] if `at` lies at an end; those of the solve.
     pub fn split(&self, entity: &Name, at: &Name) -> Result<(Sketch, Vec<Name>), SketchError> {
         let (sketch, mut created) = self.edit(&[SketchEdit::Split {
             entity: SketchRef::Name(entity.clone()),
@@ -247,9 +272,9 @@ impl Sketch {
     /// new ends get `PointOnCurve` on the entity that cuts there.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::NoIntersection`] if no other entity cuts
-    /// a line or an arc between its ends, or a circle in two points; [`SketchError::IntersectionFailed`]; those of
-    /// the solve.
+    /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::Derived`] for an entity of a derivation;
+    /// [`SketchError::NoIntersection`] if no other entity cuts a line or an arc between its ends, or a circle in two
+    /// points; [`SketchError::IntersectionFailed`]; those of the solve.
     pub fn trim(&self, entity: &Name, pick: Vec3) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Trim {
             entity: SketchRef::Name(entity.clone()),
@@ -262,8 +287,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] if the entity is no line or arc or the target no curve;
-    /// [`SketchError::NotOnEntity`] if `end` is no end of the entity; [`SketchError::NoIntersection`] if the
-    /// extension meets the target nowhere; those of the solve.
+    /// [`SketchError::Derived`] for an entity of a derivation; [`SketchError::NotOnEntity`] if `end` is no end of the
+    /// entity; [`SketchError::NoIntersection`] if the extension meets the target nowhere; those of the solve.
     pub fn extend(&self, entity: &Name, end: &Name, target: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Extend {
             entity: SketchRef::Name(entity.clone()),
@@ -337,6 +362,7 @@ impl Sketch {
             }
             SketchEdit::RemoveEntity { entity: e } => {
                 let id = entity(self, e)?;
+                self.refuse_derived(id)?;
                 self.delete_entity(id);
                 Ok(Vec::new())
             }
@@ -347,14 +373,17 @@ impl Sketch {
             }
             SketchEdit::Split { entity: e, at } => {
                 let (e, at) = (entity(self, e)?, point(self, at)?);
+                self.refuse_derived(e)?;
                 self.split_entity(e, at)
             }
             SketchEdit::Trim { entity: e, pick } => {
                 let e = entity(self, e)?;
+                self.refuse_derived(e)?;
                 self.trim_entity(e, *pick)
             }
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
+                self.refuse_derived(e)?;
                 self.extend_entity(e, end, target)
             }
             SketchEdit::SetValue { constraint, value } => {
@@ -373,6 +402,17 @@ impl Sketch {
                 self.set_label(id, Some(*label));
                 Ok(Vec::new())
             }
+            SketchEdit::AddDerivation {
+                kind,
+                sources,
+                construction,
+                derived,
+            } => self.add_derivation(*kind, sources.clone(), *construction, derived),
+            SketchEdit::RemoveDerivation { derivation } => {
+                let id = self.derivation_id(&self.reference(derivation, created))?;
+                self.remove_derivation(id);
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -387,9 +427,9 @@ impl Sketch {
         Ok(vec![name])
     }
 
-    /// Appends an entity with this name after checking that it is not degenerate: a circle needs a radius above the
-    /// linear resolution, a line or an arc distinct points. The check of every entity that comes from outside the
-    /// sketch (an edit or a file).
+    /// Appends an entity with this name after checking that it is not degenerate ([`EntityGeometry::is_degenerate`]):
+    /// a circle needs a radius above the linear resolution, a line or an arc distinct points. The check of every
+    /// entity that comes from outside the sketch (an edit, a derivation or a file).
     ///
     /// # Preconditions
     /// The name is new in the sketch; the radius of a circle is finite.
@@ -404,9 +444,6 @@ impl Sketch {
     ) -> Result<EntityId, SketchError> {
         if let EntityGeometry::Circle(c) = &geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
-            if c.radius <= LINEAR_RESOLUTION {
-                return Err(SketchError::Degenerate(name));
-            }
         }
         if geometry.is_degenerate() {
             return Err(SketchError::Degenerate(name));
@@ -424,29 +461,26 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
-    /// Replaces `remove` by `keep` everywhere and deletes `remove`; with the origin among them, the origin stays.
+    /// Replaces `remove` by `keep` everywhere and deletes `remove`; a held point among them stays.
     fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
         }
-        let (keep, remove) = if remove == self.origin() {
-            (remove, keep)
-        } else {
-            (keep, remove)
+        let (keep, remove) = match (self.is_held(keep), self.is_held(remove)) {
+            (true, true) => {
+                let derived = if remove == self.origin() { keep } else { remove };
+                return Err(SketchError::Derived(self.point(derived).name.clone()));
+            }
+            (false, true) => (remove, keep),
+            (true, false) | (false, false) => (keep, remove),
         };
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
         for e in self.entities_on_point(remove) {
-            let geometry = self.entity(e).geometry.map(swap);
-            if geometry.is_degenerate() {
+            if self.entity(e).geometry.map(swap).is_degenerate() {
                 return Err(SketchError::Degenerate(self.entity(e).name.clone()));
             }
-            self.set_geometry(e, geometry);
         }
-        for c in self.constraints_on_point(remove) {
-            let constraint = self.constraint(c).constraint.map(swap, |e| *e);
-            self.set_constraint(c, constraint);
-        }
-        self.remove_point(remove);
+        self.replace_point(keep, remove);
         Ok(())
     }
 

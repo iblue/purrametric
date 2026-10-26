@@ -4,19 +4,19 @@
 use std::sync::{Arc, Mutex};
 
 use pm_errors::{BugId, BugKind};
-use pm_naming::{LinkKind, Name, NameBody, NameCounters, Token};
+use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{
-    CircleEntity, Constraint, EntityGeometry, GeometricConstraint, LineEntity, Sketch, SketchEdit, SketchRef,
-    ValueConstraint,
+    CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, Sketch,
+    SketchEdit, SketchRef, ValueConstraint,
 };
 use pm_topology::BodyKind;
 use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
+use crate::prelude::*;
 use crate::{
-    BasePlane, BugFile, BugSink, EndCondition, EntityKind, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature,
-    FeatureError, Located, Need, ParameterError, Part, Reference, ReferenceError, ReorderError, SketchFeature,
-    SketchPlacement, State,
+    BasePlane, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, FeatureError,
+    Located, Need, ParameterError, Part, ReferenceError, ReorderError, SketchFeature, SketchPlacement, State,
 };
 
 /// Collects the reproduction files and numbers them from 1.
@@ -961,4 +961,197 @@ fn the_neighbourhood_of_a_side_face_is_its_neighbours() {
     assert_eq!(crate::Namer::around_of(state, side(0)), sorted(expected));
     let around_body = crate::Namer::around_of(state, Located::Body(state.bodies()[0]));
     assert_eq!(around_body.len(), 6);
+}
+
+/// The edit that adds a derivation of kind `Convert` from `sources`, yielding nothing yet: the sketch feature brings
+/// it up to date with the model when it regenerates.
+fn convert(sources: Vec<Reference>, construction: bool) -> SketchEdit {
+    SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources,
+        construction,
+        derived: Derived::default(),
+    }
+}
+
+/// The solved sketch of the sketch feature at `at`.
+fn solved_sketch(part: &Part, at: usize) -> Sketch {
+    let state = part.state_after(at).expect("computed");
+    let name = part.features()[at].name();
+    state.sketch(name).expect("the sketch").sketch.clone()
+}
+
+/// The name of the point of `sketch` at (x, y), other than the origin.
+fn point_at(sketch: &Sketch, x: f64, y: f64) -> Name {
+    sketch
+        .points()
+        .filter(|&(id, _)| id != sketch.origin())
+        .find(|(_, p)| p.position.dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
+        .map(|(_, p)| p.name.clone())
+        .expect("a point there")
+}
+
+#[test]
+fn converting_the_top_face_gives_its_outline_as_a_region_on_it() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face.clone()),
+        &[convert(vec![top_face], false)],
+    );
+    let sketch = solved_sketch(&block.part, at);
+    assert_eq!(sketch.entities().count(), 4);
+    // The origin and the four corners, each shared by the two sides that meet there.
+    assert_eq!(sketch.points().count(), 5);
+    assert!(
+        sketch
+            .entities()
+            .all(|(_, e)| e.derivation.is_some() && !e.construction)
+    );
+    point_at(&sketch, 20.0, 10.0);
+    let extruded = extrude_with(
+        &mut block.part,
+        at,
+        ExtrudeExtent::OneSide(EndCondition::Blind(2.0)),
+        false,
+    );
+    let state = block.part.state_after(extruded.expect("extrudes")).expect("computed");
+    let (low, high) = heights_of_last(state);
+    assert!(near(low, 5.0) && near(high, 7.0));
+}
+
+#[test]
+fn a_dimension_to_converted_geometry_follows_the_model() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::Base(BasePlane::Top),
+        &[convert(vec![top_face], true)],
+    );
+    // A point 5 to the right of the corner (20, 0) of the block.
+    let corner = point_at(&solved_sketch(&block.part, at), 20.0, 0.0);
+    let (dimensioned, _) = solved_sketch(&block.part, at)
+        .edit(&[
+            SketchEdit::AddPoint {
+                position: Vec3::new(24.0, 3.0, 0.0),
+            },
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Value(ValueConstraint::HorizontalDistance {
+                    a: SketchRef::Name(corner),
+                    b: created(0),
+                    value: 5.0,
+                }),
+            },
+        ])
+        .expect("solves");
+    let name = block.part.features()[at].name().clone();
+    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, dimensioned);
+    block.part.replace(at, Feature::Sketch(feature));
+    block.part.regenerate(at).expect("the sketch regenerates");
+    point_at(&solved_sketch(&block.part, at), 25.0, 3.0);
+    // The block grows to 30 wide: the corner moves, and the point with it.
+    let (wider, _) = block
+        .sketch
+        .edit(&[SketchEdit::SetValue {
+            constraint: SketchRef::Name(block.width.clone()),
+            value: 30.0,
+        }])
+        .expect("the new width solves");
+    let first = block.part.features()[0].name().clone();
+    let feature = SketchFeature::new(first, SketchPlacement::Base(BasePlane::Top), false, wider);
+    block.part.replace(0, Feature::Sketch(feature));
+    block.part.regenerate(0).expect("every feature regenerates");
+    let sketch = solved_sketch(&block.part, at);
+    point_at(&sketch, 30.0, 0.0);
+    point_at(&sketch, 35.0, 3.0);
+}
+
+#[test]
+fn a_derivation_whose_source_is_lost_fails_its_sketch() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::Base(BasePlane::Top),
+        &[convert(vec![top_face], true)],
+    );
+    block.part.suppress(1, true);
+    let (failed, error) = failure(&mut block.part, 1);
+    assert_eq!(failed, at);
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::Lost)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_derivation_takes_only_objects_with_geometry() {
+    let mut block = block();
+    let region = region_reference(&block.part, 0, 0);
+    let name = block.part.new_feature_name(Token::Sketch);
+    let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
+        .edit(&[convert(vec![region], true)])
+        .expect("the sketch solves");
+    let at = block.part.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        SketchPlacement::Base(BasePlane::Top),
+        false,
+        sketch,
+    )));
+    let (failed, error) = failure(&mut block.part, at);
+    assert_eq!(failed, at);
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_entity_of_another_sketch_is_projected_with_its_points() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let state = block.part.state_after(1).expect("computed");
+    let bottom = Reference::new(state, block.lines[0].clone()).expect("the line exists");
+    assert_eq!(bottom.kind(), EntityKind::SketchEntity);
+    let at = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face),
+        &[convert(vec![bottom], true)],
+    );
+    let sketch = solved_sketch(&block.part, at);
+    assert_eq!(sketch.entities().count(), 1);
+    let start = point_at(&sketch, 0.0, 0.0);
+    let NameBody::Created { role, sources, .. } = start.body() else {
+        panic!("a yielded point");
+    };
+    assert_eq!(*role, Token::Projected);
+    assert_eq!(sources[0].to_text(), "Sketch 1 / SketchPoint 1");
+    point_at(&sketch, 20.0, 0.0);
+}
+
+#[test]
+fn a_circular_edge_seen_edge_on_becomes_the_segment_it_covers() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let cylinder = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(4.0)),
+        false,
+    )
+    .expect("extrudes");
+    let top_face = face_reference(&part, cylinder, Token::End);
+    let at = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Front),
+        &[convert(vec![top_face], true)],
+    );
+    let sketch = solved_sketch(&part, at);
+    let (_, line) = sketch.entities().next().expect("the image of the rim");
+    let l = line.geometry.line();
+    let (a, b) = (sketch.point(l.start).position, sketch.point(l.end).position);
+    // On Front, x is the x of the world and y its z: the rim at height 4 covers x from −3 to 3.
+    assert!(near(a.x.min(b.x), -3.0) && near(a.x.max(b.x), 3.0) && near(a.y, 4.0) && near(b.y, 4.0));
 }
