@@ -1,5 +1,5 @@
 //! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges, the full check and the drawing of surfaces and worlds for the trace ([`TracedSurface`], [`TracedWorld`]).
+//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
 //! Deviation: what it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face
@@ -13,18 +13,20 @@
 //! documentation is called `bounding_box`, as in the geometry, because `box` is a reserved word of the language.
 
 mod check;
+mod mass;
 mod mesh;
 mod parallel;
 mod tessellate;
 mod traced;
 
 pub use check::DeepCheckError;
+pub use mass::MassProperties;
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};
-use pm_numerics::{Box3, Transform, Vec3};
+use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeRef, FaceRef, VertexRef, World};
 
@@ -72,6 +74,39 @@ pub trait AnalysisBodyRef {
     /// # Cost
     /// O(faces of the world) to find its faces, plus a box per face.
     fn bounding_box(self, frame: &Transform) -> Box3;
+
+    /// The volume, the centroid and the inertia tensor about the centroid (density 1) of a solid, by the divergence
+    /// theorem over its faces: per face over the triangulation of its region in the parameter plane on the exact
+    /// surface, corrected at every side on a lane to the curve of the lane, so that the result does not depend on how
+    /// the boundary is sampled. `target` bounds the error of the volume, in mm³; the integrals of the centroid and
+    /// the inertia are bounded alike in units of the box of the body (relative to its centre, lengths divided by its
+    /// diagonal L), so the centroid is good to about L · target / volume.
+    ///
+    /// # Preconditions
+    /// The body is a valid solid (its full check is empty); `target` > 0 and finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature of a triangle or a side needs more pieces than it may use
+    /// (a target near the rounding of the coordinates).
+    ///
+    /// # Cost
+    /// Per face the triangulation of its sampled boundary; per triangle and per side on a lane at least 225
+    /// evaluations of the surface with its first derivatives, more where the quadrature subdivides. The faces in
+    /// parallel.
+    fn mass_properties(self, target: f64) -> Result<MassProperties, SolveError>;
+
+    /// The area of the faces of a sheet or a solid, as for [`AnalysisBodyRef::mass_properties`]; `target` bounds
+    /// its error, in mm².
+    ///
+    /// # Preconditions
+    /// The body is valid; `target` > 0 and finite.
+    ///
+    /// # Errors
+    /// As for [`AnalysisBodyRef::mass_properties`].
+    ///
+    /// # Cost
+    /// As for [`AnalysisBodyRef::mass_properties`].
+    fn area(self, target: f64) -> Result<f64, SolveError>;
 }
 
 /// The extension of [`World`].
@@ -119,6 +154,14 @@ impl AnalysisVertexRef for VertexRef<'_> {
 impl AnalysisBodyRef for BodyRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
         self.faces().fold(Box3::empty(), |b, f| b.union(&f.bounding_box(frame)))
+    }
+
+    fn mass_properties(self, target: f64) -> Result<MassProperties, SolveError> {
+        mass::mass_properties(self, target)
+    }
+
+    fn area(self, target: f64) -> Result<f64, SolveError> {
+        mass::area(self, target)
     }
 }
 

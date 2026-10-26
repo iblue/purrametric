@@ -1,0 +1,215 @@
+//! The mass properties and the area of a body, by surface integrals face by face.
+//!
+//! The divergence theorem turns an integral over the body into one over its boundary: ∫ x^a y^b z^c dV is the
+//! integral over the faces of a polynomial times the normal out of the material. Over a face that is an integral over
+//! its region D in the parameter plane of its surface, with the area vector S_u × S_v (negated where (u, v) is
+//! mirrored, i.e. on an `Inward` face). D is integrated in two parts, on the exact surface, not on flat triangles:
+//!
+//! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the tessellation without
+//!    its refinement), each adaptive with the rule for triangles.
+//! 2. Per side of a triangle on a lane, the region between the side (a chord in the parameter plane) and the curve
+//!    of the lane, with sign: the map H(τ, s) = chord(τ) + s · (curve(τ) − chord(τ)) of the unit square, integrated
+//!    with its Jacobian H_s × H_τ, adaptive with the rule for rectangles. By Green's theorem that is the integral
+//!    over the region between chord and curve, positive where the curve bulges away from the face, also where the
+//!    curve crosses the chord.
+//!
+//! Sides that are not on lanes (seams, poles, the rectangle of a face without a bounding loop) are straight in the
+//! parameter plane and need no correction. The faces are integrated in parallel and summed in the order of their IDs.
+//!
+//! Deviation from the documented algorithm (the triangles alone, subdivided until each meets its share of the
+//! target): the polygons of the loops differ from the region by the sagitta of every chord, and subdividing the
+//! triangles does not change their union. A circle sampled in n chords lacks about (2π / n)² / 6 of its area; a
+//! relative target of 10⁻⁹ would need some 80,000 chords. With the correction of the sides the result is exact up to
+//! the quadrature at any sampling, so the boundary is sampled coarsely ([`MASS_BOUNDARY_ANGLE`]).
+//!
+//! The integrals of the mass properties are taken relative to the centre of the box of the body and in units of its
+//! diagonal: all ten of them are then of the size of the volume, so one target bounds them all, and the second
+//! moments of a body far from the origin do not lose their digits to the parallel-axis terms.
+//!
+//! Rejected: Green's theorem over the whole boundary of D (an inner integral along one parameter, an outer one
+//! along the loops). Exact as well, but it has to close the boundary of D across seams and poles and decide whether
+//! a face without a bounding loop covers the rest of a sphere or a torus a second time, all of which the
+//! triangulation already resolves in one place.
+
+use std::f64::consts::FRAC_PI_4;
+
+use pm_geometry::{PCurveEval, SurfaceEval};
+use pm_numerics::{Box2, Integrand, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef};
+use pm_trace::{Module, Span, Trace};
+
+use crate::AnalysisBodyRef;
+use crate::mesh::MeshQuality;
+use crate::parallel::map_slots;
+use crate::tessellate::PlaneRegion;
+
+/// The largest turn of the tangent between neighbouring sampled points of the boundary of a face for its mass
+/// properties: a circle in eight chords. Every sampling gives the same result within the target thanks to the
+/// correction of the sides; a coarser one means fewer triangles and sides, but each side then spans more of its curve
+/// and needs more cells. An eighth of a turn keeps the integrand between chord and curve nearly polynomial, so that a
+/// cell or two of the rule for rectangles resolve it. Depends on nothing else.
+const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
+
+/// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
+const MOMENTS: usize = 10;
+
+/// The volume, the centroid and the inertia of a solid of density 1.
+///
+/// Invariants: `volume` > 0; `inertia` is symmetric. Established by [`AnalysisBodyRef::mass_properties`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MassProperties {
+    /// The volume, in mm³.
+    pub volume: f64,
+    /// The centroid.
+    pub centroid: Vec3,
+    /// The inertia tensor about the centroid, for density 1, in mm⁵.
+    pub inertia: Mat3,
+}
+
+/// See [`AnalysisBodyRef::mass_properties`].
+pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProperties, SolveError> {
+    assert!(
+        body.kind() == BodyKind::Solid,
+        "mass properties are those of a solid, {:?} is a sheet",
+        body.name()
+    );
+    assert!(
+        target > 0.0 && target.is_finite(),
+        "the target of the mass properties is positive, got {target}"
+    );
+    Trace::span(Span::MassProperties, Module::Analysis, || {
+        let bounds = body.bounding_box(&Transform::IDENTITY);
+        let (centre, size) = (bounds.center(), bounds.diagonal());
+        let unit = 1.0 / size;
+        let m = surface_integral(body, size, target * unit * unit * unit, |p, n| {
+            moments((p - centre) * unit, n * (unit * unit))
+        })?;
+        let volume = m[0];
+        assert!(
+            volume > 0.0,
+            "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
+            body.name()
+        );
+        let c = Vec3::new(m[1], m[2], m[3]) * (1.0 / volume);
+        // The second moments about the centroid, in units of the box: S − V · c cᵀ.
+        let central = |s: f64, a: f64, b: f64| s - volume * a * b;
+        let (xx, yy, zz) = (
+            central(m[4], c.x, c.x),
+            central(m[5], c.y, c.y),
+            central(m[6], c.z, c.z),
+        );
+        let (xy, yz, zx) = (
+            central(m[7], c.x, c.y),
+            central(m[8], c.y, c.z),
+            central(m[9], c.z, c.x),
+        );
+        let inertia = Mat3::from_rows(
+            Vec3::new(yy + zz, -xy, -zx),
+            Vec3::new(-xy, zz + xx, -yz),
+            Vec3::new(-zx, -yz, xx + yy),
+        );
+        let size2 = size * size;
+        Ok(MassProperties {
+            volume: volume * size2 * size,
+            centroid: centre + c * size,
+            inertia: inertia * (size2 * size2 * size),
+        })
+    })
+}
+
+/// See [`AnalysisBodyRef::area`].
+pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
+    assert!(
+        target > 0.0 && target.is_finite(),
+        "the target of the area is positive, got {target}"
+    );
+    Trace::span(Span::MassProperties, Module::Analysis, || {
+        let size = body.bounding_box(&Transform::IDENTITY).diagonal();
+        surface_integral(body, size, target, |_, n| n.length())
+    })
+}
+
+/// The integrands of the volume and the moments at the point `p` of the boundary with the area vector `n` out of
+/// the material, by the divergence theorem: V = ∮ p·n / 3, ∫ x dV = ∮ x² n_x / 2, ∫ x² dV = ∮ x³ n_x / 3,
+/// ∫ x y dV = ∮ x² y n_x / 2, and so on cyclically.
+fn moments(p: Vec3, n: Vec3) -> [f64; MOMENTS] {
+    let (x, y, z) = (p.x, p.y, p.z);
+    [
+        p.dot(n) / 3.0,
+        x * x * n.x / 2.0,
+        y * y * n.y / 2.0,
+        z * z * n.z / 2.0,
+        x * x * x * n.x / 3.0,
+        y * y * y * n.y / 3.0,
+        z * z * z * n.z / 3.0,
+        x * x * y * n.x / 2.0,
+        y * y * z * n.y / 2.0,
+        z * z * x * n.z / 2.0,
+    ]
+}
+
+/// The integral of `g(point, area vector)` over the faces of `body`, the area vector out of the material; the
+/// boundaries sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], the target shared
+/// equally by the faces.
+fn surface_integral<T: Integrand + Send>(
+    body: BodyRef<'_>,
+    chord: f64,
+    target: f64,
+    g: impl Fn(Vec3, Vec3) -> T + Sync,
+) -> Result<T, SolveError> {
+    let world = body.world();
+    let mut faces: Vec<FaceId> = body.faces().map(|f| f.id()).collect();
+    faces.sort();
+    assert!(!faces.is_empty(), "the body {:?} has faces", body.name());
+    let quality = MeshQuality::new(chord, MASS_BOUNDARY_ANGLE);
+    let share = target / faces.len() as f64;
+    let parts = map_slots(Module::Analysis, &faces, |&f| {
+        let face = world.face(f);
+        face_integral(face, &PlaneRegion::new(face, quality), share, &g)
+    });
+    parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
+}
+
+/// The integral of `g` over one face: its triangles and the corrections of its sides on lanes (see the module
+/// documentation), the target shared equally by them.
+fn face_integral<T: Integrand>(
+    face: FaceRef<'_>,
+    region: &PlaneRegion<'_>,
+    target: f64,
+    g: &impl Fn(Vec3, Vec3) -> T,
+) -> Result<T, SolveError> {
+    let surface = face.surface();
+    let sign = if face.is_uv_mirrored() { -1.0 } else { 1.0 };
+    let at = |uv: Vec2| {
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
+    };
+    let sides = region.lane_sides();
+    let share = target / (region.triangle_count() + sides.len()) as f64;
+    let mut sum = T::ZERO;
+    for [a, b, c] in region.triangles() {
+        sum = sum.plus(Quadrature::integrate_triangle(
+            |u, v| at(Vec2::new(u, v)),
+            a,
+            b,
+            c,
+            share,
+        )?);
+    }
+    let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    for side in &sides {
+        let pcurve = side.lane.pcurve();
+        let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
+        let (start, chord) = (side.uv.0, side.uv.1 - side.uv.0);
+        let between = |tau: f64, s: f64| {
+            let d = pcurve.derivatives(t0 + tau * dt, 1);
+            let line = start + chord * tau;
+            let across = d.at(0) + side.shift - line;
+            let along = chord + (d.at(1) * dt - chord) * s;
+            at(line + across * s).times(across.cross(along))
+        };
+        sum = sum.plus(Quadrature::integrate_2d(between, square, share)?);
+    }
+    Ok(sum)
+}

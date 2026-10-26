@@ -8,7 +8,7 @@ use pm_arena::Id;
 use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
-use pm_topology::{BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
+use pm_topology::{BodyId, BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
 use pm_trace::{DrawnShape, RenderedValue, TopologyKind, TraceShape, TraceValue};
 
 use crate::prelude::*;
@@ -305,10 +305,9 @@ fn a_whole_sphere_and_a_cap() {
     );
 }
 
-#[test]
-fn a_square_with_a_hole() {
-    let mut world = World::new();
-    let shell = sheet(&mut world, 5);
+/// A square of side 4 in the plane z = 0 as a sheet, with a circular hole of radius 1 in its middle.
+fn square_with_a_hole(world: &mut World) -> FaceId {
+    let shell = sheet(world, 5);
     let corners = [
         Vec3::ZERO,
         Vec3::new(4.0, 0.0, 0.0),
@@ -356,7 +355,14 @@ fn a_square_with_a_hole() {
     let plane = Surface::Plane(Plane::new(frame(0.0)));
     let loops = vec![LoopSpec { lanes: outer }, LoopSpec { lanes: hole }];
     let face = world.add_face(shell, plane, Facing::Outward, name(14), None, loops);
-    name_all(&mut world);
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_square_with_a_hole() {
+    let mut world = World::new();
+    let face = square_with_a_hole(&mut world);
     let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
     check_orientation(&mesh);
     let area: f64 = mesh
@@ -620,4 +626,258 @@ fn some_faces_of_a_world_draw_with_their_edges_and_vertices() {
     let value = TracedWorld::faces(world, vec![a]);
     assert_eq!(value.describe(), "of a world: 1 faces, 4 edges, 4 vertices");
     assert_eq!(drawn(&value).len(), 1 + 4 + 4);
+}
+
+/// The corners of the six faces of a box from its corners 0 to 7 (bit 0 for x, bit 1 for y, bit 2 for z),
+/// counterclockwise seen from outside.
+const BOX_FACES: [[usize; 4]; 6] = [
+    [0, 2, 3, 1],
+    [4, 5, 7, 6],
+    [0, 1, 5, 4],
+    [2, 6, 7, 3],
+    [0, 4, 6, 2],
+    [1, 3, 7, 5],
+];
+
+/// A box from `min` with the sides `size` as faces of `shell`, each on a plane whose normal points out of the box;
+/// with `cavity` the faces are turned to the inside, a hole in a solid.
+fn add_box(world: &mut World, shell: ShellId, min: Vec3, size: Vec3, cavity: bool) {
+    let corner = |i: usize| {
+        let pick = |bit: usize, side: f64| if i & bit == 0 { 0.0 } else { side };
+        min + Vec3::new(pick(1, size.x), pick(2, size.y), pick(4, size.z))
+    };
+    let vertices: Vec<_> = (0..8).map(|i| world.add_vertex(corner(i), None, None)).collect();
+    let mut edges = std::collections::BTreeMap::new();
+    for (k, corners) in BOX_FACES.iter().enumerate() {
+        let mut corners = *corners;
+        if cavity {
+            corners.reverse();
+        }
+        let o = corner(corners[0]);
+        let (along, across) = (corner(corners[1]) - o, corner(corners[3]) - o);
+        let frame = Frame::new(o, along.cross(across), along).expect("the sides of a face are not parallel");
+        let uv = |p: Vec3| Vec2::new((p - o).dot(frame.x()), (p - o).dot(frame.y()));
+        let mut lanes = Vec::new();
+        for i in 0..4 {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let (s, e) = (a.min(b), a.max(b));
+            let d = corner(e) - corner(s);
+            let length = d.length();
+            let edge = *edges.entry((s, e)).or_insert_with(|| {
+                world.add_edge(
+                    Curve::Line(Line::new(corner(s), d * (1.0 / length))),
+                    0.0,
+                    length,
+                    Some(vertices[s]),
+                    Some(vertices[e]),
+                    None,
+                    None,
+                )
+            });
+            lanes.push(LaneSpec {
+                edge,
+                direction: if a == s { Direction::Along } else { Direction::Against },
+                pcurve: PCurve::Line2(Line2::new(
+                    uv(corner(s)),
+                    (uv(corner(e)) - uv(corner(s))) * (1.0 / length),
+                )),
+            });
+        }
+        let plane = Surface::Plane(Plane::new(frame));
+        world.add_face(
+            shell,
+            plane,
+            Facing::Outward,
+            name(20 + k as u32),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    }
+}
+
+/// A solid box from `min` with the sides `size`.
+fn solid_box(world: &mut World, min: Vec3, size: Vec3) -> (BodyId, ShellId) {
+    let body = world.add_body(BodyKind::Solid, name(6));
+    let shell = world.add_shell(body);
+    add_box(world, shell, min, size, false);
+    (body, shell)
+}
+
+/// A solid cylinder of radius `r` from z = 0 to z = `h` about the z axis: a mantle with two rings, the bottom an
+/// `Inward` face on the plane z = 0 (whose normal points up), the top an `Outward` one.
+fn solid_cylinder(world: &mut World, r: f64, h: f64) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(7));
+    let shell = world.add_shell(body);
+    let ring = |world: &mut World, z: f64| {
+        world.add_edge(
+            Curve::Circle(Circle::new(frame(z), r)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let (bottom, top) = (ring(world, 0.0), ring(world, h));
+    let one = |edge, direction, pcurve| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    };
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let disk = || {
+        PCurve::Circle2(pm_geometry::Circle2::new(
+            pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            r,
+        ))
+    };
+    let mantle = Surface::Cylinder(Cylinder::new(frame(0.0), r));
+    let loops = vec![
+        one(bottom, Direction::Along, rim(0.0)),
+        one(top, Direction::Against, rim(h)),
+    ];
+    world.add_face(shell, mantle, Facing::Outward, name(30), None, loops);
+    let plane = |z: f64| Surface::Plane(Plane::new(frame(z)));
+    let loops = vec![one(bottom, Direction::Against, disk())];
+    world.add_face(shell, plane(0.0), Facing::Inward, name(31), None, loops);
+    let loops = vec![one(top, Direction::Along, disk())];
+    world.add_face(shell, plane(h), Facing::Outward, name(32), None, loops);
+    body
+}
+
+/// A solid ball: one face on a whole sphere, without loops.
+fn solid_ball(world: &mut World, centre: Vec3, r: f64) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(8));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(centre, Vec3::new(0.3, -0.2, 1.0), Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(Sphere::new(frame, r));
+    world.add_face(shell, sphere, Facing::Outward, name(33), None, vec![]);
+    body
+}
+
+/// The diagonal inertia tensor with these entries.
+fn diagonal(xx: f64, yy: f64, zz: f64) -> pm_numerics::Mat3 {
+    pm_numerics::Mat3::from_rows(
+        Vec3::new(xx, 0.0, 0.0),
+        Vec3::new(0.0, yy, 0.0),
+        Vec3::new(0.0, 0.0, zz),
+    )
+}
+
+/// Checks the mass properties of `body`, computed with the relative target `relative` of `volume`, against the
+/// exact values: the volume within the target, the centroid and the inertia within the target scaled to them.
+fn check_masses(world: &World, body: BodyId, volume: f64, centroid: Vec3, inertia: pm_numerics::Mat3) {
+    let target = MASS_TARGET * volume;
+    let m = world.body(body).mass_properties(target).expect("converges");
+    assert!(
+        (m.volume - volume).abs() <= target,
+        "volume {} instead of {volume}",
+        m.volume
+    );
+    let size = world.body(body).bounding_box(&Transform::IDENTITY).diagonal();
+    assert!(
+        m.centroid.dist(centroid) <= size * MASS_TARGET * 10.0,
+        "centroid {:?} instead of {centroid:?}",
+        m.centroid
+    );
+    let scale = inertia.values.iter().fold(0.0, |s: f64, x| s.max(x.abs()));
+    for (got, want) in m.inertia.values.iter().zip(inertia.values) {
+        assert!(
+            (got - want).abs() <= scale * MASS_TARGET * 100.0,
+            "inertia {:?} instead of {inertia:?}",
+            m.inertia
+        );
+    }
+}
+
+/// The relative target of the tests of the mass properties, as the part tests use it.
+const MASS_TARGET: f64 = 1e-9;
+
+#[test]
+fn a_box_has_the_volume_centroid_and_inertia_of_a_box() {
+    let mut world = World::new();
+    let (min, size) = (Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let (body, _) = solid_box(&mut world, min, size);
+    let v = size.x * size.y * size.z;
+    let (a, b, c) = (size.x * size.x, size.y * size.y, size.z * size.z);
+    let inertia = diagonal(v * (b + c) / 12.0, v * (c + a) / 12.0, v * (a + b) / 12.0);
+    check_masses(&world, body, v, min + size * 0.5, inertia);
+    let area = world.body(body).area(1e-9).expect("converges");
+    assert!((area - 2.0 * (6.0 + 12.0 + 8.0)).abs() <= 1e-9);
+}
+
+#[test]
+fn a_cavity_is_left_out() {
+    let mut world = World::new();
+    let (body, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+    let cavity = world.add_shell(body);
+    let (min, size) = (Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 2.0, 1.0));
+    add_box(&mut world, cavity, min, size, true);
+    let (outer, inner) = (64.0, 2.0);
+    let centroid = (Vec3::new(2.0, 2.0, 2.0) * outer - (min + size * 0.5) * inner) * (1.0 / (outer - inner));
+    let m = world
+        .body(body)
+        .mass_properties(MASS_TARGET * outer)
+        .expect("converges");
+    assert!((m.volume - (outer - inner)).abs() <= MASS_TARGET * outer);
+    assert!(m.centroid.dist(centroid) <= 1e-8);
+    let area = world.body(body).area(1e-9).expect("converges");
+    assert!((area - (96.0 + 10.0)).abs() <= 1e-9);
+}
+
+#[test]
+fn a_cylinder_is_exact_despite_its_coarsely_sampled_circles() {
+    let mut world = World::new();
+    let (r, h) = (2.0, 3.0);
+    let body = solid_cylinder(&mut world, r, h);
+    let v = std::f64::consts::PI * r * r * h;
+    let side = v * (3.0 * r * r + h * h) / 12.0;
+    check_masses(
+        &world,
+        body,
+        v,
+        Vec3::new(0.0, 0.0, h / 2.0),
+        diagonal(side, side, v * r * r / 2.0),
+    );
+    let area = world.body(body).area(1e-9).expect("converges");
+    let exact = TAU * r * h + TAU * r * r;
+    assert!((area - exact).abs() <= 1e-9, "area {area} instead of {exact}");
+}
+
+#[test]
+fn a_ball_without_loops_is_the_whole_sphere() {
+    let mut world = World::new();
+    let (centre, r) = (Vec3::new(0.5, 1.0, -1.0), 1.5);
+    let body = solid_ball(&mut world, centre, r);
+    let v = 4.0 / 3.0 * std::f64::consts::PI * r * r * r;
+    let i = 0.4 * v * r * r;
+    check_masses(&world, body, v, centre, diagonal(i, i, i));
+    let area = world.body(body).area(1e-9).expect("converges");
+    assert!((area - 2.0 * TAU * r * r).abs() <= 1e-9);
+}
+
+#[test]
+fn the_area_of_sheets_with_holes_and_seams() {
+    let mut world = World::new();
+    let face = square_with_a_hole(&mut world);
+    let body = world.face(face).body().id();
+    let area = world.body(body).area(1e-10).expect("converges");
+    assert!((area - (16.0 - std::f64::consts::PI)).abs() <= 1e-10, "area {area}");
+    let mut world = World::new();
+    let face = mantle(&mut world, 1.0);
+    let body = world.face(face).body().id();
+    let area = world.body(body).area(1e-10).expect("converges");
+    assert!((area - TAU * 2.0 * 3.0).abs() <= 1e-10, "area {area}");
+}
+
+#[test]
+#[should_panic(expected = "is a sheet")]
+fn a_sheet_has_no_mass_properties() {
+    let mut world = World::new();
+    let face = square(&mut world, 1.0, Facing::Outward);
+    let body = world.face(face).body().id();
+    let _ = world.body(body).mass_properties(1e-9);
 }

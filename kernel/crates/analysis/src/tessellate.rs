@@ -17,7 +17,8 @@
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
 //! Steps 3 and 4 also mesh a rectangle of a surface without a face ([`mesh_patch`]), for drawing a surface in the
-//! trace: the same refinement with the normal of the surface instead of that of a face.
+//! trace: the same refinement with the normal of the surface instead of that of a face. Steps 1 and 2 and the
+//! triangulation of step 3 also serve the mass properties ([`PlaneRegion`]).
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
@@ -134,154 +135,265 @@ struct Chain {
 /// See the module documentation.
 ///
 /// # Preconditions
-/// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding loop lies
-/// on a surface bounded in its non-periodic directions.
+/// As for [`PlaneRegion::new`].
 ///
 /// # Cost
 /// O(points · log points) for the triangulation and the refinement; allocations per face, none per point beyond the
 /// growth of the buffers.
 pub(crate) fn tessellate(face: FaceRef<'_>, quality: MeshQuality) -> FaceMesh {
-    let floor = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
-    let mut chord = quality.chord();
-    loop {
-        match attempt(face, quality, chord) {
-            Ok(mesh) => return mesh,
-            Err(TriangulationError::Crossing) => {
-                // The polylines of two loops cross because the loops lie closer than the chord: sample the
-                // boundary finer. Below half the minimum size the loops of a valid face cannot cross.
-                assert!(chord > floor, "the loops of {:?} cross", face.name());
-                chord /= 2.0;
+    PlaneRegion::new(face, quality).mesh(quality)
+}
+
+/// A face in the parameter plane of its surface: its lanes sampled (step 1), the chains of its loops closed into
+/// polygons (step 2) and their triangulation (step 3) before the refinement. The mesh refines it; the mass properties
+/// integrate over its triangles and correct its sides on lanes to the curves of the lanes.
+///
+/// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
+/// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`. Established
+/// by [`PlaneRegion::new`].
+pub(crate) struct PlaneRegion<'w> {
+    face: FaceRef<'w>,
+    lanes: Vec<LanePoints<'w>>,
+    chains: Vec<Chain>,
+    places: Vec<Vec<(usize, usize)>>,
+    tri: Triangulation,
+}
+
+/// A side of the triangulation of a [`PlaneRegion`] that lies on a lane: the chord from `uv.0` to `uv.1`, whose
+/// curve in the parameter plane runs from the parameter `t.0` to `t.1` of the lane, shifted by `shift` (periods, so
+/// that it meets the chord at `uv.0`). The face lies left of the chord in that direction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LaneSide<'w> {
+    pub(crate) lane: LaneRef<'w>,
+    pub(crate) t: (f64, f64),
+    pub(crate) uv: (Vec2, Vec2),
+    pub(crate) shift: Vec2,
+}
+
+impl<'w> PlaneRegion<'w> {
+    /// The region of `face`, its lanes sampled to `quality`; where the polygons of two loops cross because the
+    /// loops lie closer than the chord, the boundary is sampled finer until they do not.
+    ///
+    /// # Preconditions
+    /// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding
+    /// loop lies on a surface bounded in its non-periodic directions; the loops of the face lie in one copy of the
+    /// parameter plane in the direction they do not wind in.
+    ///
+    /// # Cost
+    /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
+    pub(crate) fn new(face: FaceRef<'w>, quality: MeshQuality) -> PlaneRegion<'w> {
+        let floor = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+        let mut chord = quality.chord();
+        loop {
+            match PlaneRegion::attempt(face, quality, chord) {
+                Ok(region) => return region,
+                Err(TriangulationError::Crossing) => {
+                    // The polylines of two loops cross because the loops lie closer than the chord: sample the
+                    // boundary finer. Below half the minimum size the loops of a valid face cannot cross.
+                    assert!(chord > floor, "the loops of {:?} cross", face.name());
+                    chord /= 2.0;
+                }
             }
+        }
+    }
+
+    /// One region with the boundary sampled at `boundary_chord`.
+    fn attempt(
+        face: FaceRef<'w>,
+        quality: MeshQuality,
+        boundary_chord: f64,
+    ) -> Result<PlaneRegion<'w>, TriangulationError> {
+        let surface = face.surface();
+        let periods = surface.periods();
+        let mirrored = face.is_uv_mirrored();
+        let mut lanes: Vec<LanePoints<'_>> = Vec::new();
+        let mut loops: Vec<Vec<usize>> = Vec::new();
+        for lp in face.loops() {
+            let mut in_order: Vec<LaneRef<'_>> = lp.lanes().collect();
+            if mirrored {
+                in_order.reverse();
+            }
+            let mut indices = Vec::new();
+            for lane in in_order {
+                let e = lane.edge();
+                let mut ts = e.curve().sample(e.t0(), e.t1(), boundary_chord, Some(quality.angle()));
+                let (s, t) = lane.uv_range();
+                if s > t {
+                    ts.reverse();
+                }
+                indices.push(lanes.len());
+                lanes.push(LanePoints { lane, ts });
+            }
+            loops.push(indices);
+        }
+        // The windings of the loops along the chains as run here (reversed on a mirrored face), and the periodic
+        // direction of the strip.
+        let windings: Vec<(i32, i32)> = face
+            .loops()
+            .map(|lp| {
+                let (u, v) = lp.winding();
+                if mirrored { (-u, -v) } else { (u, v) }
+            })
+            .collect();
+        let strip = windings
+            .iter()
+            .find(|w| **w != (0, 0))
+            .map(|w| if w.0 != 0 { 0 } else { 1 });
+        if let Some(d) = strip {
+            assert!(
+                windings.iter().all(|w| (if d == 0 { w.1 } else { w.0 }) == 0),
+                "the loops of {:?} wind in at most one direction",
+                face.name()
+            );
+        }
+        let seam = strip.map(|d| {
+            let first = loops[windings.iter().position(|w| *w != (0, 0)).expect("a winding loop")][0];
+            let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
+            (d, uv.component(d), period(periods, d))
+        });
+        if let Some((d, a, p)) = seam {
+            for (l, w) in loops.iter().zip(&windings) {
+                if *w != (0, 0) {
+                    put_point_on_seam(&mut lanes, l, d, a, p);
+                }
+            }
+        }
+        let mut chains: Vec<Chain> = loops
+            .iter()
+            .zip(&windings)
+            .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
+            .collect();
+        if let Some((d, a, p)) = seam {
+            for c in chains.iter_mut().filter(|c| c.winding != 0) {
+                rotate_to_seam(c, d, a, p);
+            }
+        }
+        let (polygons, places) = polygons(face, &chains, seam);
+        let tri = Triangulation::new(&polygons)?;
+        Ok(PlaneRegion {
+            face,
+            lanes,
+            chains,
+            places,
+            tri,
+        })
+    }
+
+    /// The triangles in the parameter plane, each as its three corners in (u, v), counterclockwise.
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec2; 3]> + '_ {
+        self.tri
+            .triangles()
+            .map(|t| self.tri.corners(t).map(|v| self.tri.point(v)))
+    }
+
+    /// The number of triangles.
+    pub(crate) fn triangle_count(&self) -> usize {
+        self.tri.triangles().count()
+    }
+
+    /// The sides of the triangulation on lanes, one per pair of neighbouring sampled points of every lane.
+    pub(crate) fn lane_sides(&self) -> Vec<LaneSide<'w>> {
+        let mut sides = Vec::new();
+        for (k, chain) in self.chains.iter().enumerate() {
+            for (lane_index, params) in &chain.places {
+                let lp = &self.lanes[*lane_index];
+                for j in 0..params.len() - 1 {
+                    // A point on the seam inside the lane has two chain indices; the side uses the one next to the
+                    // other end, as the polygon does.
+                    let (a, b) = params[j]
+                        .iter()
+                        .find_map(|&a| params[j + 1].iter().find(|&&b| b == a + 1).map(|&b| (a, b)))
+                        .expect("neighbouring points of a lane are neighbours in its chain");
+                    let uv = (self.uv_of(k, a), self.uv_of(k, b));
+                    let t = (lp.ts[j], lp.ts[j + 1]);
+                    sides.push(LaneSide {
+                        lane: lp.lane,
+                        t,
+                        uv,
+                        shift: uv.0 - lp.lane.pcurve().eval(t.0),
+                    });
+                }
+            }
+        }
+        sides
+    }
+
+    /// The (u, v) of the point `index` of chain `chain` in the triangulation, shifted by periods as its polygon is.
+    fn uv_of(&self, chain: usize, index: usize) -> Vec2 {
+        self.tri.point(vertex_of(&self.tri, &self.places, chain, index))
+    }
+
+    /// Steps 3 (refinement) and 4: the mesh of the face.
+    fn mesh(self, quality: MeshQuality) -> FaceMesh {
+        let PlaneRegion {
+            face,
+            lanes,
+            chains,
+            places,
+            mut tri,
+        } = self;
+        let mirrored = face.is_uv_mirrored();
+        let mut uvs: Vec<Vec2> = tri.points().to_vec();
+        let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
+        let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
+        refine(&face, quality, &mut tri, &mut uvs, &mut points, &mut normals);
+        let vertex_of = |chain: usize, index: usize| vertex_of(&tri, &places, chain, index);
+        let mut triangles = Vec::new();
+        let mut side_normals = Vec::new();
+        for t in tri.triangles() {
+            let [a, b, c] = tri.corners(t);
+            let corners = if mirrored { [a, c, b] } else { [a, b, c] };
+            for i in 0..3 {
+                let (x, y) = (corners[i], corners[(i + 1) % 3]);
+                side_normals.push(face.normal((uvs[x as usize] + uvs[y as usize]) * 0.5));
+            }
+            triangles.extend_from_slice(&corners);
+        }
+        let mut edges = Vec::with_capacity(lanes.len());
+        let mut vertices = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (k, chain) in chains.iter().enumerate() {
+            for (lane_index, params) in &chain.places {
+                let lp = &lanes[*lane_index];
+                let mut flat: Vec<(u32, f64)> = Vec::new();
+                for (j, list) in params.iter().enumerate() {
+                    for &index in list {
+                        flat.push((vertex_of(k, index), lp.ts[j]));
+                    }
+                }
+                let (start, _) = lp.lane.range();
+                let (s, _) = lp.lane.uv_range();
+                if s != start {
+                    flat.reverse();
+                }
+                edges.push(mesh_edge(lp.lane, &flat));
+                if let Some(v) = lp.lane.start_vertex()
+                    && seen.insert(v.id())
+                {
+                    vertices.push(MeshVertex {
+                        vertex: v.id(),
+                        index: flat[0].0,
+                    });
+                }
+            }
+        }
+        FaceMesh {
+            face: face.id(),
+            points,
+            normals,
+            uvs,
+            triangles,
+            side_normals,
+            edges,
+            vertices,
         }
     }
 }
 
-/// One tessellation with the boundary sampled at `boundary_chord`.
-fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Result<FaceMesh, TriangulationError> {
-    let surface = face.surface();
-    let periods = surface.periods();
-    let mirrored = face.is_uv_mirrored();
-    let mut lanes: Vec<LanePoints<'_>> = Vec::new();
-    let mut loops: Vec<Vec<usize>> = Vec::new();
-    for lp in face.loops() {
-        let mut in_order: Vec<LaneRef<'_>> = lp.lanes().collect();
-        if mirrored {
-            in_order.reverse();
-        }
-        let mut indices = Vec::new();
-        for lane in in_order {
-            let e = lane.edge();
-            let mut ts = e.curve().sample(e.t0(), e.t1(), boundary_chord, Some(quality.angle()));
-            let (s, t) = lane.uv_range();
-            if s > t {
-                ts.reverse();
-            }
-            indices.push(lanes.len());
-            lanes.push(LanePoints { lane, ts });
-        }
-        loops.push(indices);
-    }
-    // The windings of the loops along the chains as run here (reversed on a mirrored face), and the periodic
-    // direction of the strip.
-    let windings: Vec<(i32, i32)> = face
-        .loops()
-        .map(|lp| {
-            let (u, v) = lp.winding();
-            if mirrored { (-u, -v) } else { (u, v) }
-        })
-        .collect();
-    let strip = windings
-        .iter()
-        .find(|w| **w != (0, 0))
-        .map(|w| if w.0 != 0 { 0 } else { 1 });
-    if let Some(d) = strip {
-        assert!(
-            windings.iter().all(|w| (if d == 0 { w.1 } else { w.0 }) == 0),
-            "the loops of {:?} wind in at most one direction",
-            face.name()
-        );
-    }
-    let seam = strip.map(|d| {
-        let first = loops[windings.iter().position(|w| *w != (0, 0)).expect("a winding loop")][0];
-        let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
-        (d, uv.component(d), period(periods, d))
-    });
-    if let Some((d, a, p)) = seam {
-        for (l, w) in loops.iter().zip(&windings) {
-            if *w != (0, 0) {
-                put_point_on_seam(&mut lanes, l, d, a, p);
-            }
-        }
-    }
-    let mut chains: Vec<Chain> = loops
-        .iter()
-        .zip(&windings)
-        .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
-        .collect();
-    if let Some((d, a, p)) = seam {
-        for c in chains.iter_mut().filter(|c| c.winding != 0) {
-            rotate_to_seam(c, d, a, p);
-        }
-    }
-    let (polygons, places) = polygons(face, &chains, seam);
-    let mut tri = Triangulation::new(&polygons)?;
-    let mut uvs: Vec<Vec2> = tri.points().to_vec();
-    let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
-    let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-    refine(&face, quality, &mut tri, &mut uvs, &mut points, &mut normals);
-    let vertex_of = |chain: usize, index: usize| {
-        let (polygon, position) = places[chain][index];
-        tri.input_vertices()[polygon][position]
-    };
-    let mut triangles = Vec::new();
-    let mut side_normals = Vec::new();
-    for t in tri.triangles() {
-        let [a, b, c] = tri.corners(t);
-        let corners = if mirrored { [a, c, b] } else { [a, b, c] };
-        for i in 0..3 {
-            let (x, y) = (corners[i], corners[(i + 1) % 3]);
-            side_normals.push(face.normal((uvs[x as usize] + uvs[y as usize]) * 0.5));
-        }
-        triangles.extend_from_slice(&corners);
-    }
-    let mut edges = Vec::with_capacity(lanes.len());
-    let mut vertices = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (k, chain) in chains.iter().enumerate() {
-        for (lane_index, params) in &chain.places {
-            let lp = &lanes[*lane_index];
-            let mut flat: Vec<(u32, f64)> = Vec::new();
-            for (j, list) in params.iter().enumerate() {
-                for &index in list {
-                    flat.push((vertex_of(k, index), lp.ts[j]));
-                }
-            }
-            let (start, _) = lp.lane.range();
-            let (s, _) = lp.lane.uv_range();
-            if s != start {
-                flat.reverse();
-            }
-            edges.push(mesh_edge(lp.lane, &flat));
-            if let Some(v) = lp.lane.start_vertex()
-                && seen.insert(v.id())
-            {
-                vertices.push(MeshVertex {
-                    vertex: v.id(),
-                    index: flat[0].0,
-                });
-            }
-        }
-    }
-    Ok(FaceMesh {
-        face: face.id(),
-        points,
-        normals,
-        uvs,
-        triangles,
-        side_normals,
-        edges,
-        vertices,
-    })
+/// The vertex of `tri` at the point `index` of chain `chain`, by the places of the chains in the polygons.
+fn vertex_of(tri: &Triangulation, places: &[Vec<(usize, usize)>], chain: usize, index: usize) -> u32 {
+    let (polygon, position) = places[chain][index];
+    tri.input_vertices()[polygon][position]
 }
 
 /// The period along `d`.

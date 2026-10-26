@@ -58,7 +58,7 @@ pub use math::{
     acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };
 pub use matrix3::Mat3;
-pub use quadrature::{QUADRATURE_MAX_INTERVALS, Quadrature};
+pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use sets::DisjointSets;
 pub use solve::{

@@ -1,6 +1,6 @@
 [package]
 name = "pm-analysis"
-description = "Evaluation of a world that only reads it: tessellation, bounding boxes, polylines and the full check"
+description = "Evaluation of a world that only reads it: tessellation, boxes, polylines, mass properties and the full check"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

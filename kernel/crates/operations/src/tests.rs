@@ -207,6 +207,9 @@ fn downwards_the_caps_swap_and_the_box_is_still_closed_outwards() {
     }
     world.remove_body(profile);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let masses = pm_analysis::prelude::AnalysisBodyRef::mass_properties(world.body(solid), 1e-9).expect("converges");
+    assert!((masses.volume - 24.0).abs() <= 1e-9, "a sheared box keeps its volume");
+    assert!(masses.centroid.dist(center) <= 1e-9);
 }
 
 #[test]
@@ -383,6 +386,14 @@ fn a_rectangle_with_a_circle_from_profile_to_mesh() {
         (volume - exact).abs() < 0.01 * exact,
         "the mesh encloses the solid: {volume} against {exact}"
     );
+    // The mass properties are exact where the mesh is only close.
+    let target = 1e-9 * exact;
+    let masses = world.body(solid).mass_properties(target).expect("converges");
+    assert!((masses.volume - exact).abs() <= target, "volume {}", masses.volume);
+    assert!(masses.centroid.dist(Vec3::new(2.0, 1.0, 1.5)) <= 1e-8);
+    let area = world.body(solid).area(1e-9).expect("converges");
+    let exact_area = 2.0 * (8.0 - PI * 0.25) + 3.0 * (2.0 * (4.0 + 2.0) + TAU * 0.5);
+    assert!((area - exact_area).abs() <= 1e-9, "area {area} against {exact_area}");
     let again = Tessellation::new(&world, quality);
     for face in world.body(solid).faces() {
         assert_eq!(again.face(face.id()), tessellation.face(face.id()), "deterministic");
