@@ -449,9 +449,7 @@ fn polygons(
         if area > 0.0 {
             outer = true;
         } else {
-            for &q in &pts {
-                holes = holes.union(&pm_numerics::Box2::new(q, q));
-            }
+            holes = holes.union(&pm_numerics::Box2::from_points(pts.iter().copied()));
         }
         let polygon = polygons.len();
         for (i, place) in places[k].iter_mut().enumerate() {

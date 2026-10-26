@@ -11,7 +11,7 @@
 //! triangulation lies in a plane without units; whoever calls it (e.g. a tessellation in the parameter plane of a
 //! surface) decides what is fine enough.
 
-use pm_numerics::Vec2;
+use pm_numerics::{Box2, Vec2};
 
 use crate::predicates::{in_circle, orient};
 
@@ -106,20 +106,18 @@ impl Triangulation {
     /// # Cost
     /// O(n^1.5) for n points; a few allocations, none per point.
     pub fn new(polygons: &[Polygon]) -> Result<Triangulation, TriangulationError> {
-        let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
-        let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
         for p in polygons.iter().flat_map(|p| &p.points) {
             assert!(
                 p.x.is_finite() && p.y.is_finite(),
                 "a point to triangulate is finite, got {p:?}"
             );
-            lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
-            hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
         }
-        if lo.x > hi.x {
-            lo = Vec2::ZERO;
-            hi = Vec2::ZERO;
-        }
+        let bounds = Box2::from_points(polygons.iter().flat_map(|p| p.points.iter().copied()));
+        let (lo, hi) = if bounds.is_empty() {
+            (Vec2::ZERO, Vec2::ZERO)
+        } else {
+            (bounds.min, bounds.max)
+        };
         let size = (hi.x - lo.x).max(hi.y - lo.y).max(1.0) * ENCLOSING_FACTOR;
         let c = (lo + hi) * 0.5;
         let mut t = Triangulation {

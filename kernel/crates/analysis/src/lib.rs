@@ -94,33 +94,15 @@ pub trait AnalysisWorld {
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 }
 
-/// The smallest box in `frame` around the eight corners of `b`.
-fn transformed(b: Box3, frame: &Transform) -> Box3 {
-    if b.is_empty() {
-        return b;
-    }
-    let mut out = Box3::empty();
-    for k in 0..8 {
-        let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
-        let corner = Vec3::new(
-            pick(1, b.min.x, b.max.x),
-            pick(2, b.min.y, b.max.y),
-            pick(4, b.min.z, b.max.z),
-        );
-        out = out.union(&Box3::from_point(frame.apply_point(corner)));
-    }
-    out
-}
-
 impl AnalysisFaceRef for FaceRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
-        transformed(self.surface().bounding_box(self.uv_box()), frame)
+        self.surface().bounding_box(self.uv_box()).transformed(frame)
     }
 }
 
 impl AnalysisEdgeRef for EdgeRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
-        transformed(self.curve().bounding_box(self.t0(), self.t1()), frame)
+        self.curve().bounding_box(self.t0(), self.t1()).transformed(frame)
     }
 
     fn polyline(self, chord: f64) -> Vec<Vec3> {

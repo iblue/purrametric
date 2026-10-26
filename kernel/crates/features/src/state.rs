@@ -280,11 +280,7 @@ impl State {
                     Ok(None) => {
                         let points = entry.sketch.entity(e).geometry.points();
                         let at = |p| into.apply_point(entry.sketch.point(p).position);
-                        Some(
-                            points
-                                .into_iter()
-                                .fold(Box3::empty(), |b, p| b.union(&Box3::from_point(at(p)))),
-                        )
+                        Some(Box3::from_points(points.into_iter().map(at)))
                     }
                     Err(_) => None,
                 }

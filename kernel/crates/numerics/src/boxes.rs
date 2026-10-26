@@ -6,6 +6,7 @@
 use std::cmp::Ordering;
 
 use crate::math::sqrt;
+use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
 
 /// An axis-aligned rectangle, e.g. a parameter range (u, v). `min` and `max` may be ±∞, e.g. the range of a plane.
@@ -41,6 +42,21 @@ impl Box2 {
             min: Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
             max: Vec2::new(f64::INFINITY, f64::INFINITY),
         }
+    }
+
+    /// The box that contains exactly the point `p`.
+    pub fn from_point(p: Vec2) -> Box2 {
+        Box2 { min: p, max: p }
+    }
+
+    /// The smallest box around `points`; empty for none.
+    ///
+    /// # Cost
+    /// O(points), no allocation.
+    pub fn from_points(points: impl IntoIterator<Item = Vec2>) -> Box2 {
+        points
+            .into_iter()
+            .fold(Box2::empty(), |b, p| b.union(&Box2::from_point(p)))
     }
 
     /// The empty box, neutral for [`Box2::union`].
@@ -123,6 +139,35 @@ impl Box3 {
     /// The box that contains exactly the point `p`.
     pub fn from_point(p: Vec3) -> Box3 {
         Box3 { min: p, max: p }
+    }
+
+    /// The smallest box around `points`; empty for none.
+    ///
+    /// # Cost
+    /// O(points), no allocation.
+    pub fn from_points(points: impl IntoIterator<Item = Vec3>) -> Box3 {
+        points
+            .into_iter()
+            .fold(Box3::empty(), |b, p| b.union(&Box3::from_point(p)))
+    }
+
+    /// The smallest box around the image of this box under `t`: around the images of its eight corners, exact for
+    /// the affine `t`. The empty box stays empty.
+    ///
+    /// # Cost
+    /// Eight transformed points.
+    pub fn transformed(&self, t: &Transform) -> Box3 {
+        if self.is_empty() {
+            return *self;
+        }
+        Box3::from_points((0..8).map(|k| {
+            let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
+            t.apply_point(Vec3::new(
+                pick(1, self.min.x, self.max.x),
+                pick(2, self.min.y, self.max.y),
+                pick(4, self.min.z, self.max.z),
+            ))
+        }))
     }
 
     /// The empty box, neutral for [`Box3::union`].
@@ -270,6 +315,30 @@ mod tests {
         assert!(!all.is_empty());
         assert!(all.contains(Vec2::new(-1e300, 1e300)));
         assert_eq!(all.union(&unit2()), all);
+    }
+
+    #[test]
+    fn boxes_from_points_are_the_smallest_around_them() {
+        let b = Box2::from_points([Vec2::new(1.0, -1.0), Vec2::new(-2.0, 3.0), Vec2::new(0.0, 0.0)]);
+        assert_eq!(b, Box2::new(Vec2::new(-2.0, -1.0), Vec2::new(1.0, 3.0)));
+        assert!(Box2::from_points([]).is_empty());
+        let c = Box3::from_points([Vec3::new(1.0, -1.0, 2.0), Vec3::new(-2.0, 3.0, 0.0)]);
+        assert_eq!(c, Box3::new(Vec3::new(-2.0, -1.0, 0.0), Vec3::new(1.0, 3.0, 2.0)));
+        assert!(Box3::from_points([]).is_empty());
+    }
+
+    #[test]
+    fn a_transformed_box_contains_the_transformed_corners() {
+        let quarter = Transform::new(
+            crate::Mat3::from_rows(Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::Z),
+            Vec3::new(10.0, 0.0, 0.0),
+        );
+        let b = Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
+        assert_eq!(
+            b.transformed(&quarter),
+            Box3::new(Vec3::new(9.0, 0.0, 0.0), Vec3::new(10.0, 2.0, 1.0))
+        );
+        assert!(Box3::empty().transformed(&quarter).is_empty());
     }
 
     #[test]

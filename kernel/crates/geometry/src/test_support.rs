@@ -93,12 +93,10 @@ pub(crate) fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
 /// The box is not much larger than the sampled points: every face of the box is reached within `tightness`.
 pub(crate) fn check_surface_box_is_tight(s: &impl SurfaceEval, region: Box2, tightness: f64) {
     let b = s.bounding_box(region);
-    let mut sampled = Box3::empty();
-    for u in samples(region.min.x, region.max.x) {
-        for v in samples(region.min.y, region.max.y) {
-            sampled = sampled.union(&Box3::from_point(s.eval(u, v)));
-        }
-    }
+    let sampled = Box3::from_points(
+        samples(region.min.x, region.max.x)
+            .flat_map(|u| samples(region.min.y, region.max.y).map(move |v| s.eval(u, v))),
+    );
     assert!(
         sampled.expanded(tightness).contains(b.min) && sampled.expanded(tightness).contains(b.max),
         "the box {b:?} is not tight around {sampled:?}"
