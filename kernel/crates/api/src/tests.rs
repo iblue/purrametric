@@ -1303,3 +1303,187 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
     // Seen on Front the line along x keeps its length, at the height 0 of Top.
     assert_eq!(regenerated.entities().count(), 1);
 }
+
+/// A block of length 10 and a new sketch on Top opened on it; returns the open sketch and the face of the block at
+/// z = 10 (its end) as the base view shows it, with its edges and vertices.
+fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMesh) {
+    block(ui, 10.0);
+    ui.send(RequestBody::EndPreview);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+    }));
+    let (opened, views) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+    }));
+    let end = views[0]
+        .faces
+        .iter()
+        .find(|f| ui.text(f.face).contains("· End("))
+        .expect("the end face of the block")
+        .clone();
+    (opened, end)
+}
+
+#[test]
+fn a_dimension_to_an_edge_of_the_model_takes_its_reference_geometry_once() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let edge = end.edges[0].edge;
+    let dimension = |point: SketchRef, value: f64| SketchOp::AddConstraint {
+        constraint: ConstraintSpec::PointLineDistance {
+            point,
+            line: SketchRef::Name { name: edge },
+            value,
+        },
+    };
+    let (first, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [7.0, 3.0, 0.0],
+            },
+            dimension(created(0), 2.0),
+        ],
+    }));
+    assert_eq!(first.derivations.len(), 1);
+    assert!(first.derivations[0].construction);
+    assert_eq!(first.derivations[0].sources, vec![edge]);
+    // The request reports what its own operations created, not the implicit derivation.
+    assert_eq!(first.created.len(), 2);
+    let projected = first
+        .entities
+        .iter()
+        .find(|e| e.derivation.is_some())
+        .expect("the edge in the sketch");
+    assert!(projected.construction);
+    let (second, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [9.0, 4.0, 0.0],
+            },
+            dimension(created(0), 3.0),
+        ],
+    }));
+    assert_eq!(
+        second.derivations.len(),
+        1,
+        "the reference geometry of the edge is reused"
+    );
+    assert_eq!(second.constraints.len(), 2);
+}
+
+#[test]
+fn a_line_drawn_from_a_vertex_of_the_model_starts_at_its_projection() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let vertex = end.vertices[0].vertex;
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [30.0, 30.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::Name { name: vertex },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let line = drawn
+        .entities
+        .iter()
+        .find(|e| e.derivation.is_none())
+        .expect("the line");
+    let EntitySpec::Line { start, .. } = line.geometry else {
+        panic!("a line");
+    };
+    let start = drawn.points.iter().find(|p| p.name == start).expect("its start");
+    assert!(
+        start.derivation.is_some(),
+        "the line starts at the point projected from the vertex"
+    );
+    assert_eq!(start.position[2], 0.0);
+}
+
+#[test]
+fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let (v0, v1) = (end.vertices[0].vertex, end.vertices[1].vertex);
+    let ReplyBody::DimensionCandidates { candidates } =
+        ui.send(RequestBody::DimensionCandidates { picks: vec![v0, v1] })
+    else {
+        panic!("candidates")
+    };
+    let ConstraintSpec::PointPointDistance { a, b, value } = candidates[0].constraint else {
+        panic!("a distance between the vertices, got {:?}", candidates[0].constraint);
+    };
+    assert_eq!((a, b), (v0, v1));
+    let named = |n| SketchRef::Name { name: n };
+    let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 3.0, 0.0],
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointPointDistance {
+                    a: named(a),
+                    b: created(0),
+                    value,
+                },
+            },
+        ],
+    }));
+    assert_eq!(dimensioned.derivations.len(), 1);
+    assert_eq!(dimensioned.constraints.len(), 1);
+}
+
+#[test]
+fn converting_a_face_bounds_a_region_until_the_derivation_is_removed() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+            sources: vec![end.face],
+            construction: false,
+        }],
+    }));
+    assert_eq!(converted.entities.len(), 4);
+    assert!(
+        converted
+            .entities
+            .iter()
+            .all(|e| e.derivation == Some(converted.derivations[0].name))
+    );
+    assert_eq!(converted.regions.len(), 1);
+    // The derivation and its four sides and four corners.
+    assert_eq!(converted.created[0].len(), 9);
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveEntity {
+            entity: SketchRef::Name {
+                name: converted.entities[0].name,
+            },
+        }],
+    });
+    assert!(
+        matches!(refused, RequestError::Sketch { ref error } if error.code == "Sketch.Derived"),
+        "{refused:?}"
+    );
+    let (removed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveDerivation {
+            derivation: SketchRef::Name {
+                name: converted.derivations[0].name,
+            },
+        }],
+    }));
+    assert!(removed.derivations.is_empty() && removed.entities.is_empty());
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+}

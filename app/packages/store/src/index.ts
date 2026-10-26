@@ -109,4 +109,6 @@ export {
   type ModelViews,
   sketchOfRegion,
   VIEW_KINDS,
+  type ViewObject,
+  viewObjects,
 } from './views';

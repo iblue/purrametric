@@ -38,6 +38,23 @@ function hitName(hit: SketchHit): NameId {
   return hit.kind === 'label' ? hit.constraint : hit.name;
 }
 
+/**
+ * What pressing a hit lets the selection tool drag, or none for an object of the model before the sketch, which can
+ * only be selected.
+ */
+function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Pressed | null {
+  switch (hit.kind) {
+    case 'label':
+      return { kind: 'label', constraint: hit.constraint, at };
+    case 'face':
+      return null;
+    case 'point':
+      return lookup.point(hit.name) ? { kind: 'point', point: hit.name, at } : null;
+    case 'curve':
+      return lookup.entity(hit.name) ? { kind: 'curve', entity: hit.name, grab: hit.position, at } : null;
+  }
+}
+
 /** The effect that lets the user change the value of an existing dimension. */
 function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint): ToolEffect | null {
   const spec = lookup.constraint(constraint)?.constraint;
@@ -59,10 +76,10 @@ function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLook
 }
 
 /**
- * Selects points, entities and constraints (their labels), extends the selection with a modifier, and drags: a point
- * (the kernel solves the sketch with the point pulled towards the pointer), an entity (a line moves with the pointer,
- * a circle or arc takes the radius out to it), or a dimension's label (placed where it is let go). A double click on
- * a dimension's label edits its value.
+ * Selects points, entities and constraints (their labels) and objects of the model before the sketch, extends the
+ * selection with a modifier, and drags: a point (the kernel solves the sketch with the point pulled towards the
+ * pointer), an entity (a line moves with the pointer, a circle or arc takes the radius out to it), or a dimension's
+ * label (placed where it is let go). A double click on a dimension's label edits its value.
  */
 export const SELECT_TOOL: SketchTool<SelectState> = {
   id: 'select',
@@ -81,14 +98,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         if (!hit) {
           return { state: RELEASED, effects: toggle ? [] : [{ type: 'select', names: [], toggle: false }] };
         }
-        const pressed: Pressed =
-          hit.kind === 'point'
-            ? { kind: 'point', point: hit.name, at: screen }
-            : hit.kind === 'label'
-              ? { kind: 'label', constraint: hit.constraint, at: screen }
-              : { kind: 'curve', entity: hit.name, grab: hit.position, at: screen };
         return {
-          state: { pressed, dragging: false, label: null },
+          state: { pressed: pressedOf(hit, context.lookup, screen), dragging: false, label: null },
           effects: [{ type: 'select', names: [hitName(hit)], toggle }],
         };
       }
@@ -139,15 +150,18 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
   anchor: () => null,
 };
 
-/** Trims the entity under the pointer: the kernel removes the piece between its intersections nearest the click. */
+/**
+ * Trims the entity of the sketch under the pointer: the kernel removes the piece between its intersections nearest the
+ * click. An edge of the model is no entity to trim.
+ */
 export const TRIM_TOOL: SketchTool<null> = {
   id: 'trim',
   initial: () => null,
-  handle(state, event) {
+  handle(state, event, context) {
     if (event.type === 'escape') {
       return { state, effects: [{ type: 'exitTool' }] };
     }
-    if (event.type !== 'down' || event.input.hit?.kind !== 'curve') {
+    if (event.type !== 'down' || event.input.hit?.kind !== 'curve' || !context.lookup.entity(event.input.hit.name)) {
       return { state, effects: [] };
     }
     const { name, position } = event.input.hit;
@@ -174,7 +188,8 @@ export interface DimensionState {
 const NO_PICKS: DimensionState = { picks: [], candidates: [], cursor: null, placed: null };
 
 /**
- * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most); the kernel offers the
+ * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most), of the sketch or of the
+ * model before it (a vertex or an edge, whose reference geometry the kernel takes in); the kernel offers the
  * dimensions the picks allow, and the one the pointer points at is shown with its label at the pointer (see
  * `chooseCandidate`). A click beside the geometry, on a pick again, or any click after two picks places it with the
  * value it measures, which changes nothing, and opens the editor of its value. Escape drops the picks, then the tool.
@@ -213,7 +228,7 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
         return { state: NO_PICKS, effects: [] };
       case 'down': {
         const { hit, position, screen } = event.input;
-        const name = hit === null || hit.kind === 'label' ? null : hit.name;
+        const name = hit === null || hit.kind === 'label' || hit.kind === 'face' ? null : hit.name;
         if (name !== null && state.picks.length < 2 && !state.picks.includes(name)) {
           const picks = [...state.picks, name];
           return {

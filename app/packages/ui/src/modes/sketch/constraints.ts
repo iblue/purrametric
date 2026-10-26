@@ -1,10 +1,13 @@
 // The geometric constraints the user adds to selected objects of the sketch: which kinds a selection allows, and the
 // operations they make. Most add constraints; coincident points become one point instead, as entities that meet share
-// a point, so that e.g. a circle whose centre is made coincident with the origin is built on the origin.
+// a point, so that e.g. a circle whose centre is made coincident with the origin is built on the origin. Objects of the
+// model before the sketch count by what they become in it (a vertex a point, an edge a line or a curve with a radius);
+// an operation names them, and the kernel takes their reference geometry into the sketch. A constraint involves at
+// least one object of the sketch, since geometry from outside is fixed.
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { isRound, type OpConstraint, type SketchLookup } from './sketch-model';
+import { isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
 
 /** The constraints the sketcher offers on a selection. */
 export type ConstraintKind =
@@ -44,48 +47,61 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
-  /** Whether the selection holds anything else (constraints, point entities). */
+  /** Whether the selection holds anything else (constraints, point entities, faces of the model). */
   readonly other: boolean;
+  /** The objects of the selection that lie outside the sketch, in the model before it. */
+  readonly outside: ReadonlySet<NameId>;
 }
 
 function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const points: NameId[] = [];
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
+  const outside = new Set<NameId>();
   let other = false;
   for (const name of selection) {
     const geometry = lookup.entity(name)?.geometry;
-    if (lookup.point(name)) {
+    const object = lookup.outside(name);
+    const kind = object === null ? null : outsideKind(object);
+    if (object !== null) {
+      outside.add(name);
+    }
+    if (lookup.point(name) || kind === 'point') {
       points.push(name);
-    } else if (geometry?.type === 'line') {
+    } else if (geometry?.type === 'line' || kind === 'line') {
       lines.push(name);
-    } else if (geometry && isRound(geometry)) {
+    } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
     } else {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], other };
+  return { points, lines, rounds, curves: [...lines, ...rounds], other, outside };
 }
 
 /**
- * The operations of a kind on a selection, or none if the selection does not allow the kind:
+ * The operations of a kind on a selection, or none if the selection does not allow the kind, or holds only objects
+ * outside the sketch:
  *
- * - coincident: two points, which become one (the origin stays, else the first point); or a point and a circle or
- *   arc, whose centre becomes the point;
- * - horizontal, vertical: one or more lines (each), or two points (e.g. a point and the origin: the point on an axis);
+ * - coincident: two points, which become one (a point outside the sketch or the origin stays, else the first point);
+ *   or a point and a circle or arc, whose centre becomes the point;
+ * - horizontal, vertical: one or more lines of the sketch (each), or two points (e.g. a point and the origin: the
+ *   point on an axis);
  * - parallel, perpendicular, equal length: two lines;
  * - tangent: two curves, at least one of them round;
  * - equal radius: two circles or arcs;
  * - point on curve: a point and a curve;
  * - midpoint: a point and a line;
  * - concentric: two circles or arcs;
- * - fix: one or more points (each), not the origin, which is fixed.
+ * - fix: one or more points of the sketch (each), not the origin, which is fixed.
  *
  * # Cost
  * O(selection).
  */
 export function constraintOps(kind: ConstraintKind, selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  if (selection.every((name) => lookup.outside(name) !== null)) {
+    return [];
+  }
   if (kind === 'coincident') {
     return coincidence(selection, lookup);
   }
@@ -110,8 +126,9 @@ function coincidence(selection: readonly NameId[], lookup: SketchLookup): readon
   if (pair === null) {
     return [];
   }
-  // The kernel keeps the origin either way; naming it as kept says so.
-  const [keep, remove] = pair[1] === lookup.origin ? [pair[1], pair[0]] : pair;
+  // The kernel keeps the origin and a point from outside either way; naming it as kept says so.
+  const held = (name: NameId) => name === lookup.origin || lookup.outside(name) !== null;
+  const [keep, remove] = held(pair[1]) ? [pair[1], pair[0]] : pair;
   return [{ type: 'mergePoints', keep: named(keep), remove: named(remove) }];
 }
 
@@ -121,7 +138,7 @@ function conditions(
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, other } = parts(selection, lookup);
+  const { points, lines, rounds, curves, other, outside } = parts(selection, lookup);
   if (other || selection.length === 0) {
     return [];
   }
@@ -130,7 +147,7 @@ function conditions(
   switch (kind) {
     case 'horizontal':
     case 'vertical':
-      return alignment(kind, points, lines);
+      return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines);
     case 'parallel':
     case 'perpendicular':
     case 'equalLength':
@@ -171,7 +188,9 @@ function conditions(
         : [];
     }
     case 'fix':
-      return points.length === selection.length && !points.includes(lookup.origin)
+      return points.length === selection.length &&
+        !points.includes(lookup.origin) &&
+        !points.some((fixed) => outside.has(fixed))
         ? points.map((fixed) => ({ type: 'fix', point: named(fixed) }))
         : [];
   }

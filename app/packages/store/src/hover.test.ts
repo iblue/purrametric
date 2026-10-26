@@ -66,7 +66,13 @@ function mesh(face: number, body: number, edges: readonly number[], vertices: re
     normals: empty,
     sideNormals: empty,
     triangles: new Uint32Array(0),
-    edges: edges.map((edge) => ({ edge, indices: new Uint32Array(0), tangents: empty, curvatures: empty })),
+    edges: edges.map((edge) => ({
+      edge,
+      curve: 'line',
+      indices: new Uint32Array(0),
+      tangents: empty,
+      curvatures: empty,
+    })),
     vertices: vertices.map((vertex) => ({ vertex, index: 0 })),
   };
 }
@@ -89,7 +95,7 @@ const VIEW = composeView(EMPTY_VIEW, {
     {
       feature: SKETCH,
       frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-      curves: [{ entity: LINE, polyline: new Float32Array(0) }],
+      curves: [{ entity: LINE, curve: 'line', polyline: new Float32Array(0) }],
       regions: [{ name: REGION, positions: new Float32Array(0), triangles: new Uint32Array(0) }],
     },
   ],

@@ -129,6 +129,12 @@ export interface Viewer {
    * with it.
    */
   pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null;
+  /**
+   * The screen position of a point in world coordinates, or in those of `frame` if one is given, as the overlay
+   * projects it; none if it lies behind the camera. The sketcher finds with it where a picked vertex of the model is
+   * seen in the sketch's plane.
+   */
+  project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
   /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void;
   /**

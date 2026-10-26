@@ -16,4 +16,8 @@ position: [number, number, number],
 /**
  * Whether the constraints determine it completely.
  */
-defined: boolean, };
+defined: boolean, 
+/**
+ * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+ */
+derivation: NameId | null, };

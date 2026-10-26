@@ -1,18 +1,24 @@
 // The controller of the open sketch: it turns pointer and key events into events of the active tool (snapped and
-// hit-tested against the sketch as drawn), carries out the tool's effects through the store, and draws the sketch
-// with the tool's preview on the overlay.
+// hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
+// and draws the sketch with the tool's preview on the overlay.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
-import type { Op } from '@purrametric/store';
-import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
+import { type ComposedView, type Op, viewObjects } from '@purrametric/store';
+import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { lookupSketch, type SketchLookup } from './sketch-model';
-import { hitTest, type Snap, snap, type ToSketch } from './snap';
+import { hitTest, type ModelPick, type Snap, snap, type ToSketch } from './snap';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
+
+/**
+ * What the view of the model before the sketch offers to the sketch: its vertices, edges and the curves of earlier
+ * sketches to snap to, dimension and constrain to, and its faces to select (e.g. to convert them).
+ */
+export const SKETCH_PICKABLE: readonly PickKind[] = ['vertex', 'edge', 'sketchCurve', 'face'];
 
 /**
  * The sketch controller.
@@ -47,10 +53,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const sketch = (): Revived<SketchView> | null => app.store.getState().sketch;
 
-  /** The lookup of the open sketch, built again only when the sketch changed. */
+  /** The view of the model before the sketch the lookup was built with. */
+  let lookupBase: ComposedView | null = null;
+
+  /** The lookup of the open sketch, built again only when the sketch or the model before it changed. */
   const lookupOf = (open: Revived<SketchView>): SketchLookup => {
-    if (lookup?.sketch !== open) {
-      lookup = lookupSketch(open);
+    const base = app.store.getState().views.Base;
+    if (lookup?.sketch !== open || lookupBase !== base) {
+      lookup = lookupSketch(open, viewObjects(base));
+      lookupBase = base;
     }
     return lookup;
   };
@@ -60,12 +71,30 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     (at: ScreenPoint) =>
       viewer.pointInFrame(at, open.frame);
 
+  /** The objects of the model under a screen position, where they are seen in the sketch's plane. */
+  const modelPickOf =
+    (open: Revived<SketchView>): ModelPick =>
+    (at: ScreenPoint) => {
+      const hit = viewer.pick(at);
+      if (hit === null || hit.kind === 'basePlane' || hit.kind === 'debug' || hit.kind === 'region') {
+        return null;
+      }
+      const screen = viewer.project(hit.point);
+      const position = screen && viewer.pointInFrame(screen, open.frame);
+      if (!position) {
+        return null;
+      }
+      const kind = hit.kind === 'vertex' ? 'point' : hit.kind === 'face' ? 'face' : 'curve';
+      return { kind, name: hit.name, position };
+    };
+
   const input = (pointer: PointerInput, open: Revived<SketchView>): ToolInput => {
     const toSketch = toSketchOf(open);
+    const model = modelPickOf(open);
     return {
-      snap: snap(pointer.screen, index, toSketch, tool.anchor()),
+      snap: snap(pointer.screen, index, toSketch, tool.anchor(), model),
       position: toSketch(pointer.screen),
-      hit: hitTest(pointer.screen, index, toSketch),
+      hit: hitTest(pointer.screen, index, toSketch, model),
       screen: pointer.screen,
       toggle: pointer.toggle,
     };
@@ -186,7 +215,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   return {
-    pickable: () => [],
+    pickable: () => SKETCH_PICKABLE,
     pointerDown(at) {
       if (at.button === PRIMARY_BUTTON) {
         pointer('down', at);

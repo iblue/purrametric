@@ -38,7 +38,7 @@ import { EMPHASIS_NONE } from './emphasis';
 import { worldToFrame } from './math/frame';
 import { pointOnRay, rayPlane } from './math/ray';
 import { Navigation } from './navigation';
-import { overlayContext, paintOverlay } from './overlay';
+import { overlayContext, paintOverlay, projectForOverlay } from './overlay';
 import { pick } from './pick/picking';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
@@ -177,6 +177,12 @@ class ViewerImpl implements Viewer {
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
       at,
     );
+  }
+
+  project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null {
+    const pose = this.currentPose();
+    const reach = depthReach(pose, this.scene.sceneBounds());
+    return projectForOverlay(new ScreenProjection(pose, this.viewport), reach, point, frame);
   }
 
   pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null {

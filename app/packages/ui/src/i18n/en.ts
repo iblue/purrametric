@@ -54,6 +54,7 @@ export const en = {
   'command.finishSketch': 'Exit sketch',
   'command.cancelSketch': 'Discard sketch changes',
   'command.construction': 'Construction geometry',
+  'command.convertEntities': 'Convert entities',
   'command.deleteSelection': 'Delete',
   'command.editFeature': 'Edit feature',
   'command.editSketch': 'Edit sketch',
@@ -91,6 +92,8 @@ export const en = {
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
   'tip.construction': 'New entities are construction geometry: solved, but part of no region.',
+  'tip.convertEntities':
+    'Take the selected faces, edges and vertices of the model into the sketch: projected into its plane, they follow the model.',
   'tip.deleteSelection': 'Delete the selected entities and constraints.',
   'tip.editFeature': 'Open the page of the feature and change its parameters.',
   'tip.editSketch': 'Open the sketch to change its geometry.',
@@ -470,7 +473,7 @@ export const en = {
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face.',
   'error.Parameter.NotProjectable':
-    '{o0} cannot be taken into the sketch: its projection is a curve the sketch has no entity for.',
+    'An object cannot be taken into the sketch: its projection is a curve the sketch has no entity for.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
   'error.Parameter.NoContact': 'The extrusion of {objects} does not touch any body to add to.',

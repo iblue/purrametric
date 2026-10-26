@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
 import { shownAnswer, sketchStatus, viewChoice } from './selectors';
-import { bodyOfFace, composeView, EMPTY_VIEW, fullModelView, isTopologyOf, sketchOfRegion } from './views';
+import { bodyOfFace, composeView, EMPTY_VIEW, fullModelView, isTopologyOf, sketchOfRegion, viewObjects } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -76,13 +76,32 @@ describe('isTopologyOf', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
-      edges: [{ edge: 30, indices: new Uint32Array(0), tangents: empty, curvatures: empty }],
+      edges: [{ edge: 30, curve: 'line' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty }],
       vertices: [{ vertex: 40, index: 0 }],
     };
     const view = composeView(EMPTY_VIEW, change({ faces: [face] }));
     expect([1, 30, 40].map((name) => isTopologyOf(view, name))).toEqual([true, true, true]);
     // The body and a name the view does not have.
     expect([9, 2].map((name) => isTopologyOf(view, name))).toEqual([false, false]);
+  });
+});
+
+describe('viewObjects', () => {
+  it('tells faces, vertices, edges and sketch curves with the kinds of their curves', () => {
+    const empty = new Float32Array(0);
+    const face = {
+      ...mesh(1, 9),
+      edges: [{ edge: 30, curve: 'circle' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty }],
+      vertices: [{ vertex: 40, index: 0 }],
+    };
+    const frame = { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
+    const sketch = { feature: 5, frame, curves: [{ entity: 50, curve: null, polyline: empty }], regions: [] };
+    const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
+    expect(objects.get(1)).toEqual({ kind: 'face' });
+    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle' });
+    expect(objects.get(40)).toEqual({ kind: 'vertex' });
+    expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
+    expect(objects.has(9)).toBe(false);
   });
 });
 
@@ -141,13 +160,14 @@ describe('sketchStatus', () => {
   const sketch: Revived<SketchView> = {
     feature: 1,
     frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-    points: [{ name: 2, position: [0, 0, 0], defined: true }],
+    points: [{ name: 2, position: [0, 0, 0], defined: true, derivation: null }],
     origin: 2,
     entities: [],
     constraints: [],
     regions: [],
     created: [],
     conflicting: [],
+    derivations: [],
     canUndo: false,
     canRedo: false,
   };
@@ -157,7 +177,9 @@ describe('sketchStatus', () => {
   });
 
   it('is under-defined when a point moves freely', () => {
-    expect(sketchStatus({ ...sketch, points: [{ name: 2, position: [0, 0, 0], defined: false }] })).toBe('under');
+    expect(
+      sketchStatus({ ...sketch, points: [{ name: 2, position: [0, 0, 0], defined: false, derivation: null }] }),
+    ).toBe('under');
   });
 
   it('is over-constrained when constraints contradict', () => {

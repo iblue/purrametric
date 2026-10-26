@@ -85,6 +85,20 @@ pub struct FaceMesh {
     pub vertices: Vec<MeshVertex>,
 }
 
+/// The kind of curve an edge or a curve of a sketch lies on, so that the UI can tell what a sketch can do with it
+/// (e.g. which constraints it allows), as the kernel decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CurveKind {
+    /// A straight line.
+    Line,
+    /// A circle, or an arc of it.
+    Circle,
+    /// An ellipse, or an arc of it.
+    Ellipse,
+}
+
 /// The boundary of a face along one edge.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +106,8 @@ pub struct FaceMesh {
 pub struct MeshEdge {
     /// The edge.
     pub edge: NameId,
+    /// The kind of its curve.
+    pub curve: CurveKind,
     /// Indices into the face's points along the lane, in the lane's direction.
     pub indices: U32Buffer,
     /// The unit tangent of the edge's curve at each of these points, in the lane's direction: `x, y, z` per point.
@@ -135,6 +151,8 @@ pub struct SketchDisplay {
 pub struct SketchCurveView {
     /// The entity.
     pub entity: NameId,
+    /// The kind of its curve; empty for a point entity, or an entity that is degenerate where it was solved.
+    pub curve: Option<CurveKind>,
     /// Points along the curve: `x, y, z` per point.
     pub polyline: F32Buffer,
 }

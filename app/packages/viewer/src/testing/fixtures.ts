@@ -49,6 +49,7 @@ export function quadFace(names: QuadNames, corners: readonly [Vec3, Vec3, Vec3, 
       const tangent = normalize(sub(corners[(i + 1) % 4] ?? a, corners[i] ?? a));
       return {
         edge,
+        curve: 'line',
         indices: Uint32Array.from([i, (i + 1) % 4]),
         tangents: Float32Array.from([tangent, tangent].flat()),
         curvatures: new Float32Array(6),
@@ -104,6 +105,7 @@ export function squareSketch(
     frame: { ...WORLD_FRAME, origin: [0, 0, z] },
     curves: curves.map((entity, i) => ({
       entity,
+      curve: 'line',
       polyline: Float32Array.from([...(square[i] ?? []), ...(square[(i + 1) % 4] ?? [])]),
     })),
     regions: [

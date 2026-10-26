@@ -56,6 +56,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
   'command.construction': 'Konstruktionsgeometrie',
+  'command.convertEntities': 'Elemente übernehmen',
   'command.deleteSelection': 'Löschen',
   'command.editFeature': 'Feature bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
@@ -93,6 +94,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
+  'tip.convertEntities':
+    'Die gewählten Flächen, Kanten und Ecken des Modells in die Skizze übernehmen: In ihre Ebene projiziert, folgen sie dem Modell.',
   'tip.deleteSelection': 'Die gewählten Elemente und Constraints löschen.',
   'tip.editFeature': 'Die Seite des Features öffnen und seine Parameter ändern.',
   'tip.editSketch': 'Die Skizze öffnen, um ihre Geometrie zu ändern.',
@@ -482,7 +485,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche wählen.',
   'error.Parameter.NotProjectable':
-    '{o0} lässt sich nicht in die Skizze übernehmen: Seine Projektion ist eine Kurve, für die die Skizze keine Entity hat.',
+    'Ein Objekt lässt sich nicht in die Skizze übernehmen: Seine Projektion ist eine Kurve, für die die Skizze keine Entity hat.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NoContact': 'Die Extrusion von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',

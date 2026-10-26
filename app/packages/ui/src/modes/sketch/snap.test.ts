@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
-import { LINE_1, TEST_LOOKUP } from './sketch.fixture';
-import { CURVE_SNAP_PX, hitTest, INFERENCE_PX, snap, SNAP_PX, type ToSketch } from './snap';
+import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
+import { CURVE_SNAP_PX, hitTest, INFERENCE_PX, type ModelPick, snap, SNAP_PX, type ToSketch } from './snap';
 
 /** A view looking straight at the sketch with one pixel per millimetre, y up. */
 const toSketch: ToSketch = (at: ScreenPoint) => [at.x, -at.y, 0];
@@ -70,7 +70,49 @@ describe('snap', () => {
   });
 });
 
+/** A model with the vertex 200 at the screen point (100, 2) and the edge 201 along the screen row y = 40. */
+const model: ModelPick = (at) =>
+  Math.hypot(at.x - 100, at.y - 2) <= SNAP_PX
+    ? { kind: 'point', name: MODEL.vertex, position: [100, -2, 0] }
+    : Math.abs(at.y - 40) <= CURVE_SNAP_PX
+      ? { kind: 'curve', name: MODEL.line, position: [at.x, -40, 0] }
+      : { kind: 'face', name: MODEL.face, position: [at.x, -at.y, 0] };
+
+describe('snap with the model before the sketch', () => {
+  it('takes a point of the sketch before a vertex of the model', () => {
+    expect(snap({ x: 100, y: 1 }, INDEX, toSketch, null, model)?.target).toEqual({ kind: 'point', point: 2 });
+  });
+
+  it('takes a vertex of the model before a curve of the sketch, at its position in the plane', () => {
+    const index = { ...INDEX, points: [] };
+    expect(snap({ x: 100, y: 2 }, index, toSketch, null, model)).toEqual({
+      position: [100, -2, 0],
+      target: { kind: 'point', point: MODEL.vertex },
+      inference: null,
+    });
+  });
+
+  it('takes a curve of the sketch before an edge of the model, and an edge before the free position', () => {
+    expect(snap({ x: 30, y: 1 }, INDEX, toSketch, null, model)?.target).toEqual({ kind: 'curve', curve: LINE_1 });
+    expect(snap({ x: 30, y: 41 }, INDEX, toSketch, null, model)?.target).toEqual({
+      kind: 'curve',
+      curve: MODEL.line,
+    });
+    expect(snap({ x: 30, y: 80 }, INDEX, toSketch, null, model)?.target).toEqual({ kind: 'free' });
+  });
+});
+
 describe('hitTest', () => {
+  it('finds vertices, edges and faces of the model after the sketch', () => {
+    expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, model)).toEqual({ kind: 'point', name: 1 });
+    expect(hitTest({ x: 30, y: 41 }, INDEX, toSketch, model)).toEqual({
+      kind: 'curve',
+      name: MODEL.line,
+      position: [30, -40, 0],
+    });
+    expect(hitTest({ x: 30, y: 80 }, INDEX, toSketch, model)).toEqual({ kind: 'face', name: MODEL.face });
+  });
+
   it('finds labels before points and points before curves', () => {
     expect(hitTest({ x: 70, y: -25 }, INDEX, toSketch)).toEqual({ kind: 'label', constraint: 13 });
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 1 });
@@ -168,6 +210,48 @@ describe('constraintOps', () => {
       expect(constraints(kind, [])).toEqual([]);
       expect(constraints(kind, [13])).toEqual([]);
     }
+  });
+});
+
+/** The operations of a kind on a selection that may hold objects of the model, constraints as constraints. */
+function withModel(kind: ConstraintKind, selection: readonly number[]) {
+  return constraintOps(kind, selection, MODEL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+}
+
+describe('constraintOps with the model before the sketch', () => {
+  it('relates the sketch to vertices and edges by what they become in it', () => {
+    expect(withModel('tangent', [LINE_1, MODEL.circle])).toEqual([
+      { type: 'tangent', curveA: { type: 'name', name: LINE_1 }, curveB: { type: 'name', name: MODEL.circle } },
+    ]);
+    expect(withModel('parallel', [LINE_1, MODEL.line])).toEqual([
+      { type: 'parallel', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: MODEL.line } },
+    ]);
+    expect(withModel('pointOnCurve', [3, MODEL.line])).toEqual([
+      { type: 'pointOnCurve', point: { type: 'name', name: 3 }, curve: { type: 'name', name: MODEL.line } },
+    ]);
+  });
+
+  it('makes a point coincident with a vertex, which stays', () => {
+    for (const selection of [
+      [3, MODEL.vertex],
+      [MODEL.vertex, 3],
+    ]) {
+      expect(withModel('coincident', selection)).toEqual([
+        { type: 'mergePoints', keep: { type: 'name', name: MODEL.vertex }, remove: { type: 'name', name: 3 } },
+      ]);
+    }
+  });
+
+  it('constrains nothing outside the sketch alone, which is fixed', () => {
+    expect(withModel('parallel', [MODEL.line, MODEL.line])).toEqual([]);
+    expect(withModel('horizontal', [MODEL.line])).toEqual([]);
+    expect(withModel('horizontal', [LINE_1, MODEL.line])).toEqual([]);
+    expect(withModel('fix', [3, MODEL.vertex])).toEqual([]);
+  });
+
+  it('takes faces and curves it cannot tell as nothing', () => {
+    expect(withModel('pointOnCurve', [3, MODEL.face])).toEqual([]);
+    expect(withModel('tangent', [LINE_1, MODEL.ellipse])).toEqual([]);
   });
 });
 

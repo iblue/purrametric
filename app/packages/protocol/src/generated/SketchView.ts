@@ -3,6 +3,7 @@ import type { FrameView } from "./FrameView";
 import type { NameId } from "./NameId";
 import type { RegionView } from "./RegionView";
 import type { SketchConstraintView } from "./SketchConstraintView";
+import type { SketchDerivationView } from "./SketchDerivationView";
 import type { SketchEntityView } from "./SketchEntityView";
 import type { SketchPointView } from "./SketchPointView";
 
@@ -48,6 +49,10 @@ created: Array<Array<NameId>>,
  * The constraints that contradict each other, if the last structural operation found any.
  */
 conflicting: Array<NameId>, 
+/**
+ * The derivations: geometry taken from outside the sketch.
+ */
+derivations: Array<SketchDerivationView>, 
 /**
  * Whether the open sketch has a state to go back to.
  */

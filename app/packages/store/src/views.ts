@@ -1,7 +1,16 @@
 // The model views as the UI holds them: per view kind, the bodies, the mesh of every face and the solved sketches,
 // composed from the changes the kernel sends. The kernel sends each view as a change against the one it sent last
 // for the same kind; composing them here lets a renderer that starts later (or restarts) get the whole view at once.
-import type { BodyView, FaceMesh, ModelView, NameId, Revived, SketchDisplay, ViewKind } from '@purrametric/protocol';
+import type {
+  BodyView,
+  CurveKind,
+  FaceMesh,
+  ModelView,
+  NameId,
+  Revived,
+  SketchDisplay,
+  ViewKind,
+} from '@purrametric/protocol';
 
 /** One view, composed from all changes so far. */
 export interface ComposedView {
@@ -103,4 +112,45 @@ export function sketchOfRegion(view: ComposedView, region: NameId): NameId | nul
     }
   }
   return null;
+}
+
+/** What an object of a view is: a face, a vertex, or an edge or a curve of a sketch with the kind of its curve. */
+export type ViewObject =
+  | { readonly kind: 'face' }
+  | { readonly kind: 'vertex' }
+  | { readonly kind: 'edge'; readonly curve: CurveKind }
+  | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null };
+
+/** The objects of every view asked for so far; a view never changes (a change makes a new one), so they stay valid. */
+const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
+
+/**
+ * The faces, edges, vertices and sketch curves of a view by name, e.g. for what an open sketch can take from the
+ * model before it.
+ *
+ * # Cost
+ * O(faces + edges and vertices of their meshes + sketch curves) the first time for a view, O(1) after.
+ */
+export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject> {
+  const known = OBJECTS_OF_VIEWS.get(view);
+  if (known !== undefined) {
+    return known;
+  }
+  const objects = new Map<NameId, ViewObject>();
+  for (const mesh of view.faces.values()) {
+    objects.set(mesh.face, { kind: 'face' });
+    for (const edge of mesh.edges) {
+      objects.set(edge.edge, { kind: 'edge', curve: edge.curve });
+    }
+    for (const vertex of mesh.vertices) {
+      objects.set(vertex.vertex, { kind: 'vertex' });
+    }
+  }
+  for (const sketch of view.sketches) {
+    for (const curve of sketch.curves) {
+      objects.set(curve.entity, { kind: 'sketchCurve', curve: curve.curve });
+    }
+  }
+  OBJECTS_OF_VIEWS.set(view, objects);
+  return objects;
 }

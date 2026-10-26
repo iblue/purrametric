@@ -23,7 +23,9 @@ use crate::errors::{Refusal, error_view, request_error};
 use crate::features::{Input, apply_edit, base_plane_views, feature_at, names_in_edit, part_view, sketch_feature};
 use crate::file::{read_part, write_part};
 use crate::names::NameTable;
-use crate::sketch::{SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view};
+use crate::sketch::{
+    SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
+};
 use crate::views::ViewCache;
 
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
@@ -135,6 +137,8 @@ struct OpenSketch {
     feature: Name,
     history: Arc<SketchHistory>,
     dragged: Option<Sketch>,
+    /// The state before the sketch: what its derivations take geometry from.
+    input: State,
 }
 
 impl OpenSketch {
@@ -383,9 +387,17 @@ impl SessionState {
             }
             RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
             RequestBody::EditSketch { ops } => {
-                let edits = sketch_edits(ops, &self.names)?;
+                let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let current = open.history.current();
+                let scope = SketchScope {
+                    sketch: current,
+                    input: &open.input,
+                };
+                let batch = sketch_edits(ops, &self.names, scope)?;
+                let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;
+                // The implicit derivations at the front are no operation of the request.
+                created.drain(..batch.implicit);
                 let open = self.open()?;
-                let (sketch, created) = open.history.current().edit(&edits).map_err(Refusal::Sketch)?;
                 Arc::make_mut(&mut open.history).push(sketch);
                 open.dragged = None;
                 Ok(self.sketch_body(&created, true, Vec::new(), writer))
@@ -440,9 +452,12 @@ impl SessionState {
             RequestBody::Inspect { object } => self.inspect(*object, writer),
             RequestBody::DimensionCandidates { picks } => {
                 let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
-                let shown = open.shown().clone();
+                let scope = SketchScope {
+                    sketch: open.shown(),
+                    input: &open.input,
+                };
                 Ok(ReplyBody::DimensionCandidates {
-                    candidates: dimension_candidates(&shown, picks, &mut self.names)?,
+                    candidates: dimension_candidates(scope, picks, &mut self.names)?,
                 })
             }
             RequestBody::Resync { nodes, names } => Ok(ReplyBody::Resynced {
@@ -617,6 +632,7 @@ impl SessionState {
             feature: f.header().name().clone(),
             history: Arc::new(SketchHistory::new(sketch)),
             dragged: None,
+            input: base.clone(),
         });
         let base = self
             .base

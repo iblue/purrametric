@@ -1,8 +1,10 @@
 // A small solved sketch for the tests of the sketcher (used by tests only): a line 1000 from (0, 0) to (10, 0) on
 // points 1 and 2, a line 4 from (0, 5) to (10, 5) on points 3 and 5, a circle 6 of radius 3 around point 7 at (20, 0),
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
-// horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50.
-import type { Revived, SketchView } from '@purrametric/protocol';
+// horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
+// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204.
+import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import type { ViewObject } from '@purrametric/store';
 
 import { lookupSketch, type SketchLookup } from './sketch-model';
 
@@ -13,16 +15,16 @@ export const TEST_SKETCH: Revived<SketchView> = {
   feature: 100,
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
   points: [
-    { name: 50, position: [0, 0, 0], defined: true },
-    { name: 1, position: [0, 0, 0], defined: true },
-    { name: 2, position: [10, 0, 0], defined: false },
-    { name: 3, position: [0, 5, 0], defined: false },
-    { name: 5, position: [10, 5, 0], defined: false },
-    { name: 7, position: [20, 0, 0], defined: false },
-    { name: 9, position: [30, 0, 0], defined: false },
-    { name: 10, position: [32, 0, 0], defined: false },
-    { name: 11, position: [30, 2, 0], defined: false },
-    { name: 12, position: [28, 0, 0], defined: false },
+    { name: 50, position: [0, 0, 0], defined: true, derivation: null },
+    { name: 1, position: [0, 0, 0], defined: true, derivation: null },
+    { name: 2, position: [10, 0, 0], defined: false, derivation: null },
+    { name: 3, position: [0, 5, 0], defined: false, derivation: null },
+    { name: 5, position: [10, 5, 0], defined: false, derivation: null },
+    { name: 7, position: [20, 0, 0], defined: false, derivation: null },
+    { name: 9, position: [30, 0, 0], defined: false, derivation: null },
+    { name: 10, position: [32, 0, 0], defined: false, derivation: null },
+    { name: 11, position: [30, 2, 0], defined: false, derivation: null },
+    { name: 12, position: [28, 0, 0], defined: false, derivation: null },
   ],
   origin: 50,
   entities: [
@@ -32,6 +34,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       construction: false,
       defined: false,
       polyline: new Float32Array([0, 0, 0, 10, 0, 0]),
+      derivation: null,
     },
     {
       name: 4,
@@ -39,6 +42,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       construction: false,
       defined: false,
       polyline: new Float32Array([0, 5, 0, 10, 5, 0]),
+      derivation: null,
     },
     {
       name: 6,
@@ -46,6 +50,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       construction: false,
       defined: false,
       polyline: NO_POLYLINE,
+      derivation: null,
     },
     {
       name: 8,
@@ -53,6 +58,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       construction: false,
       defined: false,
       polyline: NO_POLYLINE,
+      derivation: null,
     },
   ],
   constraints: [
@@ -71,6 +77,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   regions: [],
   created: [],
   conflicting: [],
+  derivations: [],
   canUndo: false,
   canRedo: false,
 };
@@ -80,3 +87,18 @@ export const LINE_1 = 1000;
 
 /** The lookup of the test sketch. */
 export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);
+
+/** The objects of the model before the test sketch. */
+export const MODEL = { vertex: 200, line: 201, circle: 202, face: 203, ellipse: 204 } as const;
+
+/** The objects of the model before the test sketch, as the view of the model offers them. */
+export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, ViewObject>([
+  [MODEL.vertex, { kind: 'vertex' }],
+  [MODEL.line, { kind: 'edge', curve: 'line' }],
+  [MODEL.circle, { kind: 'edge', curve: 'circle' }],
+  [MODEL.face, { kind: 'face' }],
+  [MODEL.ellipse, { kind: 'edge', curve: 'ellipse' }],
+]);
+
+/** The lookup of the test sketch with the model before it. */
+export const MODEL_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH, TEST_OUTSIDE);

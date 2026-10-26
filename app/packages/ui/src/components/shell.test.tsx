@@ -264,6 +264,46 @@ describe('Viewport', () => {
     expect(first).toHaveLength(4);
   });
 
+  it('starts a line on a vertex of the model under the pointer, which the batch names', async () => {
+    const viewer = new ViewerDouble();
+    const { container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    act(() => {
+      fireEvent.keyDown(window, { key: 'l' });
+    });
+    const overlay = overlayOf(container);
+    viewer.hit = { kind: 'vertex', name: 17, point: [100, 0, 0] };
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
+    viewer.hit = null;
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 30 });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    const [batch] = transport.requestsOf('editSketch');
+    expect(batch?.ops[1]).toMatchObject({
+      type: 'addEntity',
+      geometry: { type: 'line', start: { type: 'name', name: 17 }, end: { type: 'created', op: 0, index: 0 } },
+    });
+  });
+
+  it('converts a face of the model selected in the sketch', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    const convert = screen.getByRole('button', { name: t('command.convertEntities') });
+    expect(convert.hasAttribute('disabled')).toBe(true);
+    viewer.hit = { kind: 'face', name: 13, point: [300, -300, 5] };
+    // Away from the origin of the sketch, which lies before the model.
+    fireEvent.pointerDown(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
+    expect(app.store.getState().selection).toEqual([13]);
+    await waitFor(() => expect(convert.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(convert);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
+      { type: 'derive', kind: 'convert', sources: [13], construction: false },
+    ]);
+  });
+
   it('opens the context menu on a right click that does not move', async () => {
     const viewer = new ViewerDouble();
     const { container } = renderShell({ viewer });

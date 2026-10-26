@@ -1,7 +1,7 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
 import type { FeatureView, Revived } from '@purrametric/protocol';
-import { type AppState, isReady, named, type Op } from '@purrametric/store';
+import { type AppState, isReady, type Op, viewObjects } from '@purrametric/store';
 
 import { newExtrude } from '../features/extrude-feature';
 import { newFillet } from '../features/fillet-feature';
@@ -10,6 +10,7 @@ import { newSketch } from '../features/sketch-feature';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
+import { convertOps, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
@@ -211,9 +212,15 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   concentric: { icon: 'concentric', label: 'constraint.concentric', tip: 'tip.constraint.concentric' },
 };
 
+/** The open sketch by name, with the objects of the model before it, or none if no sketch is open. */
+function openLookup(state: AppState) {
+  return state.sketch ? lookupSketch(state.sketch, viewObjects(state.views.Base)) : null;
+}
+
 /** The operations of a constraint kind on the sketch's selection. */
 function selectionConstraints(kind: ConstraintKind, { state }: CommandContext) {
-  return state.sketch ? constraintOps(kind, state.selection, lookupSketch(state.sketch)) : [];
+  const lookup = openLookup(state);
+  return lookup ? constraintOps(kind, state.selection, lookup) : [];
 }
 
 const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
@@ -228,22 +235,15 @@ const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
   }),
 );
 
-/** The entities and constraints of the open sketch among the selection, which can be deleted. */
+/** The operations that delete what can be deleted of the open sketch's selection. */
 function deletable({ state }: CommandContext): readonly Op[] {
-  const sketch = state.sketch;
-  if (!sketch) {
-    return [];
-  }
-  const lookup = lookupSketch(sketch);
-  return state.selection.flatMap((name): Op[] => {
-    if (lookup.entity(name)) {
-      return [{ type: 'removeEntity', entity: named(name) }];
-    }
-    if (lookup.constraint(name)) {
-      return [{ type: 'removeConstraint', constraint: named(name) }];
-    }
-    return [];
-  });
+  return state.sketch ? deletionOps(state.selection, lookupSketch(state.sketch)) : [];
+}
+
+/** The operation that takes the objects of the model among the open sketch's selection into it. */
+function conversion({ state, uiState }: CommandContext): readonly Op[] {
+  const lookup = openLookup(state);
+  return lookup ? convertOps(state.selection, lookup, uiState.construction) : [];
 }
 
 const SKETCH_COMMANDS: readonly Command[] = [
@@ -283,6 +283,14 @@ const SKETCH_COMMANDS: readonly Command[] = [
     run: ({ ui, uiState }) => ui.setState({ construction: !uiState.construction }),
   }),
   ...CONSTRAINT_COMMANDS,
+  command({
+    id: 'convertEntities',
+    icon: 'convert',
+    label: 'command.convertEntities',
+    tip: 'tip.convertEntities',
+    enabled: (context) => inSketch(context) && conversion(context).length > 0,
+    run: (context) => void context.app.actions.editSketch(conversion(context)),
+  }),
   command({
     id: 'deleteSelection',
     icon: 'trash',
@@ -632,6 +640,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     ...CONSTRAINT_KINDS.map((kind) => `constraint.${kind}`),
     SEPARATOR,
     'tool.trim',
+    'convertEntities',
     'construction',
     'deleteSelection',
   ],

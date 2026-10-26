@@ -26,4 +26,8 @@ defined: boolean,
 /**
  * Points along the solved curve, `x, y, z` in the sketch's coordinates, dense enough for drawing.
  */
-polyline: F32Buffer, };
+polyline: F32Buffer, 
+/**
+ * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+ */
+derivation: NameId | null, };

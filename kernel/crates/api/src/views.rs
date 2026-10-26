@@ -18,7 +18,7 @@ use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, World};
 
 use crate::names::NameTable;
-use crate::sketch::{flat, sketch_display};
+use crate::sketch::{curve_kind, flat, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
 /// What the UI holds of a view: the world of the state sent last, its tessellation, and per face the mesh and the
@@ -157,6 +157,7 @@ fn face_mesh(
                     .edge(e.edge)
                     .name()
                     .expect("the edges of a state after a feature are named")),
+                curve: curve_kind(world.edge(e.edge).curve()),
                 indices: writer.push_u32(&e.indices),
                 tangents: writer.push_f32(&flat(&e.tangents, None)),
                 curvatures: writer.push_f32(&flat(&e.curvatures, None)),

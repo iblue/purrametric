@@ -101,13 +101,14 @@ const PART: PartView = { features: [...FEATURES], rollback: 2, canUndo: true, ca
 const SKETCH: SketchView = {
   feature: 10,
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-  points: [{ name: 50, position: [0, 0, 0], defined: true }],
+  points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null }],
   origin: 50,
   entities: [],
   constraints: [],
   regions: [],
   created: [],
   conflicting: [],
+  derivations: [],
   canUndo: false,
   canRedo: false,
 };
@@ -157,7 +158,9 @@ export function answer(request: Request): ScriptedAnswer {
         body: {
           type: 'sketch',
           sketch: SKETCH,
-          views: [{ kind: 'Base', reset: true, bodies: [], faces: [], removedFaces: [], sketches: [] }],
+          // The sketch is the first feature, but the base view shows the body, so that the sketch has a model to take
+          // geometry from.
+          views: [{ ...MAIN_VIEW, kind: 'Base' }],
         },
       };
     case 'editSketch': {
@@ -258,6 +261,10 @@ export class ViewerDouble implements Viewer {
   }
   pointInFrame(at: ScreenPoint): [number, number, number] {
     return [at.x, -at.y, 0];
+  }
+  /** The inverse of `pointInFrame` in the plane z = 0. */
+  project(point: readonly [number, number, number]): ScreenPoint {
+    return { x: point[0], y: -point[1] };
   }
   setBasePlanes(): void {
     this.calls.push('setBasePlanes');

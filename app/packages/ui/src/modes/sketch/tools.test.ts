@@ -13,12 +13,17 @@ import {
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
 import type { Candidate } from './dimensions';
-import { LINE_1, TEST_LOOKUP } from './sketch.fixture';
+import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import { instantiate, NO_PREVIEW, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
 
 function context(construction = false): ToolContext {
   return { construction, lookup: TEST_LOOKUP };
+}
+
+/** The tools' context with the model before the sketch. */
+function modelContext(): ToolContext {
+  return { construction: false, lookup: MODEL_LOOKUP };
 }
 
 function free(x: number, y: number, inference: Snap['inference'] = null): Snap {
@@ -345,6 +350,11 @@ describe('TRIM_TOOL', () => {
   it('does nothing beside the entities', () => {
     expect(run(TRIM_TOOL, [event('down', free(3, 9))]).effects).toEqual([]);
   });
+
+  it('trims no edge of the model, which is no entity of the sketch', () => {
+    const hit: SketchHit = { kind: 'curve', name: MODEL.line, position: [3, 9, 0] };
+    expect(run(TRIM_TOOL, [event('down', free(3, 9), hit)], modelContext()).effects).toEqual([]);
+  });
 });
 
 /** The kernel's candidates of line 1000 from (0, 0) to (10, 0): its aligned and horizontal length. */
@@ -423,6 +433,15 @@ describe('DIMENSION_TOOL', () => {
     expect(batches(effects)).toEqual([]);
   });
 
+  it('picks an edge of the model and no face of it', () => {
+    const { effects } = run(
+      DIMENSION_TOOL,
+      [event('down', free(3, 9), { kind: 'face', name: MODEL.face }), event('down', free(3, 9), curve(MODEL.line))],
+      modelContext(),
+    );
+    expect(effects).toEqual([{ type: 'measure', picks: [MODEL.line] }]);
+  });
+
   it('drops its picks on escape, then leaves', () => {
     const { effects } = run(DIMENSION_TOOL, [event('down', free(0, 0), point(1))]);
     expect(effects).toHaveLength(1);
@@ -469,6 +488,24 @@ describe('SELECT_TOOL', () => {
     expect(effects.filter((effect) => effect.type !== 'select')).toEqual([
       { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [5, 4, 0] },
       { type: 'endDrag' },
+    ]);
+  });
+
+  it('selects objects of the model but drags none of them', () => {
+    const { effects } = run(
+      SELECT_TOOL,
+      [
+        event('down', free(3, 9), point(MODEL.vertex)),
+        event('move', free(20, 20)),
+        event('up', free(20, 20)),
+        event('down', free(3, 9), { kind: 'face', name: MODEL.face }),
+        event('move', free(30, 30)),
+      ],
+      modelContext(),
+    );
+    expect(effects).toEqual([
+      { type: 'select', names: [MODEL.vertex], toggle: false },
+      { type: 'select', names: [MODEL.face], toggle: false },
     ]);
   });
 

@@ -8,6 +8,12 @@
 //!
 //! Points, entities and constraints are named by [`NameId`]s of the sketch's names. Positions are in the sketch's
 //! own coordinates (its plane is z = 0).
+//!
+//! Geometry from outside the sketch enters through derivations: [`SketchOp::Derive`] takes faces, edges and vertices
+//! of the model before the sketch, or entities of earlier sketches, into it as fixed points and entities. An operation
+//! may also name such an object directly where it needs a point or an entity of the sketch (e.g. a dimension to an
+//! edge of the model): it stands for the reference geometry the sketch takes from it, an implicit derivation as
+//! construction geometry that the kernel adds once per object and reuses.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -93,6 +99,31 @@ pub enum SketchOp {
         /// coordinates.
         label: [f64; 2],
     },
+    /// Take geometry from outside the sketch into it: faces (their edges), edges and vertices of the model before the
+    /// sketch, entities and points of earlier sketches. Creates the derivation, then its entities, then its points.
+    Derive {
+        /// What the derivation does with its sources.
+        kind: DerivationKindSpec,
+        /// The objects, at least one.
+        sources: Vec<NameId>,
+        /// Whether its entities are construction geometry (reference geometry, part of no region).
+        construction: bool,
+    },
+    /// Delete a derivation with its entities and the constraints on them; a point of it that the sketch still uses
+    /// becomes a point of the sketch.
+    RemoveDerivation {
+        /// The derivation.
+        derivation: SketchRef,
+    },
+}
+
+/// What a derivation does with its sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DerivationKindSpec {
+    /// The orthogonal projection into the plane of the sketch (Convert Entities).
+    Convert,
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
@@ -101,7 +132,9 @@ pub enum SketchOp {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SketchRef {
-    /// An object that exists before the batch.
+    /// An object that exists before the batch: an object of the sketch, or a vertex or an edge of the model before the
+    /// sketch or an entity or a point of an earlier sketch, which stands for the reference geometry the sketch takes
+    /// from it (see the module).
     Name {
         /// Its name.
         name: NameId,
@@ -365,6 +398,8 @@ pub struct SketchView {
     pub created: Vec<Vec<NameId>>,
     /// The constraints that contradict each other, if the last structural operation found any.
     pub conflicting: Vec<NameId>,
+    /// The derivations: geometry taken from outside the sketch.
+    pub derivations: Vec<SketchDerivationView>,
     /// Whether the open sketch has a state to go back to.
     pub can_undo: bool,
     /// Whether the open sketch has a state to go forward to.
@@ -397,6 +432,23 @@ pub struct SketchPointView {
     pub position: [f64; 3],
     /// Whether the constraints determine it completely.
     pub defined: bool,
+    /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+    pub derivation: Option<NameId>,
+}
+
+/// A derivation of the open sketch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchDerivationView {
+    /// Its name.
+    pub name: NameId,
+    /// What it does.
+    pub kind: DerivationKindSpec,
+    /// The objects it takes geometry from.
+    pub sources: Vec<NameId>,
+    /// Whether its entities are construction geometry.
+    pub construction: bool,
 }
 
 /// An entity of the open sketch.
@@ -414,6 +466,8 @@ pub struct SketchEntityView {
     pub defined: bool,
     /// Points along the solved curve, `x, y, z` in the sketch's coordinates, dense enough for drawing.
     pub polyline: F32Buffer,
+    /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+    pub derivation: Option<NameId>,
 }
 
 /// A constraint of the open sketch.

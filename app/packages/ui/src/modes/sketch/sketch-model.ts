@@ -1,5 +1,6 @@
-// Access to the open sketch as the kernel sent it: its points, entities and constraints by name, and the points an
-// entity is built on.
+// Access to the open sketch as the kernel sent it: its points, entities and constraints by name, the points an entity
+// is built on, and the objects of the model before the sketch, which an operation can name for the reference geometry
+// the sketch takes from them (the kernel adds it).
 import type {
   NameId,
   Revived,
@@ -8,7 +9,7 @@ import type {
   SketchPointView,
   SketchView,
 } from '@purrametric/protocol';
-import type { Op, SketchPosition } from '@purrametric/store';
+import type { Op, SketchPosition, ViewObject } from '@purrametric/store';
 
 /** The geometry of an entity of the sketch as the kernel sends it, on the names of its points. */
 export type ViewGeometry = Revived<SketchEntityView>['geometry'];
@@ -32,15 +33,43 @@ export interface SketchLookup {
   position(name: NameId): SketchPosition | null;
   /** The sketch's origin, a point fixed at (0, 0). */
   readonly origin: NameId;
+  /**
+   * An object of the model before the sketch (a face, an edge, a vertex, a curve of an earlier sketch), or none for a
+   * name that is no such object, e.g. an object of the sketch.
+   */
+  outside(name: NameId): ViewObject | null;
+}
+
+/** No objects outside the sketch. */
+export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
+
+/**
+ * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex a point, an edge or a
+ * curve on a line a line, on a circle a curve with a radius; none for a face or another curve, which the sketch takes
+ * only as a whole (the kernel decides the details, e.g. a circle seen edge-on becomes a line, and refuses what does
+ * not fit).
+ */
+export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | null {
+  if (object.kind === 'vertex') {
+    return 'point';
+  }
+  if (object.kind === 'face') {
+    return null;
+  }
+  return object.curve === 'line' ? 'line' : object.curve === 'circle' ? 'round' : null;
 }
 
 /**
- * Indexes a sketch by name.
+ * Indexes a sketch by name, with the objects outside it (see `viewObjects` of the store on the view of the model
+ * before the sketch).
  *
  * # Cost
  * O(points + entities + constraints) once; every lookup O(1).
  */
-export function lookupSketch(sketch: Revived<SketchView>): SketchLookup {
+export function lookupSketch(
+  sketch: Revived<SketchView>,
+  outside: ReadonlyMap<NameId, ViewObject> = NO_OUTSIDE,
+): SketchLookup {
   const points = new Map(sketch.points.map((point) => [point.name, point]));
   const entities = new Map(sketch.entities.map((entity) => [entity.name, entity]));
   const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint]));
@@ -51,6 +80,7 @@ export function lookupSketch(sketch: Revived<SketchView>): SketchLookup {
     constraint: (name) => constraints.get(name) ?? null,
     position: (name) => points.get(name)?.position ?? null,
     origin: sketch.origin,
+    outside: (name) => (points.has(name) || entities.has(name) ? null : (outside.get(name) ?? null)),
   };
 }
 

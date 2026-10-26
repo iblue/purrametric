@@ -20,10 +20,14 @@ import type {
 import type { Inference } from './snap';
 import type { PreviewArc, ToolPreview } from './tools';
 
-/** Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, red in conflict. */
+/**
+ * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, red in conflict, purple
+ * taken from the model (it follows the model and is defined by it).
+ */
 export const SKETCH_COLORS = {
   under: '#1d5fd1',
   full: '#111418',
+  derived: '#8a3fd1',
   conflict: '#d1242f',
   hover: '#ff8a00',
   selected: '#00a2ff',
@@ -129,9 +133,11 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         ? SKETCH_COLORS.hover
         : emphasized
           ? SKETCH_COLORS.selected
-          : entity.defined
-            ? SKETCH_COLORS.full
-            : SKETCH_COLORS.under;
+          : entity.derivation !== null
+            ? SKETCH_COLORS.derived
+            : entity.defined
+              ? SKETCH_COLORS.full
+              : SKETCH_COLORS.under;
     stroke(
       context,
       screen,
@@ -165,9 +171,11 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         ? SKETCH_COLORS.hover
         : emphasized
           ? SKETCH_COLORS.selected
-          : point.defined
-            ? SKETCH_COLORS.full
-            : SKETCH_COLORS.under;
+          : point.derivation !== null
+            ? SKETCH_COLORS.derived
+            : point.defined
+              ? SKETCH_COLORS.full
+              : SKETCH_COLORS.under;
     context.fillStyle = color;
     context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
   }

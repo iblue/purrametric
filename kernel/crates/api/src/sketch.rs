@@ -5,41 +5,168 @@
 //! areas as the constrained Delaunay triangulation of those polylines ([`Triangulation`]); both at the display
 //! quality of the session ([`DISPLAY_CHORD`], [`DISPLAY_ANGLE`]).
 
-use pm_features::SketchEntry;
+use std::convert::Infallible;
+
+use pm_features::prelude::*;
+use pm_features::{Need, ReferenceError, SketchEntry, State};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::Frame;
-use pm_naming::Name;
+use pm_geometry::{Curve, Frame};
+use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
-use pm_protocol::model::{SketchCurveView, SketchDisplay};
+use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay};
 use pm_protocol::sketch::{
-    ConstraintSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView,
-    SketchConstraintView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchView,
+    ConstraintSpec, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec,
+    FrameView, RegionView, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView,
+    SketchRef as WireRef, SketchView,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, DimensionGeometry, EntityGeometry, EntityId, GeometricConstraint as G,
-    LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchRef, ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, DerivationKind, DerivedKey, DimensionGeometry, EntityGeometry, EntityId,
+    GeometricConstraint as G, LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchRef,
+    ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
 use crate::names::NameTable;
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
-/// The edits of a batch of operations, with the names of the request resolved.
+/// The edits of a batch of operations on the open sketch, with the names of the request resolved, and how many edits
+/// at their front add implicit derivations.
+#[derive(Clone, Debug)]
+pub struct SketchBatch {
+    /// The edits: first the implicit derivations, then one per operation.
+    pub edits: Vec<SketchEdit>,
+    /// The number of implicit derivations at the front, whose created names the request does not report.
+    pub implicit: usize,
+}
+
+/// What the operations on the open sketch refer to: the sketch as it is before the batch, and the state before the
+/// sketch (the input of its feature), whose objects become geometry of the sketch through derivations.
+#[derive(Clone, Copy, Debug)]
+pub struct SketchScope<'a> {
+    /// The sketch before the batch.
+    pub sketch: &'a Sketch,
+    /// The state before the sketch.
+    pub input: &'a State,
+}
+
+/// The edits of a batch of operations, with the names of the request resolved. A name of an object outside the sketch
+/// (a vertex or an edge of the input, an entity or a point of an earlier sketch) stands for the reference geometry the
+/// sketch takes from it: the yielded object of an implicit derivation, `Convert` as construction geometry, which the
+/// sketch already has from an earlier batch or which is added once at the front of this one.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a name the session did not give, a reference to an object of a later operation or of
-/// an operation that creates nothing, and a reference to a second object of an operation that creates one. Whether a
-/// reference to a piece of a split or trim exists only the sketch knows; it requires it.
+/// [`Refusal::BadRequest`] for a name the session did not give or of no object of the sketch or the input, a
+/// reference to an object of a later operation or of an operation that creates nothing, and a reference to a second
+/// object of an operation that creates one; [`Refusal::Reference`] if an object outside the sketch cannot be referred
+/// to (it could not be found again) or a derivation does not take its kind; [`Refusal::Parameter`] if it cannot be
+/// projected. Whether a reference to a piece of a split or trim exists only the sketch knows; it requires it.
 ///
 /// # Cost
-/// O(operations) lookups.
-pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdit>, Refusal> {
-    let mut edits = Vec::with_capacity(ops.len());
+/// O(operations) lookups, and per object outside the sketch a reference, a resolution and a projection.
+pub fn sketch_edits(ops: &[SketchOp], names: &NameTable, scope: SketchScope<'_>) -> Result<SketchBatch, Refusal> {
+    let translation = Translation::new(scope, names, outside(ops, names, scope.sketch)?)?;
+    let mut edits = Vec::with_capacity(translation.implicit.len() + ops.len());
     for (at, op) in ops.iter().enumerate() {
-        let r = |reference: &WireRef| sketch_ref(reference, at, ops, names);
-        edits.push(match op {
+        edits.push(translation.edit(op, at, ops)?);
+    }
+    let implicit = translation.implicit.len();
+    let mut batch: Vec<SketchEdit> = translation.implicit.into_iter().map(|(_, edit)| edit).collect();
+    batch.extend(edits);
+    Ok(SketchBatch { edits: batch, implicit })
+}
+
+/// The names of objects outside the sketch that the operations refer to, in the order of their first reference, each
+/// once.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a name the session did not give.
+fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<Name>, Refusal> {
+    let mut references: Vec<WireRef> = Vec::new();
+    for op in ops {
+        let mut nested = Vec::new();
+        let mut collect = |r: &WireRef| {
+            nested.push(*r);
+            Ok::<(), Infallible>(())
+        };
+        match op {
+            SketchOp::AddEntity { geometry, .. } => {
+                let Ok(_) = entity_of(geometry, &mut collect);
+            }
+            SketchOp::AddConstraint { constraint } => {
+                let Ok(_) = constraint_of(constraint, &mut collect);
+            }
+            SketchOp::RemoveConstraint { constraint: r }
+            | SketchOp::RemoveEntity { entity: r }
+            | SketchOp::Trim { entity: r, .. }
+            | SketchOp::SetValue { constraint: r, .. }
+            | SketchOp::SetLabel { constraint: r, .. }
+            | SketchOp::RemoveDerivation { derivation: r } => nested.push(*r),
+            SketchOp::MergePoints { keep: a, remove: b } | SketchOp::Split { entity: a, at: b } => {
+                nested.extend([*a, *b]);
+            }
+            SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
+            SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
+        }
+        references.extend(nested);
+    }
+    let mut found: Vec<Name> = Vec::new();
+    for reference in references {
+        if let WireRef::Name { name } = reference {
+            let name = known(name, names)?;
+            if sketch.object(&name).is_err() && !found.contains(&name) {
+                found.push(name);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The translation of one batch: the objects outside the sketch it refers to, by their reference geometry the sketch
+/// already has, or by the implicit derivations at the front of the batch.
+struct Translation<'a> {
+    scope: SketchScope<'a>,
+    names: &'a NameTable,
+    reused: Vec<(Name, Name)>,
+    implicit: Vec<(Name, SketchEdit)>,
+}
+
+impl<'a> Translation<'a> {
+    /// The translation for a batch that refers to the objects outside the sketch named `outside`: those the sketch has
+    /// reference geometry of are reused, for the others an implicit derivation is made.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a name of no object of the input; those of [`derivation_edit`].
+    fn new(scope: SketchScope<'a>, names: &'a NameTable, outside: Vec<Name>) -> Result<Translation<'a>, Refusal> {
+        let mut translation = Translation {
+            scope,
+            names,
+            reused: Vec::new(),
+            implicit: Vec::new(),
+        };
+        for name in outside {
+            if scope.input.locate(&name).is_none() {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no object of the sketch or before it",
+                    name.to_text()
+                )));
+            }
+            match reference_geometry(scope.sketch, &name) {
+                Some(yielded) => translation.reused.push((name, yielded)),
+                None => {
+                    let edit = derivation_edit(DerivationKind::Convert, std::slice::from_ref(&name), true, scope)?;
+                    translation.implicit.push((name, edit));
+                }
+            }
+        }
+        Ok(translation)
+    }
+
+    /// The edit of operation `at` of `ops`.
+    fn edit(&self, op: &SketchOp, at: usize, ops: &[SketchOp]) -> Result<SketchEdit, Refusal> {
+        let r = |reference: &WireRef| self.reference(reference, at, ops);
+        Ok(match op {
             SketchOp::AddPoint { position } => SketchEdit::AddPoint {
                 position: Vec3::from(*position),
             },
@@ -79,9 +206,137 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
                 constraint: r(constraint)?,
                 label: label_of(*label)?,
             },
-        });
+            SketchOp::RemoveDerivation { derivation } => SketchEdit::RemoveDerivation {
+                derivation: r(derivation)?,
+            },
+            SketchOp::Derive {
+                kind,
+                sources,
+                construction,
+            } => {
+                let sources = sources
+                    .iter()
+                    .map(|&s| known(s, self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                derivation_edit(kernel_kind(*kind), &sources, *construction, self.scope)?
+            }
+        })
     }
-    Ok(edits)
+
+    /// The kernel's reference of a reference in operation `at` of `ops`; an earlier operation lies behind the implicit
+    /// derivations.
+    fn reference(&self, reference: &WireRef, at: usize, ops: &[SketchOp]) -> Result<SketchRef, Refusal> {
+        match *reference {
+            WireRef::Name { name } => self.named(known(name, self.names)?),
+            WireRef::Created { op, index } => {
+                let earlier = usize::try_from(op).ok().filter(|&op| op < at);
+                let Some(edit) = earlier else {
+                    return Err(Refusal::BadRequest(format!(
+                        "operation {at} refers to operation {op}, which is not earlier"
+                    )));
+                };
+                if creates(&ops[edit]).is_some_and(|count| index >= count) {
+                    return Err(Refusal::BadRequest(format!(
+                        "operation {at} refers to object {index} of operation {op}, which creates fewer"
+                    )));
+                }
+                Ok(SketchRef::Created {
+                    edit: edit + self.implicit.len(),
+                    index: index as usize,
+                })
+            }
+        }
+    }
+
+    /// The reference of a name: the object of the sketch, or the reference geometry of an object outside it, which is
+    /// the first object its derivation yields (the entity of an edge or an entity, the point of a vertex or a point).
+    fn named(&self, name: Name) -> Result<SketchRef, Refusal> {
+        if self.scope.sketch.object(&name).is_ok() {
+            return Ok(SketchRef::Name(name));
+        }
+        if let Some((_, yielded)) = self.reused.iter().find(|(n, _)| *n == name) {
+            return Ok(SketchRef::Name(yielded.clone()));
+        }
+        let edit = self
+            .implicit
+            .iter()
+            .position(|(n, _)| *n == name)
+            .expect("every name outside the sketch has its reference geometry or an implicit derivation");
+        Ok(SketchRef::Created { edit, index: 1 })
+    }
+}
+
+/// The yielded object of the implicit derivation the sketch already has from the object named `source`: a derivation
+/// `Convert` as construction geometry of that object alone, and what it projected from it.
+fn reference_geometry(sketch: &Sketch, source: &Name) -> Option<Name> {
+    sketch
+        .derivations()
+        .filter(|(_, d)| {
+            d.kind == DerivationKind::Convert && d.construction && d.sources.len() == 1 && d.sources[0].name() == source
+        })
+        .map(|(_, d)| {
+            d.yielded_name(&DerivedKey {
+                role: Token::Projected,
+                sources: vec![source.clone()],
+            })
+        })
+        .find(|yielded| sketch.object(yielded).is_ok())
+}
+
+/// The edit that adds a derivation of `kind` from the objects named `sources` of the input, with what it yields in the
+/// plane of the sketch now.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] without sources; [`Refusal::Reference`] if an object cannot be referred to or resolved, or
+/// is of a kind the derivation does not take; [`Refusal::Parameter`] if an object cannot be projected.
+fn derivation_edit(
+    kind: DerivationKind,
+    sources: &[Name],
+    construction: bool,
+    scope: SketchScope<'_>,
+) -> Result<SketchEdit, Refusal> {
+    if sources.is_empty() {
+        return Err(Refusal::BadRequest("a derivation without sources".to_string()));
+    }
+    let mut references = Vec::with_capacity(sources.len());
+    let mut hits = Vec::new();
+    for name in sources {
+        let reference = Reference::new(scope.input, name.clone()).map_err(Refusal::Reference)?;
+        if !kind.accepts(reference.kind()) {
+            return Err(Refusal::Reference(ReferenceError::WrongKind));
+        }
+        hits.extend(
+            reference
+                .resolve(scope.input, Need::Many)
+                .map_err(Refusal::Reference)?
+                .hits,
+        );
+        references.push(reference);
+    }
+    let derived = scope
+        .input
+        .derived(kind, &hits, scope.sketch.frame())
+        .map_err(Refusal::Parameter)?;
+    Ok(SketchEdit::AddDerivation {
+        kind,
+        sources: references,
+        construction,
+        derived,
+    })
+}
+
+/// The kernel's kind of derivation of the wire.
+fn kernel_kind(kind: DerivationKindSpec) -> DerivationKind {
+    match kind {
+        DerivationKindSpec::Convert => DerivationKind::Convert,
+    }
+}
+
+/// The wire form of a kind of derivation.
+fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
+    match kind {
+        DerivationKind::Convert => DerivationKindSpec::Convert,
+    }
 }
 
 /// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed.
@@ -116,26 +371,63 @@ pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec2>) -> Dime
     }
 }
 
-/// The dimensions a selection of the open sketch allows, measured, on the session's names.
+/// The dimensions a selection of the open sketch allows, measured, on the session's names. A pick outside the sketch
+/// stands for its reference geometry, as in an operation ([`sketch_edits`]): the dimensions are measured on the sketch
+/// with the implicit derivations the picks need, and name the picks themselves, so that adding one adds them.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch.
+/// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch or before it; those of
+/// [`sketch_edits`] for a pick outside the sketch, and of the sketch for its implicit derivations.
 ///
 /// # Cost
-/// O(1) per candidate.
+/// O(1) per candidate, plus a solve and an analysis of the sketch if a pick lies outside it.
 pub fn dimension_candidates(
-    sketch: &Sketch,
+    scope: SketchScope<'_>,
     picks: &[NameId],
     names: &mut NameTable,
 ) -> Result<Vec<DimensionCandidate>, Refusal> {
     let picked = picks.iter().map(|&p| known(p, names)).collect::<Result<Vec<_>, _>>()?;
-    let candidates = sketch
-        .dimension_candidates(&picked)
-        .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
-    Ok(candidates
+    let outside: Vec<Name> = picked
+        .iter()
+        .filter(|n| scope.sketch.object(n).is_err())
+        .cloned()
+        .collect();
+    let (measured, back) = {
+        let translation = Translation::new(scope, names, outside)?;
+        let edits: Vec<SketchEdit> = translation.implicit.iter().map(|(_, e)| e.clone()).collect();
+        let (with_derivations, created) = if edits.is_empty() {
+            (scope.sketch.clone(), Vec::new())
+        } else {
+            scope.sketch.edit(&edits).map_err(Refusal::Sketch)?
+        };
+        // The yielded object of each implicit derivation, with the pick it stands for.
+        let back: Vec<(Name, Name)> = translation
+            .implicit
+            .iter()
+            .zip(&created)
+            .map(|((pick, _), names)| (names[1].clone(), pick.clone()))
+            .collect();
+        let objects = picked
+            .iter()
+            .map(|pick| match translation.named(pick.clone())? {
+                SketchRef::Name(name) => Ok(name),
+                SketchRef::Created { edit, index } => Ok(created[edit][index].clone()),
+            })
+            .collect::<Result<Vec<Name>, Refusal>>()?;
+        let candidates = with_derivations
+            .dimension_candidates(&objects)
+            .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
+        (candidates, back)
+    };
+    let pick_of = |name: &Name| {
+        back.iter()
+            .find(|(yielded, _)| yielded == name)
+            .map_or_else(|| name.clone(), |(_, pick)| pick.clone())
+    };
+    Ok(measured
         .iter()
         .map(|c| DimensionCandidate {
-            constraint: constraint_spec(&c.constraint, |n| names.id(n))
+            constraint: constraint_spec(&c.constraint, |n| names.id(&pick_of(n)))
                 .expect("the protocol expresses every dimension"),
             dimension: dimension_view(&c.measured, None),
         })
@@ -143,8 +435,8 @@ pub fn dimension_candidates(
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions and
-/// for `Extend` (the constraint on the target), none for the operations that only change or remove; `Split` and
-/// `Trim` create as many pieces, points and constraints as the geometry gives.
+/// for `Extend` (the constraint on the target), none for the operations that only change or remove; `Split`, `Trim`
+/// and `Derive` create as many objects as the geometry gives.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddPoint { .. }
@@ -155,32 +447,9 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::RemoveEntity { .. }
         | SketchOp::MergePoints { .. }
         | SketchOp::SetValue { .. }
-        | SketchOp::SetLabel { .. } => Some(0),
-        SketchOp::Split { .. } | SketchOp::Trim { .. } => None,
-    }
-}
-
-/// The kernel's reference of a reference in operation `at` of `ops`.
-fn sketch_ref(reference: &WireRef, at: usize, ops: &[SketchOp], names: &NameTable) -> Result<SketchRef, Refusal> {
-    match *reference {
-        WireRef::Name { name } => Ok(SketchRef::Name(known(name, names)?)),
-        WireRef::Created { op, index } => {
-            let earlier = usize::try_from(op).ok().filter(|&op| op < at);
-            let Some(edit) = earlier else {
-                return Err(Refusal::BadRequest(format!(
-                    "operation {at} refers to operation {op}, which is not earlier"
-                )));
-            };
-            if creates(&ops[edit]).is_some_and(|count| index >= count) {
-                return Err(Refusal::BadRequest(format!(
-                    "operation {at} refers to object {index} of operation {op}, which creates fewer"
-                )));
-            }
-            Ok(SketchRef::Created {
-                edit,
-                index: index as usize,
-            })
-        }
+        | SketchOp::SetLabel { .. }
+        | SketchOp::RemoveDerivation { .. } => Some(0),
+        SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Derive { .. } => None,
     }
 }
 
@@ -512,6 +781,7 @@ pub fn sketch_view(
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),
+            derivation: p.derivation.map(|d| names.id(&sketch.derivation(d).name)),
         })
         .collect();
     let entities = sketch
@@ -522,6 +792,7 @@ pub fn sketch_view(
             construction: e.construction,
             defined: analysis.is_determined(&e.name),
             polyline: writer.push_f32(&flat(&entity_polyline(sketch, id), None)),
+            derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
         })
         .collect();
     let constraints = sketch
@@ -548,6 +819,15 @@ pub fn sketch_view(
         regions,
         created: parts.created.iter().map(|c| names.ids(c)).collect(),
         conflicting: Vec::new(),
+        derivations: sketch
+            .derivations()
+            .map(|(_, d)| SketchDerivationView {
+                name: names.id(&d.name),
+                kind: kind_spec(d.kind),
+                sources: d.sources.iter().map(|r| names.id(r.name())).collect(),
+                construction: d.construction,
+            })
+            .collect(),
         can_undo: parts.can_undo,
         can_redo: parts.can_redo,
     }
@@ -566,6 +846,7 @@ pub fn sketch_display(entry: &SketchEntry, names: &mut NameTable, writer: &mut E
         .filter(|(_, e)| !e.construction)
         .map(|(id, e)| SketchCurveView {
             entity: names.id(&e.name),
+            curve: sketch.entity_curve(id).ok().flatten().map(|c| curve_kind(&c.curve)),
             polyline: writer.push_f32(&flat(&entity_polyline(sketch, id), Some(frame))),
         })
         .collect();
@@ -612,6 +893,15 @@ fn region_view(
         name: names.id(&region.name),
         positions: writer.push_f32(&flat(&points, frame)),
         triangles: writer.push_u32(&triangles),
+    }
+}
+
+/// The wire form of the kind of a curve.
+pub fn curve_kind(curve: &Curve) -> CurveKind {
+    match curve {
+        Curve::Line(_) => CurveKind::Line,
+        Curve::Circle(_) => CurveKind::Circle,
+        Curve::Ellipse(_) => CurveKind::Ellipse,
     }
 }
 
@@ -673,6 +963,11 @@ mod tests {
     #[test]
     fn references_to_earlier_operations_are_checked() {
         let names = NameTable::new();
+        let (sketch, input) = (square(1.0), State::empty());
+        let scope = SketchScope {
+            sketch: &sketch,
+            input: &input,
+        };
         let line = |start, end| SketchOp::AddEntity {
             geometry: EntitySpec::Line { start, end },
             construction: false,
@@ -682,18 +977,22 @@ mod tests {
         assert!(
             sketch_edits(
                 &[point.clone(), point.clone(), line(created(0, 0), created(1, 0))],
-                &names
+                &names,
+                scope
             )
             .is_ok()
         );
         for bad in [created(2, 0), created(0, 1)] {
             let ops = [point.clone(), point.clone(), line(bad, created(1, 0))];
-            assert!(matches!(sketch_edits(&ops, &names), Err(Refusal::BadRequest(_))));
+            assert!(matches!(sketch_edits(&ops, &names, scope), Err(Refusal::BadRequest(_))));
         }
         let unknown = [SketchOp::RemoveEntity {
             entity: WireRef::Name { name: NameId(9) },
         }];
-        assert!(matches!(sketch_edits(&unknown, &names), Err(Refusal::BadRequest(_))));
+        assert!(matches!(
+            sketch_edits(&unknown, &names, scope),
+            Err(Refusal::BadRequest(_))
+        ));
     }
 
     #[test]

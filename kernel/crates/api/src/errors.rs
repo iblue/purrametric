@@ -331,6 +331,9 @@ pub enum Refusal {
     /// A reference of a new parameter cannot be made: the object cannot be found again reliably. Goes as a wrong
     /// state with the code `Reference.<variant>`, for the reason given at [`Refusal::Reorder`].
     Reference(ReferenceError),
+    /// An object chosen for a sketch does not fit it, e.g. its projection is a curve the sketch has no entity for.
+    /// Goes as a wrong state with the code `Parameter.<variant>`, for the reason given at [`Refusal::Reorder`].
+    Parameter(ParameterError),
 }
 
 /// The wire form of a refusal.
@@ -348,6 +351,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Reorder(error) => RequestError::WrongState { code: code_of(error) },
         Refusal::Reference(error) => RequestError::WrongState {
             code: code_of(&MadeReference(error)),
+        },
+        Refusal::Parameter(error) => RequestError::WrongState {
+            code: code_of(&FeatureError::Parameter(error.clone())),
         },
     }
 }
