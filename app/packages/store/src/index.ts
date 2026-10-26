@@ -15,15 +15,15 @@ export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewState, type Spec 
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';
 export { bodyNames, isReady, type SketchStatus, sketchStatus, type ViewChoice, viewChoice } from './selectors';
-export type {
-  ConstraintDraft,
-  EntityDraft,
-  SketchAction,
-  SketchOpResult,
-  SketchPosition,
-  SketchRef,
-  Ticket,
-} from './sketch-actions';
+export {
+  named,
+  type Op,
+  type Ref,
+  resolveRef,
+  SketchBatch,
+  type SketchOpResult,
+  type SketchPosition,
+} from './sketch-batch';
 export {
   bodyOfFace,
   type ComposedView,

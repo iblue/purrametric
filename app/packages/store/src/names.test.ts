@@ -12,6 +12,7 @@ const WORDS: NameVocabulary = {
   vertex: 'V',
   merged: 'M',
   ellipsis: '…',
+  ambiguous: 'A',
   unknown: (id) => `?${id}`,
   number: (value) => String(value),
 };
@@ -30,7 +31,7 @@ const NODES: NameNode[] = [
     body: {
       type: 'linked',
       base: 5,
-      link: { kind: 'Piece', feature: 3, evidence: { kind: 'Stored', names: [], numbers: [2] } },
+      link: { kind: 'Piece', feature: 3, evidence: { kind: 'Stored', names: [], numbers: [2] }, ambiguous: false },
     },
   },
 ];
@@ -60,6 +61,22 @@ describe('nameText', () => {
 
   it('writes a link after its base', () => {
     expect(nameText(TABLE, 9, WORDS)).toBe('<Extrude> 1 · <End>() ‹<Extrude> 1: [Piece], {Stored}(2)›');
+  });
+
+  it('marks an ambiguous link', () => {
+    const table = addNames(TABLE, [
+      {
+        id: 20,
+        body: {
+          type: 'linked',
+          base: 5,
+          link: { kind: 'Twin', feature: 3, evidence: { kind: 'Around', names: [4], numbers: [] }, ambiguous: true },
+        },
+      },
+    ]);
+    expect(nameText(table, 20, WORDS)).toBe(
+      '<Extrude> 1 · <End>() ‹<Extrude> 1: [Twin], {Around}(<Extrude> 1 · <Side>(<Sketch> 1 / <Line> 4)), A›',
+    );
   });
 
   it('shows a name missing from the table', () => {

@@ -11,8 +11,9 @@ export interface ViewChoice {
 }
 
 /**
- * The views to show in a mode: the preview while the kernel previews a draft, the applied part otherwise. The open
- * sketch is drawn on top of the applied part, because the kernel sends no base view when a sketch opens.
+ * The views to show in a mode: the preview while the kernel previews a draft, the part before the open sketch's
+ * feature (the base view, which the kernel sends when the sketch opens) while a sketch is open, the applied part
+ * otherwise.
  *
  * # Preconditions
  * None.
@@ -20,6 +21,9 @@ export interface ViewChoice {
 export function viewChoice(mode: Mode): ViewChoice {
   if (mode.kind === 'editFeature' && mode.draft.preview.status === 'shown') {
     return { active: 'Preview', ghost: null };
+  }
+  if (mode.kind === 'sketch') {
+    return { active: 'Base', ghost: null };
   }
   return { active: 'Main', ghost: null };
 }

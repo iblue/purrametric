@@ -11,10 +11,13 @@ const REQUEST = new TextEncoder().encode('{"id":1}');
 describe('HttpTransport', () => {
   it('posts the request with the session header', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
-    const transport = new HttpTransport((url, init) => {
-      calls.push({ url, init });
-      return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
-    }, 'session-1');
+    const transport = new HttpTransport(
+      (url, init) => {
+        calls.push({ url, init });
+        return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
+      },
+      () => 'session-1',
+    );
     const reply = await transport.exchange(REQUEST);
     expect(new Uint8Array(reply)).toEqual(new Uint8Array([1, 2, 3]));
     expect(calls[0]?.url).toBe(KERNEL_ENDPOINT);
@@ -22,13 +25,35 @@ describe('HttpTransport', () => {
     expect(new Headers(calls[0]?.init.headers).get(SESSION_HEADER)).toBe('session-1');
   });
 
+  it('names a new session after a renewal', async () => {
+    const sessions: (string | null)[] = [];
+    let next = 0;
+    const transport = new HttpTransport(
+      (_url, init) => {
+        sessions.push(new Headers(init.headers).get(SESSION_HEADER));
+        return Promise.resolve(new Response(new Uint8Array(0)));
+      },
+      () => `session-${next++}`,
+    );
+    await transport.exchange(REQUEST);
+    transport.renewSession();
+    await transport.exchange(REQUEST);
+    expect(sessions).toEqual(['session-0', 'session-1']);
+  });
+
   it('turns an error status into an unreachable kernel', async () => {
-    const transport = new HttpTransport(() => Promise.resolve(new Response(null, { status: 502 })), 's');
+    const transport = new HttpTransport(
+      () => Promise.resolve(new Response(null, { status: 502 })),
+      () => 's',
+    );
     await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'unreachable' });
   });
 
   it('turns a network error into an unreachable kernel', async () => {
-    const transport = new HttpTransport(() => Promise.reject(new TypeError('offline')), 's');
+    const transport = new HttpTransport(
+      () => Promise.reject(new TypeError('offline')),
+      () => 's',
+    );
     await expect(transport.exchange(REQUEST)).rejects.toBeInstanceOf(TransportError);
   });
 });

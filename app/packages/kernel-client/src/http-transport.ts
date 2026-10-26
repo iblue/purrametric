@@ -13,25 +13,36 @@ export const SESSION_HEADER = 'X-Session';
 /** The subset of `fetch` the transport uses, so that tests can replace it. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** Creates the id of a new session, e.g. `crypto.randomUUID`. */
+export type NewSessionId = () => string;
+
 /**
  * Sends requests to the native kernel over HTTP.
  *
- * Invariant: `session` is fixed for the lifetime of the transport; the server keeps the part under it.
+ * Invariant: `#session` names the current session; the server keeps the part under it. It changes only in
+ * `renewSession`.
  */
 export class HttpTransport implements Transport {
   readonly #fetch: Fetch;
-  readonly #session: string;
+  readonly #newSession: NewSessionId;
+  #session: string;
   readonly #abort = new AbortController();
 
   /**
-   * Creates the transport for a new session.
+   * Creates the transport with a new session.
    *
    * # Preconditions
-   * `session` is a UUID not used by another transport.
+   * `newSession` returns ids no other transport uses (UUIDs).
    */
-  constructor(fetch: Fetch, session: string) {
+  constructor(fetch: Fetch, newSession: NewSessionId) {
     this.#fetch = fetch;
-    this.#session = session;
+    this.#newSession = newSession;
+    this.#session = newSession();
+  }
+
+  /** Takes a new session id; the server starts the session with the next request. */
+  renewSession(): void {
+    this.#session = this.#newSession();
   }
 
   /**

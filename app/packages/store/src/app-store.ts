@@ -22,7 +22,6 @@ import type {
   ReplyBody,
   RequestBody,
   Revived,
-  SketchOp,
   SketchView,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -30,13 +29,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable } from './names';
 import type { Notice, NoticeMessage } from './notices';
-import {
-  type SketchAction,
-  SketchActionRunner,
-  type SketchOpResult,
-  type SketchPosition,
-  type Ticket,
-} from './sketch-actions';
+import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { composeView, EMPTY_VIEWS, fullModelView, type ModelViews, VIEW_KINDS } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
@@ -109,16 +102,15 @@ export interface AppActions {
   cancelFeature(): Promise<void>;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
-  /** Applies one operation to the open sketch. */
-  sketchOp(op: Revived<SketchOp>, options?: RequestOptions): Promise<SketchOpResult>;
-  /** Runs the actions of a drawing tool on the open sketch, stopping at the first that fails. */
-  applySketchActions(actions: readonly SketchAction[]): Promise<SketchOpResult>;
-  /** A new ticket for an object a drawing action creates. */
-  ticket(): Ticket;
-  /** The name of the object a ticket stands for, once the kernel created it. */
-  resolvedTicket(ticket: Ticket): NameId | null;
-  /** Pulls a point of the open sketch towards a position; only the newest waiting position is sent. */
+  /** Applies a batch of operations to the open sketch, as one step of its history. */
+  editSketch(ops: readonly Op[]): Promise<SketchOpResult>;
+  /**
+   * Pulls a point of the open sketch towards a position, without a step in the history; only the newest waiting
+   * position is sent.
+   */
   dragPoint(point: NameId, target: SketchPosition): Promise<SketchOpResult>;
+  /** Ends a drag: the dragged sketch becomes one step of the history. */
+  endDrag(): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
   redoSketch(): Promise<void>;
   /** Closes the open sketch; its feature takes the edited sketch. */
@@ -175,7 +167,6 @@ const INITIAL_STATE: AppState = {
 export function createApp(dependencies: AppDependencies): App {
   const store = createStore<AppState>()(() => INITIAL_STATE);
   const listeners = new Set<ModelViewListener>();
-  const runner = new SketchActionRunner();
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
@@ -214,7 +205,6 @@ export function createApp(dependencies: AppDependencies): App {
       sketch: null,
       part: null,
     });
-    runner.reset();
     for (const kind of VIEW_KINDS) {
       const empty = fullModelView(kind, EMPTY_VIEWS[kind]);
       for (const listener of listeners) {
@@ -263,7 +253,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const applyViewsOf = (body: Revived<ReplyBody>) => {
-    if (body.type === 'part' || body.type === 'sketchClosed') {
+    if (body.type === 'part' || body.type === 'sketchClosed' || body.type === 'sketch') {
       applyViews(body.views);
     }
   };
@@ -315,8 +305,9 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ sketch });
   };
 
-  const sketchOp = async (op: Revived<SketchOp>, options: RequestOptions = {}): Promise<SketchOpResult> => {
-    const outcome = await send({ type: 'editSketch', op }, options);
+  /** Sends a request on the open sketch and takes the sketch of its reply. */
+  const sketchRequest = async (body: Revived<RequestBody>, options: RequestOptions = {}): Promise<SketchOpResult> => {
+    const outcome = await send(body, options);
     if (outcome.kind === 'superseded') {
       return { kind: 'superseded' };
     }
@@ -327,14 +318,6 @@ export function createApp(dependencies: AppDependencies): App {
     return { kind: 'ok', sketch: outcome.body.sketch };
   };
 
-  /** Sends a request that answers with the open sketch. */
-  const sendSketchStep = async (body: Revived<RequestBody>) => {
-    const outcome = await send(body);
-    if (outcome.kind === 'ok' && outcome.body.type === 'sketch') {
-      setSketch(outcome.body.sketch);
-    }
-  };
-
   /** Closes the open sketch with `finishSketch` or `cancelSketch`. */
   const closeSketch = async (body: Revived<RequestBody>) => {
     const before = store.getState().part;
@@ -343,7 +326,6 @@ export function createApp(dependencies: AppDependencies): App {
       applyPartBody(outcome.body);
       reportNewFailures(before, store.getState().part);
       store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
-      runner.reset();
     }
   };
 
@@ -352,7 +334,6 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return false;
     }
-    runner.reset();
     store.setState({ mode: { kind: 'sketch', feature }, sketch: outcome.body.sketch, selection: [], hover: null });
     return true;
   };
@@ -527,30 +508,24 @@ export function createApp(dependencies: AppDependencies): App {
 
     openSketch,
 
-    sketchOp,
-
-    applySketchActions(sketchActions) {
-      return runner.run(sketchActions, (op) => sketchOp(op));
-    },
-
-    ticket() {
-      return runner.ticket();
-    },
-
-    resolvedTicket(ticket) {
-      return runner.resolved(ticket);
+    editSketch(ops) {
+      return sketchRequest({ type: 'editSketch', ops });
     },
 
     dragPoint(point, target) {
-      return sketchOp({ type: 'drag', point, target }, { replace: DRAG_TAG });
+      return sketchRequest({ type: 'dragSketch', point, target }, { replace: DRAG_TAG });
     },
 
-    undoSketch() {
-      return sendSketchStep({ type: 'undoSketch' });
+    endDrag() {
+      return sketchRequest({ type: 'endDrag' });
     },
 
-    redoSketch() {
-      return sendSketchStep({ type: 'redoSketch' });
+    async undoSketch() {
+      await sketchRequest({ type: 'undoSketch' });
+    },
+
+    async redoSketch() {
+      await sketchRequest({ type: 'redoSketch' });
     },
 
     finishSketch() {

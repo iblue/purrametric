@@ -74,6 +74,11 @@ export class WorkerTransport implements CancellableTransport {
     this.#end('cancelled', 'cancelled by the user');
   }
 
+  /** Ends the worker: its instance is the session, and the next exchange starts a new one. */
+  renewSession(): void {
+    this.#end('sessionLost', 'session renewed');
+  }
+
   /** Ends the worker; the pending exchange rejects with `unreachable`. */
   dispose(): void {
     this.#end('unreachable', 'transport disposed');

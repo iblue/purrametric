@@ -11,7 +11,9 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG } from './app-store';
-import type { SketchAction } from './sketch-actions';
+import { viewChoice } from './selectors';
+import { named, resolveRef, SketchBatch } from './sketch-batch';
+import { EMPTY_VIEWS } from './views';
 
 const FRAME = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } satisfies SketchView['frame'];
 const SKETCH_NAME = 10;
@@ -86,15 +88,20 @@ class FakeKernel {
           canUndo: false,
           canRedo: false,
         };
-        return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch } };
+        return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [emptyView('Base')] } };
       case 'editSketch': {
         if (!this.sketch || this.failSketchOps) {
           return { kind: 'failed', error: { type: 'wrongState', code: 'SketchOpen' } };
         }
-        const name = this.nextName++;
-        this.sketch = { ...this.sketch, created: [name] };
-        return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch } };
+        const created = body.ops.map(() => [this.nextName++]);
+        this.sketch = { ...this.sketch, created };
+        return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } };
       }
+      case 'dragSketch':
+      case 'endDrag':
+        return this.sketch
+          ? { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } }
+          : { kind: 'failed', error: { type: 'wrongState', code: 'SketchOpen' } };
       case 'finishSketch':
       case 'cancelSketch':
         this.sketch = null;
@@ -124,11 +131,6 @@ async function started(kernel = new FakeKernel(), autosave: string | null = null
 /** Lets the store's queued requests run. */
 async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-/** The sketch-related requests sent, without the client's own. */
-function sketchOps(transport: ScriptedTransport) {
-  return transport.requestsOf('editSketch').map((body) => body.op);
 }
 
 /** An extrusion of region 5 by a length. */
@@ -188,40 +190,43 @@ describe('createApp', () => {
     expect(app.store.getState().sketch?.feature).toBe(SKETCH_NAME);
   });
 
-  it('runs drawing actions, resolving tickets to the names the kernel created', async () => {
+  it('sends a drawing as one batch and keeps the created names', async () => {
     const { app, transport } = await started();
     await openNewSketch(app);
-    const start = app.actions.ticket();
-    const end = app.actions.ticket();
-    const line = app.actions.ticket();
-    const actions: SketchAction[] = [
-      { type: 'addPoint', ticket: start, position: [0, 0, 0] },
-      { type: 'addPoint', ticket: end, position: [10, 0, 0] },
-      { type: 'addEntity', ticket: line, geometry: { type: 'line', start, end }, construction: false },
-      { type: 'addConstraint', constraint: { type: 'horizontalLine', line } },
-    ];
-    expect((await app.actions.applySketchActions(actions)).kind).toBe('ok');
-    expect(sketchOps(transport)).toEqual([
-      { type: 'addPoint', position: [0, 0, 0] },
-      { type: 'addPoint', position: [10, 0, 0] },
-      { type: 'addEntity', geometry: { type: 'line', start: 100, end: 101 }, construction: false },
-      { type: 'addConstraint', constraint: { type: 'horizontalLine', line: 102 } },
-    ]);
-    expect(app.actions.resolvedTicket(end)).toBe(101);
+    const batch = new SketchBatch();
+    const start = batch.add({ type: 'addPoint', position: [0, 0, 0] });
+    const end = batch.add({ type: 'addPoint', position: [10, 0, 0] });
+    const line = batch.add({ type: 'addEntity', geometry: { type: 'line', start, end }, construction: false });
+    batch.add({ type: 'addConstraint', constraint: { type: 'horizontalLine', line } });
+    const result = await app.actions.editSketch(batch.ops);
+    expect(transport.requestsOf('editSketch')).toEqual([{ type: 'editSketch', ops: batch.ops }]);
+    expect(result.kind === 'ok' && resolveRef(end, result.sketch.created)).toEqual(named(101));
+    expect(line).toEqual({ type: 'created', op: 2, index: 0 });
   });
 
-  it('stops a drawing at the first refused operation and tells the user', async () => {
-    const { app, transport, kernel } = await started();
+  it('tells the user when the kernel refuses a batch', async () => {
+    const { app, kernel } = await started();
     await openNewSketch(app);
     kernel.failSketchOps = true;
-    const point = app.actions.ticket();
-    const result = await app.actions.applySketchActions([
-      { type: 'addPoint', ticket: point, position: [0, 0, 0] },
-      { type: 'addEntity', ticket: null, geometry: { type: 'point', point }, construction: false },
-    ]);
+    const result = await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     expect(result.kind).toBe('failed');
-    expect(sketchOps(transport)).toHaveLength(1);
     expect(app.store.getState().notices.map((notice) => notice.message.kind)).toEqual(['requestFailed']);
+  });
+
+  it('drags without history and ends the drag as one step', async () => {
+    const { app, transport } = await started();
+    await openNewSketch(app);
+    await app.actions.dragPoint(100, [1, 2, 0]);
+    await app.actions.endDrag();
+    expect(transport.requestsOf('dragSketch')).toEqual([{ type: 'dragSketch', point: 100, target: [1, 2, 0] }]);
+    expect(transport.requestsOf('endDrag')).toHaveLength(1);
+  });
+
+  it('shows the base view while a sketch is open', async () => {
+    const { app } = await started();
+    await openNewSketch(app);
+    expect(viewChoice(app.store.getState().mode).active).toBe('Base');
+    expect(app.store.getState().views.Base).not.toBe(EMPTY_VIEWS.Base);
   });
 
   it('previews a draft and shows the status of the previewed feature', async () => {
@@ -307,7 +312,7 @@ describe('createApp', () => {
     transport.setScript((request) =>
       request.body.type === 'editSketch' ? { kind: 'transport', failure: 'sessionLost' } : kernel.answer(request),
     );
-    await app.actions.sketchOp({ type: 'addPoint', position: [0, 0, 0] });
+    await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     await settle();
     const state = app.store.getState();
     expect(state.mode.kind).toBe('model');

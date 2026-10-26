@@ -121,6 +121,14 @@ export class ScriptedTransport implements CancellableTransport {
     held?.done.reject(new TransportError('cancelled', 'cancelled in a test'));
   }
 
+  /** How often the client renewed the session. */
+  renewals = 0;
+
+  /** Counts the renewal; the script decides what the new session answers. */
+  renewSession(): void {
+    this.renewals++;
+  }
+
   /** Nothing to release. */
   dispose(): void {}
 

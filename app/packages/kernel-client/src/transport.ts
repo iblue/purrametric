@@ -45,6 +45,15 @@ export interface Transport {
    */
   exchange(request: Uint8Array<ArrayBuffer>): Promise<ArrayBuffer>;
 
+  /**
+   * Ends the current session: the next exchange starts a new one. The client calls it when the kernel reports that it
+   * no longer knows the session.
+   *
+   * # Preconditions
+   * No exchange is pending.
+   */
+  renewSession(): void;
+
   /** Releases the transport's resources. Pending exchanges reject with `unreachable`. */
   dispose(): void;
 }

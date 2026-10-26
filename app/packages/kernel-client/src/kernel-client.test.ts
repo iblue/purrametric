@@ -233,6 +233,22 @@ describe('KernelClient', () => {
     expect(transport.requestsOf('newPart')).toHaveLength(1);
   });
 
+  it('starts a new session and restores the part when the kernel no longer knows the session', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    const { client, transport, events } = setup(
+      (request) =>
+        request.body.type === 'undo' ? { kind: 'failed', error: { type: 'sessionLost' } } : answer(request),
+      storage,
+    );
+    await client.connect();
+    expect((await client.request({ type: 'undo' })).kind).toBe('lost');
+    await settle();
+    expect(transport.renewals).toBe(1);
+    expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
+    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
+  });
+
   it('cannot cancel when nothing runs', async () => {
     const { client } = setup();
     await client.connect();

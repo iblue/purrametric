@@ -4,7 +4,7 @@
 //
 // Recovery: after every request that changed the part, the client asks the kernel for the part in its file format
 // (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`. When the session dies (a panic of the
-// kernel, or a cancelled request that ended it), the client starts a new session, opens the kept part in it and tells
+// kernel, a cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session, opens the kept part in it and tells
 // its listener first that the old session is gone: names (`NameId`s) and views of the old session are invalid, and the
 // new session sends them again.
 import {
@@ -53,7 +53,13 @@ export interface BusyState {
 }
 
 /** Why a session ended. */
-export type SessionLossCause = 'crashed' | 'cancelled';
+export type SessionLossCause =
+  /** The kernel died (a panic). */
+  | 'crashed'
+  /** A cancelled request ended it. */
+  | 'cancelled'
+  /** The kernel no longer knows it, e.g. because the native kernel restarted. */
+  | 'expired';
 
 /** What the client reports to its listener, in the order it happens. */
 export type ClientEvent =
@@ -269,6 +275,11 @@ export class KernelClient {
     }
     if (reply.names.length > 0) {
       this.#listener({ type: 'names', nodes: reply.names });
+    }
+    if (reply.result.type === 'failed' && reply.result.error.type === 'sessionLost') {
+      this.#transport.renewSession();
+      this.#lose(job, 'expired', 'the kernel does not know the session');
+      return;
     }
     if (reply.result.type === 'failed') {
       this.#settle(job, { kind: 'failed', error: reply.result.error }, 'failed', reply.result.error.type);

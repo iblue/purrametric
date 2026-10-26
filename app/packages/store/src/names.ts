@@ -32,6 +32,8 @@ export interface NameVocabulary {
   readonly merged: string;
   /** What stands for embedded names beyond `NAME_TEXT_DEPTH`. */
   readonly ellipsis: string;
+  /** The word that marks a link whose evidence does not tell the object apart reliably. */
+  readonly ambiguous: string;
   /** The text of a name the table does not hold (a bug of the session, shown rather than hidden). */
   unknown(id: NameId): string;
   /** A number of the name, e.g. the 4 of `Line 4`. */
@@ -57,7 +59,8 @@ export function addNames(table: NameTable, nodes: readonly Revived<NameNode>[]):
 
 /**
  * The readable text of a name: `Extrude 1`, `Sketch 1 / Line 4`, `Extrude 1 · Side(Sketch 1 / Line 4)`,
- * `Edge(…, …)`, `Vertex(…)`, `Merged(…)`, and a link as `base ‹Feature: Kind, Evidence(…)›`.
+ * `Edge(…, …)`, `Vertex(…)`, `Merged(…)`, and a link as `base ‹Feature: Kind, Evidence(…)›`, with the word for
+ * ambiguous appended inside the brackets if the link is ambiguous.
  *
  * # Preconditions
  * None; names missing from the table are shown with `vocabulary.unknown`.
@@ -100,7 +103,7 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
       ].join(', ');
       return (
         `${inner(body.base)} ‹${inner(link.feature)}: ${words.linkKind(link.kind)}, ` +
-        `${words.evidence(link.evidence.kind)}(${evidence})›`
+        `${words.evidence(link.evidence.kind)}(${evidence})${link.ambiguous ? `, ${words.ambiguous}` : ''}›`
       );
     }
   }
