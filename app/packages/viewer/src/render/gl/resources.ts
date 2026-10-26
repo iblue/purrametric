@@ -77,13 +77,15 @@ export function bindTexture(gl: WebGL2RenderingContext, unit: number, target: GL
 
 /**
  * A vertex array over one interleaved float buffer: for each attribute its location, component count and offset in
- * floats within a record of `stride` floats.
+ * floats within a record of `stride` floats. With `perInstance` a record is read once per instance instead of once
+ * per vertex.
  */
 export function createVertexArray(
   gl: WebGL2RenderingContext,
   buffer: WebGLBuffer,
   stride: number,
   attributes: readonly { readonly location: number; readonly size: number; readonly offset: number }[],
+  perInstance = false,
 ): WebGLVertexArrayObject {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -98,6 +100,9 @@ export function createVertexArray(
       stride * Float32Array.BYTES_PER_ELEMENT,
       offset * Float32Array.BYTES_PER_ELEMENT,
     );
+    if (perInstance) {
+      gl.vertexAttribDivisor(location, 1);
+    }
   }
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);

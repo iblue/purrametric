@@ -1,0 +1,97 @@
+// GLSL of lines: every line of the view (edges, borders of base planes, the ghost's edges, sketch curves) as screen
+// space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their coverage of each
+// pixel, as a 2D canvas strokes a path with round caps and joins.
+import { EMPHASIS_LEVELS } from '../../emphasis';
+import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SLOT_STATE } from './common';
+
+/**
+ * How far a segment's quad reaches beyond the line's half width, in device pixels: the coverage falls off over the
+ * half pixel outside the half width, and one pixel leaves room for it at every angle of the segment.
+ */
+export const LINE_FRINGE_PIXELS = 1;
+
+/**
+ * The narrowest line drawn, in device pixels. A thinner one (e.g. at a pixel ratio below 1) is drawn this wide and
+ * fainter in proportion, so that it neither breaks up between pixels nor flickers as it moves.
+ */
+export const LINE_MIN_WIDTH_PIXELS = 1;
+
+/**
+ * The depth of the layers of lines drawn over everything, per emphasis code (see `uLayered`): a quarter of the depth
+ * range, so that all four codes lie in front of the cleared depth.
+ */
+export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
+
+/**
+ * The vertex shader of lines: places corner `gl_VertexID` (0–3, a triangle strip) of the quad around the segment from
+ * `aPosition` to `aSegmentEnd`, in device pixels, and hands the fragment shader its position relative to the segment.
+ *
+ * The depth is the segment's own, pulled towards the viewer by `uPull` (a share of the depth range), so that lines on
+ * faces are drawn over them; with `uLayered` it is instead the emphasis code, for lines over everything, emphasized ones
+ * on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen.
+ */
+export const LINE_VERTEX = `${HEADER}
+${ATTRIBUTES}
+layout(location = ${ATTRIBUTE_SEGMENT_END}) in vec3 aSegmentEnd;
+${SLOT_STATE}
+const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
+const float FRINGE = float(${LINE_FRINGE_PIXELS});
+const float MIN_WIDTH = float(${LINE_MIN_WIDTH_PIXELS});
+const float LAYER_DEPTH = ${LINE_LAYER_DEPTH};
+uniform mat4 uViewProjection;
+uniform vec4 uColors[EMPHASIS_LEVELS];
+// Widths in CSS pixels by emphasis.
+uniform float uWidths[EMPHASIS_LEVELS];
+uniform float uPixelRatio;
+// The drawing buffer in device pixels.
+uniform vec2 uViewport;
+uniform float uPull;
+uniform bool uLayered;
+// Position in device pixels: x along the segment from its start, y across it.
+out vec2 vLocal;
+flat out float vLength;
+flat out float vHalfWidth;
+flat out vec4 vColor;
+void main() {
+  int code = int(slotState(aSlot).x);
+  float width = uWidths[code] * uPixelRatio;
+  vColor = uColors[code];
+  vColor.a *= min(width / MIN_WIDTH, 1.0);
+  vHalfWidth = 0.5 * max(width, MIN_WIDTH);
+  vec4 start = uViewProjection * vec4(aPosition, 1.0);
+  vec4 end = uViewProjection * vec4(aSegmentEnd, 1.0);
+  vec2 toPixels = 0.5 * uViewport;
+  vec2 a = start.xy * toPixels;
+  vec2 d = end.xy * toPixels - a;
+  vLength = length(d);
+  // A segment seen end on has no direction on the screen; its quad is then a square around its point.
+  vec2 along = vLength > 0.0 ? d / vLength : vec2(1.0, 0.0);
+  vec2 across = vec2(-along.y, along.x);
+  float reach = vHalfWidth + FRINGE;
+  float atEnd = float(gl_VertexID & 1);
+  float side = (gl_VertexID & 2) == 0 ? -1.0 : 1.0;
+  vLocal = vec2(mix(-reach, vLength + reach, atEnd), side * reach);
+  vec2 screen = a + along * vLocal.x + across * vLocal.y;
+  float depth = uLayered ? -float(code) * LAYER_DEPTH : mix(start.z, end.z, atEnd) - uPull;
+  gl_Position = vec4(screen / toPixels, depth, 1.0);
+}
+`;
+
+/**
+ * The fragment shader of lines: the share of the pixel the line covers, from its distance to the segment (a capsule
+ * of the half width, which gives round caps and, where segments meet, round joins), with a falloff one pixel wide.
+ */
+export const LINE_FRAGMENT = `${HEADER}
+in vec2 vLocal;
+flat in float vLength;
+flat in float vHalfWidth;
+flat in vec4 vColor;
+out vec4 outColor;
+void main() {
+  float beyond = max(max(-vLocal.x, vLocal.x - vLength), 0.0);
+  float distance = length(vec2(beyond, vLocal.y));
+  float coverage = clamp(vHalfWidth + 0.5 - distance, 0.0, 1.0);
+  if (coverage <= 0.0) discard;
+  outColor = vec4(vColor.rgb, vColor.a * coverage);
+}
+`;

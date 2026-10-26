@@ -1,6 +1,6 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
-// as line segments (each edge once, though both its faces send it), the vertices, the sketches' regions and curves,
-// and the slots by which the GPU looks up each object's emphasis and material.
+// and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
+// sketches' regions, and the slots by which the GPU looks up each object's emphasis and material.
 import type { NameId } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -21,8 +21,8 @@ export const SLOT_VERTEX_SLOT = 3;
 /** Bytes per slot of the state data: the emphasis code and the material index. */
 export const SLOT_STATE_BYTES = 2;
 
-/** Vertices per line segment. */
-const SEGMENT_VERTICES = 2;
+/** Vertices per line segment: a segment record is its start and its end, each of [`SLOT_VERTEX_STRIDE`] floats. */
+export const SEGMENT_VERTICES = 2;
 
 /** A triangle mesh to pick: a face or a region. Invariant: `bounds` holds every point of `positions`. */
 export interface PickMesh {
@@ -87,9 +87,12 @@ export interface ViewGeometry {
   readonly corners: Float32Array<ArrayBuffer>;
   /** The number of corner records, three per triangle. */
   readonly cornerCount: number;
-  /** The edges as line segments, two vertices of [`SLOT_VERTEX_STRIDE`] floats per segment. */
-  readonly lines: Float32Array<ArrayBuffer>;
-  readonly lineVertexCount: number;
+  /** The edges as line segments, [`SEGMENT_VERTICES`] vertices of [`SLOT_VERTEX_STRIDE`] floats per segment. */
+  readonly edgeSegments: Float32Array<ArrayBuffer>;
+  readonly edgeSegmentCount: number;
+  /** The sketches' curves as line segments, laid out as `edgeSegments`. */
+  readonly curveSegments: Float32Array<ArrayBuffer>;
+  readonly curveSegmentCount: number;
   /** The regions' triangles, three vertices of [`SLOT_VERTEX_STRIDE`] floats per triangle. */
   readonly regionVertices: Float32Array<ArrayBuffer>;
   readonly regionVertexCount: number;
@@ -124,6 +127,32 @@ function gather(positions: ArrayLike<number>, indices: ArrayLike<number>): Float
   return out;
 }
 
+/** The number of segments of polylines. */
+function segmentCount(polylines: readonly PickPolyline[]): number {
+  let count = 0;
+  for (const polyline of polylines) {
+    count += Math.max(0, polyline.points.length / 3 - 1);
+  }
+  return count;
+}
+
+/** The segments of polylines, each polyline with the next slot of `names` (its name appended, its material solid). */
+function polylineSegments(
+  polylines: readonly PickPolyline[],
+  names: NameId[],
+  materials: number[],
+): { readonly segments: Float32Array<ArrayBuffer>; readonly count: number } {
+  const count = segmentCount(polylines);
+  const segments = new Float32Array(count * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+  let vertex = 0;
+  for (const polyline of polylines) {
+    vertex = writeSegments(segments, vertex, polyline.points, names.length);
+    names.push(polyline.name);
+    materials.push(SOLID_MATERIAL_INDEX);
+  }
+  return { segments, count };
+}
+
 /** Writes the segments of a polyline with the slot into `out` from vertex `vertex` on; returns the next vertex. */
 function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<number>, slot: number): number {
   let v = vertex;
@@ -143,7 +172,7 @@ function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<numb
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions. An edge comes from the first face that
+ * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes from the first face that
  * has it; the polylines of its other face lie at the same place within the edge's tolerance. A vertex likewise.
  *
  * # Preconditions
@@ -153,8 +182,8 @@ function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<numb
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e edge points and r region triangles: one copy of the corner records (64 bytes
- * per corner) and a few allocations per object.
+ * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
+ * corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object.
  */
 export function assembleViewGeometry(view: ViewState): ViewGeometry {
   const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
@@ -200,17 +229,7 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
     }
   }
 
-  let segmentCount = 0;
-  for (const edge of edges) {
-    segmentCount += Math.max(0, edge.points.length / 3 - 1);
-  }
-  const lines = new Float32Array(segmentCount * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
-  let lineVertex = 0;
-  for (const edge of edges) {
-    lineVertex = writeSegments(lines, lineVertex, edge.points, names.length);
-    names.push(edge.name);
-    materials.push(SOLID_MATERIAL_INDEX);
-  }
+  const edgeLines = polylineSegments(edges, names, materials);
 
   const bounds = new BoundsBuilder();
   bounds.addBounds(faceBounds.build());
@@ -250,12 +269,15 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
       regionVertex++;
     }
   }
+  const curveLines = polylineSegments(curves, names, materials);
 
   return {
     corners,
     cornerCount: cornerFloats / CORNER_STRIDE,
-    lines,
-    lineVertexCount: lineVertex,
+    edgeSegments: edgeLines.segments,
+    edgeSegmentCount: edgeLines.count,
+    curveSegments: curveLines.segments,
+    curveSegmentCount: curveLines.count,
     regionVertices,
     regionVertexCount: regionVertex,
     faces,

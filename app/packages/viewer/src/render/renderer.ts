@@ -1,5 +1,12 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, its edges, the base planes, its regions, and the ghost view over all of it.
+// view's faces, its shaded faces, the base planes, its regions, its edges, the ghost view over all of it, and the
+// sketch curves on top.
+//
+// Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
+// borders of base planes are hidden by faces in front of them, the ghost's edges and the sketch curves are not. Lines
+// write no depth, so that their antialiased fringes hide nothing; the sketch curves, drawn last over a cleared depth
+// buffer, write their emphasis as depth instead, so that emphasized curves lie on top without sorting them on every
+// hover.
 //
 // The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. There
 // is one shading, the physically based one: its single shader variant compiles quickly, so a plainer shading for the
@@ -16,7 +23,7 @@ import { SPECULAR_LEVELS, StudioLight } from './environment';
 import { createProgram } from './gl/program';
 import type { Program } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
-import type { SlotStateTexture } from './gpu-buffers';
+import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { EXPOSURE, KEY_COLOR, KEY_DIRECTION, KEY_RADIUS, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, MATERIALS, normalReflectance } from './materials';
 import type { Rgba } from './palette';
@@ -24,24 +31,35 @@ import {
   BACKGROUND_BOTTOM,
   BACKGROUND_TOP,
   BASE_PLANE_BORDER,
+  BASE_PLANE_BORDER_WIDTHS,
   BASE_PLANE_FILL,
   EDGE_COLORS,
+  EDGE_WIDTHS,
   FACE_TINT,
   FACE_TINT_GRAZING,
   FACE_TINT_WEIGHT,
   GHOST_EDGE,
+  GHOST_EDGE_WIDTH,
   GHOST_FACE,
   GHOST_OPACITY_BEHIND,
   GHOST_OPACITY_FRONT,
+  opaque,
   REGION_FILL,
+  SKETCH_STROKE,
+  SKETCH_STROKE_WIDTH,
 } from './palette';
 import { ShadowMap } from './shadow-map';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
+import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, SHADOW_MAP_SIZE, SURFACE_FRAGMENT, SURFACE_VERTEX } from './shaders/surface';
 import type { PlaneBuffers, ViewBuffers } from './view-buffers';
 
-/** How far lines are drawn in front of their faces, in pixels of depth: a fixed depth would show lines behind steps. */
+/**
+ * How far lines are drawn in front of their faces, in pixels of depth: a fixed depth would show lines behind steps. It
+ * is about the reach of a plain edge's quad beside the edge (half its width and the fringe), so that a face inclined
+ * towards the viewer beside its edge does not cut the line.
+ */
 const LINE_PULL_PIXELS = 1.5;
 
 /**
@@ -88,10 +106,49 @@ function packColors(table: EmphasisTable<Rgba>): Float32Array<ArrayBuffer> {
   return new Float32Array(table.flat());
 }
 
-/** The same colour for every emphasis code: for geometry drawn without emphasis. */
-function uniformTable(color: Rgba): EmphasisTable<Rgba> {
-  return [color, color, color, color];
+/** The same entry for every emphasis code: for geometry drawn without emphasis. */
+function uniformTable<T>(entry: T): EmphasisTable<T> {
+  return [entry, entry, entry, entry];
 }
+
+/** How a pass of lines meets the depth: hidden by faces, over everything, or over everything by emphasis. */
+type LineDepth = 'scene' | 'over' | 'layered';
+
+/** A table of colours and one of widths, packed for the line program. */
+interface LineStyle {
+  readonly colors: Float32Array<ArrayBuffer>;
+  readonly widths: Float32Array<ArrayBuffer>;
+}
+
+/** The style of lines from their colours and widths by emphasis. */
+function lineStyle(colors: EmphasisTable<Rgba>, widths: EmphasisTable<number>): LineStyle {
+  return { colors: packColors(colors), widths: new Float32Array(widths) };
+}
+
+/** What every pass of lines in a frame shares. */
+interface LineFrame {
+  readonly viewProjection: Mat4;
+  /** The pull of lines towards the viewer, a share of the depth range. */
+  readonly pull: number;
+  /** Device pixels per CSS pixel. */
+  readonly pixelRatio: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+type LineUniforms =
+  'uViewProjection' | 'uSlotStates' | 'uColors' | 'uWidths' | 'uPixelRatio' | 'uViewport' | 'uPull' | 'uLayered';
+
+const LINE_UNIFORMS: readonly LineUniforms[] = [
+  'uViewProjection',
+  'uSlotStates',
+  'uColors',
+  'uWidths',
+  'uPixelRatio',
+  'uViewport',
+  'uPull',
+  'uLayered',
+];
 
 type SurfaceUniforms =
   | 'uViewProjection'
@@ -156,11 +213,13 @@ export class Renderer {
   private readonly background: Program<'uTop' | 'uBottom' | 'uHeight'>;
   private readonly surface: Program<SurfaceUniforms>;
   private readonly ghostProgram: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
-  private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors' | 'uPull'>;
-  private readonly edgeColors = packColors(EDGE_COLORS);
-  private readonly ghostEdgeColors = packColors(uniformTable(GHOST_EDGE));
+  private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
+  private readonly line: Program<LineUniforms>;
+  private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
+  private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
+  private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
+  private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
-  private readonly planeBorderColors = packColors(BASE_PLANE_BORDER);
   private readonly regionColors = packColors(REGION_FILL);
   private readonly baseColors = new Float32Array(MATERIALS.flatMap((m) => linearColor(m.baseColor)));
   private readonly metallic = new Float32Array(MATERIALS.map((m) => m.metallic));
@@ -187,15 +246,17 @@ export class Renderer {
       'uColor',
       'uOpacity',
     ]);
-    this.flat = createProgram(gl, FLAT_VERTEX, FLAT_FRAGMENT, ['uViewProjection', 'uSlotStates', 'uColors', 'uPull']);
+    this.flat = createProgram(gl, FLAT_VERTEX, FLAT_FRAGMENT, ['uViewProjection', 'uSlotStates', 'uColors']);
+    this.line = createProgram(gl, LINE_VERTEX, LINE_FRAGMENT, LINE_UNIFORMS);
   }
 
   /**
    * Draws a frame into the default framebuffer.
    *
    * # Cost
-   * Three draws of the active view's faces (shadow, occlusion, shading), one of its edges and regions, two of the
-   * ghost's faces and one of its edges, a few fullscreen passes.
+   * Three draws of the active view's faces (shadow, occlusion, shading), one of its edges, regions and sketch curves,
+   * two of the ghost's faces and one of its edges, a few fullscreen passes. A line costs one instance of four vertices
+   * per segment.
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
@@ -215,14 +276,17 @@ export class Renderer {
 
     const view = viewMatrix(frame.pose);
     const viewProjection = viewProjectionMatrix(frame.pose, frame.viewport, frame.reach);
-    const pull = (LINE_PULL_PIXELS * pixelSize(frame.pose, frame.viewport)) / frame.reach;
+    const lines: LineFrame = {
+      viewProjection,
+      pull: (LINE_PULL_PIXELS * pixelSize(frame.pose, frame.viewport)) / frame.reach,
+      pixelRatio: frame.width / frame.viewport.width,
+      width: frame.width,
+      height: frame.height,
+    };
 
     const active = frame.active;
-    if (active !== null) {
-      if (active.buffers.faces.count > 0 && active.faceBounds !== null) {
-        this.drawShaded(frame, active.buffers, active.faceBounds, view, viewProjection);
-      }
-      this.drawFlat(active.buffers.lines, active.buffers.states, this.edgeColors, viewProjection, pull, gl.LINES);
+    if (active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
+      this.drawShaded(frame, active.buffers, active.faceBounds, view, viewProjection);
     }
 
     gl.enable(gl.BLEND);
@@ -230,14 +294,20 @@ export class Renderer {
     gl.depthMask(false);
     if (frame.planes !== null) {
       const { fills, borders, states } = frame.planes;
-      this.drawFlat(fills, states, this.planeFillColors, viewProjection, 0, gl.TRIANGLES);
-      this.drawFlat(borders, states, this.planeBorderColors, viewProjection, pull, gl.LINES);
+      this.drawFlat(fills, states, this.planeFillColors, viewProjection);
+      this.drawLines(borders, states, this.planeBorderStyle, lines, 'scene');
     }
     if (active !== null) {
-      this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection, 0, gl.TRIANGLES);
+      this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
+      this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
     }
     if (frame.ghost !== null) {
-      this.drawGhost(frame.ghost, view, viewProjection, pull);
+      this.drawGhost(frame.ghost, view, lines);
+    }
+    if (active !== null && active.buffers.curves.count > 0) {
+      gl.depthMask(true);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.drawLines(active.buffers.curves, active.buffers.states, this.curveStyle, lines, 'layered');
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -323,14 +393,12 @@ export class Renderer {
     ]);
   }
 
-  /** Flat-coloured geometry, coloured by its slots' emphasis from `colors`. */
+  /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`. */
   private drawFlat(
-    buffer: { draw(mode: GLenum): void; readonly count: number },
+    buffer: VertexBuffer,
     states: SlotStateTexture,
     colors: Float32Array<ArrayBuffer>,
     viewProjection: Mat4,
-    pull: number,
-    mode: GLenum,
   ): void {
     if (buffer.count === 0) {
       return;
@@ -340,20 +408,54 @@ export class Renderer {
     gl.useProgram(f.handle);
     gl.uniformMatrix4fv(f.uniforms.uViewProjection, false, viewProjection);
     gl.uniform4fv(f.uniforms.uColors, colors);
-    gl.uniform1f(f.uniforms.uPull, pull);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(f.uniforms.uSlotStates, UNIT_SLOT_STATES);
-    buffer.draw(mode);
+    buffer.draw(gl.TRIANGLES);
+    this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+  }
+
+  /**
+   * Lines, coloured and sized by their slots' emphasis from `style`. With `scene` faces in front hide them; with `over`
+   * nothing does; with `layered` nothing does either, but each writes its emphasis as depth, so that the depth buffer
+   * must have been cleared before and depth writes be on.
+   */
+  private drawLines(
+    buffer: SegmentBuffer,
+    states: SlotStateTexture,
+    style: LineStyle,
+    frame: LineFrame,
+    depth: LineDepth,
+  ): void {
+    if (buffer.count === 0) {
+      return;
+    }
+    const gl = this.gl;
+    const l = this.line;
+    gl.useProgram(l.handle);
+    gl.uniformMatrix4fv(l.uniforms.uViewProjection, false, frame.viewProjection);
+    gl.uniform4fv(l.uniforms.uColors, style.colors);
+    gl.uniform1fv(l.uniforms.uWidths, style.widths);
+    gl.uniform1f(l.uniforms.uPixelRatio, frame.pixelRatio);
+    gl.uniform2f(l.uniforms.uViewport, frame.width, frame.height);
+    gl.uniform1f(l.uniforms.uPull, frame.pull);
+    gl.uniform1i(l.uniforms.uLayered, depth === 'layered' ? 1 : 0);
+    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
+    gl.uniform1i(l.uniforms.uSlotStates, UNIT_SLOT_STATES);
+    if (depth === 'over') {
+      gl.disable(gl.DEPTH_TEST);
+    }
+    buffer.draw();
+    gl.enable(gl.DEPTH_TEST);
     this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
   }
 
   /** The ghost: its faces where in front of the active view and, fainter, behind it; its edges over everything. */
-  private drawGhost(ghost: ViewBuffers, view: Mat4, viewProjection: Mat4, pull: number): void {
+  private drawGhost(ghost: ViewBuffers, view: Mat4, lines: LineFrame): void {
     const gl = this.gl;
     const g = this.ghostProgram;
     if (ghost.faces.count > 0) {
       gl.useProgram(g.handle);
-      gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, viewProjection);
+      gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
       gl.uniformMatrix4fv(g.uniforms.uView, false, view);
       gl.uniform3fv(g.uniforms.uColor, GHOST_FACE);
       for (const [depthTest, opacity] of [
@@ -369,9 +471,8 @@ export class Renderer {
         ghost.faces.draw(gl.TRIANGLES);
       }
     }
-    gl.disable(gl.DEPTH_TEST);
-    this.drawFlat(ghost.lines, ghost.states, this.ghostEdgeColors, viewProjection, pull, gl.LINES);
     gl.enable(gl.DEPTH_TEST);
+    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'over');
   }
 
   private unbindTextures(units: readonly (readonly [number, GLenum])[]): void {
@@ -388,7 +489,7 @@ export class Renderer {
     this.studio.dispose();
     this.occlusion.dispose();
     this.shadowMap.dispose();
-    for (const program of [this.background, this.surface, this.ghostProgram, this.flat]) {
+    for (const program of [this.background, this.surface, this.ghostProgram, this.flat, this.line]) {
       this.gl.deleteProgram(program.handle);
     }
   }

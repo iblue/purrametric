@@ -9,11 +9,12 @@ import {
   CORNER_SLOT,
   CORNER_STRIDE,
 } from '../scene/face-corners';
-import { SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
+import { SEGMENT_VERTICES, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { createVertexArray } from './gl/resources';
 import {
   ATTRIBUTE_NORMAL,
   ATTRIBUTE_POSITION,
+  ATTRIBUTE_SEGMENT_END,
   ATTRIBUTE_SIDE_0,
   ATTRIBUTE_SIDE_1,
   ATTRIBUTE_SIDE_2,
@@ -37,28 +38,44 @@ const SLOT_VERTEX_ATTRIBUTES = [
   { location: ATTRIBUTE_SLOT, size: 1, offset: SLOT_VERTEX_SLOT },
 ] as const;
 
-/** Which records a vertex buffer holds. */
+/**
+ * The attributes of a line segment, read once per instance: its start with the slot (the start's vertex record) and
+ * its end (the position of the end's vertex record; both ends carry the same slot).
+ */
+const SEGMENT_ATTRIBUTES = [
+  { location: ATTRIBUTE_POSITION, size: 3, offset: 0 },
+  { location: ATTRIBUTE_SLOT, size: 1, offset: SLOT_VERTEX_SLOT },
+  { location: ATTRIBUTE_SEGMENT_END, size: 3, offset: SLOT_VERTEX_STRIDE },
+] as const;
+
+/** The floats of a segment record: its two vertex records. */
+const SEGMENT_STRIDE = SEGMENT_VERTICES * SLOT_VERTEX_STRIDE;
+
+/** The corners of the quad a segment is drawn as, a triangle strip the line shader places by `gl_VertexID`. */
+export const SEGMENT_QUAD_CORNERS = 4;
+
+/** Which records a vertex buffer holds: corner records, or vertices of flat geometry. */
 export type VertexLayout = 'corners' | 'slotVertices';
 
-/** One interleaved vertex buffer with its vertex array. Invariant: `count` records lie in the buffer. */
-export class VertexBuffer {
+/**
+ * One interleaved float buffer with its vertex array, the part vertex and segment buffers share. Invariant: `count`
+ * records lie in the buffer.
+ */
+abstract class RecordBuffer {
   private readonly buffer: WebGLBuffer;
   /** The vertex array, bound for drawing. */
-  readonly vertexArray: WebGLVertexArrayObject;
+  protected readonly vertexArray: WebGLVertexArrayObject;
   private records = 0;
 
   constructor(
-    private readonly gl: WebGL2RenderingContext,
-    layout: VertexLayout,
+    protected readonly gl: WebGL2RenderingContext,
+    vertexArray: (buffer: WebGLBuffer) => WebGLVertexArrayObject,
   ) {
     this.buffer = gl.createBuffer();
-    this.vertexArray =
-      layout === 'corners'
-        ? createVertexArray(gl, this.buffer, CORNER_STRIDE, CORNER_ATTRIBUTES)
-        : createVertexArray(gl, this.buffer, SLOT_VERTEX_STRIDE, SLOT_VERTEX_ATTRIBUTES);
+    this.vertexArray = vertexArray(this.buffer);
   }
 
-  /** The number of records (vertices) in the buffer. */
+  /** The number of records in the buffer. */
   get count(): number {
     return this.records;
   }
@@ -77,20 +94,56 @@ export class VertexBuffer {
     this.records = count;
   }
 
-  /** Draws all records as `mode` (e.g. triangles or lines) with the bound program. */
-  draw(mode: GLenum): void {
-    if (this.records === 0) {
-      return;
-    }
-    this.gl.bindVertexArray(this.vertexArray);
-    this.gl.drawArrays(mode, 0, this.records);
-    this.gl.bindVertexArray(null);
-  }
-
   /** Releases the buffer and the vertex array. */
   dispose(): void {
     this.gl.deleteVertexArray(this.vertexArray);
     this.gl.deleteBuffer(this.buffer);
+  }
+}
+
+/** A buffer of vertices: corner records or vertices of flat geometry, one record per vertex. */
+export class VertexBuffer extends RecordBuffer {
+  constructor(gl: WebGL2RenderingContext, layout: VertexLayout) {
+    super(gl, (buffer) =>
+      layout === 'corners'
+        ? createVertexArray(gl, buffer, CORNER_STRIDE, CORNER_ATTRIBUTES)
+        : createVertexArray(gl, buffer, SLOT_VERTEX_STRIDE, SLOT_VERTEX_ATTRIBUTES),
+    );
+  }
+
+  /** Draws all vertices as `mode` (e.g. triangles) with the bound program. */
+  draw(mode: GLenum): void {
+    if (this.count === 0) {
+      return;
+    }
+    this.gl.bindVertexArray(this.vertexArray);
+    this.gl.drawArrays(mode, 0, this.count);
+    this.gl.bindVertexArray(null);
+  }
+}
+
+/**
+ * A buffer of line segments, one record per segment (its two vertices, see `ViewGeometry.edgeSegments`), each drawn as
+ * an instance of a quad that the line shader places on the screen.
+ *
+ * Rejected: `gl.LINES`, which WebGL draws one device pixel wide and, depending on the platform, with or without
+ * multisampling, so that edges looked thin and stepped; and expanding every segment into a quad of four vertices on the
+ * processor, which would store each end four times instead of once.
+ */
+export class SegmentBuffer extends RecordBuffer {
+  constructor(gl: WebGL2RenderingContext) {
+    super(gl, (buffer) => createVertexArray(gl, buffer, SEGMENT_STRIDE, SEGMENT_ATTRIBUTES, true));
+  }
+
+  /** Draws all segments with the bound program, the line program. */
+  draw(): void {
+    if (this.count === 0) {
+      return;
+    }
+    const gl = this.gl;
+    gl.bindVertexArray(this.vertexArray);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, SEGMENT_QUAD_CORNERS, this.count);
+    gl.bindVertexArray(null);
   }
 }
 

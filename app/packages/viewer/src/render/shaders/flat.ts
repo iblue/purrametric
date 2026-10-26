@@ -1,24 +1,19 @@
-// GLSL of flat-coloured geometry: edges and borders as lines, regions and base planes as translucent fills, each
-// object coloured by its emphasis; and the background gradient.
+// GLSL of flat-coloured geometry: regions and base planes as translucent fills, each object coloured by its emphasis;
+// and the background gradient. Lines have their own shader.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { ATTRIBUTES, HEADER, SLOT_STATE } from './common';
 
-/**
- * The vertex shader of flat geometry: the colour by the object's emphasis, and the position pulled towards the viewer by
- * `uPull` (a share of the depth range), so that lines on faces are drawn over them.
- */
+/** The vertex shader of flat geometry: the colour by the object's emphasis. */
 export const FLAT_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 uniform mat4 uViewProjection;
 uniform vec4 uColors[EMPHASIS_LEVELS];
-uniform float uPull;
 flat out vec4 vColor;
 void main() {
   vColor = uColors[slotState(aSlot).x];
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
-  gl_Position.z -= uPull * gl_Position.w;
 }
 `;
 

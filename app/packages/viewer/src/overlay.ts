@@ -1,19 +1,18 @@
-// The 2D overlay above the model: the viewer's own strokes (sketch curves, dots on emphasized vertices) and the
-// painters of the UI, each frame, with a projection from world or frame coordinates to the screen.
+// The 2D overlay above the model: the viewer's own dots on emphasized vertices and the painters of the UI, each frame,
+// with a projection from world or frame coordinates to the screen. Lines of the model, sketch curves among them, are
+// drawn by the renderer.
 import type { NameId } from '@purrametric/protocol';
 
 import type { OverlayContext, OverlayPainter, ScreenPoint, Vec3 } from './api';
-import { element } from './bug';
 import type { ScreenProjection } from './camera/camera';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
-import { cssColor, SKETCH_STROKE, SKETCH_STROKE_WIDTH, VERTEX_DOT_RADIUS } from './render/palette';
-import type { PickPoint, PickPolyline } from './scene/view-geometry';
+import { cssColor, SKETCH_STROKE, VERTEX_DOT_RADIUS } from './render/palette';
+import type { PickPoint } from './scene/view-geometry';
 
 /** What the overlay of a frame shows besides the painters. */
 export interface OverlayScene {
-  readonly curves: readonly PickPolyline[];
   readonly vertices: readonly PickPoint[];
   /** The emphasis code of a name. */
   readonly codeOf: (name: NameId) => number;
@@ -48,58 +47,44 @@ export function overlayContext(
   };
 }
 
-/** Strokes a polyline in world coordinates. */
-function strokePolyline(
-  context: CanvasRenderingContext2D,
-  projection: ScreenProjection,
-  points: ArrayLike<number>,
-): void {
-  context.beginPath();
-  for (let i = 0; i + 2 < points.length; i += 3) {
-    const x = element(points, i);
-    const y = element(points, i + 1);
-    const z = element(points, i + 2);
-    const sx = projection.x(x, y, z);
-    const sy = projection.y(x, y, z);
-    if (i === 0) {
-      context.moveTo(sx, sy);
-    } else {
-      context.lineTo(sx, sy);
-    }
-  }
-  context.stroke();
+/** Transparent black, which the overlay is cleared to. */
+const TRANSPARENT = 'rgb(0 0 0 / 0)';
+
+/**
+ * Clears the whole overlay by drawing transparent over it with the composite operation `copy`, which replaces every
+ * pixel.
+ *
+ * Rejected: `clearRect` and `reset` over the whole canvas. Chromium treats both as an overwrite of the canvas that it
+ * applies only together with the next drawing, so that a frame that draws nothing (e.g. the first after a sketch is
+ * closed) kept showing the frame before it; a fill is drawing.
+ */
+function clearOverlay(context: CanvasRenderingContext2D): void {
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalCompositeOperation = 'copy';
+  context.fillStyle = TRANSPARENT;
+  context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+  context.restore();
 }
 
 /**
- * Clears the overlay and draws a frame of it: the sketch curves (plain ones first, so that emphasized ones lie on
- * top), dots on the emphasized vertices, then the painters in the order they were added, each with its own state of the
- * 2D context.
- *
- * # Preconditions
- * The context's transform maps CSS pixels to the canvas's pixels.
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices, then the painters in the order they were
+ * added, each with its own state of the 2D context, all in CSS pixels (`pixelRatio` device pixels each).
  *
  * # Cost
- * O(p) for p points of the curves, plus the painters.
+ * O(v) for v vertices, plus the painters.
  */
 export function paintOverlay(
   overlay: OverlayContext,
-  size: { readonly width: number; readonly height: number },
+  pixelRatio: number,
   projection: ScreenProjection,
   scene: OverlayScene,
   painters: Iterable<OverlayPainter>,
 ): void {
   const { context } = overlay;
-  context.clearRect(0, 0, size.width, size.height);
+  clearOverlay(context);
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.save();
-  context.lineJoin = 'round';
-  context.lineCap = 'round';
-  const ordered = scene.curves.toSorted((a, b) => scene.codeOf(a.name) - scene.codeOf(b.name));
-  for (const curve of ordered) {
-    const code = scene.codeOf(curve.name);
-    context.strokeStyle = cssColor(entryFor(SKETCH_STROKE, code));
-    context.lineWidth = entryFor(SKETCH_STROKE_WIDTH, code);
-    strokePolyline(context, projection, curve.points);
-  }
   for (const vertex of scene.vertices) {
     const code = scene.codeOf(vertex.name);
     if (code === EMPHASIS_NONE) {

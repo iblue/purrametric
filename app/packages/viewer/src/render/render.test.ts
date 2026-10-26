@@ -8,7 +8,7 @@ import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
 import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
-import { cssColor } from './palette';
+import { cssColor, opaque } from './palette';
 import { OCCLUSION_SAMPLES } from './shaders/occlusion';
 
 const PRECISION = 6;
@@ -35,6 +35,22 @@ describe('materials', () => {
 describe('palette', () => {
   it('writes CSS colours', () => {
     expect(cssColor([1, 0.5, 0])).toBe('rgb(255 128 0)');
+  });
+
+  it('makes every colour of a table opaque and keeps its components', () => {
+    expect(
+      opaque([
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ]),
+    ).toEqual([
+      [0, 0, 0, 1],
+      [1, 0, 0, 1],
+      [0, 1, 0, 1],
+      [0, 0, 1, 1],
+    ]);
   });
 });
 

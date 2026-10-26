@@ -8,6 +8,8 @@ export const ATTRIBUTE_SIDE_0 = 2;
 export const ATTRIBUTE_SIDE_1 = 3;
 export const ATTRIBUTE_SIDE_2 = 4;
 export const ATTRIBUTE_SLOT = 5;
+/** The end of a line segment; its start is at `ATTRIBUTE_POSITION`. */
+export const ATTRIBUTE_SEGMENT_END = 6;
 
 /**
  * The width of the textures that hold the slot states, in texels; a view with more slots uses more rows. WebGL2

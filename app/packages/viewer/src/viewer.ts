@@ -342,13 +342,11 @@ class ViewerImpl implements Viewer {
     });
 
     const projection = new ScreenProjection(pose, this.viewport);
-    this.overlay.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
     paintOverlay(
       overlayContext(this.overlay, projection, reach),
-      this.viewport,
+      this.pixelRatio,
       projection,
       {
-        curves: activeGeometry.curves,
         vertices: activeGeometry.vertices,
         codeOf: (name) => this.scene.codeOfName(name),
       },

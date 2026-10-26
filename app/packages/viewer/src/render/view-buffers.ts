@@ -1,23 +1,26 @@
-// The GPU's copy of a view (its faces, edges and regions with their slot states) and of the base planes.
+// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states) and of the base
+// planes.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 
 import type { BasePlaneShape } from '../scene/base-planes';
 import { basePlaneCorners } from '../scene/base-planes';
 import type { ViewGeometry } from '../scene/view-geometry';
-import { SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
-import { SlotStateTexture, VertexBuffer } from './gpu-buffers';
+import { SEGMENT_VERTICES, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
+import { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 
 /** A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. */
 export class ViewBuffers {
   readonly faces: VertexBuffer;
-  readonly lines: VertexBuffer;
+  readonly edges: SegmentBuffer;
   readonly regions: VertexBuffer;
+  readonly curves: SegmentBuffer;
   readonly states: SlotStateTexture;
 
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
-    this.lines = new VertexBuffer(gl, 'slotVertices');
+    this.edges = new SegmentBuffer(gl);
     this.regions = new VertexBuffer(gl, 'slotVertices');
+    this.curves = new SegmentBuffer(gl);
     this.states = new SlotStateTexture(gl);
   }
 
@@ -25,12 +28,13 @@ export class ViewBuffers {
    * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name).
    *
    * # Cost
-   * One upload of the corner records, edge and region vertices and slot states.
+   * One upload of the corner records, edge segments, region vertices, curve segments and slot states.
    */
   upload(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
     this.faces.upload(geometry.corners, geometry.cornerCount);
-    this.lines.upload(geometry.lines, geometry.lineVertexCount);
+    this.edges.upload(geometry.edgeSegments, geometry.edgeSegmentCount);
     this.regions.upload(geometry.regionVertices, geometry.regionVertexCount);
+    this.curves.upload(geometry.curveSegments, geometry.curveSegmentCount);
     this.writeStates(geometry, codeOf);
   }
 
@@ -44,8 +48,9 @@ export class ViewBuffers {
   /** Releases the GPU resources. */
   dispose(): void {
     this.faces.dispose();
-    this.lines.dispose();
+    this.edges.dispose();
     this.regions.dispose();
+    this.curves.dispose();
     this.states.dispose();
   }
 }
@@ -59,12 +64,12 @@ function putVertex(out: Float32Array, vertex: number, position: readonly number[
 /** The base planes on the GPU: fills and borders, one slot per plane. */
 export class PlaneBuffers {
   readonly fills: VertexBuffer;
-  readonly borders: VertexBuffer;
+  readonly borders: SegmentBuffer;
   readonly states: SlotStateTexture;
 
   constructor(gl: WebGL2RenderingContext) {
     this.fills = new VertexBuffer(gl, 'slotVertices');
-    this.borders = new VertexBuffer(gl, 'slotVertices');
+    this.borders = new SegmentBuffer(gl);
     this.states = new SlotStateTexture(gl);
   }
 
@@ -90,7 +95,7 @@ export class PlaneBuffers {
       });
     });
     this.fills.upload(fills, shapes.length * fillOrder.length);
-    this.borders.upload(borders, shapes.length * borderOrder.length);
+    this.borders.upload(borders, (shapes.length * borderOrder.length) / SEGMENT_VERTICES);
     this.states.write(shapes.length, (target) => {
       shapes.forEach((shape, slot) => {
         target[slot * SLOT_STATE_BYTES] = codeOf(shape.view.plane);

@@ -1,5 +1,6 @@
-// The colours of the view: background, edges, ghost, base planes, regions, sketches and the tints of emphasis. All are
-// sRGB with components in [0, 1]; the four-component ones carry their opacity last.
+// The colours of the view (background, edges, ghost, base planes, regions, sketches, the tints of emphasis) and the
+// widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
+// Widths are in CSS pixels.
 import type { Vec3 } from '../api';
 import type { EmphasisTable } from '../emphasis';
 import { rgb } from './materials';
@@ -16,6 +17,12 @@ const HOVER: Vec3 = [1, 0.6, 0.18];
 const SELECTED: Vec3 = [0.22, 0.56, 1];
 /** The colour of errors on faces: a signal red. */
 const ERROR: Vec3 = [0.93, 0.2, 0.14];
+
+/**
+ * The width of every emphasized line (edges, borders of base planes, sketch curves): wider than any plain line, so that
+ * hover and selection show by their width as well as by their colour.
+ */
+const EMPHASIZED_WIDTH = 2.2;
 
 /** The background at the top of the view: a cool light grey-blue, like a studio wall in the distance. */
 export const BACKGROUND_TOP: Vec3 = rgb(0xcfd8e4);
@@ -42,11 +49,20 @@ export const EDGE_COLORS: EmphasisTable<Rgba> = [
   [0.82, 0.1, 0.06, OPAQUE],
 ];
 
+/**
+ * The width of the model's edges by emphasis: a little over a pixel when plain, so that the antialiased line reads as
+ * solid and not as grey, and a little under a plain sketch curve, which is drawn over the model.
+ */
+export const EDGE_WIDTHS: EmphasisTable<number> = [1.25, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+
 /** The faces of the ghost view: an amber that reads as "not the model" on the grey solids. */
 export const GHOST_FACE: Vec3 = [0.98, 0.72, 0.2];
 
 /** The edges of the ghost view: a darker amber. */
 export const GHOST_EDGE: Rgba = [0.78, 0.46, 0, OPAQUE];
+
+/** The width of the ghost's edges: those of the plain edges of the model. */
+export const GHOST_EDGE_WIDTH = EDGE_WIDTHS[0];
 
 /** The opacity of the ghost's faces where nothing of the active view hides them. */
 export const GHOST_OPACITY_FRONT = 0.45;
@@ -73,6 +89,14 @@ export const BASE_PLANE_BORDER: EmphasisTable<Rgba> = [
   [...ERROR, OPAQUE],
 ];
 
+/** The width of the borders of the base planes by emphasis: one pixel when plain, below the model's edges. */
+export const BASE_PLANE_BORDER_WIDTHS: EmphasisTable<number> = [
+  1,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+];
+
 /** The plain colour of sketch curves: a dark slate, distinct from the black edges of the model. */
 const SKETCH: Vec3 = rgb(0x3d4b63);
 
@@ -88,10 +112,21 @@ export const REGION_FILL: EmphasisTable<Rgba> = [
 export const SKETCH_STROKE: EmphasisTable<Vec3> = [SKETCH, rgb(0xff8a00), rgb(0x00a2ff), rgb(0xd0342c)];
 
 /** The width of a sketch curve in CSS pixels by emphasis: thin when plain, thicker when emphasized. */
-export const SKETCH_STROKE_WIDTH: EmphasisTable<number> = [1.4, 2.2, 2.2, 2.2];
+export const SKETCH_STROKE_WIDTH: EmphasisTable<number> = [1.4, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
 
 /** The radius of the dot that marks an emphasized vertex, in CSS pixels: larger than the edges' width. */
 export const VERTEX_DOT_RADIUS = 4;
+
+/** The colours of a table, fully opaque. */
+export function opaque(table: EmphasisTable<Vec3>): EmphasisTable<Rgba> {
+  const [none, hover, selected, error] = table;
+  return [
+    [...none, OPAQUE],
+    [...hover, OPAQUE],
+    [...selected, OPAQUE],
+    [...error, OPAQUE],
+  ];
+}
 
 /** The largest value of a CSS colour channel. */
 const CSS_CHANNEL_MAX = 255;

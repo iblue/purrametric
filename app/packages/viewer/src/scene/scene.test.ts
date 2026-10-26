@@ -24,7 +24,13 @@ import {
   expandFaceCorners,
 } from './face-corners';
 import { Scene } from './scene';
-import { assembleViewGeometry, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from './view-geometry';
+import {
+  assembleViewGeometry,
+  SEGMENT_VERTICES,
+  SLOT_STATE_BYTES,
+  SLOT_VERTEX_SLOT,
+  SLOT_VERTEX_STRIDE,
+} from './view-geometry';
 import { ViewState } from './view-state';
 
 const PRECISION = 6;
@@ -129,7 +135,7 @@ describe('ViewState', () => {
 describe('assembleViewGeometry', () => {
   const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
 
-  it('numbers faces, then edges, then regions, and writes the slots into the vertex data', () => {
+  it('numbers faces, then edges, then regions, then sketch curves, and writes the slots into the vertex data', () => {
     const view = new ViewState();
     view.apply(modelView({ bodies: [box], faces, sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)] }));
     const geometry = assembleViewGeometry(view);
@@ -137,10 +143,17 @@ describe('assembleViewGeometry', () => {
     expect(geometry.faces.map((f) => f.name)).toEqual([10, 11, 12, 13, 14, 15]);
     // The six records of the second face carry its slot.
     expect(geometry.corners[6 * CORNER_STRIDE + CORNER_SLOT]).toBe(1);
-    expect(geometry.slots.count).toBe(6 + 12 + 1);
+    expect(geometry.slots.count).toBe(6 + 12 + 1 + 4);
     expect(geometry.regionVertexCount).toBe(6);
     expect(geometry.regionVertices[SLOT_VERTEX_SLOT]).toBe(18);
     expect(geometry.curves.map((c) => c.name)).toEqual([102, 103, 104, 105]);
+    // Each side of the square is one segment, with the slot of its curve at both ends.
+    expect(geometry.curveSegmentCount).toBe(4);
+    expect(geometry.curveSegments).toHaveLength(4 * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+    expect(geometry.curveSegments[SLOT_VERTEX_SLOT]).toBe(19);
+    expect(
+      geometry.curveSegments[3 * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE + SLOT_VERTEX_STRIDE + SLOT_VERTEX_SLOT],
+    ).toBe(22);
     expect(geometry.bounds).toEqual({ min: [-5, -5, 0], max: [10, 10, 20] });
     expect(geometry.faceBounds).toEqual({ min: [0, 0, 0], max: [10, 10, 10] });
   });
@@ -152,10 +165,10 @@ describe('assembleViewGeometry', () => {
     expect(geometry.edges).toHaveLength(12);
     expect(new Set(geometry.edges.map((e) => e.name)).size).toBe(12);
     expect(geometry.vertices).toHaveLength(8);
-    // Each edge has one segment of two vertices.
-    expect(geometry.lineVertexCount).toBe(24);
-    expect(geometry.lines).toHaveLength(24 * SLOT_VERTEX_STRIDE);
-    expect(geometry.lines[SLOT_VERTEX_SLOT]).toBe(6);
+    // Each edge has one segment.
+    expect(geometry.edgeSegmentCount).toBe(12);
+    expect(geometry.edgeSegments).toHaveLength(12 * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+    expect(geometry.edgeSegments[SLOT_VERTEX_SLOT]).toBe(6);
   });
 
   it('gives solids and sheets their materials and writes the emphasis of each slot', () => {
