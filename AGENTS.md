@@ -16,6 +16,8 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 
 **DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt.
 
+**Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate, auch wenn die Doku sie nicht aufzählt: Die Methodenlisten der Doku sind ein Minimum, keine abschließende Aufzählung. Ein freier oder privater Helper ist nur richtig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
+
 **Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo die Doku sie nennt, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist.
 
 **Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.
