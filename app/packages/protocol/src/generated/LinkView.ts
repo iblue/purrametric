@@ -17,4 +17,8 @@ feature: NameId,
 /**
  * The evidence that tells the object apart.
  */
-evidence: EvidenceView, };
+evidence: EvidenceView, 
+/**
+ * The evidence does not tell the object apart reliably; a reference to it could not be resolved again.
+ */
+ambiguous: boolean, };

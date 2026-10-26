@@ -88,6 +88,8 @@ pub struct LinkView {
     pub feature: NameId,
     /// The evidence that tells the object apart.
     pub evidence: EvidenceView,
+    /// The evidence does not tell the object apart reliably; a reference to it could not be resolved again.
+    pub ambiguous: bool,
 }
 
 /// The evidence of a link, as data the UI can show: a kind and the names and numbers it consists of.

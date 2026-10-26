@@ -35,9 +35,10 @@ constraints: Array<SketchConstraintView>,
  */
 regions: Array<RegionView>, 
 /**
- * The names the last operation created, in the order of creation (e.g. a new point, or the pieces of a split).
+ * The names the last request created, per operation of its batch and in the order of creation within each
+ * (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
  */
-created: Array<NameId>, 
+created: Array<Array<NameId>>, 
 /**
  * The constraints that contradict each other, if the last structural operation found any.
  */

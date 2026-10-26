@@ -7,7 +7,10 @@ import type { NameId } from "./NameId";
 export type ErrorView = { 
 /**
  * The path of the variant, outer to inner, joined by dots, e.g. `"Parameter.LengthNotPositive"` or
- * `"Operation.Profile.GapAtCorner"`. The UI's translations are keyed by it.
+ * `"Operation.Profile.GapAtCorner"`. The UI's translations are keyed by it. The first segment is the error enum
+ * of the layer that failed as the feature reports it (`Parameter`, `Reference`, `Operation`, `Sketch`, `Check`);
+ * a bug is `Internal.<BugKind>`. A sketch error outside a feature, in [`RequestError::Sketch`], is
+ * `Sketch.<SketchError>` as well.
  */
 code: string, 
 /**

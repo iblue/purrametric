@@ -41,6 +41,7 @@ export * from './SketchEntityView';
 export * from './SketchOp';
 export * from './SketchPlacement';
 export * from './SketchPointView';
+export * from './SketchRef';
 export * from './SketchView';
 export * from './U32Buffer';
 export * from './U32Tag';

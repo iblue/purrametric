@@ -64,11 +64,21 @@ pub enum RequestBody {
         /// The sketch feature.
         feature: NameId,
     },
-    /// Apply an operation to the open sketch.
+    /// Apply a batch of operations to the open sketch, as one step of its history.
     EditSketch {
-        /// The operation.
-        op: SketchOp,
+        /// The operations, in order.
+        ops: Vec<SketchOp>,
     },
+    /// Pull a point of the open sketch towards a target and solve, without analysis and without a step in the
+    /// history. Sent many times per second while the pointer moves.
+    DragSketch {
+        /// The point.
+        point: NameId,
+        /// Where the pointer is, in the sketch's coordinates.
+        target: [f64; 3],
+    },
+    /// End a drag: the sketch as dragged becomes one step of the history and is analysed.
+    EndDrag,
     /// Go back one step in the open sketch's history.
     UndoSketch,
     /// Go forward one step in the open sketch's history.
@@ -180,8 +190,10 @@ pub enum ReplyBody {
     },
     /// The open sketch changed.
     Sketch {
-        /// The sketch.
-        sketch: SketchView,
+        /// The sketch. Boxed, because it is far larger than the other variants.
+        sketch: Box<SketchView>,
+        /// The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
+        views: Vec<ModelView>,
     },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {

@@ -1,8 +1,10 @@
 //! Editing a sketch.
 //!
-//! The session holds at most one open sketch: the UI opens the sketch of a sketch feature, applies operations, and
-//! finishes (the feature takes the edited sketch and the part regenerates) or cancels. Every operation returns the
-//! whole [`SketchView`], because a solve can move every point.
+//! The session holds at most one open sketch: the UI opens the sketch of a sketch feature, applies batches of
+//! operations, and finishes (the feature takes the edited sketch and the part regenerates) or cancels. A batch is one
+//! step of the sketch's history and applies completely or not at all; later operations of a batch can refer to what
+//! earlier ones create (a rectangle is one batch of points, lines and constraints). Every request returns the whole
+//! [`SketchView`], because a solve can move every point.
 //!
 //! Points, entities and constraints are named by [`NameId`]s of the sketch's names. Positions are in the sketch's
 //! own coordinates (its plane is z = 0).
@@ -13,7 +15,8 @@ use ts_rs::TS;
 use crate::envelope::{F32Buffer, U32Buffer};
 use crate::name::NameId;
 
-/// An operation on the open sketch, one per editing method of the kernel's sketch.
+/// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
+/// operation: it has its own requests, because it runs many times per second and only its end enters the history.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -26,280 +29,302 @@ pub enum SketchOp {
     /// A new entity on existing points.
     AddEntity {
         /// What kind, on which points.
-        geometry: EntitySpec,
+        geometry: EntitySpec<SketchRef>,
         /// Construction geometry: solved, but part of no region.
         construction: bool,
     },
     /// A new constraint.
     AddConstraint {
         /// Which.
-        constraint: ConstraintSpec,
+        constraint: ConstraintSpec<SketchRef>,
     },
     /// Delete a constraint.
     RemoveConstraint {
         /// Which.
-        constraint: NameId,
+        constraint: SketchRef,
     },
     /// Delete an entity and the constraints that use it.
     RemoveEntity {
         /// Which.
-        entity: NameId,
+        entity: SketchRef,
     },
     /// Replace `remove` by `keep` everywhere and delete `remove`.
     MergePoints {
         /// The point that stays.
-        keep: NameId,
+        keep: SketchRef,
         /// The point that goes.
-        remove: NameId,
+        remove: SketchRef,
     },
     /// Split an entity at a point on it into two pieces.
     Split {
         /// The entity.
-        entity: NameId,
+        entity: SketchRef,
         /// The point.
-        at: NameId,
+        at: SketchRef,
     },
     /// Split an entity at all its intersections and delete the piece nearest to `pick`.
     Trim {
         /// The entity.
-        entity: NameId,
+        entity: SketchRef,
         /// Where the user clicked, in the sketch's coordinates.
         pick: [f64; 3],
     },
     /// Extend an entity at one end up to `target`.
     Extend {
         /// The entity.
-        entity: NameId,
+        entity: SketchRef,
         /// The end point of the entity that moves.
-        end: NameId,
+        end: SketchRef,
         /// The entity it extends to.
-        target: NameId,
+        target: SketchRef,
     },
-    /// Pull a point towards `target` and solve, without analysis (many times per second while dragging).
-    Drag {
-        /// The point.
-        point: NameId,
-        /// Where the pointer is, in the sketch's coordinates.
-        target: [f64; 3],
+    /// Change the value of a dimension; the constraint keeps its name.
+    SetValue {
+        /// The value constraint.
+        constraint: SketchRef,
+        /// Its new value, in millimetres or radians as the constraint measures.
+        value: f64,
     },
 }
 
-/// The geometry of an entity, on the names of its points. The kinds the UI can draw so far; the kernel's ellipses
+/// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
+/// of the same batch creates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SketchRef {
+    /// An object that exists before the batch.
+    Name {
+        /// Its name.
+        name: NameId,
+    },
+    /// The `index`-th object that operation `op` of the batch creates, both counted from 0. The operation must come
+    /// earlier in the batch.
+    Created {
+        /// The operation in the batch.
+        op: u32,
+        /// The object among those the operation creates.
+        index: u32,
+    },
+}
+
+/// The geometry of an entity, on references `R` to its points: names in views, [`SketchRef`]s in operations. The kinds the UI can draw so far; the kernel's ellipses
 /// and splines are added here together with their tools in the UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum EntitySpec {
+pub enum EntitySpec<R> {
     /// A point that means something on its own.
     Point {
         /// The point.
-        point: NameId,
+        point: R,
     },
     /// A line segment.
     Line {
         /// Start point.
-        start: NameId,
+        start: R,
         /// End point.
-        end: NameId,
+        end: R,
     },
     /// A full circle.
     Circle {
         /// Centre point.
-        center: NameId,
+        center: R,
         /// Initial radius in millimetres.
         radius: f64,
     },
     /// A circular arc from `start` over `mid` to `end`.
     Arc {
         /// Centre point.
-        center: NameId,
+        center: R,
         /// Start point.
-        start: NameId,
+        start: R,
         /// A point on the arc, equally far from `start` and `end`.
-        mid: NameId,
+        mid: R,
         /// End point.
-        end: NameId,
+        end: R,
     },
 }
 
-/// A constraint on the names of points and entities, one variant per constraint of the kernel's sketch.
+/// A constraint on references `R` to points and entities (names in views, [`SketchRef`]s in operations), one variant
+/// per constraint of the kernel's sketch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum ConstraintSpec {
+pub enum ConstraintSpec<R> {
     /// A line parallel to the sketch's x axis.
     HorizontalLine {
         /// The line.
-        line: NameId,
+        line: R,
     },
     /// Two points on a line parallel to the x axis.
     HorizontalPoints {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
     },
     /// A line parallel to the sketch's y axis.
     VerticalLine {
         /// The line.
-        line: NameId,
+        line: R,
     },
     /// Two points on a line parallel to the y axis.
     VerticalPoints {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
     },
     /// Two parallel lines.
     Parallel {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
     },
     /// Two perpendicular lines.
     Perpendicular {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
     },
     /// Two lines on the same straight line.
     Collinear {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
     },
     /// Two curves tangent at their common point or anywhere.
     Tangent {
         /// The first curve.
-        curve_a: NameId,
+        curve_a: R,
         /// The second curve.
-        curve_b: NameId,
+        curve_b: R,
     },
     /// Circles or arcs with the same centre.
     Concentric {
         /// The first circle or arc.
-        a: NameId,
+        a: R,
         /// The second circle or arc.
-        b: NameId,
+        b: R,
     },
     /// Two lines of equal length.
     EqualLength {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
     },
     /// Circles or arcs of equal radius.
     EqualRadius {
         /// The first circle or arc.
-        a: NameId,
+        a: R,
         /// The second circle or arc.
-        b: NameId,
+        b: R,
     },
     /// A point in the middle of a line.
     Midpoint {
         /// The point.
-        point: NameId,
+        point: R,
         /// The line.
-        line: NameId,
+        line: R,
     },
     /// Two points mirrored at a line.
     Symmetric {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
         /// The line.
-        line: NameId,
+        line: R,
     },
     /// A point on a curve.
     PointOnCurve {
         /// The point.
-        point: NameId,
+        point: R,
         /// The curve.
-        curve: NameId,
+        curve: R,
     },
     /// A point that stays where it is.
     Fix {
         /// The point.
-        point: NameId,
+        point: R,
     },
     /// The distance between two points.
     PointPointDistance {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
         /// The distance in millimetres.
         value: f64,
     },
     /// The distance of a point from a line.
     PointLineDistance {
         /// The point.
-        point: NameId,
+        point: R,
         /// The line.
-        line: NameId,
+        line: R,
         /// The distance in millimetres.
         value: f64,
     },
     /// The distance between two parallel lines.
     LineLineDistance {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
         /// The distance in millimetres.
         value: f64,
     },
     /// The distance in x.
     HorizontalDistance {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
         /// The distance in millimetres.
         value: f64,
     },
     /// The distance in y.
     VerticalDistance {
         /// The first point.
-        a: NameId,
+        a: R,
         /// The second point.
-        b: NameId,
+        b: R,
         /// The distance in millimetres.
         value: f64,
     },
     /// The angle between two lines, in radians.
     Angle {
         /// The first line.
-        line_a: NameId,
+        line_a: R,
         /// The second line.
-        line_b: NameId,
+        line_b: R,
         /// The angle in radians.
         value: f64,
     },
     /// The radius of a circle or arc.
     Radius {
         /// The circle or arc.
-        circle: NameId,
+        circle: R,
         /// The radius in millimetres.
         value: f64,
     },
     /// The diameter of a circle or arc.
     Diameter {
         /// The circle or arc.
-        circle: NameId,
+        circle: R,
         /// The diameter in millimetres.
         value: f64,
     },
     /// The opening angle of an arc, in radians, from 0 to 2π.
     ArcAngle {
         /// The arc.
-        arc: NameId,
+        arc: R,
         /// The opening angle in radians.
         value: f64,
     },
@@ -322,8 +347,9 @@ pub struct SketchView {
     pub constraints: Vec<SketchConstraintView>,
     /// The regions of the solved sketch, for showing which areas a feature could use.
     pub regions: Vec<RegionView>,
-    /// The names the last operation created, in the order of creation (e.g. a new point, or the pieces of a split).
-    pub created: Vec<NameId>,
+    /// The names the last request created, per operation of its batch and in the order of creation within each
+    /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
+    pub created: Vec<Vec<NameId>>,
     /// The constraints that contradict each other, if the last structural operation found any.
     pub conflicting: Vec<NameId>,
     /// Whether the open sketch has a state to go back to.
@@ -368,7 +394,7 @@ pub struct SketchEntityView {
     /// Its name.
     pub name: NameId,
     /// What it is, on which points; the radius of a circle is the solved one.
-    pub geometry: EntitySpec,
+    pub geometry: EntitySpec<NameId>,
     /// Construction geometry.
     pub construction: bool,
     /// Whether the constraints determine it completely.
@@ -385,7 +411,7 @@ pub struct SketchConstraintView {
     /// Its name.
     pub name: NameId,
     /// What it constrains.
-    pub constraint: ConstraintSpec,
+    pub constraint: ConstraintSpec<NameId>,
 }
 
 /// A region of a sketch: an area bounded by its entities.

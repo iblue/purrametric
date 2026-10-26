@@ -13,4 +13,4 @@ name: NameId,
 /**
  * What it constrains.
  */
-constraint: ConstraintSpec, };
+constraint: ConstraintSpec<NameId>, };

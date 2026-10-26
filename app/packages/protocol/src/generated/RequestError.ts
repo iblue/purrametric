@@ -21,7 +21,7 @@ code: string, } | { "type": "sketch",
 /**
  * The sketch's error.
  */
-error: ErrorView, } | { "type": "internal", 
+error: ErrorView, } | { "type": "sessionLost" } | { "type": "internal", 
 /**
  * The bug, as data.
  */

@@ -33,9 +33,13 @@ part: PartView,
  */
 views: Array<ModelView>, } | { "type": "sketch", 
 /**
- * The sketch.
+ * The sketch. Boxed, because it is far larger than the other variants.
  */
-sketch: SketchView, } | { "type": "sketchClosed", 
+sketch: SketchView, 
+/**
+ * The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
+ */
+views: Array<ModelView>, } | { "type": "sketchClosed", 
 /**
  * The part, if it changed.
  */

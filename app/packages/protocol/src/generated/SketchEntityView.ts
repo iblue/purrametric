@@ -14,7 +14,7 @@ name: NameId,
 /**
  * What it is, on which points; the radius of a circle is the solved one.
  */
-geometry: EntitySpec, 
+geometry: EntitySpec<NameId>, 
 /**
  * Construction geometry.
  */

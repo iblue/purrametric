@@ -28,6 +28,14 @@ edit: FeatureEdit, } | { "type": "endPreview" } | { "type": "undo" } | { "type":
  */
 feature: NameId, } | { "type": "editSketch", 
 /**
- * The operation.
+ * The operations, in order.
  */
-op: SketchOp, } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch" } | { "type": "cancelSketch" };
+ops: Array<SketchOp>, } | { "type": "dragSketch", 
+/**
+ * The point.
+ */
+point: NameId, 
+/**
+ * Where the pointer is, in the sketch's coordinates.
+ */
+target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch" } | { "type": "cancelSketch" };

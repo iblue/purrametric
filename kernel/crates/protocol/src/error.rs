@@ -15,7 +15,10 @@ use crate::name::NameId;
 #[ts(export)]
 pub struct ErrorView {
     /// The path of the variant, outer to inner, joined by dots, e.g. `"Parameter.LengthNotPositive"` or
-    /// `"Operation.Profile.GapAtCorner"`. The UI's translations are keyed by it.
+    /// `"Operation.Profile.GapAtCorner"`. The UI's translations are keyed by it. The first segment is the error enum
+    /// of the layer that failed as the feature reports it (`Parameter`, `Reference`, `Operation`, `Sketch`, `Check`);
+    /// a bug is `Internal.<BugKind>`. A sketch error outside a feature, in [`RequestError::Sketch`], is
+    /// `Sketch.<SketchError>` as well.
     pub code: String,
     /// The objects involved, in the order of the variant's fields.
     pub objects: Vec<NameId>,
@@ -51,6 +54,9 @@ pub enum RequestError {
         /// The sketch's error.
         error: ErrorView,
     },
+    /// The session the request names does not exist (any more), e.g. because the native kernel restarted. The UI
+    /// starts a new session and restores its part.
+    SessionLost,
     /// A bug in the kernel stopped the request. The session's state is unchanged.
     Internal {
         /// The bug, as data.
