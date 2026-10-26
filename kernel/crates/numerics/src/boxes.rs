@@ -35,6 +35,14 @@ impl Box2 {
         Box2 { min, max }
     }
 
+    /// The whole plane, unbounded in both directions, e.g. to ask a surface for its whole domain.
+    pub const fn unbounded() -> Box2 {
+        Box2 {
+            min: Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            max: Vec2::new(f64::INFINITY, f64::INFINITY),
+        }
+    }
+
     /// The empty box, neutral for [`Box2::union`].
     pub const fn empty() -> Box2 {
         Box2 {
@@ -254,6 +262,14 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(unit3().total_cmp(&unit3()), Ordering::Equal);
+    }
+
+    #[test]
+    fn the_unbounded_box_contains_every_point() {
+        let all = Box2::unbounded();
+        assert!(!all.is_empty());
+        assert!(all.contains(Vec2::new(-1e300, 1e300)));
+        assert_eq!(all.union(&unit2()), all);
     }
 
     #[test]

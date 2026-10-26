@@ -103,10 +103,7 @@ fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
 fn local_range(curve: &Curve, t: f64) -> (f64, f64) {
     match curve.period() {
         Some(p) => (t - p / 2.0, t + p / 2.0),
-        None => {
-            let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
-            (d.t0, d.t1)
-        }
+        None => curve.principal_range(f64::NEG_INFINITY, f64::INFINITY),
     }
 }
 

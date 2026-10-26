@@ -139,20 +139,11 @@ fn face_uv_box(surface: &Surface, pieces: impl Iterator<Item = Box2>) -> Box2 {
         any = true;
         b = b.union(&piece);
     }
-    if any { b } else { surface_range(surface) }
-}
-
-/// The domain of the surface over the whole plane, a periodic direction over [0, P].
-fn surface_range(surface: &Surface) -> Box2 {
-    let everything = Box2::new(
-        Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        Vec2::new(f64::INFINITY, f64::INFINITY),
-    );
-    let range = surface.domain(everything).range;
-    let (pu, pv) = surface.periods();
-    let (u0, u1) = pu.map_or((range.min.x, range.max.x), |p| (0.0, p));
-    let (v0, v1) = pv.map_or((range.min.y, range.max.y), |p| (0.0, p));
-    Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+    if any {
+        b
+    } else {
+        surface.principal_region(Box2::unbounded())
+    }
 }
 
 impl OrientedFaceRef for FaceRef<'_> {

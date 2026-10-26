@@ -49,6 +49,22 @@ pub trait SurfaceEval {
     /// `region` is bounded in every direction whose spans are angles.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>);
 
+    /// The region in which the whole surface appears once: per periodic direction one period [0, P], in the others
+    /// the range of `within`; cut to the domain (e.g. a sphere ends at its poles). For drawing or bounding a surface
+    /// without a face, with `within` unbounded or a window.
+    ///
+    /// # Preconditions
+    /// `within` is not empty.
+    ///
+    /// # Cost
+    /// One call of `domain`.
+    fn principal_region(&self, within: Box2) -> Box2 {
+        let (pu, pv) = self.periods();
+        let (u0, u1) = pu.map_or((within.min.x, within.max.x), |p| (0.0, p));
+        let (v0, v1) = pv.map_or((within.min.y, within.max.y), |p| (0.0, p));
+        self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
+    }
+
     /// The image under `t` with the same parametrization: `eval(u, v)` of the result is `t.apply_point(eval(u, v))`.
     /// The normal stays S_u × S_v of the image, so a reflection turns it against the image of the old normal.
     ///
@@ -104,6 +120,18 @@ pub trait CurveEval {
     /// # Preconditions
     /// `t` is a rigid motion, a reflection allowed.
     fn transformed(&self, t: &Transform) -> Curve;
+
+    /// The range in which the whole curve appears once: one period [0, P] of a closed curve, otherwise the domain
+    /// within [t0, t1] (unbounded for the whole curve).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// At most one call of `domain`.
+    fn principal_range(&self, t0: f64, t1: f64) -> (f64, f64) {
+        principal_range(self.period(), || self.domain(t0, t1))
+    }
 }
 
 /// A curve t → (u, v) in the parameter plane of a surface.
@@ -135,6 +163,29 @@ pub trait PCurveEval {
     /// The same curve moved by `d`. For aligning on periodic surfaces, where a curve has a representation per multiple
     /// of the period.
     fn shifted(&self, d: Vec2) -> PCurve;
+
+    /// The range in which the whole curve appears once: one period [0, P] of a closed curve, otherwise the domain
+    /// within [t0, t1] (unbounded for the whole curve).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// At most one call of `domain`.
+    fn principal_range(&self, t0: f64, t1: f64) -> (f64, f64) {
+        principal_range(self.period(), || self.domain(t0, t1))
+    }
+}
+
+/// [`CurveEval::principal_range`] and [`PCurveEval::principal_range`] from the period and the domain of the curve.
+fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) -> (f64, f64) {
+    match period {
+        Some(p) => (0.0, p),
+        None => {
+            let d = domain();
+            (d.t0, d.t1)
+        }
+    }
 }
 
 /// An analytic surface with a signed distance and an inverse in closed form, for the reduction while tracing and
@@ -162,4 +213,48 @@ pub trait AnalyticSurface {
     /// (u, v) of the nearest point of the surface to `p`, periodic directions moved by multiples of the period to lie
     /// nearest to `near` (unrolled). Where the nearest point is not unique (on an axis, in a centre), one of them.
     fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    use super::*;
+    use crate::{Circle, Circle2, Cylinder, Frame, Frame2, Line, Line2, Sphere};
+
+    fn frame() -> Frame {
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_principal_range_of_a_closed_curve_is_one_period() {
+        let circle = Circle::new(frame(), 2.0);
+        assert_eq!(circle.principal_range(f64::NEG_INFINITY, f64::INFINITY), (0.0, TAU));
+        let circle2 = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), 1.0);
+        assert_eq!(circle2.principal_range(-1.0, 1.0), (0.0, TAU));
+    }
+
+    #[test]
+    fn the_principal_range_of_an_open_curve_is_its_domain() {
+        let line = Line::new(Vec3::ZERO, Vec3::X);
+        assert_eq!(line.principal_range(-3.0, 4.0), (-3.0, 4.0));
+        let line2 = Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0));
+        let d = line2.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(line2.principal_range(f64::NEG_INFINITY, f64::INFINITY), (d.t0, d.t1));
+    }
+
+    #[test]
+    fn the_principal_region_takes_a_period_and_the_domain() {
+        let cylinder = Cylinder::new(frame(), 1.0);
+        let window = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0));
+        assert_eq!(
+            cylinder.principal_region(window),
+            Box2::new(Vec2::new(0.0, -5.0), Vec2::new(TAU, 5.0))
+        );
+        let sphere = Sphere::new(frame(), 1.0);
+        assert_eq!(
+            sphere.principal_region(Box2::unbounded()),
+            Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2))
+        );
+    }
 }

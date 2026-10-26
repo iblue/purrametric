@@ -106,17 +106,6 @@ pub(crate) fn project_general(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (
     best
 }
 
-/// The parameter range of the whole curve for projections: one period of a closed curve, otherwise its domain.
-pub(crate) fn whole_range(curve: &Curve) -> (f64, f64) {
-    match curve.period() {
-        Some(period) => (0.0, period),
-        None => {
-            let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
-            (d.t0, d.t1)
-        }
-    }
-}
-
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, and D′ and D″ of D(t) = ½·d².
 ///
 /// D′ = (A − B) · A′ by the envelope theorem (the foot is a minimum in s). D″ = A′ · A′ + (A − B) · A″ − (A′ · B′) · s′
@@ -204,7 +193,7 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
         t0 <= t1 && t0.is_finite() && t1.is_finite(),
         "the largest distance needs a finite range, got [{t0}, {t1}]"
     );
-    let (s0, s1) = whole_range(b);
+    let (s0, s1) = b.principal_range(f64::NEG_INFINITY, f64::INFINITY);
     max_distance_between(a, b, t0, t1, s0, s1, tol)
 }
 

@@ -19,7 +19,7 @@ pub use pm_trace::{TopologyKind, TraceObject};
 use pm_analysis::{TracedSurface, TracedTessellation, TracedWorld};
 use pm_arena::Id;
 use pm_geometric_algorithms::{TracedCurve, TracedPCurve};
-use pm_geometry::{CurveDomain, CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
+use pm_geometry::{CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
 use pm_numerics::{Box2, TracedPoints, TracedVector, Vec2};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::debug::{
@@ -82,10 +82,16 @@ pub fn debug_target_envelope(target: DebugTarget<'_>) -> Vec<u8> {
     match target {
         DebugTarget::Vector(v) => debug_envelope(&[&TracedVector::new(v)]),
         DebugTarget::Curve(c) => {
-            let (t0, t1) = curve_range(c);
+            let (t0, t1) = c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT);
             debug_envelope(&[&TracedCurve::new(c.clone(), t0, t1)])
         }
-        DebugTarget::Surface(s) => debug_envelope(&[&TracedSurface::new(s.clone(), surface_range(s))]),
+        DebugTarget::Surface(s) => {
+            let window = Box2::new(
+                Vec2::new(-DEBUG_EXTENT, -DEBUG_EXTENT),
+                Vec2::new(DEBUG_EXTENT, DEBUG_EXTENT),
+            );
+            debug_envelope(&[&TracedSurface::new(s.clone(), s.principal_region(window))])
+        }
         DebugTarget::World(w) => debug_envelope(&[&TracedWorld::new(w.clone())]),
         DebugTarget::State(s) => debug_envelope(&[&TracedWorld::new(s.world().clone())]),
         DebugTarget::Body(b) => {
@@ -96,7 +102,7 @@ pub fn debug_target_envelope(target: DebugTarget<'_>) -> Vec<u8> {
         DebugTarget::Edge(e) => debug_envelope(&[&TracedCurve::new(e.curve().clone(), e.t0(), e.t1())]),
         DebugTarget::Vertex(v) => debug_envelope(&[&TracedPoints::new(vec![v.point()])]),
         DebugTarget::PCurve(c) => {
-            let (t0, t1) = parameter_range(c.period(), |a, b| c.domain(a, b));
+            let (t0, t1) = c.principal_range(-DEBUG_EXTENT, DEBUG_EXTENT);
             let drawn = TracedPCurve::new(parameter_plane(), c.clone(), t0, t1);
             debug_envelope(&[&Labelled::new(
                 "in its parameter plane, u along x and v along y".to_string(),
@@ -352,32 +358,6 @@ pub fn debug_failure_envelope(detail: &str) -> Vec<u8> {
         }],
     };
     EnvelopeWriter::new().finish(&view)
-}
-
-/// The range a curve is drawn over: one period, or [−[`DEBUG_EXTENT`], [`DEBUG_EXTENT`]] within its domain.
-fn curve_range(curve: &Curve) -> (f64, f64) {
-    parameter_range(curve.period(), |t0, t1| curve.domain(t0, t1))
-}
-
-/// The range a curve of space or of the parameter plane with this period and domain is drawn over: one period, or
-/// [−[`DEBUG_EXTENT`], [`DEBUG_EXTENT`]] within its domain.
-fn parameter_range(period: Option<f64>, domain: impl Fn(f64, f64) -> CurveDomain) -> (f64, f64) {
-    match period {
-        Some(period) => (0.0, period),
-        None => {
-            let domain = domain(-DEBUG_EXTENT, DEBUG_EXTENT);
-            (domain.t0, domain.t1)
-        }
-    }
-}
-
-/// The rectangle a surface is drawn over: per direction one period, or [−[`DEBUG_EXTENT`], [`DEBUG_EXTENT`]], within
-/// its domain (e.g. a cone ends at its apex, a sphere at its poles).
-fn surface_range(surface: &Surface) -> Box2 {
-    let (pu, pv) = surface.periods();
-    let range = |period: Option<f64>| period.map_or((-DEBUG_EXTENT, DEBUG_EXTENT), |p| (0.0, p));
-    let ((u0, u1), (v0, v1)) = (range(pu), range(pv));
-    surface.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
 }
 
 /// The envelope of a [`DebugView`] of `values`, each drawn with the accuracy of the display.

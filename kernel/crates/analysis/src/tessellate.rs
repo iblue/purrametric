@@ -463,11 +463,7 @@ fn polygons(
         });
     }
     let surface = face.surface();
-    let everything = pm_numerics::Box2::new(
-        Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        Vec2::new(f64::INFINITY, f64::INFINITY),
-    );
-    let domain = surface.domain(everything).range;
+    let domain = surface.domain(pm_numerics::Box2::unbounded()).range;
     if let Some((d, _, p)) = seam {
         let o = 1 - d;
         let (lo, hi) = (coord(domain.min, o), coord(domain.max, o));
