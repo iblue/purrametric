@@ -1,0 +1,332 @@
+// The state of the debugger of the native kernel and its flows: whether gdb runs the kernel and where it stopped, the
+// stack of the stopped thread, the variables of the chosen frame (loaded as they are opened), the breakpoints, and the
+// source file shown. Every request to gdb goes through an action here; the debug tools of the UI only read the state.
+import {
+  type DapClient,
+  DapError,
+  type DebugProtocol,
+  SESSION_REQUEST,
+  type SourceBreakpoints,
+} from '@purrametric/kernel-client';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+/**
+ * Where the debugger stands: `connecting` until the bridge answered, `unavailable` without gdb (the development server
+ * runs without `--debug`, or a production build), `running`, `stopped` in a thread, `exited` when the kernel ended.
+ */
+export type DebugStatus = 'connecting' | 'unavailable' | 'running' | 'stopped' | 'exited';
+
+/** The source file shown, with the line to mark, if any. */
+export interface ShownSource {
+  /** The file, as gdb names it. */
+  readonly path: string;
+  /** Its content, or none while it loads or if the bridge does not serve it. */
+  readonly text: string | null;
+  /** The line of the chosen frame in this file, starting at 1, or none. */
+  readonly line: number | null;
+}
+
+/** The state of the debugger. */
+export interface DebuggerState {
+  readonly status: DebugStatus;
+  /** The kernel's directory, absolute, once the bridge answered: relative paths of sources are relative to it. */
+  readonly kernel: string | null;
+  /** The thread that stopped, while stopped. */
+  readonly thread: number | null;
+  /** The stack of the stopped thread, innermost first. */
+  readonly frames: readonly DebugProtocol.StackFrame[];
+  /** The chosen frame, while stopped. */
+  readonly frame: number | null;
+  /** The scopes of the chosen frame (arguments, locals, registers). */
+  readonly scopes: readonly DebugProtocol.Scope[];
+  /** The children of the variables and scopes loaded so far, by their variables reference. */
+  readonly children: ReadonlyMap<number, readonly DebugProtocol.Variable[]>;
+  /** The lines with a breakpoint, by source path. */
+  readonly breakpoints: ReadonlyMap<string, readonly number[]>;
+  readonly source: ShownSource | null;
+  /** The last refusal of gdb, for developers, or none. */
+  readonly error: string | null;
+}
+
+/** The flows of the debugger. Each request that gdb refuses leaves its message in `error`. */
+export interface DebuggerActions {
+  /** Asks the bridge whether gdb runs and where it stopped, and follows its events from then on. */
+  start(): Promise<void>;
+  continue(): Promise<void>;
+  pause(): Promise<void>;
+  /** Runs the stopped thread to the next line of the chosen frame. */
+  stepOver(): Promise<void>;
+  /** Runs the stopped thread into the function called on its line. */
+  stepInto(): Promise<void>;
+  /** Runs the stopped thread until the chosen frame returns. */
+  stepOut(): Promise<void>;
+  /** Chooses a frame of the stack: shows its source and loads its scopes. */
+  selectFrame(frame: number): Promise<void>;
+  /** Loads the children of a variable or scope, unless loaded. */
+  loadChildren(reference: number): Promise<void>;
+  /** Sets a breakpoint on a line of a source, or removes the one there. */
+  toggleBreakpoint(path: string, line: number): Promise<void>;
+  /** Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel. */
+  showSource(path: string): Promise<void>;
+}
+
+/** The debugger. */
+export interface Debugger {
+  readonly store: StoreApi<DebuggerState>;
+  readonly actions: DebuggerActions;
+}
+
+/** What the debugger needs from its environment. */
+export interface DebuggerDependencies {
+  readonly client: DapClient;
+  /** Loads a source file of the kernel by the path gdb names it with. */
+  readonly loadSource: (path: string) => Promise<string>;
+}
+
+/**
+ * Whether a scope opens, with its variables loaded, when the kernel stops: the cheap ones except the registers, which
+ * gdb reports as cheap but which bury the variables of the code under dozens of numbers.
+ */
+export function opensAtStop(scope: DebugProtocol.Scope): boolean {
+  return !scope.expensive && scope.presentationHint !== 'registers';
+}
+
+/** How many frames of the stack are loaded: deeper than the kernel's call chains, from the server's loop down. */
+export const STACK_DEPTH = 64;
+
+const INITIAL_STATE: DebuggerState = {
+  status: 'connecting',
+  kernel: null,
+  thread: null,
+  frames: [],
+  frame: null,
+  scopes: [],
+  children: new Map(),
+  breakpoints: new Map(),
+  source: null,
+  error: null,
+};
+
+/** The state while the kernel runs: nothing of a stop. */
+const RUNNING: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'children'> = {
+  thread: null,
+  frames: [],
+  frame: null,
+  scopes: [],
+  children: new Map(),
+};
+
+/**
+ * Creates the debugger on a client of the bridge.
+ *
+ * # Preconditions
+ * The client is used by nothing else.
+ */
+export function createDebugger(dependencies: DebuggerDependencies): Debugger {
+  const { client, loadSource } = dependencies;
+  const store = createStore<DebuggerState>()(() => INITIAL_STATE);
+  /** Counts the stops, so that answers about an earlier stop do not land in the state of a later one. */
+  let stop = 0;
+  /** The running or finished start, so that starting twice (e.g. by a component mounted twice) follows events once. */
+  let starting: Promise<void> | null = null;
+
+  /** Runs a request; a refusal of gdb goes into `error` instead of the caller. */
+  const guarded = async (run: () => Promise<void>): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      if (!(error instanceof DapError)) {
+        throw error;
+      }
+      store.setState({ error: error.detail });
+    }
+  };
+
+  const showSource = async (path: string, line: number | null): Promise<void> => {
+    const shown = store.getState().source;
+    if (shown?.path === path && shown.text !== null) {
+      store.setState({ source: { ...shown, line } });
+      return;
+    }
+    store.setState({ source: { path, text: null, line } });
+    let text: string | null;
+    try {
+      text = await loadSource(path);
+    } catch {
+      text = null;
+    }
+    const current = store.getState().source;
+    if (current?.path === path) {
+      store.setState({ source: { ...current, text } });
+    }
+  };
+
+  const loadChildren = (reference: number): Promise<void> =>
+    guarded(async () => {
+      if (store.getState().children.has(reference)) {
+        return;
+      }
+      const at = stop;
+      const { variables } = await client.request('variables', { variablesReference: reference });
+      if (at !== stop) {
+        return;
+      }
+      const children = new Map(store.getState().children);
+      children.set(reference, variables);
+      store.setState({ children });
+    });
+
+  const selectFrame = (frame: number): Promise<void> =>
+    guarded(async () => {
+      const chosen = store.getState().frames.find((f) => f.id === frame);
+      if (chosen === undefined) {
+        return;
+      }
+      const at = stop;
+      store.setState({ frame, scopes: [], children: new Map() });
+      const path = chosen.source?.path;
+      const source = path === undefined ? Promise.resolve() : showSource(path, chosen.line);
+      const { scopes } = await client.request('scopes', { frameId: frame });
+      if (at !== stop) {
+        return;
+      }
+      store.setState({ scopes });
+      await Promise.all([source, ...scopes.filter(opensAtStop).map((s) => loadChildren(s.variablesReference))]);
+    });
+
+  const stopped = (thread: number): Promise<void> =>
+    guarded(async () => {
+      stop += 1;
+      const at = stop;
+      store.setState({ status: 'stopped', ...RUNNING, thread, error: null });
+      const { stackFrames } = await client.request('stackTrace', { threadId: thread, levels: STACK_DEPTH });
+      if (at !== stop) {
+        return;
+      }
+      store.setState({ frames: stackFrames });
+      const first = stackFrames.find((f) => f.source?.path !== undefined) ?? stackFrames[0];
+      if (first !== undefined) {
+        await selectFrame(first.id);
+      }
+    });
+
+  const running = (): void => {
+    stop += 1;
+    store.setState({ status: 'running', ...RUNNING });
+  };
+
+  const onEvent = (event: DebugProtocol.Event): void => {
+    switch (event.event) {
+      case 'stopped': {
+        // The body of a stopped event, as the protocol defines it.
+        const body: DebugProtocol.StoppedEvent['body'] = event.body;
+        if (body.threadId !== undefined) {
+          void stopped(body.threadId);
+        }
+        break;
+      }
+      case 'continued':
+        running();
+        break;
+      case 'exited':
+      case 'terminated':
+        stop += 1;
+        store.setState({ status: 'exited', ...RUNNING });
+        break;
+      default:
+        break;
+    }
+  };
+
+  /**
+   * Lets the stopped thread run with a request (continue or a step); while running it does nothing. The kernel counts as
+   * running from the request on: gdb sends no `continued` event for a request that lets it run, as the protocol says.
+   * A refusal leaves the thread stopped where it was, so its stop is loaded again.
+   */
+  const resume = (run: (thread: number) => Promise<unknown>): Promise<void> => {
+    const { thread } = store.getState();
+    if (thread === null) {
+      return Promise.resolve();
+    }
+    running();
+    return run(thread).then(
+      () => undefined,
+      (error: unknown) => {
+        if (!(error instanceof DapError)) {
+          throw error;
+        }
+        return stopped(thread).then(() => store.setState({ error: error.detail }));
+      },
+    );
+  };
+
+  const actions: DebuggerActions = {
+    start() {
+      starting ??= (async () => {
+        client.onEvent(onEvent);
+        await guarded(async () => {
+          const session = await client.request(SESSION_REQUEST, {});
+          store.setState({ breakpoints: breakpointMap(session.breakpoints), kernel: session.kernel });
+          if (!session.available) {
+            store.setState({ status: 'unavailable' });
+          } else if (session.stoppedThread === null) {
+            store.setState({ status: 'running' });
+          } else {
+            await stopped(session.stoppedThread);
+          }
+        });
+      })();
+      return starting;
+    },
+    continue: () => resume((threadId) => client.request('continue', { threadId })),
+    pause: () =>
+      guarded(async () => {
+        if (store.getState().status === 'running') {
+          // gdb stops every thread in all-stop mode; the thread named is the one the pause reports.
+          const { threads } = await client.request('threads', {});
+          const first = threads[0];
+          if (first !== undefined) {
+            await client.request('pause', { threadId: first.id });
+          }
+        }
+      }),
+    stepOver: () => resume((threadId) => client.request('next', { threadId })),
+    stepInto: () => resume((threadId) => client.request('stepIn', { threadId })),
+    stepOut: () => resume((threadId) => client.request('stepOut', { threadId })),
+    selectFrame,
+    loadChildren,
+    toggleBreakpoint: (path, line) =>
+      guarded(async () => {
+        const lines = store.getState().breakpoints.get(path) ?? [];
+        const wanted = lines.includes(line) ? lines.filter((l) => l !== line) : [...lines, line];
+        const { breakpoints } = await client.request('setBreakpoints', {
+          source: { path },
+          breakpoints: wanted.map((l) => ({ line: l })),
+        });
+        const set = breakpoints.map((b) => b.line).filter((l): l is number => l !== undefined);
+        const next = new Map(store.getState().breakpoints);
+        if (set.length === 0) {
+          next.delete(path);
+        } else {
+          next.set(
+            path,
+            set.toSorted((a, b) => a - b),
+          );
+        }
+        store.setState({ breakpoints: next });
+      }),
+    showSource: (given) => {
+      const { source, frames, frame, kernel } = store.getState();
+      const path = given.startsWith('/') || kernel === null ? given : `${kernel}/${given}`;
+      const framePath = frames.find((f) => f.id === frame);
+      const line = framePath?.source?.path === path ? framePath.line : null;
+      return source?.path === path ? Promise.resolve() : showSource(path, line);
+    },
+  };
+  return { store, actions };
+}
+
+/** The breakpoints of the bridge by path. */
+function breakpointMap(sources: readonly SourceBreakpoints[]): ReadonlyMap<string, readonly number[]> {
+  return new Map(sources.map((s) => [s.path, s.lines]));
+}

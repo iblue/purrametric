@@ -1,9 +1,16 @@
 // What every component of the UI reaches through React's context: the application (store and flows), the UI's own
-// state, and the factory of the 3D view, with hooks to read them.
-import { type App, type AppState, nameText, type NameVocabulary } from '@purrametric/store';
+// state, the factory of the 3D view and the debugger of the kernel, with hooks to read them.
+import {
+  type App,
+  type AppState,
+  type Debugger,
+  type DebuggerState,
+  nameText,
+  type NameVocabulary,
+} from '@purrametric/store';
 import type { NameId } from '@purrametric/protocol';
 import type { Viewer, ViewerCanvases } from '@purrametric/viewer/api';
-import { createContext, type ReactNode, useContext, useMemo } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -20,6 +27,8 @@ export interface UiContextValue {
   readonly createViewer: ViewerFactory | null;
   /** Files and questions of the browser. */
   readonly environment: UiEnvironment;
+  /** The debugger of the native kernel, or none where the build offers none (production). */
+  readonly debugger: Debugger | null;
 }
 
 /**
@@ -36,8 +45,11 @@ export interface UiProviderProps extends UiContextValue {
 }
 
 /** Makes the application and the UI's state available to the components below. */
-export function UiProvider({ app, ui, createViewer, environment, children }: UiProviderProps) {
-  const value = useMemo(() => ({ app, ui, createViewer, environment }), [app, ui, createViewer, environment]);
+export function UiProvider({ app, ui, createViewer, environment, debugger: debug, children }: UiProviderProps) {
+  const value = useMemo(
+    () => ({ app, ui, createViewer, environment, debugger: debug }),
+    [app, ui, createViewer, environment, debug],
+  );
   return <UiContext.Provider value={value}>{children}</UiContext.Provider>;
 }
 
@@ -63,6 +75,16 @@ export function useAppState<T>(selector: (state: AppState) => T): T {
 /** A value of the UI's state; the component renders again when it changes. */
 export function useUi<T>(selector: (state: UiState) => T): T {
   return useStore(useUiContext().ui, selector);
+}
+
+/** The state of the debugger, or none without one; the component renders again when it changes. */
+export function useDebugState(): DebuggerState | null {
+  const debug = useUiContext().debugger;
+  const subscribe = useCallback(
+    (listener: () => void) => (debug === null ? () => undefined : debug.store.subscribe(listener)),
+    [debug],
+  );
+  return useSyncExternalStore(subscribe, () => debug?.store.getState() ?? null);
 }
 
 /** The translation into the chosen language. */

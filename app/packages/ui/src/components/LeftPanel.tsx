@@ -1,9 +1,11 @@
 // The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a
-// page or a sketch opens, the tree when the user is back in the model.
+// page or a sketch opens, the tree when the user is back in the model. On the Debug tab of the command toolbar it
+// shows the debugger instead.
 import { useState } from 'react';
 
-import { useAppState, useTranslate } from '../context';
+import { useAppState, useTranslate, useUi } from '../context';
 import { Icon } from '../icons';
+import { DebugPanel } from './DebugPanel';
 import { FeatureTree } from './FeatureTree';
 import { FeatureSettings } from './FeatureSettings';
 
@@ -17,6 +19,14 @@ export function LeftPanel() {
   const [choice, setChoice] = useState<{ readonly inModel: boolean; readonly tab: LeftTab } | null>(null);
   const tab: LeftTab = choice?.inModel === inModel ? choice.tab : inModel ? 'tree' : 'pm';
   const setTab = (chosen: LeftTab) => setChoice({ inModel, tab: chosen });
+  const debugging = useUi((state) => state.commandTab === 'debug');
+  if (debugging) {
+    return (
+      <aside className="left">
+        <DebugPanel />
+      </aside>
+    );
+  }
   return (
     <aside className="left">
       <div className="left-tabs" role="tablist">

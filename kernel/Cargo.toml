@@ -36,6 +36,12 @@ opt-level = 1
 [profile.test]
 opt-level = 3
 
+# The native kernel under a debugger (`npm run dev:native -- --debug`): without optimization, so that every variable is
+# in memory when the debugger stops and every line is a step. Slower than dev; only for stepping through the code.
+[profile.debugging]
+inherits = "dev"
+opt-level = 0
+
 [profile.release]
 debug = 1
 

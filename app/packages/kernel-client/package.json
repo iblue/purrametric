@@ -4,9 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./debug-bridge": "./src/debug/bridge-protocol.ts"
   },
   "dependencies": {
-    "@purrametric/protocol": "*"
+    "@purrametric/protocol": "*",
+    "@vscode/debugprotocol": "1.68.0"
   }
 }

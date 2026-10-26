@@ -1,0 +1,212 @@
+import { DapClient } from '@purrametric/kernel-client';
+import { type DebugHandler, isRecord, ScriptedDebugBridge as FakeBridge } from '@purrametric/kernel-client/testing';
+import { describe, expect, it } from 'vitest';
+
+import { createDebugger, type Debugger, STACK_DEPTH } from './debugger';
+
+/** The lines of the breakpoints of a setBreakpoints request. */
+function lines(breakpoints: unknown): number[] {
+  return Array.isArray(breakpoints)
+    ? breakpoints.map((b: unknown) => (isRecord(b) && typeof b['line'] === 'number' ? b['line'] : 0))
+    : [];
+}
+
+/**
+ * Lets every queued answer arrive: the bridge answers in microtasks, and the queue of microtasks, also those queued
+ * meanwhile, runs empty before the next task.
+ */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const SOURCE = '/kernel/crates/api/src/session.rs';
+
+/** gdb stopped in a two-frame stack with an argument scope and an expensive register scope. */
+function stoppedHandlers(session: Record<string, unknown>): Record<string, DebugHandler | string> {
+  return {
+    pmSession: () => session,
+    stackTrace: () => ({
+      stackFrames: [
+        { id: 10, name: 'pm_api::session::Session::handle', line: 187, column: 0, source: { path: SOURCE } },
+        { id: 11, name: 'pm_server::respond', line: 125, column: 0, source: { path: '/kernel/main.rs' } },
+      ],
+    }),
+    scopes: (args) => ({
+      scopes: [
+        { name: 'Arguments', variablesReference: args['frameId'] === 10 ? 1 : 5, expensive: false },
+        { name: 'Registers', variablesReference: 2, expensive: true },
+        // gdb reports its registers as cheap; they stay closed all the same.
+        { name: 'Registers', variablesReference: 3, expensive: false, presentationHint: 'registers' },
+      ],
+    }),
+    variables: (args) => ({
+      variables: [{ name: `v${String(args['variablesReference'])}`, value: '1', variablesReference: 0 }],
+    }),
+    next: () => ({}),
+    threads: () => ({ threads: [{ id: 1, name: 'pm-server' }] }),
+    pause: () => ({}),
+  };
+}
+
+function debuggerOn(bridge: FakeBridge, sources: string[] = []): Debugger {
+  return createDebugger({
+    client: new DapClient(bridge),
+    loadSource: (path) => {
+      sources.push(path);
+      return Promise.resolve(`// ${path}`);
+    },
+  });
+}
+
+describe('createDebugger', () => {
+  it('reports no debugger when the bridge has none', async () => {
+    const debug = debuggerOn(
+      new FakeBridge({
+        pmSession: () => ({ available: false, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      }),
+    );
+    await debug.actions.start();
+    expect(debug.store.getState().status).toBe('unavailable');
+  });
+
+  it('on a stop loads the stack, chooses the innermost frame with a source, shows it and loads its cheap scopes', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+    );
+    const sources: string[] = [];
+    const debug = debuggerOn(bridge, sources);
+    await debug.actions.start();
+    expect(debug.store.getState().status).toBe('running');
+    bridge.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+    await settle();
+    const state = debug.store.getState();
+    expect(state.status).toBe('stopped');
+    expect(state.thread).toBe(1);
+    expect(state.frames.map((f) => f.id)).toEqual([10, 11]);
+    expect(state.frame).toBe(10);
+    expect(state.source).toEqual({ path: SOURCE, text: `// ${SOURCE}`, line: 187 });
+    expect(state.scopes.map((s) => s.name)).toEqual(['Arguments', 'Registers', 'Registers']);
+    expect([...state.children.keys()]).toEqual([1]);
+    expect(bridge.requests.find((r) => r.command === 'stackTrace')?.arguments).toEqual({
+      threadId: 1,
+      levels: STACK_DEPTH,
+    });
+    expect(sources).toEqual([SOURCE]);
+  });
+
+  it('starts stopped when a page opens on a stopped kernel, and takes over the breakpoints of the bridge', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({
+        available: true,
+        stoppedThread: 1,
+        breakpoints: [{ path: SOURCE, lines: [187] }],
+        kernel: '/kernel',
+      }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    expect(debug.store.getState().status).toBe('stopped');
+    expect(debug.store.getState().breakpoints.get(SOURCE)).toEqual([187]);
+  });
+
+  it('chooses another frame: its source line and its scopes', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.selectFrame(11);
+    const state = debug.store.getState();
+    expect(state.frame).toBe(11);
+    expect(state.source?.line).toBe(125);
+    expect([...state.children.keys()]).toEqual([5]);
+  });
+
+  it('shows a source by a path relative to the kernel, and starts once though asked twice', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+    );
+    const sources: string[] = [];
+    const debug = debuggerOn(bridge, sources);
+    await Promise.all([debug.actions.start(), debug.actions.start()]);
+    expect(bridge.commands()).toEqual(['pmSession']);
+    await debug.actions.showSource('crates/api/src/session.rs');
+    expect(debug.store.getState().source).toEqual({ path: SOURCE, text: `// ${SOURCE}`, line: null });
+    expect(sources).toEqual([SOURCE]);
+  });
+
+  it('loads the children of a variable once', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.loadChildren(2);
+    await debug.actions.loadChildren(2);
+    expect(debug.store.getState().children.get(2)?.[0]?.name).toBe('v2');
+    expect(bridge.commands().filter((c) => c === 'variables')).toHaveLength(2);
+  });
+
+  it('steps the stopped thread, forgets the stop when the kernel runs, and does not step while it runs', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.stepOver();
+    expect(bridge.requests.at(-1)).toMatchObject({ command: 'next', arguments: { threadId: 1 } });
+    // gdb sends no continued event for a step: the request itself lets the kernel run.
+    expect(debug.store.getState()).toMatchObject({ status: 'running', thread: null, frames: [], frame: null });
+    const before = bridge.requests.length;
+    await debug.actions.stepOver();
+    expect(bridge.requests).toHaveLength(before);
+  });
+
+  it('pauses a running kernel in its first thread', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await debug.actions.pause();
+    expect(bridge.requests.at(-1)).toMatchObject({ command: 'pause', arguments: { threadId: 1 } });
+  });
+
+  it('sets and removes breakpoints on the lines gdb chose', async () => {
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: null, breakpoints: [], kernel: '/kernel' }),
+      // gdb moves a breakpoint on a line without code to the next line with code.
+      setBreakpoints: (args) => ({
+        breakpoints: lines(args['breakpoints']).map((line) => ({ verified: true, line: line === 186 ? 187 : line })),
+      }),
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await debug.actions.toggleBreakpoint(SOURCE, 186);
+    await debug.actions.toggleBreakpoint(SOURCE, 200);
+    expect(debug.store.getState().breakpoints.get(SOURCE)).toEqual([187, 200]);
+    await debug.actions.toggleBreakpoint(SOURCE, 187);
+    await debug.actions.toggleBreakpoint(SOURCE, 200);
+    expect(debug.store.getState().breakpoints.has(SOURCE)).toBe(false);
+  });
+
+  it('keeps the message of a refusal and ends the stop when the kernel exits', async () => {
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, breakpoints: [], kernel: '/kernel' }),
+      next: 'the program is not being run',
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.stepOver();
+    expect(debug.store.getState().error).toBe('the program is not being run');
+    // A refused step leaves the kernel stopped where it was.
+    expect(debug.store.getState()).toMatchObject({ status: 'stopped', thread: 1, frame: 10 });
+    bridge.emit('exited', { exitCode: 0 });
+    expect(debug.store.getState()).toMatchObject({ status: 'exited', frames: [] });
+  });
+});

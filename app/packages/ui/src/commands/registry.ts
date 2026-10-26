@@ -15,6 +15,9 @@ import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
 import { type Command, type CommandContext, ctrl, DELETE_KEY, key, type Shortcut } from './command';
 
+/** Step out: Shift with the key of step into, as in common debuggers. */
+const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
+
 /**
  * The extension of part files. The content is the kernel's own format; the extension only lets the file dialog offer
  * the user's parts.
@@ -435,6 +438,63 @@ const VIEW_COMMANDS: readonly Command[] = [
   ),
 ];
 
+/** Whether the kernel is stopped under the debugger. */
+function debugStopped({ debug }: CommandContext): boolean {
+  return debug?.state.status === 'stopped';
+}
+
+/**
+ * The commands of the debugger of the kernel: run, stop and step the kernel while the Debug tab is open. The keys are
+ * those of common debuggers (F5 continue, F6 pause, F10 step over, F11 step into, Shift+F11 step out).
+ */
+const DEBUG_COMMANDS: readonly Command[] = [
+  command({
+    id: 'debug.continue',
+    icon: 'continue',
+    label: 'command.debugContinue',
+    tip: 'tip.debugContinue',
+    shortcut: key('f5'),
+    enabled: debugStopped,
+    run: ({ debug }) => void debug?.debugger.actions.continue(),
+  }),
+  command({
+    id: 'debug.pause',
+    icon: 'pause',
+    label: 'command.debugPause',
+    tip: 'tip.debugPause',
+    shortcut: key('f6'),
+    enabled: ({ debug }) => debug?.state.status === 'running',
+    run: ({ debug }) => void debug?.debugger.actions.pause(),
+  }),
+  command({
+    id: 'debug.stepOver',
+    icon: 'stepOver',
+    label: 'command.debugStepOver',
+    tip: 'tip.debugStepOver',
+    shortcut: key('f10'),
+    enabled: debugStopped,
+    run: ({ debug }) => void debug?.debugger.actions.stepOver(),
+  }),
+  command({
+    id: 'debug.stepInto',
+    icon: 'stepInto',
+    label: 'command.debugStepInto',
+    tip: 'tip.debugStepInto',
+    shortcut: key('f11'),
+    enabled: debugStopped,
+    run: ({ debug }) => void debug?.debugger.actions.stepInto(),
+  }),
+  command({
+    id: 'debug.stepOut',
+    icon: 'stepOut',
+    label: 'command.debugStepOut',
+    tip: 'tip.debugStepOut',
+    shortcut: STEP_OUT_SHORTCUT,
+    enabled: debugStopped,
+    run: ({ debug }) => void debug?.debugger.actions.stepOut(),
+  }),
+];
+
 /** Every command. */
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
@@ -442,6 +502,7 @@ export const COMMANDS: readonly Command[] = [
   ...SKETCH_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
   ...VIEW_COMMANDS,
+  ...DEBUG_COMMANDS,
 ];
 
 const BY_ID = new Map(COMMANDS.map((entry) => [entry.id, entry]));
@@ -465,6 +526,7 @@ export const SEPARATOR = '|';
 
 /** The commands of each tab of the command toolbar, in order. */
 export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
+  debug: ['debug.continue', 'debug.pause', SEPARATOR, 'debug.stepOver', 'debug.stepInto', 'debug.stepOut'],
   features: ['sketch', SEPARATOR, 'extrude', 'cut', 'fillet'],
   sketch: [
     'finishSketch',

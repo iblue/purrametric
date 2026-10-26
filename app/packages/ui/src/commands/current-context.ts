@@ -1,6 +1,6 @@
 // The context of the commands outside of rendering, e.g. for keyboard shortcuts, read from the stores at the moment
 // of the call.
-import type { App } from '@purrametric/store';
+import type { App, Debugger } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -14,7 +14,12 @@ import { COMMANDS } from './registry';
  * # Preconditions
  * None.
  */
-export function currentCommandContext(app: App, ui: StoreApi<UiState>, environment: UiEnvironment): CommandContext {
+export function currentCommandContext(
+  app: App,
+  ui: StoreApi<UiState>,
+  environment: UiEnvironment,
+  debug: Debugger | null,
+): CommandContext {
   const uiState = ui.getState();
   return {
     app,
@@ -24,6 +29,7 @@ export function currentCommandContext(app: App, ui: StoreApi<UiState>, environme
     viewer: uiState.viewer,
     environment,
     t: (key: MessageKey, params?: MessageParams) => translate(uiState.locale, key, params),
+    debug: debug === null ? null : { debugger: debug, state: debug.store.getState() },
   };
 }
 

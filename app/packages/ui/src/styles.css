@@ -1,5 +1,5 @@
 /* The look of the application: a dark title bar, the command toolbar with tabs, the left column with the feature
-   tree and the feature settings, the 3D view with its floating buttons, and the status bar. */
+   tree and the feature settings, the 3D view with its floating buttons, the debugger, and the status bar. */
 :root {
   --accent: #0b74dc;
   --accent-soft: #e2f0fe;
@@ -17,6 +17,7 @@
   --err: #d1242f;
   --vp-top: #cfd8e4;
   --vp-bottom: #fbfcfd;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-family:
     'Segoe UI',
     system-ui,
@@ -870,11 +871,7 @@ button {
 .klog-list {
   flex: 1;
   overflow: auto;
-  font:
-    12px/1.45 ui-monospace,
-    'Cascadia Mono',
-    Consolas,
-    monospace;
+  font: 12px/1.45 var(--mono);
 }
 .klog-table {
   border-collapse: collapse;
@@ -996,6 +993,207 @@ button {
   border-radius: 5px;
   background: #fff;
   cursor: pointer;
+}
+
+/* ---------- debugger ---------- */
+.center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.debug-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.debug-title {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.debug-title svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.debug-status {
+  min-width: 0;
+}
+.debug-state {
+  font-weight: 600;
+}
+.debug-unavailable,
+.debug-exited {
+  font-weight: 400;
+  color: var(--text-2);
+}
+.debug-stopped {
+  color: var(--err);
+}
+.debug-error {
+  margin-top: 4px;
+  color: var(--err);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.debug-section {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.debug-heading {
+  margin: 0;
+  padding: 2px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.debug-frames,
+.debug-variables {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.debug-variables .debug-variables {
+  padding-left: 14px;
+}
+.debug-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 3px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.debug-frame:hover {
+  background: #f0f4fa;
+}
+.debug-frame.active {
+  background: #d6e6fb;
+}
+.debug-frame-name,
+.debug-variable-row {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.debug-frame-place {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.debug-variable-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 10px 0 4px;
+}
+.debug-toggle,
+.debug-toggle-space {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.debug-toggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.1s;
+}
+.debug-toggle.open svg {
+  transform: rotate(90deg);
+}
+.debug-variable-name {
+  color: #7a3e9d;
+}
+.debug-variable-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.debug-empty {
+  padding: 2px 10px;
+  color: var(--text-2);
+}
+.source-panel {
+  height: 38%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.source-open {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel-2);
+}
+.source-path {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.source-note {
+  padding: 8px 10px;
+  color: var(--text-2);
+}
+.source-lines {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+.source-line {
+  display: flex;
+  white-space: pre;
+}
+.source-line.current {
+  background: #fff3c4;
+}
+.source-gutter {
+  position: sticky;
+  left: 0;
+  width: 56px;
+  flex-shrink: 0;
+  padding: 0 10px 0 18px;
+  border: 0;
+  background: var(--panel-2);
+  color: #9aa3ae;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.source-gutter:hover {
+  color: var(--text);
+}
+.source-gutter.breakpoint {
+  background: var(--panel-2) radial-gradient(circle at 9px 50%, var(--err) 4px, transparent 4.5px);
+  color: var(--text);
+}
+.source-line.current .source-gutter {
+  background-color: #ffe48a;
+}
+.source-text {
+  padding-left: 8px;
+  font: inherit;
 }
 
 /* ---------- phones and small tablets ---------- */

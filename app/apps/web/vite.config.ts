@@ -1,6 +1,12 @@
 // The build of the web app. In development the native kernel's debug server answers `/api` (with `?kernel=http`);
-// the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it.
+// the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it. With a program in
+// `PM_DEBUG_PROGRAM` (set by `npm run dev:native -- --debug`) the development server runs that debug server under gdb
+// and offers the debug tools a bridge to it.
+import { join } from 'node:path';
+
 import { defineConfig } from 'vite';
+
+import { debugBridge } from './server/debug-bridge';
 
 /**
  * The port of the native kernel's debug server: its default port, unless the environment variable names another
@@ -11,7 +17,20 @@ const KERNEL_PORT = process.env['PM_KERNEL_PORT'] ?? '7001';
 /** Where the native kernel's debug server listens. */
 const KERNEL_SERVER = `http://127.0.0.1:${KERNEL_PORT}`;
 
+/** The kernel's directory: the sources the debug tools show, and where its debug server runs. */
+const KERNEL = join(import.meta.dirname, '..', '..', '..', 'kernel');
+
+/** The debug server to run under gdb, or none. */
+const DEBUG_PROGRAM = process.env['PM_DEBUG_PROGRAM'] ?? null;
+
 export default defineConfig({
+  plugins: [
+    debugBridge({
+      program: DEBUG_PROGRAM === null ? null : { program: DEBUG_PROGRAM, args: ['--port', KERNEL_PORT], cwd: KERNEL },
+      kernel: KERNEL,
+      prettyPrinters: process.env['PM_RUST_PRINTERS'] ?? null,
+    }),
+  ],
   server: {
     proxy: { '/api': KERNEL_SERVER },
   },

@@ -2,32 +2,58 @@
 // the UI against the native kernel: open the address Vite prints with `?kernel=http`. The kernel runs in the dev
 // profile, so a debugger can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
 //
-//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>]
+//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug]
 //
 // Without options both use their default ports (the kernel's 7001, which the web app's proxy expects by default, and
 // Vite's own). The end-to-end tests pass other ports, so that they run next to a developer's servers.
+//
+// With `--debug` the kernel is built without optimization (profile `debugging`) and the development server runs it
+// under gdb, so that the Debug tab of the UI can stop and step it; gdb loads the Rust pretty printers of the toolchain.
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const app = join(import.meta.dirname, '..');
 const manifest = join(app, '..', 'kernel', 'Cargo.toml');
+const kernel = join(app, '..', 'kernel');
 const { values } = parseArgs({
-  options: { 'kernel-port': { type: 'string' }, 'web-port': { type: 'string' } },
+  options: { 'kernel-port': { type: 'string' }, 'web-port': { type: 'string' }, debug: { type: 'boolean' } },
 });
 
+/** The cargo profile of the kernel under gdb, and the directory of its binaries under `target`. */
+const DEBUG_PROFILE = 'debugging';
+
 // Built first, so that the web app does not start against a kernel that is still compiling.
-execFileSync('cargo', ['build', '--manifest-path', manifest, '-p', 'pm-server'], { stdio: 'inherit' });
+const profile = values.debug ? ['--profile', DEBUG_PROFILE] : [];
+execFileSync('cargo', ['build', '--manifest-path', manifest, '-p', 'pm-server', ...profile], { stdio: 'inherit' });
 
 const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
 const webArgs = values['web-port'] === undefined ? [] : ['--', '--port', values['web-port'], '--strictPort'];
-const env =
-  values['kernel-port'] === undefined ? process.env : { ...process.env, PM_KERNEL_PORT: values['kernel-port'] };
+const env = { ...process.env };
+if (values['kernel-port'] !== undefined) {
+  env.PM_KERNEL_PORT = values['kernel-port'];
+}
+if (values.debug) {
+  // The toolchain of the kernel (rust-toolchain.toml) ships the pretty printers matching its standard library.
+  const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { cwd: kernel, encoding: 'utf8' }).trim();
+  env.PM_DEBUG_PROGRAM = join(kernel, 'target', DEBUG_PROFILE, 'pm-server');
+  env.PM_RUST_PRINTERS = join(sysroot, 'lib', 'rustlib', 'etc');
+}
 
-const children = [
-  spawn('cargo', ['run', '--manifest-path', manifest, '-p', 'pm-server', '--', ...kernelArgs], { stdio: 'inherit' }),
-  spawn('npm', ['run', 'dev', '--workspace', '@purrametric/web', ...webArgs], { stdio: 'inherit', cwd: app, env }),
-];
+const web = spawn('npm', ['run', 'dev', '--workspace', '@purrametric/web', ...webArgs], {
+  stdio: 'inherit',
+  cwd: app,
+  env,
+});
+// Under --debug the development server runs the kernel under gdb itself.
+const children = values.debug
+  ? [web]
+  : [
+      spawn('cargo', ['run', '--manifest-path', manifest, '-p', 'pm-server', '--', ...kernelArgs], {
+        stdio: 'inherit',
+      }),
+      web,
+    ];
 
 let ending = false;
 /** Ends every child that still runs, then this process with `code`. */

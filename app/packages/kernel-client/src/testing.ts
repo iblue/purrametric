@@ -1,4 +1,5 @@
-// Test doubles for the kernel's side of the protocol, for the tests of this package and of the packages above it.
+// Test doubles for the kernel's side of the protocol and for the debug bridge, for the tests of this package and of
+// the packages above it.
 // Only test files import this module (the lint rules forbid it elsewhere): the application never runs without a real
 // kernel.
 import {
@@ -9,6 +10,10 @@ import {
   type RequestError,
 } from '@purrametric/protocol';
 
+import type { DebugProtocol } from '@vscode/debugprotocol';
+
+import { isRequest } from './debug/bridge-protocol';
+import type { DapChannel } from './debug/dap-client';
 import { deferred, type Deferred } from './deferred';
 import { type CancellableTransport, TransportError, type TransportFailure } from './transport';
 
@@ -144,5 +149,68 @@ export class ScriptedTransport implements CancellableTransport {
     const result = answer.kind === 'ok' ? { type: 'ok', body: answer.body } : { type: 'failed', error: answer.error };
     const buffers = answer.kind === 'ok' ? answer.buffers : undefined;
     return Promise.resolve(encodeEnvelope({ id: request.id, names: answer.names ?? [], result }, buffers));
+  }
+}
+
+/** Answers a request with the body of its response; a string in its place is the message of a refusal. */
+export type DebugHandler = (args: Readonly<Record<string, unknown>>) => unknown;
+
+/** Whether a value is a record of fields. */
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** The debug bridge with gdb behind it, answering requests by command and recording them. */
+export class ScriptedDebugBridge implements DapChannel {
+  readonly requests: DebugProtocol.Request[] = [];
+  private listener: ((message: DebugProtocol.ProtocolMessage) => void) | null = null;
+
+  constructor(private readonly handlers: Record<string, DebugHandler | string>) {}
+
+  send(message: DebugProtocol.ProtocolMessage): void {
+    if (!isRequest(message)) {
+      return;
+    }
+    const request = message;
+    this.requests.push(request);
+    const handler = this.handlers[request.command];
+    const args: unknown = request.arguments;
+    const response: DebugProtocol.Response =
+      typeof handler === 'function'
+        ? {
+            seq: 0,
+            type: 'response',
+            request_seq: request.seq,
+            command: request.command,
+            success: true,
+            body: handler(isRecord(args) ? args : {}),
+          }
+        : {
+            seq: 0,
+            type: 'response',
+            request_seq: request.seq,
+            command: request.command,
+            success: false,
+            message: handler ?? `no handler for ${request.command}`,
+          };
+    queueMicrotask(() => this.listener?.(response));
+  }
+
+  listen(listener: (message: DebugProtocol.ProtocolMessage) => void): () => void {
+    this.listener = listener;
+    return () => {
+      this.listener = null;
+    };
+  }
+
+  /** Sends an event of gdb to the page. */
+  emit(event: string, body: unknown): void {
+    const message: DebugProtocol.Event = { seq: 0, type: 'event', event, body };
+    this.listener?.(message);
+  }
+
+  /** The commands of the requests so far, in order. */
+  commands(): string[] {
+    return this.requests.map((r) => r.command);
   }
 }

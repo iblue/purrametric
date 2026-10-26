@@ -1,5 +1,13 @@
-// The state of the application and its flows between the UI and the kernel.
-export type { AutosaveStorage, BusyState, RequestLogEntry, RequestStatus, Transport } from '@purrametric/kernel-client';
+// The state of the application and its flows between the UI and the kernel, and the debugger of the native kernel.
+export type {
+  AutosaveStorage,
+  BusyState,
+  DapChannel,
+  DebugProtocol,
+  RequestLogEntry,
+  RequestStatus,
+  Transport,
+} from '@purrametric/kernel-client';
 export {
   type App,
   type AppActions,
@@ -11,6 +19,17 @@ export {
   type ModelViewListener,
   PREVIEW_TAG,
 } from './app-store';
+export {
+  createDebugger,
+  type Debugger,
+  type DebuggerActions,
+  type DebuggerDependencies,
+  type DebuggerState,
+  type DebugStatus,
+  opensAtStop,
+  type ShownSource,
+  STACK_DEPTH,
+} from './debugger';
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';

@@ -9,7 +9,7 @@ import {
   type Request,
   type SketchView,
 } from '@purrametric/protocol';
-import { type App, createApp } from '@purrametric/store';
+import { type App, createApp, type Debugger } from '@purrametric/store';
 import type { OverlayContext, OverlayPainter, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { render } from '@testing-library/react';
 
@@ -215,13 +215,21 @@ class ResizeObserverDouble {
   unobserve(): void {}
 }
 
-/** Renders the frame on the scripted kernel, with a viewer double if asked for. */
+/** Renders the frame on the scripted kernel, with a viewer double and a debugger if asked for. */
 export function renderShell(
-  options: { readonly viewer?: ViewerDouble | 'unavailable'; readonly languages?: readonly string[] } = {},
+  options: {
+    readonly viewer?: ViewerDouble | 'unavailable';
+    readonly languages?: readonly string[];
+    readonly debugger?: Debugger;
+  } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
   if (!('ResizeObserver' in globalThis)) {
     Object.assign(globalThis, { ResizeObserver: ResizeObserverDouble });
+  }
+  // The test DOM does not scroll, although the browser's types declare the method.
+  if (!('scrollIntoView' in Element.prototype)) {
+    Object.assign(Element.prototype, { scrollIntoView: () => undefined });
   }
   const transport = new ScriptedTransport(answer);
   let clock = 0;
@@ -236,6 +244,7 @@ export function renderShell(
       environment={environment}
       preferences={null}
       languages={options.languages ?? ['de']}
+      debugger={options.debugger ?? null}
     />,
   );
   return { ...rendered, app, transport, environment };

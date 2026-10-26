@@ -1,4 +1,5 @@
-// The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open.
+// The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open; the
+// debug tab is there where a debugger of the kernel is.
 import { useEffect } from 'react';
 
 import { COMMAND_TABS, SEPARATOR } from '../commands/registry';
@@ -7,12 +8,16 @@ import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { useCommandContext } from './use-commands';
 
+/** The tabs without a debugger. */
 const TABS: readonly CommandTab[] = ['features', 'sketch'];
+
+/** The tabs with a debugger. */
+const DEBUG_TABS: readonly CommandTab[] = [...TABS, 'debug'];
 
 /** The command toolbar. */
 export function CommandToolbar() {
   const context = useCommandContext();
-  const { ui } = useUiContext();
+  const { ui, debugger: debug } = useUiContext();
   const { t, uiState } = context;
   const sketching = useAppState((state) => state.mode.kind === 'sketch');
   useEffect(() => {
@@ -32,7 +37,7 @@ export function CommandToolbar() {
         )}
       </div>
       <div className="cm-tabs" role="tablist">
-        {TABS.map((candidate) => (
+        {(debug === null ? TABS : DEBUG_TABS).map((candidate) => (
           <button
             key={candidate}
             role="tab"

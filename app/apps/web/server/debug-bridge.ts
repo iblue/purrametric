@@ -1,0 +1,388 @@
+// The debug bridge of the development server: it runs the native kernel's debug server under gdb's Debug Adapter
+// Protocol (DAP) and carries DAP messages between gdb and every open page over Vite's WebSocket, and it serves the
+// kernel's source files to the debug tools.
+//
+// gdb runs for as long as the development server does, also while no page is open; a page that opens asks the bridge
+// whether a debugger runs and where the kernel stopped (`pmSession`). Requests of the pages get the bridge's own
+// sequence numbers towards gdb and their own back; events go to every page.
+//
+// Rejected: a WebSocket server of its own next to Vite's, which needs a port and a dependency; a debug adapter in the
+// browser, which cannot start gdb.
+import { type ChildProcess, spawn } from 'node:child_process';
+import { readFile, realpath } from 'node:fs/promises';
+import { relative, resolve, sep } from 'node:path';
+
+import {
+  DAP_EVENT,
+  isEvent,
+  isProtocolMessage,
+  isRequest,
+  isResponse,
+  SESSION_REQUEST,
+  type SessionBody,
+  SOURCE_PARAMETER,
+  SOURCE_PATH,
+} from '@purrametric/kernel-client/debug-bridge';
+import type { DebugProtocol } from '@purrametric/kernel-client';
+import type { Plugin, ViteDevServer } from 'vite';
+
+/** The extension of the files the bridge serves: the kernel's Rust sources, nothing else of the machine. */
+const SOURCE_EXTENSION = '.rs';
+
+/** The header that precedes every DAP message, with the length of its body in bytes. */
+const LENGTH_HEADER = 'Content-Length: ';
+
+/** The end of the header of a DAP message. */
+const HEADER_END = '\r\n\r\n';
+
+/**
+ * The requests that let a stopped program run. gdb sends no `continued` event for them, as the protocol says, so the
+ * bridge counts the program as running from the request on.
+ */
+const RESUMING = new Set(['continue', 'next', 'stepIn', 'stepOut']);
+
+/** HTTP status of a source the bridge does not serve. */
+const STATUS_NOT_FOUND = 404;
+
+/** Writes a DAP message with its header. */
+export function frame(message: DebugProtocol.ProtocolMessage): Buffer {
+  const body = Buffer.from(JSON.stringify(message), 'utf8');
+  return Buffer.concat([Buffer.from(`${LENGTH_HEADER}${body.length}${HEADER_END}`, 'ascii'), body]);
+}
+
+/**
+ * Splits the byte stream of a debug adapter into DAP messages. Invariant: `buffer` holds the bytes received after the
+ * last complete message.
+ */
+export class DapReader {
+  private buffer = Buffer.alloc(0);
+
+  /**
+   * Appends bytes and returns the messages they complete, in order.
+   *
+   * # Errors
+   * Throws when a header has no length or a body is no DAP message: the adapter does not speak DAP.
+   */
+  push(chunk: Buffer): DebugProtocol.ProtocolMessage[] {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    const messages: DebugProtocol.ProtocolMessage[] = [];
+    for (;;) {
+      const end = this.buffer.indexOf(HEADER_END);
+      if (end < 0) {
+        return messages;
+      }
+      const header = this.buffer.subarray(0, end).toString('ascii');
+      const line = header.split('\r\n').find((l) => l.startsWith(LENGTH_HEADER));
+      if (line === undefined) {
+        throw new Error(`a DAP header without a length: ${header}`);
+      }
+      const length = Number(line.slice(LENGTH_HEADER.length));
+      const start = end + HEADER_END.length;
+      if (this.buffer.length < start + length) {
+        return messages;
+      }
+      const parsed: unknown = JSON.parse(this.buffer.subarray(start, start + length).toString('utf8'));
+      if (!isProtocolMessage(parsed)) {
+        throw new Error('a DAP body that is no DAP message');
+      }
+      messages.push(parsed);
+      this.buffer = this.buffer.subarray(start + length);
+    }
+  }
+}
+
+/** Where a request of a page came from, and for a `setBreakpoints` the source it sets them in. */
+interface Origin {
+  readonly page: string;
+  readonly seq: number;
+  readonly breakpointsOf: string | null;
+}
+
+/** What the bridge sends: to gdb, to one page, to every page. */
+export interface BridgeOutputs {
+  toDebugger(message: DebugProtocol.ProtocolMessage): void;
+  toPage(page: string, message: DebugProtocol.ProtocolMessage): void;
+  toPages(message: DebugProtocol.ProtocolMessage): void;
+}
+
+/** What gdb runs: the program with its arguments in a directory. */
+export interface DebugProgram {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+}
+
+/**
+ * The routing of DAP messages between gdb and the pages, without processes or sockets.
+ *
+ * Invariants: `routes` holds every request of a page sent to gdb and not yet answered, under the bridge's sequence
+ * number; `stoppedThread` is the thread of the last `stopped` event unless a `continued`, `exited` or `terminated`
+ * event or a request of [`RESUMING`] came after it; `breakpoints` holds per source the lines of the last successful `setBreakpoints`, sources
+ * without lines left out.
+ */
+export class DapBridge {
+  private seq = 0;
+  private readonly routes = new Map<number, Origin>();
+  private readonly own = new Map<number, (response: DebugProtocol.Response) => void>();
+  private stoppedThread: number | null = null;
+  private readonly breakpoints = new Map<string, readonly number[]>();
+
+  /**
+   * Creates the bridge; `available` says whether gdb runs at all, `kernel` is the kernel's directory.
+   *
+   * # Preconditions
+   * `kernel` is absolute.
+   */
+  constructor(
+    private readonly outputs: BridgeOutputs,
+    private readonly available: boolean,
+    private readonly kernel: string,
+  ) {}
+
+  /**
+   * Starts the program under gdb: initialize, launch, and once gdb reports `initialized`, configurationDone, so that
+   * the program runs. Breakpoints come from the pages later.
+   */
+  start(program: DebugProgram): void {
+    // Types and memory references of variables: the debug tools draw a variable by its type at its address.
+    this.ownRequest('initialize', {
+      adapterID: 'gdb',
+      clientID: 'purrametric',
+      linesStartAt1: true,
+      columnsStartAt1: true,
+      supportsVariableType: true,
+      supportsMemoryReferences: true,
+    });
+    this.ownRequest('launch', { program: program.program, args: program.args, cwd: program.cwd });
+  }
+
+  /** Handles a message of a page: the bridge's own request it answers, any other request it passes to gdb. */
+  fromPage(page: string, message: DebugProtocol.ProtocolMessage): void {
+    if (!isRequest(message)) {
+      return;
+    }
+    const request = message;
+    if (request.command === SESSION_REQUEST) {
+      const body: SessionBody = {
+        available: this.available,
+        stoppedThread: this.stoppedThread,
+        breakpoints: [...this.breakpoints].map(([source, lines]) => ({ path: source, lines })),
+        kernel: this.kernel,
+      };
+      this.outputs.toPage(page, response(request.seq, request.command, true, body));
+      return;
+    }
+    if (!this.available) {
+      this.outputs.toPage(page, response(request.seq, request.command, false, undefined, 'no debugger runs'));
+      return;
+    }
+    if (RESUMING.has(request.command)) {
+      this.stoppedThread = null;
+    }
+    this.seq += 1;
+    this.routes.set(this.seq, { page, seq: request.seq, breakpointsOf: breakpointSource(request) });
+    this.outputs.toDebugger({ ...request, seq: this.seq });
+  }
+
+  /** Handles a message of gdb: a response goes to the page that asked, an event to every page. */
+  fromDebugger(message: DebugProtocol.ProtocolMessage): void {
+    if (isResponse(message)) {
+      const answer = message;
+      const callback = this.own.get(answer.request_seq);
+      if (callback !== undefined) {
+        this.own.delete(answer.request_seq);
+        callback(answer);
+        return;
+      }
+      const origin = this.routes.get(answer.request_seq);
+      if (origin !== undefined) {
+        this.routes.delete(answer.request_seq);
+        if (origin.breakpointsOf !== null && answer.success) {
+          this.recordBreakpoints(origin.breakpointsOf, answer);
+        }
+        const forPage: DebugProtocol.Response = { ...answer, request_seq: origin.seq };
+        this.outputs.toPage(origin.page, forPage);
+      }
+    } else if (isEvent(message)) {
+      this.track(message);
+      this.outputs.toPages(message);
+    }
+  }
+
+  /** Keeps the lines gdb set in a source. */
+  private recordBreakpoints(source: string, answer: DebugProtocol.Response): void {
+    // The body of a successful response to setBreakpoints, as the protocol defines it.
+    const body: DebugProtocol.SetBreakpointsResponse['body'] = answer.body;
+    const lines = body.breakpoints
+      .map((b) => b.line)
+      .filter((line): line is number => line !== undefined)
+      .toSorted((a, b) => a - b);
+    if (lines.length === 0) {
+      this.breakpoints.delete(source);
+    } else {
+      this.breakpoints.set(source, lines);
+    }
+  }
+
+  /** Follows whether the program is stopped, and finishes the start once gdb is initialized. */
+  private track(event: DebugProtocol.Event): void {
+    switch (event.event) {
+      case 'initialized':
+        this.ownRequest('configurationDone', {});
+        break;
+      case 'stopped': {
+        // The body of a stopped event, as the protocol defines it.
+        const body: DebugProtocol.StoppedEvent['body'] = event.body;
+        this.stoppedThread = body.threadId ?? null;
+        break;
+      }
+      case 'continued':
+      case 'exited':
+      case 'terminated':
+        this.stoppedThread = null;
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Sends a request of the bridge itself; a refusal is logged, as there is no page to tell. */
+  private ownRequest(command: string, args: unknown): void {
+    this.seq += 1;
+    this.own.set(this.seq, (answer) => {
+      if (!answer.success) {
+        console.error(`debug bridge: ${command} failed: ${answer.message ?? ''}`);
+      }
+    });
+    const request: DebugProtocol.Request = { seq: this.seq, type: 'request', command, arguments: args };
+    this.outputs.toDebugger(request);
+  }
+}
+
+/** The source of a `setBreakpoints` request, or none for another request. */
+function breakpointSource(request: DebugProtocol.Request): string | null {
+  if (request.command !== 'setBreakpoints') {
+    return null;
+  }
+  // The arguments of setBreakpoints, as the protocol defines them.
+  const args: DebugProtocol.SetBreakpointsArguments = request.arguments;
+  return args.source.path ?? null;
+}
+
+/** A response of the bridge. */
+function response(
+  requestSeq: number,
+  command: string,
+  success: boolean,
+  body?: unknown,
+  message?: string,
+): DebugProtocol.Response {
+  return {
+    seq: 0,
+    type: 'response',
+    request_seq: requestSeq,
+    command,
+    success,
+    ...(body === undefined ? {} : { body }),
+    ...(message === undefined ? {} : { message }),
+  };
+}
+
+/**
+ * The file a source request names, if the bridge serves it: a Rust file inside `root`, after resolving links, so that
+ * no path leads out of the kernel.
+ *
+ * # Errors
+ * Rejects when the file does not exist.
+ */
+export async function servedSource(root: string, path: string): Promise<string | null> {
+  const real = await realpath(resolve(root, path));
+  const inside = relative(await realpath(root), real);
+  if (inside.startsWith('..') || inside.startsWith(sep) || !real.endsWith(SOURCE_EXTENSION)) {
+    return null;
+  }
+  return real;
+}
+
+/** What the plugin needs: the program gdb runs, or none, and where the kernel's sources lie. */
+export interface DebugBridgeOptions {
+  /** The program under gdb, or none when the development server runs without a debugger. */
+  readonly program: DebugProgram | null;
+  /** The directory of the kernel, the root of the sources the bridge serves. */
+  readonly kernel: string;
+  /** The directory of gdb's Rust pretty printers (`lib/rustlib/etc` of the toolchain), or none. */
+  readonly prettyPrinters: string | null;
+}
+
+/** Starts gdb as a debug adapter. */
+function startGdb(prettyPrinters: string | null): ChildProcess {
+  const loadPrinters =
+    prettyPrinters === null
+      ? []
+      : ['-iex', `add-auto-load-safe-path ${prettyPrinters}`, '-iex', `dir ${prettyPrinters}`];
+  // Breakpoints set while the kernel runs take effect at once, not only after its next stop.
+  const always = ['-iex', 'set breakpoint always-inserted on'];
+  return spawn('gdb', ['-q', '-i=dap', ...always, ...loadPrinters], { stdio: ['pipe', 'pipe', 'inherit'] });
+}
+
+/**
+ * The plugin of the development server. Without a program it still answers the pages, that no debugger runs, and serves
+ * no process.
+ *
+ * # Preconditions
+ * Used only by the development server (`apply: 'serve'`).
+ */
+export function debugBridge(options: DebugBridgeOptions): Plugin {
+  return {
+    name: 'purrametric-debug-bridge',
+    apply: 'serve',
+    configureServer(server: ViteDevServer) {
+      const gdb = options.program === null ? null : startGdb(options.prettyPrinters);
+      const pages = new Map<string, { send(event: string, payload: unknown): void }>();
+      let nextPage = 0;
+      const bridge = new DapBridge(
+        {
+          toDebugger: (message) => gdb?.stdin?.write(frame(message)),
+          toPage: (page, message) => pages.get(page)?.send(DAP_EVENT, message),
+          toPages: (message) => server.ws.send(DAP_EVENT, message),
+        },
+        gdb !== null,
+        options.kernel,
+      );
+      if (gdb !== null && options.program !== null) {
+        const reader = new DapReader();
+        gdb.stdout?.on('data', (chunk: Buffer) => {
+          for (const message of reader.push(chunk)) {
+            bridge.fromDebugger(message);
+          }
+        });
+        bridge.start(options.program);
+        server.httpServer?.on('close', () => gdb.kill());
+      }
+      server.ws.on(DAP_EVENT, (data: DebugProtocol.ProtocolMessage, client) => {
+        let page = [...pages].find(([, known]) => known === client)?.[0];
+        if (page === undefined) {
+          nextPage += 1;
+          page = String(nextPage);
+          pages.set(page, client);
+        }
+        bridge.fromPage(page, data);
+      });
+      server.middlewares.use(SOURCE_PATH, (request, reply) => {
+        const path = new URL(request.url ?? '', 'http://localhost').searchParams.get(SOURCE_PARAMETER) ?? '';
+        servedSource(options.kernel, path)
+          .then(async (file) => {
+            if (file === null) {
+              throw new Error(`not a source of the kernel: ${path}`);
+            }
+            reply.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            reply.end(await readFile(file, 'utf8'));
+          })
+          .catch(() => {
+            reply.statusCode = STATUS_NOT_FOUND;
+            reply.end();
+          });
+      });
+    },
+  };
+}

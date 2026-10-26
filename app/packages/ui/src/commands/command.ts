@@ -1,6 +1,6 @@
 // A command: something the user can do from the command toolbar, a context menu or a keyboard shortcut. Each command
 // says whether it is enabled in the current state and what it does; the frame only lists commands by id.
-import type { App, AppState } from '@purrametric/store';
+import type { App, AppState, Debugger, DebuggerState } from '@purrametric/store';
 import type { Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -29,6 +29,14 @@ export interface CommandContext {
   readonly viewer: Viewer | null;
   readonly environment: UiEnvironment;
   readonly t: Translate;
+  /** The debugger of the kernel with its state, or none without one. */
+  readonly debug: DebugContext | null;
+}
+
+/** The debugger as the commands see it. */
+export interface DebugContext {
+  readonly debugger: Debugger;
+  readonly state: DebuggerState;
 }
 
 /** A key with modifiers. Letters are lower case; Ctrl stands for Cmd on a Mac as well. */

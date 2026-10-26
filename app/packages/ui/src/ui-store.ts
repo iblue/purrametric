@@ -8,8 +8,8 @@ import { type Locale, preferredLocale } from './i18n/i18n';
 import type { DimensionDraft } from './modes/sketch/dimensions';
 import type { SketchToolId } from './modes/sketch/tools';
 
-/** The tabs of the command toolbar. */
-export type CommandTab = 'features' | 'sketch';
+/** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
+export type CommandTab = 'features' | 'sketch' | 'debug';
 
 /** A dimension being typed: what it applies to, and where its editor shows. */
 export interface DimensionEditing {

@@ -66,6 +66,13 @@ const BODIES = {
   warning: `<path d="M12 3l10 18H2z" fill="#f0b400" fill-opacity=".25" stroke="${WARN}"/><path d="M12 10v5M12 18v.5" stroke="${WARN}"/>`,
   error: `<circle cx="12" cy="12" r="9" fill="${ERR}" fill-opacity=".15" stroke="${ERR}"/><path d="M12 7v6M12 16.5v.5" stroke="${ERR}"/>`,
   info: `<circle cx="12" cy="12" r="9" fill="${A}" fill-opacity=".15" stroke="${A}"/><path d="M12 11v6M12 7.5v.5" stroke="${A}"/>`,
+  continue: `<path d="M5 5v14" stroke-width="2"/><path d="M9 5l10 7-10 7z" fill="${OK}" fill-opacity=".3" stroke="${OK}"/>`,
+  pause: `<path d="M8 5v14M16 5v14" stroke="${A}" stroke-width="2.6"/>`,
+  stepOver: `<path d="M4 13a8 8 0 0116 0" stroke="${A}"/><path d="M20 8v5h-5" stroke="${A}"/><circle cx="12" cy="18" r="2" fill="currentColor"/>`,
+  stepInto: `<path d="M12 3v10" stroke="${A}"/><path d="M8 9l4 4 4-4" stroke="${A}"/><circle cx="12" cy="18" r="2" fill="currentColor"/>`,
+  stepOut: `<path d="M12 13V3" stroke="${A}"/><path d="M8 7l4-4 4 4" stroke="${A}"/><circle cx="12" cy="18" r="2" fill="currentColor"/>`,
+  chevron: `<path d="M9 6l6 6-6 6"/>`,
+  debug: `<ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 6.5V19.5M7 11H3M7 15.5l-3.5 2M17 11h4M17 15.5l3.5 2M9 5l-2-2M15 5l2-2" /><path d="M7.5 9.5h9" stroke="${A}"/>`,
 } as const;
 
 /** The name of an icon. */

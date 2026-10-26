@@ -1,6 +1,7 @@
-// The frame of the application: title bar, command toolbar, the left column with tree and feature settings, the 3D
-// view, and the status bar. It knows no single feature or command, only the registries.
-import type { App } from '@purrametric/store';
+// The frame of the application: title bar, command toolbar, the left column with tree and feature settings (or the
+// debugger's stack and variables), the 3D view with the source below it on the Debug tab, and the status bar. It knows
+// no single feature or command, only the registries.
+import type { App, Debugger } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -10,6 +11,7 @@ import { createUiStore, initialLocale, type Preferences, type UiState } from '..
 import { CommandToolbar } from './CommandToolbar';
 import { ContextMenu } from './ContextMenu';
 import { LeftPanel } from './LeftPanel';
+import { SourcePanel } from './SourcePanel';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { Viewport } from './Viewport';
@@ -33,23 +35,39 @@ export interface ShellProps {
   readonly preferences: Preferences | null;
   /** The languages the browser prefers, most preferred first. */
   readonly languages: readonly string[];
+  /** The debugger of the native kernel, or none where the build offers none. */
+  readonly debugger: Debugger | null;
 }
 
-/** The frame. It starts the application's connection to the kernel when it mounts. */
-export function Shell({ app, createViewer, environment, preferences, languages }: ShellProps) {
+/** The 3D view, and below it on the Debug tab the source. The view stays mounted when the tab changes. */
+function Center() {
+  const debugging = useUi((state) => state.commandTab === 'debug');
+  return (
+    <div className="center">
+      <Viewport />
+      {debugging && <SourcePanel />}
+    </div>
+  );
+}
+
+/** The frame. It starts the application's connection to the kernel, and the debugger, when it mounts. */
+export function Shell({ app, createViewer, environment, preferences, languages, debugger: debug }: ShellProps) {
   const [ui] = useState<StoreApi<UiState>>(() => createUiStore(initialLocale(preferences, languages)));
   useEffect(() => {
     void app.actions.start();
   }, [app]);
+  useEffect(() => {
+    void debug?.actions.start();
+  }, [debug]);
   return (
-    <UiProvider app={app} ui={ui} createViewer={createViewer} environment={environment}>
+    <UiProvider app={app} ui={ui} createViewer={createViewer} environment={environment} debugger={debug}>
       <DocumentLanguage />
       <div className="app">
         <TitleBar preferences={preferences} />
         <CommandToolbar />
         <main className="main">
           <LeftPanel />
-          <Viewport />
+          <Center />
         </main>
         <StatusBar />
         <ContextMenu />

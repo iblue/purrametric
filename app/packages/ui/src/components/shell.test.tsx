@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { DapClient } from '@purrametric/kernel-client';
+import { ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { createDebugger, type Debugger } from '@purrametric/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -216,5 +219,69 @@ describe('Viewport', () => {
     });
     expect(await screen.findByText(t('sketch.placement'))).toBeDefined();
     expect(viewer.pickable).toEqual(['basePlane', 'face']);
+  });
+});
+
+/** The source the debugger of the tests shows: the function `handle` on line 2. */
+const SOURCE = '/kernel/crates/api/src/session.rs';
+
+/** A debugger on a scripted bridge, stopped in `handle` unless `available` is false. */
+function scriptedDebugger(available = true): { readonly debug: Debugger; readonly bridge: ScriptedDebugBridge } {
+  const bridge = new ScriptedDebugBridge({
+    pmSession: () => ({ available, stoppedThread: available ? 1 : null, breakpoints: [], kernel: '/kernel' }),
+    stackTrace: () => ({
+      stackFrames: [{ id: 7, name: 'pm_api::session::Session::handle', line: 2, column: 0, source: { path: SOURCE } }],
+    }),
+    scopes: () => ({ scopes: [{ name: 'Arguments', variablesReference: 1, expensive: false }] }),
+    variables: () => ({ variables: [{ name: 'request', value: '&[u8](size=44)', variablesReference: 0 }] }),
+    setBreakpoints: () => ({ breakpoints: [{ verified: true, line: 1 }] }),
+    next: () => ({}),
+  });
+  const debug = createDebugger({
+    client: new DapClient(bridge),
+    loadSource: () => Promise.resolve('fn a() {}\nfn handle() {}\n'),
+  });
+  return { debug, bridge };
+}
+
+describe('Shell with a debugger', () => {
+  it('has no Debug tab without a debugger', () => {
+    renderShell();
+    expect(screen.queryByRole('tab', { name: t('tab.debug') })).toBeNull();
+  });
+
+  it('shows where the kernel stopped: the stack, the variables and the source with the line marked', async () => {
+    const { debug } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    expect(await screen.findByText('pm_api::session::Session::handle')).toBeDefined();
+    expect(screen.getByText('crates/api/src/session.rs:2')).toBeDefined();
+    expect(await screen.findByText('&[u8](size=44)')).toBeDefined();
+    const current = await screen.findByText('fn handle() {}');
+    expect(current.closest('.source-line')?.className).toContain('current');
+  });
+
+  it('steps the stopped kernel and sets a breakpoint by a click in the gutter', async () => {
+    const { debug, bridge } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    const gutter = await screen.findByRole('button', { name: t('debug.breakpoint', { line: 1 }) });
+    fireEvent.click(gutter);
+    await waitFor(() => expect(gutter.getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.debugStepOver') }));
+    await waitFor(() => expect(bridge.commands()).toContain('next'));
+    expect(bridge.requests.find((r) => r.command === 'setBreakpoints')?.arguments).toEqual({
+      source: { path: SOURCE },
+      breakpoints: [{ line: 1 }],
+    });
+  });
+
+  it('says how to start a debugger when none runs, with the steps disabled', async () => {
+    const { debug } = scriptedDebugger(false);
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    expect(await screen.findByText(t('debug.unavailable'))).toBeDefined();
+    const step = screen.getByRole('button', { name: t('command.debugStepOver') });
+    expect(step.hasAttribute('disabled')).toBe(true);
   });
 });
