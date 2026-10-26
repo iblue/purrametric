@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::debug::DebugInspection;
+use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec};
 use crate::model::ModelView;
@@ -116,6 +116,8 @@ pub enum RequestBody {
         /// The change of the feature list the user is drafting on a page of a feature, if any. Ignored while a sketch
         /// is open: then the attempt is the open sketch.
         edit: Option<FeatureEdit>,
+        /// The faces, edges and vertices the user marked in the report, in the user's order.
+        objects: Vec<NameId>,
     },
 }
 
@@ -128,6 +130,18 @@ pub struct CapturedName {
     pub id: NameId,
     /// Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`.
     pub text: String,
+}
+
+/// An object a user marked in a bug report, with what the kernel knows about it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CapturedObject {
+    /// Its name with its text.
+    pub name: CapturedName,
+    /// What the kernel knows about it in the state the main view shows, as the inspector of the debug tools shows it;
+    /// empty if it is not there (e.g. an object of a preview).
+    pub fields: Vec<DebugField>,
 }
 
 /// A change of the part's feature list.
@@ -243,6 +257,8 @@ pub enum ReplyBody {
         /// The text of every name the drafted edit refers to, for developers: the edit names objects by the numbers
         /// of this session, which mean nothing outside of it.
         names: Vec<CapturedName>,
+        /// The objects the user marked, in the order asked for.
+        objects: Vec<CapturedObject>,
     },
     /// The part changed (or was regenerated); the views changed with it.
     Part {

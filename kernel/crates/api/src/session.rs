@@ -4,17 +4,21 @@
 use std::sync::{Arc, Mutex};
 
 use pm_errors::Bug;
-use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlacement};
+use pm_features::{
+    BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlacement, State,
+};
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
-use pm_protocol::part::{CapturedName, FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
+use pm_protocol::part::{
+    CapturedName, CapturedObject, FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
+};
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
 use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
 use serde::Deserialize;
 
-use crate::debug::inspection;
+use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::features::{Input, apply_edit, base_plane_views, feature_at, names_in_edit, part_view, sketch_feature};
 use crate::file::{read_part, write_part};
@@ -441,7 +445,7 @@ impl SessionState {
                     candidates: dimension_candidates(&shown, picks, &mut self.names)?,
                 })
             }
-            RequestBody::CaptureBug { edit } => {
+            RequestBody::CaptureBug { edit, objects } => {
                 let part = &self.history.current().part;
                 let (attempted, refused) = match (&self.sketch, edit) {
                     (Some(open), _) => (Some(with_open_sketch(part, open)), None),
@@ -456,23 +460,28 @@ impl SessionState {
                     (None, None) => (None, None),
                 };
                 let names = match (&self.sketch, edit) {
-                    (None, Some(edit)) => names_in_edit(edit)
-                        .into_iter()
-                        .map(|id| CapturedName {
-                            id,
-                            text: self
-                                .names
-                                .name(id)
-                                .map_or_else(|| "(unknown)".to_string(), Name::to_text),
-                        })
-                        .collect(),
+                    (None, Some(edit)) => names_in_edit(edit).into_iter().map(|id| self.captured(id)).collect(),
                     _ => Vec::new(),
                 };
+                let state = part.current();
+                let objects = objects
+                    .iter()
+                    .map(|&id| CapturedObject {
+                        name: self.captured(id),
+                        fields: self
+                            .names
+                            .name(id)
+                            .and_then(|name| traced_object(state, name))
+                            .and_then(|object| inspection_fields(state.world(), object))
+                            .unwrap_or_default(),
+                    })
+                    .collect();
                 Ok(ReplyBody::BugCapture {
                     part: write_part(part),
                     attempted: attempted.as_ref().map(write_part),
                     refused,
                     names,
+                    objects,
                 })
             }
             RequestBody::CancelSketch => {
@@ -490,18 +499,28 @@ impl SessionState {
     fn inspect(&self, object: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let name = known(object, &self.names)?;
         let state = self.history.current().part.current();
-        let located = state
-            .locate(&name)
-            .ok_or_else(|| Refusal::BadRequest(format!("{} is not in the state shown", name.to_text())))?;
-        let traced = match located {
-            Located::Face(f) => TraceObject::from(f),
-            Located::Edge(e) => TraceObject::from(e),
-            Located::Vertex(v) => TraceObject::from(v),
-            _ => return Err(Refusal::Unsupported("Inspect.Kind")),
-        };
+        if state.locate(&name).is_none() {
+            return Err(Refusal::BadRequest(format!(
+                "{} is not in the state shown",
+                name.to_text()
+            )));
+        }
+        let traced = traced_object(state, &name).ok_or(Refusal::Unsupported("Inspect.Kind"))?;
         let inspection =
             inspection(state.world(), traced, writer).expect("an object the state locates is an object of its world");
         Ok(ReplyBody::Inspection { inspection })
+    }
+
+    /// A name of the session with its text, for a bug report; a number the session never gave keeps a text that says
+    /// so, because the capture reports what it was asked about.
+    fn captured(&self, id: NameId) -> CapturedName {
+        CapturedName {
+            id,
+            text: self
+                .names
+                .name(id)
+                .map_or_else(|| "(not a name of the session)".to_string(), Name::to_text),
+        }
     }
 
     /// Refuses a change of the part while a sketch is open: the sketch belongs to a feature of the part.
@@ -663,4 +682,15 @@ fn with_open_sketch(part: &Part, open: &OpenSketch) -> Part {
     feature.adopt_settings(&part.features()[at]);
     part.replace(at, feature);
     part
+}
+
+/// The face, edge or vertex named `name` in `state`, as the trace names objects; none for another kind or a name the
+/// state does not have.
+fn traced_object(state: &State, name: &Name) -> Option<TraceObject> {
+    match state.locate(name)? {
+        Located::Face(f) => Some(TraceObject::from(f)),
+        Located::Edge(e) => Some(TraceObject::from(e)),
+        Located::Vertex(v) => Some(TraceObject::from(v)),
+        _ => None,
+    }
 }

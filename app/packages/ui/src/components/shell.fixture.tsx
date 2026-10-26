@@ -132,7 +132,20 @@ export function answer(request: Request): ScriptedAnswer {
     case 'savePart':
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
     case 'captureBug':
-      return { kind: 'ok', body: { type: 'bugCapture', part: 'saved', attempted: null, refused: null, names: [] } };
+      return {
+        kind: 'ok',
+        body: {
+          type: 'bugCapture',
+          part: 'saved',
+          attempted: null,
+          refused: null,
+          names: [],
+          objects: body.objects.map((id) => ({
+            name: { id, text: `object ${id}` },
+            fields: [{ label: 'id', value: `#${id}` }],
+          })),
+        },
+      };
     case 'openSketch':
       return {
         kind: 'ok',

@@ -3,7 +3,8 @@
 // regression test of it (`pm-testing new bugs/<name> < bug-reports/<report>/attempted.part.json`).
 //
 // A report directory holds:
-// - `report.json`: when, the user's note, and what the application knew (mode, draft, notices, requests);
+// - `report.json`: when, the user's note, the faces, edges and vertices the user marked with a note on each and what
+//   the kernel knows of them, and what the application knew (mode, draft, notices, requests);
 // - `part.part.json`: the applied part;
 // - `attempted.part.json`: the part with what the user tried in it, if anything;
 // - `kernel-bug-<n>.json`: the reproduction file of every bug of the kernel the report names, copied from the directory
@@ -15,7 +16,7 @@ import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
-import { BUG_REPORT_PATH, type BugReportRequest } from '@purrametric/kernel-client/debug-server';
+import { BUG_REPORT_PATH, type BugReportRequest, type ReportedObject } from '@purrametric/kernel-client/debug-server';
 import type { Plugin, ViteDevServer } from 'vite';
 
 /**
@@ -49,23 +50,43 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is an object a report marked. */
+function isReportedObject(value: unknown): value is ReportedObject {
+  if (!isObject(value) || !Array.isArray(value['fields'])) {
+    return false;
+  }
+  const fields: unknown[] = value['fields'];
+  return (
+    typeof value['kind'] === 'string' &&
+    typeof value['id'] === 'number' &&
+    typeof value['name'] === 'string' &&
+    typeof value['note'] === 'string' &&
+    fields.every((f) => isObject(f) && typeof f['label'] === 'string' && typeof f['value'] === 'string')
+  );
+}
+
 /** The report a page posted, or none if the body is no `BugReportRequest`. */
 export function bugReportRequest(body: unknown): BugReportRequest | null {
   if (!isObject(body)) {
     return null;
   }
-  const { note, part, attempted, kernelBugs, context } = body;
+  const { note, part, attempted, kernelBugs, objects, context } = body;
   if (
     typeof note !== 'string' ||
     typeof part !== 'string' ||
     (attempted !== null && typeof attempted !== 'string') ||
-    !Array.isArray(kernelBugs)
+    !Array.isArray(kernelBugs) ||
+    !Array.isArray(objects)
   ) {
     return null;
   }
   const bugs: unknown[] = kernelBugs;
   const numbers = bugs.filter((n): n is number => Number.isInteger(n) && typeof n === 'number' && n > 0);
-  return numbers.length === bugs.length ? { note, part, attempted, kernelBugs: numbers, context } : null;
+  const marked: unknown[] = objects;
+  const reported = marked.filter(isReportedObject);
+  return numbers.length === bugs.length && reported.length === marked.length
+    ? { note, part, attempted, kernelBugs: numbers, objects: reported, context }
+    : null;
 }
 
 /**
@@ -107,6 +128,7 @@ export async function writeReport(reports: string, report: BugReportRequest, dat
     attempted: report.attempted !== null,
     kernelBugs: report.kernelBugs,
     kernelBugFiles: copied.map((bug) => `kernel-bug-${bug}.json`),
+    objects: report.objects,
     context: report.context,
   };
   await writeFile(join(directory, 'report.json'), `${JSON.stringify(summary, null, REPORT_INDENT)}\n`);

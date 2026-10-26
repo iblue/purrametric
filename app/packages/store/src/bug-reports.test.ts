@@ -28,6 +28,10 @@ function kernel(capture: boolean) {
       return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
     }
     if (request.body.type === 'captureBug') {
+      const objects = request.body.objects.map((id) => ({
+        name: { id, text: `Face(${id})` },
+        fields: id === 21 ? [{ label: 'surface', value: 'plane' }] : [],
+      }));
       return capture
         ? {
             kind: 'ok',
@@ -37,6 +41,7 @@ function kernel(capture: boolean) {
               attempted: null,
               refused: { type: 'wrongState', code: 'Reference.NotInInput' },
               names: [{ id: 4, text: 'Vertex(…)' }],
+              objects,
             },
           }
         : { kind: 'failed', error: { type: 'unsupported', code: 'CaptureBug' } };
@@ -86,6 +91,33 @@ describe('createBugReporter', () => {
     });
     reporter.actions.close();
     expect(reporter.store.getState().open).toBe(false);
+  });
+
+  it('marks objects, keeps a note on each and reports them with what the kernel knows', async () => {
+    const { reporter, sent } = await setup();
+    reporter.actions.open();
+    reporter.actions.toggleObject(21, 'face');
+    reporter.actions.toggleObject(22, 'edge');
+    reporter.actions.toggleObject(23, 'vertex');
+    reporter.actions.toggleObject(22, 'edge');
+    reporter.actions.annotate(21, 'this face is too short');
+    expect(reporter.store.getState().objects).toEqual([
+      { name: 21, kind: 'face', note: 'this face is too short' },
+      { name: 23, kind: 'vertex', note: '' },
+    ]);
+    await reporter.actions.report('x');
+    expect(sent[0]?.objects).toEqual([
+      {
+        kind: 'face',
+        id: 21,
+        name: 'Face(21)',
+        note: 'this face is too short',
+        fields: [{ label: 'surface', value: 'plane' }],
+      },
+      { kind: 'vertex', id: 23, name: 'Face(23)', note: '', fields: [] },
+    ]);
+    reporter.actions.open();
+    expect(reporter.store.getState().objects).toEqual([]);
   });
 
   it('says why when the kernel cannot capture the part or the server refuses the report', async () => {

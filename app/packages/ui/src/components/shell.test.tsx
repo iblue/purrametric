@@ -739,6 +739,52 @@ describe('Shell with bug reports', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('marks faces in the 3D view with a note on each while the report is open, and selects nothing', async () => {
+    const sent: BugReportRequest[] = [];
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({
+      viewer,
+      bugReporter: (made) =>
+        createBugReporter({
+          app: made,
+          client: {
+            report: (report) => {
+              sent.push(report);
+              return Promise.resolve('bug-reports/r');
+            },
+          },
+        }),
+    });
+    await row(feature('Sketch', 1));
+    fireEvent.click(await screen.findByRole('button', { name: t('command.bugReport') }));
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 5, clientY: 5 });
+    expect(app.store.getState().selection).toEqual([]);
+    expect(viewer.emphasis.find((set) => set.emphasis === 'selected')?.names).toEqual([13]);
+    const dialog = screen.getByRole('dialog', { name: t('bug.title') });
+    const note = within(dialog).getByPlaceholderText(t('bug.objectNotePlaceholder'));
+    fireEvent.change(note, { target: { value: 'this face is missing' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: t('bug.send') }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.objects).toEqual([
+      {
+        kind: 'face',
+        id: 13,
+        name: 'object 13',
+        note: 'this face is missing',
+        fields: [{ label: 'id', value: '#13' }],
+      },
+    ]);
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.close') }));
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 5, clientY: 5 });
+    // With the report closed, a click selects again.
+    expect(app.store.getState().selection).toEqual([13]);
+  });
+
   it('offers no bug report where the build has none', async () => {
     renderShell();
     const button = await screen.findByRole('button', { name: t('command.bugReport') });

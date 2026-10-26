@@ -1,16 +1,28 @@
 // Bug reports: at any time the user can report what went wrong. The report holds the applied part, the part with what
-// the user tried (the open sketch, or the draft of the open page), the user's note and what the application knew (mode,
-// notices, the request log, the feature tree); the development server writes it into a directory of the repository,
-// from which a developer reproduces the bug, fixes it and makes a regression test of it.
+// the user tried (the open sketch, or the draft of the open page), the user's note, the faces, edges and vertices the
+// user marked with a note on each, and what the application knew (mode, notices, the request log, the feature tree);
+// the development server writes it into a directory of the repository, from which a developer reproduces the bug,
+// fixes it and makes a regression test of it. While the form is open, a click in the 3D view marks an object or takes
+// the mark away again.
 import { DebugServerError } from '@purrametric/kernel-client';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import type { ErrorView, Revived } from '@purrametric/protocol';
+import type { ErrorView, NameId, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { App, AppState, BugCapture } from './app-store';
 
 /** The code of a bug of the kernel, which ends with the number of its reproduction file among its numbers. */
 const BUG_CODE_PREFIX = 'Internal.';
+
+/** The kinds of object a report can mark. */
+export type MarkedKind = 'face' | 'edge' | 'vertex';
+
+/** An object the user marked in a report, with the user's note on it. */
+export interface MarkedObject {
+  readonly name: NameId;
+  readonly kind: MarkedKind;
+  readonly note: string;
+}
 
 /** Where the writing of a report stands. */
 export type BugReportStatus = 'idle' | 'writing' | 'written';
@@ -34,6 +46,8 @@ export interface BugReporterState {
   readonly directory: string | null;
   /** Why the last report failed, or none. */
   readonly error: BugReportError | null;
+  /** The objects the user marked, in the order of marking; each once. */
+  readonly objects: readonly MarkedObject[];
 }
 
 /** The flows of the bug reports. */
@@ -42,7 +56,11 @@ export interface BugReporterActions {
   open(): void;
   /** Hides the form. */
   close(): void;
-  /** Captures the part and writes the report with the user's `note`. */
+  /** Marks an object, or takes the mark away if it is marked. */
+  toggleObject(name: NameId, kind: MarkedKind): void;
+  /** Sets the user's note on a marked object. */
+  annotate(name: NameId, note: string): void;
+  /** Captures the part and writes the report with the user's `note` and the marked objects. */
   report(note: string): Promise<void>;
 }
 
@@ -60,7 +78,7 @@ export interface BugReporterDependencies {
   readonly app: App;
 }
 
-const INITIAL_STATE: BugReporterState = { open: false, status: 'idle', directory: null, error: null };
+const INITIAL_STATE: BugReporterState = { open: false, status: 'idle', directory: null, error: null, objects: [] };
 
 /**
  * The numbers of the reproduction files of the bugs of the kernel among `errors`, ascending and each once: the last
@@ -125,13 +143,27 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
       close() {
         store.setState({ open: false });
       },
+      toggleObject(name, kind) {
+        const { objects } = store.getState();
+        store.setState({
+          objects: objects.some((o) => o.name === name)
+            ? objects.filter((o) => o.name !== name)
+            : [...objects, { name, kind, note: '' }],
+        });
+      },
+      annotate(name, note) {
+        store.setState({
+          objects: store.getState().objects.map((o) => (o.name === name ? { name: o.name, kind: o.kind, note } : o)),
+        });
+      },
       async report(note) {
         if (store.getState().status === 'writing') {
           return;
         }
         store.setState({ status: 'writing', directory: null, error: null });
         const state = app.store.getState();
-        const captured = await app.actions.captureBug();
+        const marked = store.getState().objects;
+        const captured = await app.actions.captureBug(marked.map((o) => o.name));
         if (captured === null) {
           store.setState({ status: 'idle', error: { kind: 'uncaptured' } });
           return;
@@ -142,6 +174,16 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
             part: captured.part,
             attempted: captured.attempted,
             kernelBugs: kernelBugsIn(errorsOf(state)),
+            objects: marked.map((o) => {
+              const known = captured.objects.find((c) => c.name.id === o.name);
+              return {
+                kind: o.kind,
+                id: o.name,
+                name: known?.name.text ?? '',
+                note: o.note,
+                fields: known?.fields ?? [],
+              };
+            }),
             context: contextOf(state, captured),
           });
           store.setState({ status: 'written', directory });

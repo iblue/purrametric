@@ -957,7 +957,10 @@ fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
     let ReplyBody::PartFile { content: saved } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let capture = |ui: &mut Ui, edit: Option<FeatureEdit>| match ui.send(RequestBody::CaptureBug { edit }) {
+    let capture = |ui: &mut Ui, edit: Option<FeatureEdit>| match ui.send(RequestBody::CaptureBug {
+        edit,
+        objects: Vec::new(),
+    }) {
         ReplyBody::BugCapture { part, attempted, .. } => (part, attempted),
         other => panic!("not a capture: {other:?}"),
     };
@@ -1083,7 +1086,11 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
         attempted,
         refused,
         names,
-    } = ui.send(RequestBody::CaptureBug { edit: Some(edit) })
+        ..
+    } = ui.send(RequestBody::CaptureBug {
+        edit: Some(edit),
+        objects: Vec::new(),
+    })
     else {
         panic!("a capture")
     };
@@ -1097,4 +1104,41 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
     assert_eq!(ids, [extrude, region, vertex]);
     assert!(names[0].text.starts_with("Extrude 1"));
     assert!(names[2].text.starts_with("Vertex("), "{}", names[2].text);
+}
+
+#[test]
+fn a_bug_capture_tells_what_the_kernel_knows_about_the_marked_objects() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let face = views[0].faces[0].face;
+    let edge = views[0].faces[0].edges[0].edge;
+    let vertex = views[0].faces[0].vertices[0].vertex;
+    let unknown = NameId(999_999);
+    let ReplyBody::BugCapture { objects, .. } = ui.send(RequestBody::CaptureBug {
+        edit: None,
+        objects: vec![edge, face, vertex, unknown],
+    }) else {
+        panic!("a capture")
+    };
+    let ids: Vec<NameId> = objects.iter().map(|o| o.name.id).collect();
+    assert_eq!(ids, [edge, face, vertex, unknown], "in the order asked for");
+    let field = |i: usize, label: &str| {
+        objects[i]
+            .fields
+            .iter()
+            .find(|f| f.label == label)
+            .map(|f| f.value.clone())
+    };
+    assert!(
+        field(0, "curve").is_some_and(|c| c.starts_with("line")),
+        "{:?}",
+        objects[0].fields
+    );
+    assert!(field(1, "surface").is_some_and(|s| s.starts_with("plane")));
+    assert!(field(2, "point").is_some());
+    assert!(objects[0].name.text.starts_with("Edge("));
+    assert!(
+        objects[3].fields.is_empty(),
+        "nothing is known about a name the session never gave"
+    );
 }

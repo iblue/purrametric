@@ -561,9 +561,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'bug.title': 'Bug melden',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':
-    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), und die letzten Anfragen und Meldungen.',
+    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten Objekte mit ihren Notizen und die letzten Anfragen und Meldungen.',
   'bug.send': 'Report speichern',
   'bug.writing': 'Der Report wird gespeichert …',
   'bug.written': 'Der Report liegt in {directory}.',
   'bug.uncaptured': 'Der Kernel konnte das Teil nicht festhalten.',
+  'bug.objects': 'Objekte',
+  'bug.objectsHint':
+    'Faces, Edges oder Vertices in der 3D-Ansicht anklicken, um sie zu markieren; ein zweiter Klick nimmt die Markierung weg.',
+  'bug.kind.face': 'Face',
+  'bug.kind.edge': 'Edge',
+  'bug.kind.vertex': 'Vertex',
+  'bug.unmark': 'Markierung entfernen',
+  'bug.objectNote': 'Notiz zu {name}',
+  'bug.objectNotePlaceholder': 'Was stimmt hier nicht?',
 };

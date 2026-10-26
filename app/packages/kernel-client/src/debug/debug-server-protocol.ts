@@ -56,6 +56,22 @@ export interface BugReportRequest {
   readonly attempted: string | null;
   /** The numbers of the reproduction files of the bugs of the kernel the report names, for the server to add. */
   readonly kernelBugs: readonly number[];
+  /** The faces, edges and vertices the user marked, with the user's note on each and what the kernel knows of it. */
+  readonly objects: readonly ReportedObject[];
   /** What the application knew when the report was made (mode, draft, notices, requests), as JSON for developers. */
   readonly context: unknown;
+}
+
+/** An object a user marked in a bug report. */
+export interface ReportedObject {
+  /** Its kind as the user picked it: `face`, `edge` or `vertex`. */
+  readonly kind: string;
+  /** The number of its name in the session. */
+  readonly id: number;
+  /** The text of its name, as the logs of the kernel write it. */
+  readonly name: string;
+  /** What the user says about it. */
+  readonly note: string;
+  /** What the kernel knows about it, as the inspector of the debug tools shows it; empty if it is not in the model. */
+  readonly fields: readonly { readonly label: string; readonly value: string }[];
 }

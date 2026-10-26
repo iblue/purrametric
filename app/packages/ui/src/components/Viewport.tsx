@@ -15,12 +15,13 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { PLANE_MENU, VIEW_MENU } from '../commands/registry';
-import { useAppState, useTranslate, useUi, useUiContext } from '../context';
+import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { withFeature } from '../features/registry';
 import { canSketchOn } from '../features/sketch-feature';
 import { createController } from '../modes/create-controller';
 import type { ModeController, PointerInput } from '../modes/controller';
+import { bugReportController } from '../modes/model-controller';
 import { sketchLabels } from '../modes/sketch/labels';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
@@ -86,7 +87,13 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
 function useViewerState(viewer: Viewer | null) {
   const { app } = useUiContext();
   const mode = useAppState((state) => state.mode);
-  const selection = useAppState((state) => state.selection);
+  const applied = useAppState((state) => state.selection);
+  // While a bug report is open, the objects it marks are shown as selected instead of the selection of the mode.
+  const report = useBugReporterState();
+  const selection = useMemo(
+    () => (report?.open === true ? report.objects.map((o) => o.name) : applied),
+    [report, applied],
+  );
   const hover = useAppState((state) => state.hover);
   const views = useAppState((state) => state.views);
   const part = useAppState((state) => state.part);
@@ -166,19 +173,20 @@ function samePickable(a: readonly PickKind[], b: readonly PickKind[]): boolean {
  * The controller lives in a ref: it is used by event handlers, never for rendering.
  */
 function useController(viewer: Viewer | null): RefObject<ModeController | null> {
-  const { app, ui } = useUiContext();
+  const { app, ui, bugReporter } = useUiContext();
   const modeKind = useAppState((state) => state.mode.kind);
+  // While the form of a bug report is open, a click marks objects in the report instead of acting in the mode.
+  const reporting = useBugReporterState()?.open ?? false;
   const controller = useRef<ModeController | null>(null);
   useEffect(() => {
     if (!viewer) {
       return;
     }
-    const created = createController(modeKind, {
-      app,
-      ui,
-      viewer,
-      labels: () => sketchLabels(ui.getState().locale),
-    });
+    const dependencies = { app, ui, viewer, labels: () => sketchLabels(ui.getState().locale) };
+    const created =
+      reporting && bugReporter !== null
+        ? bugReportController(dependencies, bugReporter)
+        : createController(modeKind, dependencies);
     controller.current = created;
     const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
     // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
@@ -203,7 +211,7 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
       created.dispose();
       controller.current = null;
     };
-  }, [viewer, modeKind, app, ui]);
+  }, [viewer, modeKind, app, ui, reporting, bugReporter]);
   return controller;
 }
 

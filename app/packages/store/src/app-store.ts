@@ -15,6 +15,7 @@ import {
 import type {
   BasePlaneView,
   CapturedName,
+  CapturedObject,
   DebugInspection,
   DimensionCandidate,
   FeatureEdit,
@@ -60,6 +61,8 @@ export interface BugCapture {
   readonly refused: Revived<RequestError> | null;
   /** The text of every name the draft refers to, for developers. */
   readonly names: readonly Revived<CapturedName>[];
+  /** The objects asked about, with what the kernel knows of them. */
+  readonly objects: readonly Revived<CapturedObject>[];
 }
 
 /** The state of the application. */
@@ -108,10 +111,10 @@ export interface AppActions {
   savePart(): Promise<string | null>;
   /**
    * The part for a bug report: the applied part and the part with what the user tries now (the open sketch as it is,
-   * or the draft of the open page applied), both in the kernel's file format; none if the kernel could not write them.
-   * Changes nothing.
+   * or the draft of the open page applied), both in the kernel's file format, and what the kernel knows about the
+   * `objects` the user marked; none if the kernel could not write them. Changes nothing.
    */
-  captureBug(): Promise<BugCapture | null>;
+  captureBug(objects: readonly NameId[]): Promise<BugCapture | null>;
   /** Replaces the part by the content of a file. */
   openPart(content: string): Promise<void>;
   /** Applies a change of the feature list. Resolves whether the kernel applied it. */
@@ -502,15 +505,15 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
     },
 
-    async captureBug() {
+    async captureBug(objects) {
       const { mode } = store.getState();
       const edit = mode.kind === 'editFeature' ? draftEdit(mode.draft) : null;
-      const outcome = await send({ type: 'captureBug', edit });
+      const outcome = await send({ type: 'captureBug', edit, objects: [...objects] });
       if (outcome.kind !== 'ok' || outcome.body.type !== 'bugCapture') {
         return null;
       }
-      const { part, attempted, refused, names } = outcome.body;
-      return { part, attempted, refused, names };
+      const { part, attempted, refused, names, objects: captured } = outcome.body;
+      return { part, attempted, refused, names, objects: captured };
     },
 
     async openPart(content) {

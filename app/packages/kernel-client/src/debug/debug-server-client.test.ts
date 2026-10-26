@@ -51,7 +51,7 @@ describe('DebugServerClient', () => {
 
   it('posts a bug report and reads the directory it went to', async () => {
     const { fetch, bodies } = server({ [BUG_REPORT_PATH]: [200, 'bug-reports/2026-10-26-120000'] });
-    const report = { note: 'n', part: '{}', attempted: null, kernelBugs: [3], context: { mode: 'model' } };
+    const report = { note: 'n', part: '{}', attempted: null, kernelBugs: [3], objects: [], context: { mode: 'model' } };
     await expect(new DebugServerClient(fetch).report(report)).resolves.toBe('bug-reports/2026-10-26-120000');
     expect(bodies).toEqual([report]);
   });

@@ -1,6 +1,7 @@
-// The controllers of the model and of a feature's page: hovering emphasizes the object under the pointer (or, for a
-// drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the model) or puts it into
-// the page's active field.
+// The controllers of the model, of a feature's page and of a bug report: hovering emphasizes the object under the
+// pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
+// model), puts it into the page's active field, or marks it in the report.
+import type { BugReporter } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
@@ -92,6 +93,32 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
       const hit = viewer.pick(input.screen);
       if (hit) {
         pickIntoDraft(app, ui, hit);
+      }
+    },
+  };
+}
+
+/** What a bug report can mark: the objects of the model with a name, not regions or base planes. */
+export const REPORT_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex'];
+
+/**
+ * A bug report while its form is open, in any mode: a click marks the face, edge or vertex under the pointer in the
+ * report, or takes the mark away; the mode's own selection and fields stay as they are.
+ *
+ * # Preconditions
+ * The form of the report is open.
+ */
+export function bugReportController(dependencies: ControllerDependencies, reporter: BugReporter): ModeController {
+  const { viewer } = dependencies;
+  return {
+    ...hoverController(dependencies, () => REPORT_PICKABLE),
+    pointerDown(input) {
+      if (input.button !== PRIMARY_BUTTON) {
+        return;
+      }
+      const hit = viewer.pick(input.screen);
+      if (hit?.kind === 'face' || hit?.kind === 'edge' || hit?.kind === 'vertex') {
+        reporter.actions.toggleObject(hit.name, hit.kind);
       }
     },
   };

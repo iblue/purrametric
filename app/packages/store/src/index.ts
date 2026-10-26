@@ -49,6 +49,8 @@ export {
   type BugReportError,
   type BugReportStatus,
   createBugReporter,
+  type MarkedKind,
+  type MarkedObject,
   kernelBugsIn,
 } from './bug-reports';
 export { holdsBytes } from './debug-text';

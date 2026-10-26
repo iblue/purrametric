@@ -30,6 +30,7 @@ export {
   type ApproveRequest,
   BUG_REPORT_PATH,
   type BugReportRequest,
+  type ReportedObject,
   PART_APPROVE_PATH,
   PART_FILE_PATH,
   PART_SAVE_PATH,

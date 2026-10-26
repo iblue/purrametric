@@ -546,9 +546,17 @@ export const en = {
   'bug.title': 'Report a bug',
   'bug.note': 'What did you try, and what went wrong?',
   'bug.hint':
-    'The report holds the part, what you are trying now (the open sketch or the open page) and the last requests and messages.',
+    'The report holds the part, what you are trying now (the open sketch or the open page), the marked objects with their notes and the last requests and messages.',
   'bug.send': 'Save report',
   'bug.writing': 'Saving the report…',
   'bug.written': 'The report is in {directory}.',
   'bug.uncaptured': 'The kernel could not capture the part.',
+  'bug.objects': 'Objects',
+  'bug.objectsHint': 'Click faces, edges or vertices in the 3D view to mark them; a second click takes the mark away.',
+  'bug.kind.face': 'Face',
+  'bug.kind.edge': 'Edge',
+  'bug.kind.vertex': 'Vertex',
+  'bug.unmark': 'Take the mark away',
+  'bug.objectNote': 'Note on {name}',
+  'bug.objectNotePlaceholder': 'What is wrong here?',
 } as const satisfies Record<string, string>;

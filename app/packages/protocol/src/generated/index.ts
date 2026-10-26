@@ -4,6 +4,7 @@ export * from './BasePlaneView';
 export * from './BodySnapshot';
 export * from './BodyView';
 export * from './CapturedName';
+export * from './CapturedObject';
 export * from './ConstraintSpec';
 export * from './DebugField';
 export * from './DebugGeometry';

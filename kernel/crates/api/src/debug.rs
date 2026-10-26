@@ -245,9 +245,8 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 }
 
 /// What the kernel knows about a face, an edge or a vertex of `world`, for the inspector of the debug tools: its fields
-/// as the kernel writes them (IDs as `EdgeId(16)`, names as their text, geometry as its description and its data), and
-/// the object drawn with its tessellation, the buffers pushed to `writer`. None for another kind of object or an ID
-/// without an object in the world.
+/// as the kernel writes them (see [`inspection_fields`]), and the object drawn with its tessellation, the buffers
+/// pushed to `writer`. None for another kind of object or an ID without an object in the world.
 ///
 /// # Preconditions
 /// A face of `world` satisfies what the tessellation needs (closed loops), as in every finished state.
@@ -256,6 +255,26 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 /// The tessellation of a face, or the sampling of an edge, at the quality of the display; O(lanes) of a face, O(edges)
 /// at a vertex for the fields.
 pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWriter) -> Option<DebugInspection> {
+    let (fields, drawing) = inspected(world, object)?;
+    Some(DebugInspection {
+        object: debug_object(object),
+        fields,
+        drawing: debug_value(&*drawing, writer),
+    })
+}
+
+/// The fields of what the kernel knows about a face, an edge or a vertex of `world`, as the kernel writes them (IDs as
+/// `EdgeId(16)`, names as their text, geometry as its description and its data), without drawing it: e.g. for a bug
+/// report. None for another kind of object or an ID without an object in the world.
+///
+/// # Cost
+/// O(lanes) of a face, O(edges) at a vertex; an edge computes its length.
+pub fn inspection_fields(world: &World, object: TraceObject) -> Option<Vec<DebugField>> {
+    inspected(world, object).map(|(fields, _)| fields)
+}
+
+/// The fields of an object and what draws it, which draws nothing until it is drawn.
+fn inspected(world: &World, object: TraceObject) -> Option<(Vec<DebugField>, Box<dyn TraceValue>)> {
     let index = object.index;
     let mut fields = Fields::default();
     let drawing: Box<dyn TraceValue> = match object.kind {
@@ -328,11 +347,7 @@ pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWrite
         }
         TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
     };
-    Some(DebugInspection {
-        object: debug_object(object),
-        fields: fields.0,
-        drawing: debug_value(&*drawing, writer),
-    })
+    Some((fields.0, drawing))
 }
 
 /// The fields of an inspection, in the order they are added.
