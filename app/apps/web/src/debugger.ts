@@ -1,16 +1,24 @@
 // The debug tools of development builds: the debugger of the native kernel (DAP messages over Vite's WebSocket to the
-// debug bridge of the development server, and the kernel's sources it serves) and the kernel's part tests, which the
-// development server runs. Production builds have neither, and without `--debug` the bridge answers that no debugger
-// runs.
+// debug bridge of the development server, and the kernel's sources it serves), the kernel's part tests, which the
+// development server runs, and the bug reports it writes. Production builds have none of them, and without `--debug`
+// the bridge answers that no debugger runs.
 import {
   DAP_EVENT,
   type DapChannel,
   DapClient,
-  PartTestsClient,
+  DebugServerClient,
   SOURCE_PARAMETER,
   SOURCE_PATH,
 } from '@purrametric/kernel-client';
-import { type App, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
+import {
+  type App,
+  type BugReporter,
+  createBugReporter,
+  createDebugger,
+  createPartTests,
+  type Debugger,
+  type PartTests,
+} from '@purrametric/store';
 import type { ViteHotContext } from 'vite/types/hot.d.ts';
 
 /** The channel to the bridge over the WebSocket of Vite's hot reloading. */
@@ -64,8 +72,24 @@ export function createDevelopmentPartTests(app: App): PartTests | null {
     return null;
   }
   return createPartTests({
-    client: new PartTestsClient((url, init) => fetch(url, init)),
+    client: debugServer(),
     openPart: (content) => app.actions.openPart(content),
     savePart: () => app.actions.savePart(),
   });
+}
+
+/**
+ * The bug reports of a development build, which the development server writes into `bug-reports` of the repository;
+ * none in a production build.
+ *
+ * # Preconditions
+ * Runs in a browser.
+ */
+export function createDevelopmentBugReporter(app: App): BugReporter | null {
+  return import.meta.env.DEV ? createBugReporter({ client: debugServer(), app }) : null;
+}
+
+/** The client of the debug endpoints of the development server. */
+function debugServer(): DebugServerClient {
+  return new DebugServerClient((url, init) => fetch(url, init));
 }

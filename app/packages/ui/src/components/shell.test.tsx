@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
 import { base64, encodeEnvelope, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
-import { createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
+import { createBugReporter, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
+import type { BugReportRequest } from '@purrametric/kernel-client';
 import type { PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -707,5 +708,40 @@ describe('Shell with part tests', () => {
     renderShell({ debugger: debug });
     fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
     expect(screen.queryByRole('tab', { name: t('debug.tabTests') })).toBeNull();
+  });
+});
+
+describe('Shell with bug reports', () => {
+  it('reports a bug from the title bar with a note, the captured part and where it went', async () => {
+    const sent: BugReportRequest[] = [];
+    renderShell({
+      bugReporter: (app) =>
+        createBugReporter({
+          app,
+          client: {
+            report: (report) => {
+              sent.push(report);
+              return Promise.resolve('bug-reports/2026-10-26-120000');
+            },
+          },
+        }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: t('command.bugReport') }));
+    const dialog = screen.getByRole('dialog', { name: t('bug.title') });
+    fireEvent.change(within(dialog).getByLabelText(t('bug.note')), { target: { value: 'the extrusion vanished' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: t('bug.send') }));
+    expect(
+      await within(dialog).findByText(t('bug.written', { directory: 'bug-reports/2026-10-26-120000' })),
+    ).toBeDefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ note: 'the extrusion vanished', part: 'saved', attempted: null });
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.close') }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('offers no bug report where the build has none', async () => {
+    renderShell();
+    const button = await screen.findByRole('button', { name: t('command.bugReport') });
+    expect(button.hasAttribute('disabled')).toBe(true);
   });
 });

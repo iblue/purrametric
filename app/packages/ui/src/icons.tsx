@@ -78,6 +78,7 @@ const BODIES = {
   chevron: `<path d="M9 6l6 6-6 6"/>`,
   text: `<path d="M5 6V4h14v2M12 4v16" /><path d="M9 20h6" stroke="${A}"/>`,
   tests: `<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/><path d="M7.5 15h9" stroke="${A}"/><path d="M9.5 18l1.5 1.5 3-3" stroke="${OK}" stroke-width="1.8"/>`,
+  bugReport: `<ellipse cx="10" cy="14" rx="4.5" ry="6"/><path d="M10 8V6M7 7L5.5 5M13 7l1.5-2M5.5 12H3M5.5 16.5L3.5 18M14.5 12H17M14.5 16.5l2 1.5"/><circle cx="18.5" cy="6" r="3.5" fill="${ERR}" fill-opacity=".15" stroke="${ERR}"/><path d="M18.5 4.3v2.2M18.5 7.8v.1" stroke="${ERR}"/>`,
   debug: `<ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 6.5V19.5M7 11H3M7 15.5l-3.5 2M17 11h4M17 15.5l3.5 2M9 5l-2-2M15 5l2-2" /><path d="M7.5 9.5h9" stroke="${A}"/>`,
 } as const;
 

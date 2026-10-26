@@ -939,3 +939,65 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     assert_eq!(part.features.len(), 2);
     assert_eq!(part.rollback, 1);
 }
+
+/// The features of a part file, by the text of their names.
+fn feature_names(content: &str) -> Vec<String> {
+    crate::file::read_part(content)
+        .expect("reads")
+        .features
+        .iter()
+        .map(|f| f.name().to_text())
+        .collect()
+}
+
+#[test]
+fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
+    let mut ui = Ui::new();
+    let (region, _, _) = block(&mut ui, 10.0);
+    let ReplyBody::PartFile { content: saved } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let capture = |ui: &mut Ui, edit: Option<FeatureEdit>| match ui.send(RequestBody::CaptureBug { edit }) {
+        ReplyBody::BugCapture { part, attempted } => (part, attempted),
+        other => panic!("not a capture: {other:?}"),
+    };
+    let (file, attempted) = capture(&mut ui, None);
+    assert_eq!(file, saved);
+    assert_eq!(attempted, None, "nothing is tried");
+    // A drafted extrusion of length 0, which would fail: the attempt has it, the session not.
+    let edit = FeatureEdit::Insert {
+        spec: blind(vec![region], 0.0),
+    };
+    let (file, attempted) = capture(&mut ui, Some(edit));
+    assert_eq!(file, saved);
+    let attempted = attempted.expect("the draft is tried");
+    assert_eq!(feature_names(&attempted), ["Sketch 1", "Extrude 1", "Extrude 2"]);
+    let ReplyBody::PartFile { content: after } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(after, saved, "the capture changed nothing");
+    // An open sketch with a circle added: the attempt is the sketch as it is now; a drafted edit is ignored.
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+    });
+    ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [5.0, 5.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius: 2.0,
+                },
+                construction: false,
+            },
+        ],
+    });
+    let (file, attempted) = capture(&mut ui, None);
+    assert_eq!(file, saved);
+    let attempted = attempted.expect("the open sketch is tried");
+    assert_eq!(feature_names(&attempted), ["Sketch 1", "Extrude 1"]);
+    assert_ne!(attempted, saved, "the circle is in the attempt");
+}

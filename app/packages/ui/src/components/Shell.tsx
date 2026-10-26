@@ -2,7 +2,7 @@
 // debugger's stack and variables), the 3D view with the source below it on the Debug tab, and the status bar. The left
 // column and the source can be resized with the bars beside them. It knows no single feature or command, only the
 // registries.
-import type { App, Debugger, PartTests } from '@purrametric/store';
+import type { App, BugReporter, Debugger, PartTests } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -17,6 +17,7 @@ import {
   resizePanel,
   type UiState,
 } from '../ui-store';
+import { BugReportDialog } from './BugReportDialog';
 import { CommandToolbar } from './CommandToolbar';
 import { ContextMenu } from './ContextMenu';
 import { LeftPanel } from './LeftPanel';
@@ -49,6 +50,8 @@ export interface ShellProps {
   readonly debugger: Debugger | null;
   /** The part tests of the kernel, or none where the build offers none. */
   readonly partTests: PartTests | null;
+  /** The bug reports, or none where the build offers none. */
+  readonly bugReporter: BugReporter | null;
 }
 
 /** The narrowest left column, in CSS pixels: the names of the tree and the frames of the debugger stay legible. */
@@ -102,6 +105,7 @@ export function Shell({
   languages,
   debugger: debug,
   partTests,
+  bugReporter,
 }: ShellProps) {
   const [ui] = useState<StoreApi<UiState>>(() =>
     createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences)),
@@ -120,6 +124,7 @@ export function Shell({
       environment={environment}
       debugger={debug}
       partTests={partTests}
+      bugReporter={bugReporter}
     >
       <DocumentLanguage />
       <div className="app">
@@ -132,6 +137,7 @@ export function Shell({
         </main>
         <StatusBar />
         <ContextMenu />
+        <BugReportDialog />
       </div>
     </UiProvider>
   );

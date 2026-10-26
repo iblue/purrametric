@@ -534,4 +534,16 @@ export const en = {
   'error.Internal.DuplicateName': 'Internal error of the kernel (duplicate name). The part is unchanged.',
   'error.Internal.ImpossibleFailure': 'Internal error of the kernel (impossible failure). The part is unchanged.',
   'error.Internal.Unspecified': 'Internal error of the kernel. The part is unchanged.',
+  'command.bugReport': 'Report a bug',
+  'tip.bugReport':
+    'Saves the part, what you are trying and your note as a bug report in bug-reports/ of the repository',
+  'log.request.captureBug': 'Capture for a bug report',
+  'bug.title': 'Report a bug',
+  'bug.note': 'What did you try, and what went wrong?',
+  'bug.hint':
+    'The report holds the part, what you are trying now (the open sketch or the open page) and the last requests and messages.',
+  'bug.send': 'Save report',
+  'bug.writing': 'Saving the report…',
+  'bug.written': 'The report is in {directory}.',
+  'bug.uncaptured': 'The kernel could not capture the part.',
 } as const satisfies Record<string, string>;

@@ -549,4 +549,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Internal.ImpossibleFailure':
     'Interner Fehler des Kernels (unmögliches Scheitern). Das Bauteil ist unverändert.',
   'error.Internal.Unspecified': 'Interner Fehler des Kernels. Das Bauteil ist unverändert.',
+  'command.bugReport': 'Bug melden',
+  'tip.bugReport':
+    'Speichert das Teil, was du gerade versuchst, und deine Notiz als Bug-Report in bug-reports/ des Repositorys',
+  'log.request.captureBug': 'Für Bug-Report festhalten',
+  'bug.title': 'Bug melden',
+  'bug.note': 'Was hast du versucht, und was ging schief?',
+  'bug.hint':
+    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), und die letzten Anfragen und Meldungen.',
+  'bug.send': 'Report speichern',
+  'bug.writing': 'Der Report wird gespeichert …',
+  'bug.written': 'Der Report liegt in {directory}.',
+  'bug.uncaptured': 'Der Kernel konnte das Teil nicht festhalten.',
 };

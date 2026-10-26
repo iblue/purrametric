@@ -20,7 +20,7 @@ import {
   PART_TEST_PARAMETER,
   PART_TESTS_PATH,
   type SaveRequest,
-} from '@purrametric/kernel-client/part-tests';
+} from '@purrametric/kernel-client/debug-server';
 import type { Plugin, ViteDevServer } from 'vite';
 
 /** The extension of the part file of a test, as the runner names it. */

@@ -21,6 +21,8 @@ Implementiert ist der erste durchgehende Weg:
 - **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
 - **Part-Tests:** Teile mit Erwartungen in `kernel/parts`, geordnet nach Feature, solche, die bauen, und solche, die berechtigt scheitern. Jeder Test prüft Gültigkeit, Determinismus (Trace aus und voll), Anzahlen, Volumen, Fläche und Schwerpunkt und vergleicht sich mit seinem freigegebenen Snapshot. Im Tab `Debug` zeigt der Befehl Part-Tests alle Tests mit Urteil und Laufzeit, öffnet das Teil eines Tests, gibt geänderte Tests frei und legt das offene Teil mit „Als Test speichern“ als neuen Test an (die Erwartungen schlägt der Runner aus dem Ergebnis vor).
 
+- **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
+
 Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
 ## Aufbau
@@ -126,6 +128,8 @@ cargo run -p pm-testing -- approve          # schreibt die Snapshots der geände
 ```
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
+
+Aus einem Bug-Report wird ein Regressionstest, sobald der Bug behoben ist: `cargo run -p pm-testing -- new bugs/<name> --description "…" < ../bug-reports/<Zeitpunkt>/attempted.part.json` (oder `part.part.json`, wenn nichts versucht wurde), die vorgeschlagenen Erwartungen prüfen, freigeben. Ein Teil, das noch mit einem Bug abbricht, lehnt `new` ab: Ein Bug ist nie das erwartete Ergebnis.
 
 `cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
 

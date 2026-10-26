@@ -48,6 +48,14 @@ export type Connection =
   | { readonly status: 'incompatible'; readonly kernelVersion: number }
   | { readonly status: 'unreachable' };
 
+/** The part captured for a bug report (see `AppActions.captureBug`). */
+export interface BugCapture {
+  /** The applied part. */
+  readonly part: string;
+  /** The part with what the user tries, or none if the user tries nothing. */
+  readonly attempted: string | null;
+}
+
 /** The state of the application. */
 export interface AppState {
   readonly connection: Connection;
@@ -92,6 +100,12 @@ export interface AppActions {
   newPart(): Promise<void>;
   /** The part in the kernel's file format, or none if the kernel could not write it. */
   savePart(): Promise<string | null>;
+  /**
+   * The part for a bug report: the applied part and the part with what the user tries now (the open sketch as it is,
+   * or the draft of the open page applied), both in the kernel's file format; none if the kernel could not write them.
+   * Changes nothing.
+   */
+  captureBug(): Promise<BugCapture | null>;
   /** Replaces the part by the content of a file. */
   openPart(content: string): Promise<void>;
   /** Applies a change of the feature list. Resolves whether the kernel applied it. */
@@ -480,6 +494,15 @@ export function createApp(dependencies: AppDependencies): App {
     async savePart() {
       const outcome = await send({ type: 'savePart' });
       return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
+    },
+
+    async captureBug() {
+      const { mode } = store.getState();
+      const edit = mode.kind === 'editFeature' ? draftEdit(mode.draft) : null;
+      const outcome = await send({ type: 'captureBug', edit });
+      return outcome.kind === 'ok' && outcome.body.type === 'bugCapture'
+        ? { part: outcome.body.part, attempted: outcome.body.attempted }
+        : null;
     },
 
     async openPart(content) {

@@ -110,6 +110,13 @@ pub enum RequestBody {
         /// The object.
         object: NameId,
     },
+    /// Capture the part for a bug report: the applied part and, if the user is trying something, the part with that
+    /// attempt in it, both in the kernel's file format. Changes nothing.
+    CaptureBug {
+        /// The change of the feature list the user is drafting on a page of a feature, if any. Ignored while a sketch
+        /// is open: then the attempt is the open sketch.
+        edit: Option<FeatureEdit>,
+    },
 }
 
 /// A change of the part's feature list.
@@ -211,6 +218,14 @@ pub enum ReplyBody {
     PartFile {
         /// The content of the file.
         content: String,
+    },
+    /// The answer to [`RequestBody::CaptureBug`].
+    BugCapture {
+        /// The applied part, as [`ReplyBody::PartFile`] writes it.
+        part: String,
+        /// The part with the attempt in it: the open sketch as it is now in place of its feature's sketch, or the
+        /// drafted edit applied; none if the user tries nothing. Not regenerated: whoever opens it regenerates it.
+        attempted: Option<String>,
     },
     /// The part changed (or was regenerated); the views changed with it.
     Part {

@@ -49,6 +49,15 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
+      case 'captureBug':
+        return {
+          kind: 'ok',
+          body: {
+            type: 'bugCapture',
+            part: `part with ${this.features.length}`,
+            attempted: body.edit === null ? null : `tried ${body.edit.type}`,
+          },
+        };
       case 'edit': {
         if (body.edit.type !== 'insert') {
           return { kind: 'failed', error: { type: 'unsupported', code: 'Edit' } };
@@ -284,6 +293,14 @@ describe('createApp', () => {
       feature: { status: { type: 'failed' } },
     });
     expect(app.store.getState().views.Preview.faces.size).toBe(0);
+  });
+
+  it('captures the part for a bug report with the draft of the open page', async () => {
+    const { app, transport } = await started();
+    await expect(app.actions.captureBug()).resolves.toEqual({ part: 'part with 0', attempted: null });
+    app.actions.beginFeature(extrusion(3), null, false);
+    await expect(app.actions.captureBug()).resolves.toEqual({ part: 'part with 0', attempted: 'tried insert' });
+    expect(transport.requestsOf('captureBug').map((r) => r.edit?.type ?? null)).toEqual([null, 'insert']);
   });
 
   it('sends only the newest of several waiting previews', async () => {

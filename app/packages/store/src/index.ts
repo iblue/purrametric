@@ -1,5 +1,5 @@
 // The state of the application and its flows between the UI and the kernel, the debugger of the native kernel, and the
-// part tests of the kernel.
+// part tests of the kernel, and the bug reports.
 export type {
   AutosaveStorage,
   BusyState,
@@ -13,6 +13,7 @@ export {
   type App,
   type AppActions,
   type AppDependencies,
+  type BugCapture,
   type AppState,
   type Connection,
   createApp,
@@ -40,6 +41,16 @@ export {
   type TextView,
   type VariablePath,
 } from './debugger';
+export {
+  type BugReporter,
+  type BugReporterActions,
+  type BugReporterDependencies,
+  type BugReporterState,
+  type BugReportError,
+  type BugReportStatus,
+  createBugReporter,
+  kernelBugsIn,
+} from './bug-reports';
 export { holdsBytes } from './debug-text';
 export {
   createPartTests,

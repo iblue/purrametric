@@ -1,6 +1,6 @@
-// The contract between the part tests of the development server and the pages: where the server runs the kernel's part
-// tests and where it serves their parts. A module without imports, so that the development server, which Node loads
-// with its configuration, can import it as it is.
+// The contract between the debug endpoints of the development server and the pages: where the server runs, approves
+// and creates the kernel's part tests, where it serves their parts, and where it writes bug reports. A module without
+// imports, so that the development server, which Node loads with its configuration, can import it as it is.
 
 /** The path under which the development server runs the part tests and answers with their report as JSON. */
 export const PART_TESTS_PATH = '/debug/part-tests';
@@ -38,4 +38,24 @@ export interface SaveRequest {
   readonly description: string;
   /** The part, as the kernel saved it. */
   readonly content: string;
+}
+
+/**
+ * The path to which a page posts a [`BugReportRequest`]: the development server writes it into a new directory below
+ * `bug-reports` of the repository and answers with the path of that directory relative to the repository.
+ */
+export const BUG_REPORT_PATH = '/debug/bug-report';
+
+/** What a bug report holds. */
+export interface BugReportRequest {
+  /** What the user tried and what went wrong, in the user's words. */
+  readonly note: string;
+  /** The applied part, as the kernel saved it. */
+  readonly part: string;
+  /** The part with what the user tried in it, as the kernel saved it, or none if the user tried nothing. */
+  readonly attempted: string | null;
+  /** The numbers of the reproduction files of the bugs of the kernel the report names, for the server to add. */
+  readonly kernelBugs: readonly number[];
+  /** What the application knew when the report was made (mode, draft, notices, requests), as JSON for developers. */
+  readonly context: unknown;
 }

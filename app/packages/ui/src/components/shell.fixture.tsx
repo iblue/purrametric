@@ -13,7 +13,7 @@ import {
   type Revived,
   type SketchView,
 } from '@purrametric/protocol';
-import { type App, createApp, type Debugger, type PartTests } from '@purrametric/store';
+import { type App, type BugReporter, createApp, type Debugger, type PartTests } from '@purrametric/store';
 import type {
   EmphasisSet,
   OverlayContext,
@@ -131,6 +131,8 @@ export function answer(request: Request): ScriptedAnswer {
       };
     case 'savePart':
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
+    case 'captureBug':
+      return { kind: 'ok', body: { type: 'bugCapture', part: 'saved', attempted: null } };
     case 'openSketch':
       return {
         kind: 'ok',
@@ -295,7 +297,7 @@ class ResizeObserverDouble {
   unobserve(): void {}
 }
 
-/** Renders the frame on the scripted kernel, with a viewer double, a debugger and part tests if asked for. */
+/** Renders the frame on the scripted kernel, with a viewer double, a debugger, part tests and bug reports if asked for. */
 export function renderShell(
   options: {
     readonly viewer?: ViewerDouble | 'unavailable';
@@ -303,6 +305,8 @@ export function renderShell(
     readonly debugger?: Debugger;
     /** The part tests, made for the application of the frame. */
     readonly partTests?: (app: App) => PartTests;
+    /** The bug reports, made for the application of the frame. */
+    readonly bugReporter?: (app: App) => BugReporter;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -328,6 +332,7 @@ export function renderShell(
       languages={options.languages ?? ['de']}
       debugger={options.debugger ?? null}
       partTests={options.partTests?.(app) ?? null}
+      bugReporter={options.bugReporter?.(app) ?? null}
     />,
   );
   return { ...rendered, app, transport, environment };

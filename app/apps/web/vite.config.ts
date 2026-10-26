@@ -1,11 +1,13 @@
 // The build of the web app. In development the native kernel's debug server answers `/api` (with `?kernel=http`);
 // the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it. With a program in
 // `PM_DEBUG_PROGRAM` (set by `npm run dev:native -- --debug`) the development server runs that debug server under gdb
-// and offers the debug tools a bridge to it. It also runs the kernel's part tests for the debug tools.
+// and offers the debug tools a bridge to it. It also runs the kernel's part tests for the debug tools and writes bug
+// reports.
 import { join } from 'node:path';
 
 import { defineConfig } from 'vite';
 
+import { bugReports } from './server/bug-reports.ts';
 import { debugBridge } from './server/debug-bridge.ts';
 import { partTests } from './server/part-tests.ts';
 
@@ -36,6 +38,7 @@ export default defineConfig({
       breakpoints: BREAKPOINTS,
     }),
     partTests({ kernel: KERNEL }),
+    bugReports({ repository: join(KERNEL, '..') }),
   ],
   server: {
     proxy: { '/api': KERNEL_SERVER },

@@ -1,0 +1,152 @@
+// Bug reports: at any time the user can report what went wrong. The report holds the applied part, the part with what
+// the user tried (the open sketch, or the draft of the open page), the user's note and what the application knew (mode,
+// notices, the request log, the feature tree); the development server writes it into a directory of the repository,
+// from which a developer reproduces the bug, fixes it and makes a regression test of it.
+import { DebugServerError } from '@purrametric/kernel-client';
+import type { BugReportRequest } from '@purrametric/kernel-client';
+import type { ErrorView, Revived } from '@purrametric/protocol';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import type { App, AppState } from './app-store';
+
+/** The code of a bug of the kernel, which ends with the number of its reproduction file among its numbers. */
+const BUG_CODE_PREFIX = 'Internal.';
+
+/** Where the writing of a report stands. */
+export type BugReportStatus = 'idle' | 'writing' | 'written';
+
+/**
+ * Why the last report could not be written: the development server refused it (its answer, for developers, shown as
+ * it is), or the kernel could not capture the part.
+ */
+export type BugReportError = { readonly kind: 'server'; readonly detail: string } | { readonly kind: 'uncaptured' };
+
+/**
+ * The state of the bug reports.
+ *
+ * Invariant: `directory` is set exactly when `status` is `written`. Established by the flows of `createBugReporter`.
+ */
+export interface BugReporterState {
+  /** Whether the form of a report is shown. */
+  readonly open: boolean;
+  readonly status: BugReportStatus;
+  /** Where the last report went, relative to the repository, once written. */
+  readonly directory: string | null;
+  /** Why the last report failed, or none. */
+  readonly error: BugReportError | null;
+}
+
+/** The flows of the bug reports. */
+export interface BugReporterActions {
+  /** Shows the form of a new report. */
+  open(): void;
+  /** Hides the form. */
+  close(): void;
+  /** Captures the part and writes the report with the user's `note`. */
+  report(note: string): Promise<void>;
+}
+
+/** The bug reports. */
+export interface BugReporter {
+  readonly store: StoreApi<BugReporterState>;
+  readonly actions: BugReporterActions;
+}
+
+/** What the bug reports need from their environment. */
+export interface BugReporterDependencies {
+  /** The development server (its `DebugServerClient`). */
+  readonly client: { report(report: BugReportRequest): Promise<string> };
+  /** The application whose part and state are reported. */
+  readonly app: App;
+}
+
+const INITIAL_STATE: BugReporterState = { open: false, status: 'idle', directory: null, error: null };
+
+/**
+ * The numbers of the reproduction files of the bugs of the kernel among `errors`, ascending and each once: the last
+ * number of every error whose code is that of a bug.
+ */
+export function kernelBugsIn(errors: readonly Revived<ErrorView>[]): number[] {
+  const numbers = errors
+    .filter((e) => e.code.startsWith(BUG_CODE_PREFIX))
+    .map((e) => e.numbers.at(-1))
+    .filter((n): n is number => n !== undefined);
+  return [...new Set(numbers)].toSorted((a, b) => a - b);
+}
+
+/** Every error of a feature the state knows of: in the feature tree, in the preview of a draft, among the notices. */
+function errorsOf(state: AppState): Revived<ErrorView>[] {
+  const errors: Revived<ErrorView>[] = [];
+  for (const feature of state.part?.features ?? []) {
+    if (feature.status.type === 'failed') {
+      errors.push(feature.status.error);
+    }
+  }
+  if (state.mode.kind === 'editFeature') {
+    const { preview } = state.mode.draft;
+    const shown = preview.status === 'pending' ? preview.previous : preview;
+    if (shown?.status === 'shown' && shown.feature?.status.type === 'failed') {
+      errors.push(shown.feature.status.error);
+    }
+  }
+  for (const notice of state.notices) {
+    if (notice.message.kind === 'featureFailed') {
+      errors.push(notice.message.error);
+    }
+  }
+  return errors;
+}
+
+/** What the application knows, for developers: the mode with its draft, the feature tree, notices and requests. */
+function contextOf(state: AppState): unknown {
+  return {
+    mode: state.mode,
+    features: state.part?.features ?? null,
+    notices: state.notices,
+    requests: state.requestLog,
+  };
+}
+
+/** The bug reports of `dependencies.app`, written by the development server. */
+export function createBugReporter(dependencies: BugReporterDependencies): BugReporter {
+  const { client, app } = dependencies;
+  const store = createStore<BugReporterState>()(() => INITIAL_STATE);
+  return {
+    store,
+    actions: {
+      open() {
+        store.setState({ ...INITIAL_STATE, open: true });
+      },
+      close() {
+        store.setState({ open: false });
+      },
+      async report(note) {
+        if (store.getState().status === 'writing') {
+          return;
+        }
+        store.setState({ status: 'writing', directory: null, error: null });
+        const state = app.store.getState();
+        const captured = await app.actions.captureBug();
+        if (captured === null) {
+          store.setState({ status: 'idle', error: { kind: 'uncaptured' } });
+          return;
+        }
+        try {
+          const directory = await client.report({
+            note,
+            part: captured.part,
+            attempted: captured.attempted,
+            kernelBugs: kernelBugsIn(errorsOf(state)),
+            context: contextOf(state),
+          });
+          store.setState({ status: 'written', directory });
+        } catch (error) {
+          if (!(error instanceof DebugServerError)) {
+            throw error;
+          }
+          store.setState({ status: 'idle', error: { kind: 'server', detail: error.detail } });
+        }
+      },
+    },
+  };
+}

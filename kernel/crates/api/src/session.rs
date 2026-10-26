@@ -441,6 +441,22 @@ impl SessionState {
                     candidates: dimension_candidates(&shown, picks, &mut self.names)?,
                 })
             }
+            RequestBody::CaptureBug { edit } => {
+                let part = &self.history.current().part;
+                let attempted = match (&self.sketch, edit) {
+                    (Some(open), _) => Some(with_open_sketch(part, open)),
+                    (None, Some(edit)) => {
+                        let mut attempted = part.clone();
+                        apply_edit(&mut attempted, edit, &self.names)?;
+                        Some(attempted)
+                    }
+                    (None, None) => None,
+                };
+                Ok(ReplyBody::BugCapture {
+                    part: write_part(part),
+                    attempted: attempted.as_ref().map(write_part),
+                })
+            }
             RequestBody::CancelSketch => {
                 self.open()?;
                 self.sketch = None;
@@ -596,21 +612,7 @@ impl SessionState {
     /// regenerates as one step of the history.
     fn finish_sketch(&mut self, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
-        let mut part = self.history.current().part.clone();
-        let at = part
-            .position(&open.feature)
-            .expect("the feature of the open sketch is in the part, which does not change while it is open");
-        let Feature::Sketch(old) = &part.features()[at] else {
-            panic!("the feature of the open sketch is a sketch feature");
-        };
-        let mut feature = Feature::Sketch(SketchFeature::new(
-            old.header().name().clone(),
-            old.placement().clone(),
-            old.flip(),
-            open.history.current().clone(),
-        ));
-        feature.adopt_settings(&part.features()[at]);
-        part.replace(at, feature);
+        let mut part = with_open_sketch(&self.history.current().part, &open);
         let failure = regenerate(&mut part);
         self.history.push(Step { part, failure });
         self.sketch = None;
@@ -620,4 +622,27 @@ impl SessionState {
             views: vec![main],
         })
     }
+}
+
+/// A clone of `part` whose feature of the open sketch has the sketch as it is now, not regenerated.
+///
+/// # Preconditions
+/// The feature of `open` is a sketch feature of `part`: the part does not change while a sketch is open.
+fn with_open_sketch(part: &Part, open: &OpenSketch) -> Part {
+    let mut part = part.clone();
+    let at = part
+        .position(&open.feature)
+        .expect("the feature of the open sketch is in the part, which does not change while it is open");
+    let Feature::Sketch(old) = &part.features()[at] else {
+        panic!("the feature of the open sketch is a sketch feature");
+    };
+    let mut feature = Feature::Sketch(SketchFeature::new(
+        old.header().name().clone(),
+        old.placement().clone(),
+        old.flip(),
+        open.history.current().clone(),
+    ));
+    feature.adopt_settings(&part.features()[at]);
+    part.replace(at, feature);
+    part
 }

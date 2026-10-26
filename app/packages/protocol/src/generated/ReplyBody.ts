@@ -25,7 +25,16 @@ basePlanes: Array<BasePlaneView>, } | { "type": "partFile",
 /**
  * The content of the file.
  */
-content: string, } | { "type": "part", 
+content: string, } | { "type": "bugCapture", 
+/**
+ * The applied part, as [`ReplyBody::PartFile`] writes it.
+ */
+part: string, 
+/**
+ * The part with the attempt in it: the open sketch as it is now in place of its feature's sketch, or the
+ * drafted edit applied; none if the user tries nothing. Not regenerated: whoever opens it regenerates it.
+ */
+attempted: string | null, } | { "type": "part", 
 /**
  * The part.
  */

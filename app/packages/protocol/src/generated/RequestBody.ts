@@ -58,4 +58,9 @@ picks: Array<NameId>, } | { "type": "inspect",
 /**
  * The object.
  */
-object: NameId, };
+object: NameId, } | { "type": "captureBug", 
+/**
+ * The change of the feature list the user is drafting on a page of a feature, if any. Ignored while a sketch
+ * is open: then the attempt is the open sketch.
+ */
+edit: FeatureEdit | null, };

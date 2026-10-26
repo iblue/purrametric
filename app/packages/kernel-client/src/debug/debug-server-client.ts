@@ -1,32 +1,34 @@
-// The client of the part tests of the development server: runs and approves them, keeps a part as a new test and loads
-// the part of a test. The development
-// server runs the kernel's test runner natively, whatever transport the page uses for its kernel.
+// The client of the debug endpoints of the development server: runs and approves the part tests, keeps a part as a new
+// test, loads the part of a test and writes bug reports. The development server runs the kernel's test runner
+// natively, whatever transport the page uses for its kernel.
 import type { PartTestReport } from '@purrametric/protocol';
 
 import type { Fetch } from '../http-transport';
 import {
   type ApproveRequest,
+  BUG_REPORT_PATH,
+  type BugReportRequest,
   PART_APPROVE_PATH,
   PART_FILE_PATH,
   PART_SAVE_PATH,
   PART_TEST_PARAMETER,
   PART_TESTS_PATH,
   type SaveRequest,
-} from './part-tests-protocol';
+} from './debug-server-protocol';
 
-/** The development server could not run the tests or serve a part; the detail is for developers. */
-export class PartTestsError extends Error {
+/** The development server could not do what was asked; the detail is for developers. */
+export class DebugServerError extends Error {
   readonly detail: string;
 
   constructor(detail: string) {
     super(detail);
-    this.name = 'PartTestsError';
+    this.name = 'DebugServerError';
     this.detail = detail;
   }
 }
 
 /** A POST of `body` as JSON. */
-function post(body: ApproveRequest | SaveRequest): RequestInit {
+function post(body: ApproveRequest | SaveRequest | BugReportRequest): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
@@ -38,8 +40,8 @@ function report(text: string): PartTestReport {
   return JSON.parse(text) as PartTestReport;
 }
 
-/** Runs the part tests, approves them, keeps parts as tests and loads their parts over HTTP. */
-export class PartTestsClient {
+/** Runs the part tests, approves them, keeps parts as tests, loads their parts and writes bug reports over HTTP. */
+export class DebugServerClient {
   readonly #fetch: Fetch;
 
   constructor(fetch: Fetch) {
@@ -50,7 +52,7 @@ export class PartTestsClient {
    * Runs every part test and resolves with the report.
    *
    * # Errors
-   * Rejects with a `PartTestsError` when the server is unreachable or answers with another status than success (it
+   * Rejects with a `DebugServerError` when the server is unreachable or answers with another status than success (it
    * could not run the tests; the body says why).
    */
   async run(): Promise<PartTestReport> {
@@ -72,7 +74,7 @@ export class PartTestsClient {
    * Keeps a part as the new test `test` and resolves with the report of a new run.
    *
    * # Errors
-   * As `run`; a name that is taken or not valid, or a part the runner refuses, is a `PartTestsError` with the reason.
+   * As `run`; a name that is taken or not valid, or a part the runner refuses, is a `DebugServerError` with the reason.
    */
   async save(test: string, description: string, content: string): Promise<PartTestReport> {
     const request: SaveRequest = { test, description, content };
@@ -83,11 +85,21 @@ export class PartTestsClient {
    * Loads the part of a test, as the kernel saved it.
    *
    * # Errors
-   * Rejects with a `PartTestsError` when the server is unreachable or has no such test.
+   * Rejects with a `DebugServerError` when the server is unreachable or has no such test.
    */
   async part(test: string): Promise<string> {
     const query = new URLSearchParams({ [PART_TEST_PARAMETER]: test }).toString();
     return this.#text(`${PART_FILE_PATH}?${query}`, { method: 'GET' });
+  }
+
+  /**
+   * Writes a bug report and resolves with the directory the server wrote it to, relative to the repository.
+   *
+   * # Errors
+   * As `run`.
+   */
+  async report(request: BugReportRequest): Promise<string> {
+    return this.#text(BUG_REPORT_PATH, post(request));
   }
 
   /** The body of the answer to a request of `url`. */
@@ -96,11 +108,11 @@ export class PartTestsClient {
     try {
       response = await this.#fetch(url, init);
     } catch (error) {
-      throw new PartTestsError(String(error));
+      throw new DebugServerError(String(error));
     }
     const body = await response.text();
     if (!response.ok) {
-      throw new PartTestsError(`HTTP ${response.status}: ${body}`);
+      throw new DebugServerError(`HTTP ${response.status}: ${body}`);
     }
     return body;
   }

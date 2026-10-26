@@ -2,7 +2,7 @@
 // test, and the flows that run and approve the tests, keep the open part as a new test and open the part of a test in
 // the session. Every request to the development server goes through an action here; the debug tools only read the
 // state.
-import { PartTestsError as ServerError } from '@purrametric/kernel-client';
+import { DebugServerError as ServerError } from '@purrametric/kernel-client';
 import type { PartTestReport } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -63,7 +63,7 @@ export interface PartTests {
 
 /** What the part tests need from their environment. */
 export interface PartTestsDependencies {
-  /** The development server (its `PartTestsClient`). */
+  /** The development server (its `DebugServerClient`). */
   readonly client: {
     run(): Promise<PartTestReport>;
     approve(tests: readonly string[]): Promise<PartTestReport>;

@@ -125,6 +125,15 @@ const FILE_COMMANDS: readonly Command[] = [
     run: ({ app, state }) => void (state.mode.kind === 'sketch' ? app.actions.redoSketch() : app.actions.redo()),
   }),
   command({
+    id: 'bugReport',
+    icon: 'bugReport',
+    label: 'command.bugReport',
+    tip: 'tip.bugReport',
+    shortcut: ctrl('b', true),
+    enabled: ({ bugReporter }) => bugReporter !== null,
+    run: ({ bugReporter }) => bugReporter?.actions.open(),
+  }),
+  command({
     id: 'requestLog',
     icon: 'log',
     label: 'command.requestLog',
@@ -627,7 +636,16 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
 };
 
 /** The commands of the title bar. */
-export const TITLE_COMMANDS: readonly string[] = ['newPart', 'openPart', 'savePart', SEPARATOR, 'undo', 'redo'];
+export const TITLE_COMMANDS: readonly string[] = [
+  'newPart',
+  'openPart',
+  'savePart',
+  SEPARATOR,
+  'undo',
+  'redo',
+  SEPARATOR,
+  'bugReport',
+];
 
 /** The commands of the context menu of a feature in the tree. */
 export const FEATURE_MENU: readonly string[] = [

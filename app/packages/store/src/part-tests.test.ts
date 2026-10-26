@@ -1,4 +1,4 @@
-import { PartTestsError } from '@purrametric/kernel-client';
+import { DebugServerError } from '@purrametric/kernel-client';
 import type { PartTestReport, PartTestResult } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -35,7 +35,7 @@ function setup(reports: (PartTestReport | Error)[], saved: string | null = 'the 
         return answer(reports.shift());
       },
       part: (test) =>
-        test === 'missing' ? Promise.reject(new PartTestsError('HTTP 404')) : Promise.resolve(`part ${test}`),
+        test === 'missing' ? Promise.reject(new DebugServerError('HTTP 404')) : Promise.resolve(`part ${test}`),
     },
     openPart: (content) => {
       opened.push(content);
@@ -63,7 +63,7 @@ describe('createPartTests', () => {
   });
 
   it('keeps the report of the last run when a run is refused', async () => {
-    const { tests } = setup([report('a'), new PartTestsError('cargo failed')]);
+    const { tests } = setup([report('a'), new DebugServerError('cargo failed')]);
     await tests.actions.run();
     await tests.actions.run();
     const state = tests.store.getState();
@@ -82,7 +82,7 @@ describe('createPartTests', () => {
   });
 
   it('keeps the open part as a new test and chooses it', async () => {
-    const { tests, asked } = setup([new PartTestsError('the test a/b exists'), report('a/b', 'a/c')]);
+    const { tests, asked } = setup([new DebugServerError('the test a/b exists'), report('a/b', 'a/c')]);
     tests.actions.startDraft();
     await tests.actions.save('a/b', 'd');
     expect(tests.store.getState()).toMatchObject({

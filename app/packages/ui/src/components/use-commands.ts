@@ -12,7 +12,7 @@ import { useDebugState, usePartTestsState, useTranslate, useUiContext } from '..
  * Called in a component below `UiProvider`.
  */
 export function useCommandContext(): CommandContext {
-  const { app, ui, environment, debugger: debug, partTests } = useUiContext();
+  const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   const state = useStore(app.store);
   const uiState = useStore(ui);
   const debugState = useDebugState();
@@ -28,5 +28,6 @@ export function useCommandContext(): CommandContext {
     t,
     debug: debug === null || debugState === null ? null : { debugger: debug, state: debugState },
     partTests: partTests === null || testsState === null ? null : { partTests, state: testsState },
+    bugReporter,
   };
 }

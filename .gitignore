@@ -7,3 +7,4 @@ playwright-report/
 app/apps/web/public/kernel/
 app/apps/web/.debug/
 __pycache__/
+bug-reports/
