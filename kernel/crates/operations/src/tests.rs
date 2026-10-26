@@ -1,0 +1,304 @@
+//! Tests of the planar sheet and the extrusion: counts, orientation, names, smooth side edges and failures, and the
+//! whole way from a profile to a checked, tessellated solid.
+
+use std::collections::BTreeMap;
+use std::f64::consts::{PI, TAU};
+
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
+use pm_naming::{Name, Token};
+use pm_numerics::Vec3;
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
+
+use crate::prelude::*;
+use crate::{ProfileError, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
+
+fn entity(n: u32) -> Name {
+    Name::numbered(Some(Name::numbered(None, Token::Sketch, 1)), Token::Line, n)
+}
+
+fn ground() -> Plane {
+    Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"))
+}
+
+/// The segment of a line from `a` to `b`, run along it.
+fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
+    let d = b - a;
+    ProfileSegment {
+        curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
+        t0: 0.0,
+        t1: d.length(),
+        direction: Direction::Along,
+        name: entity(n),
+    }
+}
+
+/// A rectangle of `w` by `h` at the origin, counterclockwise seen from +z.
+fn rectangle(w: f64, h: f64) -> ProfileLoop {
+    let corners = vec![
+        Vec3::ZERO,
+        Vec3::new(w, 0.0, 0.0),
+        Vec3::new(w, h, 0.0),
+        Vec3::new(0.0, h, 0.0),
+    ];
+    let segments = (0..4)
+        .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+        .collect();
+    ProfileLoop { segments, corners }
+}
+
+/// A circle of radius `r` around `c` in the ground plane as a ring, run in `direction`.
+fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+    let frame = Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
+    ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: 0.0,
+            t1: TAU,
+            direction,
+            name: entity(10),
+        }],
+        corners: vec![],
+    }
+}
+
+/// A slot: two lines joined by two half circles, tangent at all four corners.
+fn slot() -> ProfileLoop {
+    let (a, b, c, d) = (
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(4.0, 2.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
+    );
+    let arc = |center: Vec3, t0: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(center, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        )),
+        t0,
+        t1: t0 + PI,
+        direction: Direction::Along,
+        name: entity(n),
+    };
+    ProfileLoop {
+        segments: vec![
+            segment(a, b, 1),
+            arc(Vec3::new(4.0, 1.0, 0.0), -PI / 2.0, 2),
+            segment(c, d, 3),
+            arc(Vec3::new(0.0, 1.0, 0.0), PI / 2.0, 4),
+        ],
+        corners: vec![a, b, c, d],
+    }
+}
+
+fn name(token: Token, n: u32) -> Name {
+    Name::numbered(None, token, n)
+}
+
+/// Names the faces after their cell, a side face after the edge of the profile, as the feature does, and leaves edges
+/// and vertices implicit.
+fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
+    let feature = name(Token::Extrude, 1);
+    match cell {
+        SweepCell::Side(e) => {
+            let source = world.edge(e).name().cloned().expect("the edges of a profile are named");
+            Some(Name::created(feature, Token::Side, vec![source]))
+        }
+        SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature, Token::Start, vec![])),
+        SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
+        _ => None,
+    }
+}
+
+fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
+    world
+        .planar_sheet(ground(), loops, name(Token::Region, 1), name(Token::Body, 1))
+        .expect("a valid profile")
+}
+
+#[test]
+fn a_rectangle_with_a_hole_becomes_a_sheet() {
+    let mut world = World::new();
+    let hole = circle(Vec3::new(2.0, 1.0, 0.0), 0.5, Direction::Against);
+    let body = sheet(&mut world, &[rectangle(4.0, 2.0), hole]);
+    let b = world.body(body);
+    assert_eq!(b.kind(), BodyKind::Sheet);
+    let face = b.faces().next().expect("one face");
+    assert_eq!(face.loops().count(), 2);
+    assert_eq!(face.facing(), Facing::Outward);
+    assert_eq!(world.edges().live(), 5);
+    assert_eq!(world.vertices().live(), 4);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(b.outer_shell().expect("a shell").closedness(), Closedness::Open);
+    for lane in face.lanes() {
+        assert!(lane.edge().name().is_some(), "named by the segment");
+        let start = face.point(lane.pcurve().eval_at(lane.range().0));
+        assert!(start.dist(lane.start_point()) < 1e-12);
+    }
+}
+
+trait EvalAt {
+    fn eval_at(&self, t: f64) -> pm_numerics::Vec2;
+}
+
+impl EvalAt for pm_geometry::PCurve {
+    fn eval_at(&self, t: f64) -> pm_numerics::Vec2 {
+        pm_geometry::PCurveEval::eval(self, t)
+    }
+}
+
+#[test]
+fn a_gap_at_a_corner_fails_before_anything_is_created() {
+    let mut world = World::new();
+    let mut profile = rectangle(4.0, 2.0);
+    profile.corners[2] = Vec3::new(4.0, 2.0 + 1e-4, 0.0);
+    let result = world.planar_sheet(ground(), &[profile], name(Token::Region, 1), name(Token::Body, 1));
+    assert_eq!(result, Err(ProfileError::GapAtCorner { r#loop: 0, corner: 2 }));
+    assert_eq!(world.bodies().live(), 0);
+    assert_eq!(world.edges().live(), 0);
+}
+
+#[test]
+fn an_extruded_rectangle_is_a_closed_box() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), faces_only)
+        .expect("a box");
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let b = world.body(solid);
+    assert_eq!(b.kind(), BodyKind::Solid);
+    assert_eq!(b.faces().count(), 6);
+    assert_eq!(world.edges().live(), 12);
+    assert_eq!(world.vertices().live(), 8);
+    let shell = b.outer_shell().expect("a shell");
+    assert_eq!(shell.closedness(), Closedness::Closed);
+    assert_eq!(shell.genus(), Ok(0));
+    assert!(
+        world.edges().iter().all(|(_, e)| !e.is_smooth()),
+        "the corners of a rectangle are sharp"
+    );
+    // Every face normal points away from the centre of the box.
+    let center = Vec3::new(2.0, 1.0, 1.5);
+    for face in b.faces() {
+        let lane = face.lanes().next().expect("a lane");
+        let (t0, t1) = lane.range();
+        let uv = lane.pcurve().eval_at((t0 + t1) / 2.0);
+        let p = face.point(uv);
+        assert!(face.normal(uv).dot(p - center) > 0.0, "{:?} points inward", face.name());
+    }
+}
+
+#[test]
+fn downwards_the_caps_swap_and_the_box_is_still_closed_outwards() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.5, 0.0, -3.0), name(Token::Body, 2), faces_only)
+        .expect("a box");
+    assert_eq!(world.body(solid).faces().count(), 6);
+    let center = Vec3::new(2.25, 1.0, -1.5);
+    for face in world.body(solid).faces() {
+        let lane = face.lanes().next().expect("a lane");
+        let (t0, t1) = lane.range();
+        let uv = lane.pcurve().eval_at((t0 + t1) / 2.0);
+        assert!(face.normal(uv).dot(face.point(uv) - center) > 0.0);
+    }
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn a_slot_has_smooth_side_edges() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[slot()]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), faces_only)
+        .expect("a slot");
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let rails: Vec<bool> = world
+        .edges()
+        .iter()
+        .filter(|(_, e)| matches!(e.curve(), Curve::Line(l) if l.direction() == Vec3::Z))
+        .map(|(_, e)| e.is_smooth())
+        .collect();
+    assert_eq!(rails, vec![true; 4]);
+    assert_eq!(world.body(solid).faces().count(), 6);
+}
+
+#[test]
+fn the_callback_names_every_cell_once() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+    let mut asked: BTreeMap<SweepCell, usize> = BTreeMap::new();
+    world
+        .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), |w, cell| {
+            *asked.entry(cell).or_default() += 1;
+            faces_only(w, cell)
+        })
+        .expect("a box");
+    assert!(asked.values().all(|&n| n == 1));
+    let count = |f: fn(&SweepCell) -> bool| asked.keys().filter(|c| f(c)).count();
+    assert_eq!(count(|c| matches!(c, SweepCell::Side(_))), 4);
+    assert_eq!(count(|c| matches!(c, SweepCell::Cap(..))), 2);
+    assert_eq!(count(|c| matches!(c, SweepCell::Rail(_))), 4);
+    assert_eq!(count(|c| matches!(c, SweepCell::EdgeCopy(..))), 8);
+    assert_eq!(count(|c| matches!(c, SweepCell::VertexCopy(..))), 8);
+}
+
+#[test]
+fn failures_of_the_sweep() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+    let flat = world.extrude(profile, Vec3::new(1.0, 0.0, 1e-5), name(Token::Body, 2), faces_only);
+    assert_eq!(flat, Err(SweepError::TooShort(1e-5)));
+    let unnamed = world.extrude(
+        profile,
+        Vec3::new(0.0, 0.0, 1.0),
+        name(Token::Body, 2),
+        |w, cell| match cell {
+            SweepCell::Side(_) => None,
+            other => faces_only(w, other),
+        },
+    );
+    assert!(matches!(unnamed, Err(SweepError::Unnamed(SweepCell::Side(_)))));
+    assert_eq!(
+        world.bodies().live(),
+        1,
+        "a failure before creating leaves nothing behind"
+    );
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), faces_only)
+        .expect("a box");
+    let again = world.extrude(solid, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 3), faces_only);
+    assert_eq!(again, Err(SweepError::NotPlanarSheet));
+}
+
+#[test]
+fn a_circle_becomes_a_cylinder_with_two_rings() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 5.0), name(Token::Body, 2), faces_only)
+        .expect("a cylinder");
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let b = world.body(solid);
+    assert_eq!(b.faces().count(), 3);
+    assert_eq!(world.vertices().live(), 0);
+    let mantle = b
+        .faces()
+        .find(|f| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+        .expect("a cylinder mantle");
+    let windings: Vec<(i32, i32)> = mantle.loops().map(|l| l.winding()).collect();
+    assert_eq!(windings.iter().map(|w| w.0.abs()).sum::<i32>(), 2);
+    let uv = mantle.lanes().next().expect("a ring").pcurve().eval_at(1.0);
+    let p = mantle.point(uv);
+    assert!(mantle.normal(uv).dot(Vec3::new(p.x, p.y, 0.0)) > 0.0);
+    assert_eq!(b.outer_shell().expect("a shell").genus(), Ok(0));
+    let edge = mantle.lanes().next().expect("a ring").edge();
+    let p0 = edge.curve().eval(0.0);
+    assert!(p0.dist(Vec3::new(2.0, 0.0, 0.0)).min(p0.dist(Vec3::new(2.0, 0.0, 5.0))) < 1e-12);
+}

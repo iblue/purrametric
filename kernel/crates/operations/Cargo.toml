@@ -1,0 +1,20 @@
+[package]
+name = "pm-operations"
+description = "Operations that create and change bodies in a world: the planar sheet of a profile and its extrusion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-geometric-algorithms = { path = "../geometric-algorithms" }
+pm-geometry = { path = "../geometry" }
+pm-naming = { path = "../naming" }
+pm-numerics = { path = "../numerics" }
+pm-oriented-geometry = { path = "../oriented-geometry" }
+pm-topology = { path = "../topology" }
+pm-trace = { path = "../trace" }
+
+[lints]
+workspace = true

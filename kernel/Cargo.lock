@@ -103,6 +103,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-operations"
+version = "0.1.0"
+dependencies = [
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-oriented-geometry",
+ "pm-topology",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-oriented-geometry"
 version = "0.1.0"
 dependencies = [
