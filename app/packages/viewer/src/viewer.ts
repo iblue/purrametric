@@ -121,7 +121,7 @@ class ViewerImpl implements Viewer {
     );
   }
 
-  pointInFrame(at: ScreenPoint, frame: FrameView): Vec3 | null {
+  pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null {
     const pose = this.currentPose();
     const ray = screenRay(pose, this.viewport, depthReach(pose, this.scene.sceneBounds()), at);
     const t = rayPlane(ray, frame.origin, frame.z);
@@ -132,7 +132,7 @@ class ViewerImpl implements Viewer {
     return [x, y, 0];
   }
 
-  setBasePlanes(planes: readonly BasePlaneView[]): void {
+  setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {
     this.scene.setBasePlanes(planes);
     this.requestRender();
   }
@@ -154,7 +154,7 @@ class ViewerImpl implements Viewer {
     this.animateTo(fitPose(standardOrientation(view), this.scene.fitPoints(), this.viewport));
   }
 
-  lookAt(frame: FrameView): void {
+  lookAt(frame: Revived<FrameView>): void {
     this.animateTo(fitPose(frameOrientation(frame), this.scene.fitPoints(), this.viewport));
   }
 

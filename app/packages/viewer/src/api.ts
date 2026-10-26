@@ -71,7 +71,7 @@ export interface OverlayContext {
    * The screen position of a point, or none if it lies behind the camera. The point is in the coordinates of
    * `frame` if one is given (e.g. a sketch's own coordinates), else in world coordinates.
    */
-  project(point: Vec3, frame?: FrameView): ScreenPoint | null;
+  project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
 }
 
 /** The 3D view. One instance per canvas. */
@@ -91,15 +91,15 @@ export interface Viewer {
    * (z = 0), or none if the ray is parallel to the plane. The sketcher turns pointer positions into sketch coordinates
    * with it.
    */
-  pointInFrame(at: ScreenPoint, frame: FrameView): Vec3 | null;
+  pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null;
   /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
-  setBasePlanes(planes: readonly BasePlaneView[]): void;
+  setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
   showStandardView(view: StandardView): void;
   /** Turns the camera to look straight at the plane of a frame, from the side of its normal. */
-  lookAt(frame: FrameView): void;
+  lookAt(frame: Revived<FrameView>): void;
   /** Fits the camera to the visible model. */
   fit(): void;
   /** Orbits, pans and zooms with pointer and wheel input on the canvas, until disposed. */
