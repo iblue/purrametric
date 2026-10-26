@@ -1,8 +1,8 @@
 import type { FaceMesh, ModelView, Revived, SketchView } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { MODEL_MODE } from './mode';
-import { sketchStatus, viewChoice } from './selectors';
+import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
+import { shownAnswer, sketchStatus, viewChoice } from './selectors';
 import { bodyOfFace, composeView, EMPTY_VIEW, fullModelView, sketchOfRegion } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
@@ -71,21 +71,53 @@ describe('composeView', () => {
 });
 
 describe('viewChoice', () => {
+  const draft: FeatureDraft = {
+    target: null,
+    insertAt: 0,
+    spec: { type: 'fillet', sets: [], propagate: true },
+    preview: { status: 'none' },
+  };
+  const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });
+  const shown: PreviewAnswer = { status: 'shown', feature: null };
+  const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
+
   it('shows the applied part in the model', () => {
     expect(viewChoice(MODEL_MODE)).toEqual({ active: 'Main', ghost: null });
   });
 
   it('shows the preview once the kernel previewed the draft', () => {
-    const draft = {
-      target: null,
-      insertAt: 0,
-      spec: { type: 'fillet' as const, sets: [], propagate: true },
-      preview: { status: 'pending' as const },
-    };
-    expect(viewChoice({ kind: 'editFeature', draft }).active).toBe('Main');
-    expect(
-      viewChoice({ kind: 'editFeature', draft: { ...draft, preview: { status: 'shown', feature: null } } }).active,
-    ).toBe('Preview');
+    expect(viewChoice(editing({ status: 'pending', previous: null })).active).toBe('Main');
+    expect(viewChoice(editing(shown)).active).toBe('Preview');
+  });
+
+  it('keeps showing the previous preview while the next one is pending', () => {
+    expect(viewChoice(editing({ status: 'pending', previous: shown })).active).toBe('Preview');
+  });
+
+  it('shows the applied part without a preview, or when the kernel refused it', () => {
+    expect(viewChoice(editing({ status: 'none' })).active).toBe('Main');
+    expect(viewChoice(editing(refused)).active).toBe('Main');
+    expect(viewChoice(editing({ status: 'pending', previous: refused })).active).toBe('Main');
+  });
+});
+
+describe('shownAnswer', () => {
+  const shown: PreviewAnswer = { status: 'shown', feature: null };
+  const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
+
+  it('is the current answer', () => {
+    expect(shownAnswer(shown)).toBe(shown);
+    expect(shownAnswer(refused)).toBe(refused);
+  });
+
+  it('is the previous answer while the next preview is pending', () => {
+    expect(shownAnswer({ status: 'pending', previous: shown })).toBe(shown);
+    expect(shownAnswer({ status: 'pending', previous: refused })).toBe(refused);
+  });
+
+  it('is none before the first answer and without a preview', () => {
+    expect(shownAnswer({ status: 'pending', previous: null })).toBeNull();
+    expect(shownAnswer({ status: 'none' })).toBeNull();
   });
 });
 

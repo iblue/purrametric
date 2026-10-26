@@ -4,16 +4,24 @@ import type { FeatureSpec, FeatureView, NameId, RequestError, Revived } from '@p
 /** The parameters of a feature as the store holds them: deeply readonly, as received from the kernel. */
 export type Spec = Revived<FeatureSpec>;
 
-/** The state of the preview of a draft. */
-export type PreviewState =
-  /** No preview is shown (the draft is incomplete, or the feature kind has none). */
-  | { readonly status: 'none' }
-  /** A preview is requested. */
-  | { readonly status: 'pending' }
+/** The kernel's answer to the preview of a draft. */
+export type PreviewAnswer =
   /** The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it. */
   | { readonly status: 'shown'; readonly feature: Revived<FeatureView> | null }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };
+
+/** The state of the preview of a draft. */
+export type PreviewState =
+  /** No preview is shown (the draft is incomplete, or the feature kind has none). */
+  | { readonly status: 'none' }
+  /**
+   * A preview is requested. `previous` is the answer to the page's previous request, if one came and no preview was
+   * ended since: it stays in view until the new answer replaces it, so that the view does not fall back to the
+   * applied part in between.
+   */
+  | { readonly status: 'pending'; readonly previous: PreviewAnswer | null }
+  | PreviewAnswer;
 
 /** A feature being edited on its page. */
 export interface FeatureDraft {

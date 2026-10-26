@@ -11,10 +11,18 @@ export {
   type ModelViewListener,
   PREVIEW_TAG,
 } from './app-store';
-export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewState, type Spec } from './mode';
+export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';
-export { bodyNames, isReady, type SketchStatus, sketchStatus, type ViewChoice, viewChoice } from './selectors';
+export {
+  bodyNames,
+  isReady,
+  shownAnswer,
+  type SketchStatus,
+  sketchStatus,
+  type ViewChoice,
+  viewChoice,
+} from './selectors';
 export {
   named,
   type Op,

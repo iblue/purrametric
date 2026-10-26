@@ -1,7 +1,7 @@
 // The feature settings: the page of the feature being edited, or the page of the open sketch, or a hint when
 // neither is open.
 import type { FeatureDraft } from '@purrametric/store';
-import { named, sketchStatus } from '@purrametric/store';
+import { named, shownAnswer, sketchStatus } from '@purrametric/store';
 
 import { commandById } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
@@ -43,16 +43,19 @@ function Header({ icon, title, ok, cancel }: HeaderProps) {
   );
 }
 
-/** The error of a draft's preview: the kernel refused it, or the previewed feature failed. */
+/**
+ * The error of the preview the page shows: the kernel refused it, or the previewed feature failed. It stays while the
+ * next preview is pending, like the preview itself.
+ */
 function useDraftError(draft: FeatureDraft): string | null {
   const nameText = useNameText();
   const locale = useUi((state) => state.locale);
-  const { preview } = draft;
-  if (preview.status === 'refused') {
-    return requestErrorText(locale, preview.error, nameText);
+  const answer = shownAnswer(draft.preview);
+  if (answer?.status === 'refused') {
+    return requestErrorText(locale, answer.error, nameText);
   }
-  if (preview.status === 'shown' && preview.feature?.status.type === 'failed') {
-    return errorText(locale, preview.feature.status.error, nameText);
+  if (answer?.status === 'shown' && answer.feature?.status.type === 'failed') {
+    return errorText(locale, answer.feature.status.error, nameText);
   }
   return null;
 }

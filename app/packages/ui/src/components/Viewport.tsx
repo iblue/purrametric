@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { fullModelView, VIEW_KINDS, viewChoice } from '@purrametric/store';
+import { fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
 import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -89,10 +89,11 @@ function useViewerState(viewer: Viewer | null) {
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
   const errorObjects = useMemo(() => {
-    if (mode.kind !== 'editFeature' || mode.draft.preview.status !== 'shown') {
+    const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
+    if (answer?.status !== 'shown') {
       return [];
     }
-    const status = mode.draft.preview.feature?.status;
+    const status = answer.feature?.status;
     return status?.type === 'failed' ? status.error.objects : [];
   }, [mode]);
   useEffect(() => {

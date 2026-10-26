@@ -274,6 +274,40 @@ describe('createApp', () => {
     ).toBe(true);
   });
 
+  it('keeps the previous preview in view while the next one is pending', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.updateDraft(extrusion(2), true);
+    await settle();
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.preview).toMatchObject({
+      status: 'pending',
+      previous: { status: 'shown', feature: { status: { type: 'failed' } } },
+    });
+    expect(viewChoice(mode).active).toBe('Preview');
+    transport.release();
+    await settle();
+    expect(viewChoice(app.store.getState().mode).active).toBe('Preview');
+  });
+
+  it('forgets the previous preview once the preview ended', async () => {
+    const { app } = await started();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    app.actions.updateDraft(extrusion(2), false);
+    await settle();
+    expect(viewChoice(app.store.getState().mode).active).toBe('Main');
+    app.actions.updateDraft(extrusion(3), true);
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.preview).toEqual({ status: 'pending', previous: null });
+    expect(viewChoice(mode).active).toBe('Main');
+  });
+
   it('ends the preview when the page is cancelled', async () => {
     const { app, transport } = await started();
     const spec = {

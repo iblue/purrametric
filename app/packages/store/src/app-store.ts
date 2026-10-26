@@ -29,6 +29,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { type FeatureDraft, type Mode, MODEL_MODE, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable } from './names';
 import type { Notice, NoticeMessage } from './notices';
+import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { composeView, EMPTY_VIEWS, fullModelView, type ModelViews, VIEW_KINDS } from './views';
 
@@ -358,7 +359,7 @@ export function createApp(dependencies: AppDependencies): App {
       }
       return;
     }
-    setDraft({ ...draft, preview: { status: 'pending' } });
+    setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
     const outcome = await client.request({ type: 'preview', edit: draftEdit(draft) }, { replace: PREVIEW_TAG });
     if (outcome.kind === 'ok') {
       applyViewsOf(outcome.body);

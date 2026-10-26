@@ -2,7 +2,7 @@
 import type { NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
-import type { Mode } from './mode';
+import type { Mode, PreviewAnswer, PreviewState } from './mode';
 
 /** Which views the 3D view shows: one active, and one as a ghost behind it, or none. */
 export interface ViewChoice {
@@ -11,15 +11,34 @@ export interface ViewChoice {
 }
 
 /**
- * The views to show in a mode: the preview while the kernel previews a draft, the part before the open sketch's
- * feature (the base view, which the kernel sends when the sketch opens) while a sketch is open, the applied part
- * otherwise.
+ * The answer to a draft's preview that the page shows: the current one, or while a new preview is pending, the
+ * previous one. None while no answer came, or after the preview ended.
+ *
+ * # Preconditions
+ * None.
+ */
+export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
+  switch (preview.status) {
+    case 'none':
+      return null;
+    case 'pending':
+      return preview.previous;
+    case 'shown':
+    case 'refused':
+      return preview;
+  }
+}
+
+/**
+ * The views to show in a mode: the preview while the page shows one the kernel made of the draft (also while the
+ * next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
+ * sketch opens) while a sketch is open, the applied part otherwise.
  *
  * # Preconditions
  * None.
  */
 export function viewChoice(mode: Mode): ViewChoice {
-  if (mode.kind === 'editFeature' && mode.draft.preview.status === 'shown') {
+  if (mode.kind === 'editFeature' && shownAnswer(mode.draft.preview)?.status === 'shown') {
     return { active: 'Preview', ghost: null };
   }
   if (mode.kind === 'sketch') {
