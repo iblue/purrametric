@@ -13,7 +13,7 @@ import {
   type Revived,
   type SketchView,
 } from '@purrametric/protocol';
-import { type App, createApp, type Debugger } from '@purrametric/store';
+import { type App, createApp, type Debugger, type PartTests } from '@purrametric/store';
 import type {
   EmphasisSet,
   OverlayContext,
@@ -295,12 +295,14 @@ class ResizeObserverDouble {
   unobserve(): void {}
 }
 
-/** Renders the frame on the scripted kernel, with a viewer double and a debugger if asked for. */
+/** Renders the frame on the scripted kernel, with a viewer double, a debugger and part tests if asked for. */
 export function renderShell(
   options: {
     readonly viewer?: ViewerDouble | 'unavailable';
     readonly languages?: readonly string[];
     readonly debugger?: Debugger;
+    /** The part tests, made for the application of the frame. */
+    readonly partTests?: (app: App) => PartTests;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -325,6 +327,7 @@ export function renderShell(
       preferences={null}
       languages={options.languages ?? ['de']}
       debugger={options.debugger ?? null}
+      partTests={options.partTests?.(app) ?? null}
     />,
   );
   return { ...rendered, app, transport, environment };

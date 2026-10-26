@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/testing.ts",
-    "./debug-bridge": "./src/debug/bridge-protocol.ts"
+    "./debug-bridge": "./src/debug/bridge-protocol.ts",
+    "./part-tests": "./src/debug/part-tests-protocol.ts"
   },
   "dependencies": {
     "@purrametric/protocol": "*",

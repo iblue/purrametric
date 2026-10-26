@@ -8,6 +8,9 @@
 # numerics. pm-trace is the lowest crate, so `Module` belongs there.
 
 [crates]
+testing = [
+  "api", "protocol", "features", "analysis", "topology", "numerics", "trace", "arena",
+]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
 api = [

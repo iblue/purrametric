@@ -5,7 +5,9 @@
 //! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
 //! profile, conservative where the profile's are; nothing is sampled.
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
+use std::hash::Hasher;
+
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
@@ -146,6 +148,13 @@ impl SurfaceEval for ExtrusionSurface {
             self.profile.transformed(t),
             t.apply_vector(self.direction),
         )))
+    }
+}
+
+impl BitHash for ExtrusionSurface {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.profile.bit_hash(state);
+        self.direction.bit_hash(state);
     }
 }
 

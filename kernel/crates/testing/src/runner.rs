@@ -1,0 +1,776 @@
+//! The runner: builds the part of a test, checks what always holds (validity and determinism) and what the test
+//! expects, forms the snapshot, compares it with the approved one and approves changes.
+//!
+//! A test runs its part three times: with the trace at `Spans` (its counters and times are the result's), at `Off` and
+//! at `Full`. All three must give the same bits, because the trace must not influence a result. The comparison with
+//! one thread against all threads of the machine is missing: the kernel has no setting for the number of its threads
+//! yet. Times are reported but not kept: they are judged only on a reference machine, which does not exist yet.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::hash::Hasher;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pm_analysis::prelude::*;
+use pm_api::errors::error_view;
+use pm_api::file::{read_part, write_bug};
+use pm_api::names::NameTable;
+use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+use pm_arena::MapHasher;
+use pm_features::{FeatureError, FeatureFailure, Part, State};
+use pm_numerics::{BitHash, MAX_LOCAL_TOL, Transform, Vec3};
+use pm_protocol::testing::{
+    BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
+    Verdict,
+};
+use pm_topology::{BodyKind, BodyRef};
+use pm_trace::{Counter, TopologyKind};
+
+use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
+
+/// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
+/// upper bound of the local tolerances, in opposite directions together twice that.
+pub const SHAPE_DISTANCE: f64 = 2.0 * MAX_LOCAL_TOL;
+
+/// The accuracy of the mass properties and the area of a test, relative to the box of the body: a volume to
+/// `MASS_TARGET` · L³, an area to `MASS_TARGET` · L², L the diagonal of the box. Small against A · `SHAPE_DISTANCE`, so
+/// that the quadrature uses up hardly any of the tolerance of the volume. Deviation: relative to the diagonal instead
+/// of the volume of the box, so that a flat sheet, whose box has no volume, has a target too.
+pub const MASS_TARGET: f64 = 1e-9;
+
+/// The allowed relative deviation of an area. Provisional until the part tests calibrate it: an area has no bound
+/// from the distance of the shapes (it grows with the curvature), so it is set well above the quadrature (a thousand
+/// times [`MASS_TARGET`]) and well below what a misplaced feature changes.
+pub const AREA_TOLERANCE: f64 = 1e-6;
+
+/// The allowed relative growth of a counter of a feature against the snapshot. Counters do not scatter, every change
+/// is real; the threshold lets small changes of algorithms pass without failing, they show as changed.
+pub const COUNTER_TOLERANCE: f64 = 0.1;
+
+/// Nanoseconds per millisecond, for the times of the report. A unit conversion.
+const NANOS_PER_MILLI: f64 = 1e6;
+
+/// The name of the directory of reproduction files of the tests in the temporary directory of the system.
+const BUG_DIRECTORY: &str = "purrametric-test-bugs";
+
+/// The runner of the part tests of one directory of parts.
+pub struct TestRunner {
+    parts: PathBuf,
+    bugs: PathBuf,
+}
+
+/// The records of the trace of one regeneration.
+#[derive(Default)]
+struct Records(Vec<TraceRecord>);
+
+impl TraceSink for Records {
+    fn write(&mut self, record: TraceRecord) {
+        self.0.push(record);
+    }
+}
+
+/// Writes the reproduction file of a bug of a test into the directory of reproduction files, named after the test.
+struct BugFiles {
+    directory: PathBuf,
+    test: String,
+    written: Mutex<Vec<PathBuf>>,
+}
+
+impl BugSink for BugFiles {
+    /// Writes the file; a refusal of the file system is noted in the place of the path, because the test goes on.
+    fn write(&self, file: BugFile) -> BugId {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = written.len() as u64;
+        let path = self
+            .directory
+            .join(format!("{}-{number}.json", self.test.replace('/', "-")));
+        let stored = fs::create_dir_all(&self.directory).and_then(|()| fs::write(&path, write_bug(&file)));
+        written.push(match stored {
+            Ok(()) => path,
+            Err(error) => PathBuf::from(format!("(not written: {error})")),
+        });
+        BugId { number }
+    }
+}
+
+/// One regeneration of a part.
+struct Regenerated {
+    part: Part,
+    result: Result<(), FeatureFailure>,
+    records: Vec<TraceRecord>,
+}
+
+impl TestRunner {
+    /// A runner of the tests below `parts`; reproduction files of bugs go to the temporary directory of the system.
+    pub fn new(parts: PathBuf) -> TestRunner {
+        TestRunner {
+            parts,
+            bugs: std::env::temp_dir().join(BUG_DIRECTORY),
+        }
+    }
+
+    /// The directory of the parts.
+    pub fn parts(&self) -> &Path {
+        &self.parts
+    }
+
+    /// Runs every test that matches `filters` (see [`PartTest::matches`]), in the order of their names.
+    pub fn run_all(&self, tests: &[PartTest], filters: &[String]) -> PartTestReport {
+        PartTestReport {
+            tests: tests
+                .iter()
+                .filter(|t| t.matches(filters))
+                .map(|t| self.run(t))
+                .collect(),
+        }
+    }
+
+    /// Builds the part of the test, checks validity, determinism and the expectations, forms the snapshot and
+    /// compares it with the approved one.
+    ///
+    /// # Cost
+    /// Three regenerations of the part, the full check and the mass properties of every body.
+    pub fn run(&self, test: &PartTest) -> PartTestResult {
+        let PartSource::File(path) = &test.source;
+        let failed = |reason: String| PartTestResult {
+            test: test.name.clone(),
+            description: test.description.clone(),
+            verdict: Verdict::Failed,
+            failures: vec![failure(reason)],
+            changes: vec![],
+            times: vec![],
+            snapshot: None,
+        };
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) => return failed(format!("cannot read {}: {error}", path.display())),
+        };
+        let traced = |level| self.regenerate(test, &content, level);
+        let (main, quiet, full) = match (
+            traced(TraceLevel::Spans),
+            traced(TraceLevel::Off),
+            traced(TraceLevel::Full),
+        ) {
+            (Ok(main), Ok(quiet), Ok(full)) => (main, quiet, full),
+            (Err(reason), ..) | (_, Err(reason), _) | (.., Err(reason)) => return failed(reason),
+        };
+        let mut failures = Vec::new();
+        let outcome = outcome(&main.result);
+        if let TestOutcome::Bug { name, kind, .. } = &outcome {
+            failures.push(failure(format!("{name} aborts with the bug {kind}")));
+        }
+        let state = main.part.current();
+        let hash = hash(state);
+        for (level, other) in [("Off", &quiet), ("Full", &full)] {
+            if hash != self::hash(other.part.current()) || outcome != self::outcome(&other.result) {
+                failures.push(failure(format!("the trace at {level} changes the result")));
+            }
+        }
+        let mut bodies = Vec::new();
+        for &b in state.bodies() {
+            let body = state.world().body(b);
+            for error in state.world().deep_check(Some(b)) {
+                failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
+            }
+            match figures(body) {
+                Ok(figures) => bodies.push(figures),
+                Err(f) => failures.push(f),
+            }
+        }
+        failures.extend(expectations(&test.expectations, &outcome, &bodies));
+        let snapshot = Snapshot {
+            test: test.name.clone(),
+            outcome,
+            hash,
+            bodies,
+            counters: main.records.iter().map(counters).collect(),
+        };
+        let times = main
+            .records
+            .iter()
+            .map(|r| FeatureTime {
+                feature: r.feature.clone(),
+                time: r.duration() as f64 / NANOS_PER_MILLI,
+            })
+            .collect();
+        let approved = match self.approved(test) {
+            Ok(approved) => approved,
+            Err(reason) => {
+                failures.push(failure(reason));
+                None
+            }
+        };
+        let (changes, counter_failures) = compare(&snapshot, approved.as_ref());
+        failures.extend(counter_failures);
+        let verdict = if !failures.is_empty() {
+            Verdict::Failed
+        } else if !changes.is_empty() {
+            Verdict::Changed
+        } else {
+            Verdict::Unchanged
+        };
+        PartTestResult {
+            test: test.name.clone(),
+            description: test.description.clone(),
+            verdict,
+            failures,
+            changes,
+            times,
+            snapshot: Some(snapshot),
+        }
+    }
+
+    /// Creates the test `name` from a part file: writes the part and the expectations proposed from its result (see
+    /// [`proposed_expectations`]) with `description`, and returns the result of the new test, which is changed
+    /// (`new`) until it is approved.
+    ///
+    /// # Errors
+    /// A text for the developer if the name is not valid (see [`PartTest::is_valid_name`]), the test exists, the part
+    /// is refused or aborts with a bug, or a file cannot be written. Nothing is left behind then.
+    pub fn create(&self, name: &str, description: &str, content: &str) -> Result<PartTestResult, String> {
+        if !PartTest::is_valid_name(name) {
+            return Err(format!(
+                "{name} is no name of a test: a directory and a name, of lower-case letters, digits and -"
+            ));
+        }
+        let base = self.parts.join(name).to_string_lossy().into_owned();
+        let (part, expectations) = (
+            PathBuf::from(format!("{base}{PART_EXTENSION}")),
+            PathBuf::from(format!("{base}{TEST_EXTENSION}")),
+        );
+        if part.exists() || expectations.exists() {
+            return Err(format!("the test {name} exists"));
+        }
+        read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        let draft = PartTest {
+            name: name.to_string(),
+            description: description.to_string(),
+            source: PartSource::File(part.clone()),
+            expectations: vec![],
+        };
+        let io = |e: std::io::Error| format!("cannot write the test {name}: {e}");
+        if let Some(directory) = part.parent() {
+            fs::create_dir_all(directory).map_err(io)?;
+        }
+        fs::write(&part, content).map_err(io)?;
+        let proposal = self
+            .run(&draft)
+            .snapshot
+            .ok_or_else(|| format!("the part of {name} cannot be read"))
+            .and_then(|snapshot| proposed_expectations(description, &snapshot))
+            .and_then(|text| fs::write(&expectations, text).map_err(io));
+        if let Err(reason) = proposal {
+            // Nothing stays behind of a test that could not be created; a part that was just written can go.
+            let _ = fs::remove_file(&part);
+            return Err(reason);
+        }
+        let test = PartTest::discover(&self.parts)
+            .map_err(|e| format!("cannot read the tests: {e:?}"))?
+            .into_iter()
+            .find(|t| t.name == name)
+            .ok_or_else(|| format!("the test {name} was written but is not found"))?;
+        Ok(self.run(&test))
+    }
+
+    /// Writes the snapshot of every result that changed and passed every check. A failed result is never approved:
+    /// if a hard expectation is wrong, the test is changed, not the snapshot. Returns the number written.
+    ///
+    /// # Errors
+    /// The error of the file system for the first snapshot that cannot be written.
+    pub fn approve(&self, results: &[PartTestResult]) -> std::io::Result<usize> {
+        let mut written = 0;
+        for result in results {
+            if let (Verdict::Changed, Some(snapshot)) = (result.verdict, &result.snapshot) {
+                let path = self
+                    .parts
+                    .join(format!("{}{}", result.test, crate::test::SNAPSHOT_EXTENSION));
+                let text = serde_json::to_string_pretty(snapshot).expect("a snapshot serializes");
+                fs::write(path, format!("{text}\n"))?;
+                written += 1;
+            }
+        }
+        Ok(written)
+    }
+
+    /// The approved snapshot of the test, none if it has none yet.
+    ///
+    /// # Errors
+    /// A text for the developer if the file exists but cannot be read.
+    fn approved(&self, test: &PartTest) -> Result<Option<Snapshot>, String> {
+        let path = test.snapshot_path(&self.parts);
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| format!("cannot read the snapshot {}: {e}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("cannot read the snapshot {}: {error}", path.display())),
+        }
+    }
+
+    /// Regenerates the part of `content` from the start with the trace at `level`.
+    ///
+    /// # Errors
+    /// A text for the developer if the file is refused.
+    fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
+        let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        let sink = Arc::new(BugFiles {
+            directory: self.bugs.clone(),
+            test: test.name.clone(),
+            written: Mutex::new(Vec::new()),
+        });
+        let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+        let records = Arc::new(Mutex::new(Records::default()));
+        part.set_trace(level, Some(records.clone()), monotonic_clock);
+        let result = part.regenerate(0);
+        part.set_trace(TraceLevel::Off, None, monotonic_clock);
+        let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);
+        Ok(Regenerated { part, result, records })
+    }
+}
+
+/// A failure without a place.
+fn failure(reason: String) -> TestFailure {
+    TestFailure { reason, position: None }
+}
+
+/// How the regeneration ended.
+fn outcome(result: &Result<(), FeatureFailure>) -> TestOutcome {
+    let Err(f) = result else {
+        return TestOutcome::Built;
+    };
+    let code = error_view(&f.error, &mut NameTable::new()).code;
+    let (feature, name) = (f.feature as u32, f.feature_name.to_text());
+    match &f.error {
+        FeatureError::Internal(_) => TestOutcome::Bug {
+            feature,
+            name,
+            kind: code,
+        },
+        _ => TestOutcome::FeatureFailed {
+            feature,
+            name,
+            error: code,
+        },
+    }
+}
+
+/// The hash of the bits of the world of `state` after compacting a clone of it, as 16 hexadecimal digits.
+fn hash(state: &State) -> String {
+    let world = state.world().clone().compact();
+    let mut hasher = MapHasher::default();
+    world.bit_hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// The figures of a body.
+///
+/// # Errors
+/// A failure if its mass properties or its area do not converge.
+fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
+    let name = body.name().to_text();
+    let bounds = body.bounding_box(&Transform::IDENTITY);
+    let size = bounds.diagonal();
+    let unconverged = |what: &str| failure(format!("{name}: the {what} does not converge"));
+    let area = body.area(MASS_TARGET * size * size).map_err(|_| unconverged("area"))?;
+    let solid = body.kind() == BodyKind::Solid;
+    let (volume, centroid) = if solid {
+        let m = body
+            .mass_properties(MASS_TARGET * size * size * size)
+            .map_err(|_| unconverged("mass properties"))?;
+        (m.volume, m.centroid)
+    } else {
+        (0.0, bounds.center())
+    };
+    let mut genus = 0;
+    for shell in body.shells() {
+        genus += shell
+            .genus()
+            .map_err(|e| failure(format!("{name}: the genus of a shell is {e}")))?;
+    }
+    let mut face_names: Vec<String> = body.faces().map(|f| f.name().to_text()).collect();
+    face_names.sort();
+    Ok(BodySnapshot {
+        name,
+        solid,
+        shells: body.shells().count() as u32,
+        faces: body.faces().count() as u32,
+        edges: body.edges().count() as u32,
+        vertices: body.vertices().count() as u32,
+        genus: genus as u32,
+        volume,
+        area,
+        centroid: centroid.into(),
+        min: bounds.min.into(),
+        max: bounds.max.into(),
+        face_names,
+    })
+}
+
+/// The counters of a feature above 0.
+fn counters(record: &TraceRecord) -> FeatureCounters {
+    let counters = Counter::ALL
+        .iter()
+        .map(|&c| (c.name().to_string(), record.counters.get(c)))
+        .filter(|&(_, n)| n > 0)
+        .collect();
+    FeatureCounters {
+        feature: record.feature.clone(),
+        counters,
+    }
+}
+
+/// The failures of the expectations: an expected failure that did not occur, a failure that was not expected, and
+/// every expectation of a body that does not hold or names a body that does not exist.
+fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[BodySnapshot]) -> Vec<TestFailure> {
+    let mut failures = Vec::new();
+    let expected = expectations.iter().find_map(|e| match e {
+        Expectation::Fails { feature, error } => Some((feature, error)),
+        _ => None,
+    });
+    match (expected, outcome) {
+        (Some((feature, error)), TestOutcome::FeatureFailed { name, error: got, .. }) => {
+            if name != feature || got != error {
+                failures.push(failure(format!(
+                    "{feature} should fail with {error}, but {name} fails with {got}"
+                )));
+            }
+        }
+        (Some((feature, error)), _) => {
+            failures.push(failure(format!("{feature} should fail with {error}, but does not")));
+        }
+        (None, TestOutcome::FeatureFailed { name, error, .. }) => {
+            failures.push(failure(format!("{name} fails with {error}")));
+        }
+        (None, _) => {}
+    }
+    for e in expectations {
+        let body_name = match e {
+            Expectation::Fails { .. } => continue,
+            Expectation::Count { body, .. }
+            | Expectation::Genus { body, .. }
+            | Expectation::FaceNames { body, .. }
+            | Expectation::Volume { body, .. }
+            | Expectation::Area { body, .. }
+            | Expectation::Centroid { body, .. } => body,
+        };
+        let Some(b) = bodies.iter().find(|b| &b.name == body_name) else {
+            failures.push(failure(format!("there is no body {body_name}")));
+            continue;
+        };
+        if let Some(reason) = violation(e, b) {
+            failures.push(TestFailure {
+                reason: format!("{body_name}: {reason}"),
+                position: match e {
+                    Expectation::Centroid { .. } => Some(b.centroid),
+                    _ => None,
+                },
+            });
+        }
+    }
+    failures
+}
+
+/// Why the expectation does not hold for the body, or none if it holds.
+///
+/// The tolerances follow from the distance of the shapes: if the surface of a body deviates by at most d from
+/// another, its volume changes by at most A · d, with A its area, and ∫ x dV by at most A · d · D, with D the diagonal
+/// of its box. So |V₁ − V₂| ≤ A · `SHAPE_DISTANCE` + 2 · the target of the quadrature, and the centroid moves by at
+/// most 2 · A · `SHAPE_DISTANCE` · D / V.
+fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
+    let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
+    match expectation {
+        Expectation::Fails { .. } => None,
+        Expectation::Count { kind, count, .. } => {
+            let (word, got) = match kind {
+                TopologyKind::Shell => ("shells", b.shells),
+                TopologyKind::Face => ("faces", b.faces),
+                TopologyKind::Edge => ("edges", b.edges),
+                TopologyKind::Vertex => ("vertices", b.vertices),
+                other => unreachable!("the file of expectations counts no {other:?}"),
+            };
+            (got != *count).then(|| format!("{got} {word} instead of {count}"))
+        }
+        Expectation::Genus { genus, .. } => {
+            (b.genus != *genus).then(|| format!("genus {} instead of {genus}", b.genus))
+        }
+        Expectation::FaceNames { faces, .. } => {
+            let mut expected = faces.clone();
+            expected.sort();
+            (expected != b.face_names).then(|| format!("faces {:?} instead of {expected:?}", b.face_names))
+        }
+        Expectation::Volume { volume, .. } => {
+            let target = MASS_TARGET * diagonal * diagonal * diagonal;
+            let tolerance = b.area * SHAPE_DISTANCE + 2.0 * target;
+            ((b.volume - volume).abs() > tolerance)
+                .then(|| format!("volume {} instead of {volume} (tolerance {tolerance})", b.volume))
+        }
+        Expectation::Area { area, .. } => {
+            let tolerance = AREA_TOLERANCE * area;
+            ((b.area - area).abs() > tolerance)
+                .then(|| format!("area {} instead of {area} (tolerance {tolerance})", b.area))
+        }
+        Expectation::Centroid { centroid, .. } => {
+            let tolerance = 2.0 * b.area * SHAPE_DISTANCE * diagonal / b.volume;
+            let distance = Vec3::from(b.centroid).dist(Vec3::from(*centroid));
+            (!b.solid || distance > tolerance).then(|| {
+                format!(
+                    "centroid {:?} instead of {centroid:?} (distance {distance}, tolerance {tolerance})",
+                    b.centroid
+                )
+            })
+        }
+    }
+}
+
+/// What differs between the new snapshot and the approved one, and the counters that grew beyond their tolerance.
+/// Without an approved snapshot the only change is `new`.
+fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<TestFailure>) {
+    let Some(old) = approved else {
+        return (vec!["new".to_string()], vec![]);
+    };
+    let mut changes = Vec::new();
+    if new.outcome != old.outcome {
+        changes.push(format!("outcome {:?} → {:?}", old.outcome, new.outcome));
+    }
+    if new.hash != old.hash {
+        changes.push(format!("hash {} → {}", old.hash, new.hash));
+    }
+    for b in &old.bodies {
+        if !new.bodies.iter().any(|n| n.name == b.name) {
+            changes.push(format!("{}: gone", b.name));
+        }
+    }
+    for b in &new.bodies {
+        let Some(o) = old.bodies.iter().find(|o| o.name == b.name) else {
+            changes.push(format!("{}: new", b.name));
+            continue;
+        };
+        let mut field = |what: &str, old: String, new: String| {
+            if old != new {
+                changes.push(format!("{}: {what} {old} → {new}", b.name));
+            }
+        };
+        field("solid", o.solid.to_string(), b.solid.to_string());
+        field("shells", o.shells.to_string(), b.shells.to_string());
+        field("faces", o.faces.to_string(), b.faces.to_string());
+        field("edges", o.edges.to_string(), b.edges.to_string());
+        field("vertices", o.vertices.to_string(), b.vertices.to_string());
+        field("genus", o.genus.to_string(), b.genus.to_string());
+        field("volume", o.volume.to_string(), b.volume.to_string());
+        field("area", o.area.to_string(), b.area.to_string());
+        field("centroid", format!("{:?}", o.centroid), format!("{:?}", b.centroid));
+        field(
+            "box",
+            format!("{:?}–{:?}", o.min, o.max),
+            format!("{:?}–{:?}", b.min, b.max),
+        );
+        field(
+            "face names",
+            format!("{:?}", o.face_names),
+            format!("{:?}", b.face_names),
+        );
+    }
+    let mut failures = Vec::new();
+    let empty = BTreeMap::new();
+    for f in &new.counters {
+        let before = old
+            .counters
+            .iter()
+            .find(|o| o.feature == f.feature)
+            .map_or(&empty, |o| &o.counters);
+        let names: std::collections::BTreeSet<&String> = f.counters.keys().chain(before.keys()).collect();
+        for name in names {
+            let (was, is) = (
+                before.get(name).copied().unwrap_or(0),
+                f.counters.get(name).copied().unwrap_or(0),
+            );
+            if was == is {
+                continue;
+            }
+            let text = format!("{}: {name} {was} → {is}", f.feature);
+            if is as f64 > was as f64 * (1.0 + COUNTER_TOLERANCE) && was > 0 {
+                failures.push(failure(format!(
+                    "{text}, more than {} % above the snapshot",
+                    COUNTER_TOLERANCE * 100.0
+                )));
+            } else {
+                changes.push(text);
+            }
+        }
+    }
+    (changes, failures)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body() -> BodySnapshot {
+        BodySnapshot {
+            name: "B".to_string(),
+            solid: true,
+            shells: 1,
+            faces: 6,
+            edges: 12,
+            vertices: 8,
+            genus: 0,
+            volume: 8000.0,
+            area: 2800.0,
+            centroid: [20.0, 10.0, 5.0],
+            min: [0.0; 3],
+            max: [40.0, 20.0, 10.0],
+            face_names: vec!["F1".to_string(), "F2".to_string()],
+        }
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            test: "t".to_string(),
+            outcome: TestOutcome::Built,
+            hash: "0123456789abcdef".to_string(),
+            bodies: vec![body()],
+            counters: vec![FeatureCounters {
+                feature: "Extrude 1".to_string(),
+                counters: BTreeMap::from([("NewtonSteps".to_string(), 100)]),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_test_is_created_from_a_part_with_the_proposed_expectations() {
+        let parts = std::env::temp_dir().join(format!("pm-testing-create-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&parts);
+        fs::create_dir_all(&parts).expect("a temporary directory");
+        let content =
+            fs::read_to_string(crate::repository_parts().join("extrude/blind/box.part.json")).expect("a part");
+        let runner = TestRunner::new(parts.clone());
+        let result = runner
+            .create("extrude/copy", "the box again", &content)
+            .expect("created");
+        assert_eq!(result.verdict, Verdict::Changed);
+        assert_eq!(result.changes, vec!["new".to_string()]);
+        assert!(parts.join("extrude/copy.test.toml").is_file());
+        let test = &PartTest::discover(&parts).expect("reads")[0];
+        assert!(test.expectations.contains(&Expectation::Count {
+            body: "Extrude 1 · Body()".to_string(),
+            kind: TopologyKind::Face,
+            count: 6
+        }));
+        assert!(runner.create("extrude/copy", "", &content).is_err(), "exists");
+        assert!(runner.create("copy", "", &content).is_err(), "no directory");
+        assert!(runner.create("extrude/broken", "", "{}").is_err(), "refused");
+        assert!(!parts.join("extrude/broken.part.json").exists());
+        assert_eq!(runner.approve(&[result]).expect("writes"), 1);
+        assert_eq!(runner.run(test).verdict, Verdict::Unchanged);
+        fs::remove_dir_all(&parts).expect("removes");
+    }
+
+    #[test]
+    fn the_tolerance_of_the_volume_follows_from_the_area() {
+        let b = body();
+        let volume = |volume: f64| Expectation::Volume {
+            body: "B".to_string(),
+            volume,
+        };
+        let tolerance = 2800.0 * SHAPE_DISTANCE;
+        assert_eq!(violation(&volume(8000.0 + 0.9 * tolerance), &b), None);
+        assert!(violation(&volume(8000.0 + 1.1 * tolerance), &b).is_some());
+        let area = |area: f64| Expectation::Area {
+            body: "B".to_string(),
+            area,
+        };
+        assert_eq!(violation(&area(2800.0 * (1.0 + 0.5 * AREA_TOLERANCE)), &b), None);
+        assert!(violation(&area(2800.0 * (1.0 + 2.0 * AREA_TOLERANCE)), &b).is_some());
+        let centroid = |x: f64| Expectation::Centroid {
+            body: "B".to_string(),
+            centroid: [x, 10.0, 5.0],
+        };
+        let tolerance = 2.0 * 2800.0 * SHAPE_DISTANCE * Vec3::new(40.0, 20.0, 10.0).length() / 8000.0;
+        assert_eq!(violation(&centroid(20.0 + 0.9 * tolerance), &b), None);
+        assert!(violation(&centroid(20.0 + 1.1 * tolerance), &b).is_some());
+    }
+
+    #[test]
+    fn counts_genus_and_names_are_exact() {
+        let b = body();
+        let count = |kind, count| Expectation::Count {
+            body: "B".to_string(),
+            kind,
+            count,
+        };
+        assert_eq!(violation(&count(TopologyKind::Face, 6), &b), None);
+        assert_eq!(
+            violation(&count(TopologyKind::Edge, 11), &b).as_deref(),
+            Some("12 edges instead of 11")
+        );
+        let genus = Expectation::Genus {
+            body: "B".to_string(),
+            genus: 1,
+        };
+        assert!(violation(&genus, &b).is_some());
+        let names = |faces: &[&str]| Expectation::FaceNames {
+            body: "B".to_string(),
+            faces: faces.iter().map(|f| f.to_string()).collect(),
+        };
+        assert_eq!(violation(&names(&["F2", "F1"]), &b), None, "in any order");
+        assert!(violation(&names(&["F1"]), &b).is_some());
+    }
+
+    #[test]
+    fn an_expected_failure_must_occur_and_no_other() {
+        let fails = vec![Expectation::Fails {
+            feature: "Extrude 1".to_string(),
+            error: "Parameter.LengthNotPositive".to_string(),
+        }];
+        let failed = |name: &str, error: &str| TestOutcome::FeatureFailed {
+            feature: 1,
+            name: name.to_string(),
+            error: error.to_string(),
+        };
+        assert!(expectations(&fails, &failed("Extrude 1", "Parameter.LengthNotPositive"), &[]).is_empty());
+        assert_eq!(
+            expectations(&fails, &failed("Extrude 1", "Sketch.Overconstrained"), &[]).len(),
+            1
+        );
+        assert_eq!(
+            expectations(&fails, &failed("Extrude 2", "Parameter.LengthNotPositive"), &[]).len(),
+            1
+        );
+        assert_eq!(expectations(&fails, &TestOutcome::Built, &[]).len(), 1);
+        assert_eq!(expectations(&[], &failed("Extrude 1", "X"), &[]).len(), 1, "unexpected");
+        let missing = vec![Expectation::Genus {
+            body: "C".to_string(),
+            genus: 0,
+        }];
+        assert_eq!(
+            expectations(&missing, &TestOutcome::Built, &[body()])[0].reason,
+            "there is no body C"
+        );
+    }
+
+    #[test]
+    fn the_comparison_lists_every_change_and_fails_on_counters_that_grew_too_much() {
+        let old = snapshot();
+        assert_eq!(compare(&old, None), (vec!["new".to_string()], vec![]));
+        assert_eq!(compare(&old, Some(&old)), (vec![], vec![]));
+        let mut new = snapshot();
+        new.hash = "fedcba9876543210".to_string();
+        new.bodies[0].faces = 7;
+        new.counters[0].counters.insert("NewtonSteps".to_string(), 105);
+        let (changes, failures) = compare(&new, Some(&old));
+        assert_eq!(
+            changes,
+            vec![
+                "hash 0123456789abcdef → fedcba9876543210".to_string(),
+                "B: faces 6 → 7".to_string(),
+                "Extrude 1: NewtonSteps 100 → 105".to_string(),
+            ]
+        );
+        assert!(failures.is_empty());
+        new.counters[0].counters.insert("NewtonSteps".to_string(), 120);
+        let (_, failures) = compare(&new, Some(&old));
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].reason.starts_with("Extrude 1: NewtonSteps 100 → 120"));
+    }
+}

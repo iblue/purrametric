@@ -1,0 +1,13 @@
+description = "A circle of radius 5 at the origin of Top, extruded symmetrically by 10: a cylinder from z = −5 to 5 with two rings and no vertices."
+
+# volume = 250π, area = 150π
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 785.39816339744831
+area = 471.23889803846897
+centroid = [0.0, 0.0, 0.0]

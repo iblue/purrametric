@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
 import { base64, encodeEnvelope, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
-import { createDebugger, type Debugger } from '@purrametric/store';
+import { createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
+import type { PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -578,5 +579,133 @@ describe('Shell with a debugger', () => {
     expect(await screen.findByText(t('debug.unavailable'))).toBeDefined();
     const step = screen.getByRole('button', { name: t('command.debugStepOver') });
     expect(step.hasAttribute('disabled')).toBe(true);
+  });
+});
+
+/** A result of a part test as the runner reports it. */
+function partTest(test: string, verdict: PartTestResult['verdict']): PartTestResult {
+  return {
+    test,
+    description: `the test ${test}`,
+    verdict,
+    failures:
+      verdict === 'failed' ? [{ reason: 'Extrude 1 fails with Parameter.LengthNotPositive', position: null }] : [],
+    changes: [],
+    times: [{ feature: 'Extrude 1', time: 0.25 }],
+    snapshot: {
+      test,
+      outcome: { type: 'built' },
+      hash: '0123456789abcdef',
+      bodies: [
+        {
+          name: 'Extrude 1 · Body()',
+          solid: true,
+          shells: 1,
+          faces: 6,
+          edges: 12,
+          vertices: 8,
+          genus: 0,
+          volume: 2000,
+          area: 1000,
+          centroid: [10, 5, 5],
+          min: [0, 0, 0],
+          max: [20, 10, 10],
+          faceNames: [],
+        },
+      ],
+      counters: [],
+    },
+  };
+}
+
+/** The frame with part tests on a client that answers with `reports` in turn and records what it was asked. */
+function withTests(reports: { tests: PartTestResult[] }[]) {
+  const { debug } = scriptedDebugger();
+  const asked: string[] = [];
+  const next = () => Promise.resolve(reports.shift() ?? { tests: [] });
+  const made: { tests: PartTests | null } = { tests: null };
+  const rendered = renderShell({
+    debugger: debug,
+    partTests: (app) =>
+      (made.tests ??= createPartTests({
+        client: {
+          run: next,
+          approve: (tests) => {
+            asked.push(`approve ${tests.join(',')}`);
+            return next();
+          },
+          save: (test, description) => {
+            asked.push(`save ${test} ${description}`);
+            return next();
+          },
+          part: (test) => {
+            asked.push(`part ${test}`);
+            return Promise.resolve('{"part":true}');
+          },
+        },
+        openPart: (content) => app.actions.openPart(content),
+        savePart: () => app.actions.savePart(),
+      })),
+  });
+  fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+  if (made.tests === null) {
+    throw new Error('the frame made its part tests');
+  }
+  return { ...rendered, asked, tests: made.tests };
+}
+
+describe('Shell with part tests', () => {
+  it('shows the tests by directory as soon as they are shown, with their details, and opens the part of one', async () => {
+    const { asked, transport } = withTests([
+      { tests: [partTest('extrude/blind/box', 'unchanged'), partTest('sketch/x', 'failed')] },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: t('command.partTests') }));
+    expect(
+      await screen.findByText(t('tests.summary', { count: 2, unchanged: 1, changed: 0, failed: 1 })),
+    ).toBeDefined();
+    expect(screen.getByText('extrude/blind')).toBeDefined();
+    fireEvent.click(screen.getByText('box'));
+    expect(screen.getByText('the test extrude/blind/box')).toBeDefined();
+    expect(screen.getByText('Extrude 1 · Body()')).toBeDefined();
+    expect(screen.getByText('2000')).toBeDefined();
+    expect(screen.queryByRole('button', { name: t('tests.approve') })).toBeNull();
+    fireEvent.click(screen.getByText('x'));
+    expect(screen.getByText('Extrude 1 fails with Parameter.LengthNotPositive')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: t('tests.open') }));
+    await waitFor(() => expect(asked).toEqual(['part sketch/x']));
+    await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['{"part":true}']));
+  });
+
+  it('approves a changed test, and every changed test from the command toolbar', async () => {
+    const changed = { tests: [partTest('a/b', 'changed'), partTest('a/c', 'changed')] };
+    const { asked } = withTests([changed, changed, changed]);
+    fireEvent.click(screen.getByRole('tab', { name: t('debug.tabTests') }));
+    fireEvent.click(await screen.findByText('b'));
+    fireEvent.click(screen.getByRole('button', { name: t('tests.approve') }));
+    await waitFor(() => expect(asked).toEqual(['approve a/b']));
+    const all = screen.getByRole('button', { name: t('command.approveChanged') });
+    await waitFor(() => expect(all.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(all);
+    await waitFor(() => expect(asked).toEqual(['approve a/b', 'approve a/b,a/c']));
+  });
+
+  it('keeps the open part as a new test from the form and shows it', async () => {
+    const { asked } = withTests([{ tests: [] }, { tests: [partTest('extrude/blind/slot', 'changed')] }]);
+    fireEvent.click(screen.getByRole('tab', { name: t('debug.tabTests') }));
+    await screen.findByText(t('tests.summary', { count: 0, unchanged: 0, changed: 0, failed: 0 }));
+    fireEvent.click(screen.getByRole('button', { name: t('command.saveAsTest') }));
+    fireEvent.change(screen.getByLabelText(t('tests.draftName')), { target: { value: 'extrude/blind/slot' } });
+    fireEvent.change(screen.getByLabelText(t('tests.draftDescription')), { target: { value: 'a slot' } });
+    fireEvent.click(screen.getByRole('button', { name: t('tests.draftSave') }));
+    await waitFor(() => expect(asked).toEqual(['save extrude/blind/slot a slot']));
+    expect(await screen.findByText('the test extrude/blind/slot')).toBeDefined();
+    expect(screen.queryByText(t('tests.draftTitle'))).toBeNull();
+  });
+
+  it('has no tab for the part tests where the build has none', () => {
+    const { debug } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    expect(screen.queryByRole('tab', { name: t('debug.tabTests') })).toBeNull();
   });
 });

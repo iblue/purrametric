@@ -1,0 +1,532 @@
+//! A part test and where it comes from: a part file with a file of expectations beside it in the directory of the
+//! parts, found by walking that directory.
+//!
+//! A test `extrude/blind/box` consists of three files:
+//!
+//! - `extrude/blind/box.part.json`: the part, exactly as the kernel saves it.
+//! - `extrude/blind/box.test.toml`: what the test expects beyond the validity of the result, written by hand:
+//!
+//!   ```text
+//!   description = "A rectangle of 40 × 20 on Top, extruded blind by 10."
+//!
+//!   [fails]                       # the part must fail here, with this code
+//!   feature = "Extrude 1"
+//!   error = "Parameter.LengthNotPositive"
+//!
+//!   [[bodies]]                    # per body of the last computed state, by the text of its name
+//!   name = "Extrude 1 · Body()"
+//!   faces = 6                     # also shells, edges, vertices and genus
+//!   volume = 8000.0
+//!   area = 2800.0
+//!   centroid = [20.0, 10.0, 5.0]
+//!   face_names = ["…"]
+//!   ```
+//!
+//! - `extrude/blind/box.snap.json`: the approved result ([`pm_protocol::testing::Snapshot`]), written only by
+//!   [`crate::TestRunner::approve`].
+//!
+//! Whether a part should build or fail is said by its expectations, not by its directory: the failing variants of a
+//! feature lie beside the working ones.
+//!
+//! Deviations from the documented `Expectation`: a failure names the feature by the text of its name and the error by
+//! its code instead of a function on the error, because a file holds no code; bodies are named by the text of their
+//! names (as the logs write it) for the same reason. The file groups the expectations by body, which reads better than
+//! a list; [`PartTest::expectations`] is the documented list. `Genus` is an addition: the holes through a body are a
+//! figure the author knows.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use pm_protocol::testing::{Snapshot, TestOutcome};
+use pm_trace::TopologyKind;
+use serde::Deserialize;
+
+/// The extension of the part file of a test.
+pub const PART_EXTENSION: &str = ".part.json";
+
+/// The extension of the file of expectations of a test.
+pub const TEST_EXTENSION: &str = ".test.toml";
+
+/// The extension of the snapshot of a test.
+pub const SNAPSHOT_EXTENSION: &str = ".snap.json";
+
+/// A part with expectations. What always holds (validity and determinism) is not part of it.
+///
+/// Invariant: `name` is the path of the files below the directory of the parts, without extension, with `/` as
+/// separator. Established by [`PartTest::discover`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartTest {
+    /// Unique and stable, e.g. `extrude/blind/box`; the key of the snapshot.
+    pub name: String,
+    /// What the test is about, for developers.
+    pub description: String,
+    /// Where the part comes from.
+    pub source: PartSource,
+    /// What the result must satisfy beyond the validity.
+    pub expectations: Vec<Expectation>,
+}
+
+/// Where the part of a test comes from. Only part files exist so far; parts built in code and the reproduction files
+/// of bugs as regression tests come with the first test that needs them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PartSource {
+    /// A part in the kernel's file format.
+    File(PathBuf),
+}
+
+/// A hard expectation: violated means failed, whatever the snapshot says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expectation {
+    /// The regeneration must stop at the feature with this name, with an error of this code.
+    Fails {
+        /// The text of the name of the feature, e.g. `Extrude 1`.
+        feature: String,
+        /// The code of the error, e.g. `Parameter.LengthNotPositive`.
+        error: String,
+    },
+    /// Exactly so many objects of the kind in the body.
+    Count {
+        /// The text of the name of the body.
+        body: String,
+        /// Shell, face, edge or vertex.
+        kind: TopologyKind,
+        /// The number.
+        count: u32,
+    },
+    /// Exactly this sum of the genus of the shells of the body.
+    Genus {
+        /// The text of the name of the body.
+        body: String,
+        /// The genus.
+        genus: u32,
+    },
+    /// Exactly these names of the faces of the body, in any order.
+    FaceNames {
+        /// The text of the name of the body.
+        body: String,
+        /// The texts of the names.
+        faces: Vec<String>,
+    },
+    /// The volume, within the tolerance derived from the area of the body.
+    Volume {
+        /// The text of the name of the body.
+        body: String,
+        /// The volume, in mm³.
+        volume: f64,
+    },
+    /// The area, within the relative tolerance of areas.
+    Area {
+        /// The text of the name of the body.
+        body: String,
+        /// The area, in mm².
+        area: f64,
+    },
+    /// The centroid of the volume, within the tolerance derived from the area of the body.
+    Centroid {
+        /// The text of the name of the body.
+        body: String,
+        /// The centroid.
+        centroid: [f64; 3],
+    },
+}
+
+/// Why the tests cannot be read.
+#[derive(Debug)]
+pub enum DiscoveryError {
+    /// A file or directory cannot be read.
+    Io(PathBuf, std::io::Error),
+    /// A file of expectations is not valid.
+    Expectations(PathBuf, String),
+    /// A file of expectations has no part beside it.
+    NoPart(PathBuf),
+}
+
+/// The file of expectations as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestFile {
+    description: String,
+    fails: Option<FailsFile>,
+    #[serde(default)]
+    bodies: Vec<BodyFile>,
+}
+
+/// An expected failure as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FailsFile {
+    feature: String,
+    error: String,
+}
+
+/// The expectations of one body as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyFile {
+    name: String,
+    shells: Option<u32>,
+    faces: Option<u32>,
+    edges: Option<u32>,
+    vertices: Option<u32>,
+    genus: Option<u32>,
+    face_names: Option<Vec<String>>,
+    volume: Option<f64>,
+    area: Option<f64>,
+    centroid: Option<[f64; 3]>,
+}
+
+impl TestFile {
+    /// The expectations in the order of the file: the failure, then per body its counts, genus, names and figures.
+    fn expectations(self) -> Vec<Expectation> {
+        let mut list = Vec::new();
+        if let Some(f) = self.fails {
+            list.push(Expectation::Fails {
+                feature: f.feature,
+                error: f.error,
+            });
+        }
+        for b in self.bodies {
+            let counts = [
+                (TopologyKind::Shell, b.shells),
+                (TopologyKind::Face, b.faces),
+                (TopologyKind::Edge, b.edges),
+                (TopologyKind::Vertex, b.vertices),
+            ];
+            for (kind, count) in counts {
+                if let Some(count) = count {
+                    list.push(Expectation::Count {
+                        body: b.name.clone(),
+                        kind,
+                        count,
+                    });
+                }
+            }
+            if let Some(genus) = b.genus {
+                list.push(Expectation::Genus {
+                    body: b.name.clone(),
+                    genus,
+                });
+            }
+            if let Some(faces) = b.face_names {
+                list.push(Expectation::FaceNames {
+                    body: b.name.clone(),
+                    faces,
+                });
+            }
+            if let Some(volume) = b.volume {
+                list.push(Expectation::Volume {
+                    body: b.name.clone(),
+                    volume,
+                });
+            }
+            if let Some(area) = b.area {
+                list.push(Expectation::Area {
+                    body: b.name.clone(),
+                    area,
+                });
+            }
+            if let Some(centroid) = b.centroid {
+                list.push(Expectation::Centroid {
+                    body: b.name.clone(),
+                    centroid,
+                });
+            }
+        }
+        list
+    }
+}
+
+impl PartTest {
+    /// Every test below `parts`, sorted by name: one per file of expectations, whose part lies beside it.
+    ///
+    /// # Errors
+    /// The first file that cannot be read, a file of expectations that is not valid, or one without a part.
+    ///
+    /// # Cost
+    /// One pass over the directory tree and one read per file of expectations.
+    pub fn discover(parts: &Path) -> Result<Vec<PartTest>, DiscoveryError> {
+        let mut files = Vec::new();
+        collect(parts, &mut files)?;
+        let mut tests = Vec::with_capacity(files.len());
+        for file in files {
+            let text = fs::read_to_string(&file).map_err(|e| DiscoveryError::Io(file.clone(), e))?;
+            let path = file.to_string_lossy();
+            let stem = &path[..path.len() - TEST_EXTENSION.len()];
+            let part = PathBuf::from(format!("{stem}{PART_EXTENSION}"));
+            if !part.is_file() {
+                return Err(DiscoveryError::NoPart(file));
+            }
+            let parsed: TestFile =
+                toml::from_str(&text).map_err(|e| DiscoveryError::Expectations(file.clone(), e.to_string()))?;
+            let relative = Path::new(stem)
+                .strip_prefix(parts)
+                .expect("the files are collected below the directory of the parts");
+            let name = relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            tests.push(PartTest {
+                name,
+                description: parsed.description.clone(),
+                source: PartSource::File(part),
+                expectations: parsed.expectations(),
+            });
+        }
+        tests.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(tests)
+    }
+
+    /// The path of the snapshot of this test below `parts`.
+    pub fn snapshot_path(&self, parts: &Path) -> PathBuf {
+        parts.join(format!("{}{SNAPSHOT_EXTENSION}", self.name))
+    }
+
+    /// True if `filters` is empty or one of them is the name of the test or a directory above it, e.g.
+    /// `extrude/blind/box` for that test and `extrude` or `extrude/` for every test of the extrusion; `extrude/blind/b`
+    /// matches no test, so that a filter never takes along a test whose name only begins like another's.
+    pub fn matches(&self, filters: &[String]) -> bool {
+        filters.is_empty()
+            || filters.iter().any(|f| {
+                let directory = f.trim_end_matches('/');
+                self.name == directory || self.name.starts_with(&format!("{directory}/"))
+            })
+    }
+
+    /// True if `name` can name a test: at least two segments separated by `/` (the directory of the feature tested,
+    /// then the test), each of lower-case ASCII letters, digits and `-`, not beginning with `-`.
+    pub fn is_valid_name(name: &str) -> bool {
+        let segments: Vec<&str> = name.split('/').collect();
+        segments.len() >= 2
+            && segments.iter().all(|s| {
+                !s.is_empty()
+                    && !s.starts_with('-')
+                    && s.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            })
+    }
+}
+
+/// The file of expectations proposed for a part from its result: its description, the failure if a feature failed,
+/// and per body its counts, its genus and, of a solid, volume, area and centroid as the kernel computed them. A
+/// proposal for the author to check, not a truth: the comment at its head says so.
+///
+/// # Errors
+/// A text for the developer if the part aborts with a bug: a bug is never an expected outcome.
+pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<String, String> {
+    let text = |s: &str| serde_json::to_string(s).expect("a string serializes");
+    let mut out = format!(
+        "# Proposed from the result of the kernel: check every value against what the part should be.\n\
+         description = {}\n",
+        text(description)
+    );
+    match &snapshot.outcome {
+        TestOutcome::Built => {}
+        TestOutcome::FeatureFailed { name, error, .. } => {
+            out.push_str(&format!(
+                "\n[fails]\nfeature = {}\nerror = {}\n",
+                text(name),
+                text(error)
+            ));
+        }
+        TestOutcome::Bug { name, kind, .. } => return Err(format!("{name} aborts with the bug {kind}")),
+    }
+    for b in &snapshot.bodies {
+        out.push_str(&format!(
+            "\n[[bodies]]\nname = {}\nshells = {}\nfaces = {}\nedges = {}\nvertices = {}\ngenus = {}\n",
+            text(&b.name),
+            b.shells,
+            b.faces,
+            b.edges,
+            b.vertices,
+            b.genus
+        ));
+        if b.solid {
+            let [x, y, z] = b.centroid;
+            out.push_str(&format!(
+                "volume = {:?}\narea = {:?}\ncentroid = [{x:?}, {y:?}, {z:?}]\n",
+                b.volume, b.area
+            ));
+        } else {
+            out.push_str(&format!("area = {:?}\n", b.area));
+        }
+    }
+    Ok(out)
+}
+
+/// Appends every file of expectations below `directory` to `files`, depth first, in the order of the names.
+fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), DiscoveryError> {
+    let io = |e| DiscoveryError::Io(directory.to_path_buf(), e);
+    let mut entries: Vec<PathBuf> = fs::read_dir(directory)
+        .map_err(io)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(io)?;
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect(&path, files)?;
+        } else if path.to_string_lossy().ends_with(TEST_EXTENSION) {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh directory below the temporary directory of the system for one test.
+    fn directory(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pm-testing-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a temporary directory");
+        dir
+    }
+
+    #[test]
+    fn tests_are_found_below_the_directory_with_their_expectations() {
+        let dir = directory("discover");
+        fs::create_dir_all(dir.join("extrude/blind")).expect("creates");
+        fs::write(dir.join("extrude/blind/box.part.json"), "{}").expect("writes");
+        fs::write(
+            dir.join("extrude/blind/box.test.toml"),
+            "description = \"a box\"\n[fails]\nfeature = \"Extrude 1\"\nerror = \"Parameter.LengthNotPositive\"\n\
+             [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n",
+        )
+        .expect("writes");
+        fs::write(dir.join("a.part.json"), "{}").expect("writes");
+        fs::write(dir.join("a.test.toml"), "description = \"first\"\n").expect("writes");
+        let tests = PartTest::discover(&dir).expect("reads");
+        assert_eq!(tests.len(), 2);
+        assert_eq!(tests[0].name, "a");
+        assert!(tests[0].expectations.is_empty());
+        let t = &tests[1];
+        assert_eq!(t.name, "extrude/blind/box");
+        assert_eq!(t.source, PartSource::File(dir.join("extrude/blind/box.part.json")));
+        assert_eq!(t.snapshot_path(&dir), dir.join("extrude/blind/box.snap.json"));
+        let body = || "B".to_string();
+        assert_eq!(
+            t.expectations,
+            vec![
+                Expectation::Fails {
+                    feature: "Extrude 1".to_string(),
+                    error: "Parameter.LengthNotPositive".to_string()
+                },
+                Expectation::Count {
+                    body: body(),
+                    kind: TopologyKind::Face,
+                    count: 6
+                },
+                Expectation::Count {
+                    body: body(),
+                    kind: TopologyKind::Vertex,
+                    count: 8
+                },
+                Expectation::Genus { body: body(), genus: 0 },
+                Expectation::Volume {
+                    body: body(),
+                    volume: 1.5
+                },
+                Expectation::Centroid {
+                    body: body(),
+                    centroid: [1.0, 2.0, 3.0]
+                },
+            ]
+        );
+        let only = |f: &str| t.matches(&[f.to_string()]);
+        assert!(t.matches(&[]) && only("extrude/") && only("extrude") && only("extrude/blind/box"));
+        assert!(!only("sketch") && !only("extrude/blind/b") && !only("extrude/blind/box/x"));
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn a_name_has_a_directory_and_plain_segments() {
+        assert!(PartTest::is_valid_name("extrude/blind/box-2"));
+        for bad in [
+            "box",
+            "extrude/",
+            "/box",
+            "extrude//box",
+            "extrude/../x",
+            "Extrude/box",
+            "extrude/-x",
+            "a b/c",
+        ] {
+            assert!(!PartTest::is_valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_proposal_reads_back_as_the_expectations_of_the_result() {
+        let body = pm_protocol::testing::BodySnapshot {
+            name: "Extrude 1 · Body()".to_string(),
+            solid: true,
+            shells: 1,
+            faces: 6,
+            edges: 12,
+            vertices: 8,
+            genus: 0,
+            volume: 2000.0000000000011,
+            area: 1e-5,
+            centroid: [10.0, -0.0, 5.0],
+            min: [0.0; 3],
+            max: [1.0; 3],
+            face_names: vec![],
+        };
+        let snapshot = Snapshot {
+            test: "x/y".to_string(),
+            outcome: TestOutcome::FeatureFailed {
+                feature: 3,
+                name: "Extrude 2".to_string(),
+                error: "Parameter.EndOnWrongSide".to_string(),
+            },
+            hash: String::new(),
+            bodies: vec![body],
+            counters: vec![],
+        };
+        let text = proposed_expectations("a \"box\"", &snapshot).expect("no bug");
+        let read: TestFile = toml::from_str(&text).expect("valid TOML");
+        assert_eq!(read.description, "a \"box\"");
+        let list = read.expectations();
+        assert_eq!(
+            list[0],
+            Expectation::Fails {
+                feature: "Extrude 2".to_string(),
+                error: "Parameter.EndOnWrongSide".to_string()
+            }
+        );
+        assert!(list.contains(&Expectation::Volume {
+            body: "Extrude 1 · Body()".to_string(),
+            volume: 2000.0000000000011
+        }));
+        assert!(list.contains(&Expectation::Area {
+            body: "Extrude 1 · Body()".to_string(),
+            area: 1e-5
+        }));
+        let bug = Snapshot {
+            outcome: TestOutcome::Bug {
+                feature: 1,
+                name: "Extrude 1".to_string(),
+                kind: "Internal.InvalidId".to_string(),
+            },
+            ..snapshot
+        };
+        assert!(proposed_expectations("", &bug).is_err());
+    }
+
+    #[test]
+    fn a_broken_file_of_expectations_or_a_missing_part_is_refused() {
+        let dir = directory("refused");
+        fs::write(dir.join("a.test.toml"), "description = \"x\"\n").expect("writes");
+        assert!(matches!(PartTest::discover(&dir), Err(DiscoveryError::NoPart(_))));
+        fs::write(dir.join("a.part.json"), "{}").expect("writes");
+        fs::write(dir.join("a.test.toml"), "description = \"x\"\nunknown = 1\n").expect("writes");
+        assert!(matches!(
+            PartTest::discover(&dir),
+            Err(DiscoveryError::Expectations(..))
+        ));
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+}

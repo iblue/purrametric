@@ -2,8 +2,9 @@
 //! `match`.
 
 use std::fmt;
+use std::hash::Hasher;
 
-use pm_numerics::{Box2, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Vec2, Vec3};
 
 use crate::circle2::Circle2;
 use crate::derivatives::PCurveDerivatives;
@@ -88,6 +89,19 @@ impl fmt::Display for PCurve {
             PCurve::Circle2(c) => write!(f, "circle2 r={}", c.radius()),
             PCurve::Ellipse2(e) => write!(f, "ellipse2 a={} b={}", e.major(), e.minor()),
         }
+    }
+}
+
+impl BitHash for PCurve {
+    /// The number of the variant in the order of declaration, then the variant.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        let variant: u32 = match self {
+            PCurve::Line2(_) => 0,
+            PCurve::Circle2(_) => 1,
+            PCurve::Ellipse2(_) => 2,
+        };
+        variant.bit_hash(state);
+        each!(self, x => x.bit_hash(state));
     }
 }
 

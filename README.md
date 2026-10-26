@@ -19,6 +19,7 @@ Implementiert ist der erste durchgehende Weg:
   - Smart Dimension (Taste D): ein oder zwei Objekte wählen; der Kernel bietet die möglichen Bemaßungen an, der Zeiger wählt horizontal, vertikal oder ausgerichtet bzw. den Winkelsektor; ein Klick setzt die Bemaßung, der Editor nimmt Ausdrücke mit Einheiten (`2*(10+5)`, `1in`, `90-30deg`).
   - Beschriftungen von Bemaßungen und ganze Entities lassen sich ziehen (eine Linie verschiebt sich, ein Kreis oder Bogen ändert den Radius).
 - **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
+- **Part-Tests:** Teile mit Erwartungen in `kernel/parts`, geordnet nach Feature, solche, die bauen, und solche, die berechtigt scheitern. Jeder Test prüft Gültigkeit, Determinismus (Trace aus und voll), Anzahlen, Volumen, Fläche und Schwerpunkt und vergleicht sich mit seinem freigegebenen Snapshot. Im Tab `Debug` zeigt der Befehl Part-Tests alle Tests mit Urteil und Laufzeit, öffnet das Teil eines Tests, gibt geänderte Tests frei und legt das offene Teil mit „Als Test speichern“ als neuen Test an (die Erwartungen schlägt der Runner aus dem Ergebnis vor).
 
 Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
@@ -27,19 +28,20 @@ Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinz
 ```text
 kernel/                 Rust-Workspace, ein Crate pro Schicht (kernel/crates/<name>, Paket pm-<name>)
   layers.toml           erlaubte Abhängigkeiten zwischen den Crates, von einem Test geprüft
+  parts/                Part-Tests: <name>.part.json, <name>.test.toml (Erwartungen), <name>.snap.json (Snapshot)
 app/                    npm-Workspace der UI
   packages/ui           React: Rahmen, Panels, Modi, Features, Sketcher, Debug-Tab
   packages/store        Zustand der App und die Abläufe zwischen UI und Kernel, Zustand des Debuggers
   packages/viewer       3D-Ansicht in WebGL 2, ohne React
   packages/kernel-client Warteschlange und Transporte zum Kernel, DAP-Client des Debuggers
   packages/protocol     aus Rust erzeugte Typen der Nachrichten und ihr Umschlag
-  apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge für Vite
+  apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge und die Part-Tests für Vite
   e2e                   End-to-End-Tests mit Playwright
 doc/planned-architecture Architektur-Doku (Deutsch)
 tools/serve.py          rendert die Markdown-Doku als HTML
 ```
 
-Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll) und die Transporte `wasm` und `server`.
+Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Part-Tests `testing`.
 
 Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter einem lokalen HTTP-Server (`pm-server`). Die UI spricht mit beiden dasselbe Protokoll.
 
@@ -114,6 +116,16 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+`cargo test --workspace` lässt auch alle Part-Tests laufen; keiner darf scheitern. Geänderte Tests bestehen und werden aufgelistet. Einzeln und mit Freigabe:
+
+```sh
+cargo run -p pm-testing                     # alle Part-Tests: Urteil, Laufzeit, Fehlschläge und Änderungen
+cargo run -p pm-testing -- extrude/blind    # nur die Tests, deren Name so beginnt
+cargo run -p pm-testing -- approve          # schreibt die Snapshots der geänderten Tests (nie die gescheiterten)
+```
+
+Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
 
 `cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
 

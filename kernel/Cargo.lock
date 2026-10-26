@@ -232,6 +232,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-testing"
+version = "0.1.0"
+dependencies = [
+ "pm-analysis",
+ "pm-api",
+ "pm-arena",
+ "pm-features",
+ "pm-numerics",
+ "pm-protocol",
+ "pm-topology",
+ "pm-trace",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "pm-topology"
 version = "0.1.0"
 dependencies = [

@@ -1,12 +1,13 @@
 // The build of the web app. In development the native kernel's debug server answers `/api` (with `?kernel=http`);
 // the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it. With a program in
 // `PM_DEBUG_PROGRAM` (set by `npm run dev:native -- --debug`) the development server runs that debug server under gdb
-// and offers the debug tools a bridge to it.
+// and offers the debug tools a bridge to it. It also runs the kernel's part tests for the debug tools.
 import { join } from 'node:path';
 
 import { defineConfig } from 'vite';
 
 import { debugBridge } from './server/debug-bridge.ts';
+import { partTests } from './server/part-tests.ts';
 
 /**
  * The port of the native kernel's debug server: its default port, unless the environment variable names another
@@ -34,6 +35,7 @@ export default defineConfig({
       prettyPrinters: process.env['PM_RUST_PRINTERS'] ?? null,
       breakpoints: BREAKPOINTS,
     }),
+    partTests({ kernel: KERNEL }),
   ],
   server: {
     proxy: { '/api': KERNEL_SERVER },

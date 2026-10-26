@@ -2,7 +2,7 @@
 import { useStore } from 'zustand';
 
 import type { CommandContext } from '../commands/command';
-import { useDebugState, useTranslate, useUiContext } from '../context';
+import { useDebugState, usePartTestsState, useTranslate, useUiContext } from '../context';
 
 /**
  * The context of the commands; the component renders again whenever the state changes, so that enabled and active
@@ -12,10 +12,11 @@ import { useDebugState, useTranslate, useUiContext } from '../context';
  * Called in a component below `UiProvider`.
  */
 export function useCommandContext(): CommandContext {
-  const { app, ui, environment, debugger: debug } = useUiContext();
+  const { app, ui, environment, debugger: debug, partTests } = useUiContext();
   const state = useStore(app.store);
   const uiState = useStore(ui);
   const debugState = useDebugState();
+  const testsState = usePartTestsState();
   const t = useTranslate();
   return {
     app,
@@ -26,5 +27,6 @@ export function useCommandContext(): CommandContext {
     environment,
     t,
     debug: debug === null || debugState === null ? null : { debugger: debug, state: debugState },
+    partTests: partTests === null || testsState === null ? null : { partTests, state: testsState },
   };
 }

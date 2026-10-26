@@ -514,6 +514,52 @@ const DEBUG_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** The tests that changed in the last run of the part tests. */
+function changedTests({ partTests }: CommandContext): string[] {
+  return partTests?.state.report?.tests.filter((t) => t.verdict === 'changed').map((t) => t.test) ?? [];
+}
+
+/**
+ * The commands of the part tests on the Debug tab: show them (and run them the first time), keep the open part as a
+ * new test, and approve every changed test.
+ */
+const PART_TEST_COMMANDS: readonly Command[] = [
+  command({
+    id: 'tests.show',
+    icon: 'tests',
+    label: 'command.partTests',
+    tip: 'tip.partTests',
+    enabled: ({ partTests }) => partTests !== null,
+    active: ({ uiState }) => uiState.debugColumn === 'tests',
+    run({ ui, uiState, partTests }) {
+      if (uiState.debugColumn === 'tests') {
+        void partTests?.partTests.actions.run();
+      }
+      ui.setState({ debugColumn: 'tests' });
+    },
+  }),
+  command({
+    id: 'tests.save',
+    icon: 'save',
+    label: 'command.saveAsTest',
+    tip: 'tip.saveAsTest',
+    enabled: (context) =>
+      context.partTests !== null && inModel(context) && (context.state.part?.features.length ?? 0) > 0,
+    run({ ui, partTests }) {
+      ui.setState({ debugColumn: 'tests' });
+      partTests?.partTests.actions.startDraft();
+    },
+  }),
+  command({
+    id: 'tests.approve',
+    icon: 'ok',
+    label: 'command.approveChanged',
+    tip: 'tip.approveChanged',
+    enabled: (context) => context.partTests?.state.status === 'idle' && changedTests(context).length > 0,
+    run: (context) => void context.partTests?.partTests.actions.approve(changedTests(context)),
+  }),
+];
+
 /** Every command. */
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
@@ -522,6 +568,7 @@ export const COMMANDS: readonly Command[] = [
   ...FEATURE_TREE_COMMANDS,
   ...VIEW_COMMANDS,
   ...DEBUG_COMMANDS,
+  ...PART_TEST_COMMANDS,
 ];
 
 const BY_ID = new Map(COMMANDS.map((entry) => [entry.id, entry]));
@@ -554,6 +601,10 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'debug.stepOut',
     SEPARATOR,
     'debug.hideModel',
+    SEPARATOR,
+    'tests.show',
+    'tests.save',
+    'tests.approve',
   ],
   features: ['sketch', SEPARATOR, 'extrude', 'cut', 'fillet'],
   sketch: [

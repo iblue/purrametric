@@ -1,8 +1,9 @@
 //! The circle in space: C(t) = o + ρ·r(t), t the angle.
 
 use std::f64::consts::TAU;
+use std::hash::Hasher;
 
-use pm_numerics::{Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
 
 use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
@@ -99,6 +100,13 @@ impl CurveEval for Circle {
 
     fn transformed(&self, t: &Transform) -> Curve {
         Curve::Circle(Circle::new(self.frame.transformed(t), self.radius))
+    }
+}
+
+impl BitHash for Circle {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.radius.bit_hash(state);
     }
 }
 

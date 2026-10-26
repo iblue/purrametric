@@ -1,4 +1,5 @@
-// The state of the application and its flows between the UI and the kernel, and the debugger of the native kernel.
+// The state of the application and its flows between the UI and the kernel, the debugger of the native kernel, and the
+// part tests of the kernel.
 export type {
   AutosaveStorage,
   BusyState,
@@ -40,6 +41,15 @@ export {
   type VariablePath,
 } from './debugger';
 export { holdsBytes } from './debug-text';
+export {
+  createPartTests,
+  type PartTests,
+  type PartTestsActions,
+  type PartTestsDependencies,
+  type PartTestsError,
+  type PartTestsState,
+  type PartTestsStatus,
+} from './part-tests';
 export { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
 export {
   addressIn,

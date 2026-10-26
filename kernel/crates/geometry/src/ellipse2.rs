@@ -1,8 +1,9 @@
 //! The ellipse in the parameter plane: c(t) = o + a·cos t·x + b·sin t·y.
 
 use std::f64::consts::TAU;
+use std::hash::Hasher;
 
-use pm_numerics::{Box2, Vec2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Vec2, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box2, conic_box};
 use crate::derivatives::PCurveDerivatives;
@@ -95,6 +96,14 @@ impl PCurveEval for Ellipse2 {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Ellipse2(Ellipse2::new(self.frame.shifted(d), self.major, self.minor))
+    }
+}
+
+impl BitHash for Ellipse2 {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.major.bit_hash(state);
+        self.minor.bit_hash(state);
     }
 }
 

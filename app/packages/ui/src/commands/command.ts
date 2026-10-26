@@ -1,6 +1,6 @@
 // A command: something the user can do from the command toolbar, a context menu or a keyboard shortcut. Each command
 // says whether it is enabled in the current state and what it does; the frame only lists commands by id.
-import type { App, AppState, Debugger, DebuggerState } from '@purrametric/store';
+import type { App, AppState, Debugger, DebuggerState, PartTests, PartTestsState } from '@purrametric/store';
 import type { Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -31,6 +31,14 @@ export interface CommandContext {
   readonly t: Translate;
   /** The debugger of the kernel with its state, or none without one. */
   readonly debug: DebugContext | null;
+  /** The part tests with their state, or none where the build has none. */
+  readonly partTests: PartTestsContext | null;
+}
+
+/** The part tests as the commands see them. */
+export interface PartTestsContext {
+  readonly partTests: PartTests;
+  readonly state: PartTestsState;
 }
 
 /** The debugger as the commands see it. */

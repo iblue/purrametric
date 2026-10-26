@@ -79,6 +79,12 @@ const COMPARE_CHORD: f64 = 1e-4;
 const COMPARE_ANGLE: f64 = 0.1;
 
 impl TraceRecord {
+    /// The time of the feature from its start to its last entry (the end of its outermost span), in ns; 0 without
+    /// entries. Not deterministic.
+    pub fn duration(&self) -> u64 {
+        self.entries.last().map_or(0, |e| e.time)
+    }
+
     /// The text form, one line per entry: time since the start of the feature in ms, thread, module, indentation by
     /// span, text. The end of a span shows its duration and the counters that are not zero.
     ///
@@ -400,6 +406,16 @@ mod tests {
         assert!(lines[2].contains("││  intersection  [1 points]"));
         assert!(lines[3].contains("│┴ Blend  2.000 ms  NewtonSteps 112"));
         assert!(lines[4].contains("┴ Feature Blend 1  3.012 ms"));
+    }
+
+    #[test]
+    fn the_duration_is_the_time_of_the_last_entry() {
+        assert_eq!(record(1.0, 12_000).duration(), 3_012_000);
+        let empty = TraceRecord {
+            entries: vec![],
+            ..record(1.0, 0)
+        };
+        assert_eq!(empty.duration(), 0);
     }
 
     #[test]

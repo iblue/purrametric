@@ -1,10 +1,11 @@
 //! The ellipse in space: C(t) = o + a·cos t·x + b·sin t·y.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, cos_sin_derivative,
-    sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2,
+    cos_sin_derivative, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -154,6 +155,14 @@ fn ramanujan(a: f64, b: f64) -> f64 {
     use pm_numerics::sqrt;
     let h = (a - b) * (a - b) / ((a + b) * (a + b));
     PI * (a + b) * (1.0 + 3.0 * h / (10.0 + sqrt(4.0 - 3.0 * h)))
+}
+
+impl BitHash for Ellipse {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.major.bit_hash(state);
+        self.minor.bit_hash(state);
+    }
 }
 
 #[cfg(test)]

@@ -209,7 +209,7 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
 
 /** Passes keys to the controller first, then to the shortcuts of the commands. */
 function useKeyboard(controller: RefObject<ModeController | null>) {
-  const { app, ui, environment, debugger: debug } = useUiContext();
+  const { app, ui, environment, debugger: debug, partTests } = useUiContext();
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if (typing(event.target) || ui.getState().dimension) {
@@ -221,13 +221,13 @@ function useKeyboard(controller: RefObject<ModeController | null>) {
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
       const handled = plain && (controller.current?.keyDown({ key: event.key }) ?? false);
-      if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug))) {
+      if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests))) {
         event.preventDefault();
       }
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [app, ui, environment, debug, controller]);
+  }, [app, ui, environment, debug, partTests, controller]);
 }
 
 /** OK and Cancel of the open page or sketch, at the corner of the view. */

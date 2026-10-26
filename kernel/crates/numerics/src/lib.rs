@@ -1,6 +1,6 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! boxes, disjoint sets and the global accuracy. Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it
-//! receives through callbacks.
+//! boxes, disjoint sets, the hash of bits and the global accuracy. Numerics knows nothing of curves, surfaces,
+//! topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -34,6 +34,7 @@
 )]
 
 mod accuracy;
+mod bit_hash;
 mod box_tree;
 mod boxes;
 mod linalg;
@@ -51,6 +52,7 @@ pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, PARAMETER_RESOLUTION,
     SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, same_parameter,
 };
+pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, Vector};

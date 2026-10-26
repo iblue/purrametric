@@ -1,6 +1,8 @@
 //! The line in space: C(t) = origin + t·direction, t the arc length.
 
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, SolveError, Transform, Vec3};
+use std::hash::Hasher;
+
+use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box3, SolveError, Transform, Vec3};
 
 use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
@@ -95,6 +97,13 @@ impl CurveEval for Line {
     fn transformed(&self, t: &Transform) -> Curve {
         assert_rigid(t);
         Curve::Line(Line::new(t.apply_point(self.origin), t.apply_vector(self.direction)))
+    }
+}
+
+impl BitHash for Line {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.origin.bit_hash(state);
+        self.direction.bit_hash(state);
     }
 }
 

@@ -2,8 +2,9 @@
 //! length along the generator.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::hash::Hasher;
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, sin_cos};
 
 use crate::analytic_box::{Range, box3, conic_box, union3};
 use crate::derivatives::SurfaceDerivatives;
@@ -214,6 +215,14 @@ impl AnalyticSurface for Cone {
     /// The angle of `p` about the axis.
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
+    }
+}
+
+impl BitHash for Cone {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.radius.bit_hash(state);
+        self.half_angle.bit_hash(state);
     }
 }
 

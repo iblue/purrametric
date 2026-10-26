@@ -12,6 +12,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use pm_cache::Cache;
+use pm_numerics::BitHash;
 
 use crate::hash::NodeHasher;
 use crate::link::{Evidence, Link};
@@ -600,6 +601,14 @@ impl Hash for Name {
     }
 }
 
+impl BitHash for Name {
+    /// The hash of the node, which covers the whole graph of the name; two different names feed different bits
+    /// except for a collision of their hashes, which a comparison of results bit for bit accepts.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash.bit_hash(state);
+    }
+}
+
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_text())
@@ -834,6 +843,28 @@ mod tests {
         let ambiguous = piece(&a, feature(Token::Extrude, 2), FIRST_NUMBER, true);
         assert!(ambiguous.is_ambiguous());
         assert!(Name::edge(vec![ambiguous, side(entity(1, Token::Line, 2))]).is_ambiguous());
+    }
+
+    #[test]
+    fn the_bits_of_a_name_are_its_hash() {
+        struct Last(u64);
+        impl Hasher for Last {
+            fn write(&mut self, bytes: &[u8]) {
+                self.0 = u64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+            }
+            fn finish(&self) -> u64 {
+                self.0
+            }
+        }
+        let bits = |n: &Name| {
+            let mut h = Last(0);
+            n.bit_hash(&mut h);
+            h.finish()
+        };
+        let circle = entity(1, Token::Circle, 1);
+        assert_eq!(bits(&circle), circle.hash());
+        assert_eq!(bits(&circle), bits(&entity(1, Token::Circle, 1)));
+        assert_ne!(bits(&circle), bits(&entity(1, Token::Circle, 2)));
     }
 
     #[test]

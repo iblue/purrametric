@@ -25,6 +25,7 @@ pub mod model;
 pub mod name;
 pub mod part;
 pub mod sketch;
+pub mod testing;
 
 pub use envelope::{EnvelopeWriter, F32Buffer, U32Buffer};
 pub use error::ErrorView;

@@ -1,8 +1,9 @@
 //! The circle in the parameter plane: c(t) = o + ρ·(cos t·x + sin t·y).
 
 use std::f64::consts::TAU;
+use std::hash::Hasher;
 
-use pm_numerics::{Box2, Vec2};
+use pm_numerics::{BitHash, Box2, Vec2};
 
 use crate::analytic_box::{box2, conic_box};
 use crate::derivatives::PCurveDerivatives;
@@ -88,6 +89,13 @@ impl PCurveEval for Circle2 {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Circle2(Circle2::new(self.frame.shifted(d), self.radius))
+    }
+}
+
+impl BitHash for Circle2 {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.radius.bit_hash(state);
     }
 }
 

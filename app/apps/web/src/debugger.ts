@@ -1,8 +1,16 @@
-// The debugger of the native kernel in development builds: DAP messages over Vite's WebSocket to the debug bridge of
-// the development server, and the kernel's sources it serves. Production builds have none, and without `--debug` the
-// bridge answers that no debugger runs.
-import { DAP_EVENT, type DapChannel, DapClient, SOURCE_PARAMETER, SOURCE_PATH } from '@purrametric/kernel-client';
-import { createDebugger, type Debugger } from '@purrametric/store';
+// The debug tools of development builds: the debugger of the native kernel (DAP messages over Vite's WebSocket to the
+// debug bridge of the development server, and the kernel's sources it serves) and the kernel's part tests, which the
+// development server runs. Production builds have neither, and without `--debug` the bridge answers that no debugger
+// runs.
+import {
+  DAP_EVENT,
+  type DapChannel,
+  DapClient,
+  PartTestsClient,
+  SOURCE_PARAMETER,
+  SOURCE_PATH,
+} from '@purrametric/kernel-client';
+import { type App, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
 import type { ViteHotContext } from 'vite/types/hot.d.ts';
 
 /** The channel to the bridge over the WebSocket of Vite's hot reloading. */
@@ -42,4 +50,22 @@ export function createDevelopmentDebugger(): Debugger | null {
     return null;
   }
   return createDebugger({ client: new DapClient(hotChannel(hot)), loadSource });
+}
+
+/**
+ * The part tests of a development build, which the development server runs and whose parts open in `app`; none in a
+ * production build.
+ *
+ * # Preconditions
+ * Runs in a browser.
+ */
+export function createDevelopmentPartTests(app: App): PartTests | null {
+  if (!import.meta.env.DEV) {
+    return null;
+  }
+  return createPartTests({
+    client: new PartTestsClient((url, init) => fetch(url, init)),
+    openPart: (content) => app.actions.openPart(content),
+    savePart: () => app.actions.savePart(),
+  });
 }

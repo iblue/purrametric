@@ -1,5 +1,5 @@
 // What every component of the UI reaches through React's context: the application (store and flows), the UI's own
-// state, the factory of the 3D view and the debugger of the kernel, with hooks to read them.
+// state, the factory of the 3D view, the debugger of the kernel and its part tests, with hooks to read them.
 import {
   type App,
   type AppState,
@@ -7,6 +7,8 @@ import {
   type DebuggerState,
   nameText,
   type NameVocabulary,
+  type PartTests,
+  type PartTestsState,
 } from '@purrametric/store';
 import type { NameId } from '@purrametric/protocol';
 import type { Viewer, ViewerCanvases } from '@purrametric/viewer/api';
@@ -29,6 +31,8 @@ export interface UiContextValue {
   readonly environment: UiEnvironment;
   /** The debugger of the native kernel, or none where the build offers none (production). */
   readonly debugger: Debugger | null;
+  /** The part tests of the kernel, or none where the build offers none (production). */
+  readonly partTests: PartTests | null;
 }
 
 /**
@@ -45,10 +49,18 @@ export interface UiProviderProps extends UiContextValue {
 }
 
 /** Makes the application and the UI's state available to the components below. */
-export function UiProvider({ app, ui, createViewer, environment, debugger: debug, children }: UiProviderProps) {
+export function UiProvider({
+  app,
+  ui,
+  createViewer,
+  environment,
+  debugger: debug,
+  partTests,
+  children,
+}: UiProviderProps) {
   const value = useMemo(
-    () => ({ app, ui, createViewer, environment, debugger: debug }),
-    [app, ui, createViewer, environment, debug],
+    () => ({ app, ui, createViewer, environment, debugger: debug, partTests }),
+    [app, ui, createViewer, environment, debug, partTests],
   );
   return <UiContext.Provider value={value}>{children}</UiContext.Provider>;
 }
@@ -85,6 +97,16 @@ export function useDebugState(): DebuggerState | null {
     [debug],
   );
   return useSyncExternalStore(subscribe, () => debug?.store.getState() ?? null);
+}
+
+/** The state of the part tests, or none without them; the component renders again when it changes. */
+export function usePartTestsState(): PartTestsState | null {
+  const tests = useUiContext().partTests;
+  const subscribe = useCallback(
+    (listener: () => void) => (tests === null ? () => undefined : tests.store.subscribe(listener)),
+    [tests],
+  );
+  return useSyncExternalStore(subscribe, () => tests?.store.getState() ?? null);
 }
 
 /** The translation into the chosen language. */

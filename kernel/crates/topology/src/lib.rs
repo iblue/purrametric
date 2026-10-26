@@ -35,6 +35,7 @@
 //! the objects concerned, and the boundary at the feature catches it, as an access to a removed ID
 //! ([`pm_errors::BugKind::InvalidId`] from the arena).
 
+mod bits;
 mod check;
 mod copy;
 mod handles;

@@ -2,8 +2,9 @@
 //! the tube.
 
 use std::f64::consts::TAU;
+use std::hash::Hasher;
 
-use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
 use crate::derivatives::SurfaceDerivatives;
@@ -220,6 +221,14 @@ impl AnalyticSurface for Torus {
     /// The angle of `p` about the axis.
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).azimuth()
+    }
+}
+
+impl BitHash for Torus {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.frame.bit_hash(state);
+        self.major.bit_hash(state);
+        self.minor.bit_hash(state);
     }
 }
 

@@ -1,8 +1,9 @@
 //! The enum of all curves in space; it forwards every method of [`CurveEval`] to its variant with one `match`.
 
 use std::fmt;
+use std::hash::Hasher;
 
-use pm_numerics::{Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::circle::Circle;
@@ -89,6 +90,19 @@ impl fmt::Display for Curve {
             Curve::Circle(c) => write!(f, "circle r={}", c.radius()),
             Curve::Ellipse(e) => write!(f, "ellipse a={} b={}", e.major(), e.minor()),
         }
+    }
+}
+
+impl BitHash for Curve {
+    /// The number of the variant in the order of declaration, then the variant.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        let variant: u32 = match self {
+            Curve::Line(_) => 0,
+            Curve::Circle(_) => 1,
+            Curve::Ellipse(_) => 2,
+        };
+        variant.bit_hash(state);
+        each!(self, x => x.bit_hash(state));
     }
 }
 

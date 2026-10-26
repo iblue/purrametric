@@ -1,6 +1,8 @@
 //! The line in the parameter plane: c(t) = origin + t·direction, with a direction of any length.
 
-use pm_numerics::{Box2, Vec2};
+use std::hash::Hasher;
+
+use pm_numerics::{BitHash, Box2, Vec2};
 
 use crate::analytic_box::{box2, segment};
 use crate::derivatives::PCurveDerivatives;
@@ -83,6 +85,13 @@ impl PCurveEval for Line2 {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Line2(Line2::new(self.origin + d, self.direction))
+    }
+}
+
+impl BitHash for Line2 {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.origin.bit_hash(state);
+        self.direction.bit_hash(state);
     }
 }
 

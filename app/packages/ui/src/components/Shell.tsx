@@ -2,7 +2,7 @@
 // debugger's stack and variables), the 3D view with the source below it on the Debug tab, and the status bar. The left
 // column and the source can be resized with the bars beside them. It knows no single feature or command, only the
 // registries.
-import type { App, Debugger } from '@purrametric/store';
+import type { App, Debugger, PartTests } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -47,6 +47,8 @@ export interface ShellProps {
   readonly languages: readonly string[];
   /** The debugger of the native kernel, or none where the build offers none. */
   readonly debugger: Debugger | null;
+  /** The part tests of the kernel, or none where the build offers none. */
+  readonly partTests: PartTests | null;
 }
 
 /** The narrowest left column, in CSS pixels: the names of the tree and the frames of the debugger stay legible. */
@@ -92,7 +94,15 @@ function Center({ preferences }: { readonly preferences: Preferences | null }) {
 }
 
 /** The frame. It starts the application's connection to the kernel, and the debugger, when it mounts. */
-export function Shell({ app, createViewer, environment, preferences, languages, debugger: debug }: ShellProps) {
+export function Shell({
+  app,
+  createViewer,
+  environment,
+  preferences,
+  languages,
+  debugger: debug,
+  partTests,
+}: ShellProps) {
   const [ui] = useState<StoreApi<UiState>>(() =>
     createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences)),
   );
@@ -103,7 +113,14 @@ export function Shell({ app, createViewer, environment, preferences, languages, 
     void debug?.actions.start();
   }, [debug]);
   return (
-    <UiProvider app={app} ui={ui} createViewer={createViewer} environment={environment} debugger={debug}>
+    <UiProvider
+      app={app}
+      ui={ui}
+      createViewer={createViewer}
+      environment={environment}
+      debugger={debug}
+      partTests={partTests}
+    >
       <DocumentLanguage />
       <div className="app">
         <TitleBar preferences={preferences} />

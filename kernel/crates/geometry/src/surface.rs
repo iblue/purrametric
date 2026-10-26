@@ -2,9 +2,10 @@
 //! it forwards every method of [`SurfaceEval`] to its variant with one `match`.
 
 use std::fmt;
+use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{Box2, Box3, Transform, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::cone::Cone;
@@ -111,6 +112,22 @@ impl fmt::Display for Surface {
     }
 }
 
+impl BitHash for Surface {
+    /// The number of the variant in the order of declaration, then the variant.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        let variant: u32 = match self {
+            Surface::Plane(_) => 0,
+            Surface::Cylinder(_) => 1,
+            Surface::Cone(_) => 2,
+            Surface::Sphere(_) => 3,
+            Surface::Torus(_) => 4,
+            Surface::Extrusion(_) => 5,
+        };
+        variant.bit_hash(state);
+        each!(self, x => x.bit_hash(state));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pm_numerics::Vec2;
@@ -136,6 +153,39 @@ mod tests {
         assert!(!Surface::Torus(Torus::new(frame, 1.0, 2.0)).is_doubly_periodic());
         assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).is_doubly_periodic());
         assert!(!Surface::Plane(Plane::new(frame)).is_doubly_periodic());
+    }
+
+    #[test]
+    fn the_bits_name_the_variant_and_every_field() {
+        let bits = |s: &Surface| {
+            let mut hasher = Bytes::default();
+            s.bit_hash(&mut hasher);
+            hasher.0
+        };
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let sphere = Surface::Sphere(crate::Sphere::new(frame, 2.0));
+        assert_eq!(bits(&cylinder), bits(&cylinder.clone()));
+        assert_ne!(bits(&cylinder), bits(&sphere), "the same fields in another variant");
+        assert_ne!(bits(&cylinder), bits(&Surface::Cylinder(Cylinder::new(frame, 2.5))));
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let up = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile.clone(), Vec3::Z)));
+        let down = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, -Vec3::Z)));
+        assert_ne!(bits(&up), bits(&down));
+    }
+
+    /// Collects the bytes fed to it.
+    #[derive(Default)]
+    struct Bytes(Vec<u8>);
+
+    impl Hasher for Bytes {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+
+        fn finish(&self) -> u64 {
+            0
+        }
     }
 
     #[test]

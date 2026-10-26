@@ -1,0 +1,5 @@
+description = "A rectangle extruded blind by 0: the extrusion refuses a length that is not positive, and only the sketch remains."
+
+[fails]
+feature = "Extrude 1"
+error = "Parameter.LengthNotPositive"

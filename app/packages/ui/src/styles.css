@@ -1493,3 +1493,128 @@ button {
     font-size: 14px;
   }
 }
+/* The part tests of the Debug tab: the button that runs them, the tests by directory with a mark of their verdict, and
+   the details of the chosen test. */
+.tests-bar {
+  flex-direction: column;
+}
+.tests-run {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.tests-run:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.tests-run svg {
+  width: 16px;
+  height: 16px;
+}
+.tests-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 6px;
+}
+.tests-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--accent-soft);
+}
+.tests-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.tests-input {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  resize: vertical;
+}
+.tests-hint {
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.left-tab-labelled {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.tests-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tests-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 3px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.tests-row:hover {
+  background: var(--panel-2);
+}
+.tests-row.active {
+  background: var(--accent-soft);
+}
+.tests-row svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.tests-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tests-unchanged .tests-mark {
+  background: var(--ok);
+}
+.tests-changed .tests-mark {
+  background: var(--warn);
+}
+.tests-failed .tests-mark {
+  background: var(--err);
+}
+.tests-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tests-time {
+  color: var(--text-2);
+}
+.tests-texts {
+  margin: 0;
+  padding-left: 14px;
+}
+.tests-body {
+  margin-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}

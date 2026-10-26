@@ -9,7 +9,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { exposeInDevelopment } from './debug-handle';
-import { createDevelopmentDebugger } from './debugger';
+import { createDevelopmentDebugger, createDevelopmentPartTests } from './debugger';
 import { createTransport, defaultKind } from './transport';
 import { createWebViewer } from './viewer';
 
@@ -42,6 +42,7 @@ createRoot(root).render(
       preferences={storage}
       languages={navigator.languages}
       debugger={createDevelopmentDebugger()}
+      partTests={createDevelopmentPartTests(app)}
     />
   </StrictMode>,
 );

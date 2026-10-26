@@ -15,7 +15,9 @@ publish = false
 # instructions.
 libm = { version = "=0.2.16", default-features = false }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+# float_roundtrip: numbers are read back bit for bit (by default the last bit may differ), as snapshots and part files
+# need.
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
 # Reads layers.toml and the manifests in the test of the layers; only parsing is needed.
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }

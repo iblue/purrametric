@@ -1,5 +1,6 @@
 // The kernel client: the queue of requests to the kernel and the transports that carry them (the kernel as WebAssembly
-// in a web worker, or the native kernel over HTTP), and the client of a debugger of the native kernel.
+// in a web worker, or the native kernel over HTTP), the client of a debugger of the native kernel, and the client of the
+// part tests of the development server.
 export type { DebugProtocol } from '@vscode/debugprotocol';
 
 export { AUTOSAVE_KEY, type AutosaveStorage, type KeyValueStorage, keyValueAutosave } from './autosave';
@@ -24,6 +25,16 @@ export {
   TEXT_COMMAND,
 } from './debug/bridge-protocol';
 export { type DapChannel, DapClient, type DapCommand, DapError, type DapRequests } from './debug/dap-client';
+export { PartTestsClient, PartTestsError } from './debug/part-tests-client';
+export {
+  type ApproveRequest,
+  PART_APPROVE_PATH,
+  PART_FILE_PATH,
+  PART_SAVE_PATH,
+  PART_TEST_PARAMETER,
+  PART_TESTS_PATH,
+  type SaveRequest,
+} from './debug/part-tests-protocol';
 export { type Fetch, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';
 export {
   AUTOSAVE_TAG,

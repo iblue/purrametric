@@ -1,16 +1,52 @@
 // The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a
 // page or a sketch opens, the tree when the user is back in the model. On the Debug tab of the command toolbar it
-// shows the debugger instead.
+// shows the debugger and the part tests under tabs instead.
 import { useState } from 'react';
 
-import { useAppState, useTranslate, useUi } from '../context';
+import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { DebugPanel } from './DebugPanel';
 import { FeatureTree } from './FeatureTree';
+import { PartTestsPanel } from './PartTestsPanel';
 import { panelStyle } from './panel-style';
 import { FeatureSettings } from './FeatureSettings';
 
 type LeftTab = 'tree' | 'pm';
+
+/** The left column of the Debug tab: the debugger and, where the build has them, the part tests. */
+function DebugColumn() {
+  const t = useTranslate();
+  const { ui, partTests } = useUiContext();
+  const column = useUi((state) => state.debugColumn);
+  const shown = partTests === null ? 'debugger' : column;
+  return (
+    <>
+      {partTests !== null && (
+        <div className="left-tabs" role="tablist">
+          {(
+            [
+              ['debugger', 'debug', 'debug.tabDebugger'],
+              ['tests', 'tests', 'debug.tabTests'],
+            ] as const
+          ).map(([id, icon, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={shown === id}
+              className={`left-tab left-tab-labelled${shown === id ? ' active' : ''}`}
+              title={t(label)}
+              onClick={() => ui.setState({ debugColumn: id })}
+            >
+              <Icon name={icon} />
+              {t(label)}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown === 'debugger' ? <DebugPanel /> : <PartTestsPanel />}
+    </>
+  );
+}
 
 /** The left column. */
 export function LeftPanel() {
@@ -26,7 +62,7 @@ export function LeftPanel() {
   if (debugging) {
     return (
       <aside className="left" style={style}>
-        <DebugPanel />
+        <DebugColumn />
       </aside>
     );
   }

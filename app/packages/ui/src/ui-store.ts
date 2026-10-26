@@ -34,6 +34,9 @@ export interface DebugHover {
   readonly at: ScreenPoint;
 }
 
+/** What the left column shows on the Debug tab: the debugger, or the part tests. */
+export type DebugColumn = 'debugger' | 'tests';
+
 /** The state of the UI. */
 export interface UiState {
   readonly locale: Locale;
@@ -52,6 +55,8 @@ export interface UiState {
   readonly logOpen: boolean;
   /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
   readonly debugModelHidden: boolean;
+  /** What the left column shows on the Debug tab. */
+  readonly debugColumn: DebugColumn;
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
@@ -168,6 +173,7 @@ export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANEL
     originShown: true,
     logOpen: false,
     debugModelHidden: false,
+    debugColumn: 'debugger',
     cursor: null,
     menu: null,
     dimension: null,

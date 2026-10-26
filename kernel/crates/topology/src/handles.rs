@@ -10,6 +10,8 @@
 //! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
 //! through the methods of the world), so they have no writing handle.
 
+use std::collections::BTreeSet;
+
 use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
@@ -81,6 +83,26 @@ impl<'w> BodyRef<'w> {
             .iter()
             .filter(move |(_, f)| shells.contains(f.shell))
             .map(move |(id, _)| FaceRef::new(world, id))
+    }
+
+    /// The edges of the faces of the body, each once, in the order of their IDs.
+    ///
+    /// # Cost
+    /// As [`BodyRef::faces`], plus O(lanes · log edges) and a set of the edges.
+    pub fn edges(self) -> impl Iterator<Item = EdgeRef<'w>> + 'w {
+        let world = self.world;
+        let ids: BTreeSet<EdgeId> = self.faces().flat_map(|f| f.lanes().map(|l| l.edge().id())).collect();
+        ids.into_iter().map(move |e| world.edge(e))
+    }
+
+    /// The vertices of the edges of the body, each once, in the order of their IDs.
+    ///
+    /// # Cost
+    /// As [`BodyRef::edges`], plus a set of the vertices.
+    pub fn vertices(self) -> impl Iterator<Item = VertexRef<'w>> + 'w {
+        let world = self.world;
+        let ids: BTreeSet<VertexId> = self.edges().flat_map(|e| e.vertices().map(|v| v.id())).collect();
+        ids.into_iter().map(move |v| world.vertex(v))
     }
 }
 

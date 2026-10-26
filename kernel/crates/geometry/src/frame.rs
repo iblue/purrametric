@@ -3,7 +3,11 @@
 //! All axes are stored, not computed from two of them: a transformed frame then has exactly the bits the transform
 //! delivers, and a mirrored surface keeps its parametrization. For that a frame may be left-handed (`mirrored`).
 
-use pm_numerics::{ANGULAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, cos_sin_derivative, sin_cos};
+use std::hash::Hasher;
+
+use pm_numerics::{
+    ANGULAR_RESOLUTION, BitHash, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, cos_sin_derivative, sin_cos,
+};
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
 ///
@@ -278,6 +282,24 @@ impl Frame2 {
             origin: self.origin + d,
             ..*self
         }
+    }
+}
+
+impl BitHash for Frame {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.origin.bit_hash(state);
+        self.x.bit_hash(state);
+        self.y.bit_hash(state);
+        self.z.bit_hash(state);
+        self.mirrored.bit_hash(state);
+    }
+}
+
+impl BitHash for Frame2 {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.origin.bit_hash(state);
+        self.x.bit_hash(state);
+        self.y.bit_hash(state);
     }
 }
 
