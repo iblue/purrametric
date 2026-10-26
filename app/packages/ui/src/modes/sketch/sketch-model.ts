@@ -1,10 +1,11 @@
-// Access to the open sketch as the kernel sent it: its points, entities and constraints by name, the points an entity
-// is built on, and the objects of the model before the sketch, which an operation can name for the reference geometry
-// the sketch takes from them (the kernel adds it).
+// Access to the open sketch as the kernel sent it: its points, entities, constraints and derivations by name, the
+// points an entity is built on, and the objects of the model before the sketch, which an operation can name for the
+// reference geometry the sketch takes from them (the kernel adds it).
 import type {
   NameId,
   Revived,
   SketchConstraintView,
+  SketchDerivationView,
   SketchEntityView,
   SketchPointView,
   SketchView,
@@ -29,6 +30,7 @@ export interface SketchLookup {
   point(name: NameId): Revived<SketchPointView> | null;
   entity(name: NameId): Revived<SketchEntityView> | null;
   constraint(name: NameId): Revived<SketchConstraintView> | null;
+  derivation(name: NameId): Revived<SketchDerivationView> | null;
   /** The position of a point, or none if the sketch has no such point. */
   position(name: NameId): SketchPosition | null;
   /** The sketch's origin, a point fixed at (0, 0). */
@@ -82,11 +84,13 @@ export function lookupSketch(
   const points = new Map(sketch.points.map((point) => [point.name, point]));
   const entities = new Map(sketch.entities.map((entity) => [entity.name, entity]));
   const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint]));
+  const derivations = new Map(sketch.derivations.map((derivation) => [derivation.name, derivation]));
   return {
     sketch,
     point: (name) => points.get(name) ?? null,
     entity: (name) => entities.get(name) ?? null,
     constraint: (name) => constraints.get(name) ?? null,
+    derivation: (name) => derivations.get(name) ?? null,
     position: (name) => points.get(name)?.position ?? null,
     origin: sketch.origin,
     outside: (name) => (points.has(name) || entities.has(name) ? null : (outside.get(name) ?? null)),

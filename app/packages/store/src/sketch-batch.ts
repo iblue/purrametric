@@ -2,7 +2,7 @@
 // of the sketch's history; it applies completely or not at all. Later operations of a batch refer to objects that
 // earlier ones create, by the operation's position in the batch (a rectangle is one batch of points, lines and
 // constraints).
-import type { NameId, Revived, SketchOp, SketchRef, SketchView } from '@purrametric/protocol';
+import type { NameId, RequestError, Revived, SketchOp, SketchRef, SketchView } from '@purrametric/protocol';
 
 /** A position in the sketch's own coordinates (its plane is z = 0), millimetres. */
 export type SketchPosition = readonly [number, number, number];
@@ -60,6 +60,17 @@ export function resolveRef(ref: Ref, created: Revived<SketchView>['created']): R
   const name = created[ref.op]?.[ref.index];
   return name === undefined ? null : named(name);
 }
+
+/** How the preview of a batch on the open sketch ended. */
+export type SketchPreviewResult =
+  /** The store shows the sketch with the batch applied. */
+  | { readonly kind: 'shown' }
+  /** The kernel refused the batch; the sketch shows what it showed before. */
+  | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
+  /** A newer preview, or the end of the preview, took its place. */
+  | { readonly kind: 'superseded' }
+  /** No kernel answered; the store has told the user. */
+  | { readonly kind: 'failed' };
 
 /** How a request on the open sketch ended. */
 export type SketchOpResult =

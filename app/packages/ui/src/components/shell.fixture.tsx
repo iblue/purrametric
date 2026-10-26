@@ -180,6 +180,8 @@ export function answer(request: Request): ScriptedAnswer {
     case 'undo':
     case 'redo':
       return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
+    case 'previewSketch':
+    case 'endSketchPreview':
     case 'undoSketch':
     case 'redoSketch':
       return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [] } };

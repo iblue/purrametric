@@ -1509,3 +1509,116 @@ fn an_offset_of_a_face_closes_its_corners_and_refuses_no_distance() {
     let (finished, _) = part(ui.send(RequestBody::FinishSketch));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
 }
+
+#[test]
+fn a_new_distance_of_an_offset_keeps_its_names_and_yields_what_a_new_offset_yields() {
+    use pm_protocol::sketch::DerivationKindSpec;
+    // The positions of the points of the sketch an offset of the end face by `distance` yields, in their order.
+    let offset_by = |ui: &mut Ui, distance| {
+        let (_, end) = sketch_beside_a_block(ui);
+        sketch(ui.send(RequestBody::EditSketch {
+            ops: vec![SketchOp::Derive {
+                kind: DerivationKindSpec::Offset { distance },
+                sources: vec![end.face],
+                construction: false,
+            }],
+        }))
+        .0
+    };
+    let mut ui = Ui::new();
+    let before = offset_by(&mut ui, 1.5);
+    let derivation = SketchRef::Name {
+        name: before.derivations[0].name,
+    };
+    let (changed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::SetDerivationKind {
+            derivation,
+            kind: DerivationKindSpec::Offset { distance: 3.0 },
+        }],
+    }));
+    assert_eq!(changed.derivations[0].name, before.derivations[0].name);
+    assert_eq!(
+        changed.derivations[0].kind,
+        DerivationKindSpec::Offset { distance: 3.0 }
+    );
+    let names = |view: &SketchView| view.entities.iter().map(|e| e.name).collect::<Vec<_>>();
+    assert_eq!(names(&changed), names(&before));
+    let fresh = offset_by(&mut Ui::new(), 3.0);
+    assert_eq!(changed.points.len(), fresh.points.len());
+    for (a, b) in changed.points.iter().zip(&fresh.points) {
+        assert!(
+            a.position
+                .iter()
+                .zip(b.position)
+                .all(|(x, y)| (x - y).abs() <= pm_numerics::SKETCH_TARGET),
+            "{a:?} {b:?}"
+        );
+    }
+}
+
+#[test]
+fn a_derivation_keeps_its_kind_and_only_a_derivation_of_the_sketch_changes() {
+    use pm_protocol::sketch::DerivationKindSpec;
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let (offset, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Offset { distance: 1.5 },
+            sources: vec![end.face],
+            construction: false,
+        }],
+    }));
+    let set = |name, kind| RequestBody::EditSketch {
+        ops: vec![SketchOp::SetDerivationKind {
+            derivation: SketchRef::Name { name },
+            kind,
+        }],
+    };
+    let derivation = offset.derivations[0].name;
+    for refused in [
+        set(derivation, DerivationKindSpec::Convert),
+        set(derivation, DerivationKindSpec::Offset { distance: 0.0 }),
+        set(offset.entities[0].name, DerivationKindSpec::Offset { distance: 2.0 }),
+    ] {
+        assert!(matches!(ui.refused(refused), RequestError::BadRequest { .. }));
+    }
+}
+
+#[test]
+fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
+    use pm_protocol::sketch::DerivationKindSpec;
+    let mut ui = Ui::new();
+    let (before, end) = sketch_beside_a_block(&mut ui);
+    let ops = |distance| {
+        vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Offset { distance },
+            sources: vec![end.face],
+            construction: false,
+        }]
+    };
+    let (previewed, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops(1.5) }));
+    assert_eq!(previewed.derivations.len(), 1);
+    assert_eq!(previewed.can_undo, before.can_undo);
+    // A newer preview replaces the one shown.
+    let (replaced, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops(3.0) }));
+    assert_eq!(replaced.derivations.len(), 1);
+    assert_eq!(
+        replaced.derivations[0].kind,
+        DerivationKindSpec::Offset { distance: 3.0 }
+    );
+    let (ended, _) = sketch(ui.send(RequestBody::EndSketchPreview));
+    assert!(ended.derivations.is_empty());
+    // The edit after a preview applies its own batch to the history, once.
+    let _ = ui.send(RequestBody::PreviewSketch { ops: ops(1.5) });
+    let (edited, _) = sketch(ui.send(RequestBody::EditSketch { ops: ops(2.0) }));
+    assert_eq!(edited.derivations.len(), 1);
+    assert_eq!(edited.derivations[0].kind, DerivationKindSpec::Offset { distance: 2.0 });
+    assert!(edited.can_undo);
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert!(undone.derivations.is_empty());
+    // A refused preview leaves the sketch as it was.
+    assert!(matches!(
+        ui.refused(RequestBody::PreviewSketch { ops: ops(0.0) }),
+        RequestError::BadRequest { .. }
+    ));
+}

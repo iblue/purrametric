@@ -3,7 +3,15 @@ import type { NameId } from '@purrametric/protocol';
 import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { type Candidate, chooseCandidate, existingDimension, isDimension, placementOps } from './dimensions';
+import {
+  type Candidate,
+  chooseCandidate,
+  existingDimension,
+  existingOffsetDraft,
+  isDimension,
+  OFFSET_PAGE,
+  placementOps,
+} from './dimensions';
 import type { SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
 import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
@@ -61,7 +69,18 @@ function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint
   if (!spec || !isDimension(spec)) {
     return null;
   }
-  return { type: 'dimension', draft: existingDimension(constraint, spec), at };
+  return { type: 'dimension', draft: existingDimension(constraint, spec), place: { kind: 'view', at } };
+}
+
+/**
+ * The editor of the distance of the offset an entity belongs to, on the page of Offset Entities; none for an entity of
+ * no offset.
+ */
+function editOffset(entity: NameId, lookup: SketchLookup): ToolEffect | null {
+  const derivation = lookup.entity(entity)?.derivation;
+  const view = derivation === undefined || derivation === null ? null : lookup.derivation(derivation);
+  const draft = view && existingOffsetDraft(view);
+  return draft ? { type: 'dimension', draft, place: OFFSET_PAGE } : null;
 }
 
 /** The batch that places a dimension's label at a position of the sketch, or none for a constraint of no dimension. */
@@ -138,7 +157,12 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       }
       case 'doubleClick': {
         const { hit, screen } = event.input;
-        const effect = hit?.kind === 'label' ? editDimension(hit.constraint, context.lookup, screen) : null;
+        const effect =
+          hit?.kind === 'label'
+            ? editDimension(hit.constraint, context.lookup, screen)
+            : hit?.kind === 'curve'
+              ? editOffset(hit.name, context.lookup)
+              : null;
         return { state: RELEASED, effects: effect ? [effect] : [] };
       }
     }
@@ -221,7 +245,9 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
         const effect = at !== null && name !== undefined && constraint && isDimension(constraint);
         return {
           state: NO_PICKS,
-          effects: effect ? [{ type: 'dimension', draft: existingDimension(name, constraint), at }] : [],
+          effects: effect
+            ? [{ type: 'dimension', draft: existingDimension(name, constraint), place: { kind: 'view', at } }]
+            : [],
         };
       }
       case 'refused':

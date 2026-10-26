@@ -584,6 +584,25 @@ button {
 .pm-x:hover {
   color: var(--err);
 }
+.pm-li-value {
+  margin-left: 6px;
+  color: var(--text-2);
+}
+.pm-li-btn {
+  display: flex;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--text-2);
+  padding: 0 3px;
+}
+.pm-li-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.pm-li-btn:hover {
+  color: var(--accent);
+}
 .pm-selbox {
   min-height: 44px;
   max-height: 150px;

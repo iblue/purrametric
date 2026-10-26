@@ -12,8 +12,9 @@ import {
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
-import type { Candidate } from './dimensions';
-import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
+import { type Candidate, OFFSET_PAGE } from './dimensions';
+import { lookupSketch } from './sketch-model';
+import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import { instantiate, NO_PREVIEW, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
 
@@ -400,7 +401,7 @@ describe('DIMENSION_TOOL', () => {
     expect(instance.handle({ type: 'applied', created: [[14], []] }, context())).toEqual([
       {
         type: 'dimension',
-        at: { x: 12, y: 3 },
+        place: { kind: 'view', at: { x: 12, y: 3 } },
         draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', value: 10 },
       },
     ]);
@@ -529,9 +530,34 @@ describe('SELECT_TOOL', () => {
     expect(effects).toEqual([
       {
         type: 'dimension',
-        at: { x: 5, y: 1 },
+        place: { kind: 'view', at: { x: 5, y: 1 } },
         draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', value: 10 },
       },
     ]);
+  });
+
+  it('edits the distance of an offset on its page on a double click on one of its entities, and nothing else', () => {
+    const derivation = 50;
+    const line = TEST_SKETCH.entities.find((e) => e.name === LINE_1);
+    if (!line) {
+      throw new Error('the test sketch has its first line');
+    }
+    const offset = lookupSketch({
+      ...TEST_SKETCH,
+      entities: [...TEST_SKETCH.entities.filter((e) => e !== line), { ...line, derivation }],
+      derivations: [
+        { name: derivation, kind: { type: 'offset', distance: -2 }, sources: [MODEL.face], construction: false },
+      ],
+    });
+    const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] });
+    expect(run(SELECT_TOOL, [click], { construction: false, lookup: offset }).effects).toEqual([
+      {
+        type: 'dimension',
+        place: OFFSET_PAGE,
+        draft: { target: { kind: 'existingOffset', derivation }, unit: 'length', value: -2 },
+      },
+    ]);
+    // A line of the user has no distance to edit.
+    expect(run(SELECT_TOOL, [click]).effects).toEqual([]);
   });
 });

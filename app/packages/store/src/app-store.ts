@@ -36,11 +36,17 @@ import { addNames, EMPTY_NAMES, type NameTable } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
-import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
+import type { Op, SketchOpResult, SketchPosition, SketchPreviewResult } from './sketch-batch';
 import { composeView, EMPTY_VIEWS, fullModelView, isTopologyOf, type ModelViews, VIEW_KINDS } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
+
+/**
+ * The replace tag of previews of the open sketch: a newer preview, or the end of the preview, supersedes one still
+ * waiting.
+ */
+export const SKETCH_PREVIEW_TAG = 'sketchPreview';
 
 /** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
 export const DRAG_TAG = 'drag';
@@ -162,6 +168,14 @@ export interface AppActions {
   openSketch(feature: NameId): Promise<boolean>;
   /** Applies a batch of operations to the open sketch, as one step of its history. */
   editSketch(ops: readonly Op[]): Promise<SketchOpResult>;
+  /**
+   * Shows the open sketch with a batch of operations applied, without a step in its history, until `endSketchPreview`,
+   * another preview, an edit, a drag, an undo or a redo; only the newest waiting preview is sent. A refusal is not
+   * told to the user: it is the answer to show where the batch is chosen.
+   */
+  previewSketch(ops: readonly Op[]): Promise<SketchPreviewResult>;
+  /** Shows the open sketch as its history has it again, after a preview. */
+  endSketchPreview(): Promise<SketchOpResult>;
   /**
    * The dimensions one or two objects of the open sketch allow, measured by the kernel, in the order it offers them;
    * none if the kernel refused or did not answer.
@@ -702,6 +716,30 @@ export function createApp(dependencies: AppDependencies): App {
 
     editSketch(ops) {
       return sketchRequest({ type: 'editSketch', ops });
+    },
+
+    async previewSketch(ops) {
+      const outcome = await send({ type: 'previewSketch', ops }, { replace: SKETCH_PREVIEW_TAG }, false);
+      switch (outcome.kind) {
+        case 'ok':
+          if (outcome.body.type !== 'sketch') {
+            return { kind: 'failed' };
+          }
+          setSketch(outcome.body.sketch);
+          return { kind: 'shown' };
+        case 'failed':
+          return { kind: 'refused', error: outcome.error };
+        case 'superseded':
+          return { kind: 'superseded' };
+        case 'cancelled':
+        case 'lost':
+        case 'unavailable':
+          return { kind: 'failed' };
+      }
+    },
+
+    endSketchPreview() {
+      return sketchRequest({ type: 'endSketchPreview' }, { replace: SKETCH_PREVIEW_TAG });
     },
 
     async dimensionCandidates(picks) {

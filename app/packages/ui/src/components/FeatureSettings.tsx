@@ -1,5 +1,5 @@
-// The feature settings: the page of the feature being edited, or the page of the open sketch, or a hint when
-// neither is open.
+// The feature settings: the page of the feature being edited, or the page of the open sketch, or the page of a value a
+// command of the sketch asks for (e.g. the distance of Offset Entities), or a hint when none is open.
 import type { FeatureDraft } from '@purrametric/store';
 import { named, shownAnswer, sketchStatus } from '@purrametric/store';
 
@@ -8,11 +8,14 @@ import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { errorText, requestErrorText } from '../i18n/errors';
+import { formatNumber } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import type { DimensionEditing } from '../ui-store';
 import { CONSTRAINT_KINDS } from '../modes/sketch/constraints';
-import { isDimension } from '../modes/sketch/dimensions';
+import { existingOffsetDraft, isDimension, OFFSET_PAGE } from '../modes/sketch/dimensions';
 import { DRAWING_TOOLS } from '../modes/sketch/tool-registry';
 import { CheckField, Section } from '../features/fields';
+import { useValueEntry } from './DimensionEditor';
 import { useCommandContext } from './use-commands';
 
 interface HeaderProps {
@@ -93,6 +96,7 @@ function SketchPage() {
   const nameText = useNameText();
   const context = useCommandContext();
   const { app, ui } = useUiContext();
+  const locale = useUi((state) => state.locale);
   const { state, uiState } = context;
   const sketch = state.sketch;
   if (!sketch) {
@@ -101,6 +105,12 @@ function SketchPage() {
   const status = sketchStatus(sketch);
   const tool = uiState.sketchTool;
   const selected = new Set(state.selection);
+  const derivationsOfSelection = sketch.derivations.filter(
+    (derivation) =>
+      selected.has(derivation.name) ||
+      sketch.entities.some((entity) => entity.derivation === derivation.name && selected.has(entity.name)) ||
+      sketch.points.some((point) => point.derivation === derivation.name && selected.has(point.name)),
+  );
   const constraintsOfSelection = sketch.constraints.filter(
     (constraint) =>
       selected.has(constraint.name) ||
@@ -154,6 +164,37 @@ function SketchPage() {
           )}
         </Section>
       )}
+      {derivationsOfSelection.length > 0 && (
+        <Section title="sketch.derivations" icon="convert">
+          <ul className="pm-list">
+            {derivationsOfSelection.map((derivation) => {
+              const offset = existingOffsetDraft(derivation);
+              return (
+                <li key={derivation.name}>
+                  <span>
+                    {nameText(derivation.name)}
+                    {derivation.kind.type === 'offset' && (
+                      <span className="pm-li-value">
+                        {t('sketch.offsetDistance', { distance: formatNumber(locale, derivation.kind.distance) })}
+                      </span>
+                    )}
+                  </span>
+                  {offset && (
+                    <button
+                      className="pm-li-btn"
+                      title={t('sketch.editOffset')}
+                      aria-label={t('sketch.editOffset')}
+                      onClick={() => ui.setState({ dimension: { draft: offset, place: OFFSET_PAGE } })}
+                    >
+                      <Icon name="edit" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
       {constraintsOfSelection.length > 0 && (
         <Section title="sketch.constraints" icon="horizontal">
           <ul className="pm-list">
@@ -182,6 +223,62 @@ function SketchPage() {
   );
 }
 
+/**
+ * The page of a value a command of the open sketch asks for, under the command: the sketch previews every valid value
+ * as it is typed; OK applies it, as Enter in the field does; Cancel and Escape drop it. A value with a side offers to
+ * reverse it.
+ */
+function ValuePage({ editing, command }: { readonly editing: DimensionEditing; readonly command: string }) {
+  const t = useTranslate();
+  const nameText = useNameText();
+  const locale = useUi((state) => state.locale);
+  const entry = useValueEntry(editing, true);
+  const asking = commandById(command);
+  return (
+    <>
+      <Header
+        icon={asking.icon}
+        title={t(asking.label)}
+        ok={{ enabled: entry.batch !== null && entry.refused === null, run: entry.commit, label: t('common.ok') }}
+        cancel={{ run: entry.close, label: t('common.cancel') }}
+      />
+      {entry.refused && <ErrorBox text={requestErrorText(locale, entry.refused, nameText)} />}
+      <Section title="pm.parameters" icon={asking.icon}>
+        <label className="pm-row">
+          <span className="pm-label">{entry.title}</span>
+          <span className="pm-field">
+            <input
+              autoFocus
+              className={`pm-input${entry.batch ? '' : ' invalid'}`}
+              inputMode="decimal"
+              value={entry.text}
+              onChange={(event) => entry.setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  entry.commit();
+                } else if (event.key === 'Escape') {
+                  entry.close();
+                }
+              }}
+            />
+          </span>
+        </label>
+        {entry.signed && <CheckField label="pm.reverse" checked={entry.reversed} change={entry.setReversed} />}
+      </Section>
+    </>
+  );
+}
+
+/** The page of the open sketch, or of the value a command of it asks for. */
+function SketchColumn() {
+  const editing = useUi((state) => state.dimension);
+  if (editing?.place.kind !== 'page') {
+    return <SketchPage />;
+  }
+  // A new page for every value, so that its text starts with the value of the draft.
+  return <ValuePage key={JSON.stringify(editing.draft)} editing={editing} command={editing.place.command} />;
+}
+
 /** The feature settings. */
 export function FeatureSettings() {
   const t = useTranslate();
@@ -189,7 +286,7 @@ export function FeatureSettings() {
   return (
     <div className="pm">
       {mode.kind === 'editFeature' && <FeaturePage draft={mode.draft} />}
-      {mode.kind === 'sketch' && <SketchPage />}
+      {mode.kind === 'sketch' && <SketchColumn />}
       {mode.kind === 'model' && <div className="pm-empty">{t('pm.empty')}</div>}
     </div>
   );

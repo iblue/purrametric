@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { matches, shortcutText } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
-import { DEFAULT_OFFSET, type DimensionDraft, offsetDraft } from '../modes/sketch/dimensions';
+import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
 import { translate } from '../i18n/i18n';
 
 import { extentKind, withExtentKind } from './extrude-feature';
@@ -103,6 +103,11 @@ describe('the commands', () => {
   });
 });
 
+/** The batch that offsets objects 20 and 21 by `distance` as construction geometry. */
+function offsetBatch(distance: number) {
+  return [{ type: 'derive', kind: { type: 'offset', distance }, sources: [20, 21], construction: true }];
+}
+
 describe('dimensionBatch', () => {
   const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0, supplementary: false };
   const draft: DimensionDraft = { target: { kind: 'new', constraint: angle }, unit: 'angle', value: 0 };
@@ -124,13 +129,36 @@ describe('dimensionBatch', () => {
     expect(dimensionBatch(draft, '-1')).toBeNull();
   });
 
-  it('offsets by a distance whose sign is the side, and not by zero', () => {
+  it('offsets by a positive distance, to the other side if reversed, and not by zero or less', () => {
     const offset = offsetDraft([20, 21], true);
     expect(offset.value).toBe(DEFAULT_OFFSET);
-    expect(dimensionBatch(offset, '-2')).toEqual([
-      { type: 'derive', kind: { type: 'offset', distance: -2 }, sources: [20, 21], construction: true },
-    ]);
+    expect(dimensionBatch(offset, '2')).toEqual(offsetBatch(2));
+    expect(dimensionBatch(offset, '2', true)).toEqual(offsetBatch(-2));
     expect(dimensionBatch(offset, '0')).toBeNull();
+    expect(dimensionBatch(offset, '-2')).toBeNull();
+  });
+
+  it('changes the distance of an existing offset, which keeps its name, as a new offset by it would be', () => {
+    const existing = existingOffsetDraft({
+      name: 30,
+      kind: { type: 'offset', distance: -3 },
+      sources: [20],
+      construction: false,
+    });
+    expect(existing).toEqual({ target: { kind: 'existingOffset', derivation: 30 }, unit: 'length', value: -3 });
+    if (existing === null) {
+      return;
+    }
+    expect(dimensionBatch(existing, '4', true)).toEqual([
+      { type: 'setDerivationKind', derivation: named(30), kind: { type: 'offset', distance: -4 } },
+    ]);
+    const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
+    expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
+    expect(existingOffsetDraft({ name: 31, kind: { type: 'convert' }, sources: [20], construction: true })).toBeNull();
+  });
+
+  it('gives a side only to a distance of an offset', () => {
+    expect(dimensionBatch(draft, '90', true)).toEqual(dimensionBatch(draft, '90'));
   });
 });
 

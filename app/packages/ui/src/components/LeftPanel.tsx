@@ -1,6 +1,6 @@
-// The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a
-// page or a sketch opens, the tree when the user is back in the model. On the Debug tab of the command toolbar it
-// shows the debugger and the part tests under tabs instead.
+// The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a page
+// or a sketch opens, or a command of the sketch asks for a value, the tree when the user is back in the model. On the
+// Debug tab of the command toolbar it shows the debugger and the part tests under tabs instead.
 import { useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
@@ -52,10 +52,16 @@ function DebugColumn() {
 export function LeftPanel() {
   const t = useTranslate();
   const inModel = useAppState((state) => state.mode.kind === 'model');
-  // The tab the user chose, valid while the mode stays what it was when choosing; a new mode brings its own tab.
-  const [choice, setChoice] = useState<{ readonly inModel: boolean; readonly tab: LeftTab } | null>(null);
-  const tab: LeftTab = choice?.inModel === inModel ? choice.tab : inModel ? 'tree' : 'pm';
-  const setTab = (chosen: LeftTab) => setChoice({ inModel, tab: chosen });
+  const asking = useUi((state) => state.dimension?.place.kind === 'page');
+  // The tab the user chose, valid while the mode and the page of a value stay what they were when choosing; a new mode
+  // or page brings its own tab.
+  const [choice, setChoice] = useState<{
+    readonly inModel: boolean;
+    readonly asking: boolean;
+    readonly tab: LeftTab;
+  } | null>(null);
+  const tab: LeftTab = choice?.inModel === inModel && choice.asking === asking ? choice.tab : inModel ? 'tree' : 'pm';
+  const setTab = (chosen: LeftTab) => setChoice({ inModel, asking, tab: chosen });
   const debugging = useUi((state) => state.commandTab === 'debug');
   const width = useUi((state) => state.panels.leftWidth);
   const style = panelStyle('--left-width', width);

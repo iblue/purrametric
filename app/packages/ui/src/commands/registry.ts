@@ -10,7 +10,7 @@ import { newSketch } from '../features/sketch-feature';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
-import { offsetDraft } from '../modes/sketch/dimensions';
+import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
@@ -241,12 +241,6 @@ function deletable({ state }: CommandContext): readonly Op[] {
   return state.sketch ? deletionOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
-/**
- * Where the editor of a value opens that a command asks for, which has no click to place it at: near the upper left
- * corner of the 3D view, in CSS pixels, where it hides the least of the sketch.
- */
-export const COMMAND_EDITOR_AT = { x: 24, y: 24 } as const;
-
 /** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
 function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
@@ -312,7 +306,10 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: (context) => inSketch(context) && offsetSources(context).length > 0,
     run: (context) =>
       context.ui.setState({
-        dimension: { draft: offsetDraft(offsetSources(context), context.uiState.construction), at: COMMAND_EDITOR_AT },
+        dimension: {
+          draft: offsetDraft(offsetSources(context), context.uiState.construction),
+          place: OFFSET_PAGE,
+        },
       }),
   }),
   command({

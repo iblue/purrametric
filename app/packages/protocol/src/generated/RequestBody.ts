@@ -31,7 +31,11 @@ feature: NameId, } | { "type": "editSketch",
 /**
  * The operations, in order.
  */
-ops: Array<SketchOp>, } | { "type": "dragSketch", 
+ops: Array<SketchOp>, } | { "type": "previewSketch", 
+/**
+ * The operations, in order.
+ */
+ops: Array<SketchOp>, } | { "type": "endSketchPreview" } | { "type": "dragSketch", 
 /**
  * The point.
  */

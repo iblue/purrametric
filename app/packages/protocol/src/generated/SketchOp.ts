@@ -102,4 +102,12 @@ construction: boolean, } | { "type": "removeDerivation",
 /**
  * The derivation.
  */
-derivation: SketchRef, };
+derivation: SketchRef, } | { "type": "setDerivationKind", 
+/**
+ * The derivation, by its name: one the sketch has.
+ */
+derivation: SketchRef, 
+/**
+ * What it does now, of the same kind as before.
+ */
+kind: DerivationKindSpec, };

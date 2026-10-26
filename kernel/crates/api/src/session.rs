@@ -13,6 +13,7 @@ use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::part::{
     CapturedName, CapturedObject, FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
 };
+use pm_protocol::sketch::SketchOp;
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
 use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
@@ -131,20 +132,27 @@ impl History {
 /// The sketch open for editing.
 ///
 /// Invariant: `feature` names a sketch feature of the current part, which does not change while the sketch is open
-/// (requests that change the part are refused); `dragged` is the result of the drag in progress, if one is.
+/// (requests that change the part are refused); `dragged` is the result of the drag in progress, if one is;
+/// `previewed` is the current state of the history with the batch of a preview applied, if one is shown, and then no
+/// drag is in progress.
 #[derive(Clone)]
 struct OpenSketch {
     feature: Name,
     history: Arc<SketchHistory>,
     dragged: Option<Sketch>,
+    previewed: Option<Sketch>,
     /// The state before the sketch: what its derivations take geometry from.
     input: State,
 }
 
 impl OpenSketch {
-    /// What the UI sees of the sketch: the dragged state during a drag, the current state of the history otherwise.
+    /// What the UI sees of the sketch: the previewed state during a preview, the dragged state during a drag, the
+    /// current state of the history otherwise.
     fn shown(&self) -> &Sketch {
-        self.dragged.as_ref().unwrap_or_else(|| self.history.current())
+        self.previewed
+            .as_ref()
+            .or(self.dragged.as_ref())
+            .unwrap_or_else(|| self.history.current())
     }
 }
 
@@ -387,24 +395,29 @@ impl SessionState {
             }
             RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
             RequestBody::EditSketch { ops } => {
-                let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
-                let current = open.history.current();
-                let scope = SketchScope {
-                    sketch: current,
-                    input: &open.input,
-                };
-                let batch = sketch_edits(ops, &self.names, scope)?;
-                let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;
-                // The implicit derivations at the front are no operation of the request.
-                created.drain(..batch.implicit);
+                let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
                 Arc::make_mut(&mut open.history).push(sketch);
                 open.dragged = None;
+                open.previewed = None;
                 Ok(self.sketch_body(&created, true, Vec::new(), writer))
+            }
+            RequestBody::PreviewSketch { ops } => {
+                let (sketch, created) = self.edited_sketch(ops)?;
+                let open = self.open()?;
+                open.dragged = None;
+                open.previewed = Some(sketch);
+                Ok(self.sketch_body(&created, true, Vec::new(), writer))
+            }
+            RequestBody::EndSketchPreview => {
+                self.open()?.previewed = None;
+                Ok(self.sketch_body(&[], true, Vec::new(), writer))
             }
             RequestBody::DragSketch { point, target } => {
                 let point = known(*point, &self.names)?;
                 let open = self.open()?;
+                // A drag starts from the sketch as its history has it.
+                open.previewed = None;
                 let target = pm_numerics::Vec3::from(*target);
                 let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
@@ -413,6 +426,7 @@ impl SessionState {
             RequestBody::DragSketchEntity { entity, grab, target } => {
                 let entity = known(*entity, &self.names)?;
                 let open = self.open()?;
+                open.previewed = None;
                 let point = |p: &[f64; 3]| pm_numerics::Vec3::from(*p);
                 // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
                 let pulls = open
@@ -435,6 +449,7 @@ impl SessionState {
             RequestBody::UndoSketch => {
                 let open = self.open()?;
                 open.dragged = None;
+                open.previewed = None;
                 Arc::make_mut(&mut open.history)
                     .undo()
                     .ok_or(Refusal::WrongState("SketchCanUndo"))?;
@@ -443,6 +458,7 @@ impl SessionState {
             RequestBody::RedoSketch => {
                 let open = self.open()?;
                 open.dragged = None;
+                open.previewed = None;
                 Arc::make_mut(&mut open.history)
                     .redo()
                     .ok_or(Refusal::WrongState("SketchCanRedo"))?;
@@ -632,6 +648,7 @@ impl SessionState {
             feature: f.header().name().clone(),
             history: Arc::new(SketchHistory::new(sketch)),
             dragged: None,
+            previewed: None,
             input: base.clone(),
         });
         let base = self
@@ -666,8 +683,28 @@ impl SessionState {
         }
     }
 
-    /// Closes the open sketch: its feature takes the edited sketch (a drag in progress is dropped) and the part
-    /// regenerates as one step of the history.
+    /// The current state of the open sketch's history with a batch of operations applied, and the names each
+    /// operation created.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] without an open sketch; those of the translation of the batch ([`sketch_edits`]) and
+    /// of the edit ([`Refusal::Sketch`]).
+    fn edited_sketch(&self, ops: &[SketchOp]) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
+        let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+        let current = open.history.current();
+        let scope = SketchScope {
+            sketch: current,
+            input: &open.input,
+        };
+        let batch = sketch_edits(ops, &self.names, scope)?;
+        let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;
+        // The implicit derivations at the front are no operation of the request.
+        created.drain(..batch.implicit);
+        Ok((sketch, created))
+    }
+
+    /// Closes the open sketch: its feature takes the edited sketch (a drag in progress or a preview is dropped) and
+    /// the part regenerates as one step of the history.
     fn finish_sketch(&mut self, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
         let mut part = with_open_sketch(&self.history.current().part, &open);

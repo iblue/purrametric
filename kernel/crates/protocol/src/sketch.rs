@@ -115,6 +115,14 @@ pub enum SketchOp {
         /// The derivation.
         derivation: SketchRef,
     },
+    /// Change what a derivation does within its kind, e.g. the distance of an offset; it keeps its name, and what it
+    /// still yields keeps its names and the constraints on it.
+    SetDerivationKind {
+        /// The derivation, by its name: one the sketch has.
+        derivation: SketchRef,
+        /// What it does now, of the same kind as before.
+        kind: DerivationKindSpec,
+    },
 }
 
 /// What a derivation does with its sources.

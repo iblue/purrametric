@@ -138,6 +138,17 @@ pub enum SketchEdit {
         /// The derivation.
         derivation: SketchRef,
     },
+    /// Change what a derivation does within its kind, e.g. the distance of an offset, with what it yields from its
+    /// sources then. Fills a gap: the user changes the distance of an offset afterwards. The derivation keeps its
+    /// name, so what it still yields keeps its names and the constraints on them (see [`crate::derivation`]).
+    SetDerivationKind {
+        /// The derivation.
+        derivation: SketchRef,
+        /// What it does now, of the same token as before (see [`DerivationKind::token`]).
+        kind: DerivationKind,
+        /// What it yields then, with the invariants of [`Derived`].
+        derived: Derived,
+    },
 }
 
 impl Sketch {
@@ -147,7 +158,8 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// and values are finite and values valid for their dimension.
+    /// and values are finite and values valid for their dimension; the new kind of a derivation has the token of its
+    /// old one.
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
@@ -411,6 +423,15 @@ impl Sketch {
             SketchEdit::RemoveDerivation { derivation } => {
                 let id = self.derivation_id(&self.reference(derivation, created))?;
                 self.remove_derivation(id);
+                Ok(Vec::new())
+            }
+            SketchEdit::SetDerivationKind {
+                derivation,
+                kind,
+                derived,
+            } => {
+                let id = self.derivation_id(&self.reference(derivation, created))?;
+                self.set_derivation_kind(id, *kind, derived)?;
                 Ok(Vec::new())
             }
         }

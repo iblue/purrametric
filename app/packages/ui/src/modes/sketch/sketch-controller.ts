@@ -124,7 +124,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           select(effect.names, effect.toggle);
           break;
         case 'dimension':
-          ui.setState({ dimension: { draft: effect.draft, at: effect.at } });
+          ui.setState({ dimension: { draft: effect.draft, place: effect.place } });
           break;
         case 'measure':
           measure(effect.picks);
@@ -265,7 +265,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     dispose() {
       unsubscribe();
       unsubscribeSketch();
-      ui.setState({ cursor: null });
+      // A value being typed belongs to the sketch.
+      ui.setState({ cursor: null, dimension: null });
     },
   };
 }

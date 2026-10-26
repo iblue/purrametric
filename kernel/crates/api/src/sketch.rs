@@ -22,9 +22,9 @@ use pm_protocol::sketch::{
     SketchRef as WireRef, SketchView,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, DerivationKind, DerivedKey, DimensionGeometry, EllipseEntity,
+    ArcEntity, CircleEntity, Constraint, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, EntityGeometry, EntityId, GeometricConstraint as G, LineEntity, MeasuredDimension,
-    PointEntity, Region, Sketch, SketchEdit, SketchRef, ValueConstraint as V,
+    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -102,7 +102,8 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
             | SketchOp::Trim { entity: r, .. }
             | SketchOp::SetValue { constraint: r, .. }
             | SketchOp::SetLabel { constraint: r, .. }
-            | SketchOp::RemoveDerivation { derivation: r } => nested.push(*r),
+            | SketchOp::RemoveDerivation { derivation: r }
+            | SketchOp::SetDerivationKind { derivation: r, .. } => nested.push(*r),
             SketchOp::MergePoints { keep: a, remove: b } | SketchOp::Split { entity: a, at: b } => {
                 nested.extend([*a, *b]);
             }
@@ -220,6 +221,33 @@ impl<'a> Translation<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 derivation_edit(kernel_kind(*kind)?, &sources, *construction, self.scope)?
             }
+            SketchOp::SetDerivationKind { derivation, kind } => {
+                let WireRef::Name { name } = *derivation else {
+                    return Err(Refusal::BadRequest(format!(
+                        "operation {at} changes a derivation of the batch, not one of the sketch"
+                    )));
+                };
+                let name = known(name, self.names)?;
+                let Ok(SketchObject::Derivation(id)) = self.scope.sketch.object(&name) else {
+                    return Err(Refusal::BadRequest(format!(
+                        "{} is no derivation of the sketch",
+                        name.to_text()
+                    )));
+                };
+                let kind = kernel_kind(*kind)?;
+                let old = self.scope.sketch.derivation(id);
+                if kind.token() != old.kind.token() {
+                    return Err(Refusal::BadRequest(format!(
+                        "{} cannot become a derivation of another kind",
+                        name.to_text()
+                    )));
+                }
+                SketchEdit::SetDerivationKind {
+                    derivation: SketchRef::Name(name),
+                    kind,
+                    derived: yielded(kind, &old.sources, self.scope)?,
+                }
+            }
         })
     }
 
@@ -293,10 +321,28 @@ fn derivation_edit(
     if sources.is_empty() {
         return Err(Refusal::BadRequest("a derivation without sources".to_string()));
     }
-    let mut references = Vec::with_capacity(sources.len());
+    let references = sources
+        .iter()
+        .map(|name| Reference::new(scope.input, name.clone()).map_err(Refusal::Reference))
+        .collect::<Result<Vec<_>, _>>()?;
+    let derived = yielded(kind, &references, scope)?;
+    Ok(SketchEdit::AddDerivation {
+        kind,
+        sources: references,
+        construction,
+        derived,
+    })
+}
+
+/// What a derivation of `kind` from `sources` yields in the plane of the sketch now.
+///
+/// # Errors
+/// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;
+/// [`Refusal::Parameter`] if a source cannot be projected; [`Refusal::Sketch`] if the derivation degenerates (e.g. an
+/// offset too large for a curve).
+fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) -> Result<Derived, Refusal> {
     let mut hits = Vec::new();
-    for name in sources {
-        let reference = Reference::new(scope.input, name.clone()).map_err(Refusal::Reference)?;
+    for reference in sources {
         if !kind.accepts(reference.kind()) {
             return Err(Refusal::Reference(ReferenceError::WrongKind));
         }
@@ -306,22 +352,15 @@ fn derivation_edit(
                 .map_err(Refusal::Reference)?
                 .hits,
         );
-        references.push(reference);
     }
-    let derived = scope
+    scope
         .input
         .derived(kind, &hits, scope.sketch.frame())
         .map_err(|error| match error {
             FeatureError::Parameter(e) => Refusal::Parameter(e),
             FeatureError::Sketch(e) => Refusal::Sketch(e),
             other => panic!("a derivation fails only with its parameters or its sketch, got {other:?}"),
-        })?;
-    Ok(SketchEdit::AddDerivation {
-        kind,
-        sources: references,
-        construction,
-        derived,
-    })
+        })
 }
 
 /// The kernel's kind of derivation of the wire.
@@ -461,7 +500,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::MergePoints { .. }
         | SketchOp::SetValue { .. }
         | SketchOp::SetLabel { .. }
-        | SketchOp::RemoveDerivation { .. } => Some(0),
+        | SketchOp::RemoveDerivation { .. }
+        | SketchOp::SetDerivationKind { .. } => Some(0),
         SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Derive { .. } => None,
     }
 }

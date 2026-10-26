@@ -125,6 +125,26 @@ class FakeKernel {
         this.sketch = { ...this.sketch, created };
         return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } };
       }
+      case 'previewSketch': {
+        if (!this.sketch || this.failSketchOps) {
+          return { kind: 'failed', error: { type: 'badRequest', detail: 'no preview' } };
+        }
+        // The previewed sketch has the points the batch adds, which the sketch itself does not get.
+        const points: SketchView['points'] = body.ops.map(() => ({
+          name: this.nextName++,
+          position: [1, 2, 0],
+          defined: true,
+          derivation: null,
+        }));
+        return {
+          kind: 'ok',
+          body: { type: 'sketch', sketch: { ...this.sketch, points: [...this.sketch.points, ...points] }, views: [] },
+        };
+      }
+      case 'endSketchPreview':
+        return this.sketch
+          ? { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } }
+          : { kind: 'failed', error: { type: 'wrongState', code: 'SketchOpen' } };
       case 'dragSketch':
       case 'dragSketchEntity':
         return this.sketch && !this.failSketchOps
@@ -441,6 +461,34 @@ describe('createApp', () => {
     expect(app.store.getState().mode.kind).toBe('model');
     expect(app.store.getState().sketch).toBeNull();
     expect(app.store.getState().part?.features).toHaveLength(1);
+  });
+
+  it('shows the preview of a batch on the sketch until it ends, and tells the refusal only to the caller', async () => {
+    const kernel = new FakeKernel();
+    const { app } = await started(kernel);
+    await openNewSketch(app);
+    const points = app.store.getState().sketch?.points.length ?? 0;
+    const ops = [{ type: 'addPoint' as const, position: [1, 2, 0] as const }];
+    expect(await app.actions.previewSketch(ops)).toEqual({ kind: 'shown' });
+    expect(app.store.getState().sketch?.points).toHaveLength(points + 1);
+    expect((await app.actions.endSketchPreview()).kind).toBe('ok');
+    expect(app.store.getState().sketch?.points).toHaveLength(points);
+    kernel.failSketchOps = true;
+    expect(await app.actions.previewSketch(ops)).toEqual({
+      kind: 'refused',
+      error: { type: 'badRequest', detail: 'no preview' },
+    });
+    expect(app.store.getState().notices).toEqual([]);
+  });
+
+  it('sends only the newest of the previews waiting', async () => {
+    const { app, transport } = await started();
+    await openNewSketch(app);
+    const preview = (x: number) => app.actions.previewSketch([{ type: 'addPoint', position: [x, 0, 0] }]);
+    const results = await Promise.all([preview(1), preview(2), preview(3)]);
+    expect(results.filter((result) => result.kind === 'superseded').length).toBeGreaterThan(0);
+    expect(results.at(-1)).toEqual({ kind: 'shown' });
+    expect(transport.requestsOf('previewSketch').length).toBeLessThan(3);
   });
 
   it('drops the session state when the kernel dies, takes the restored part and opens the sketch again', async () => {

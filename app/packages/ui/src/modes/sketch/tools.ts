@@ -7,7 +7,7 @@ import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import type { Candidate, DimensionDraft } from './dimensions';
+import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { SketchLookup } from './sketch-model';
 import type { Inference, SketchHit, Snap } from './snap';
 
@@ -63,8 +63,8 @@ export type ToolEffect =
   | { readonly type: 'endDrag' }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
-  /** Let the user type the value of a dimension. */
-  | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly at: ScreenPoint }
+  /** Let the user type a value: of a dimension, or the distance of an offset. */
+  | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly place: ValuePlace }
   /** Ask the kernel for the dimensions a pick allows; the tool gets them as `candidates`. */
   | { readonly type: 'measure'; readonly picks: readonly NameId[] }
   /** Leave the tool for the selection. */

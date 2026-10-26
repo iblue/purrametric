@@ -96,6 +96,7 @@ export {
   resolveRef,
   SketchBatch,
   type SketchOpResult,
+  type SketchPreviewResult,
   type SketchPosition,
 } from './sketch-batch';
 export {

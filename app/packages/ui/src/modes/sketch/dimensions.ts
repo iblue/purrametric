@@ -1,10 +1,11 @@
 // Dimensions of the sketch: the drafts of a value as the user types it (of a dimension, or of the distance of an offset
-// of geometry taken from the model), and, for the smart dimension, which of the dimensions the kernel offers for a pick
-// the pointer points at, and the operations that place it. The kernel measures every candidate (its value, the points
-// it is drawn between), so that placing one changes no geometry; the UI only chooses among them by where the pointer
-// is, as it chooses what to hover.
-import type { DimensionCandidate, NameId, Revived } from '@purrametric/protocol';
+// of geometry taken from the model, new or existing) and where it is typed, and, for the smart dimension, which of the
+// dimensions the kernel offers for a pick the pointer points at, and the operations that place it. The kernel measures
+// every candidate (its value, the points it is drawn between), so that placing one changes no geometry; the UI only
+// chooses among them by where the pointer is, as it chooses what to hover.
+import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition } from '@purrametric/store';
+import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
@@ -18,13 +19,26 @@ export type ValueConstraint = Extract<ViewConstraint, { readonly value: number }
 export type NewDimension = Extract<OpConstraint, { readonly value: number }>;
 
 /**
- * What a value being typed applies to: a new dimension, the value of an existing one, or the distance of an offset of
- * objects of the model before the sketch (Offset Entities), whose sign chooses the side.
+ * What a value being typed applies to: a new dimension, the value of an existing one, the distance of a new offset of
+ * objects of the model before the sketch (Offset Entities), or that of an existing offset, which keeps its name and
+ * the names of what it yields. The sign of a distance chooses the side.
  */
 export type DimensionTarget =
   | { readonly kind: 'new'; readonly constraint: NewDimension }
   | { readonly kind: 'existing'; readonly constraint: NameId }
-  | { readonly kind: 'offset'; readonly sources: readonly NameId[]; readonly construction: boolean };
+  | { readonly kind: 'offset'; readonly sources: readonly NameId[]; readonly construction: boolean }
+  | { readonly kind: 'existingOffset'; readonly derivation: NameId };
+
+/**
+ * Where the editor of a value shows: in the 3D view at a point, in CSS pixels of the viewport (a dimension placed or
+ * picked there), or as a page of the feature settings under the command that asks for the value, which has no point
+ * of the view to open at.
+ */
+export type ValuePlace =
+  { readonly kind: 'view'; readonly at: ScreenPoint } | { readonly kind: 'page'; readonly command: string };
+
+/** The page the distance of an offset is typed on, new or existing: that of Offset Entities. */
+export const OFFSET_PAGE: ValuePlace = { kind: 'page', command: 'offsetEntities' };
 
 /**
  * The distance an offset proposes when its editor opens, in millimetres: a round size the user overwrites, small
@@ -70,14 +84,25 @@ export function offsetDraft(sources: readonly NameId[], construction: boolean): 
   return { target: { kind: 'offset', sources, construction }, unit: 'length', value: DEFAULT_OFFSET };
 }
 
-/** Whether a draft takes a value below zero: the distance of an offset, whose sign is the side. */
+/**
+ * The draft that changes the distance of an existing offset, starting at its distance; none for a derivation of
+ * another kind.
+ */
+export function existingOffsetDraft(derivation: Revived<SketchDerivationView>): DimensionDraft | null {
+  const { kind } = derivation;
+  return kind.type === 'offset'
+    ? { target: { kind: 'existingOffset', derivation: derivation.name }, unit: 'length', value: kind.distance }
+    : null;
+}
+
+/** Whether a draft has a side besides its value: the distance of an offset, whose sign on the wire is the side. */
 export function isSigned(draft: DimensionDraft): boolean {
-  return draft.target.kind === 'offset';
+  return draft.target.kind === 'offset' || draft.target.kind === 'existingOffset';
 }
 
 /**
  * The batch that applies a value to a draft: the new dimension with the value, `SetValue` on the existing one, which
- * keeps its name, or the offset by the value.
+ * keeps its name, the offset by the value, or the existing offset changed to the value.
  *
  * # Preconditions
  * `value` is on the wire (millimetres or radians).
@@ -97,6 +122,10 @@ export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[
           sources: [...target.sources],
           construction: target.construction,
         },
+      ];
+    case 'existingOffset':
+      return [
+        { type: 'setDerivationKind', derivation: named(target.derivation), kind: { type: 'offset', distance: value } },
       ];
   }
 }

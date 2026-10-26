@@ -375,6 +375,41 @@ impl Sketch {
         self.remove_derivation_only(id);
     }
 
+    /// Changes what a derivation does within its kind (e.g. the distance of an offset) and brings it up to date with
+    /// what it yields then. What it still yields keeps its name, its ID and the constraints on it.
+    ///
+    /// # Preconditions
+    /// The derivation exists; `kind` has the token of its kind; `derived` has the invariants of [`Derived`].
+    ///
+    /// # Errors
+    /// [`SketchError::Lost`] with the objects it no longer yields although constraints or entities of the user still
+    /// use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate; [`SketchError::WrongEntityKind`]
+    /// if an entity changed its kind and a constraint on it needs the old one.
+    ///
+    /// # Cost
+    /// O(yielded objects · (entities + constraints)), as [`Sketch::with_derived`] for one derivation.
+    pub(crate) fn set_derivation_kind(
+        &mut self,
+        id: DerivationId,
+        kind: DerivationKind,
+        derived: &Derived,
+    ) -> Result<(), SketchError> {
+        let derivation = self.derivations_arena_mut().get_mut(id);
+        assert_eq!(
+            derivation.kind.token(),
+            kind.token(),
+            "a derivation keeps its kind, which names it"
+        );
+        derivation.kind = kind;
+        let mut lost = Vec::new();
+        self.sync_derivation(id, derived, &mut lost)?;
+        if !lost.is_empty() {
+            lost.sort();
+            return Err(SketchError::Lost(lost));
+        }
+        Ok(())
+    }
+
     /// Brings one derivation up to date with what it yields; the objects it no longer yields that the user still uses
     /// go to `lost`, and stay. True if an object was added or removed.
     fn sync_derivation(
@@ -571,6 +606,96 @@ mod tests {
             }])
             .expect_err("the converted line is vertical");
         assert_eq!(error, SketchError::Overconstrained(vec![s.constraint_name_after(1)]));
+    }
+
+    /// The edit that offsets edge 3 by `distance`, yielding `derived`.
+    fn offset(distance: f64, derived: Derived) -> SketchEdit {
+        SketchEdit::AddDerivation {
+            kind: DerivationKind::Offset { distance },
+            sources: vec![Reference::restore(EntityKind::Edge, model(3))],
+            construction: false,
+            derived,
+        }
+    }
+
+    /// What offsetting the vertical edge at x = 10 by `distance` to the left yields.
+    fn offset_diagonal(distance: f64) -> Derived {
+        segment(
+            Vec3::new(10.0 - distance, 0.0, 0.0),
+            Vec3::new(10.0 - distance, 8.0, 0.0),
+        )
+    }
+
+    /// An offset by 2 and a free point dimensioned 4 from its line.
+    fn dimensioned_offset() -> Vec<SketchEdit> {
+        vec![
+            offset(2.0, offset_diagonal(2.0)),
+            SketchEdit::AddPoint {
+                position: Vec3::new(3.0, 2.0, 0.0),
+            },
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Value(V::PointLineDistance {
+                    point: created(1, 0),
+                    line: created(0, 1),
+                    value: 4.0,
+                }),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_new_distance_keeps_the_names_and_the_constraints_and_yields_what_a_new_offset_yields() {
+        let (s, c) = build(&dimensioned_offset());
+        let entities_before: Vec<(EntityId, Name)> = s.entities().map(|(id, e)| (id, e.name.clone())).collect();
+        let (changed, _) = s
+            .edit(&[SketchEdit::SetDerivationKind {
+                derivation: named(&c[0][0]),
+                kind: DerivationKind::Offset { distance: 5.0 },
+                derived: offset_diagonal(5.0),
+            }])
+            .expect("solves");
+        let entities_after: Vec<(EntityId, Name)> = changed.entities().map(|(id, e)| (id, e.name.clone())).collect();
+        assert_eq!(entities_after, entities_before);
+        assert_eq!(changed.constraints().count(), 1);
+        let (_, derivation) = changed.derivations().next().expect("the offset");
+        assert_eq!(derivation.name, c[0][0]);
+        assert_eq!(derivation.kind, DerivationKind::Offset { distance: 5.0 });
+        // The same as offsetting by 5 at once: the line at x = 5, the point 4 from it on its side.
+        let mut fresh_edits = dimensioned_offset();
+        fresh_edits[0] = offset(5.0, offset_diagonal(5.0));
+        let (fresh, f) = build(&fresh_edits);
+        for (name, fresh_name) in c[0][1..].iter().zip(&f[0][1..]) {
+            assert_eq!(name, fresh_name);
+        }
+        for name in c[0][2..].iter().chain(&c[1]) {
+            assert!(near(position(&changed, name), position(&fresh, name), SOLVED));
+        }
+    }
+
+    #[test]
+    fn a_new_distance_that_loses_what_a_constraint_uses_is_refused() {
+        let (s, c) = build(&dimensioned_offset());
+        let mut without_line = offset_diagonal(5.0);
+        without_line.entities.clear();
+        let error = s
+            .edit(&[SketchEdit::SetDerivationKind {
+                derivation: named(&c[0][0]),
+                kind: DerivationKind::Offset { distance: 5.0 },
+                derived: without_line,
+            }])
+            .expect_err("the dimension uses the line");
+        assert_eq!(error, SketchError::Lost(vec![c[0][1].clone()]));
+    }
+
+    #[test]
+    #[should_panic(expected = "keeps its kind")]
+    fn a_derivation_does_not_change_its_kind() {
+        let (s, c) = build(&[convert(diagonal())]);
+        let _ = s.edit(&[SketchEdit::SetDerivationKind {
+            derivation: named(&c[0][0]),
+            kind: DerivationKind::Offset { distance: 1.0 },
+            derived: diagonal(),
+        }]);
     }
 
     #[test]

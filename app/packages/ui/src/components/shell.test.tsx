@@ -48,6 +48,28 @@ function rightClick(overlay: HTMLElement): void {
   fireEvent.pointerUp(overlay, { button: 2, clientX: 10, clientY: 10 });
 }
 
+/** Opens the sketch, selects face 13 of the model in it and opens the page of Offset Entities. */
+async function offsetPage() {
+  const viewer = new ViewerDouble();
+  const rendered = renderShell({ viewer });
+  fireEvent.doubleClick(await row(feature('Sketch', 1)));
+  await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+  viewer.hit = { kind: 'face', name: 13, point: [300, -300, 5] };
+  fireEvent.pointerDown(overlayOf(rendered.container), { button: 0, clientX: 300, clientY: 300 });
+  const offset = screen.getByRole('button', { name: t('command.offsetEntities') });
+  await waitFor(() => expect(offset.hasAttribute('disabled')).toBe(false));
+  fireEvent.click(offset);
+  const field = await screen.findByRole('textbox', { name: t('dimension.title.offset') });
+  return { ...rendered, field };
+}
+
+/** The distances of the offsets the requests of a kind asked for, in order. */
+function offsetDistances(ops: readonly { readonly ops: readonly unknown[] }[]): unknown[] {
+  return ops.flatMap((request) =>
+    request.ops.map((op) => (typeof op === 'object' && op !== null && 'kind' in op ? op.kind : null)),
+  );
+}
+
 /** The item of the open context menu with a label, followed by its shortcut if it has one. */
 function menuItem(key: MessageKey): HTMLElement {
   return screen.getByRole('menuitem', { name: (name) => name.startsWith(t(key)) });
@@ -302,6 +324,36 @@ describe('Viewport', () => {
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'derive', kind: { type: 'convert' }, sources: [13], construction: false },
     ]);
+  });
+
+  it('asks for the distance of an offset on a page of the feature settings and previews it as typed', async () => {
+    const { container, transport, field } = await offsetPage();
+    expect(container.querySelector('.pm-title')?.textContent).toBe(t('command.offsetEntities'));
+    expect(field).toHaveProperty('value', '5');
+    await waitFor(() => expect(transport.requestsOf('previewSketch')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('checkbox', { name: t('pm.reverse') }));
+    fireEvent.change(field, { target: { value: '2' } });
+    await waitFor(() =>
+      expect(offsetDistances(transport.requestsOf('previewSketch')).at(-1)).toEqual({ type: 'offset', distance: -2 }),
+    );
+    const ok = container.querySelector('.pm-ok');
+    if (!(ok instanceof HTMLButtonElement)) {
+      throw new Error('no OK button');
+    }
+    fireEvent.click(ok);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(offsetDistances(transport.requestsOf('editSketch'))).toEqual([{ type: 'offset', distance: -2 }]);
+    expect(transport.requestsOf('endSketchPreview')).toEqual([]);
+    expect(container.querySelector('.pm-title')?.textContent).not.toBe(t('command.offsetEntities'));
+  });
+
+  it('ends the preview of the offset when its page is cancelled', async () => {
+    const { container, transport, field } = await offsetPage();
+    await waitFor(() => expect(transport.requestsOf('previewSketch')).toHaveLength(1));
+    fireEvent.keyDown(field, { key: 'Escape' });
+    await waitFor(() => expect(transport.requestsOf('endSketchPreview')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')).toEqual([]);
+    expect(container.querySelector('.pm-title')?.textContent).not.toBe(t('command.offsetEntities'));
   });
 
   it('opens the context menu on a right click that does not move', async () => {
