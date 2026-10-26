@@ -1,0 +1,393 @@
+//! Tokens: the kinds of features, sketch entities and derivations, and the roles of created objects. And the counters
+//! that number features and sketch objects.
+
+use crate::FIRST_NUMBER;
+
+/// No token has this value. Memory filled with zeros stands out as an error.
+pub const TOKEN_INVALID: u16 = 0;
+
+/// A kind of feature, sketch entity or derivation, or a role, stored as `u16`.
+///
+/// Every value is part of the file format: it is never changed and never reused. New tokens are appended at the end.
+/// A test checks that no value was changed or assigned twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u16)]
+pub enum Token {
+    /// Feature.
+    Sketch = 1,
+    /// Feature.
+    Extrude = 2,
+    /// Feature, reserved and not assigned: an extrude with `Remove` removes material.
+    Cut = 3,
+    /// Feature.
+    Revolve = 4,
+    /// Feature.
+    Sweep = 5,
+    /// Feature.
+    Loft = 6,
+    /// Feature.
+    Fillet = 7,
+    /// Feature.
+    Chamfer = 8,
+    /// Feature.
+    Hollow = 9,
+    /// Feature.
+    Thicken = 10,
+    /// Feature.
+    Fill = 11,
+    /// Feature.
+    Pattern = 12,
+    /// Feature.
+    Mirror = 13,
+    /// Feature.
+    Boolean = 14,
+    /// Feature.
+    SplitBody = 15,
+    /// Feature.
+    SplitFace = 16,
+    /// Feature.
+    Draft = 17,
+    /// Feature.
+    OffsetFace = 18,
+    /// Feature.
+    MoveFace = 19,
+    /// Feature.
+    DeleteFace = 20,
+    /// Feature.
+    Knit = 21,
+    /// Feature.
+    MergeFaces = 22,
+    /// Feature.
+    Import = 23,
+    /// Entity of a sketch.
+    Point = 24,
+    /// Entity of a sketch.
+    Line = 25,
+    /// Entity of a sketch.
+    Circle = 26,
+    /// Entity of a sketch.
+    Arc = 27,
+    /// Entity of a sketch.
+    Ellipse = 28,
+    /// Entity of a sketch.
+    EllipticalArc = 29,
+    /// Entity of a sketch.
+    InterpolatingSpline = 30,
+    /// Entity of a sketch.
+    ControlPointSpline = 31,
+    /// Derivation in a sketch from the model.
+    Convert = 32,
+    /// Derivation in a sketch from the model.
+    Offset = 33,
+    /// Role: entity of a derivation.
+    Projected = 34,
+    /// Role: corner of an offset in a sketch, corner face of a blend.
+    Corner = 35,
+    /// Role: region of a sketch.
+    Region = 36,
+    /// Role.
+    Side = 37,
+    /// Role.
+    Start = 38,
+    /// Role.
+    End = 39,
+    /// Role: boundary edge of a sheet.
+    StartEdge = 40,
+    /// Role: boundary edge of a sheet.
+    EndEdge = 41,
+    /// Role: boundary edge of a sheet.
+    SideEdge = 42,
+    /// Role.
+    Blend = 43,
+    /// Role.
+    Inner = 44,
+    /// Role.
+    Front = 45,
+    /// Role.
+    Back = 46,
+    /// Role.
+    Patch = 47,
+    /// Role.
+    Copy = 48,
+    /// Role: imported face.
+    Face = 49,
+    /// Role: body.
+    Body = 50,
+    /// Point of a sketch (the coordinates, not the entity `Point`).
+    SketchPoint = 51,
+    /// Constraint of a sketch.
+    Constraint = 52,
+}
+
+/// Slots of a table indexed by the value of a token: the largest value plus one.
+pub const TOKEN_SLOTS: usize = Token::Constraint as usize + 1;
+
+impl Token {
+    /// Every token, in the order of its value.
+    pub const ALL: [Token; TOKEN_SLOTS - 1] = [
+        Token::Sketch,
+        Token::Extrude,
+        Token::Cut,
+        Token::Revolve,
+        Token::Sweep,
+        Token::Loft,
+        Token::Fillet,
+        Token::Chamfer,
+        Token::Hollow,
+        Token::Thicken,
+        Token::Fill,
+        Token::Pattern,
+        Token::Mirror,
+        Token::Boolean,
+        Token::SplitBody,
+        Token::SplitFace,
+        Token::Draft,
+        Token::OffsetFace,
+        Token::MoveFace,
+        Token::DeleteFace,
+        Token::Knit,
+        Token::MergeFaces,
+        Token::Import,
+        Token::Point,
+        Token::Line,
+        Token::Circle,
+        Token::Arc,
+        Token::Ellipse,
+        Token::EllipticalArc,
+        Token::InterpolatingSpline,
+        Token::ControlPointSpline,
+        Token::Convert,
+        Token::Offset,
+        Token::Projected,
+        Token::Corner,
+        Token::Region,
+        Token::Side,
+        Token::Start,
+        Token::End,
+        Token::StartEdge,
+        Token::EndEdge,
+        Token::SideEdge,
+        Token::Blend,
+        Token::Inner,
+        Token::Front,
+        Token::Back,
+        Token::Patch,
+        Token::Copy,
+        Token::Face,
+        Token::Body,
+        Token::SketchPoint,
+        Token::Constraint,
+    ];
+
+    /// The stored value.
+    pub fn value(self) -> u16 {
+        self as u16
+    }
+
+    /// The token with this stored value; empty for [`TOKEN_INVALID`] and values not assigned.
+    pub fn from_value(value: u16) -> Option<Token> {
+        let index = usize::from(value).checked_sub(1)?;
+        Token::ALL.get(index).copied()
+    }
+
+    /// The identifier of the token, in English, e.g. `"SplitBody"`. For developers (logs, traces) and as the code a
+    /// user interface translates; never shown to a user as it is.
+    pub fn name(self) -> &'static str {
+        match self {
+            Token::Sketch => "Sketch",
+            Token::Extrude => "Extrude",
+            Token::Cut => "Cut",
+            Token::Revolve => "Revolve",
+            Token::Sweep => "Sweep",
+            Token::Loft => "Loft",
+            Token::Fillet => "Fillet",
+            Token::Chamfer => "Chamfer",
+            Token::Hollow => "Hollow",
+            Token::Thicken => "Thicken",
+            Token::Fill => "Fill",
+            Token::Pattern => "Pattern",
+            Token::Mirror => "Mirror",
+            Token::Boolean => "Boolean",
+            Token::SplitBody => "SplitBody",
+            Token::SplitFace => "SplitFace",
+            Token::Draft => "Draft",
+            Token::OffsetFace => "OffsetFace",
+            Token::MoveFace => "MoveFace",
+            Token::DeleteFace => "DeleteFace",
+            Token::Knit => "Knit",
+            Token::MergeFaces => "MergeFaces",
+            Token::Import => "Import",
+            Token::Point => "Point",
+            Token::Line => "Line",
+            Token::Circle => "Circle",
+            Token::Arc => "Arc",
+            Token::Ellipse => "Ellipse",
+            Token::EllipticalArc => "EllipticalArc",
+            Token::InterpolatingSpline => "InterpolatingSpline",
+            Token::ControlPointSpline => "ControlPointSpline",
+            Token::Convert => "Convert",
+            Token::Offset => "Offset",
+            Token::Projected => "Projected",
+            Token::Corner => "Corner",
+            Token::Region => "Region",
+            Token::Side => "Side",
+            Token::Start => "Start",
+            Token::End => "End",
+            Token::StartEdge => "StartEdge",
+            Token::EndEdge => "EndEdge",
+            Token::SideEdge => "SideEdge",
+            Token::Blend => "Blend",
+            Token::Inner => "Inner",
+            Token::Front => "Front",
+            Token::Back => "Back",
+            Token::Patch => "Patch",
+            Token::Copy => "Copy",
+            Token::Face => "Face",
+            Token::Body => "Body",
+            Token::SketchPoint => "SketchPoint",
+            Token::Constraint => "Constraint",
+        }
+    }
+}
+
+/// The next free number per kind, so that numbers of features, entities, points, constraints and pieces are never
+/// reused. Used by the part for the names of its features and by a sketch for the names of its objects.
+///
+/// Invariant: every counter is at least [`FIRST_NUMBER`] and only grows. Established by [`NameCounters::new`] and
+/// kept by [`NameCounters::next`].
+///
+/// # Cost
+/// [`TOKEN_SLOTS`] × 4 bytes inline, no heap.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NameCounters {
+    next: [u32; TOKEN_SLOTS],
+}
+
+impl NameCounters {
+    /// Counters that all start at [`FIRST_NUMBER`].
+    pub fn new() -> NameCounters {
+        NameCounters {
+            next: [FIRST_NUMBER; TOKEN_SLOTS],
+        }
+    }
+
+    /// Returns the next number for the kind and counts up.
+    ///
+    /// # Preconditions
+    /// Fewer than `u32::MAX` numbers of this kind were drawn; a part or sketch never comes close.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn next(&mut self, kind: Token) -> u32 {
+        let slot = &mut self.next[usize::from(kind.value())];
+        let number = *slot;
+        *slot = number
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("the numbers of {} are exhausted", kind.name()));
+        number
+    }
+}
+
+impl Default for NameCounters {
+    fn default() -> NameCounters {
+        NameCounters::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// The values of the file format. Changing a value here or in the enum breaks saved files.
+    const STORED: [(Token, u16); 52] = [
+        (Token::Sketch, 1),
+        (Token::Extrude, 2),
+        (Token::Cut, 3),
+        (Token::Revolve, 4),
+        (Token::Sweep, 5),
+        (Token::Loft, 6),
+        (Token::Fillet, 7),
+        (Token::Chamfer, 8),
+        (Token::Hollow, 9),
+        (Token::Thicken, 10),
+        (Token::Fill, 11),
+        (Token::Pattern, 12),
+        (Token::Mirror, 13),
+        (Token::Boolean, 14),
+        (Token::SplitBody, 15),
+        (Token::SplitFace, 16),
+        (Token::Draft, 17),
+        (Token::OffsetFace, 18),
+        (Token::MoveFace, 19),
+        (Token::DeleteFace, 20),
+        (Token::Knit, 21),
+        (Token::MergeFaces, 22),
+        (Token::Import, 23),
+        (Token::Point, 24),
+        (Token::Line, 25),
+        (Token::Circle, 26),
+        (Token::Arc, 27),
+        (Token::Ellipse, 28),
+        (Token::EllipticalArc, 29),
+        (Token::InterpolatingSpline, 30),
+        (Token::ControlPointSpline, 31),
+        (Token::Convert, 32),
+        (Token::Offset, 33),
+        (Token::Projected, 34),
+        (Token::Corner, 35),
+        (Token::Region, 36),
+        (Token::Side, 37),
+        (Token::Start, 38),
+        (Token::End, 39),
+        (Token::StartEdge, 40),
+        (Token::EndEdge, 41),
+        (Token::SideEdge, 42),
+        (Token::Blend, 43),
+        (Token::Inner, 44),
+        (Token::Front, 45),
+        (Token::Back, 46),
+        (Token::Patch, 47),
+        (Token::Copy, 48),
+        (Token::Face, 49),
+        (Token::Body, 50),
+        (Token::SketchPoint, 51),
+        (Token::Constraint, 52),
+    ];
+
+    #[test]
+    fn values_are_never_changed() {
+        for (token, value) in STORED {
+            assert_eq!(token.value(), value, "{token:?}");
+            assert_eq!(Token::from_value(value), Some(token));
+        }
+        assert_eq!(Token::ALL.len(), STORED.len());
+    }
+
+    #[test]
+    fn values_are_unique_and_all_is_complete() {
+        let values: BTreeSet<u16> = Token::ALL.iter().map(|t| t.value()).collect();
+        assert_eq!(values.len(), Token::ALL.len());
+        assert!(!values.contains(&TOKEN_INVALID));
+        for (i, t) in Token::ALL.iter().enumerate() {
+            assert_eq!(usize::from(t.value()), i + 1);
+            assert_eq!(format!("{t:?}"), t.name());
+        }
+    }
+
+    #[test]
+    fn invalid_and_unknown_values_have_no_token() {
+        assert_eq!(Token::from_value(TOKEN_INVALID), None);
+        assert_eq!(Token::from_value(TOKEN_SLOTS as u16), None);
+    }
+
+    #[test]
+    fn counters_count_per_kind_from_the_first_number() {
+        let mut counters = NameCounters::new();
+        assert_eq!(counters.next(Token::Extrude), FIRST_NUMBER);
+        assert_eq!(counters.next(Token::Extrude), FIRST_NUMBER + 1);
+        assert_eq!(counters.next(Token::Sketch), FIRST_NUMBER);
+        assert_eq!(counters.next(Token::Extrude), FIRST_NUMBER + 2);
+    }
+}

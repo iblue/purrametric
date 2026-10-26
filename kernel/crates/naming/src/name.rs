@@ -1,0 +1,871 @@
+//! Names: the identity of an object, derived from its creation.
+//!
+//! A name is a pointer to an immutable node. Nodes refer to other names and form a directed acyclic graph: a name
+//! occurs in many others (a side face in every edge at it) and is still stored once. As a stream of bytes a name would
+//! grow by the whole length of its embedded names with every stage of the history; as a graph every stage costs one
+//! node.
+
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use pm_cache::Cache;
+
+use crate::hash::NodeHasher;
+use crate::link::{Evidence, Link};
+use crate::order;
+use crate::token::Token;
+use crate::{NAME_ROOT_LIMIT, NO_RANK};
+
+/// The identity of an object, a pointer to an immutable [`NameNode`].
+///
+/// Names never depend on dimensions, IDs or the order of an algorithm, and within a state they are unique. Equality
+/// is structural ([`Name::cmp`] is `Equal`); the same node is equal at once and different hashes are unequal at once.
+///
+/// # Cost
+/// 8 bytes, also as `Option<Name>`. A node costs its body plus a hash, two caches and the counters of the `Arc`.
+#[derive(Clone)]
+pub struct Name(Arc<NameNode>);
+
+/// A node of a name.
+///
+/// Invariant: `hash` is the hash of `body` (over the variant, its numbers and tokens and the hashes of the embedded
+/// names, in declaration order, without split groups), and every set in `body` is normalized as its constructor
+/// states. Established by the constructors of [`Name`]; nodes are immutable.
+pub struct NameNode {
+    hash: u64,
+    /// The root if it is another node; empty if the name is its own root (storing itself would be a cycle).
+    root: Cache<Option<Name>>,
+    /// The roots other than the root itself, sorted, at most [`NAME_ROOT_LIMIT`] − 1.
+    variants: Cache<Vec<Name>>,
+    body: NameBody,
+}
+
+/// What a name consists of.
+#[derive(Clone, Debug)]
+pub enum NameBody {
+    /// A feature (`owner` empty), e.g. Extrude 3, or an object of a sketch (`owner`: the sketch), e.g. Sketch 1 /
+    /// Line 3.
+    Numbered {
+        /// The sketch for objects of a sketch; empty for a feature.
+        owner: Option<Name>,
+        /// The kind of feature or object.
+        kind: Token,
+        /// The number within the kind, from [`crate::FIRST_NUMBER`].
+        number: u32,
+    },
+    /// An object `creator` created in the role `role` from `sources`, e.g. Extrude 1 · Side(Sketch 1 / Line 1).
+    Created {
+        /// The feature that created the object.
+        creator: Name,
+        /// The role of the object.
+        role: Token,
+        /// The sources, a set sorted by name order.
+        sources: Vec<Name>,
+    },
+    /// An edge between faces: one face at the boundary of a sheet, otherwise two, the same twice if both lanes lie in
+    /// the same face. Sorted.
+    Edge {
+        /// The faces, sorted.
+        faces: Vec<Name>,
+    },
+    /// A vertex: the faces around it and, at the boundary of a sheet, the boundary edges. A set, sorted. Separate from
+    /// `Edge`, so that a vertex at which only two faces meet is not named like the edge between them.
+    Vertex {
+        /// The faces and boundary edges around the vertex, a set.
+        around: Vec<Name>,
+    },
+    /// A merged object: the parts, a set of at least two, none of them itself `Merged`.
+    Merged {
+        /// The parts.
+        parts: Vec<Name>,
+    },
+    /// `base` with one more link.
+    Linked {
+        /// The name without this link.
+        base: Name,
+        /// The link.
+        link: Link,
+    },
+}
+
+impl NameBody {
+    /// The fixed value of the variant, for the order and the file.
+    pub(crate) fn tag(&self) -> u8 {
+        match self {
+            NameBody::Numbered { .. } => 1,
+            NameBody::Created { .. } => 2,
+            NameBody::Edge { .. } => 3,
+            NameBody::Vertex { .. } => 4,
+            NameBody::Merged { .. } => 5,
+            NameBody::Linked { .. } => 6,
+        }
+    }
+}
+
+impl Name {
+    fn from_body(body: NameBody) -> Name {
+        let hash = hash_body(&body);
+        Name(Arc::new(NameNode {
+            hash,
+            root: Cache::new(),
+            variants: Cache::new(),
+            body,
+        }))
+    }
+
+    /// A feature (`owner` empty), e.g. Extrude 3, or an object of a sketch (`owner`: the sketch), e.g. Sketch 1 /
+    /// Line 3.
+    ///
+    /// # Cost
+    /// One node.
+    pub fn numbered(owner: Option<Name>, kind: Token, number: u32) -> Name {
+        Name::from_body(NameBody::Numbered { owner, kind, number })
+    }
+
+    /// The object `creator` creates in the role `role` from `sources`, e.g. Extrude 1 · Side(Sketch 1 / Line 1).
+    /// `sources` is a set: sorted by name order, duplicates removed.
+    ///
+    /// # Cost
+    /// One node; sorting O(s log s) comparisons.
+    pub fn created(creator: Name, role: Token, mut sources: Vec<Name>) -> Name {
+        sources.sort();
+        sources.dedup();
+        Name::from_body(NameBody::Created { creator, role, sources })
+    }
+
+    /// The edge between `faces`: one face at the boundary of a sheet, otherwise two, the same twice if both lanes lie
+    /// in the same face. Sorted by name order.
+    ///
+    /// # Preconditions
+    /// One or two faces.
+    pub fn edge(mut faces: Vec<Name>) -> Name {
+        assert!(
+            (1..=2).contains(&faces.len()),
+            "an edge lies between one or two faces, got {}",
+            faces.len()
+        );
+        faces.sort();
+        Name::from_body(NameBody::Edge { faces })
+    }
+
+    /// The vertex with these faces and, at the boundary of a sheet, boundary edges around it. A set: sorted by name
+    /// order, duplicates removed.
+    ///
+    /// # Preconditions
+    /// `around` is not empty.
+    pub fn vertex(mut around: Vec<Name>) -> Name {
+        assert!(!around.is_empty(), "a vertex has at least one object around it");
+        around.sort();
+        around.dedup();
+        Name::from_body(NameBody::Vertex { around })
+    }
+
+    /// The merged object of `parts`. A part that is itself merged contributes its parts. Sorted by name order,
+    /// duplicates removed.
+    ///
+    /// # Preconditions
+    /// At least two distinct parts after that.
+    pub fn merged(parts: Vec<Name>) -> Name {
+        let mut flat = Vec::with_capacity(parts.len());
+        for part in parts {
+            match &part.0.body {
+                NameBody::Merged { parts: inner } => flat.extend(inner.iter().cloned()),
+                _ => flat.push(part),
+            }
+        }
+        flat.sort();
+        flat.dedup();
+        assert!(flat.len() >= 2, "a merged object has at least two distinct parts");
+        Name::from_body(NameBody::Merged { parts: flat })
+    }
+
+    /// `base` with one more link.
+    pub fn linked(base: Name, link: Link) -> Name {
+        Name::from_body(NameBody::Linked { base, link })
+    }
+
+    /// What the name consists of.
+    pub fn body(&self) -> &NameBody {
+        &self.0.body
+    }
+
+    /// The hash of the node. Only for equality and hashed containers; it decides no result.
+    pub fn hash(&self) -> u64 {
+        self.0.hash
+    }
+
+    /// True if both are the same node, which implies equality.
+    pub fn same_node(&self, other: &Name) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The address of the node, to remember visited nodes during one traversal. Never used for order.
+    pub(crate) fn address(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    /// The name without its outer links.
+    pub fn stem(&self) -> Name {
+        let mut name = self;
+        while let NameBody::Linked { base, .. } = &name.0.body {
+            name = base;
+        }
+        name.clone()
+    }
+
+    /// The outer links, the oldest first.
+    pub fn links(&self) -> Vec<&Link> {
+        let mut links = Vec::new();
+        let mut name = self;
+        while let NameBody::Linked { base, link } = &name.0.body {
+            links.push(link);
+            name = base;
+        }
+        links.reverse();
+        links
+    }
+
+    /// The name without any link, also without the links of embedded names. All pieces of a face have the root of
+    /// the face, all edges between pieces of A and pieces of B the root of Edge(A, B). Cached in the node.
+    ///
+    /// # Cost
+    /// O(1) when cached; the first call builds a node per embedded name that carries links.
+    pub fn root(&self) -> Name {
+        match self.0.root.get_or_build(|| compute_root(self)) {
+            Some(root) => root.clone(),
+            None => self.clone(),
+        }
+    }
+
+    /// The root and its variants for the index: merging changes the root, and the variants let a reference to A find
+    /// Merged(A, B) and vice versa. Sorted by name order. At most [`NAME_ROOT_LIMIT`]; if more arise, only the root.
+    ///
+    /// - `Merged(A, B)`: the roots of A and of B.
+    /// - `Vertex(…)` with a `Merged` among its objects: the set with every `Merged` replaced by its parts.
+    /// - `Edge(…)`, `Created(…)` with a `Merged` inside: every `Merged` replaced by one of its parts, every
+    ///   combination.
+    ///
+    /// # Cost
+    /// O(roots) to assemble; the variants are cached in the node.
+    pub fn roots(&self) -> Vec<Name> {
+        let root = self.root();
+        let variants = if root.same_node(self) {
+            self.variants().clone()
+        } else {
+            root.variants().clone()
+        };
+        let mut roots = Vec::with_capacity(variants.len() + 1);
+        roots.push(root);
+        roots.extend(variants);
+        roots.sort();
+        roots
+    }
+
+    /// The cached variants of a name that is its own root.
+    fn variants(&self) -> &Vec<Name> {
+        self.0.variants.get_or_build(|| compute_variants(self))
+    }
+
+    /// True if a key somewhere in the name, also in embedded names, is ambiguous.
+    ///
+    /// # Cost
+    /// O(nodes of the name).
+    pub fn is_ambiguous(&self) -> bool {
+        let mut ambiguous = false;
+        self.walk(|n| {
+            if let NameBody::Linked { link, .. } = &n.0.body {
+                ambiguous |= link.key.ambiguous;
+            }
+        });
+        ambiguous
+    }
+
+    /// Every name of a feature (numbered without owner) that occurs in the name, sorted by name order, e.g. to check a
+    /// reordering of features.
+    ///
+    /// # Cost
+    /// O(nodes of the name), one allocation per traversal.
+    pub fn features(&self) -> Vec<Name> {
+        let mut features = Vec::new();
+        self.walk(|n| {
+            if let NameBody::Numbered { owner: None, .. } = &n.0.body {
+                features.push(n.clone());
+            }
+        });
+        features.sort();
+        features.dedup();
+        features
+    }
+
+    /// Among all sketches that occur in the name, the smallest by name order, i.e. the lowest number. Its frame is the
+    /// coordinate system in which same-named objects are ordered by location: which sketches occur in a name does not
+    /// change when pieces get new links.
+    pub fn smallest_sketch(&self) -> Option<Name> {
+        self.features().into_iter().find(|f| {
+            matches!(
+                f.0.body,
+                NameBody::Numbered {
+                    kind: Token::Sketch,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups).
+    fn walk(&self, mut visit: impl FnMut(&Name)) {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![self.clone()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.address()) {
+                continue;
+            }
+            visit(&name);
+            match &name.0.body {
+                NameBody::Numbered { owner, .. } => stack.extend(owner.iter().cloned()),
+                NameBody::Created { creator, sources, .. } => {
+                    stack.push(creator.clone());
+                    stack.extend(sources.iter().cloned());
+                }
+                NameBody::Edge { faces: names }
+                | NameBody::Vertex { around: names }
+                | NameBody::Merged { parts: names } => stack.extend(names.iter().cloned()),
+                NameBody::Linked { base, link } => {
+                    stack.push(base.clone());
+                    stack.push(link.feature.clone());
+                    match &link.key.evidence {
+                        Evidence::Stored(_) => {}
+                        Evidence::Bounded(bounds) => stack.extend(bounds.iter().map(|b| b.entity.clone())),
+                        Evidence::Around(names) => stack.extend(names.iter().cloned()),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The readable form for developers (logs, traces), never for users, e.g. `"Edge(Extrude 1 · Side(Sketch 1 /
+    /// Circle 1), Extrude 1 · End()) ‹Extrude 2: Piece, Rank 1›"`. Tokens appear as their identifiers. An empty
+    /// `Around` and [`NO_RANK`] are left out, an ambiguous key ends with `Ambiguous`.
+    ///
+    /// # Cost
+    /// Grows with the paths through the graph, not with its nodes; for developers only.
+    pub fn to_text(&self) -> String {
+        let list = |names: &[Name]| names.iter().map(Name::to_text).collect::<Vec<_>>().join(", ");
+        match &self.0.body {
+            NameBody::Numbered {
+                owner: None,
+                kind,
+                number,
+            } => format!("{} {number}", kind.name()),
+            NameBody::Numbered {
+                owner: Some(owner),
+                kind,
+                number,
+            } => {
+                format!("{} / {} {number}", owner.to_text(), kind.name())
+            }
+            NameBody::Created { creator, role, sources } => {
+                format!("{} · {}({})", creator.to_text(), role.name(), list(sources))
+            }
+            NameBody::Edge { faces } => format!("Edge({})", list(faces)),
+            NameBody::Vertex { around } => format!("Vertex({})", list(around)),
+            NameBody::Merged { parts } => format!("Merged({})", list(parts)),
+            NameBody::Linked { base, link } => {
+                let mut parts = vec![format!("{:?}", link.kind)];
+                match &link.key.evidence {
+                    Evidence::Stored(numbers) => {
+                        let numbers: Vec<String> = numbers.iter().map(u32::to_string).collect();
+                        parts.push(format!("Stored {}", numbers.join(", ")));
+                    }
+                    Evidence::Bounded(bounds) => {
+                        let bounds: Vec<String> = bounds
+                            .iter()
+                            .map(|b| format!("{} {:?}", b.entity.to_text(), b.side))
+                            .collect();
+                        parts.push(format!("Bounded({})", bounds.join(", ")));
+                    }
+                    Evidence::Around(names) if names.is_empty() => {}
+                    Evidence::Around(names) => parts.push(format!("Around({})", list(names))),
+                }
+                if link.key.rank != NO_RANK {
+                    parts.push(format!("Rank {}", link.key.rank));
+                }
+                if link.key.ambiguous {
+                    parts.push("Ambiguous".to_string());
+                }
+                format!("{} ‹{}: {}›", base.to_text(), link.feature.to_text(), parts.join(", "))
+            }
+        }
+    }
+}
+
+/// The root of `name`, empty if it is `name` itself.
+fn compute_root(name: &Name) -> Option<Name> {
+    let roots = |names: &[Name]| -> (Vec<Name>, bool) {
+        let roots: Vec<Name> = names.iter().map(Name::root).collect();
+        let same = roots.iter().zip(names).all(|(r, n)| r.same_node(n));
+        (roots, same)
+    };
+    match &name.0.body {
+        NameBody::Linked { base, .. } => Some(base.root()),
+        NameBody::Numbered { owner: None, .. } => None,
+        NameBody::Numbered {
+            owner: Some(owner),
+            kind,
+            number,
+        } => {
+            let root = owner.root();
+            (!root.same_node(owner)).then(|| Name::numbered(Some(root), *kind, *number))
+        }
+        NameBody::Created { creator, role, sources } => {
+            let creator_root = creator.root();
+            let (sources, same) = roots(sources);
+            (!(same && creator_root.same_node(creator))).then(|| Name::created(creator_root, *role, sources))
+        }
+        NameBody::Edge { faces } => {
+            let (faces, same) = roots(faces);
+            (!same).then(|| Name::edge(faces))
+        }
+        NameBody::Vertex { around } => {
+            let (around, same) = roots(around);
+            (!same).then(|| Name::vertex(around))
+        }
+        NameBody::Merged { parts } => {
+            let (mut parts, same) = roots(parts);
+            if same {
+                return None;
+            }
+            parts.sort();
+            parts.dedup();
+            Some(if parts.len() == 1 {
+                parts.remove(0)
+            } else {
+                Name::merged(parts)
+            })
+        }
+    }
+}
+
+/// The roots of `name` other than itself, for a name that is its own root; sorted, empty if there would be more than
+/// [`NAME_ROOT_LIMIT`] roots.
+fn compute_variants(name: &Name) -> Vec<Name> {
+    let mut variants = match &name.0.body {
+        NameBody::Merged { parts } => parts.iter().flat_map(Name::roots).collect(),
+        NameBody::Vertex { around } if around.iter().any(is_merged) => {
+            let flat: Vec<Name> = around
+                .iter()
+                .flat_map(|n| match &n.0.body {
+                    NameBody::Merged { parts } => parts.clone(),
+                    _ => vec![n.clone()],
+                })
+                .collect();
+            vec![Name::vertex(flat)]
+        }
+        NameBody::Edge { faces } => combinations(faces).into_iter().map(Name::edge).collect(),
+        NameBody::Created { creator, role, sources } => combinations(sources)
+            .into_iter()
+            .map(|s| Name::created(creator.clone(), *role, s))
+            .collect(),
+        _ => Vec::new(),
+    };
+    variants.sort();
+    variants.dedup();
+    variants.retain(|v| v != name);
+    if variants.len() + 1 > NAME_ROOT_LIMIT {
+        variants.clear();
+    }
+    variants
+}
+
+fn is_merged(name: &Name) -> bool {
+    matches!(name.0.body, NameBody::Merged { .. })
+}
+
+/// Every combination that takes one root of each element (its root or a variant). Empty if there would be more than
+/// [`NAME_ROOT_LIMIT`] combinations or if no element has a variant.
+fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
+    let options: Vec<Vec<Name>> = elements.iter().map(Name::roots).collect();
+    if options.iter().all(|o| o.len() == 1) {
+        return Vec::new();
+    }
+    let mut count: usize = 1;
+    for o in &options {
+        count = count.saturating_mul(o.len());
+        if count > NAME_ROOT_LIMIT {
+            return Vec::new();
+        }
+    }
+    let mut result: Vec<Vec<Name>> = vec![Vec::with_capacity(elements.len())];
+    for o in &options {
+        result = result
+            .iter()
+            .flat_map(|prefix| {
+                o.iter()
+                    .map(move |n| [prefix.as_slice(), std::slice::from_ref(n)].concat())
+            })
+            .collect();
+    }
+    result
+}
+
+fn hash_body(body: &NameBody) -> u64 {
+    let mut h = NodeHasher::new(body.tag());
+    let names = |h: &mut NodeHasher, names: &[Name]| {
+        h.add(names.len() as u64);
+        for n in names {
+            h.add(n.hash());
+        }
+    };
+    match body {
+        NameBody::Numbered { owner, kind, number } => {
+            match owner {
+                None => h.add(0),
+                Some(owner) => {
+                    h.add(1);
+                    h.add(owner.hash());
+                }
+            }
+            h.add(u64::from(kind.value()));
+            h.add(u64::from(*number));
+        }
+        NameBody::Created { creator, role, sources } => {
+            h.add(creator.hash());
+            h.add(u64::from(role.value()));
+            names(&mut h, sources);
+        }
+        NameBody::Edge { faces: list } | NameBody::Vertex { around: list } | NameBody::Merged { parts: list } => {
+            names(&mut h, list)
+        }
+        NameBody::Linked { base, link } => {
+            h.add(base.hash());
+            h.add(link.kind as u64);
+            h.add(link.feature.hash());
+            h.add(u64::from(link.key.evidence.tag()));
+            match &link.key.evidence {
+                Evidence::Stored(numbers) => {
+                    h.add(numbers.len() as u64);
+                    for &n in numbers {
+                        h.add(u64::from(n));
+                    }
+                }
+                Evidence::Bounded(bounds) => {
+                    h.add(bounds.len() as u64);
+                    for b in bounds {
+                        h.add(b.entity.hash());
+                        h.add(b.side as u64);
+                    }
+                }
+                Evidence::Around(list) => names(&mut h, list),
+            }
+            h.add(u64::from(link.key.rank));
+            h.add(u64::from(link.key.ambiguous));
+        }
+    }
+    h.finish()
+}
+
+impl PartialEq for Name {
+    /// The same identity: [`Name::cmp`] is `Equal`. The same node is equal at once, different hashes are unequal at
+    /// once. Split groups do not belong to the identity.
+    fn eq(&self, other: &Name) -> bool {
+        self.same_node(other) || (self.hash() == other.hash() && order::compare(self, other) == Ordering::Equal)
+    }
+}
+
+impl Eq for Name {}
+
+impl Ord for Name {
+    /// The structural order: lexicographic over the variant, then its attributes in declaration order (numbers and
+    /// tokens by value, `false` before `true`, an empty `Name?` before a present one, embedded names recursively,
+    /// arrays element by element with the shorter first on an equal start), links by kind, feature and key. Depends
+    /// only on the structure, never on hashes, pointers or IDs.
+    ///
+    /// # Cost
+    /// O(nodes of both names): pairs found equal are remembered, so every pair is compared at most once.
+    fn cmp(&self, other: &Name) -> Ordering {
+        order::compare(self, other)
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Name) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for Name {
+    /// Writes the hash of the node, consistent with `==`: equal names have equal hashes.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0.hash);
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_text())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_numerics::Box3;
+
+    use super::*;
+    use crate::FIRST_NUMBER;
+    use crate::group::SplitGroup;
+    use crate::link::{Bound, Key, LinkKind, RegionSide};
+
+    fn feature(kind: Token, k: u32) -> Name {
+        Name::numbered(None, kind, k)
+    }
+
+    fn entity(sketch: u32, kind: Token, k: u32) -> Name {
+        Name::numbered(Some(feature(Token::Sketch, sketch)), kind, k)
+    }
+
+    fn side(entity: Name) -> Name {
+        Name::created(feature(Token::Extrude, 1), Token::Side, vec![entity])
+    }
+
+    fn piece(base: &Name, by: Name, rank: u32, ambiguous: bool) -> Name {
+        let key = Key {
+            evidence: Evidence::Around(vec![]),
+            rank,
+            ambiguous,
+        };
+        let group = Arc::new(SplitGroup::single(Box3::empty()));
+        Name::linked(
+            base.clone(),
+            Link {
+                kind: LinkKind::Piece,
+                feature: by,
+                key,
+                group: Some(group),
+            },
+        )
+    }
+
+    #[test]
+    fn equal_structure_is_equal_with_equal_hash() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 1));
+        assert!(!a.same_node(&b));
+        assert_eq!(a, b);
+        assert_eq!(a.hash(), b.hash());
+        assert_ne!(a, side(entity(1, Token::Line, 2)));
+    }
+
+    #[test]
+    fn sets_are_sorted_and_deduplicated() {
+        let (l1, l2) = (entity(1, Token::Line, 1), entity(1, Token::Line, 2));
+        let a = Name::created(
+            feature(Token::Extrude, 1),
+            Token::Start,
+            vec![l2.clone(), l1.clone(), l2.clone()],
+        );
+        let b = Name::created(feature(Token::Extrude, 1), Token::Start, vec![l1.clone(), l2.clone()]);
+        assert_eq!(a, b);
+        let edge = Name::edge(vec![l2.clone(), l2.clone()]);
+        let NameBody::Edge { faces } = edge.body() else {
+            panic!("edge")
+        };
+        assert_eq!(faces.len(), 2, "an edge keeps a face twice");
+        assert_eq!(
+            Name::vertex(vec![l2.clone(), l1.clone(), l1.clone()]),
+            Name::vertex(vec![l1, l2])
+        );
+    }
+
+    #[test]
+    fn merged_flattens_its_parts() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 2));
+        let c = side(entity(1, Token::Arc, 1));
+        let ab = Name::merged(vec![a.clone(), b.clone()]);
+        assert_eq!(Name::merged(vec![ab, c.clone()]), Name::merged(vec![a, b, c]));
+    }
+
+    #[test]
+    #[should_panic(expected = "two distinct parts")]
+    fn merging_one_part_is_a_bug() {
+        let a = side(entity(1, Token::Line, 1));
+        Name::merged(vec![a.clone(), a]);
+    }
+
+    #[test]
+    #[should_panic(expected = "one or two faces")]
+    fn an_edge_of_three_faces_is_a_bug() {
+        let a = side(entity(1, Token::Line, 1));
+        Name::edge(vec![a.clone(), a.clone(), a]);
+    }
+
+    #[test]
+    fn edges_and_vertices_of_the_same_faces_differ() {
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        assert_ne!(Name::edge(vec![a.clone(), b.clone()]), Name::vertex(vec![a, b]));
+    }
+
+    #[test]
+    fn order_is_structural() {
+        assert!(feature(Token::Extrude, 1) < feature(Token::Extrude, 2));
+        assert!(
+            feature(Token::Sketch, 9) < feature(Token::Extrude, 1),
+            "by the value of the token first"
+        );
+        assert!(
+            feature(Token::Sketch, 1) < entity(1, Token::Line, 1),
+            "an empty owner first"
+        );
+        assert!(
+            feature(Token::Sketch, 1) < side(entity(1, Token::Line, 1)),
+            "by the variant first"
+        );
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        assert!(
+            Name::edge(vec![a.clone()]) < Name::edge(vec![a.clone(), b.clone()]),
+            "the shorter list first"
+        );
+        let by = feature(Token::Extrude, 2);
+        assert!(piece(&a, by.clone(), 1, false) < piece(&a, by.clone(), 2, false));
+        assert!(piece(&a, by.clone(), 1, false) < piece(&a, by, 1, true));
+        assert_eq!(a.cmp(&a.clone()), Ordering::Equal);
+    }
+
+    #[test]
+    fn order_of_a_deep_shared_history_is_fast() {
+        // Every level uses the level below twice; without remembering equal pairs this would compare 2⁶⁰ paths.
+        let build = || {
+            let mut n = side(entity(1, Token::Line, 1));
+            for _ in 0..60 {
+                n = Name::edge(vec![n.clone(), n]);
+            }
+            n
+        };
+        assert_eq!(build(), build());
+    }
+
+    #[test]
+    fn stem_and_links() {
+        let base = side(entity(1, Token::Circle, 1));
+        let once = piece(&base, feature(Token::Extrude, 2), 1, false);
+        let twice = piece(&once, feature(Token::Extrude, 3), 2, false);
+        assert!(twice.stem().same_node(&base));
+        let features: Vec<Name> = twice.links().iter().map(|l| l.feature.clone()).collect();
+        assert_eq!(features, vec![feature(Token::Extrude, 2), feature(Token::Extrude, 3)]);
+        assert!(base.links().is_empty());
+    }
+
+    #[test]
+    fn root_removes_every_link_and_is_cached() {
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        let edge = Name::edge(vec![piece(&a, feature(Token::Extrude, 2), 1, false), b.clone()]);
+        assert_eq!(edge.root(), Name::edge(vec![a.clone(), b.clone()]));
+        assert!(edge.root().same_node(&edge.root()));
+        let plain = Name::edge(vec![a, b]);
+        assert!(plain.root().same_node(&plain), "a name without links is its own root");
+    }
+
+    #[test]
+    fn root_of_merged_pieces_of_one_face_is_the_face() {
+        let a = side(entity(1, Token::Line, 1));
+        let by = feature(Token::Extrude, 2);
+        let merged = Name::merged(vec![piece(&a, by.clone(), 1, false), piece(&a, by, 2, false)]);
+        assert_eq!(merged.root(), a);
+    }
+
+    #[test]
+    fn roots_of_merged_names() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 2));
+        let c = side(entity(1, Token::Arc, 1));
+        let ab = Name::merged(vec![a.clone(), b.clone()]);
+        let sorted = |mut v: Vec<Name>| {
+            v.sort();
+            v
+        };
+        assert_eq!(ab.roots(), sorted(vec![ab.clone(), a.clone(), b.clone()]));
+        let edge = Name::edge(vec![ab.clone(), c.clone()]);
+        let edges = vec![
+            edge.clone(),
+            Name::edge(vec![a.clone(), c.clone()]),
+            Name::edge(vec![b.clone(), c.clone()]),
+        ];
+        assert_eq!(edge.roots(), sorted(edges));
+        let vertex = Name::vertex(vec![ab, c.clone()]);
+        assert_eq!(
+            vertex.roots(),
+            sorted(vec![vertex.clone(), Name::vertex(vec![a, b, c.clone()])])
+        );
+        assert_eq!(c.roots(), vec![c]);
+    }
+
+    #[test]
+    fn too_many_roots_leave_only_the_root() {
+        let parts: Vec<Name> = (1..=NAME_ROOT_LIMIT as u32)
+            .map(|k| side(entity(1, Token::Line, k)))
+            .collect();
+        let merged = Name::merged(parts);
+        assert_eq!(merged.roots(), vec![merged.clone()]);
+    }
+
+    #[test]
+    fn features_and_the_smallest_sketch() {
+        let line = entity(2, Token::Line, 1);
+        let region = Name::created(feature(Token::Sketch, 5), Token::Region, vec![]);
+        let side = Name::created(feature(Token::Extrude, 3), Token::Side, vec![line, region]);
+        let name = piece(&side, feature(Token::Extrude, 4), 1, false);
+        let expected = vec![
+            feature(Token::Sketch, 2),
+            feature(Token::Sketch, 5),
+            feature(Token::Extrude, 3),
+            feature(Token::Extrude, 4),
+        ];
+        assert_eq!(name.features(), expected);
+        assert_eq!(name.smallest_sketch(), Some(feature(Token::Sketch, 2)));
+        assert_eq!(feature(Token::Extrude, 1).smallest_sketch(), None);
+    }
+
+    #[test]
+    fn ambiguity_is_found_anywhere() {
+        let a = side(entity(1, Token::Line, 1));
+        assert!(!a.is_ambiguous());
+        let ambiguous = piece(&a, feature(Token::Extrude, 2), FIRST_NUMBER, true);
+        assert!(ambiguous.is_ambiguous());
+        assert!(Name::edge(vec![ambiguous, side(entity(1, Token::Line, 2))]).is_ambiguous());
+    }
+
+    #[test]
+    fn text_for_developers() {
+        let circle = entity(1, Token::Circle, 1);
+        let m = side(circle.clone());
+        assert_eq!(m.to_text(), "Extrude 1 · Side(Sketch 1 / Circle 1)");
+        let piece = piece(&m, feature(Token::Extrude, 2), FIRST_NUMBER, false);
+        assert_eq!(
+            piece.to_text(),
+            "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Rank 1›"
+        );
+        let key = Key {
+            evidence: Evidence::bounded(vec![Bound {
+                entity: circle,
+                side: RegionSide::Left,
+            }]),
+            rank: NO_RANK,
+            ambiguous: true,
+        };
+        let link = Link {
+            kind: LinkKind::Twin,
+            feature: feature(Token::Sketch, 1),
+            key,
+            group: None,
+        };
+        let region = Name::linked(Name::created(feature(Token::Sketch, 1), Token::Region, vec![]), link);
+        let text = "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left), Ambiguous›";
+        assert_eq!(region.to_text(), text);
+        assert_eq!(format!("{:?}", feature(Token::Fillet, 2)), "Fillet 2");
+    }
+}

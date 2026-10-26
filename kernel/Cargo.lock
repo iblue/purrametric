@@ -25,6 +25,14 @@ name = "pm-cache"
 version = "0.1.0"
 
 [[package]]
+name = "pm-naming"
+version = "0.1.0"
+dependencies = [
+ "pm-cache",
+ "pm-numerics",
+]
+
+[[package]]
 name = "pm-numerics"
 version = "0.1.0"
 dependencies = [

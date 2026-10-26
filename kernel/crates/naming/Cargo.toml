@@ -1,0 +1,15 @@
+[package]
+name = "pm-naming"
+description = "Names of objects derived from their creation, their order, and how a referenced name relates to a name in a state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-cache = { path = "../cache" }
+pm-numerics = { path = "../numerics" }
+
+[lints]
+workspace = true
