@@ -1067,6 +1067,24 @@ button {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* The fields of the inspector: label above value, both as the kernel writes them. */
+.debug-fields {
+  margin: 0;
+  padding: 0 10px;
+}
+.debug-field {
+  padding: 2px 0;
+}
+.debug-field dt {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.debug-field dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 /* The card at the pointer over a drawn debug value: out of the pointer's way, never in the way of a click. */
 .debug-hover {
   position: absolute;

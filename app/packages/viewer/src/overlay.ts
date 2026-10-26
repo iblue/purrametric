@@ -1,15 +1,29 @@
-// The 2D overlay above the model: the viewer's own markers (dots on emphasized vertices, the points and frames of
-// debug values) and the painters of the UI, each frame, with a projection from world or frame coordinates to the
-// screen. Lines of the model, sketch curves and debug values among them, are drawn by the renderer.
+// The 2D overlay above the model: the viewer's own markers (dots on emphasized vertices, the origin of the world, the
+// points and frames of debug values) and the painters of the UI, each frame, with a projection from world or frame
+// coordinates to the screen. Lines of the model, sketch curves and debug values among them, are drawn by the
+// renderer.
 import type { NameId } from '@purrametric/protocol';
 
-import type { OverlayContext, OverlayPainter, ScreenPoint, Vec3 } from './api';
+import type { AxisLabels, OverlayContext, OverlayPainter, ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
-import { cssColor, SKETCH_STROKE, VERTEX_DOT_RADIUS } from './render/palette';
+import { originAxisEnd, paintOriginMark } from './marks';
+import {
+  AXIS_COLORS,
+  cssColor,
+  ORIGIN_AXIS_PIXELS,
+  ORIGIN_COLOR,
+  SKETCH_STROKE,
+  TRIAD_AXIS_PIXELS,
+  TRIAD_LABEL_FONT,
+  TRIAD_LABEL_GAP,
+  TRIAD_LINE_WIDTH,
+  TRIAD_MARGIN,
+  VERTEX_DOT_RADIUS,
+} from './render/palette';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { PickPoint } from './scene/view-geometry';
 
@@ -22,6 +36,96 @@ export interface OverlayScene {
   readonly debug: DebugGeometry | null;
   /** The world size of one CSS pixel. */
   readonly pixel: number;
+  /** Whether the origin of the world is drawn. */
+  readonly originShown: boolean;
+  /** The labels of the triad's axes x, y and z, in the UI's language, or none to draw them without. */
+  readonly axisLabels: AxisLabels | null;
+}
+
+/** The axes of the world, along which the origin mark points. */
+const WORLD_AXES: readonly Vec3[] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+/** What drawing the triad needs of a 2D context. */
+export type TriadContext = Pick<
+  CanvasRenderingContext2D,
+  | 'save'
+  | 'restore'
+  | 'beginPath'
+  | 'moveTo'
+  | 'lineTo'
+  | 'stroke'
+  | 'fillText'
+  | 'lineWidth'
+  | 'lineCap'
+  | 'font'
+  | 'textAlign'
+  | 'textBaseline'
+  | 'strokeStyle'
+  | 'fillStyle'
+>;
+
+/**
+ * Draws the triad of the world's axes in the bottom left corner of the view, turned with the view: each axis in its
+ * colour, [`TRIAD_AXIS_PIXELS`] long when it lies across the view, with its label beyond its end; the axes farther
+ * from the viewer first, so that the nearer ones cover them.
+ *
+ * # Preconditions
+ * `height` is the height of the overlay in CSS pixels; `pixel` the world size of one CSS pixel.
+ */
+export function paintTriad(
+  context: TriadContext,
+  projection: ScreenProjection,
+  pixel: number,
+  labels: AxisLabels | null,
+  height: number,
+): void {
+  const center = { x: TRIAD_MARGIN + TRIAD_AXIS_PIXELS, y: height - TRIAD_MARGIN - TRIAD_AXIS_PIXELS };
+  const zero = projection.point([0, 0, 0]);
+  const length = TRIAD_AXIS_PIXELS * pixel;
+  const axes = WORLD_AXES.map((axis, index) => {
+    const end = projection.point([axis[0] * length, axis[1] * length, axis[2] * length]);
+    return { index, dx: end.x - zero.x, dy: end.y - zero.y, depth: projection.depth(axis[0], axis[1], axis[2]) };
+  }).toSorted((a, b) => a.depth - b.depth);
+  context.save();
+  context.lineWidth = TRIAD_LINE_WIDTH;
+  context.lineCap = 'round';
+  context.font = TRIAD_LABEL_FONT;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  for (const { index, dx, dy } of axes) {
+    const color = cssColor(AXIS_COLORS[index] ?? AXIS_COLORS[0]);
+    const end = { x: center.x + dx, y: center.y + dy };
+    context.strokeStyle = color;
+    context.beginPath();
+    context.moveTo(center.x, center.y);
+    context.lineTo(end.x, end.y);
+    context.stroke();
+    const label = labels?.[index];
+    if (label !== undefined) {
+      const shown = Math.hypot(dx, dy);
+      const gap = shown === 0 ? 0 : TRIAD_LABEL_GAP / shown;
+      context.fillStyle = color;
+      context.fillText(label, end.x + dx * gap, end.y + dy * gap);
+    }
+  }
+  context.restore();
+}
+
+/** Draws the origin of the world: its three axes with arrows, [`ORIGIN_AXIS_PIXELS`] long across the view. */
+function paintWorldOrigin(overlay: OverlayContext): void {
+  const origin = overlay.project([0, 0, 0]);
+  if (origin === null) {
+    return;
+  }
+  const length = ORIGIN_AXIS_PIXELS * overlay.pixel;
+  const ends = WORLD_AXES.map((axis) => overlay.project([axis[0] * length, axis[1] * length, axis[2] * length]))
+    .map((end) => (end === null ? null : originAxisEnd(origin, end)))
+    .filter((end): end is ScreenPoint => end !== null);
+  paintOriginMark(overlay.context, origin, ends, ORIGIN_COLOR);
 }
 
 /**
@@ -46,10 +150,12 @@ export function overlayContext(
   context: CanvasRenderingContext2D,
   projection: ScreenProjection,
   reach: number,
+  pixel: number,
 ): OverlayContext {
   return {
     context,
     project: (point, frame) => projectForOverlay(projection, reach, point, frame),
+    pixel,
   };
 }
 
@@ -74,7 +180,8 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 }
 
 /**
- * Clears the overlay and draws a frame of it: dots on the emphasized vertices, the markers of the debug values, then
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices, the triad of the axes, the origin of the
+ * world, the markers of the debug values, then
  * the painters in the order they were added, each with its own state of the 2D context, all in CSS pixels
  * (`pixelRatio` device pixels each).
  *
@@ -104,6 +211,10 @@ export function paintOverlay(
     context.fill();
   }
   context.restore();
+  paintTriad(context, projection, scene.pixel, scene.axisLabels, context.canvas.height / pixelRatio);
+  if (scene.originShown) {
+    paintWorldOrigin(overlay);
+  }
   if (scene.debug !== null) {
     paintDebugMarkers(context, projection, scene.pixel, scene.debug);
   }

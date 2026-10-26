@@ -85,6 +85,14 @@ pub enum SketchOp {
         /// Its new value, in millimetres or radians as the constraint measures.
         value: f64,
     },
+    /// Place the label of a dimension; the geometry does not change.
+    SetLabel {
+        /// The dimension.
+        constraint: SketchRef,
+        /// The offset of the label from the anchor of the dimension (see [`DimensionView::anchor`]), in the sketch's
+        /// coordinates.
+        label: [f64; 2],
+    },
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
@@ -306,6 +314,8 @@ pub enum ConstraintSpec<R> {
         line_b: R,
         /// The angle in radians.
         value: f64,
+        /// Whether it is the angle to the reverse direction of `line_b`: the other pair of sectors between the lines.
+        supplementary: bool,
     },
     /// The radius of a circle or arc.
     Radius {
@@ -339,8 +349,11 @@ pub struct SketchView {
     pub feature: NameId,
     /// The sketch's coordinate system in world coordinates.
     pub frame: FrameView,
-    /// All points, solved.
+    /// All points, solved, the origin among them.
     pub points: Vec<SketchPointView>,
+    /// The origin: the point (0, 0) of the sketch, fixed there. The UI draws it as the origin, not as a point, and
+    /// offers no drag or deletion of it; it snaps to it and constrains it as any point.
+    pub origin: NameId,
     /// All entities.
     pub entities: Vec<SketchEntityView>,
     /// All constraints.
@@ -412,6 +425,73 @@ pub struct SketchConstraintView {
     pub name: NameId,
     /// What it constrains.
     pub constraint: ConstraintSpec<NameId>,
+    /// What it measures and where it lies, if it is a dimension.
+    pub dimension: Option<DimensionView>,
+}
+
+/// A dimension as the solved sketch has it, in the sketch's coordinates: what the UI draws it from, without computing
+/// geometry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DimensionView {
+    /// The value of its quantity now, in millimetres or radians: its value once solved.
+    pub value: f64,
+    /// Where it lies.
+    pub geometry: DimensionGeometryView,
+    /// The point its label is placed relative to: the middle of a distance, the centre of a circle, the vertex of an
+    /// angle.
+    pub anchor: [f64; 2],
+    /// Where the user put its label, as the offset from `anchor`; none until placed.
+    pub label: Option<[f64; 2]>,
+}
+
+/// Where a dimension lies, in the sketch's coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum DimensionGeometryView {
+    /// A distance between `a` and `b`: along `axis` (the unit x or y axis) for a horizontal or vertical distance,
+    /// along a to b without one. For a distance from a line, `b` is the foot of `a` on it.
+    Linear {
+        /// The first point.
+        a: [f64; 2],
+        /// The second point.
+        b: [f64; 2],
+        /// The axis, if not along a to b.
+        axis: Option<[f64; 2]>,
+    },
+    /// The radius or diameter of a circle or an arc.
+    Radial {
+        /// The centre.
+        center: [f64; 2],
+        /// The radius.
+        radius: f64,
+        /// Whether it is the diameter.
+        diameter: bool,
+    },
+    /// An angle at `vertex` from the unit direction `from`, turning by `sweep` (counterclockwise if positive); the
+    /// opposite sector, from the reverse of `from`, has the same angle.
+    Angular {
+        /// The vertex.
+        vertex: [f64; 2],
+        /// The direction the sector starts at.
+        from: [f64; 2],
+        /// The signed angle of the sector, in radians.
+        sweep: f64,
+    },
+}
+
+/// A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the value
+/// it measures now, so that adding it changes no geometry, and where it lies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DimensionCandidate {
+    /// The dimension.
+    pub constraint: ConstraintSpec<NameId>,
+    /// What it measures and where it lies.
+    pub dimension: DimensionView,
 }
 
 /// A region of a sketch: an area bounded by its entities.

@@ -4,6 +4,7 @@
 import type { BasePlaneView, DebugValue, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
+  AxisLabels,
   CreateViewer,
   EmphasisSet,
   OverlayPainter,
@@ -98,6 +99,8 @@ class ViewerImpl implements Viewer {
   private debugBuffers: DebugBuffers | null = null;
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
+  private originShown = true;
+  private axisLabels: AxisLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
   private animation: CameraAnimation | null = null;
   private viewport: Viewport = { width: 1, height: 1 };
@@ -127,6 +130,16 @@ class ViewerImpl implements Viewer {
 
   applyModelView(view: Revived<ModelView>): void {
     this.scene.applyModelView(view);
+    this.requestRender();
+  }
+
+  setAxisLabels(labels: AxisLabels): void {
+    this.axisLabels = labels;
+    this.requestRender();
+  }
+
+  setOriginShown(shown: boolean): void {
+    this.originShown = shown;
     this.requestRender();
   }
 
@@ -376,15 +389,18 @@ class ViewerImpl implements Viewer {
     });
 
     const projection = new ScreenProjection(pose, this.viewport);
+    const pixel = pixelSize(pose, this.viewport);
     paintOverlay(
-      overlayContext(this.overlay, projection, reach),
+      overlayContext(this.overlay, projection, reach, pixel),
       this.pixelRatio,
       projection,
       {
         vertices: activeGeometry.vertices,
         codeOf: (name) => this.scene.codeOfName(name),
         debug: this.scene.debug,
-        pixel: pixelSize(pose, this.viewport),
+        pixel,
+        originShown: this.originShown,
+        axisLabels: this.axisLabels,
       },
       this.painters,
     );

@@ -14,6 +14,10 @@ positions: F32Buffer, } | { "type": "polyline",
 /**
  * The points.
  */
+positions: F32Buffer, } | { "type": "segments", 
+/**
+ * The points.
+ */
 positions: F32Buffer, } | { "type": "triangles", 
 /**
  * The points: `x, y, z` per point.

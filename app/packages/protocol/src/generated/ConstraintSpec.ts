@@ -188,7 +188,11 @@ lineB: R,
 /**
  * The angle in radians.
  */
-value: number, } | { "type": "radius", 
+value: number, 
+/**
+ * Whether it is the angle to the reverse direction of `line_b`: the other pair of sectors between the lines.
+ */
+supplementary: boolean, } | { "type": "radius", 
 /**
  * The circle or arc.
  */

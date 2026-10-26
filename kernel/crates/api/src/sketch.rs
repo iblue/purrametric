@@ -15,12 +15,13 @@ use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::model::{SketchCurveView, SketchDisplay};
 use pm_protocol::sketch::{
-    ConstraintSpec, EntitySpec, FrameView, RegionView, SketchConstraintView, SketchEntityView, SketchOp,
-    SketchPointView, SketchRef as WireRef, SketchView,
+    ConstraintSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView,
+    SketchConstraintView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchView,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, EntityGeometry, EntityId, GeometricConstraint as G, LineEntity, PointEntity,
-    Region, Sketch, SketchEdit, SketchLoop, SketchRef, ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, DimensionGeometry, EntityGeometry, EntityId, GeometricConstraint as G,
+    LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchLoop, SketchRef,
+    ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -76,9 +77,76 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable) -> Result<Vec<SketchEdi
                 constraint: r(constraint)?,
                 value: *value,
             },
+            SketchOp::SetLabel { constraint, label } => {
+                if !label.iter().all(|c| c.is_finite()) {
+                    return Err(Refusal::BadRequest(format!("a label at {label:?}")));
+                }
+                SketchEdit::SetLabel {
+                    constraint: r(constraint)?,
+                    label: Vec2::new(label[0], label[1]),
+                }
+            }
         });
     }
     Ok(edits)
+}
+
+/// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed.
+pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec2>) -> DimensionView {
+    let xy = |v: Vec2| [v.x, v.y];
+    let geometry = match measured.geometry {
+        DimensionGeometry::Linear { a, b, axis } => DimensionGeometryView::Linear {
+            a: xy(a),
+            b: xy(b),
+            axis: axis.map(xy),
+        },
+        DimensionGeometry::Radial {
+            center,
+            radius,
+            diameter,
+        } => DimensionGeometryView::Radial {
+            center: xy(center),
+            radius,
+            diameter,
+        },
+        DimensionGeometry::Angular { vertex, from, sweep } => DimensionGeometryView::Angular {
+            vertex: xy(vertex),
+            from: xy(from),
+            sweep,
+        },
+    };
+    DimensionView {
+        value: measured.value,
+        geometry,
+        anchor: xy(measured.geometry.anchor()),
+        label: label.map(xy),
+    }
+}
+
+/// The dimensions a selection of the open sketch allows, measured, on the session's names.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch.
+///
+/// # Cost
+/// O(1) per candidate.
+pub fn dimension_candidates(
+    sketch: &Sketch,
+    picks: &[NameId],
+    names: &mut NameTable,
+) -> Result<Vec<DimensionCandidate>, Refusal> {
+    let picked = picks.iter().map(|&p| known(p, names)).collect::<Result<Vec<_>, _>>()?;
+    let candidates = sketch
+        .dimension_candidates(&picked)
+        .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
+    Ok(candidates
+        .iter()
+        .map(|c| DimensionCandidate {
+            constraint: constraint_spec(&c.constraint, |n| names.id(n))
+                .expect("the protocol expresses every dimension"),
+            dimension: dimension_view(&c.measured, None),
+        })
+        .collect())
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions and
@@ -93,7 +161,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         SketchOp::RemoveConstraint { .. }
         | SketchOp::RemoveEntity { .. }
         | SketchOp::MergePoints { .. }
-        | SketchOp::SetValue { .. } => Some(0),
+        | SketchOp::SetValue { .. }
+        | SketchOp::SetLabel { .. } => Some(0),
         SketchOp::Split { .. } | SketchOp::Trim { .. } => None,
     }
 }
@@ -262,10 +331,16 @@ fn constraint_of<R, Q: Clone, X>(
             b: r(b)?,
             value: *value,
         }),
-        S::Angle { line_a, line_b, value } => Constraint::Value(V::Angle {
+        S::Angle {
+            line_a,
+            line_b,
+            value,
+            supplementary,
+        } => Constraint::Value(V::Angle {
             line_a: r(line_a)?,
             line_b: r(line_b)?,
             value: *value,
+            supplementary: *supplementary,
         }),
         S::Radius { circle, value } => Constraint::Value(V::Radius {
             circle: r(circle)?,
@@ -356,10 +431,16 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 b: r(b),
                 value: *value,
             },
-            V::Angle { line_a, line_b, value } => S::Angle {
+            V::Angle {
+                line_a,
+                line_b,
+                value,
+                supplementary,
+            } => S::Angle {
                 line_a: r(line_a),
                 line_b: r(line_b),
                 value: *value,
+                supplementary: *supplementary,
             },
             V::Radius { circle, value } => S::Radius {
                 circle: r(circle),
@@ -453,6 +534,7 @@ pub fn sketch_view(
             name: names.id(&c.name),
             constraint: constraint_spec(&sketch.named_constraint(id), |n| names.id(n))
                 .expect("the protocol expresses every constraint of a sketch of the session"),
+            dimension: sketch.measure(id).map(|m| dimension_view(&m, c.label)),
         })
         .collect();
     // Regions that cannot be formed (e.g. curves touching to second order) leave no area a feature could use.
@@ -464,6 +546,7 @@ pub fn sketch_view(
         feature: parts.feature,
         frame: frame_view(sketch.frame()),
         points,
+        origin: names.id(&sketch.point(sketch.origin()).name),
         entities,
         constraints,
         regions,
@@ -719,6 +802,7 @@ mod tests {
             line_a: 1,
             line_b: 2,
             value: 0.5,
+            supplementary: true,
         });
         let spec = constraint_spec(&c, |&n| n).expect("expressible");
         assert_eq!(constraint_of(&spec, |&n| Ok::<u32, ()>(n)), Ok(c));

@@ -75,4 +75,13 @@ constraint: SketchRef,
 /**
  * Its new value, in millimetres or radians as the constraint measures.
  */
-value: number, };
+value: number, } | { "type": "setLabel", 
+/**
+ * The dimension.
+ */
+constraint: SketchRef, 
+/**
+ * The offset of the label from the anchor of the dimension (see [`DimensionView::anchor`]), in the sketch's
+ * coordinates.
+ */
+label: [number, number], };

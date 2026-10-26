@@ -3,22 +3,24 @@
 
 use std::sync::{Arc, Mutex};
 
+use pm_arena::Id;
 use pm_errors::Bug;
-use pm_features::{BugSink, Feature, FeatureFailure, Part, SketchFeature, SketchPlacement};
+use pm_features::{BugSink, Feature, FeatureFailure, Located, Part, SketchFeature, SketchPlacement};
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::part::{FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
-use pm_trace::{Clock, TraceLevel, TraceSink};
+use pm_trace::{Clock, TopologyKind, TraceLevel, TraceObject, TraceSink};
 use serde::Deserialize;
 
+use crate::debug::inspection;
 use crate::errors::{Refusal, error_view, request_error};
 use crate::features::{Input, apply_edit, base_plane_views, feature_at, part_view};
 use crate::file::{read_part, write_part};
 use crate::names::NameTable;
-use crate::sketch::{SketchViewParts, inexpressible, known, sketch_edits, sketch_view};
+use crate::sketch::{SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view};
 use crate::views::ViewCache;
 
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
@@ -369,6 +371,20 @@ impl SessionState {
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, Vec::new(), writer))
             }
+            RequestBody::DragSketchEntity { entity, grab, target } => {
+                let entity = known(*entity, &self.names)?;
+                let open = self.open()?;
+                let point = |p: &[f64; 3]| pm_numerics::Vec3::new(p[0], p[1], p[2]);
+                // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
+                let pulls = open
+                    .history
+                    .current()
+                    .entity_pulls(&entity, point(grab), point(target))
+                    .map_err(Refusal::Sketch)?;
+                let dragged = open.shown().drag_pulls(&pulls).map_err(Refusal::Sketch)?;
+                open.dragged = Some(dragged);
+                Ok(self.sketch_body(&[], false, Vec::new(), writer))
+            }
             RequestBody::EndDrag => {
                 let open = self.open()?;
                 if let Some(dragged) = open.dragged.take() {
@@ -394,6 +410,14 @@ impl SessionState {
                 Ok(self.sketch_body(&[], true, Vec::new(), writer))
             }
             RequestBody::FinishSketch => self.finish_sketch(writer),
+            RequestBody::Inspect { object } => self.inspect(*object, writer),
+            RequestBody::DimensionCandidates { picks } => {
+                let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let shown = open.shown().clone();
+                Ok(ReplyBody::DimensionCandidates {
+                    candidates: dimension_candidates(&shown, picks, &mut self.names)?,
+                })
+            }
             RequestBody::CancelSketch => {
                 self.open()?;
                 self.sketch = None;
@@ -403,6 +427,24 @@ impl SessionState {
                 })
             }
         }
+    }
+
+    /// What the kernel knows about a face, an edge or a vertex of the state the main view shows.
+    fn inspect(&self, object: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
+        let name = known(object, &self.names)?;
+        let state = self.history.current().part.current();
+        let located = state
+            .locate(&name)
+            .ok_or_else(|| Refusal::BadRequest(format!("{} is not in the state shown", name.to_text())))?;
+        let traced = match located {
+            Located::Face(f) => TraceObject::new(TopologyKind::Face, f.index()),
+            Located::Edge(e) => TraceObject::new(TopologyKind::Edge, e.index()),
+            Located::Vertex(v) => TraceObject::new(TopologyKind::Vertex, v.index()),
+            _ => return Err(Refusal::Unsupported("Inspect.Kind")),
+        };
+        let inspection =
+            inspection(state.world(), traced, writer).expect("an object the state locates is an object of its world");
+        Ok(ReplyBody::Inspection { inspection })
     }
 
     /// Refuses a change of the part while a sketch is open: the sketch belongs to a feature of the part.

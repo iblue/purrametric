@@ -6,7 +6,7 @@ import type { NameId } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { inBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
+import { inBox, nearest, nearestCurve, nearestOnSegment, type ScreenIndex } from './screen-index';
 
 /**
  * How close in pixels the pointer must come to a point or the middle of a line to snap to it: about the size of a
@@ -113,7 +113,8 @@ function infer(at: ScreenPoint, free: SketchPosition, anchor: SketchPosition | n
 }
 
 /**
- * What lies under a screen position: a label, else a point, else a curve.
+ * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
+ * on it would cover), else a curve.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch).
@@ -126,6 +127,10 @@ export function hitTest(at: ScreenPoint, index: ScreenIndex, toSketch: ToSketch)
   const point = nearest(index.points, at, SNAP_PX);
   if (point) {
     return { kind: 'point', name: point.name };
+  }
+  const { origin } = index;
+  if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_SNAP_PX)) {
+    return { kind: 'point', name: origin.name };
   }
   const curve = nearestCurve(index, at, CURVE_SNAP_PX);
   const position = curve && toSketch(curve.point);

@@ -67,6 +67,18 @@ describe('assembleDebugGeometry', () => {
     expect(debug.bounds).toEqual({ min: [0, 0, -2], max: [0, 0, 0] });
   });
 
+  it('draws every segment of a shape of segments as a polyline of its two points', () => {
+    const positions = Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2, 0]);
+    const debug = assembleDebugGeometry([
+      debugValue('the tessellation of a face', [{ object: null, geometry: { type: 'segments', positions } }]),
+    ]);
+    expect(debug.polylines.map((p) => Array.from(p.points))).toEqual([
+      [0, 0, 0, 1, 0, 0],
+      [0, 1, 0, 0, 2, 0],
+    ]);
+    expect(debug.layers[0]?.segmentCount).toBe(2);
+  });
+
   it('assembles no values to nothing', () => {
     const debug = assembleDebugGeometry([]);
     expect(debug.meshes).toEqual([]);

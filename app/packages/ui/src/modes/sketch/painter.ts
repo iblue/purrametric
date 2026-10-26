@@ -1,13 +1,22 @@
-// Draws the open sketch on the viewer's overlay: regions, entities, points, the labels of constraints and dimensions,
-// and the preview of the active tool. Drawing projects everything onto the screen, so the painter records the
+// Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the labels
+// of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the screen, so the painter records the
 // projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
+import { ORIGIN_AXIS_PIXELS, ORIGIN_COLOR, originAxisEnd, paintOriginMark } from '@purrametric/viewer';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
+import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
-import type { ScreenCurve, ScreenIndex, ScreenLabel, ScreenMidpoint, ScreenSketchPoint } from './screen-index';
+import type {
+  ScreenCurve,
+  ScreenIndex,
+  ScreenLabel,
+  ScreenMidpoint,
+  ScreenOrigin,
+  ScreenSketchPoint,
+} from './screen-index';
 import type { Inference } from './snap';
 import type { PreviewArc, ToolPreview } from './tools';
 
@@ -70,6 +79,11 @@ export interface SketchPaint {
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
   readonly labels: SketchLabels;
+  /**
+   * Whether the sketch's origin is drawn (its x and y axes from (0, 0), in the colours of hover and selection when
+   * it is hovered or selected) and can be hit and snapped to; hidden, it is neither.
+   */
+  readonly originShown: boolean;
 }
 
 /**
@@ -89,6 +103,17 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   context.lineCap = 'round';
   context.lineJoin = 'round';
   drawRegions(context, paint.sketch, project);
+  const origin = paint.sketch.origin;
+  let originMark: ScreenOrigin | null = null;
+  if (paint.originShown) {
+    const emphasized = paint.selection.has(origin) || paint.preview.picked.includes(origin);
+    originMark = drawOrigin(
+      overlay,
+      project,
+      origin,
+      origin === paint.hover ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
+    );
+  }
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const positions = new Map(paint.sketch.points.map((point) => [point.name, point.position]));
@@ -127,10 +152,13 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const points: ScreenSketchPoint[] = [];
   for (const point of paint.sketch.points) {
     const at = project(point.position);
-    if (!at) {
+    if (!at || (point.name === origin && !paint.originShown)) {
       continue;
     }
     points.push({ name: point.name, screen: at, position: point.position });
+    if (point.name === origin) {
+      continue;
+    }
     const emphasized = paint.selection.has(point.name) || paint.preview.picked.includes(point.name);
     const color =
       point.name === paint.hover
@@ -145,7 +173,36 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   }
   const screenOf = anchorOnScreen(points, curves);
   const labels: ScreenLabel[] = [];
+  const moved = paint.preview.movedLabel;
   for (const constraint of paint.sketch.constraints) {
+    const { dimension } = constraint;
+    if (dimension && isDimension(constraint.constraint)) {
+      const hovered = constraint.name === paint.hover;
+      const selected = paint.selection.has(constraint.name);
+      const label: SketchPosition | null =
+        moved?.constraint === constraint.name
+          ? moved.label
+          : dimension.label && [dimension.anchor[0] + dimension.label[0], dimension.anchor[1] + dimension.label[1], 0];
+      const box = paintDimension(context, project, overlay.pixel, {
+        dimension,
+        text: paint.labels.dimension(constraint.constraint),
+        label,
+        color: conflicting.has(constraint.name)
+          ? DIMENSION_COLORS.conflict
+          : hovered
+            ? DIMENSION_COLORS.hover
+            : selected
+              ? DIMENSION_COLORS.selected
+              : DIMENSION_COLORS.normal,
+        selected,
+        outlined: hovered || selected,
+        opposite: constraint.constraint.type === 'angle',
+      });
+      if (box) {
+        labels.push({ constraint: constraint.name, box });
+      }
+      continue;
+    }
     const text = isDimension(constraint.constraint)
       ? paint.labels.dimension(constraint.constraint)
       : paint.labels.glyph(constraint.constraint);
@@ -161,11 +218,40 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color) });
   }
   drawPreview(context, paint.preview, project, paint.labels);
+  const placing = paint.preview.dimension;
+  if (placing && isDimension(placing.candidate.constraint)) {
+    paintDimension(context, project, overlay.pixel, {
+      dimension: placing.candidate.dimension,
+      text: paint.labels.dimension(placing.candidate.constraint),
+      label: placing.label,
+      color: DIMENSION_COLORS.preview,
+      selected: false,
+      outlined: true,
+      opposite: placing.candidate.constraint.type === 'angle',
+    });
+  }
   context.restore();
-  return { points, curves, midpoints, labels };
+  return { points, curves, midpoints, labels, origin: originMark };
 }
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
+
+/**
+ * Draws the sketch's origin in `color`: its x and y axes from (0, 0), as the viewer draws the origin of the world, and
+ * returns its mark on the screen.
+ */
+function drawOrigin(overlay: OverlayContext, project: Project, name: NameId, color: string): ScreenOrigin | null {
+  const origin = project([0, 0, 0]);
+  if (!origin) {
+    return null;
+  }
+  const length = ORIGIN_AXIS_PIXELS * overlay.pixel;
+  const ends = [project([length, 0, 0]), project([0, length, 0])]
+    .map((end) => (end === null ? null : originAxisEnd(origin, end)))
+    .filter((end): end is ScreenPoint => end !== null);
+  paintOriginMark(overlay.context, origin, ends, color);
+  return { name, screen: origin, ends };
+}
 
 function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchView>, project: Project): void {
   context.fillStyle = SKETCH_COLORS.region;

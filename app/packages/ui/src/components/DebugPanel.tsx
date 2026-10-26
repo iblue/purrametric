@@ -18,23 +18,12 @@ import { debugCssColor } from '@purrametric/viewer';
 
 import { useDebugState, useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
+import { Inspector } from './Inspector';
+import { nameKeys } from './name-keys';
 
 /** A path as shown: relative to the kernel's directory where it lies inside, else as gdb names it. */
 export function shownPath(path: string, kernel: string | null): string {
   return kernel !== null && path.startsWith(`${kernel}/`) ? path.slice(kernel.length + 1) : path;
-}
-
-/**
- * Keys for rows by their names, which stay from one stop to the next: the name, and for a name that occurs again (a
- * shadowed variable, two scopes of registers) how often it occurred before.
- */
-export function nameKeys(names: readonly string[]): string[] {
-  const seen = new Map<string, number>();
-  return names.map((name) => {
-    const before = seen.get(name) ?? 0;
-    seen.set(name, before + 1);
-    return `${name}#${String(before)}`;
-  });
 }
 
 /** The line of status: where the kernel stands, and the last refusal of gdb. */
@@ -313,6 +302,7 @@ export function DebugPanel() {
           <Drawn state={state} />
         </div>
       )}
+      <Inspector />
     </div>
   );
 }

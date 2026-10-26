@@ -1,18 +1,19 @@
-// The editor of a dimension's value, at the place the user clicked: Enter adds the dimension (or changes the value
-// of an existing one, which keeps its name), Escape drops it.
+// The editor of a dimension's value, at the place the user clicked: it takes a number or an expression with units (see
+// `evaluateExpression`), checked as it is typed; Enter, the button, or leaving the field applies a valid value (a new
+// dimension, or the value of an existing one, which keeps its name), Escape drops it.
 import type { Op } from '@purrametric/store';
 import { useState } from 'react';
 
 import { useTranslate, useUi, useUiContext } from '../context';
-import { parseNumber } from '../features/fields';
+import { evaluateExpression } from '../features/expression';
 import { formatNumber } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionOps, displayValue, wireValue } from '../modes/sketch/dimensions';
 import type { DimensionEditing } from '../ui-store';
 
-/** The batch that applies an entered value, or none if the text is not a positive number. */
+/** The batch that applies an entered value, or none if the text is no expression of a positive value. */
 export function dimensionBatch(draft: DimensionDraft, text: string): readonly Op[] | null {
-  const entered = parseNumber(text);
+  const entered = evaluateExpression(text, draft.unit);
   if (entered === null || entered <= 0) {
     return null;
   }
@@ -43,6 +44,7 @@ function Editor({ editing }: { readonly editing: DimensionEditing }) {
         inputMode="decimal"
         value={text}
         onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             commit();

@@ -1,0 +1,38 @@
+// The inspector of the Debug tab: what the kernel knows about the selected face, edge or vertex of the model (its
+// fields as the kernel writes them), while the 3D view shows the object with its tessellation. It asks the kernel when
+// the selection changes (the store asks anew when the part changes), and ends when it closes. The fields are shown as they come, for
+// developers (see the rules of the debug tools).
+import { useEffect } from 'react';
+
+import { useAppState, useTranslate, useUiContext } from '../context';
+import { nameKeys } from './name-keys';
+
+/** The inspector. */
+export function Inspector() {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  const selected = useAppState((state) => (state.selection.length === 1 ? (state.selection[0] ?? null) : null));
+  const inspection = useAppState((state) => state.inspection);
+  const keys = nameKeys(inspection?.value.fields.map((f) => f.label) ?? []);
+  useEffect(() => {
+    void app.actions.inspect(selected);
+  }, [app, selected]);
+  useEffect(() => () => void app.actions.inspect(null), [app]);
+  return (
+    <section className="debug-section">
+      <h3 className="debug-heading">{t('debug.inspector')}</h3>
+      {inspection === null ? (
+        <div className="debug-empty">{t('debug.inspectHint')}</div>
+      ) : (
+        <dl className="debug-fields">
+          {inspection.value.fields.map((field, index) => (
+            <div key={keys[index]} className="debug-field">
+              <dt>{field.label}</dt>
+              <dd>{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}

@@ -14,8 +14,14 @@ import {
   resolveEmphasis,
 } from './emphasis';
 import { dragZoomFactor, gestureFor, wheelZoomFactor } from './navigation';
-import { projectForOverlay } from './overlay';
-import { DEBUG_ARROW_HEAD_ANGLE, DEBUG_ARROW_HEAD_PIXELS } from './render/palette';
+import { paintTriad, projectForOverlay, type TriadContext } from './overlay';
+import {
+  DEBUG_ARROW_HEAD_ANGLE,
+  DEBUG_ARROW_HEAD_PIXELS,
+  TRIAD_AXIS_PIXELS,
+  TRIAD_LABEL_GAP,
+  TRIAD_MARGIN,
+} from './render/palette';
 import { drawingBufferSize, fitDrawingBuffer } from './viewer';
 
 const NONE = { ctrl: false, shift: false, alt: false };
@@ -93,6 +99,55 @@ describe('projectForOverlay', () => {
   it('gives none for points behind the camera', () => {
     expect(projectForOverlay(projection, reach, [0, 0, reach * 2])).toBeNull();
     expect(projectForOverlay(projection, reach, [0, 0, -reach * 2])).not.toBeNull();
+  });
+});
+
+/** A context that records the lines it strokes and the texts it writes. */
+function triadRecorder() {
+  const lines: [ScreenPoint, ScreenPoint][] = [];
+  const texts: [string, ScreenPoint][] = [];
+  let start: ScreenPoint = { x: 0, y: 0 };
+  let end: ScreenPoint = start;
+  const context: TriadContext = {
+    save: () => undefined,
+    restore: () => undefined,
+    beginPath: () => undefined,
+    moveTo: (x, y) => {
+      start = { x, y };
+    },
+    lineTo: (x, y) => {
+      end = { x, y };
+    },
+    stroke: () => lines.push([start, end]),
+    fillText: (text, x, y) => texts.push([text, { x, y }]),
+    lineWidth: 1,
+    lineCap: 'butt',
+    font: '',
+    textAlign: 'start',
+    textBaseline: 'alphabetic',
+    strokeStyle: '',
+    fillStyle: '',
+  };
+  return { context, lines, texts };
+}
+
+describe('paintTriad', () => {
+  it('draws the axes from the corner turned with the view, the one towards the viewer last', () => {
+    const viewport: Viewport = { width: 200, height: 100 };
+    const pose: CameraPose = { orientation: standardOrientation('top'), target: [5, 5, 5], height: 10 };
+    const { context, lines, texts } = triadRecorder();
+    // Seen from the top: x to the right, y up the screen, z towards the viewer, seen end-on.
+    paintTriad(context, new ScreenProjection(pose, viewport), 10 / 100, ['X', 'Y', 'Z'], 100);
+    const center = { x: TRIAD_MARGIN + TRIAD_AXIS_PIXELS, y: 100 - TRIAD_MARGIN - TRIAD_AXIS_PIXELS };
+    const ends = lines.map(([, e]) => [e.x - center.x, e.y - center.y].map((v) => Math.round(v * 1e6) / 1e6));
+    expect(ends).toEqual([
+      [TRIAD_AXIS_PIXELS, 0],
+      [0, -TRIAD_AXIS_PIXELS],
+      [0, 0],
+    ]);
+    expect(texts.map(([text]) => text)).toEqual(['X', 'Y', 'Z']);
+    const x = texts[0]?.[1];
+    expect(x?.x).toBeCloseTo(center.x + TRIAD_AXIS_PIXELS + TRIAD_LABEL_GAP, 9);
   });
 });
 

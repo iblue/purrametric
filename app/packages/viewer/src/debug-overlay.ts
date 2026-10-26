@@ -9,7 +9,7 @@ import {
   cssColor,
   DEBUG_ARROW_HEAD_ANGLE,
   DEBUG_ARROW_HEAD_PIXELS,
-  DEBUG_AXIS_COLORS,
+  AXIS_COLORS,
   DEBUG_AXIS_PIXELS,
   DEBUG_POINT_RADIUS,
   DEBUG_STROKE_WIDTH,
@@ -64,9 +64,9 @@ export function paintDebugMarkers(
   for (const { frame } of debug.frames) {
     const origin = projection.point(frame.origin);
     const axes: readonly (readonly [Vec3, Vec3])[] = [
-      [frame.x, DEBUG_AXIS_COLORS[0]],
-      [frame.y, DEBUG_AXIS_COLORS[1]],
-      [frame.z, DEBUG_AXIS_COLORS[2]],
+      [frame.x, AXIS_COLORS[0]],
+      [frame.y, AXIS_COLORS[1]],
+      [frame.z, AXIS_COLORS[2]],
     ];
     for (const [axis, color] of axes) {
       const end = projection.point(addScaled(frame.origin, axis, axisLength));

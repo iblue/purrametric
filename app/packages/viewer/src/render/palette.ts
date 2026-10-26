@@ -184,8 +184,41 @@ export const DEBUG_ARROW_HEAD_PIXELS = 5 * DEBUG_STROKE_WIDTH;
 /** The angle between the shaft of a debug arrow and each stroke of its head, in rad: 30°, as in technical drawings. */
 export const DEBUG_ARROW_HEAD_ANGLE = Math.PI / 6;
 
-/** The colours of the x, y and z axes of a debug frame: red, green and blue, as common in CAD. */
-export const DEBUG_AXIS_COLORS: readonly [Vec3, Vec3, Vec3] = [rgb(0xe53935), rgb(0x43a047), rgb(0x1e88e5)];
+/** The colour of the origin, of the world and of a sketch: red, so that it stands out from model and sketch. */
+export const ORIGIN_COLOR = '#d1242f';
+
+/** The length of an axis of the origin on the screen, in CSS pixels, when it lies across the view. */
+export const ORIGIN_AXIS_PIXELS = 26;
+
+/** The width of the axes of the origin, in CSS pixels: as wide as a sketch curve. */
+export const ORIGIN_LINE_WIDTH = 1.5;
+
+/** The radius of the dot on the origin, in CSS pixels: smaller than the dot of an emphasized vertex, which shows over it. */
+export const ORIGIN_DOT_RADIUS = 2.5;
+
+/** The length of a filled arrowhead (of the origin's axes and of dimensions), in CSS pixels. */
+export const ARROW_HEAD_LENGTH = 9;
+
+/** Half the width of a filled arrowhead at its base, in CSS pixels: a slender head, about 20° to each side. */
+export const ARROW_HEAD_HALF_WIDTH = 3.2;
+
+/** The colours of the x, y and z axes, of a debug frame and of the axis triad: red, green and blue, as common in CAD. */
+export const AXIS_COLORS: readonly [Vec3, Vec3, Vec3] = [rgb(0xe53935), rgb(0x43a047), rgb(0x1e88e5)];
+
+/** The length of an axis of the triad in the corner of the view, in CSS pixels, when it lies across the view. */
+export const TRIAD_AXIS_PIXELS = 28;
+
+/** The distance of the triad's axes from the left and bottom edge of the view, in CSS pixels: room for the labels. */
+export const TRIAD_MARGIN = 18;
+
+/** The width of the axes of the triad, in CSS pixels. */
+export const TRIAD_LINE_WIDTH = 2;
+
+/** The font of the labels of the triad's axes. */
+export const TRIAD_LABEL_FONT = 'bold 11px system-ui, sans-serif';
+
+/** How far beyond the end of an axis of the triad its label sits, in CSS pixels. */
+export const TRIAD_LABEL_GAP = 8;
 
 /** The largest value of a CSS colour channel. */
 const CSS_CHANNEL_MAX = 255;

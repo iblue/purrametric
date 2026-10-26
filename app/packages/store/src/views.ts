@@ -72,6 +72,25 @@ export function bodyOfFace(view: ComposedView, face: NameId): NameId | null {
 }
 
 /**
+ * Whether a name is a face, an edge or a vertex of the view: an object of the kernel's world, as an inspector asks
+ * about.
+ *
+ * # Cost
+ * O(1) for a face, else O(edges and vertices of the meshes of the view).
+ */
+export function isTopologyOf(view: ComposedView, name: NameId): boolean {
+  if (view.faces.has(name)) {
+    return true;
+  }
+  for (const mesh of view.faces.values()) {
+    if (mesh.edges.some((e) => e.edge === name) || mesh.vertices.some((v) => v.vertex === name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The sketch feature that owns a region of the view, or none if the name is no region of a sketch in it.
  *
  * # Cost

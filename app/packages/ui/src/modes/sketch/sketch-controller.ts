@@ -85,6 +85,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         case 'drag':
           void app.actions.dragPoint(effect.point, effect.target);
           break;
+        case 'dragEntity':
+          void app.actions.dragEntity(effect.entity, effect.grab, effect.target);
+          break;
         case 'endDrag':
           void app.actions.endDrag();
           break;
@@ -93,6 +96,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           break;
         case 'dimension':
           ui.setState({ dimension: { draft: effect.draft, at: effect.at } });
+          break;
+        case 'measure':
+          measure(effect.picks);
           break;
         case 'exitTool':
           ui.setState({ sketchTool: 'select' });
@@ -110,6 +116,16 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     for (const name of names) {
       app.actions.toggleSelected(name);
     }
+  };
+
+  /** Asks the kernel for the dimensions a pick allows and tells the tool that asked, if it is still the active one. */
+  const measure = (picks: readonly NameId[]) => {
+    const asker = tool;
+    void app.actions.dimensionCandidates(picks).then((candidates) => {
+      if (tool === asker) {
+        deliver({ type: 'candidates', picks, candidates: candidates ?? [] });
+      }
+    });
   };
 
   /** Hands an event to the tool now. */
@@ -214,6 +230,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         hover: state.hover,
         preview: tool.preview(cursor),
         labels: labels(),
+        originShown: ui.getState().originShown,
       });
     },
     dispose() {

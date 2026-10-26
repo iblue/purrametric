@@ -128,6 +128,17 @@ describe('Viewport', () => {
     expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region']);
   });
 
+  it('shows the origin of the world until the HUD hides it', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer });
+    const toggle = await screen.findByRole('button', { name: t('command.origin') });
+    expect(viewer.originShown).toBe(true);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(viewer.originShown).toBe(false));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(viewer.originShown).toBe(true));
+  });
+
   it('selects what the viewer picks under a click', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });
@@ -153,8 +164,9 @@ describe('Viewport', () => {
     if (!overlay) {
       throw new Error('no overlay canvas');
     }
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 0 });
+    // Away from the origin, which a click on it would snap to.
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     const [batch] = transport.requestsOf('editSketch');
     expect(batch?.ops.map((op) => op.type)).toEqual(['addPoint', 'addPoint', 'addEntity', 'addConstraint']);
@@ -162,6 +174,51 @@ describe('Viewport', () => {
       type: 'addConstraint',
       constraint: { type: 'horizontalLine', line: { type: 'created', op: 2, index: 0 } },
     });
+  });
+
+  it('starts a line on the origin when the first click snaps to it', async () => {
+    const viewer = new ViewerDouble();
+    const { container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    act(() => {
+      fireEvent.keyDown(window, { key: 'l' });
+    });
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 30 });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    const [batch] = transport.requestsOf('editSketch');
+    expect(batch?.ops.map((op) => op.type)).toEqual(['addPoint', 'addEntity']);
+    expect(batch?.ops[1]).toMatchObject({
+      type: 'addEntity',
+      geometry: { type: 'line', start: { type: 'name', name: 50 }, end: { type: 'created', op: 0, index: 0 } },
+    });
+  });
+
+  it('snaps to no origin it hides', async () => {
+    const viewer = new ViewerDouble();
+    const { container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    fireEvent.click(screen.getByRole('button', { name: t('command.origin') }));
+    act(() => {
+      fireEvent.keyDown(window, { key: 'l' });
+    });
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    // The painter records the screen index when the view paints, as after every change.
+    viewer.requestRender();
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 30 });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    const [batch] = transport.requestsOf('editSketch');
+    expect(batch?.ops.map((op) => op.type)).toEqual(['addPoint', 'addPoint', 'addEntity']);
   });
 
   it('continues a line at the end the kernel named', async () => {
@@ -176,9 +233,9 @@ describe('Viewport', () => {
     if (!overlay) {
       throw new Error('no overlay canvas');
     }
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 40 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 40 });
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(2));
     const [first, second] = transport.requestsOf('editSketch').map((body) => body.ops);
     const firstId = transport.requests.find((request) => request.body.type === 'editSketch')?.id ?? 0;
@@ -407,6 +464,14 @@ describe('Shell with a debugger', () => {
     expect(within(card).getByText('line over [-100, 100]')).toBeDefined();
     fireEvent.pointerLeave(overlay);
     await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  });
+
+  it('has an inspector on the Debug tab that asks to select an object of the model', async () => {
+    const { debug } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    expect(await screen.findByText(t('debug.inspector'))).toBeDefined();
+    expect(screen.getByText(t('debug.inspectHint'))).toBeDefined();
   });
 
   it('hides the model while the Debug tab asks so, and shows it again outside the tab', async () => {

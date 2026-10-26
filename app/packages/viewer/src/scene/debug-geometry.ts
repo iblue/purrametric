@@ -39,6 +39,9 @@ export interface DebugFrame extends DebugSource {
   readonly frame: Revived<FrameView>;
 }
 
+/** The numbers of a segment of a shape of segments: two points of `x, y, z`. */
+const SEGMENT_FLOATS = 6;
+
 /** An arrow of a debug value: its shaft is also one of the polylines, the overlay draws its head. */
 export interface DebugArrow extends DebugSource {
   readonly start: Vec3;
@@ -123,6 +126,13 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
           break;
         case 'polyline':
           ownPolylines.push({ ...source, points: geometry.positions });
+          bounds.addPoints(geometry.positions);
+          break;
+        case 'segments':
+          // Each segment as a polyline of its two points, a view on the received numbers.
+          for (let i = 0; i < geometry.positions.length; i += SEGMENT_FLOATS) {
+            ownPolylines.push({ ...source, points: geometry.positions.subarray(i, i + SEGMENT_FLOATS) });
+          }
           bounds.addPoints(geometry.positions);
           break;
         case 'triangles': {

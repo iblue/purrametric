@@ -23,7 +23,9 @@ use pm_numerics::{Matrix, Vec2, Vector};
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::EntityGeometry;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
-use crate::quantity::{Grad, Planar, Rows, Scalar, angle_between, cross_over_length, dot_over_length};
+use crate::quantity::{
+    Grad, Planar, Rows, Scalar, angle_between, arc_counterclockwise, cross_over_length, dot_over_length, opening,
+};
 use crate::sketch::Sketch;
 
 /// The columns of a line: its start and end points.
@@ -371,11 +373,6 @@ fn wrapped(angle: f64) -> f64 {
     angle - TAU * (angle / TAU).round()
 }
 
-/// An angle in (−π, π] as an opening angle in [0, 2π).
-fn opening(angle: f64) -> f64 {
-    if angle < 0.0 { angle + TAU } else { angle }
-}
-
 /// −1 for a negative value, otherwise 1: the side or sense a dimension keeps.
 fn sign_of(value: f64) -> f64 {
     if value < 0.0 { -1.0 } else { 1.0 }
@@ -443,6 +440,14 @@ impl System {
                 );
             }
         }
+        // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
+        builder.push(
+            None,
+            Equation::Fix {
+                point: builder.column(sketch.origin()),
+                at: Vec2::ZERO,
+            },
+        );
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
@@ -588,14 +593,11 @@ impl Builder<'_> {
     /// Whether the arc runs counterclockwise: (mid − start) × (end − mid) has a positive z.
     fn counterclockwise(&self, e: EntityId) -> bool {
         match self.geometry(e) {
-            EntityGeometry::Arc(a) => {
-                let (s, m, en) = (
-                    self.at(self.column(a.start)),
-                    self.at(self.column(a.mid)),
-                    self.at(self.column(a.end)),
-                );
-                (m - s).cross(en - m) > 0.0
-            }
+            EntityGeometry::Arc(a) => arc_counterclockwise(
+                self.at(self.column(a.start)),
+                self.at(self.column(a.mid)),
+                self.at(self.column(a.end)),
+            ),
             EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {
                 panic!("the constraint refers to an arc, which was checked when it was added")
             }
@@ -817,8 +819,22 @@ impl Builder<'_> {
                     let (ca, cb) = (self.column(a) + 1, self.column(b) + 1);
                     coordinate(ca, cb, sign_of(self.x[cb] - self.x[ca]), value)
                 }
-                V::Angle { line_a, line_b, value } => {
+                V::Angle {
+                    line_a,
+                    line_b,
+                    value,
+                    supplementary,
+                } => {
                     let (la, lb) = (self.line(line_a), self.line(line_b));
+                    // The supplementary angle is the angle to the reverse of the second line.
+                    let lb = if supplementary {
+                        LineColumns {
+                            start: lb.end,
+                            end: lb.start,
+                        }
+                    } else {
+                        lb
+                    };
                     let da = self.at(la.end) - self.at(la.start);
                     let db = self.at(lb.end) - self.at(lb.start);
                     Equation::Angle {

@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+
+import { evaluateExpression } from './expression';
+
+describe('evaluateExpression', () => {
+  it('reads numbers with a decimal comma or point, and the operations in their order', () => {
+    expect(evaluateExpression('25,4', 'length')).toBe(25.4);
+    expect(evaluateExpression(' 2*(10+5) - 4/2 ', 'length')).toBe(28);
+    expect(evaluateExpression('2^3^2', 'length')).toBe(512);
+    expect(evaluateExpression('-3+10', 'length')).toBe(7);
+  });
+
+  it('converts lengths to millimetres and knows pi, sqrt and the trigonometry of degrees', () => {
+    expect(evaluateExpression('1in', 'length')).toBeCloseTo(25.4);
+    expect(evaluateExpression('2cm + 5mm', 'length')).toBeCloseTo(25);
+    expect(evaluateExpression('0.1 m', 'length')).toBeCloseTo(100);
+    expect(evaluateExpression('sqrt(2)*sqrt(2)', 'length')).toBeCloseTo(2);
+    expect(evaluateExpression('2*pi', 'length')).toBeCloseTo(2 * Math.PI);
+    expect(evaluateExpression('100*sin(30)', 'length')).toBeCloseTo(50);
+  });
+
+  it('takes angles in degrees and refuses the units of the other kind', () => {
+    expect(evaluateExpression('90-30deg', 'angle')).toBe(60);
+    expect(evaluateExpression('45°', 'angle')).toBe(45);
+    expect(evaluateExpression('45°', 'length')).toBeNull();
+    expect(evaluateExpression('3mm', 'angle')).toBeNull();
+  });
+
+  it('has no value for what is no expression', () => {
+    const texts = ['', '2+', '(3', 'foo(2)', '3 4', '1/0', 'abc', '2 $'];
+    expect(texts.map((text) => evaluateExpression(text, 'length'))).toEqual(texts.map(() => null));
+  });
+});

@@ -19,9 +19,14 @@ feature: NameId,
  */
 frame: FrameView, 
 /**
- * All points, solved.
+ * All points, solved, the origin among them.
  */
 points: Array<SketchPointView>, 
+/**
+ * The origin: the point (0, 0) of the sketch, fixed there. The UI draws it as the origin, not as a point, and
+ * offers no drag or deletion of it; it snaps to it and constrains it as any point.
+ */
+origin: NameId, 
 /**
  * All entities.
  */

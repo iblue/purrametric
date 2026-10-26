@@ -1,0 +1,192 @@
+// What the user types as the value of a dimension: a number or an expression with units, e.g. `25,4`, `1in`,
+// `2*(10+5)`, `sqrt(2)*10mm` or `90-30deg`. It knows + − * / ^ (power), parentheses, a leading minus, `pi`, `sqrt`,
+// `sin`, `cos` and `tan` (of degrees), a decimal comma or point, and the units mm, cm, m and in for lengths, deg and °
+// for angles; a length comes out in millimetres, an angle in degrees.
+
+/** Whether an expression is a length or an angle: the units it may use and the unit its result is in. */
+export type ExpressionUnit = 'length' | 'angle';
+
+/** Millimetres per centimetre. */
+const MM_PER_CM = 10;
+
+/** Millimetres per metre. */
+const MM_PER_M = 1000;
+
+/** Millimetres per inch, by its definition. */
+const MM_PER_INCH = 25.4;
+
+/** The units an expression may follow a number with: the kind of value and the factor to the result's unit. */
+const UNITS: Readonly<Record<string, { readonly unit: ExpressionUnit; readonly factor: number }>> = {
+  mm: { unit: 'length', factor: 1 },
+  cm: { unit: 'length', factor: MM_PER_CM },
+  m: { unit: 'length', factor: MM_PER_M },
+  in: { unit: 'length', factor: MM_PER_INCH },
+  deg: { unit: 'angle', factor: 1 },
+  '°': { unit: 'angle', factor: 1 },
+};
+
+/** Radians per degree. */
+const RADIANS_PER_DEGREE = Math.PI / 180;
+
+/** The functions of an expression, of one argument; the trigonometric ones of degrees. */
+const FUNCTIONS: Readonly<Record<string, (x: number) => number>> = {
+  sqrt: Math.sqrt,
+  sin: (x) => Math.sin(x * RADIANS_PER_DEGREE),
+  cos: (x) => Math.cos(x * RADIANS_PER_DEGREE),
+  tan: (x) => Math.tan(x * RADIANS_PER_DEGREE),
+};
+
+/** A token of an expression: a number, a name (a unit, a function, `pi`), or a sign. */
+type Token =
+  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'name'; readonly name: string }
+  | { readonly kind: 'sign'; readonly sign: string };
+
+/** The tokens of a text, or none if it holds a character an expression has no use for. */
+function tokenize(text: string): Token[] | null {
+  const found: Token[] = [];
+  const pattern = /\s*(?:(\d+(?:[.,]\d*)?|[.,]\d+)|([A-Za-z]+|°)|([-+*/^()]))/y;
+  let rest = text.trim();
+  while (rest.length > 0) {
+    pattern.lastIndex = 0;
+    const match = pattern.exec(rest);
+    if (match === null) {
+      return null;
+    }
+    const [whole, number, name, sign] = match;
+    if (number !== undefined) {
+      found.push({ kind: 'number', value: Number(number.replace(',', '.')) });
+    } else if (name !== undefined) {
+      found.push({ kind: 'name', name: name.toLowerCase() });
+    } else if (sign !== undefined) {
+      found.push({ kind: 'sign', sign });
+    }
+    rest = rest.slice(whole.length).trimStart();
+  }
+  return found;
+}
+
+/** Reads an expression from its tokens by recursive descent. */
+class Reader {
+  private at = 0;
+
+  constructor(
+    private readonly tokens: readonly Token[],
+    private readonly unit: ExpressionUnit,
+  ) {}
+
+  /** The whole expression, or none if it is not one. */
+  read(): number | null {
+    const value = this.sum();
+    return value !== null && this.at === this.tokens.length ? value : null;
+  }
+
+  private peekSign(): string | null {
+    const next = this.tokens[this.at];
+    return next?.kind === 'sign' ? next.sign : null;
+  }
+
+  private sum(): number | null {
+    let value = this.product();
+    while (value !== null && (this.peekSign() === '+' || this.peekSign() === '-')) {
+      const sign = this.peekSign();
+      this.at += 1;
+      const next = this.product();
+      value = next === null ? null : sign === '+' ? value + next : value - next;
+    }
+    return value;
+  }
+
+  private product(): number | null {
+    let value = this.power();
+    while (value !== null && (this.peekSign() === '*' || this.peekSign() === '/')) {
+      const sign = this.peekSign();
+      this.at += 1;
+      const next = this.power();
+      value = next === null ? null : sign === '*' ? value * next : value / next;
+    }
+    return value;
+  }
+
+  private power(): number | null {
+    const base = this.unary();
+    if (base === null || this.peekSign() !== '^') {
+      return base;
+    }
+    this.at += 1;
+    const exponent = this.power();
+    return exponent === null ? null : base ** exponent;
+  }
+
+  private unary(): number | null {
+    if (this.peekSign() === '-') {
+      this.at += 1;
+      const value = this.unary();
+      return value === null ? null : -value;
+    }
+    return this.primary();
+  }
+
+  private primary(): number | null {
+    const next = this.tokens[this.at];
+    if (next === undefined) {
+      return null;
+    }
+    this.at += 1;
+    switch (next.kind) {
+      case 'number':
+        return this.withUnit(next.value);
+      case 'sign':
+        return next.sign === '(' ? this.parenthesized() : null;
+      case 'name': {
+        if (next.name === 'pi') {
+          return Math.PI;
+        }
+        const f = FUNCTIONS[next.name];
+        if (f === undefined || this.peekSign() !== '(') {
+          return null;
+        }
+        this.at += 1;
+        const argument = this.parenthesized();
+        return argument === null ? null : f(argument);
+      }
+    }
+  }
+
+  /** The rest of a parenthesized expression, its opening parenthesis read. */
+  private parenthesized(): number | null {
+    const value = this.sum();
+    if (value === null || this.peekSign() !== ')') {
+      return null;
+    }
+    this.at += 1;
+    return value;
+  }
+
+  /** A number with the unit that may follow it, in the result's unit; none for a unit of the other kind. */
+  private withUnit(value: number): number | null {
+    const next = this.tokens[this.at];
+    const unit = next?.kind === 'name' ? UNITS[next.name] : undefined;
+    if (unit === undefined) {
+      return value;
+    }
+    this.at += 1;
+    return unit.unit === this.unit ? value * unit.factor : null;
+  }
+}
+
+/**
+ * The value of what the user typed: a length in millimetres or an angle in degrees, or none if the text is no
+ * expression, uses a unit of the other kind, or has no finite value.
+ *
+ * # Preconditions
+ * None.
+ */
+export function evaluateExpression(text: string, unit: ExpressionUnit): number | null {
+  const found = tokenize(text);
+  if (found === null || found.length === 0) {
+    return null;
+  }
+  const value = new Reader(found, unit).read();
+  return value !== null && Number.isFinite(value) ? value : null;
+}

@@ -35,6 +35,7 @@ mod constraint;
 mod content;
 mod curve;
 mod cut;
+mod dimension;
 mod edit;
 mod entity;
 mod error;
@@ -63,6 +64,7 @@ pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
 pub use content::{ContentConstraint, ContentEntity, ContentPoint, SketchContent};
 pub use curve::EntityCurve;
+pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{SketchEdit, SketchRef};
 pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, SketchPoint};
 pub use error::SketchError;
@@ -72,6 +74,7 @@ pub use loops::{SketchLoop, SketchSegment};
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use sketch::Sketch;
+pub use solve::DragPull;
 
 use pm_numerics::{ANGULAR_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET};
 
@@ -100,6 +103,13 @@ pub const LENGTH_GUARD: f64 = 1e-4 * SKETCH_TARGET;
 /// whose sizes lie between the minimum feature size and metres are orders of magnitude larger. Depends on the sketch
 /// resolution.
 pub const ANALYSIS_RATIO: f64 = SKETCH_RESOLUTION;
+
+/// Sine of the angle below which two lines count as parallel for a dimension between them: their distance is offered,
+/// not their angle.
+///
+/// 10⁻³, about 0.06°: lines a user draws or constrains as parallel lie far closer, lines drawn at an angle far apart.
+/// Depends on what a user takes for parallel, not on a tolerance of the kernel.
+pub const PARALLEL_SINE: f64 = 1e-3;
 
 /// Difference of signed curvature, in 1/mm, below which two curves leaving a node in the same direction count as
 /// equally curved.

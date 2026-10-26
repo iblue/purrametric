@@ -1,8 +1,8 @@
 import type { ScreenPoint } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
-import { CONSTRAINT_KINDS, constraintsFor } from './constraints';
-import { dimensionFor } from './dimensions';
+import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constraints';
+import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { LINE_1, TEST_LOOKUP } from './sketch.fixture';
 import { CURVE_SNAP_PX, hitTest, INFERENCE_PX, snap, SNAP_PX, type ToSketch } from './snap';
@@ -27,6 +27,8 @@ const INDEX: ScreenIndex = {
   ],
   midpoints: [{ line: LINE_1, screen: { x: 50, y: 0 }, position: [50, 0, 0] }],
   labels: [{ constraint: 13, box: { left: 60, top: -30, right: 80, bottom: -20 } }],
+  // The origin 50 under point 1, its y axis up the screen.
+  origin: { name: 50, screen: { x: 0, y: 0 }, ends: [{ x: 0, y: -26 }] },
 };
 
 describe('snap', () => {
@@ -75,42 +77,87 @@ describe('hitTest', () => {
     expect(hitTest({ x: 30, y: 1 }, INDEX, toSketch)).toEqual({ kind: 'curve', name: LINE_1, position: [30, -0, 0] });
     expect(hitTest({ x: 30, y: 60 }, INDEX, toSketch)).toBeNull();
   });
+
+  it('finds the origin by its axes, also where a point lies on it', () => {
+    expect(hitTest({ x: 1, y: -15 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 50 });
+    expect(hitTest({ x: 0, y: 0 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 1 });
+  });
 });
 
-describe('constraintsFor', () => {
+/** The constraints of the operations of a kind, other operations as they are. */
+function constraints(kind: ConstraintKind, selection: readonly number[]) {
+  return constraintOps(kind, selection, TEST_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+}
+
+describe('constraintOps', () => {
+  it('makes two points one, the origin staying, or a point the centre of a circle', () => {
+    expect(constraints('coincident', [3, 5])).toEqual([
+      { type: 'mergePoints', keep: { type: 'name', name: 3 }, remove: { type: 'name', name: 5 } },
+    ]);
+    expect(constraints('coincident', [7, 50])).toEqual([
+      { type: 'mergePoints', keep: { type: 'name', name: 50 }, remove: { type: 'name', name: 7 } },
+    ]);
+    // The circle 6 around point 7 onto the origin: its centre becomes the origin.
+    expect(constraints('coincident', [50, 6])).toEqual([
+      { type: 'mergePoints', keep: { type: 'name', name: 50 }, remove: { type: 'name', name: 7 } },
+    ]);
+    expect(constraints('coincident', [7, 6])).toEqual([]);
+    expect(constraints('coincident', [3])).toEqual([]);
+  });
+
+  it("puts a point on the origin's axis by horizontal or vertical with the origin", () => {
+    expect(constraints('horizontal', [50, 3])).toEqual([
+      { type: 'horizontalPoints', a: { type: 'name', name: 50 }, b: { type: 'name', name: 3 } },
+    ]);
+  });
+
+  it('offers a midpoint for a point and a line, concentric for two round curves', () => {
+    expect(constraints('midpoint', [3, LINE_1])).toEqual([
+      { type: 'midpoint', point: { type: 'name', name: 3 }, line: { type: 'name', name: LINE_1 } },
+    ]);
+    expect(constraints('concentric', [6, 8])).toEqual([
+      { type: 'concentric', a: { type: 'name', name: 6 }, b: { type: 'name', name: 8 } },
+    ]);
+    expect(constraints('concentric', [6, LINE_1])).toEqual([]);
+  });
+
+  it('does not fix the origin, which is fixed', () => {
+    expect(constraints('fix', [50, 2])).toEqual([]);
+  });
+
   it('offers horizontal on lines and on two points', () => {
-    expect(constraintsFor('horizontal', [LINE_1, 4], TEST_LOOKUP)).toEqual([
+    expect(constraints('horizontal', [LINE_1, 4])).toEqual([
       { type: 'horizontalLine', line: { type: 'name', name: LINE_1 } },
       { type: 'horizontalLine', line: { type: 'name', name: 4 } },
     ]);
-    expect(constraintsFor('vertical', [1, 3], TEST_LOOKUP)).toEqual([
+    expect(constraints('vertical', [1, 3])).toEqual([
       { type: 'verticalPoints', a: { type: 'name', name: 1 }, b: { type: 'name', name: 3 } },
     ]);
-    expect(constraintsFor('horizontal', [1, LINE_1], TEST_LOOKUP)).toEqual([]);
+    expect(constraints('horizontal', [1, LINE_1])).toEqual([]);
   });
 
   it('offers relations of two lines only for two lines', () => {
-    expect(constraintsFor('parallel', [LINE_1, 4], TEST_LOOKUP)).toEqual([
+    expect(constraints('parallel', [LINE_1, 4])).toEqual([
       { type: 'parallel', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: 4 } },
     ]);
-    expect(constraintsFor('perpendicular', [LINE_1], TEST_LOOKUP)).toEqual([]);
+    expect(constraints('perpendicular', [LINE_1])).toEqual([]);
   });
 
   it('offers tangent for a line and a circle, equal radius for two round curves', () => {
-    expect(constraintsFor('tangent', [LINE_1, 6], TEST_LOOKUP)).toEqual([
+    expect(constraints('tangent', [LINE_1, 6])).toEqual([
       { type: 'tangent', curveA: { type: 'name', name: LINE_1 }, curveB: { type: 'name', name: 6 } },
     ]);
-    expect(constraintsFor('tangent', [LINE_1, 4], TEST_LOOKUP)).toEqual([]);
-    expect(constraintsFor('equalRadius', [6, 8], TEST_LOOKUP)).toEqual([
+    expect(constraints('tangent', [LINE_1, 4])).toEqual([]);
+    expect(constraints('equalRadius', [6, 8])).toEqual([
       { type: 'equalRadius', a: { type: 'name', name: 6 }, b: { type: 'name', name: 8 } },
     ]);
   });
 
   it('offers a point on a curve and fixing points', () => {
-    expect(constraintsFor('pointOnCurve', [3, 6], TEST_LOOKUP)).toEqual([
+    expect(constraints('pointOnCurve', [3, 6])).toEqual([
       { type: 'pointOnCurve', point: { type: 'name', name: 3 }, curve: { type: 'name', name: 6 } },
     ]);
-    expect(constraintsFor('fix', [1, 2], TEST_LOOKUP)).toEqual([
+    expect(constraints('fix', [1, 2])).toEqual([
       { type: 'fix', point: { type: 'name', name: 1 } },
       { type: 'fix', point: { type: 'name', name: 2 } },
     ]);
@@ -118,44 +165,87 @@ describe('constraintsFor', () => {
 
   it('offers nothing on an empty selection or a constraint', () => {
     for (const kind of CONSTRAINT_KINDS) {
-      expect(constraintsFor(kind, [], TEST_LOOKUP)).toEqual([]);
-      expect(constraintsFor(kind, [13], TEST_LOOKUP)).toEqual([]);
+      expect(constraints(kind, [])).toEqual([]);
+      expect(constraints(kind, [13])).toEqual([]);
     }
   });
 });
 
-describe('dimensionFor', () => {
-  it('measures the angle of two lines that are not parallel', () => {
-    const lookup = {
-      ...TEST_LOOKUP,
-      entity: (name: number) =>
-        name === 4
-          ? {
-              name: 4,
-              geometry: { type: 'line' as const, start: 1, end: 3 },
-              construction: false,
-              defined: false,
-              polyline: new Float32Array(0),
-            }
-          : TEST_LOOKUP.entity(name),
-    };
-    const draft = dimensionFor(
-      [
-        { kind: 'entity', name: LINE_1 },
-        { kind: 'entity', name: 4 },
-      ],
-      lookup,
-      false,
-    );
-    expect(draft?.unit).toBe('angle');
-    expect(draft?.target).toMatchObject({
-      kind: 'new',
-      constraint: { type: 'angle', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: 4 } },
-    });
-    expect(draft?.value).toBeCloseTo(Math.PI / 2);
+/** The candidates of a line from (0, 0) to (4, 3): aligned, horizontal and vertical, as the kernel offers them. */
+const LINE_CANDIDATES: readonly Candidate[] = (
+  ['pointPointDistance', 'horizontalDistance', 'verticalDistance'] as const
+).map((type, i) => ({
+  constraint: { type, a: 1, b: 2, value: [5, 4, 3][i] ?? 0 },
+  dimension: {
+    value: [5, 4, 3][i] ?? 0,
+    geometry: {
+      type: 'linear',
+      a: [0, 0],
+      b: [4, 3],
+      axis: [null, [1, 0] as [number, number], [0, 1] as [number, number]][i] ?? null,
+    },
+    anchor: [2, 1.5],
+    label: null,
+  },
+}));
+
+/** The angle of 90° at (0, 0) from the x axis counterclockwise, and its supplement, of lines 1000 and 4. */
+const ANGLE_CANDIDATES: readonly Candidate[] = [false, true].map((supplementary) => ({
+  constraint: { type: 'angle', lineA: LINE_1, lineB: 4, value: Math.PI / 2, supplementary },
+  dimension: {
+    value: Math.PI / 2,
+    geometry: { type: 'angular', vertex: [0, 0], from: [1, 0], sweep: supplementary ? -Math.PI / 2 : Math.PI / 2 },
+    anchor: [0, 0],
+    label: null,
+  },
+}));
+
+/** The kind of a candidate. */
+function kindOf(c: Candidate | null) {
+  return c?.constraint.type;
+}
+
+/** Whether the candidate chosen at a cursor is the supplement of the angle. */
+function chosenSupplement(cursor: readonly [number, number]): boolean {
+  const c = chooseCandidate(ANGLE_CANDIDATES, [cursor[0], cursor[1], 0])?.constraint;
+  return c?.type === 'angle' && c.supplementary;
+}
+
+describe('chooseCandidate', () => {
+  it('chooses horizontal above or below the points, vertical beside them, aligned elsewhere', () => {
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES, [2, 10, 0]))).toBe('horizontalDistance');
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES, [10, 1, 0]))).toBe('verticalDistance');
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES, [10, 10, 0]))).toBe('pointPointDistance');
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES, [2, 1, 0]))).toBe('pointPointDistance');
+    // Without a vertical distance (the points level), beside them it is aligned.
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES.slice(0, 2), [10, 1, 0]))).toBe('pointPointDistance');
+    expect(kindOf(chooseCandidate(LINE_CANDIDATES, null))).toBe('pointPointDistance');
   });
 
-  it('asks for more than a single line until the pick is complete', () => {
-    expect(dimensionFor([{ kind: 'entity', name: LINE_1 }], TEST_LOOKUP, false)).toBeNull();
+  it('chooses the angle in its sector and the opposite one, the supplement in the other two', () => {
+    expect([chosenSupplement([1, 1]), chosenSupplement([-1, -1])]).toEqual([false, false]);
+    expect([chosenSupplement([1, -1]), chosenSupplement([-1, 1])]).toEqual([true, true]);
+  });
+
+  it('has none without candidates', () => {
+    expect(chooseCandidate([], [0, 0, 0])).toBeNull();
+  });
+});
+
+describe('placementOps', () => {
+  it('adds the dimension with its measured value and its label as the offset from its anchor', () => {
+    const [candidate] = LINE_CANDIDATES;
+    expect(candidate && placementOps(candidate, [2, 6, 0])).toEqual([
+      {
+        type: 'addConstraint',
+        constraint: {
+          type: 'pointPointDistance',
+          a: { type: 'name', name: 1 },
+          b: { type: 'name', name: 2 },
+          value: 5,
+        },
+      },
+      { type: 'setLabel', constraint: { type: 'created', op: 0, index: 0 }, label: [0, 4.5] },
+    ]);
   });
 });

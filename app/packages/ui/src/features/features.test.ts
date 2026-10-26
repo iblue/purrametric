@@ -101,7 +101,7 @@ describe('the commands', () => {
 });
 
 describe('dimensionBatch', () => {
-  const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0 };
+  const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0, supplementary: false };
   const draft: DimensionDraft = { target: { kind: 'new', constraint: angle }, unit: 'angle', value: 0 };
 
   it('adds a dimension with the entered value in radians', () => {

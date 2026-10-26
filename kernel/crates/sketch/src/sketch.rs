@@ -4,7 +4,7 @@
 use pm_arena::{Arena, PersistentMap};
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec2, Vec3};
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, SketchConstraint};
@@ -17,8 +17,9 @@ use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
 /// A sketch is never changed: every editing method changes, solves and analyses in one step and returns a new sketch
 /// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
 ///
-/// Invariants: every point has z exactly 0; entities that meet share the same point; every name in `index` denotes a
-/// living object with this name, and every object is in `index`; the stored coordinates and radii are the result of
+/// Invariants: every point has z exactly 0; entities that meet share the same point; the point `origin` exists, named
+/// [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); every name in `index` denotes a living
+/// object with this name, and every object is in `index`; the stored coordinates and radii are the result of
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
 /// [`Sketch::new`] and kept by the editing methods, which solve after every change and, except `drag`, analyse.
 ///
@@ -35,6 +36,7 @@ pub struct Sketch {
     counters: NameCounters,
     next_piece: u32,
     frame: Frame,
+    origin: SketchPointId,
     points: Arena<SketchPointId, SketchPoint>,
     entities: Arena<EntityId, Entity>,
     constraints: Arena<ConstraintId, SketchConstraint>,
@@ -43,24 +45,50 @@ pub struct Sketch {
 }
 
 impl Sketch {
-    /// An empty planar sketch with the name of its feature (e.g. Sketch 1) and its coordinate system. Fills a gap: the
-    /// sketch feature creates its sketch empty before the user draws.
+    /// A planar sketch with the name of its feature (e.g. Sketch 1) and its coordinate system, empty but for its
+    /// origin. Fills a gap: the sketch feature creates its sketch empty before the user draws.
+    ///
+    /// Addition: every sketch has its origin as a point, (0, 0) of its coordinates, which the solver holds there
+    /// (see [`Sketch::origin`]). Entities that start there share it, as entities that meet share a point, so that e.g.
+    /// a circle whose centre was put on the origin stays there; constraints refer to it as to any point. Rejected:
+    /// references to the origin as a kind of their own in every constraint (every constraint and the solver would
+    /// need a second kind of point), and a magic number of a point (nothing would keep it from being moved or
+    /// removed).
     ///
     /// # Preconditions
     /// `frame` is right-handed: z is the normal of the plane, x and y the axes of the sketch.
     pub fn new(name: Name, frame: Frame) -> Sketch {
         assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
+        let mut points = Arena::new();
+        let origin_name = Sketch::origin_name(&name);
+        let origin = points.insert(SketchPoint {
+            name: origin_name.clone(),
+            position: Vec3::ZERO,
+        });
+        let mut index = PersistentMap::new();
+        index.set(origin_name, SketchObject::Point(origin));
         Sketch {
             name,
             counters: NameCounters::new(),
             next_piece: FIRST_NUMBER,
             frame,
-            points: Arena::new(),
+            origin,
+            points,
             entities: Arena::new(),
             constraints: Arena::new(),
-            index: PersistentMap::new(),
+            index,
             analysis: SketchAnalysis::default(),
         }
+    }
+
+    /// The name of the origin of the sketch named `sketch`, e.g. Sketch 1 / Origin 1.
+    pub fn origin_name(sketch: &Name) -> Name {
+        Name::numbered(Some(sketch.clone()), Token::Origin, FIRST_NUMBER)
+    }
+
+    /// The origin: the point (0, 0) of the sketch's coordinates, fixed there and never removed.
+    pub fn origin(&self) -> SketchPointId {
+        self.origin
     }
 
     /// The same sketch in another coordinate system. Fills a gap: the sketch feature determines the frame from its
@@ -299,6 +327,7 @@ impl Sketch {
         let id = self.constraints.insert(SketchConstraint {
             name: name.clone(),
             constraint,
+            label: None,
         });
         self.index.set(name, SketchObject::Constraint(id));
         id
@@ -348,8 +377,17 @@ impl Sketch {
         self.constraints.get_mut(id).constraint = constraint;
     }
 
+    /// Places the label of a constraint (see [`SketchConstraint::label`]).
+    pub(crate) fn set_label(&mut self, id: ConstraintId, label: Option<Vec2>) {
+        self.constraints.get_mut(id).label = label;
+    }
+
     /// Removes a point with its name.
+    ///
+    /// # Preconditions
+    /// The point is not the origin.
     pub(crate) fn remove_point(&mut self, id: SketchPointId) {
+        assert!(id != self.origin, "the origin of a sketch is never removed");
         let point = self.points.remove(id);
         self.index.remove(&point.name);
     }
@@ -409,7 +447,8 @@ impl Sketch {
     /// O(candidates · (entities + constraints)).
     pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
         for &p in candidates {
-            if self.points.try_get(p).is_some()
+            if p != self.origin
+                && self.points.try_get(p).is_some()
                 && self.entities_on_point(p).is_empty()
                 && self.constraints_on_point(p).is_empty()
             {

@@ -7,11 +7,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::debug::DebugInspection;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec};
 use crate::model::ModelView;
 use crate::name::{NameId, NameNode};
-use crate::sketch::{FrameView, SketchOp, SketchView};
+use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -77,6 +78,17 @@ pub enum RequestBody {
         /// Where the pointer is, in the sketch's coordinates.
         target: [f64; 3],
     },
+    /// Drag an entity of the open sketch from where it was grabbed to where the pointer is, and solve, as
+    /// [`RequestBody::DragSketch`] does for a point: a line moves with the pointer, a circle or an arc takes the radius
+    /// out to it. Every request of one drag gives the same `grab`.
+    DragSketchEntity {
+        /// The entity.
+        entity: NameId,
+        /// Where the drag began, in the sketch's coordinates.
+        grab: [f64; 3],
+        /// Where the pointer is, in the sketch's coordinates.
+        target: [f64; 3],
+    },
     /// End a drag: the sketch as dragged becomes one step of the history and is analysed.
     EndDrag,
     /// Go back one step in the open sketch's history.
@@ -87,6 +99,17 @@ pub enum RequestBody {
     FinishSketch,
     /// Close the open sketch and drop its changes.
     CancelSketch,
+    /// The dimensions one or two objects of the open sketch allow, measured, for the smart dimension of the UI.
+    DimensionCandidates {
+        /// The objects, in the order the user picked them.
+        picks: Vec<NameId>,
+    },
+    /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
+    /// a vertex), for the inspector of the debug tools.
+    Inspect {
+        /// The object.
+        object: NameId,
+    },
 }
 
 /// A change of the part's feature list.
@@ -202,6 +225,16 @@ pub enum ReplyBody {
         sketch: Box<SketchView>,
         /// The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
         views: Vec<ModelView>,
+    },
+    /// The answer to [`RequestBody::DimensionCandidates`].
+    DimensionCandidates {
+        /// The dimensions, in the order the kernel offers them: the first is the one to show first.
+        candidates: Vec<DimensionCandidate>,
+    },
+    /// The answer to [`RequestBody::Inspect`].
+    Inspection {
+        /// What the kernel knows about the object.
+        inspection: DebugInspection,
     },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {

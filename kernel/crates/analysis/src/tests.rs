@@ -12,7 +12,7 @@ use pm_topology::{BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, Loo
 use pm_trace::{DrawnShape, RenderedValue, TopologyKind, TraceShape, TraceValue};
 
 use crate::prelude::*;
-use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedWorld};
+use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -591,6 +591,25 @@ fn a_world_draws_the_edges_and_vertices_no_face_bounds_yet() {
     // The faces alone draw only what bounds them, as before.
     let some = TracedWorld::faces(world, vec![a]);
     assert_eq!(some.describe(), "of a world: 1 faces, 4 edges, 4 vertices");
+}
+
+#[test]
+fn the_tessellation_of_a_face_draws_its_triangles_and_every_side_once() {
+    let mut world = World::new();
+    let a = square(&mut world, 1.0, Facing::Outward);
+    let value = TracedTessellation::new(world.clone(), a);
+    let shapes = drawn(&value);
+    name_all(&mut world);
+    let mesh = Tessellation::new(&world, quality()).face(a).expect("a mesh").clone();
+    // The triangles as the model view tessellates the face.
+    let (_, _, indices) = triangles(&shapes[0]);
+    assert_eq!(indices, mesh.triangles.as_slice());
+    // Euler for a disc of triangles: sides = points + triangles - 1.
+    let TraceShape::Segments(xyz) = &shapes[1].shape else {
+        panic!("the sides as segments");
+    };
+    assert_eq!(xyz.len() / 6, mesh.points.len() + mesh.triangles.len() / 3 - 1);
+    assert!(shapes.iter().all(|s| s.object.is_some_and(|o| o.index == a.index())));
 }
 
 #[test]

@@ -7,7 +7,7 @@ import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import type { DimensionDraft } from './dimensions';
+import type { Candidate, DimensionDraft } from './dimensions';
 import type { SketchLookup } from './sketch-model';
 import type { Inference, SketchHit, Snap } from './snap';
 
@@ -38,7 +38,9 @@ export type ToolEvent =
   /** The tool's last batch was applied; `created` lists what each of its operations created. */
   | { readonly type: 'applied'; readonly created: Revived<SketchView>['created'] }
   /** The tool's last batch was refused, or no kernel answered. */
-  | { readonly type: 'refused' };
+  | { readonly type: 'refused' }
+  /** The kernel measured the dimensions a pick allows (none if it did not answer), after a `measure` effect. */
+  | { readonly type: 'candidates'; readonly picks: readonly NameId[]; readonly candidates: readonly Candidate[] };
 
 /** What a tool asks for. */
 export type ToolEffect =
@@ -49,12 +51,21 @@ export type ToolEffect =
   | { readonly type: 'batch'; readonly ops: readonly Op[] }
   /** Pull a point towards a position (while dragging). */
   | { readonly type: 'drag'; readonly point: NameId; readonly target: SketchPosition }
+  /** Drag an entity from where it was grabbed towards a position. */
+  | {
+      readonly type: 'dragEntity';
+      readonly entity: NameId;
+      readonly grab: SketchPosition;
+      readonly target: SketchPosition;
+    }
   /** End the drag: the sketch as dragged becomes a step of the history. */
   | { readonly type: 'endDrag' }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
   /** Let the user type the value of a dimension. */
   | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly at: ScreenPoint }
+  /** Ask the kernel for the dimensions a pick allows; the tool gets them as `candidates`. */
+  | { readonly type: 'measure'; readonly picks: readonly NameId[] }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
@@ -89,10 +100,22 @@ export interface ToolPreview {
   readonly inference: { readonly kind: Inference; readonly at: SketchPosition } | null;
   /** Objects the tool has picked so far, emphasized like the selection. */
   readonly picked: readonly NameId[];
+  /** A dimension about to be placed, with its label at a position of the sketch, drawn in the preview's colour. */
+  readonly dimension: { readonly candidate: Candidate; readonly label: SketchPosition } | null;
+  /** The label of a dimension being moved, at a position of the sketch. */
+  readonly movedLabel: { readonly constraint: NameId; readonly label: SketchPosition } | null;
 }
 
 /** A preview showing nothing. */
-export const NO_PREVIEW: ToolPreview = { segments: [], arcs: [], points: [], inference: null, picked: [] };
+export const NO_PREVIEW: ToolPreview = {
+  segments: [],
+  arcs: [],
+  points: [],
+  inference: null,
+  picked: [],
+  dimension: null,
+  movedLabel: null,
+};
 
 /** A tool of the sketcher with its state type. */
 export interface SketchTool<S> {

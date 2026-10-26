@@ -13,6 +13,7 @@ use std::convert::Infallible;
 use std::f64::consts::{PI, TAU};
 
 use pm_naming::Name;
+use pm_numerics::Vec2;
 
 use crate::id::{EntityId, SketchPointId};
 
@@ -26,6 +27,10 @@ pub struct SketchConstraint {
     pub name: Name,
     /// The condition.
     pub constraint: Constraint<SketchPointId, EntityId>,
+    /// Addition: where its label is, as the offset from the anchor of the dimension (see
+    /// [`crate::DimensionGeometry::anchor`]) in the sketch's coordinates, so that the label moves with the geometry;
+    /// none until the user places it. The solver ignores it.
+    pub label: Option<Vec2>,
 }
 
 /// A condition between points and entities: geometric, or a dimension with a value.
@@ -214,6 +219,10 @@ pub enum ValueConstraint<P, E> {
         line_b: E,
         /// The angle in [0, π].
         value: f64,
+        /// Addition: the angle to the reverse direction of `line_b`, the other pair of the four sectors between two
+        /// lines (π minus the angle between the directions), so that a dimension can measure the sector it is placed
+        /// in without turning a line.
+        supplementary: bool,
     },
     /// The radius of a circle or an arc.
     Radius {
@@ -337,10 +346,16 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     b: point(b)?,
                     value: *value,
                 },
-                V::Angle { line_a, line_b, value } => V::Angle {
+                V::Angle {
+                    line_a,
+                    line_b,
+                    value,
+                    supplementary,
+                } => V::Angle {
                     line_a: entity(line_a)?,
                     line_b: entity(line_b)?,
                     value: *value,
+                    supplementary: *supplementary,
                 },
                 V::Radius { circle, value } => V::Radius {
                     circle: entity(circle)?,

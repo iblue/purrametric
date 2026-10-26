@@ -36,6 +36,32 @@ pub struct DebugValue {
     pub names: Vec<DebugObjectName>,
 }
 
+/// What the kernel knows about an object of the model, for the inspector of the debug tools: its fields as the kernel
+/// writes them, and the object drawn with its tessellation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugInspection {
+    /// The object, by kind and index of its ID in the world of the state shown.
+    pub object: DebugObject,
+    /// What the kernel knows about it, in the order the kernel lists it.
+    pub fields: Vec<DebugField>,
+    /// The object drawn: a face as the triangles of its tessellation and their sides, an edge as the points and the
+    /// polyline it is drawn with, a vertex as its point.
+    pub drawing: DebugValue,
+}
+
+/// One field of an inspection, as the kernel writes it, e.g. `surface`: `cylinder r=2`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugField {
+    /// What the field is, e.g. `surface`.
+    pub label: String,
+    /// Its value.
+    pub value: String,
+}
+
 /// The name of an object of a drawn value, as text for developers, the text the logs write.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +127,12 @@ pub enum DebugGeometry {
     },
     /// A polyline through the points: `x, y, z` per point.
     Polyline {
+        /// The points.
+        positions: F32Buffer,
+    },
+    /// Separate line segments, e.g. the sides of the triangles of a tessellation: `x, y, z` per point, two points per
+    /// segment.
+    Segments {
         /// The points.
         positions: F32Buffer,
     },

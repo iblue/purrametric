@@ -83,6 +83,7 @@ export const LINE_TOOL: SketchTool<LineState> = {
       }
       case 'move':
       case 'up':
+      case 'candidates':
         return stay(state);
       case 'down':
         break;

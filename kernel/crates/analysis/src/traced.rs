@@ -1,5 +1,6 @@
-//! The values of trace events that need the tessellation: a rectangle of a surface, and a world. A debugger draws them
-//! the same way, e.g. the world a feature is working on, halfway through an operation.
+//! The values of trace events that need the tessellation: a rectangle of a surface, a world, and the tessellation of
+//! a face itself. A debugger draws them the same way, e.g. the world a feature is working on, halfway through an
+//! operation.
 //!
 //! Deviation: [`TracedSurface`] lives here, not in the geometry. Drawing a surface meshes it with the refinement of
 //! the tessellation, which lies in this layer; a second meshing in the geometry would be a second implementation of
@@ -64,6 +65,66 @@ impl TraceValue for TracedSurface {
     fn render(&self, canvas: &mut TraceCanvas) {
         let patch = mesh_patch(&self.surface, self.uv, MeshQuality::new(canvas.chord(), canvas.angle()));
         canvas.triangles(&flat(&patch.points), &flat(&patch.normals), &patch.triangles);
+    }
+}
+
+/// The tessellation of a face, drawn as its triangles and their sides, so that the triangles themselves are seen, e.g.
+/// by an inspector of the face. The face is tessellated as the model view tessellates it with the same quality.
+///
+/// Invariant: `face` is a face of `world`. Established by [`TracedTessellation::new`].
+#[derive(Clone, Debug)]
+pub struct TracedTessellation {
+    world: World,
+    face: FaceId,
+}
+
+impl TracedTessellation {
+    /// The value for the face `face` of `world`.
+    ///
+    /// # Preconditions
+    /// `face` is a face of `world`, which satisfies what the tessellation needs (closed loops).
+    pub fn new(world: World, face: FaceId) -> TracedTessellation {
+        assert!(
+            world.faces().try_get(face).is_some(),
+            "the face of a tessellation is a face of the world"
+        );
+        TracedTessellation { world, face }
+    }
+}
+
+impl TraceValue for TracedTessellation {
+    fn describe(&self) -> String {
+        "the tessellation of a face".to_string()
+    }
+
+    /// The triangles with the normals of the face, then every side of a triangle once, as segments.
+    ///
+    /// # Cost
+    /// The tessellation of the face, and O(t log t) for the t triangles to give a side shared by two triangles once.
+    fn render(&self, canvas: &mut TraceCanvas) {
+        let mesh = tessellate(
+            self.world.face(self.face),
+            MeshQuality::new(canvas.chord(), canvas.angle()),
+        );
+        canvas.set_object(Some(TraceObject::new(TopologyKind::Face, self.face.index())));
+        canvas.triangles(&flat(&mesh.points), &flat(&mesh.normals), &mesh.triangles);
+        let sides: BTreeSet<(u32, u32)> = mesh
+            .triangles
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+        let xyz: Vec<f64> = sides
+            .iter()
+            .flat_map(|&(a, b)| {
+                let (p, q) = (mesh.points[a as usize], mesh.points[b as usize]);
+                [p.x, p.y, p.z, q.x, q.y, q.z]
+            })
+            .collect();
+        canvas.segments(&xyz);
+        canvas.set_object(None);
     }
 }
 

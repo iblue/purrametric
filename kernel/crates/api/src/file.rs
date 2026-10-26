@@ -35,7 +35,7 @@ use pm_features::{
 use pm_naming::{
     Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{Box3, Vec3};
+use pm_numerics::{Box3, Vec2, Vec3};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentEntity, ContentPoint, EntityGeometry,
     GeometricConstraint as G, LineEntity, PointEntity, Sketch, SketchContent, ValueConstraint as V,
@@ -342,6 +342,10 @@ enum GeometryFile {
 struct ConstraintFile {
     name: NameIndex,
     condition: ConditionFile,
+    /// Where its label is, relative to the anchor of the dimension; missing for a label never placed, and in files
+    /// written before labels were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<[f64; 2]>,
 }
 
 /// The condition of a constraint, one variant per constraint of the kernel's sketch, on indices of names.
@@ -448,6 +452,9 @@ enum ConditionFile {
         line_a: NameIndex,
         line_b: NameIndex,
         value: f64,
+        /// Missing in files written before the supplementary angle existed, which have none.
+        #[serde(default)]
+        supplementary: bool,
     },
     Radius {
         circle: NameIndex,
@@ -772,6 +779,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .map(|c| ConstraintFile {
                 name: table.name(&c.name),
                 condition: condition_file(&c.constraint, &mut |n| table.name(n)),
+                label: c.label.map(|l| [l.x, l.y]),
             })
             .collect(),
     }
@@ -857,10 +865,16 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
                 b: r(b),
                 value: *value,
             },
-            V::Angle { line_a, line_b, value } => F::Angle {
+            V::Angle {
+                line_a,
+                line_b,
+                value,
+                supplementary,
+            } => F::Angle {
                 line_a: r(line_a),
                 line_b: r(line_b),
                 value: *value,
+                supplementary: *supplementary,
             },
             V::Radius { circle, value } => F::Radius {
                 circle: r(circle),
@@ -1227,9 +1241,15 @@ impl NameReader<'_> {
             .constraints
             .iter()
             .map(|c| {
+                let label = match c.label {
+                    Some([x, y]) if x.is_finite() && y.is_finite() => Some(Vec2::new(x, y)),
+                    Some(label) => return Err(bad(format!("a label at {label:?}"))),
+                    None => None,
+                };
                 Ok(ContentConstraint {
                     name: unique(self.at(c.name)?)?,
                     constraint: self.condition(&c.condition)?,
+                    label,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -1322,10 +1342,16 @@ impl NameReader<'_> {
                 b: r(b)?,
                 value: *value,
             }),
-            F::Angle { line_a, line_b, value } => Constraint::Value(V::Angle {
+            F::Angle {
+                line_a,
+                line_b,
+                value,
+                supplementary,
+            } => Constraint::Value(V::Angle {
                 line_a: r(line_a)?,
                 line_b: r(line_b)?,
                 value: *value,
+                supplementary: *supplementary,
             }),
             F::Radius { circle, value } => Constraint::Value(V::Radius {
                 circle: r(circle)?,

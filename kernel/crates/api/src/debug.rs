@@ -16,14 +16,15 @@ pub use pm_topology::{
 };
 pub use pm_trace::{TopologyKind, TraceObject};
 
-use pm_analysis::{TracedSurface, TracedWorld};
+use pm_analysis::{TracedSurface, TracedTessellation, TracedWorld};
 use pm_arena::Id;
 use pm_geometric_algorithms::{TracedCurve, TracedPCurve};
 use pm_geometry::{CurveDomain, CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
 use pm_numerics::{Box2, TracedPoints, TracedVector, Vec2};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::debug::{
-    DebugGeometry, DebugObject, DebugObjectKind, DebugObjectName, DebugShape, DebugValue, DebugView,
+    DebugField, DebugGeometry, DebugInspection, DebugObject, DebugObjectKind, DebugObjectName, DebugShape, DebugValue,
+    DebugView,
 };
 use pm_protocol::sketch::FrameView;
 use pm_trace::{DrawnShape, RenderedValue, TraceCanvas, TraceShape, TraceValue};
@@ -236,6 +237,110 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
     Some(Labelled::new(format!("{} {name}", object_text(object)), parts))
 }
 
+/// What the kernel knows about a face, an edge or a vertex of `world`, for the inspector of the debug tools: its fields
+/// as the kernel writes them (IDs as `EdgeId(16)`, names as their text, geometry as its description and its data), and
+/// the object drawn with its tessellation, the buffers pushed to `writer`. None for another kind of object or an ID
+/// without an object in the world.
+///
+/// # Preconditions
+/// A face of `world` satisfies what the tessellation needs (closed loops), as in every finished state.
+///
+/// # Cost
+/// The tessellation of a face, or the sampling of an edge, at the quality of the display; O(lanes) of a face, O(edges)
+/// at a vertex for the fields.
+pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWriter) -> Option<DebugInspection> {
+    let index = object.index;
+    let mut fields = Fields::default();
+    let drawing: Box<dyn TraceValue> = match object.kind {
+        TopologyKind::Face => {
+            let id = FaceId::from_index(index);
+            world.faces().try_get(id)?;
+            let face = world.face(id);
+            fields.add("id", object_text(object));
+            fields.add("name", face.name().to_text());
+            fields.add("surface", face.surface().to_string());
+            fields.add("surface data", format!("{:?}", face.surface()));
+            fields.add("facing", format!("{:?}", face.facing()));
+            fields.add("blend", format!("{:?}", face.blend()));
+            let body = face.body();
+            fields.add(
+                "body",
+                format!("{:?} {:?} {}", body.id(), body.kind(), body.name().to_text()),
+            );
+            fields.add("shell", format!("{:?}", face.shell().id()));
+            for lp in face.loops() {
+                let lanes: Vec<String> = lp
+                    .lanes()
+                    .map(|l| format!("{:?} {:?} {:?}", l.id(), l.edge().id(), l.direction()))
+                    .collect();
+                fields.add(&format!("{:?}", lp.id()), lanes.join(", "));
+            }
+            Box::new(TracedTessellation::new(world.clone(), id))
+        }
+        TopologyKind::Edge => {
+            let id = EdgeId::from_index(index);
+            world.edges().try_get(id)?;
+            let edge = world.edge(id);
+            fields.add("id", object_text(object));
+            fields.add("name", optional_name(edge.name()));
+            fields.add("curve", edge.curve().to_string());
+            fields.add("curve data", format!("{:?}", edge.curve()));
+            fields.add("range", format!("[{}, {}]", edge.t0(), edge.t1()));
+            fields.add("length", format!("{:?}", edge.curve().length(edge.t0(), edge.t1())));
+            fields.add("tolerance", format!("{} (own: {:?})", edge.tolerance(), edge.tol()));
+            fields.add("smooth", edge.is_smooth().to_string());
+            fields.add("ring", edge.is_ring().to_string());
+            fields.add("start", format!("{:?}", edge.start().map(|v| v.id())));
+            fields.add("end", format!("{:?}", edge.end().map(|v| v.id())));
+            for lane in edge.lanes() {
+                let (t0, t1) = lane.range();
+                fields.add(
+                    &format!("{:?}", lane.id()),
+                    format!(
+                        "on {:?} {:?}, {} over [{t0}, {t1}]",
+                        lane.face().id(),
+                        lane.direction(),
+                        lane.pcurve()
+                    ),
+                );
+            }
+            Box::new(TracedCurve::new(edge.curve().clone(), edge.t0(), edge.t1()).with_points())
+        }
+        TopologyKind::Vertex => {
+            let id = VertexId::from_index(index);
+            world.vertices().try_get(id)?;
+            let vertex = world.vertex(id);
+            let p = vertex.point();
+            fields.add("id", object_text(object));
+            fields.add("name", optional_name(vertex.name()));
+            fields.add("point", format!("({}, {}, {})", p.x, p.y, p.z));
+            fields.add("tolerance", format!("{} (own: {:?})", vertex.tolerance(), vertex.tol()));
+            let edges: Vec<String> = vertex.edges().map(|e| format!("{:?}", e.id())).collect();
+            fields.add("edges", edges.join(", "));
+            Box::new(TracedPoints::new(vec![p]))
+        }
+        TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
+    };
+    Some(DebugInspection {
+        object: debug_object(object),
+        fields: fields.0,
+        drawing: debug_value(&*drawing, writer),
+    })
+}
+
+/// The fields of an inspection, in the order they are added.
+#[derive(Default)]
+struct Fields(Vec<DebugField>);
+
+impl Fields {
+    fn add(&mut self, label: &str, value: String) {
+        self.0.push(DebugField {
+            label: label.to_string(),
+            value,
+        });
+    }
+}
+
 /// The envelope of a [`DebugView`] with one value that says why drawing failed, without shapes, e.g. when drawing a
 /// world in the middle of an operation aborted.
 pub fn debug_failure_envelope(detail: &str) -> Vec<u8> {
@@ -316,6 +421,9 @@ fn debug_shape(shape: &DrawnShape, writer: &mut EnvelopeWriter) -> DebugShape {
             positions: writer.push_f32(&single(xyz)),
         },
         TraceShape::Polyline(xyz) => DebugGeometry::Polyline {
+            positions: writer.push_f32(&single(xyz)),
+        },
+        TraceShape::Segments(xyz) => DebugGeometry::Segments {
             positions: writer.push_f32(&single(xyz)),
         },
         TraceShape::Triangles { xyz, normals, indices } => DebugGeometry::Triangles {

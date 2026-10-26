@@ -38,16 +38,26 @@ export interface ScreenLabel {
   readonly box: ScreenBox;
 }
 
+/** The origin's mark on the screen: its axes, which hit the origin also where a point lies on it. */
+export interface ScreenOrigin {
+  readonly name: NameId;
+  readonly screen: ScreenPoint;
+  /** The ends of its axes as drawn. */
+  readonly ends: readonly ScreenPoint[];
+}
+
 /** The sketch as drawn in the last frame. */
 export interface ScreenIndex {
   readonly points: readonly ScreenSketchPoint[];
   readonly curves: readonly ScreenCurve[];
   readonly midpoints: readonly ScreenMidpoint[];
   readonly labels: readonly ScreenLabel[];
+  /** The origin's mark, if drawn. */
+  readonly origin: ScreenOrigin | null;
 }
 
 /** The index before anything was drawn. */
-export const EMPTY_INDEX: ScreenIndex = { points: [], curves: [], midpoints: [], labels: [] };
+export const EMPTY_INDEX: ScreenIndex = { points: [], curves: [], midpoints: [], labels: [], origin: null };
 
 /** The distance of a screen point from a segment, and the nearest point of the segment. */
 export function nearestOnSegment(

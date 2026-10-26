@@ -14,6 +14,8 @@ import {
 } from '@purrametric/kernel-client';
 import type {
   BasePlaneView,
+  DebugInspection,
+  DimensionCandidate,
   FeatureEdit,
   FeatureView,
   ModelView,
@@ -31,7 +33,7 @@ import { addNames, EMPTY_NAMES, type NameTable } from './names';
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
-import { composeView, EMPTY_VIEWS, fullModelView, type ModelViews, VIEW_KINDS } from './views';
+import { composeView, EMPTY_VIEWS, fullModelView, isTopologyOf, type ModelViews, VIEW_KINDS } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -67,6 +69,14 @@ export interface AppState {
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
+  /** What the kernel told about the object the inspector of the debug tools shows, or none. */
+  readonly inspection: Inspected | null;
+}
+
+/** An object of the main view and what the kernel knows about it. */
+export interface Inspected {
+  readonly object: NameId;
+  readonly value: Revived<DebugInspection>;
 }
 
 /** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
@@ -88,6 +98,12 @@ export interface AppActions {
   edit(edit: Revived<FeatureEdit>): Promise<boolean>;
   undo(): Promise<void>;
   redo(): Promise<void>;
+  /**
+   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspector of the debug
+   * tools, and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a request. A
+   * later call replaces an answer still awaited.
+   */
+  inspect(object: NameId | null): Promise<void>;
   /** Replaces the selection. */
   select(names: readonly NameId[]): void;
   /** Adds an object to the selection, or removes it if it is selected. */
@@ -106,10 +122,20 @@ export interface AppActions {
   /** Applies a batch of operations to the open sketch, as one step of its history. */
   editSketch(ops: readonly Op[]): Promise<SketchOpResult>;
   /**
+   * The dimensions one or two objects of the open sketch allow, measured by the kernel, in the order it offers them;
+   * none if the kernel refused or did not answer.
+   */
+  dimensionCandidates(picks: readonly NameId[]): Promise<readonly Revived<DimensionCandidate>[] | null>;
+  /**
    * Pulls a point of the open sketch towards a position, without a step in the history; only the newest waiting
    * position is sent.
    */
   dragPoint(point: NameId, target: SketchPosition): Promise<SketchOpResult>;
+  /**
+   * Drags an entity of the open sketch from where it was grabbed towards a position, as `dragPoint` does for a point:
+   * a line moves with the pointer, a circle or an arc takes the radius out to it.
+   */
+  dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
   /** Ends a drag: the dragged sketch becomes one step of the history. */
   endDrag(): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
@@ -157,6 +183,7 @@ const INITIAL_STATE: AppState = {
   sketch: null,
   notices: [],
   requestLog: [],
+  inspection: null,
 };
 
 /**
@@ -174,7 +201,15 @@ export function createApp(dependencies: AppDependencies): App {
   /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
   let starting: Promise<void> | null = null;
 
+  /**
+   * Tells the user something, unless the same is told already: a burst of the same failure (e.g. requests in quick
+   * succession that the kernel refuses alike) shows once while it is shown.
+   */
   const notify = (level: Notice['level'], message: NoticeMessage) => {
+    const told = JSON.stringify(message);
+    if (store.getState().notices.some((n) => n.level === level && JSON.stringify(n.message) === told)) {
+      return;
+    }
     const notice: Notice = { id: nextNotice++, level, message };
     store.setState((state) => ({ notices: [...state.notices, notice] }));
   };
@@ -205,6 +240,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: MODEL_MODE,
       sketch: null,
       part: null,
+      inspection: null,
     });
     for (const kind of VIEW_KINDS) {
       const empty = fullModelView(kind, EMPTY_VIEWS[kind]);
@@ -218,6 +254,11 @@ export function createApp(dependencies: AppDependencies): App {
   const applyPartBody = (body: Revived<ReplyBody>) => {
     if (body.type === 'part' || (body.type === 'sketchClosed' && body.part)) {
       store.setState({ part: body.part });
+      // The inspected object may have changed with the part, or be gone.
+      const inspected = store.getState().inspection;
+      if (inspected !== null) {
+        void inspect(inspected.object);
+      }
     }
   };
 
@@ -262,15 +303,38 @@ export function createApp(dependencies: AppDependencies): App {
   const client = new KernelClient(dependencies.transport, dependencies.storage, onClientEvent, dependencies.now);
   store.setState({ canCancel: client.canCancel });
 
+  /** Counts the inspections, so that the answer to an earlier one does not replace a later one. */
+  let inspections = 0;
+
+  /** See `AppActions.inspect`. */
+  const inspect = async (object: NameId | null): Promise<void> => {
+    inspections += 1;
+    const asked = inspections;
+    if (object === null || !isTopologyOf(store.getState().views.Main, object)) {
+      store.setState({ inspection: null });
+      return;
+    }
+    const outcome = await send({ type: 'inspect', object });
+    if (asked === inspections) {
+      const value = outcome.kind === 'ok' && outcome.body.type === 'inspection' ? outcome.body.inspection : null;
+      store.setState({ inspection: value === null ? null : { object, value } });
+    }
+  };
+
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
-   * a change against this one. Reports a refused or unanswered request to the user.
+   * a change against this one. Reports an unanswered request to the user, and a refused one unless `reportRefusal`
+   * is false.
    */
-  const send = async (body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> => {
+  const send = async (
+    body: Revived<RequestBody>,
+    options: RequestOptions = {},
+    reportRefusal = true,
+  ): Promise<RequestOutcome> => {
     const outcome = await client.request(body, options);
     if (outcome.kind === 'ok') {
       applyViewsOf(outcome.body);
-    } else if (outcome.kind === 'failed') {
+    } else if (outcome.kind === 'failed' && reportRefusal) {
       notify('error', { kind: 'requestFailed', error: outcome.error });
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
@@ -307,8 +371,12 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /** Sends a request on the open sketch and takes the sketch of its reply. */
-  const sketchRequest = async (body: Revived<RequestBody>, options: RequestOptions = {}): Promise<SketchOpResult> => {
-    const outcome = await send(body, options);
+  const sketchRequest = async (
+    body: Revived<RequestBody>,
+    options: RequestOptions = {},
+    reportRefusal = true,
+  ): Promise<SketchOpResult> => {
+    const outcome = await send(body, options, reportRefusal);
     if (outcome.kind === 'superseded') {
       return { kind: 'superseded' };
     }
@@ -433,6 +501,8 @@ export function createApp(dependencies: AppDependencies): App {
       await sendPartChange({ type: 'redo' });
     },
 
+    inspect,
+
     select(names) {
       store.setState({ selection: names });
     },
@@ -513,8 +583,23 @@ export function createApp(dependencies: AppDependencies): App {
       return sketchRequest({ type: 'editSketch', ops });
     },
 
+    async dimensionCandidates(picks) {
+      const outcome = await send({ type: 'dimensionCandidates', picks: [...picks] });
+      return outcome.kind === 'ok' && outcome.body.type === 'dimensionCandidates' ? outcome.body.candidates : null;
+    },
+
     dragPoint(point, target) {
-      return sketchRequest({ type: 'dragSketch', point, target }, { replace: DRAG_TAG });
+      // A position the solver cannot reach while dragging is no error to report: the sketch stays as last solved.
+      return sketchRequest({ type: 'dragSketch', point, target }, { replace: DRAG_TAG }, false);
+    },
+
+    dragEntity(entity, grab, target) {
+      // As for a point: a position the solver cannot reach while dragging is no error to report.
+      return sketchRequest(
+        { type: 'dragSketchEntity', entity, grab: [...grab], target: [...target] },
+        { replace: DRAG_TAG },
+        false,
+      );
     },
 
     endDrag() {

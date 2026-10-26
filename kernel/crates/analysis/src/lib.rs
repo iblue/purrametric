@@ -20,7 +20,7 @@ mod traced;
 
 pub use check::DeepCheckError;
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
-pub use traced::{TracedSurface, TracedWorld};
+pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};

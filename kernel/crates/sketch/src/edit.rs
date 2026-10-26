@@ -10,7 +10,7 @@
 //! Every single method (`add_point`, `split`, …) is a batch of one edit, so there is one way of editing, not two.
 
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::analysis::analyze;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
@@ -69,7 +69,8 @@ pub enum SketchEdit {
         /// The entity.
         entity: SketchRef,
     },
-    /// Replace `remove` by `keep` everywhere and delete `remove`.
+    /// Replace `remove` by `keep` everywhere and delete `remove`. Addition: the origin always stays; merging another
+    /// point with it keeps the origin, whichever of the two is `keep`.
     MergePoints {
         /// The point that stays.
         keep: SketchRef,
@@ -107,6 +108,14 @@ pub enum SketchEdit {
         /// The new value, valid for the dimension (see [`Constraint::assert_valid_value`]).
         value: f64,
     },
+    /// Place the label of a constraint (see [`crate::SketchConstraint::label`]). Fills a gap: the user moves a
+    /// dimension's label; the geometry does not change.
+    SetLabel {
+        /// The constraint.
+        constraint: SketchRef,
+        /// The offset of the label from the anchor of the dimension, in the sketch's coordinates.
+        label: Vec2,
+    },
 }
 
 impl Sketch {
@@ -132,7 +141,7 @@ impl Sketch {
             let names = work.apply(edit, &created)?;
             created.push(names);
         }
-        let solved = solve(&work, self, None, Diagnosis::Conflicts)?;
+        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
         let mut sketch = solved.sketch;
         sketch.set_analysis(analysis);
@@ -366,6 +375,11 @@ impl Sketch {
                 self.set_constraint(id, changed);
                 Ok(Vec::new())
             }
+            SketchEdit::SetLabel { constraint, label } => {
+                let id = self.constraint_id(&self.reference(constraint, created))?;
+                self.set_label(id, Some(*label));
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -399,11 +413,16 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
-    /// Replaces `remove` by `keep` everywhere and deletes `remove`.
+    /// Replaces `remove` by `keep` everywhere and deletes `remove`; with the origin among them, the origin stays.
     fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
         }
+        let (keep, remove) = if remove == self.origin() {
+            (remove, keep)
+        } else {
+            (keep, remove)
+        };
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
         for e in self.entities_on_point(remove) {
             let geometry = self.entity(e).geometry.map(swap);

@@ -10,6 +10,8 @@ use crate::edit::SketchEdit;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::sketch::Sketch;
+use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
@@ -236,6 +238,7 @@ fn the_jacobian_matches_central_differences() {
             line_a: l1,
             line_b: l2,
             value: 0.4,
+            supplementary: false,
         }),
         Constraint::Value(V::Radius { circle: a1, value: 1.0 }),
         Constraint::Value(V::Diameter { circle: k1, value: 3.0 }),
@@ -278,7 +281,8 @@ fn a_failing_edit_leaves_the_batch_undone() {
     }));
     let error = start.edit(&edits).expect_err("a line has no radius");
     assert_eq!(error, SketchError::WrongEntityKind(edits_name_of_first_line()));
-    assert_eq!(start.points().count(), 0);
+    // Only the origin.
+    assert_eq!(start.points().count(), 1);
     let (s, c) = start.edit(&line_edits(0, 0.0, 0.0, 4.0, 0.0)).expect("solves");
     assert_eq!(c[2][0].to_text(), "Sketch 1 / Line 1");
     assert_eq!(s.entities().count(), 1);
@@ -415,7 +419,8 @@ fn merging_points_joins_lines_and_refuses_degenerate_ones() {
     edits.extend(line_edits(3, 2.0, 0.0, 2.0, 3.0));
     let (s, c) = build(&edits);
     let merged = s.merge_points(&c[1][0], &c[3][0]).expect("merges");
-    assert_eq!(merged.points().count(), 3);
+    // Three points of the lines and the origin.
+    assert_eq!(merged.points().count(), 4);
     assert_eq!(
         merged.entities_on_point(merged.point_id(&c[1][0]).expect("kept")).len(),
         2
@@ -435,7 +440,8 @@ fn removing_an_entity_removes_its_constraints_and_unused_points() {
     let removed = s.remove_entity(&c[2][0]).expect("removes");
     assert_eq!(removed.entities().count(), 0);
     assert_eq!(removed.constraints().count(), 0);
-    assert_eq!(removed.points().count(), 1);
+    // The point of its own and the origin.
+    assert_eq!(removed.points().count(), 2);
     assert!(removed.object(&c[4][0]).is_ok());
     let constraint = s.remove_constraint(&c[3][0]).expect("removes");
     assert_eq!(constraint.constraints().count(), 0);
@@ -561,4 +567,94 @@ fn an_impossible_triangle_does_not_solve() {
         error,
         SketchError::NotConverged(Some(_)) | SketchError::Overconstrained(_)
     ));
+}
+
+#[test]
+fn every_sketch_has_its_origin_fixed_at_zero() {
+    let s = empty();
+    let origin = s.point(s.origin());
+    assert_eq!(origin.name.to_text(), "Sketch 1 / Origin 1");
+    assert_eq!(origin.name, Sketch::origin_name(s.name()));
+    assert_eq!(origin.position, Vec3::ZERO);
+    let (solved, _) = s.edit(&[]).expect("solves");
+    assert_eq!(solved.analysis().degrees_of_freedom, 0);
+    assert!(solved.analysis().is_determined(&origin.name));
+    let dragged = solved.drag(&origin.name, Vec3::new(3.0, 3.0, 0.0)).expect("solves");
+    assert!(near(dragged.point(dragged.origin()).position, Vec3::ZERO, SOLVED));
+}
+
+#[test]
+fn a_circle_centred_on_the_origin_stays_there_and_the_origin_is_never_removed() {
+    let (s, c) = build(&circle_edits(0, 1.0, 1.0, 2.0));
+    let origin = Sketch::origin_name(s.name());
+    // Merged either way round, the origin stays and the centre becomes it.
+    let merged = s.merge_points(&c[0][0], &origin).expect("merges");
+    assert!(merged.object(&c[0][0]).is_err());
+    let centre = merged.entities_on_point(merged.origin());
+    assert_eq!(centre, vec![entity_id(&merged, &c[1][0])]);
+    assert_eq!(merged.point(merged.origin()).position, Vec3::ZERO);
+    // Removing the circle leaves the origin, which nothing else uses.
+    let removed = merged.remove_entity(&c[1][0]).expect("removes");
+    assert_eq!(
+        removed.points().map(|(id, _)| id).collect::<Vec<_>>(),
+        vec![removed.origin()]
+    );
+    // A file keeps the circle on the origin without storing the origin.
+    let content = merged.content();
+    assert!(content.points.is_empty());
+    let restored = Sketch::from_content(s.name().clone(), *merged.frame(), content).expect("restores");
+    assert_eq!(restored.entities_on_point(restored.origin()).len(), 1);
+}
+
+#[test]
+fn a_constraint_that_pulls_the_origin_away_is_in_conflict() {
+    let mut edits = vec![SketchEdit::AddPoint {
+        position: Vec3::new(5.0, 0.0, 0.0),
+    }];
+    edits.push(condition(G::Fix { point: created(0, 0) }));
+    let (s, c) = build(&edits);
+    let origin = Sketch::origin_name(s.name());
+    let error = s
+        .edit(&[dimension(V::PointPointDistance {
+            a: named(&origin),
+            b: named(&c[0][0]),
+            value: 3.0,
+        })])
+        .expect_err("the origin and the fixed point are 5 apart");
+    assert!(matches!(error, SketchError::Overconstrained(_)), "{error:?}");
+}
+
+#[test]
+fn a_dragged_line_moves_with_the_pointer_and_keeps_its_length() {
+    let (s, c) = build(&line_edits(0, 0.0, 0.0, 4.0, 0.0));
+    let pulls = s
+        .entity_pulls(&c[2][0], Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 5.0, 0.0))
+        .expect("a line");
+    let dragged = s.drag_pulls(&pulls).expect("solves");
+    assert!(near(position(&dragged, &c[0][0]), Vec3::new(1.0, 5.0, 0.0), SOLVED));
+    assert!(near(position(&dragged, &c[1][0]), Vec3::new(5.0, 5.0, 0.0), SOLVED));
+}
+
+#[test]
+fn a_dragged_circle_keeps_its_centre_and_takes_the_radius_to_the_pointer() {
+    let (s, c) = build(&circle_edits(0, 1.0, 1.0, 2.0));
+    let pulls = s
+        .entity_pulls(&c[1][0], Vec3::new(3.0, 1.0, 0.0), Vec3::new(1.0, 6.0, 0.0))
+        .expect("a circle");
+    let dragged = s.drag_pulls(&pulls).expect("solves");
+    assert!(near(position(&dragged, &c[0][0]), Vec3::new(1.0, 1.0, 0.0), SOLVED));
+    let EntityGeometry::Circle(circle) = &dragged.entity(entity_id(&dragged, &c[1][0])).geometry else {
+        panic!("a circle");
+    };
+    assert!((circle.radius - 5.0).abs() < SOLVED);
+}
+
+#[test]
+fn a_dragged_point_is_the_special_case_of_a_pull() {
+    let (s, c) = build(&line_edits(0, 0.0, 0.0, 4.0, 0.0));
+    let target = Vec3::new(2.0, 3.0, 0.0);
+    let by_point = s.drag(&c[0][0], target).expect("solves");
+    let p = s.point_id(&c[0][0]).expect("a point");
+    let by_pull = s.drag_pulls(&[DragPull::Point { point: p, target }]).expect("solves");
+    assert_eq!(position(&by_point, &c[0][0]), position(&by_pull, &c[0][0]));
 }

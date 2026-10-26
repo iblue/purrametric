@@ -1,10 +1,9 @@
 // The tools that work on what exists: selecting and dragging, trimming, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
+import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { named, SketchBatch } from '@purrametric/store';
-
-import { type DimensionPick, dimensionFor, existingDimension, isDimension } from './dimensions';
+import { type Candidate, chooseCandidate, existingDimension, isDimension, placementOps } from './dimensions';
 import type { SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
 import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
@@ -15,13 +14,24 @@ import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } fro
  */
 export const DRAG_START_PX = 3;
 
-/** The state of the selection tool: a point pressed, and whether it is being dragged. */
+/**
+ * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
+ * a dimension's label, which a drag places.
+ */
+type Pressed =
+  | { readonly kind: 'point'; readonly point: NameId; readonly at: ScreenPoint }
+  | { readonly kind: 'curve'; readonly entity: NameId; readonly grab: SketchPosition; readonly at: ScreenPoint }
+  | { readonly kind: 'label'; readonly constraint: NameId; readonly at: ScreenPoint };
+
+/** The state of the selection tool: what is pressed, whether it is being dragged, and where a dragged label is. */
 export interface SelectState {
-  readonly pressed: { readonly point: NameId; readonly at: ScreenPoint } | null;
+  readonly pressed: Pressed | null;
   readonly dragging: boolean;
+  /** Where the dragged label is, in the sketch's coordinates. */
+  readonly label: SketchPosition | null;
 }
 
-const RELEASED: SelectState = { pressed: null, dragging: false };
+const RELEASED: SelectState = { pressed: null, dragging: false, label: null };
 
 /** The name a hit stands for in the selection. */
 function hitName(hit: SketchHit): NameId {
@@ -37,10 +47,22 @@ function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint
   return { type: 'dimension', draft: existingDimension(constraint, spec), at };
 }
 
+/** The batch that places a dimension's label at a position of the sketch, or none for a constraint of no dimension. */
+function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLookup): ToolEffect | null {
+  const anchor = lookup.constraint(constraint)?.dimension?.anchor;
+  if (anchor === undefined) {
+    return null;
+  }
+  const batch = new SketchBatch();
+  batch.add({ type: 'setLabel', constraint: named(constraint), label: [label[0] - anchor[0], label[1] - anchor[1]] });
+  return send(batch);
+}
+
 /**
- * Selects points, entities and constraints (their labels), extends the selection with a modifier, and drags points:
- * the kernel solves the sketch with the point pulled towards the pointer. A double click on a dimension's label edits
- * its value.
+ * Selects points, entities and constraints (their labels), extends the selection with a modifier, and drags: a point
+ * (the kernel solves the sketch with the point pulled towards the pointer), an entity (a line moves with the pointer,
+ * a circle or arc takes the radius out to it), or a dimension's label (placed where it is let go). A double click on
+ * a dimension's label edits its value.
  */
 export const SELECT_TOOL: SketchTool<SelectState> = {
   id: 'select',
@@ -52,14 +74,23 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       case 'enter':
       case 'applied':
       case 'refused':
+      case 'candidates':
         return { state, effects: [] };
       case 'down': {
         const { hit, toggle, screen } = event.input;
         if (!hit) {
           return { state: RELEASED, effects: toggle ? [] : [{ type: 'select', names: [], toggle: false }] };
         }
-        const pressed = hit.kind === 'point' ? { point: hit.name, at: screen } : null;
-        return { state: { pressed, dragging: false }, effects: [{ type: 'select', names: [hitName(hit)], toggle }] };
+        const pressed: Pressed =
+          hit.kind === 'point'
+            ? { kind: 'point', point: hit.name, at: screen }
+            : hit.kind === 'label'
+              ? { kind: 'label', constraint: hit.constraint, at: screen }
+              : { kind: 'curve', entity: hit.name, grab: hit.position, at: screen };
+        return {
+          state: { pressed, dragging: false, label: null },
+          effects: [{ type: 'select', names: [hitName(hit)], toggle }],
+        };
       }
       case 'move': {
         const { pressed } = state;
@@ -68,13 +99,32 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           return { state, effects: [] };
         }
         const dragging = state.dragging || Math.hypot(screen.x - pressed.at.x, screen.y - pressed.at.y) > DRAG_START_PX;
-        return {
-          state: { pressed, dragging },
-          effects: dragging ? [{ type: 'drag', point: pressed.point, target: position }] : [],
-        };
+        const next = { pressed, dragging, label: null };
+        switch (pressed.kind) {
+          case 'label':
+            return { state: { ...next, label: dragging ? position : null }, effects: [] };
+          case 'point':
+            return { state: next, effects: dragging ? [{ type: 'drag', point: pressed.point, target: position }] : [] };
+          case 'curve':
+            return {
+              state: next,
+              effects: dragging
+                ? [{ type: 'dragEntity', entity: pressed.entity, grab: pressed.grab, target: position }]
+                : [],
+            };
+        }
       }
-      case 'up':
-        return { state: RELEASED, effects: state.dragging ? [{ type: 'endDrag' }] : [] };
+      case 'up': {
+        const { pressed, label } = state;
+        if (!state.dragging || !pressed) {
+          return { state: RELEASED, effects: [] };
+        }
+        if (pressed.kind !== 'label') {
+          return { state: RELEASED, effects: [{ type: 'endDrag' }] };
+        }
+        const effect = label && moveLabel(pressed.constraint, label, context.lookup);
+        return { state: RELEASED, effects: effect ? [effect] : [] };
+      }
       case 'doubleClick': {
         const { hit, screen } = event.input;
         const effect = hit?.kind === 'label' ? editDimension(hit.constraint, context.lookup, screen) : null;
@@ -82,7 +132,10 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       }
     }
   },
-  preview: () => NO_PREVIEW,
+  preview: (state) =>
+    state.pressed?.kind === 'label' && state.label
+      ? { ...NO_PREVIEW, movedLabel: { constraint: state.pressed.constraint, label: state.label } }
+      : NO_PREVIEW,
   anchor: () => null,
 };
 
@@ -106,61 +159,91 @@ export const TRIM_TOOL: SketchTool<null> = {
   anchor: () => null,
 };
 
-/** The state of the dimension tool: the points and entities picked so far. */
+/** The state of the dimension tool. */
 export interface DimensionState {
-  readonly picks: readonly DimensionPick[];
+  /** The points and entities picked so far, at most two. */
+  readonly picks: readonly NameId[];
+  /** The kernel's dimensions for the picks; none while they are measured. */
+  readonly candidates: readonly Candidate[];
+  /** Where the pointer is, in the sketch's coordinates. */
+  readonly cursor: SketchPosition | null;
+  /** Where a dimension was placed, while its batch is on its way: the editor opens there once it is applied. */
+  readonly placed: ScreenPoint | null;
 }
 
-const NO_PICKS: DimensionState = { picks: [] };
-
-/** The effect for a pick that makes a dimension, or none. */
-function dimensionEffect(
-  picks: readonly DimensionPick[],
-  lookup: SketchLookup,
-  complete: boolean,
-  at: ScreenPoint,
-): ToolEffect | null {
-  const draft = dimensionFor(picks, lookup, complete);
-  return draft && { type: 'dimension', draft, at };
-}
+const NO_PICKS: DimensionState = { picks: [], candidates: [], cursor: null, placed: null };
 
 /**
- * Dimensions what is picked: a circle's diameter or an arc's radius at once; a line's length on a click beside it
- ; the distance of two points or of a point and a line; the angle of two lines, or their distance when
- * they are parallel. The value is then typed in an editor.
+ * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most); the kernel offers the
+ * dimensions the picks allow, and the one the pointer points at is shown with its label at the pointer (see
+ * `chooseCandidate`). A click beside the geometry, on a pick again, or any click after two picks places it with the
+ * value it measures, which changes nothing, and opens the editor of its value. Escape drops the picks, then the tool.
  */
 export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   id: 'dimension',
   initial: () => NO_PICKS,
   handle(state, event, context): ToolStep<DimensionState> {
-    if (event.type === 'escape') {
-      return state.picks.length > 0
-        ? { state: NO_PICKS, effects: [] }
-        : { state: NO_PICKS, effects: [{ type: 'exitTool' }] };
+    switch (event.type) {
+      case 'escape':
+        return state.picks.length > 0
+          ? { state: NO_PICKS, effects: [] }
+          : { state: NO_PICKS, effects: [{ type: 'exitTool' }] };
+      case 'enter':
+        return { state, effects: [] };
+      case 'move':
+        return { state: { ...state, cursor: event.input.position }, effects: [] };
+      case 'up':
+      case 'doubleClick':
+        return { state, effects: [] };
+      case 'candidates':
+        return samePicks(event.picks, state.picks)
+          ? { state: { ...state, candidates: event.candidates }, effects: [] }
+          : { state, effects: [] };
+      case 'applied': {
+        const name = event.created[0]?.[0];
+        const at = state.placed;
+        const constraint = name === undefined ? null : context.lookup.constraint(name)?.constraint;
+        const effect = at !== null && name !== undefined && constraint && isDimension(constraint);
+        return {
+          state: NO_PICKS,
+          effects: effect ? [{ type: 'dimension', draft: existingDimension(name, constraint), at }] : [],
+        };
+      }
+      case 'refused':
+        return { state: NO_PICKS, effects: [] };
+      case 'down': {
+        const { hit, position, screen } = event.input;
+        const name = hit === null || hit.kind === 'label' ? null : hit.name;
+        if (name !== null && state.picks.length < 2 && !state.picks.includes(name)) {
+          const picks = [...state.picks, name];
+          return {
+            state: { ...state, picks, candidates: [], cursor: position },
+            effects: [{ type: 'measure', picks }],
+          };
+        }
+        const candidate = chooseCandidate(state.candidates, position);
+        if (candidate === null || position === null) {
+          return { state, effects: [] };
+        }
+        return {
+          state: { ...state, placed: screen },
+          effects: [{ type: 'batch', ops: placementOps(candidate, position) }],
+        };
+      }
     }
-    if (event.type === 'enter') {
-      return { state: NO_PICKS, effects: [] };
-    }
-    if (event.type !== 'down') {
-      return { state, effects: [] };
-    }
-    const { hit, screen } = event.input;
-    if (!hit || hit.kind === 'label') {
-      const effect = dimensionEffect(state.picks, context.lookup, true, screen);
-      return { state: NO_PICKS, effects: effect ? [effect] : [] };
-    }
-    const pick: DimensionPick =
-      hit.kind === 'point' ? { kind: 'point', name: hit.name } : { kind: 'entity', name: hit.name };
-    if (state.picks.some((picked) => picked.name === pick.name)) {
-      return { state, effects: [] };
-    }
-    const picks = [...state.picks, pick];
-    const effect = dimensionEffect(picks, context.lookup, false, screen);
-    if (effect) {
-      return { state: NO_PICKS, effects: [effect] };
-    }
-    return { state: picks.length >= 2 ? NO_PICKS : { picks }, effects: [] };
   },
-  preview: (state) => ({ ...NO_PREVIEW, picked: state.picks.map((pick) => pick.name) }),
+  preview(state) {
+    const candidate = state.placed === null ? chooseCandidate(state.candidates, state.cursor) : null;
+    return {
+      ...NO_PREVIEW,
+      picked: state.picks,
+      dimension: candidate && state.cursor && { candidate, label: state.cursor },
+    };
+  },
   anchor: () => null,
 };
+
+/** Whether two picks are the same, in the same order. */
+function samePicks(a: readonly NameId[], b: readonly NameId[]): boolean {
+  return a.length === b.length && a.every((name, i) => name === b[i]);
+}

@@ -30,6 +30,8 @@ export interface SketchLookup {
   constraint(name: NameId): Revived<SketchConstraintView> | null;
   /** The position of a point, or none if the sketch has no such point. */
   position(name: NameId): SketchPosition | null;
+  /** The sketch's origin, a point fixed at (0, 0). */
+  readonly origin: NameId;
 }
 
 /**
@@ -48,6 +50,7 @@ export function lookupSketch(sketch: Revived<SketchView>): SketchLookup {
     entity: (name) => entities.get(name) ?? null,
     constraint: (name) => constraints.get(name) ?? null,
     position: (name) => points.get(name)?.position ?? null,
+    origin: sketch.origin,
   };
 }
 

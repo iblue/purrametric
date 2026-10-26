@@ -7,7 +7,7 @@
 
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::constraint::Constraint;
 use crate::entity::EntityGeometry;
@@ -41,6 +41,8 @@ pub struct ContentConstraint {
     pub name: Name,
     /// The condition.
     pub constraint: Constraint<Name, Name>,
+    /// Where its label is (see [`crate::SketchConstraint::label`]).
+    pub label: Option<Vec2>,
 }
 
 /// Everything a sketch consists of besides its name and frame, by name.
@@ -54,7 +56,7 @@ pub struct SketchContent {
     pub counters: NameCounters,
     /// The next number of a piece after a split or trim.
     pub next_piece: u32,
-    /// The points.
+    /// The points, without the origin.
     pub points: Vec<ContentPoint>,
     /// The entities.
     pub entities: Vec<ContentEntity>,
@@ -63,7 +65,8 @@ pub struct SketchContent {
 }
 
 impl Sketch {
-    /// The content of the sketch by name, in the order of the IDs. Fills a gap: a part is saved to a file.
+    /// The content of the sketch by name, in the order of the IDs, without the origin, which every sketch has (see
+    /// [`Sketch::new`]). Fills a gap: a part is saved to a file.
     ///
     /// # Cost
     /// O(points + entities + constraints), one allocation per list.
@@ -73,6 +76,7 @@ impl Sketch {
             next_piece: self.next_piece(),
             points: self
                 .points()
+                .filter(|&(id, _)| id != self.origin())
                 .map(|(_, p)| ContentPoint {
                     name: p.name.clone(),
                     position: p.position,
@@ -91,6 +95,7 @@ impl Sketch {
                 .map(|(id, c)| ContentConstraint {
                     name: c.name.clone(),
                     constraint: self.named_constraint(id),
+                    label: c.label,
                 })
                 .collect(),
         }
@@ -142,7 +147,8 @@ impl Sketch {
                 .try_map(|p| sketch.point_id(p), |e| sketch.entity_id(e))?;
             condition.assert_valid_value();
             sketch.check_kinds(&condition)?;
-            sketch.insert_named_constraint(constraint.name, condition);
+            let id = sketch.insert_named_constraint(constraint.name, condition);
+            sketch.set_label(id, constraint.label);
         }
         sketch.edit(&[]).map(|(solved, _)| solved)
     }
@@ -223,7 +229,8 @@ mod tests {
     fn a_sketch_comes_back_from_its_content() {
         let original = edited();
         let content = original.content();
-        assert_eq!(content.points.len(), original.points().count());
+        // Every point but the origin, which every sketch has.
+        assert_eq!(content.points.len(), original.points().count() - 1);
         let restored = Sketch::from_content(sketch_name(), ground(), content.clone()).expect("restores");
         assert_eq!(restored.content(), content);
         assert_eq!(restored.analysis(), original.analysis());
@@ -270,6 +277,7 @@ mod tests {
         content.constraints.push(ContentConstraint {
             name: Name::numbered(Some(sketch_name()), Token::Constraint, 99),
             constraint: Constraint::Geometric(GeometricConstraint::HorizontalLine { line: circle.clone() }),
+            label: None,
         });
         assert_eq!(
             Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),

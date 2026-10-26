@@ -9,7 +9,7 @@ import { openFeaturePage } from '../features/pages';
 import { newSketch } from '../features/sketch-feature';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
-import { CONSTRAINT_KINDS, type ConstraintKind, constraintsFor } from '../modes/sketch/constraints';
+import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
@@ -196,11 +196,14 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   equalRadius: { icon: 'equalRadius', label: 'constraint.equalRadius', tip: 'tip.constraint.equalRadius' },
   pointOnCurve: { icon: 'pointOnCurve', label: 'constraint.pointOnCurve', tip: 'tip.constraint.pointOnCurve' },
   fix: { icon: 'fix', label: 'constraint.fix', tip: 'tip.constraint.fix' },
+  coincident: { icon: 'coincident', label: 'constraint.coincident', tip: 'tip.constraint.coincident' },
+  midpoint: { icon: 'midpoint', label: 'constraint.midpoint', tip: 'tip.constraint.midpoint' },
+  concentric: { icon: 'concentric', label: 'constraint.concentric', tip: 'tip.constraint.concentric' },
 };
 
-/** The constraints of a kind on the sketch's selection. */
+/** The operations of a constraint kind on the sketch's selection. */
 function selectionConstraints(kind: ConstraintKind, { state }: CommandContext) {
-  return state.sketch ? constraintsFor(kind, state.selection, lookupSketch(state.sketch)) : [];
+  return state.sketch ? constraintOps(kind, state.selection, lookupSketch(state.sketch)) : [];
 }
 
 const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
@@ -209,9 +212,8 @@ const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
     ...CONSTRAINT_LOOK[kind],
     enabled: (context) => inSketch(context) && selectionConstraints(kind, context).length > 0,
     run(context) {
-      // All constraints of one command are one batch: one step of the sketch's history.
-      const ops = selectionConstraints(kind, context).map((constraint): Op => ({ type: 'addConstraint', constraint }));
-      void context.app.actions.editSketch(ops);
+      // All operations of one command are one batch: one step of the sketch's history.
+      void context.app.actions.editSketch(selectionConstraints(kind, context));
     },
   }),
 );
@@ -425,6 +427,14 @@ const VIEW_COMMANDS: readonly Command[] = [
     tip: 'tip.basePlanes',
     active: ({ uiState }) => uiState.basePlanesShown,
     run: ({ ui, uiState }) => ui.setState({ basePlanesShown: !uiState.basePlanesShown }),
+  }),
+  command({
+    id: 'origin',
+    icon: 'origin',
+    label: 'command.origin',
+    tip: 'tip.origin',
+    active: ({ uiState }) => uiState.originShown,
+    run: ({ ui, uiState }) => ui.setState({ originShown: !uiState.originShown }),
   }),
   ...(['front', 'top', 'right', 'isometric'] as const).map((view) =>
     command({

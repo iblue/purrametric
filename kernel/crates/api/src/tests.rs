@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{BasePlane, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement};
 use pm_protocol::model::{ModelView, ViewKind};
@@ -181,7 +182,14 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: rectangle(20.0, 10.0),
     }));
-    assert_eq!(drawn.points.len(), 4);
+    // The corners and the origin.
+    assert_eq!(drawn.points.len(), 5);
+    assert!(
+        drawn
+            .points
+            .iter()
+            .any(|p| p.name == drawn.origin && p.position == [0.0; 3] && p.defined)
+    );
     assert_eq!(drawn.entities.len(), 4);
     assert_eq!(drawn.constraints.len(), 4);
     assert_eq!(drawn.regions.len(), 1);
@@ -560,16 +568,18 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
         }
     );
     let (opened, _) = sketch(ui.send(RequestBody::EndDrag));
-    assert_eq!(opened.points.len(), 4);
-    let point = opened.points[0].name;
-    let corner = opened.points[1].name;
+    // The corners and the origin, which comes first.
+    assert_eq!(opened.points.len(), 5);
+    assert_eq!(opened.points[0].name, opened.origin);
+    let point = opened.points[1].name;
+    let corner = opened.points[2].name;
     let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
         point,
         target: [-1.0, -1.0, 0.0],
     }));
     assert!(dragged.regions.is_empty());
     assert!(
-        (dragged.points[0].position[0] + 1.0).abs() < 1e-3,
+        (dragged.points[1].position[0] + 1.0).abs() < 1e-3,
         "the dragged point follows the pointer"
     );
     let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
@@ -590,7 +600,7 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
     };
     assert_eq!(error.code, "Sketch.Overconstrained");
     let (back, _) = sketch(ui.send(RequestBody::UndoSketch));
-    assert_eq!(back.points[0].position, [0.0, 0.0, 0.0]);
+    assert_eq!(back.points[1].position, [0.0, 0.0, 0.0]);
     assert!(matches!(
         ui.send(RequestBody::CancelSketch),
         ReplyBody::SketchClosed { part: None, .. }
@@ -668,6 +678,151 @@ fn a_trace_records_every_feature() {
     block(&mut ui, 10.0);
     let recorded = records.lock().expect("not poisoned").0.clone();
     assert!(recorded.contains(&"Extrude 1".to_string()), "{recorded:?}");
+}
+
+#[test]
+fn an_object_of_the_main_view_is_inspected_with_its_fields_and_its_tessellation() {
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let face = &views[0].faces[0];
+    let inspected = |ui: &mut Ui, object: NameId| match ui.send(RequestBody::Inspect { object }) {
+        ReplyBody::Inspection { inspection } => inspection,
+        other => panic!("not an inspection: {other:?}"),
+    };
+    let field = |inspection: &DebugInspection, label: &str| -> String {
+        inspection
+            .fields
+            .iter()
+            .find(|f| f.label == label)
+            .unwrap_or_else(|| panic!("a field {label}"))
+            .value
+            .clone()
+    };
+    let of_face = inspected(&mut ui, face.face);
+    assert_eq!(of_face.object.kind, DebugObjectKind::Face);
+    assert_eq!(field(&of_face, "surface"), "plane");
+    assert!(field(&of_face, "body").contains("Solid"));
+    // The triangles of the tessellation, as the main view meshes the face, and their sides.
+    let geometries: Vec<&DebugGeometry> = of_face.drawing.shapes.iter().map(|s| &s.geometry).collect();
+    assert!(matches!(
+        geometries[..],
+        [DebugGeometry::Triangles { .. }, DebugGeometry::Segments { .. }]
+    ));
+    let of_edge = inspected(&mut ui, face.edges[0].edge);
+    assert_eq!(of_edge.object.kind, DebugObjectKind::Edge);
+    assert!(field(&of_edge, "curve").starts_with("line"));
+    let geometries: Vec<&DebugGeometry> = of_edge.drawing.shapes.iter().map(|s| &s.geometry).collect();
+    assert!(matches!(
+        geometries[..],
+        [DebugGeometry::Polyline { .. }, DebugGeometry::Points { .. }]
+    ));
+    let of_vertex = inspected(&mut ui, face.vertices[0].vertex);
+    assert_eq!(of_vertex.object.kind, DebugObjectKind::Vertex);
+    assert!(field(&of_vertex, "point").starts_with('('));
+    // A region is no object of the world, and a number the session never gave names nothing.
+    assert_eq!(
+        ui.refused(RequestBody::Inspect { object: region }),
+        RequestError::Unsupported {
+            code: "Inspect.Kind".to_string()
+        }
+    );
+    assert!(matches!(
+        ui.refused(RequestBody::Inspect { object: NameId(9999) }),
+        RequestError::BadRequest { .. }
+    ));
+}
+
+#[test]
+fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, _) = block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+    }));
+    // The bottom side of the rectangle, 20 long, horizontal.
+    let line = opened.entities[0].name;
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates { picks: vec![line] })
+    else {
+        panic!("candidates")
+    };
+    assert_eq!(candidates.len(), 2, "aligned and horizontal, no vertical extent");
+    let aligned = &candidates[0];
+    assert_eq!(aligned.dimension.value, 20.0);
+    assert_eq!(aligned.dimension.anchor, [10.0, 0.0]);
+    let ConstraintSpec::PointPointDistance { a, b, value } = aligned.constraint else {
+        panic!("the aligned distance first")
+    };
+    let constraint = ConstraintSpec::PointPointDistance {
+        a: SketchRef::Name { name: a },
+        b: SketchRef::Name { name: b },
+        value,
+    };
+    let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddConstraint { constraint },
+            SketchOp::SetLabel {
+                constraint: created(0),
+                label: [0.0, -5.0],
+            },
+        ],
+    }));
+    let added = dimensioned.constraints.last().expect("the dimension");
+    let dimension = added.dimension.as_ref().expect("a dimension");
+    assert_eq!((dimension.value, dimension.label), (20.0, Some([0.0, -5.0])));
+    assert!(
+        dimensioned.constraints[0].dimension.is_none(),
+        "a horizontal constraint is no dimension"
+    );
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+        picks: vec![dimensioned.points[1].name, dimensioned.points[3].name],
+    }) else {
+        panic!("candidates")
+    };
+    assert_eq!(candidates.len(), 3, "two corners apart in x and y");
+    // The label is part of the sketch, and of the file.
+    part(ui.send(RequestBody::FinishSketch));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: reopened.features[0].name,
+    }));
+    let label = again
+        .constraints
+        .iter()
+        .find_map(|c| c.dimension.as_ref())
+        .and_then(|d| d.label);
+    assert_eq!(label, Some([0.0, -5.0]));
+}
+
+#[test]
+fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
+    let mut ui = Ui::new();
+    block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+    }));
+    // The bottom side from (0, 0) to (20, 0), pulled down by 3 in two steps of one drag.
+    let line = opened.entities[0].name;
+    for target in [[10.0, -1.0, 0.0], [10.0, -3.0, 0.0]] {
+        sketch(ui.send(RequestBody::DragSketchEntity {
+            entity: line,
+            grab: [10.0, 0.0, 0.0],
+            target,
+        }));
+    }
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    for corner in &ended.points[1..3] {
+        assert!((corner.position[1] + 3.0).abs() < 1e-6, "{:?}", corner.position);
+    }
+    assert!(ended.can_undo);
 }
 
 #[test]

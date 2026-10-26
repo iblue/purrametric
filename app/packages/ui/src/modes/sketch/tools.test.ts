@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ARC_TOOL, CIRCLE_TOOL, LINE_TOOL, POINT_TOOL, RECTANGLE_TOOL } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
+import type { Candidate } from './dimensions';
 import { LINE_1, TEST_LOOKUP } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import { instantiate, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
@@ -249,54 +250,89 @@ describe('TRIM_TOOL', () => {
   });
 });
 
+/** The kernel's candidates of line 1000 from (0, 0) to (10, 0): its aligned and horizontal length. */
+const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizontalDistance'] as const).map((type) => ({
+  constraint: { type, a: 1, b: 2, value: 10 },
+  dimension: {
+    value: 10,
+    geometry: { type: 'linear', a: [0, 0], b: [10, 0], axis: type === 'horizontalDistance' ? [1, 0] : null },
+    anchor: [5, 0],
+    label: null,
+  },
+}));
+
 describe('DIMENSION_TOOL', () => {
-  it('dimensions the diameter of a circle at once', () => {
-    const { effects } = run(DIMENSION_TOOL, [event('down', free(23, 0), curve(6))]);
-    expect(effects).toMatchObject([
+  it('asks the kernel what a pick allows, and shows what the pointer points at with its label there', () => {
+    const { instance, effects } = run(DIMENSION_TOOL, [
+      event('down', free(5, 0), curve(LINE_1)),
+      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      event('move', free(5, 4)),
+    ]);
+    expect(effects).toEqual([{ type: 'measure', picks: [LINE_1] }]);
+    const preview = instance.preview(null);
+    expect(preview.picked).toEqual([LINE_1]);
+    expect(preview.dimension?.candidate.constraint.type).toBe('horizontalDistance');
+    expect(preview.dimension?.label).toEqual([5, 4, 0]);
+  });
+
+  it('places the dimension on a click beside the geometry and then opens the editor of its value', () => {
+    const { instance, effects } = run(DIMENSION_TOOL, [
+      event('down', free(5, 0), curve(LINE_1)),
+      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      event('move', free(12, 3)),
+      event('down', free(12, 3)),
+    ]);
+    expect(batch(effects)).toEqual([
+      {
+        type: 'addConstraint',
+        constraint: { type: 'pointPointDistance', a: name(1), b: name(2), value: 10 },
+      },
+      { type: 'setLabel', constraint: created(0), label: [7, 3] },
+    ]);
+    // Constraint 14 of the test sketch stands for the dimension the batch created.
+    expect(instance.handle({ type: 'applied', created: [[14], []] }, context())).toEqual([
       {
         type: 'dimension',
-        draft: { target: { kind: 'new', constraint: { type: 'diameter', circle: name(6) } }, unit: 'length', value: 6 },
+        at: { x: 12, y: 3 },
+        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', value: 10 },
       },
     ]);
+    expect(instance.preview(null).picked).toEqual([]);
   });
 
-  it('dimensions the radius of an arc', () => {
-    const { effects } = run(DIMENSION_TOOL, [event('down', free(32, 0), curve(8))]);
-    expect(effects).toMatchObject([
-      { draft: { target: { constraint: { type: 'radius', circle: name(8) } }, value: 2 } },
-    ]);
-  });
-
-  it('dimensions the length of a line on a click beside it', () => {
-    const { effects } = run(DIMENSION_TOOL, [event('down', free(5, 0), curve(LINE_1)), event('down', free(5, 2))]);
-    expect(effects).toMatchObject([
-      { draft: { target: { constraint: { type: 'pointPointDistance', a: name(1), b: name(2) } }, value: 10 } },
-    ]);
-  });
-
-  it('dimensions the distance of a point from a line', () => {
+  it('takes a second pick and measures both, and places on any click after two picks', () => {
     const { effects } = run(DIMENSION_TOOL, [
       event('down', free(0, 5), point(3)),
+      { type: 'candidates', picks: [3], candidates: [] },
       event('down', free(5, 0), curve(LINE_1)),
+      { type: 'candidates', picks: [3, LINE_1], candidates: LINE_CANDIDATES.slice(0, 1) },
+      event('down', free(20, 20), point(5)),
     ]);
-    expect(effects).toMatchObject([
-      {
-        draft: { target: { constraint: { type: 'pointLineDistance', point: name(3), line: name(LINE_1) } }, value: 5 },
-      },
+    expect(effects.filter((e) => e.type === 'measure')).toEqual([
+      { type: 'measure', picks: [3] },
+      { type: 'measure', picks: [3, LINE_1] },
     ]);
+    expect(batches(effects)).toHaveLength(1);
   });
 
-  it('dimensions the distance of two parallel lines', () => {
-    const { effects } = run(DIMENSION_TOOL, [
+  it('ignores the candidates of picks it no longer has, and places nothing without candidates', () => {
+    const { instance, effects } = run(DIMENSION_TOOL, [
       event('down', free(5, 0), curve(LINE_1)),
-      event('down', free(5, 5), curve(4)),
+      event('down', free(0, 5), point(3)),
+      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      event('down', free(30, 30)),
     ]);
-    expect(effects).toMatchObject([{ draft: { target: { constraint: { type: 'lineLineDistance' } }, value: 5 } }]);
+    expect(instance.preview(null).dimension).toBeNull();
+    expect(batches(effects)).toEqual([]);
   });
 
-  it('shows what it picked so far', () => {
-    const { instance } = run(DIMENSION_TOOL, [event('down', free(0, 0), point(1))]);
-    expect(instance.preview(null).picked).toEqual([1]);
+  it('drops its picks on escape, then leaves', () => {
+    const { effects } = run(DIMENSION_TOOL, [event('down', free(0, 0), point(1))]);
+    expect(effects).toHaveLength(1);
+    const instance = instantiate(DIMENSION_TOOL);
+    instance.handle(event('down', free(0, 0), point(1)), context());
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });
 
@@ -327,9 +363,31 @@ describe('SELECT_TOOL', () => {
     ]);
   });
 
+  it('drags an entity from where it was grabbed and ends the drag on release', () => {
+    const { effects } = run(SELECT_TOOL, [
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] }),
+      event('move', free(5, 4)),
+      event('up', free(5, 4)),
+    ]);
+    expect(effects.filter((effect) => effect.type !== 'select')).toEqual([
+      { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [5, 4, 0] },
+      { type: 'endDrag' },
+    ]);
+  });
+
   it('does not end a drag that never started', () => {
     const { effects } = run(SELECT_TOOL, [event('down', free(10, 0), point(2)), event('up', free(10, 0))]);
     expect(effects.some((effect) => effect.type === 'endDrag')).toBe(false);
+  });
+
+  it('drags the label of a dimension and places it where it is let go, as the offset from the anchor', () => {
+    const { instance, effects } = run(SELECT_TOOL, [
+      event('down', free(5, -3), { kind: 'label', constraint: 14 }),
+      event('move', free(9, -6)),
+    ]);
+    expect(instance.preview(null).movedLabel).toEqual({ constraint: 14, label: [9, -6, 0] });
+    const released = instance.handle(event('up', free(9, -6)), context());
+    expect(batch([...effects, ...released])).toEqual([{ type: 'setLabel', constraint: name(14), label: [4, -6] }]);
   });
 
   it('edits the value of a dimension on a double click on its label', () => {

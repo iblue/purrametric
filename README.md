@@ -8,11 +8,15 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 
 Implementiert ist der erste durchgehende Weg:
 
-- **Sketch:** Punkte, Linien, Kreise und Bögen in einer Ebene, geometrische und bemaßende Constraints, ein deterministischer Solver, Trimmen und Teilen, Regionen und Profile.
+- **Sketch:** Punkte, Linien, Kreise und Bögen in einer Ebene, jeder Sketch mit seinem Ursprung als festem Punkt, geometrische und bemaßende Constraints, ein deterministischer Solver, Trimmen und Teilen, Regionen und Profile.
 - **Extrude:** Regionen eines Sketches zu einem neuen Body extrudieren, mit Vorschau beim Ändern der Parameter.
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
+  - Ursprung (im Modell und im offenen Sketch, im HUD ein- und ausblendbar) und ein Achsenkreuz X/Y/Z unten links.
+  - Im Sketcher rasten Punkte am Ursprung ein; Coincident, Midpoint und Concentric verbinden Objekte (z. B. einen Kreismittelpunkt mit dem Ursprung).
+  - Smart Dimension (Taste D): ein oder zwei Objekte wählen; der Kernel bietet die möglichen Bemaßungen an, der Zeiger wählt horizontal, vertikal oder ausgerichtet bzw. den Winkelsektor; ein Klick setzt die Bemaßung, der Editor nimmt Ausdrücke mit Einheiten (`2*(10+5)`, `1in`, `90-30deg`).
+  - Beschriftungen von Bemaßungen und ganze Entities lassen sich ziehen (eine Linie verschiebt sich, ein Kreis oder Bogen ändert den Radius).
 - **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
 
 Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
@@ -81,6 +85,8 @@ npm run dev:native -- --debug
 Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App zeigt der Tab `Debug` den Kernel: Er läuft zunächst. Um ihn anzuhalten, öffnet man über das Pfadfeld unter der 3D-Ansicht eine Datei (relativ zu `kernel/`, z. B. `crates/api/src/session.rs`, Enter), klickt auf eine Zeilennummer, um einen Breakpoint zu setzen, und löst in der App eine Aktion aus, die diese Zeile ausführt; die erste Zeile von `Session::handle` in dieser Datei läuft bei jeder Anfrage. Dann gibt es Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Anhalten (F6) hält den Kernel dort an, wo er gerade wartet.
 
 Breakpoints überleben ein Neuladen der Seite und einen Neustart des Entwicklungsservers: Die Debug-Bridge speichert sie in `app/apps/web/.debug/breakpoints.json` (von git ignoriert) und setzt sie beim Start, bevor der Kernel läuft. Während der Kernel nach einem Schritt läuft, bleibt der letzte Halt in der linken Spalte stehen (abgeblendet), bis der nächste fertig geladen ist; aufgeklappte Variablen bleiben über die Halte hinweg aufgeklappt, solange ihre Namen zu ihnen führen.
+
+Der Debug-Tab hat einen Inspector, auch ohne laufenden Debugger: Für die gewählte Face, Edge oder Vertex des Modells zeigt er, was der Kernel darüber weiß (IDs, Name, Geometrie mit ihren Daten, Loops und Lanes, Toleranzen), und die 3D-Ansicht zeigt das Objekt mit seiner Tessellierung (die Dreiecke einer Face, die Punkte einer Edge).
 
 Gängige Typen des Kernels zeigt gdb schon vor dem Aufklappen lesbar, mit Pretty Printern, die der Debug-Server in sein Binary einbettet (`kernel/crates/server/gdb/printers.py`): ein Name als sein Text (vom Kernel formatiert, wie im Log), eine Arena als Zahl ihrer Objekte und die Objekte nach ID (`VertexId(3) = …`), eine `PersistentMap` als ihre Einträge, eine ID als `FaceId(3)` und `Vec2`/`Vec3` als Koordinaten.
 

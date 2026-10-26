@@ -94,11 +94,12 @@ mod tests {
         assert!(h.undo().is_none());
         h.push(one);
         h.push(two);
-        assert_eq!(h.current().points().count(), 2);
+        // The origin and the points added.
+        assert_eq!(h.current().points().count(), 3);
+        assert_eq!(h.undo().map(|s| s.points().count()), Some(2));
         assert_eq!(h.undo().map(|s| s.points().count()), Some(1));
-        assert_eq!(h.undo().map(|s| s.points().count()), Some(0));
         assert!(h.undo().is_none());
-        assert_eq!(h.redo().map(|s| s.points().count()), Some(1));
+        assert_eq!(h.redo().map(|s| s.points().count()), Some(2));
         assert!(h.has_next());
         let (other, _) = h.current().add_point(Vec3::new(5.0, 0.0, 0.0)).expect("solves");
         h.push(other);
@@ -106,6 +107,6 @@ mod tests {
         assert!(h.redo().is_none());
         h.compact();
         assert!(!h.has_previous() && !h.has_next());
-        assert_eq!(h.current().points().count(), 2);
+        assert_eq!(h.current().points().count(), 3);
     }
 }

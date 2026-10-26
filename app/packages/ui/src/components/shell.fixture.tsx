@@ -58,7 +58,8 @@ const PART: PartView = { features: [...FEATURES], rollback: 2, canUndo: true, ca
 const SKETCH: SketchView = {
   feature: 10,
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-  points: [],
+  points: [{ name: 50, position: [0, 0, 0], defined: true }],
+  origin: 50,
   entities: [],
   constraints: [],
   regions: [],
@@ -105,6 +106,7 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'sketch', sketch: { ...SKETCH, created }, views: [] } };
     }
     case 'dragSketch':
+    case 'dragSketchEntity':
     case 'endDrag':
     case 'finishSketch':
     case 'cancelSketch':
@@ -118,6 +120,20 @@ export function answer(request: Request): ScriptedAnswer {
     case 'undoSketch':
     case 'redoSketch':
       return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [] } };
+    case 'dimensionCandidates':
+      return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
+    case 'inspect':
+      return {
+        kind: 'ok',
+        body: {
+          type: 'inspection',
+          inspection: {
+            object: { kind: 'Face', index: 0 },
+            fields: [{ label: 'surface', value: 'plane' }],
+            drawing: { description: 'the tessellation of a face', shapes: [], names: [] },
+          },
+        },
+      };
   }
 }
 
@@ -140,16 +156,27 @@ export class ViewerDouble implements Viewer {
   hit: PickHit | null = null;
   /** Whether the model is shown, as the last call of `setModelShown` left it. */
   modelShown = true;
+  /** Whether the origin is shown, as the last call of `setOriginShown` left it. */
+  originShown = true;
   pickable: readonly string[] = [];
   readonly #painters = new Set<OverlayPainter>();
   readonly #overlay: OverlayContext = {
     context: recordingContext(),
     project: (point) => ({ x: point[0], y: -point[1] }),
+    pixel: 1,
   };
 
   applyModelView(view: Parameters<Viewer['applyModelView']>[0]): void {
     this.views.push(`${view.kind}${view.reset ? ' reset' : ''}`);
   }
+  setAxisLabels(): void {
+    this.calls.push('setAxisLabels');
+  }
+
+  setOriginShown(shown: boolean): void {
+    this.originShown = shown;
+  }
+
   setModelShown(shown: boolean): void {
     this.modelShown = shown;
   }

@@ -83,6 +83,9 @@ export interface ViewVisibility {
   readonly ghost: ViewKind | null;
 }
 
+/** The labels of the axes x, y and z, in this order. */
+export type AxisLabels = readonly [string, string, string];
+
 /** Draws into the overlay, called on every frame the viewer renders. */
 export type OverlayPainter = (overlay: OverlayContext) => void;
 
@@ -95,6 +98,8 @@ export interface OverlayContext {
    * `frame` if one is given (e.g. a sketch's own coordinates), else in world coordinates.
    */
   project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
+  /** The size of one CSS pixel in world units (and in those of a frame, which keeps lengths), for marks of a size on the screen. */
+  readonly pixel: number;
 }
 
 /** The 3D view. One instance per canvas. */
@@ -103,6 +108,10 @@ export interface Viewer {
   applyModelView(view: Revived<ModelView>): void;
   /** Chooses which views are shown. */
   setVisibility(visibility: ViewVisibility): void;
+  /** Shows or hides the origin of the world. Shown until hidden. */
+  setOriginShown(shown: boolean): void;
+  /** Labels the axes of the triad in the corner of the view, in the UI's language. Unlabelled until labelled. */
+  setAxisLabels(labels: AxisLabels): void;
   /**
    * Shows or hides the model (the active and the ghost view), e.g. so that the debug values are seen without the part;
    * base planes and debug values stay. Shown until hidden.

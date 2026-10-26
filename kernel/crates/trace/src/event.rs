@@ -89,6 +89,8 @@ pub enum TraceShape {
     Points(Vec<f64>),
     /// A polyline through the points.
     Polyline(Vec<f64>),
+    /// Separate line segments: two points per segment, e.g. the sides of the triangles of a mesh.
+    Segments(Vec<f64>),
     /// A triangle mesh with a normal per point and three indices into the points per triangle.
     Triangles {
         /// The points.
@@ -119,6 +121,7 @@ impl TraceShape {
         match (self, other) {
             (TraceShape::Points(a), TraceShape::Points(b)) => bits(a, b),
             (TraceShape::Polyline(a), TraceShape::Polyline(b)) => bits(a, b),
+            (TraceShape::Segments(a), TraceShape::Segments(b)) => bits(a, b),
             (
                 TraceShape::Triangles {
                     xyz: a,
@@ -253,6 +256,19 @@ impl TraceCanvas {
         self.push(TraceShape::Polyline(xyz.to_vec()));
     }
 
+    /// Draws separate line segments, two points each.
+    ///
+    /// # Preconditions
+    /// `xyz.len()` is a multiple of six.
+    pub fn segments(&mut self, xyz: &[f64]) {
+        assert!(
+            xyz.len().is_multiple_of(2 * COORDINATES),
+            "two points of three coordinates per segment, got {} numbers",
+            xyz.len()
+        );
+        self.push(TraceShape::Segments(xyz.to_vec()));
+    }
+
     /// Draws a triangle mesh with a normal per point.
     ///
     /// # Preconditions
@@ -333,8 +349,10 @@ mod tests {
         canvas.triangles(&[0.0; 9], &[0.0; 9], &[0, 1, 2]);
         canvas.frame(&[0.0; FRAME_LEN]);
         canvas.arrow(&[0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
+        canvas.segments(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0]);
         let shapes = canvas.into_shapes();
-        assert_eq!(shapes.len(), 5);
+        assert_eq!(shapes.len(), 6);
+        assert!(matches!(&shapes[5].shape, TraceShape::Segments(xyz) if xyz.len() == 12));
         assert!(matches!(shapes[0].shape, TraceShape::Points(_)));
         assert!(matches!(shapes[3].shape, TraceShape::Frame(_)));
         assert!(
@@ -393,6 +411,12 @@ mod tests {
         };
         assert!(plain.same_as(&plain.clone()));
         assert!(!plain.same_as(&of_face));
+    }
+
+    #[test]
+    #[should_panic(expected = "two points of three coordinates per segment")]
+    fn segments_need_whole_pairs_of_points() {
+        TraceCanvas::new(0.01, 0.1).segments(&[0.0; 9]);
     }
 
     #[test]

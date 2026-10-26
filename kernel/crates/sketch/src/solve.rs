@@ -1,9 +1,10 @@
-//! Solving a sketch: Gauss-Newton with minimal norm from the numerics on the system of the sketch, weights for a
-//! dragged point, and the diagnosis of a failed solve.
+//! Solving a sketch: Gauss-Newton with minimal norm from the numerics on the system of the sketch, weights for what is
+//! dragged, and the diagnosis of a failed solve.
 //!
 //! The method takes, among all steps that solve the linearized equations, the one of smallest weighted norm: a sketch
-//! is usually underdetermined while it is drawn, and this moves the geometry least, so nothing jumps. A dragged point
-//! starts at its target with the weight [`DRAG_WEIGHT`], and the rest follows it.
+//! is usually underdetermined while it is drawn, and this moves the geometry least, so nothing jumps. What is dragged
+//! (a point, the points of an entity, the radius of a circle) starts at its target with the weight [`DRAG_WEIGHT`],
+//! and the rest follows it.
 
 use pm_naming::Name;
 use pm_numerics::{GaussNewton, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector};
@@ -13,7 +14,7 @@ use crate::DRAG_WEIGHT;
 use crate::analysis::{conflicts, worst};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
-use crate::id::SketchPointId;
+use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -33,8 +34,27 @@ pub(crate) enum Diagnosis {
     Worst,
 }
 
-/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). With
-/// `drag`, the point starts at the target with the weight [`DRAG_WEIGHT`].
+/// What a drag pulls towards a target: a point to a position, or the radius of a circle to a length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DragPull {
+    /// A point to a position (its z discarded).
+    Point {
+        /// The point.
+        point: SketchPointId,
+        /// Where it is pulled.
+        target: Vec3,
+    },
+    /// The radius of a circle to a length.
+    Radius {
+        /// The circle.
+        circle: EntityId,
+        /// The radius it is pulled to.
+        target: f64,
+    },
+}
+
+/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). What
+/// `drag` pulls starts at its target with the weight [`DRAG_WEIGHT`].
 ///
 /// Done as soon as every residual is below the sketch target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -49,7 +69,7 @@ pub(crate) enum Diagnosis {
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
-    drag: Option<(SketchPointId, Vec3)>,
+    drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
@@ -57,12 +77,23 @@ pub(crate) fn solve(
         let n = system.unknowns();
         let mut start = system.start();
         let mut weights = Vector::from_values(vec![1.0; n]);
-        if let Some((point, target)) = drag {
-            let c = system.point_column(point);
-            start[c] = target.x;
-            start[c + 1] = target.y;
-            weights[c] = DRAG_WEIGHT;
-            weights[c + 1] = DRAG_WEIGHT;
+        for pull in drag {
+            match *pull {
+                DragPull::Point { point, target } => {
+                    let c = system.point_column(point);
+                    start[c] = target.x;
+                    start[c + 1] = target.y;
+                    weights[c] = DRAG_WEIGHT;
+                    weights[c + 1] = DRAG_WEIGHT;
+                }
+                DragPull::Radius { circle, target } => {
+                    let c = system
+                        .radius_column(circle)
+                        .expect("a pull on a radius pulls a circle, which has a radius among the unknowns");
+                    start[c] = target;
+                    weights[c] = DRAG_WEIGHT;
+                }
+            }
         }
         if system.rows() == 0 {
             let (_, jacobian) = system.evaluate(&start);
@@ -143,7 +174,7 @@ impl Sketch {
     /// # Cost
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
-        solve(self, self, None, Diagnosis::Conflicts).map(|s| s.sketch)
+        solve(self, self, &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 
     /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point starts at the
@@ -159,6 +190,69 @@ impl Sketch {
     /// As [`Sketch::solve`], without a decomposition for the analysis.
     pub fn drag(&self, point: &Name, target: Vec3) -> Result<Sketch, SketchError> {
         let p = self.point_id(point)?;
-        solve(self, self, Some((p, target)), Diagnosis::Worst).map(|s| s.sketch)
+        self.drag_pulls(&[DragPull::Point { point: p, target }])
+    }
+
+    /// Pulls what `pulls` names towards its targets and solves, without analysis, as [`Sketch::drag`] does for one
+    /// point. Fills a gap: an entity is dragged by pulling several unknowns (see [`Sketch::entity_pulls`]).
+    ///
+    /// # Preconditions
+    /// The points and circles of `pulls` exist in this sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::NotConverged`] if the solver finds no solution.
+    ///
+    /// # Cost
+    /// As [`Sketch::drag`].
+    pub fn drag_pulls(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
+        solve(self, self, pulls, Diagnosis::Worst).map(|s| s.sketch)
+    }
+
+    /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the
+    /// drag (this one), so that every step of the drag pulls from the same start: a line moves along with the pointer
+    /// (both ends by `target` − `grab`); a circle keeps its centre and takes the radius out to the pointer; an arc
+    /// keeps its centre and puts its points on the radius out to the pointer; a point entity follows the pointer.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `entity` is no entity of this sketch.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn entity_pulls(&self, entity: &Name, grab: Vec3, target: Vec3) -> Result<Vec<DragPull>, SketchError> {
+        let e = self.entity_id(entity)?;
+        let at = |p: SketchPointId| self.point(p).position;
+        let pull = |point: SketchPointId, target: Vec3| DragPull::Point { point, target };
+        let flat = |v: Vec3| Vec3::new(v.x, v.y, 0.0);
+        Ok(match &self.entity(e).geometry {
+            EntityGeometry::Point(p) => vec![pull(p.point, flat(target))],
+            EntityGeometry::Line(l) => {
+                let shift = flat(target - grab);
+                vec![pull(l.start, at(l.start) + shift), pull(l.end, at(l.end) + shift)]
+            }
+            EntityGeometry::Circle(c) => vec![
+                pull(c.center, at(c.center)),
+                DragPull::Radius {
+                    circle: e,
+                    target: (flat(target) - at(c.center)).length(),
+                },
+            ],
+            EntityGeometry::Arc(a) => {
+                let center = at(a.center);
+                let radius = (flat(target) - center).length();
+                let onto = |p: SketchPointId| {
+                    let d = at(p) - center;
+                    let length = d.length();
+                    pull(
+                        p,
+                        if length == 0.0 {
+                            at(p)
+                        } else {
+                            center + d * (radius / length)
+                        },
+                    )
+                };
+                vec![pull(a.center, center), onto(a.start), onto(a.mid), onto(a.end)]
+            }
+        })
     }
 }

@@ -42,6 +42,8 @@ export interface UiState {
   readonly activeField: string | null;
   /** Whether the base planes are shown where a sketch can be placed. */
   readonly basePlanesShown: boolean;
+  /** Whether the origin is shown: that of the world in the model, that of the open sketch in the sketcher. */
+  readonly originShown: boolean;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
   /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
@@ -159,6 +161,7 @@ export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANEL
     construction: false,
     activeField: null,
     basePlanesShown: true,
+    originShown: true,
     logOpen: false,
     debugModelHidden: false,
     cursor: null,

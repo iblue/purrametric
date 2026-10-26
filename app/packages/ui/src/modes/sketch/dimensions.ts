@@ -1,10 +1,11 @@
-// Dimensions of the sketch: which constraint a pick of points and entities asks for, and its current value to start
-// the input with. The values are measured on the solved sketch the kernel sent, only to prefill the editor, so that
-// accepting the proposed value changes nothing; the kernel solves with whatever value the user enters.
-import type { NameId } from '@purrametric/protocol';
+// Dimensions of the sketch: the drafts of a dimension's value as the user types it, and, for the smart dimension, which
+// of the dimensions the kernel offers for a pick the pointer points at, and the operations that place it. The kernel
+// measures every candidate (its value, the points it is drawn between), so that placing one changes no geometry; the
+// UI only chooses among them by where the pointer is, as it chooses what to hover.
+import type { DimensionCandidate, NameId, Revived } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 
-import type { OpConstraint, SketchLookup, ViewConstraint } from './sketch-model';
+import type { OpConstraint, ViewConstraint } from './sketch-model';
 
 /** How a dimension's value is entered: millimetres, or degrees (radians on the wire). */
 export type DimensionUnit = 'length' | 'angle';
@@ -27,17 +28,6 @@ export interface DimensionDraft {
   /** The current value on the wire: millimetres or radians. */
   readonly value: number;
 }
-
-/** A point or an entity picked for a dimension. */
-export type DimensionPick =
-  { readonly kind: 'point'; readonly name: NameId } | { readonly kind: 'entity'; readonly name: NameId };
-
-/**
- * Below this sine of the angle between two lines they count as parallel, and a pick of both asks for their distance
- * instead of their angle. A thousandth (about 0.06°) is far below any angle a user dimensions on purpose and far
- * above the noise of a solved sketch.
- */
-export const PARALLEL_SINE = 1e-3;
 
 /** Whether a constraint is a dimension. */
 export function isDimension(constraint: ViewConstraint): constraint is ValueConstraint {
@@ -78,127 +68,96 @@ export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[
     : [{ type: 'setValue', constraint: named(target.constraint), value }];
 }
 
+/** A dimension the kernel offers for a pick, measured. */
+export type Candidate = Revived<DimensionCandidate>;
+
+/** Whether `at` lies strictly between `p` and `q`. */
+function between(p: number, q: number, at: number): boolean {
+  return Math.min(p, q) < at && at < Math.max(p, q);
+}
+
+/** Whether `w` lies in the sector from the unit direction `from` turning by `sweep` (counterclockwise if positive). */
+function inSector(w: readonly [number, number], from: readonly number[], sweep: number): boolean {
+  const [fx = 0, fy = 0] = from;
+  const turned = Math.atan2(fx * w[1] - fy * w[0], fx * w[0] + fy * w[1]);
+  return sweep >= 0 ? turned >= 0 && turned <= sweep : turned <= 0 && turned >= sweep;
+}
+
 /**
- * The dimension a pick asks for, with the current value, or none if the pick does not make one (yet):
+ * The candidate the pointer at `cursor` points at, as a smart dimension chooses it; the first one without a cursor:
  *
- * - a circle: its diameter; an arc: its radius;
- * - a line and `complete`: its length;
- * - two points: their distance; a point and a line: the point's distance from the line;
- * - two lines: their angle, or their distance if they are parallel.
+ * - of a distance between two points: horizontal if the pointer is above or below the pair (between them in x but
+ *   not in y), vertical if it is beside them, aligned elsewhere; aligned if the chosen one is not offered;
+ * - of an angle: the angle if the pointer lies in its sector or in the opposite one, else its supplement;
+ * - otherwise the first, which the kernel orders: the diameter of a circle, the radius of an arc.
  *
  * # Preconditions
- * The picked names are objects of the sketch of `lookup`.
+ * `candidates` are the kernel's for one pick, in its order.
  */
-export function dimensionFor(
-  picks: readonly DimensionPick[],
-  lookup: SketchLookup,
-  complete: boolean,
-): DimensionDraft | null {
-  const [first, second] = picks;
-  if (!first) {
-    return null;
+export function chooseCandidate(candidates: readonly Candidate[], cursor: SketchPosition | null): Candidate | null {
+  const [first] = candidates;
+  if (first === undefined || cursor === null) {
+    return first ?? null;
   }
-  if (!second) {
-    return single(first, lookup, complete);
+  const of = (type: ValueConstraint['type']) => candidates.find((c) => c.constraint.type === type);
+  const aligned = of('pointPointDistance');
+  const linear = aligned?.dimension.geometry;
+  if (aligned !== undefined && linear?.type === 'linear') {
+    const inX = between(linear.a[0], linear.b[0], cursor[0]);
+    const inY = between(linear.a[1], linear.b[1], cursor[1]);
+    const chosen = inX && !inY ? of('horizontalDistance') : inY && !inX ? of('verticalDistance') : aligned;
+    return chosen ?? aligned;
   }
-  if (first.kind === 'point' && second.kind === 'point') {
-    return pointDistance(first.name, second.name, lookup);
+  const angle = candidates.find((c) => c.constraint.type === 'angle' && !c.constraint.supplementary);
+  const supplement = candidates.find((c) => c.constraint.type === 'angle' && c.constraint.supplementary);
+  const sector = angle?.dimension.geometry;
+  if (angle !== undefined && supplement !== undefined && sector?.type === 'angular') {
+    const w = [cursor[0] - sector.vertex[0], cursor[1] - sector.vertex[1]] as const;
+    const opposite = [-sector.from[0], -sector.from[1]];
+    return inSector(w, sector.from, sector.sweep) || inSector(w, opposite, sector.sweep) ? angle : supplement;
   }
-  if (first.kind === 'entity' && second.kind === 'entity') {
-    return lineLine(first.name, second.name, lookup);
-  }
-  const point = first.kind === 'point' ? first.name : second.name;
-  const line = first.kind === 'entity' ? first.name : second.name;
-  return pointLine(point, line, lookup);
+  return first;
 }
 
-function single(pick: DimensionPick, lookup: SketchLookup, complete: boolean): DimensionDraft | null {
-  if (pick.kind !== 'entity') {
-    return null;
+/** A dimension of the kernel on references to its objects, as an operation adds it. */
+export function dimensionOnRefs(constraint: ValueConstraint): NewDimension {
+  const r = named;
+  switch (constraint.type) {
+    case 'pointPointDistance':
+    case 'horizontalDistance':
+    case 'verticalDistance':
+      return { ...constraint, a: r(constraint.a), b: r(constraint.b) };
+    case 'pointLineDistance':
+      return { ...constraint, point: r(constraint.point), line: r(constraint.line) };
+    case 'lineLineDistance':
+    case 'angle':
+      return { ...constraint, lineA: r(constraint.lineA), lineB: r(constraint.lineB) };
+    case 'radius':
+    case 'diameter':
+      return { ...constraint, circle: r(constraint.circle) };
+    case 'arcAngle':
+      return { ...constraint, arc: r(constraint.arc) };
   }
-  const geometry = lookup.entity(pick.name)?.geometry;
-  if (geometry?.type === 'circle') {
-    return length({ type: 'diameter', circle: named(pick.name), value: 2 * geometry.radius });
-  }
-  if (geometry?.type === 'arc') {
-    const radius = distance(lookup.position(geometry.center), lookup.position(geometry.start));
-    return radius === null ? null : length({ type: 'radius', circle: named(pick.name), value: radius });
-  }
-  if (geometry?.type === 'line' && complete) {
-    return pointDistance(geometry.start, geometry.end, lookup);
-  }
-  return null;
 }
 
-function pointDistance(a: NameId, b: NameId, lookup: SketchLookup): DimensionDraft | null {
-  const value = distance(lookup.position(a), lookup.position(b));
-  return value === null ? null : length({ type: 'pointPointDistance', a: named(a), b: named(b), value });
-}
-
-function pointLine(point: NameId, line: NameId, lookup: SketchLookup): DimensionDraft | null {
-  const segment = lineEnds(line, lookup);
-  const p = lookup.position(point);
-  if (!segment || !p) {
-    return null;
+/**
+ * The batch that places a candidate with its label at `label` (in the sketch's coordinates): the dimension with the
+ * value it measures, which changes no geometry, and its label as the offset from the dimension's anchor.
+ *
+ * # Preconditions
+ * The candidate is a dimension.
+ */
+export function placementOps(candidate: Candidate, label: SketchPosition): readonly Op[] {
+  const { constraint, dimension } = candidate;
+  if (!isDimension(constraint)) {
+    return [];
   }
-  const [a, b] = segment;
-  const direction = sub(b, a);
-  const span = Math.hypot(direction[0], direction[1]);
-  if (span === 0) {
-    return null;
-  }
-  const value = Math.abs(cross(direction, sub(p, a))) / span;
-  return length({ type: 'pointLineDistance', point: named(point), line: named(line), value });
-}
-
-function lineLine(lineA: NameId, lineB: NameId, lookup: SketchLookup): DimensionDraft | null {
-  const first = lineEnds(lineA, lookup);
-  const second = lineEnds(lineB, lookup);
-  if (!first || !second) {
-    return null;
-  }
-  const u = sub(first[1], first[0]);
-  const v = sub(second[1], second[0]);
-  const lengths = Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]);
-  if (lengths === 0) {
-    return null;
-  }
-  const sine = cross(u, v) / lengths;
-  if (Math.abs(sine) < PARALLEL_SINE) {
-    const span = Math.hypot(u[0], u[1]);
-    const value = Math.abs(cross(u, sub(second[0], first[0]))) / span;
-    return length({ type: 'lineLineDistance', lineA: named(lineA), lineB: named(lineB), value });
-  }
-  const angle = Math.atan2(Math.abs(cross(u, v)), u[0] * v[0] + u[1] * v[1]);
-  return {
-    target: { kind: 'new', constraint: { type: 'angle', lineA: named(lineA), lineB: named(lineB), value: angle } },
-    unit: 'angle',
-    value: angle,
-  };
-}
-
-function length(constraint: NewDimension): DimensionDraft {
-  return { target: { kind: 'new', constraint }, unit: 'length', value: constraint.value };
-}
-
-function lineEnds(line: NameId, lookup: SketchLookup): readonly [SketchPosition, SketchPosition] | null {
-  const geometry = lookup.entity(line)?.geometry;
-  if (geometry?.type !== 'line') {
-    return null;
-  }
-  const a = lookup.position(geometry.start);
-  const b = lookup.position(geometry.end);
-  return a && b ? [a, b] : null;
-}
-
-function distance(a: SketchPosition | null, b: SketchPosition | null): number | null {
-  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : null;
-}
-
-function sub(a: SketchPosition, b: SketchPosition): readonly [number, number] {
-  return [a[0] - b[0], a[1] - b[1]];
-}
-
-function cross(u: readonly [number, number], v: readonly [number, number]): number {
-  return u[0] * v[1] - u[1] * v[0];
+  return [
+    { type: 'addConstraint', constraint: dimensionOnRefs(constraint) },
+    {
+      type: 'setLabel',
+      constraint: { type: 'created', op: 0, index: 0 },
+      label: [label[0] - dimension.anchor[0], label[1] - dimension.anchor[1]],
+    },
+  ];
 }

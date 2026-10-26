@@ -69,6 +69,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.fit': 'Alles zeigen',
   'command.normalTo': 'Senkrecht auf die Skizze',
   'command.basePlanes': 'Grundebenen',
+  'command.origin': 'Ursprung',
+  'axis.x': 'X',
+  'axis.y': 'Y',
+  'axis.z': 'Z',
 
   'tip.newPart': 'Ein neues, leeres Bauteil beginnen.',
   'tip.openPart': 'Ein Bauteil aus einer Datei öffnen.',
@@ -102,6 +106,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.fit': 'Das ganze Modell zeigen.',
   'tip.normalTo': 'Senkrecht auf die Ebene der Skizze schauen.',
   'tip.basePlanes': 'Die Grundebenen zeigen oder verbergen.',
+  'tip.origin': 'Den Ursprung zeigen oder verbergen, im Modell und im offenen Sketch.',
   'tip.standardView': 'Das Modell aus einer Standardrichtung ansehen.',
   'tip.tool.select': 'Elemente, Punkte und Constraints wählen; Punkte ziehen.',
   'tip.tool.line': 'Linien als Linienzug zeichnen.',
@@ -120,6 +125,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.equalRadius': 'Zwei Kreisen oder Bögen denselben Radius geben.',
   'tip.constraint.pointOnCurve': 'Einen Punkt auf eine Kurve legen.',
   'tip.constraint.fix': 'Punkte festhalten, wo sie sind.',
+  'tip.constraint.coincident':
+    'Zwei Punkte zu einem machen, z. B. einen Punkt in den Ursprung, oder einen Punkt auf den Mittelpunkt eines Kreises oder Bogens legen.',
+  'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
+  'tip.constraint.concentric': 'Zwei Kreisen oder Bögen denselben Mittelpunkt geben.',
 
   'tool.select': 'Wählen',
   'tool.line': 'Linie',
@@ -139,6 +148,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.equalRadius': 'Gleicher Radius',
   'constraint.pointOnCurve': 'Punkt auf Kurve',
   'constraint.fix': 'Fixieren',
+  'constraint.coincident': 'Deckungsgleich',
+  'constraint.midpoint': 'Mittelpunkt',
+  'constraint.concentric': 'Konzentrisch',
 
   'view.front': 'Vorne',
   'view.top': 'Oben',
@@ -255,6 +267,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.draw': 'In der 3D-Ansicht zeichnen',
   'debug.undraw': 'Nicht mehr zeichnen',
   'debug.drawn': 'Gezeichnet',
+  'debug.inspector': 'Inspector',
+  'debug.inspectHint':
+    'Eine Face, eine Edge oder einen Vertex des Modells wählen, um zu sehen, was der Kernel darüber weiß.',
   'debug.showText': 'Bytes als Text zeigen',
   'debug.hideText': 'Bytes nicht mehr als Text zeigen',
   'debug.reading': 'Wird gelesen …',
@@ -296,6 +311,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.hello': 'Handshake',
   'log.request.newPart': 'Neues Bauteil',
   'log.request.savePart': 'Bauteil speichern',
+  'log.request.inspect': 'Inspizieren',
+  'log.request.dimensionCandidates': 'Bemaßungen messen',
+  'log.request.dragSketchEntity': 'Entity ziehen',
   'log.request.openPart': 'Bauteil öffnen',
   'log.request.edit': 'Ändern',
   'log.request.preview': 'Vorschau',
@@ -403,6 +421,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Face': 'Fläche',
   'token.Body': 'Körper',
   'token.SketchPoint': 'Punkt',
+  'token.Origin': 'Ursprung',
   'token.Constraint': 'Constraint',
 
   'link.Piece': 'Stück',

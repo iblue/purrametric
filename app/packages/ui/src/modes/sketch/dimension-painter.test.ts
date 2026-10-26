@@ -1,0 +1,149 @@
+import type { DimensionView, Revived } from '@purrametric/protocol';
+import type { SketchPosition } from '@purrametric/store';
+import type { ScreenPoint } from '@purrametric/viewer/api';
+import { describe, expect, it } from 'vitest';
+
+import {
+  DIMENSION_BOX_HEIGHT,
+  DIMENSION_BOX_PADDING,
+  DIMENSION_COLORS,
+  type DimensionPaint,
+  EXTENSION_OVERSHOOT_PX,
+  paintDimension,
+} from './dimension-painter';
+
+/** The lines a context strokes, the triangles it fills and the texts it writes, recorded. */
+interface Recording {
+  readonly lines: ScreenPoint[][];
+  readonly fills: ScreenPoint[][];
+  readonly texts: [string, ScreenPoint][];
+}
+
+/** A 2D context that records its paths and measures a text by its length. */
+function recorder(): { readonly context: CanvasRenderingContext2D; readonly recording: Recording } {
+  const recording: Recording = { lines: [], fills: [], texts: [] };
+  let path: ScreenPoint[] = [];
+  const target = {
+    beginPath: () => {
+      path = [];
+    },
+    moveTo: (x: number, y: number) => path.push({ x, y }),
+    lineTo: (x: number, y: number) => path.push({ x, y }),
+    stroke: () => recording.lines.push(path),
+    fill: () => recording.fills.push(path),
+    fillText: (text: string, x: number, y: number) => recording.texts.push([text, { x, y }]),
+    measureText: (text: string) => ({ width: text.length }),
+  };
+  const context = new Proxy(target, {
+    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
+    set: () => true,
+  });
+  // The proxy answers every other method of the interface with a function that does nothing.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return { context: context as unknown as CanvasRenderingContext2D, recording };
+}
+
+/** The view of the tests: the sketch's coordinates on the screen as they are, y down. */
+const project = (p: SketchPosition): ScreenPoint => ({ x: p[0], y: p[1] });
+
+function paint(dimension: Revived<DimensionView>, label: SketchPosition | null, opposite = false): Recording {
+  const { context, recording } = recorder();
+  const style: DimensionPaint = {
+    dimension,
+    text: 'abc',
+    label,
+    color: DIMENSION_COLORS.normal,
+    selected: false,
+    outlined: false,
+    opposite,
+  };
+  const box = paintDimension(context, project, 1, style);
+  expect(box && box.right - box.left).toBe(3 + 2 * DIMENSION_BOX_PADDING);
+  expect(box && box.bottom - box.top).toBe(DIMENSION_BOX_HEIGHT);
+  return recording;
+}
+
+/** Where the first line drawn starts: the start of an angle's arc. */
+function start(recording: Recording): ScreenPoint | undefined {
+  return recording.lines[0]?.[0];
+}
+
+describe('paintDimension', () => {
+  it('draws a distance with extension lines past the dimension line, arrows at its ends and the text at the label', () => {
+    const dimension = {
+      value: 10,
+      geometry: { type: 'linear' as const, a: [0, 0] as const, b: [10, 0] as const, axis: null },
+      anchor: [5, 0] as const,
+      label: [0, 20] as const,
+    };
+    const { lines, fills, texts } = paint(dimension, [5, 20, 0]);
+    expect(lines).toEqual([
+      [
+        { x: 0, y: 0 },
+        { x: 0, y: 20 + EXTENSION_OVERSHOOT_PX },
+      ],
+      [
+        { x: 10, y: 0 },
+        { x: 10, y: 20 + EXTENSION_OVERSHOOT_PX },
+      ],
+      [
+        { x: 0, y: 20 },
+        { x: 10, y: 20 },
+      ],
+    ]);
+    // An arrow at each end of the dimension line, its tip on the end.
+    expect(fills.map((f) => f[0])).toEqual([
+      { x: 0, y: 20 },
+      { x: 10, y: 20 },
+    ]);
+    expect(texts.map(([text, at]) => [text, at.x])).toEqual([['abc', 5]]);
+  });
+
+  it('reaches the dimension line to a label beyond its end', () => {
+    const dimension = {
+      value: 10,
+      geometry: { type: 'linear' as const, a: [0, 0] as const, b: [10, 0] as const, axis: [1, 0] as const },
+      anchor: [5, 0] as const,
+      label: null,
+    };
+    const { lines } = paint(dimension, [25, -8, 0]);
+    expect(lines[2]).toEqual([
+      { x: 0, y: -8 },
+      { x: 25, y: -8 },
+    ]);
+  });
+
+  it('draws a diameter through the centre to a label outside, with an arrow on both rim points', () => {
+    const dimension = {
+      value: 8,
+      geometry: { type: 'radial' as const, center: [0, 0] as const, radius: 4, diameter: true },
+      anchor: [0, 0] as const,
+      label: null,
+    };
+    const { lines, fills } = paint(dimension, [10, 0, 0]);
+    expect(lines).toEqual([
+      [
+        { x: -4, y: 0 },
+        { x: 10, y: 0 },
+      ],
+    ]);
+    expect(fills.map((f) => f[0])).toEqual([
+      { x: 4, y: 0 },
+      { x: -4, y: 0 },
+    ]);
+  });
+
+  it('draws an angle in the sector of its label, the opposite one where allowed', () => {
+    const dimension = {
+      value: Math.PI / 2,
+      geometry: { type: 'angular' as const, vertex: [0, 0] as const, from: [1, 0] as const, sweep: Math.PI / 2 },
+      anchor: [0, 0] as const,
+      label: null,
+    };
+    // The arc runs through the label, from the ray the sector starts at.
+    expect(start(paint(dimension, [30, 30, 0]))?.x).toBeCloseTo(Math.hypot(30, 30));
+    expect(start(paint(dimension, [-30, -30, 0], true))?.x).toBeCloseTo(-Math.hypot(30, 30));
+    // An arc's opening has no opposite sector.
+    expect(start(paint(dimension, [-30, -30, 0], false))?.x).toBeCloseTo(Math.hypot(30, 30));
+  });
+});

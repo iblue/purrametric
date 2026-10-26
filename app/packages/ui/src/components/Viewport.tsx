@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { drawnValues, fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
+import { fullModelView, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
 import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -15,7 +15,7 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { VIEW_MENU } from '../commands/registry';
-import { useAppState, useDebugState, useTranslate, useUi, useUiContext } from '../context';
+import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { withFeature } from '../features/registry';
 import { createController } from '../modes/create-controller';
@@ -25,6 +25,7 @@ import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
+import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
@@ -116,6 +117,15 @@ function useViewerState(viewer: Viewer | null) {
     const planes = connection.status === 'ready' ? connection.basePlanes : [];
     viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? planes : []);
   }, [viewer, connection, basePlanesShown, mode.kind]);
+  const t = useTranslate();
+  useEffect(() => {
+    viewer?.setAxisLabels([t('axis.x'), t('axis.y'), t('axis.z')]);
+  }, [viewer, t]);
+  // In the sketcher the sketch draws its own origin (see the sketch painter), in the sketch's frame.
+  const originShown = useUi((state) => state.originShown);
+  useEffect(() => {
+    viewer?.setOriginShown(originShown && mode.kind !== 'sketch');
+  }, [viewer, originShown, mode.kind]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const frame = app.store.getState().sketch?.frame;
@@ -125,13 +135,16 @@ function useViewerState(viewer: Viewer | null) {
   }, [viewer, sketchFeature, app]);
 }
 
-/** Keeps the variables the debugger draws in the view, and hides the model while the Debug tab asks so. */
+/**
+ * Keeps the debug values in the view (the variables the debugger draws and the inspected object), and hides the model
+ * while the Debug tab asks so.
+ */
 function useDebugDrawing(viewer: Viewer | null) {
-  const drawn = useDebugState()?.drawn;
+  const values = useShownDebugValues();
   const modelHidden = useUi((state) => state.commandTab === 'debug' && state.debugModelHidden);
   useEffect(() => {
-    viewer?.setDebug(drawn === undefined ? [] : drawnValues(drawn));
-  }, [viewer, drawn]);
+    viewer?.setDebug(values);
+  }, [viewer, values]);
   useEffect(() => {
     viewer?.setModelShown(!modelHidden);
   }, [viewer, modelHidden]);
@@ -269,6 +282,7 @@ function Hud() {
           </span>
         ))}
       <CommandButton id="basePlanes" context={context} look="hud" />
+      <CommandButton id="origin" context={context} look="hud" />
     </div>
   );
 }

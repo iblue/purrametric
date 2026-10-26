@@ -84,7 +84,8 @@ class FakeKernel {
         this.sketch = {
           feature: body.feature,
           frame: FRAME,
-          points: [],
+          points: [{ name: 50, position: [0, 0, 0], defined: true }],
+          origin: 50,
           entities: [],
           constraints: [],
           regions: [],
@@ -103,6 +104,16 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } };
       }
       case 'dragSketch':
+      case 'dragSketchEntity':
+        return this.sketch && !this.failSketchOps
+          ? { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } }
+          : {
+              kind: 'failed',
+              error: {
+                type: 'sketch',
+                error: { code: 'Sketch.NotConverged', objects: [], numbers: [], position: null },
+              },
+            };
       case 'endDrag':
         return this.sketch
           ? { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } }
@@ -116,6 +127,10 @@ class FakeKernel {
       case 'undoSketch':
       case 'redoSketch':
         return { kind: 'failed', error: { type: 'wrongState', code: 'History' } };
+      case 'inspect':
+        return { kind: 'failed', error: { type: 'unsupported', code: 'Inspect.Kind' } };
+      case 'dimensionCandidates':
+        return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
     }
   };
 }
@@ -167,6 +182,14 @@ describe('createApp', () => {
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
   });
 
+  it('inspects only a face, an edge or a vertex of the main view, and ends the inspection otherwise', async () => {
+    const { app, transport } = await started();
+    await app.actions.inspect(5);
+    await app.actions.inspect(null);
+    expect(transport.requestsOf('inspect')).toEqual([]);
+    expect(app.store.getState().inspection).toBeNull();
+  });
+
   it('passes the views of every reply to its listeners', async () => {
     const transport = new ScriptedTransport(new FakeKernel().answer);
     const app = createApp({ transport, storage: null, now: () => 0 });
@@ -216,6 +239,16 @@ describe('createApp', () => {
     const result = await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     expect(result.kind).toBe('failed');
     expect(app.store.getState().notices.map((notice) => notice.message.kind)).toEqual(['requestFailed']);
+  });
+
+  it('tells the same refusal once while it is told, and none of a step of a drag', async () => {
+    const { app, kernel } = await started();
+    await openNewSketch(app);
+    kernel.failSketchOps = true;
+    await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
+    await app.actions.editSketch([{ type: 'addPoint', position: [1, 0, 0] }]);
+    await app.actions.dragPoint(50, [3, 3, 0]);
+    expect(app.store.getState().notices).toHaveLength(1);
   });
 
   it('drags without history and ends the drag as one step', async () => {

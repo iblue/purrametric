@@ -10,6 +10,8 @@
 //! Every derivative is written out by hand; there are no difference quotients and no dual numbers. The tests check
 //! the assembled rows against central difference quotients.
 
+use std::f64::consts::TAU;
+
 use pm_numerics::{Matrix, Vec2, Vector, atan2, sqrt};
 
 use crate::LENGTH_GUARD;
@@ -273,6 +275,17 @@ pub(crate) fn angle_between(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
     let da = Vec2::new(a.y, -a.x) * (ka * ka);
     let db = Vec2::new(-b.y, b.x) * (kb * kb);
     (angle, da, db)
+}
+
+/// An angle in (−π, π] as an opening angle in [0, 2π).
+pub(crate) fn opening(angle: f64) -> f64 {
+    if angle < 0.0 { angle + TAU } else { angle }
+}
+
+/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: (mid − start) × (end − mid) has a
+/// positive z.
+pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
+    (mid - start).cross(end - mid) > 0.0
 }
 
 #[cfg(test)]

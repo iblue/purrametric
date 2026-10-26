@@ -16,6 +16,7 @@ export {
   type Connection,
   createApp,
   DRAG_TAG,
+  type Inspected,
   type ModelViewListener,
   PREVIEW_TAG,
 } from './app-store';
@@ -79,6 +80,7 @@ export {
   EMPTY_VIEW,
   EMPTY_VIEWS,
   fullModelView,
+  isTopologyOf,
   type ModelViews,
   sketchOfRegion,
   VIEW_KINDS,

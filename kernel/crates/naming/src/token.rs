@@ -117,10 +117,12 @@ pub enum Token {
     SketchPoint = 51,
     /// Constraint of a sketch.
     Constraint = 52,
+    /// The origin of a sketch: the fixed point (0, 0) every sketch has.
+    Origin = 53,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Constraint as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Origin as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -177,6 +179,7 @@ impl Token {
         Token::Body,
         Token::SketchPoint,
         Token::Constraint,
+        Token::Origin,
     ];
 
     /// The stored value.
@@ -246,6 +249,7 @@ impl Token {
             Token::Body => "Body",
             Token::SketchPoint => "SketchPoint",
             Token::Constraint => "Constraint",
+            Token::Origin => "Origin",
         }
     }
 }
@@ -321,7 +325,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 52] = [
+    const STORED: [(Token, u16); 53] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -374,6 +378,7 @@ mod tests {
         (Token::Body, 50),
         (Token::SketchPoint, 51),
         (Token::Constraint, 52),
+        (Token::Origin, 53),
     ];
 
     #[test]

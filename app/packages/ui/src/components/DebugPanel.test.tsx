@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { nameKeys, shownPath } from './DebugPanel';
+import { shownPath } from './DebugPanel';
+import { nameKeys } from './name-keys';
 
 describe('nameKeys', () => {
   it('keys rows by their names, and a name that occurs again by how often it occurred before', () => {

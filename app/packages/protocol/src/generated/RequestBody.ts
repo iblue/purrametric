@@ -38,4 +38,24 @@ point: NameId,
 /**
  * Where the pointer is, in the sketch's coordinates.
  */
-target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch" } | { "type": "cancelSketch" };
+target: [number, number, number], } | { "type": "dragSketchEntity", 
+/**
+ * The entity.
+ */
+entity: NameId, 
+/**
+ * Where the drag began, in the sketch's coordinates.
+ */
+grab: [number, number, number], 
+/**
+ * Where the pointer is, in the sketch's coordinates.
+ */
+target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch" } | { "type": "cancelSketch" } | { "type": "dimensionCandidates", 
+/**
+ * The objects, in the order the user picked them.
+ */
+picks: Array<NameId>, } | { "type": "inspect", 
+/**
+ * The object.
+ */
+object: NameId, };
