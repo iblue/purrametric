@@ -183,8 +183,15 @@ fn attempt(face: FaceRef<'_>, quality: MeshQuality, boundary_chord: f64) -> Resu
         }
         loops.push(indices);
     }
-    // The windings of the loops and the periodic direction of the strip.
-    let windings: Vec<(i32, i32)> = loops.iter().map(|l| winding(&lanes, l, periods)).collect();
+    // The windings of the loops along the chains as run here (reversed on a mirrored face), and the periodic
+    // direction of the strip.
+    let windings: Vec<(i32, i32)> = face
+        .loops()
+        .map(|lp| {
+            let (u, v) = lp.winding();
+            if mirrored { (-u, -v) } else { (u, v) }
+        })
+        .collect();
     let strip = windings
         .iter()
         .find(|w| **w != (0, 0))
@@ -297,16 +304,6 @@ fn with_coord(uv: Vec2, d: usize, value: f64) -> Vec2 {
 fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
     let p = if d == 0 { periods.0 } else { periods.1 };
     p.expect("a loop winds only in a periodic direction")
-}
-
-/// The winding of the loop of `lanes[indices]`: end of its chain minus start, in periods.
-fn winding(lanes: &[LanePoints<'_>], indices: &[usize], periods: (Option<f64>, Option<f64>)) -> (i32, i32) {
-    let first = &lanes[indices[0]];
-    let last = &lanes[indices[indices.len() - 1]];
-    let start = first.lane.pcurve().eval(first.ts[0]);
-    let end = last.lane.pcurve().eval(*last.ts.last().expect("a polyline has points"));
-    let turns = |d: f64, p: Option<f64>| p.map_or(0, |p| (d / p).round() as i32);
-    (turns(end.x - start.x, periods.0), turns(end.y - start.y, periods.1))
 }
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
