@@ -1,5 +1,6 @@
 /* The look of the application: a dark title bar, the command toolbar with tabs, the left column with the feature
-   tree and the feature settings, the 3D view with its floating buttons, the debugger, and the status bar. */
+   tree and the feature settings, the bars that resize panels, the 3D view with its floating buttons, the debugger with
+   its highlighted source, and the status bar. */
 :root {
   --accent: #0b74dc;
   --accent-soft: #e2f0fe;
@@ -214,7 +215,7 @@ button {
   min-height: 0;
 }
 .left {
-  width: 280px;
+  width: var(--left-width, 280px);
   flex-shrink: 0;
   background: var(--panel);
   border-right: 1px solid var(--line);
@@ -249,6 +250,31 @@ button {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+
+/* ---------- bars that resize panels ---------- */
+.splitter {
+  flex-shrink: 0;
+  background: transparent;
+  touch-action: none;
+}
+.splitter-vertical {
+  width: 5px;
+  margin-left: -3px;
+  cursor: col-resize;
+}
+.splitter-horizontal {
+  height: 5px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  position: relative;
+  z-index: 1;
+}
+.splitter:hover,
+.splitter:focus-visible,
+.splitter.dragging {
+  background: var(--accent);
+  outline: none;
 }
 
 /* ---------- feature tree ---------- */
@@ -1117,12 +1143,38 @@ button {
   transform: rotate(90deg);
 }
 .debug-variable-name {
+  flex-shrink: 0;
   color: #7a3e9d;
 }
-.debug-variable-value {
+.debug-variable-type {
+  flex: 0 1 auto;
+  max-width: 45%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: #953800;
+}
+.debug-variable-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.debug-text {
+  max-height: 200px;
+  margin: 2px 10px 4px 24px;
+  padding: 4px 6px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.debug-text-cut {
+  color: var(--text-2);
 }
 .debug-draw {
   width: 20px;
@@ -1182,8 +1234,7 @@ button {
   color: var(--text-2);
 }
 .source-panel {
-  height: 38%;
-  min-height: 120px;
+  height: var(--source-height, 38%);
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--line);
@@ -1221,6 +1272,9 @@ button {
 .source-line.current {
   background: #fff3c4;
 }
+.source-line.revealed {
+  background: #dbeafe;
+}
 .source-gutter {
   position: sticky;
   left: 0;
@@ -1248,11 +1302,81 @@ button {
   padding-left: 8px;
   font: inherit;
 }
+.tok-comment {
+  color: #6e7781;
+  font-style: italic;
+}
+.tok-keyword {
+  color: #cf222e;
+}
+.tok-string {
+  color: #0a3069;
+}
+.tok-constant {
+  color: #0550ae;
+}
+.tok-type {
+  color: #953800;
+}
+.tok-function {
+  color: #8250df;
+}
+.tok-macro {
+  color: #6639ba;
+  font-weight: 600;
+}
+.tok-meta {
+  color: #57606a;
+}
+.tok-property {
+  color: #0550ae;
+}
+.tok-definition {
+  color: #1c2129;
+  font-weight: 600;
+}
+.source-inspection {
+  position: fixed;
+  z-index: 20;
+  min-width: 240px;
+  max-width: min(640px, 90vw);
+  max-height: 360px;
+  overflow: auto;
+  padding: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgba(10, 16, 23, 0.18);
+}
+.source-inspection-type {
+  padding: 2px 10px 4px;
+  border-bottom: 1px solid var(--line-soft);
+  color: #953800;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.source-declaration {
+  display: block;
+  padding: 4px 10px 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+}
+.source-declaration:hover {
+  text-decoration: underline;
+}
 
 /* ---------- phones and small tablets ---------- */
 @media (max-width: 760px) {
   .main {
     flex-direction: column;
+  }
+  /* The panels stack; their sizes come from the style. */
+  .splitter {
+    display: none;
   }
   .left {
     order: 1;

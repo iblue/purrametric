@@ -1,17 +1,27 @@
 // The frame of the application: title bar, command toolbar, the left column with tree and feature settings (or the
-// debugger's stack and variables), the 3D view with the source below it on the Debug tab, and the status bar. It knows
-// no single feature or command, only the registries.
+// debugger's stack and variables), the 3D view with the source below it on the Debug tab, and the status bar. The left
+// column and the source can be resized with the bars beside them. It knows no single feature or command, only the
+// registries.
 import type { App, Debugger } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../commands/command';
-import { UiProvider, useUi, type ViewerFactory } from '../context';
-import { createUiStore, initialLocale, type Preferences, type UiState } from '../ui-store';
+import { UiProvider, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
+import {
+  createUiStore,
+  initialLocale,
+  initialPanelSizes,
+  type PanelSizes,
+  type Preferences,
+  resizePanel,
+  type UiState,
+} from '../ui-store';
 import { CommandToolbar } from './CommandToolbar';
 import { ContextMenu } from './ContextMenu';
 import { LeftPanel } from './LeftPanel';
 import { SourcePanel } from './SourcePanel';
+import { Splitter } from './Splitter';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { Viewport } from './Viewport';
@@ -39,12 +49,43 @@ export interface ShellProps {
   readonly debugger: Debugger | null;
 }
 
+/** The narrowest left column, in CSS pixels: the names of the tree and the frames of the debugger stay legible. */
+export const LEFT_MIN_WIDTH = 200;
+
+/** The lowest source panel, in CSS pixels: the field for the path and a few lines. */
+export const SOURCE_MIN_HEIGHT = 120;
+
+/** The bar that resizes a panel; the size stays across reloads. */
+function PanelSplitter({
+  panel,
+  preferences,
+}: {
+  readonly panel: keyof PanelSizes;
+  readonly preferences: Preferences | null;
+}) {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  const size = useUi((state) => state.panels[panel]);
+  const left = panel === 'leftWidth';
+  return (
+    <Splitter
+      orientation={left ? 'vertical' : 'horizontal'}
+      panel={left ? 'before' : 'after'}
+      min={left ? LEFT_MIN_WIDTH : SOURCE_MIN_HEIGHT}
+      size={size}
+      label={t(left ? 'layout.leftWidth' : 'layout.sourceHeight')}
+      onResize={(resized) => resizePanel(ui, preferences, panel, resized)}
+    />
+  );
+}
+
 /** The 3D view, and below it on the Debug tab the source. The view stays mounted when the tab changes. */
-function Center() {
+function Center({ preferences }: { readonly preferences: Preferences | null }) {
   const debugging = useUi((state) => state.commandTab === 'debug');
   return (
     <div className="center">
       <Viewport />
+      {debugging && <PanelSplitter panel="sourceHeight" preferences={preferences} />}
       {debugging && <SourcePanel />}
     </div>
   );
@@ -52,7 +93,9 @@ function Center() {
 
 /** The frame. It starts the application's connection to the kernel, and the debugger, when it mounts. */
 export function Shell({ app, createViewer, environment, preferences, languages, debugger: debug }: ShellProps) {
-  const [ui] = useState<StoreApi<UiState>>(() => createUiStore(initialLocale(preferences, languages)));
+  const [ui] = useState<StoreApi<UiState>>(() =>
+    createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences)),
+  );
   useEffect(() => {
     void app.actions.start();
   }, [app]);
@@ -67,7 +110,8 @@ export function Shell({ app, createViewer, environment, preferences, languages, 
         <CommandToolbar />
         <main className="main">
           <LeftPanel />
-          <Center />
+          <PanelSplitter panel="leftWidth" preferences={preferences} />
+          <Center preferences={preferences} />
         </main>
         <StatusBar />
         <ContextMenu />

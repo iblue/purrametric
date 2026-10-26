@@ -7,6 +7,7 @@ import { useAppState, useTranslate, useUi } from '../context';
 import { Icon } from '../icons';
 import { DebugPanel } from './DebugPanel';
 import { FeatureTree } from './FeatureTree';
+import { panelStyle } from './panel-style';
 import { FeatureSettings } from './FeatureSettings';
 
 type LeftTab = 'tree' | 'pm';
@@ -20,15 +21,17 @@ export function LeftPanel() {
   const tab: LeftTab = choice?.inModel === inModel ? choice.tab : inModel ? 'tree' : 'pm';
   const setTab = (chosen: LeftTab) => setChoice({ inModel, tab: chosen });
   const debugging = useUi((state) => state.commandTab === 'debug');
+  const width = useUi((state) => state.panels.leftWidth);
+  const style = panelStyle('--left-width', width);
   if (debugging) {
     return (
-      <aside className="left">
+      <aside className="left" style={style}>
         <DebugPanel />
       </aside>
     );
   }
   return (
-    <aside className="left">
+    <aside className="left" style={style}>
       <div className="left-tabs" role="tablist">
         <button
           role="tab"

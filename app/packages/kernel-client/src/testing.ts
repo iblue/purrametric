@@ -12,7 +12,7 @@ import {
 
 import type { DebugProtocol } from '@vscode/debugprotocol';
 
-import { isRequest } from './debug/bridge-protocol';
+import { isRecord, isRequest } from './debug/bridge-protocol';
 import type { DapChannel } from './debug/dap-client';
 import { deferred, type Deferred } from './deferred';
 import { type CancellableTransport, TransportError, type TransportFailure } from './transport';
@@ -152,12 +152,15 @@ export class ScriptedTransport implements CancellableTransport {
   }
 }
 
-/** Answers a request with the body of its response; a string in its place is the message of a refusal. */
+/**
+ * Answers a request with the body of its response, or with a [`Refusal`] for some arguments; a string in place of the
+ * handler is the message of a refusal of every request of the command.
+ */
 export type DebugHandler = (args: Readonly<Record<string, unknown>>) => unknown;
 
-/** Whether a value is a record of fields. */
-export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null;
+/** What a handler returns to refuse a request, e.g. an expression the debugger does not know. */
+export class Refusal {
+  constructor(readonly message: string) {}
 }
 
 /** The debug bridge with gdb behind it, answering requests by command and recording them. */
@@ -175,23 +178,23 @@ export class ScriptedDebugBridge implements DapChannel {
     this.requests.push(request);
     const handler = this.handlers[request.command];
     const args: unknown = request.arguments;
+    const body: unknown = typeof handler === 'function' ? handler(isRecord(args) ? args : {}) : undefined;
+    let refusal: string | null = null;
+    if (typeof handler !== 'function') {
+      refusal = handler ?? `no handler for ${request.command}`;
+    } else if (body instanceof Refusal) {
+      refusal = body.message;
+    }
     const response: DebugProtocol.Response =
-      typeof handler === 'function'
-        ? {
-            seq: 0,
-            type: 'response',
-            request_seq: request.seq,
-            command: request.command,
-            success: true,
-            body: handler(isRecord(args) ? args : {}),
-          }
+      refusal === null
+        ? { seq: 0, type: 'response', request_seq: request.seq, command: request.command, success: true, body }
         : {
             seq: 0,
             type: 'response',
             request_seq: request.seq,
             command: request.command,
             success: false,
-            message: handler ?? `no handler for ${request.command}`,
+            message: refusal,
           };
     queueMicrotask(() => this.listener?.(response));
   }

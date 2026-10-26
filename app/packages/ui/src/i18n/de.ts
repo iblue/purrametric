@@ -17,6 +17,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tab.debug': 'Debug',
   'left.tree': 'Feature-Baum',
   'left.pm': 'Eigenschaften',
+  'layout.leftWidth': 'Breite der linken Spalte: ziehen oder Pfeiltasten',
+  'layout.sourceHeight': 'Höhe des Quelltexts: ziehen oder Pfeiltasten',
 
   'tree.part': 'Bauteil',
   'tree.bodies': 'Körper ({count})',
@@ -251,6 +253,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.draw': 'In der 3D-Ansicht zeichnen',
   'debug.undraw': 'Nicht mehr zeichnen',
   'debug.drawn': 'Gezeichnet',
+  'debug.showText': 'Bytes als Text zeigen',
+  'debug.hideText': 'Bytes nicht mehr als Text zeigen',
+  'debug.reading': 'Wird gelesen …',
+  'debug.truncated': ' … (nur die ersten Bytes)',
+  'debug.declaredAt': 'Deklariert in {place}',
 
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',

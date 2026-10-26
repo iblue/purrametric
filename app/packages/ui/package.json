@@ -7,6 +7,9 @@
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {
+    "@lezer/common": "1.5.4",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/rust": "1.0.3",
     "@purrametric/protocol": "*",
     "@purrametric/store": "*",
     "@purrametric/viewer": "*",

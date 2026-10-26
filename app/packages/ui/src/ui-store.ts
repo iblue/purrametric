@@ -1,5 +1,5 @@
-// The state of the UI itself, apart from the application's: the language, the open tabs, the sketcher's tool, the
-// active selection field of a page, menus and editors. Nothing here is sent to the kernel.
+// The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
+// sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
 import type { ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -46,6 +46,8 @@ export interface UiState {
   readonly viewer: Viewer | null;
   /** Set when the browser cannot run the 3D view (no WebGL 2). */
   readonly viewerUnavailable: boolean;
+  /** The width of the left column and the height of the source panel, as the user dragged them. */
+  readonly panels: PanelSizes;
   /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
   readonly hoverPlane: BasePlane | null;
 }
@@ -57,6 +59,61 @@ export const LOCALE_KEY = 'purrametric.locale';
 export interface Preferences {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+}
+
+/**
+ * Sizes of panels the user can drag, in CSS pixels; none where the user has not dragged it, so that the style's default
+ * applies.
+ */
+export interface PanelSizes {
+  readonly leftWidth: number | null;
+  readonly sourceHeight: number | null;
+}
+
+/** The keys under which the sizes of the panels are stored, by panel. */
+export const PANEL_KEYS: Readonly<Record<keyof PanelSizes, string>> = {
+  leftWidth: 'purrametric.leftWidth',
+  sourceHeight: 'purrametric.sourceHeight',
+};
+
+/**
+ * The stored sizes of the panels; a size not stored, or stored as anything but a positive number, is none.
+ *
+ * # Preconditions
+ * None; a storage that throws (e.g. disabled) counts as empty.
+ */
+export function initialPanelSizes(preferences: Preferences | null): PanelSizes {
+  const stored = (key: string): number | null => {
+    let text: string | null = null;
+    try {
+      text = preferences?.getItem(key) ?? null;
+    } catch {
+      text = null;
+    }
+    const size = Number(text ?? Number.NaN);
+    return Number.isFinite(size) && size > 0 ? size : null;
+  };
+  return { leftWidth: stored(PANEL_KEYS.leftWidth), sourceHeight: stored(PANEL_KEYS.sourceHeight) };
+}
+
+/**
+ * Keeps the size of a panel, in the state and across reloads.
+ *
+ * # Preconditions
+ * `size` is positive.
+ */
+export function resizePanel(
+  ui: StoreApi<UiState>,
+  preferences: Preferences | null,
+  panel: keyof PanelSizes,
+  size: number,
+): void {
+  ui.setState({ panels: { ...ui.getState().panels, [panel]: size } });
+  try {
+    preferences?.setItem(PANEL_KEYS[panel], String(size));
+  } catch {
+    // A disabled storage keeps the size for this page only.
+  }
 }
 
 /**
@@ -75,13 +132,16 @@ export function initialLocale(preferences: Preferences | null, languages: readon
   return stored === 'de' || stored === 'en' ? stored : preferredLocale(languages);
 }
 
+/** The sizes of panels nobody dragged: the style's defaults. */
+export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
+
 /**
  * Creates the UI's state.
  *
  * # Preconditions
  * None.
  */
-export function createUiStore(locale: Locale): StoreApi<UiState> {
+export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANELS): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
     commandTab: 'features',
@@ -95,6 +155,7 @@ export function createUiStore(locale: Locale): StoreApi<UiState> {
     dimension: null,
     viewer: null,
     viewerUnavailable: false,
+    panels,
     hoverPlane: null,
   }));
 }

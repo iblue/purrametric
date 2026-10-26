@@ -72,6 +72,7 @@ const BODIES = {
   stepInto: `<path d="M12 3v10" stroke="${A}"/><path d="M8 9l4 4 4-4" stroke="${A}"/><circle cx="12" cy="18" r="2" fill="currentColor"/>`,
   stepOut: `<path d="M12 13V3" stroke="${A}"/><path d="M8 7l4-4 4 4" stroke="${A}"/><circle cx="12" cy="18" r="2" fill="currentColor"/>`,
   chevron: `<path d="M9 6l6 6-6 6"/>`,
+  text: `<path d="M5 6V4h14v2M12 4v16" /><path d="M9 20h6" stroke="${A}"/>`,
   debug: `<ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 6.5V19.5M7 11H3M7 15.5l-3.5 2M17 11h4M17 15.5l3.5 2M9 5l-2-2M15 5l2-2" /><path d="M7.5 9.5h9" stroke="${A}"/>`,
 } as const;
 

@@ -1,8 +1,15 @@
-import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type DebugProtocol, isEvent, isRequest, isResponse } from '@purrametric/kernel-client';
+import {
+  DECLARATION_COMMAND,
+  type DebugProtocol,
+  isEvent,
+  isRequest,
+  isResponse,
+  TEXT_COMMAND,
+} from '@purrametric/kernel-client';
 import { describe, expect, it } from 'vitest';
 
 import { type BridgeOutputs, DapBridge, DapReader, frame, servedSource } from './debug-bridge';
@@ -230,5 +237,14 @@ describe('servedSource', () => {
     expect(await servedSource(root, join(outside, 'secret.rs'))).toBeNull();
     expect(await servedSource(root, 'link.rs')).toBeNull();
     await expect(servedSource(root, 'missing.rs')).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe('the gdb commands of the debug tools', () => {
+  it('are defined under the names the pages run them by', async () => {
+    const module = await readFile(join(import.meta.dirname, 'gdb-commands.py'), 'utf8');
+    for (const name of [DECLARATION_COMMAND, TEXT_COMMAND]) {
+      expect(module).toContain(`super().__init__("${name}", gdb.COMMAND_DATA)`);
+    }
   });
 });

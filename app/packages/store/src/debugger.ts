@@ -1,13 +1,20 @@
 // The state of the debugger of the native kernel and its flows: whether gdb runs the kernel and where it stopped, the
 // stack of the stopped thread, the variables of the chosen frame (loaded as they are opened), the breakpoints, the
-// source file shown, and the variables drawn in the 3D view. Every request to gdb goes through an action here; the
+// source file shown, the variable inspected in the source, the variables shown as text, and the variables drawn in the
+// 3D view. Every request to gdb goes through an action here; the
 // debug tools of the UI only read the state.
 import {
+  type BytesText,
+  bytesTextIn,
   type DapClient,
   DapError,
+  type Declaration,
+  DECLARATION_COMMAND,
+  declarationIn,
   type DebugProtocol,
   SESSION_REQUEST,
   type SourceBreakpoints,
+  TEXT_COMMAND,
 } from '@purrametric/kernel-client';
 import type { DebugValue, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -42,6 +49,31 @@ export interface DrawnVariable {
   readonly error: string | null;
 }
 
+/** A variable of the chosen frame under the pointer in the source, as the debugger evaluated it. */
+export interface Inspection {
+  /** The expression that names it in the chosen frame, e.g. `body` or `self.curve`. */
+  readonly expression: string;
+  /** Its value, as the debugger writes it. */
+  readonly value: string;
+  /** Its type, as the debugger names it, or none if it names none. */
+  readonly type: string | null;
+  /** The variables reference of its members, 0 if it has none. */
+  readonly reference: number;
+  /** Where it is declared, or none for a member or where the debugger knows no declaration. */
+  readonly declaration: Declaration | null;
+}
+
+/**
+ * A variable shown as text, read anew at every stop and for every frame chosen. Invariant: exactly one of `text` and
+ * `error` is set once read; both are none while it is read.
+ */
+export interface TextView {
+  /** The bytes as text, or none. */
+  readonly text: BytesText | null;
+  /** Why it could not be read in the chosen frame, for developers, or none. */
+  readonly error: string | null;
+}
+
 /** The state of the debugger. */
 export interface DebuggerState {
   readonly status: DebugStatus;
@@ -64,6 +96,10 @@ export interface DebuggerState {
   readonly error: string | null;
   /** The variables drawn in the 3D view, in the order they were chosen. */
   readonly drawn: readonly DrawnVariable[];
+  /** The variable inspected in the source, while stopped, or none. */
+  readonly inspection: Inspection | null;
+  /** The variables shown as text, by their expression in the chosen frame. */
+  readonly texts: ReadonlyMap<string, TextView>;
 }
 
 /** The flows of the debugger. Each request that gdb refuses leaves its message in `error`. */
@@ -91,6 +127,19 @@ export interface DebuggerActions {
    * a function of the debug server draws (see `drawingCall`) can be drawn.
    */
   toggleDrawing(expression: string, type: string): Promise<void>;
+  /**
+   * Inspects a variable of the chosen frame: its value, type and members, and, given its `name` (a variable, not a
+   * member), where it is declared. An expression the debugger cannot evaluate leaves no inspection; the debugger calls
+   * no function of the kernel for it. A later inspection or [`endInspection`] replaces one still loading.
+   */
+  inspect(expression: string, name: string | null): Promise<void>;
+  /** Ends the inspection. */
+  endInspection(): void;
+  /**
+   * Shows a variable of the chosen frame that holds bytes (see `holdsBytes`) as text, or stops showing it if it is
+   * shown.
+   */
+  toggleText(expression: string): Promise<void>;
 }
 
 /** The debugger. */
@@ -136,15 +185,18 @@ const INITIAL_STATE: DebuggerState = {
   source: null,
   error: null,
   drawn: [],
+  inspection: null,
+  texts: new Map(),
 };
 
 /** The state while the kernel runs: nothing of a stop. */
-const RUNNING: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'children'> = {
+const RUNNING: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'children' | 'inspection'> = {
   thread: null,
   frames: [],
   frame: null,
   scopes: [],
   children: new Map(),
+  inspection: null,
 };
 
 /**
@@ -160,6 +212,8 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   let stop = 0;
   /** The running or finished start, so that starting twice (e.g. by a component mounted twice) follows events once. */
   let starting: Promise<void> | null = null;
+  /** Counts the inspections, so that the answer to an earlier one does not replace a later one, or its end. */
+  let inspections = 0;
 
   /** Runs a request; a refusal of gdb goes into `error` instead of the caller. */
   const guarded = async (run: () => Promise<void>): Promise<void> => {
@@ -237,6 +291,34 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     }
   };
 
+  /** Reads a variable as text in a frame; a refusal becomes the view's error. */
+  const readText = async (expression: string, frame: number): Promise<TextView> => {
+    try {
+      const { result } = await client.request('evaluate', {
+        expression: `${TEXT_COMMAND} ${expression}`,
+        frameId: frame,
+        context: 'repl',
+      });
+      const text = bytesTextIn(result);
+      return text === null ? { text: null, error: result } : { text, error: null };
+    } catch (error) {
+      if (!(error instanceof DapError)) {
+        throw error;
+      }
+      return { text: null, error: error.detail };
+    }
+  };
+
+  /** Reads every variable shown as text anew in a frame. */
+  const reread = async (frame: number): Promise<void> => {
+    const at = stop;
+    const expressions = [...store.getState().texts.keys()];
+    const views = await Promise.all(expressions.map(async (e) => [e, await readText(e, frame)] as const));
+    if (at === stop && store.getState().frame === frame) {
+      store.setState({ texts: new Map(views) });
+    }
+  };
+
   /** Draws every drawn variable anew in a frame, in order. */
   const redraw = async (frame: number): Promise<void> => {
     const at = stop;
@@ -258,7 +340,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
         return;
       }
       const at = stop;
-      store.setState({ frame, scopes: [], children: new Map() });
+      store.setState({ frame, scopes: [], children: new Map(), inspection: null });
       const path = chosen.source?.path;
       const source = path === undefined ? Promise.resolve() : showSource(path, chosen.line);
       const { scopes } = await client.request('scopes', { frameId: frame });
@@ -267,7 +349,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       }
       store.setState({ scopes });
       await Promise.all([source, ...scopes.filter(opensAtStop).map((s) => loadChildren(s.variablesReference))]);
-      await redraw(frame);
+      await Promise.all([redraw(frame), reread(frame)]);
     });
 
   const stopped = (thread: number): Promise<void> =>
@@ -399,6 +481,77 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       const entry = frame === null ? added : await draw(added, frame);
       if (at === stop) {
         store.setState({ drawn: [...store.getState().drawn, entry] });
+      }
+    },
+    inspect: (expression, name) =>
+      guarded(async () => {
+        inspections += 1;
+        const inspection = inspections;
+        const { frame } = store.getState();
+        if (frame === null) {
+          return;
+        }
+        const at = stop;
+        const current = () => at === stop && inspection === inspections && store.getState().frame === frame;
+        let evaluated: DebugProtocol.EvaluateResponse['body'];
+        try {
+          evaluated = await client.request('evaluate', { expression, frameId: frame, context: 'hover' });
+        } catch (error) {
+          if (!(error instanceof DapError)) {
+            throw error;
+          }
+          // An expression the frame does not know, e.g. a name of another function in the same file.
+          if (current()) {
+            store.setState({ inspection: null });
+          }
+          return;
+        }
+        const declaration =
+          name === null
+            ? null
+            : declarationIn(
+                (
+                  await client.request('evaluate', {
+                    expression: `${DECLARATION_COMMAND} ${name}`,
+                    frameId: frame,
+                    context: 'repl',
+                  })
+                ).result,
+              );
+        if (current()) {
+          store.setState({
+            inspection: {
+              expression,
+              value: evaluated.result,
+              type: evaluated.type ?? null,
+              reference: evaluated.variablesReference,
+              declaration,
+            },
+          });
+        }
+      }),
+    endInspection: () => {
+      inspections += 1;
+      store.setState({ inspection: null });
+    },
+    toggleText: async (expression) => {
+      const { texts, frame } = store.getState();
+      const next = new Map(texts);
+      if (texts.has(expression)) {
+        next.delete(expression);
+        store.setState({ texts: next });
+        return;
+      }
+      next.set(expression, { text: null, error: null });
+      store.setState({ texts: next });
+      if (frame === null) {
+        return;
+      }
+      const at = stop;
+      const view = await readText(expression, frame);
+      const shown = store.getState().texts;
+      if (at === stop && shown.has(expression)) {
+        store.setState({ texts: new Map(shown).set(expression, view) });
       }
     },
     showSource: (given) => {

@@ -1,7 +1,15 @@
 // The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack, the
-// variables of the chosen frame, and the variables drawn in the 3D view. Names, values, types and paths come from gdb
+// variables of the chosen frame with their types (sequences of bytes also as text), and the variables drawn in the 3D
+// view. Names, values, types and paths come from gdb
 // and are shown as they are; they are for developers (see the rules of the debug tools).
-import { type DebugProtocol, type DebuggerState, drawingCall, memberExpression, opensAtStop } from '@purrametric/store';
+import {
+  type DebugProtocol,
+  type DebuggerState,
+  drawingCall,
+  holdsBytes,
+  memberExpression,
+  opensAtStop,
+} from '@purrametric/store';
 import { debugCssColor } from '@purrametric/viewer';
 import { useState } from 'react';
 
@@ -86,12 +94,49 @@ function DrawToggle({
   );
 }
 
+/** The button that shows a variable holding bytes as text, or stops showing it so. */
+function TextToggle({ expression, state }: { readonly expression: string; readonly state: DebuggerState }) {
+  const t = useTranslate();
+  const debug = useUiContext().debugger;
+  const shown = state.texts.has(expression);
+  const label = t(shown ? 'debug.hideText' : 'debug.showText');
+  return (
+    <button
+      className={`debug-draw${shown ? ' active' : ''}`}
+      aria-pressed={shown}
+      aria-label={label}
+      title={label}
+      onClick={() => void debug?.actions.toggleText(expression)}
+    >
+      <Icon name="text" />
+    </button>
+  );
+}
+
+/** A variable's bytes as text, below its row, or why they could not be read. */
+function TextOfBytes({ expression, state }: { readonly expression: string; readonly state: DebuggerState }) {
+  const t = useTranslate();
+  const view = state.texts.get(expression);
+  if (view === undefined) {
+    return null;
+  }
+  if (view.error !== null) {
+    return <div className="debug-error debug-text">{view.error}</div>;
+  }
+  return (
+    <pre className="debug-text">
+      {view.text === null ? t('debug.reading') : view.text.text}
+      {view.text?.truncated === true && <span className="debug-text-cut">{t('debug.truncated')}</span>}
+    </pre>
+  );
+}
+
 /**
  * A scope or a variable with its members, opened on demand. `expression` names a variable in the chosen frame (its
  * name for a variable of a scope, the path of fields for a member, see `memberExpression`); a variable that has one and
  * whose type the debug server draws gets the button that draws it.
  */
-function VariableNode({
+export function VariableNode({
   label,
   value,
   type,
@@ -129,7 +174,7 @@ function VariableNode({
   };
   return (
     <li className="debug-variable">
-      <div className="debug-variable-row" title={type ?? undefined}>
+      <div className="debug-variable-row" title={type === null ? undefined : `${type}\n${value ?? ''}`}>
         {reference > 0 ? (
           <button
             className={`debug-toggle${open ? ' open' : ''}`}
@@ -143,11 +188,16 @@ function VariableNode({
           <span className="debug-toggle-space" />
         )}
         <span className="debug-variable-name">{label}</span>
+        {type !== null && <span className="debug-variable-type">{type}</span>}
         {value !== null && <span className="debug-variable-value">{value}</span>}
+        {expression !== null && type !== null && holdsBytes(type) && (
+          <TextToggle expression={expression} state={state} />
+        )}
         {expression !== null && type !== null && drawingCall(type, expression) !== null && (
           <DrawToggle expression={expression} type={type} state={state} />
         )}
       </div>
+      {expression !== null && <TextOfBytes expression={expression} state={state} />}
       {open && children !== undefined && (
         <ul className="debug-variables">
           {children.map((child: DebugProtocol.Variable) => (

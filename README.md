@@ -13,7 +13,7 @@ Implementiert ist der erste durchgehende Weg:
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
-- **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen ansieht und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
+- **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
 
 Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
@@ -81,6 +81,8 @@ npm run dev:native -- --debug
 Das baut den Kernel ohne Optimierung (Cargo-Profil `debugging`) und lässt Vite den `pm-server` unter gdb starten. In der App zeigt der Tab `Debug` den Kernel: Er läuft zunächst. Um ihn anzuhalten, öffnet man über das Pfadfeld unter der 3D-Ansicht eine Datei (relativ zu `kernel/`, z. B. `crates/api/src/session.rs`, Enter), klickt auf eine Zeilennummer, um einen Breakpoint zu setzen, und löst in der App eine Aktion aus, die diese Zeile ausführt; die erste Zeile von `Session::handle` in dieser Datei läuft bei jeder Anfrage. Dann gibt es Fortsetzen (F5), Anhalten (F6), Überspringen (F10), Hineinspringen (F11), Herausspringen (Shift+F11), Call Stack und Variablen. Anhalten (F6) hält den Kernel dort an, wo er gerade wartet.
 
 Variablen der Typen, die der Kernel zeichnen kann (Punkt, Curve, Surface, World, State und die Handles von Body, Face, Edge und Vertex), haben in der Liste der Variablen ein Auge: Ein Klick zeichnet sie in der 3D-Ansicht, jede in ihrer Farbe, auch eine World mitten in einer Operation. Gezeichnete Variablen werden bei jedem Halt und bei jedem gewählten Frame neu gezeichnet. Dafür ruft gdb im angehaltenen Kernel Funktionen des Debug-Servers auf (`pm_server::debug`).
+
+Der Quelltext ist als Rust eingefärbt. Ruht der Mauszeiger im Quelltext des gewählten Frames auf einer Variablen oder einem Feld (z. B. `self.curve`), zeigt eine Karte ihren Typ, ihren Wert mit ihren Membern und, für eine Variable, wo sie deklariert ist; ein Klick auf die Deklaration springt zu ihrer Zeile. Variablen aus Bytes (`Vec<u8>`, `&[u8]`, `[u8; N]`) haben in der Liste ein `T`: Ein Klick zeigt ihren Inhalt als Text (UTF-8, ungültige Bytes als `\xNN`, höchstens die ersten 4096 Bytes), bei jedem Halt neu gelesen. Beides liefern zwei gdb-Kommandos, die die Debug-Bridge in gdb lädt (`app/apps/web/server/gdb-commands.py`). Die linke Spalte und der Quelltext lassen sich an ihren Rändern in der Größe ziehen (oder mit den Pfeiltasten, wenn der Rand fokussiert ist); die Größen bleiben über ein Neuladen erhalten.
 
 **Produktions-Build:**
 

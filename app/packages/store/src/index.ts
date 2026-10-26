@@ -28,11 +28,14 @@ export {
   type DebugStatus,
   type DrawnVariable,
   drawnValues,
+  type Inspection,
   opensAtStop,
   type ShownSource,
   MAIN_THREAD,
   STACK_DEPTH,
+  type TextView,
 } from './debugger';
+export { holdsBytes } from './debug-text';
 export { addressIn, decodeDrawing, drawingCall, type DrawingCall, memberExpression } from './debug-drawing';
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';

@@ -5,9 +5,15 @@ export type { DebugProtocol } from '@vscode/debugprotocol';
 export { AUTOSAVE_KEY, type AutosaveStorage, type KeyValueStorage, keyValueAutosave } from './autosave';
 export { createKernelWorker } from './create-worker';
 export {
+  type BytesText,
+  bytesTextIn,
   DAP_EVENT,
+  type Declaration,
+  DECLARATION_COMMAND,
+  declarationIn,
   isEvent,
   isProtocolMessage,
+  isRecord,
   isRequest,
   isResponse,
   SESSION_REQUEST,
@@ -15,6 +21,7 @@ export {
   type SourceBreakpoints,
   SOURCE_PARAMETER,
   SOURCE_PATH,
+  TEXT_COMMAND,
 } from './debug/bridge-protocol';
 export { type DapChannel, DapClient, type DapCommand, DapError, type DapRequests } from './debug/dap-client';
 export { type Fetch, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';

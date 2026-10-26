@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, encodeEnvelope, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, encodeEnvelope, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
 import { createDebugger, type Debugger } from '@purrametric/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -225,10 +225,29 @@ describe('Viewport', () => {
 /** The source the debugger of the tests shows: the function `handle` on line 2. */
 const SOURCE = '/kernel/crates/api/src/session.rs';
 
-/** A debugger on a scripted bridge, stopped in `handle` unless `available` is false. */
 /** The envelope the debug server of the tests draws a curve as: a value without shapes. */
 const CURVE_ENVELOPE = encodeEnvelope({ values: [{ description: 'line over [-100, 100]', shapes: [] }] });
 
+/** The answers of the debugger of the tests to the evaluations of the tools: hover, the commands, drawing calls. */
+function evaluation(args: Readonly<Record<string, unknown>>): unknown {
+  const expression = String(args['expression']);
+  if (args['context'] === 'hover') {
+    return expression === 'request'
+      ? { result: '&[u8](size=44)', type: '&[u8]', variablesReference: 0 }
+      : new Refusal(`No symbol '${expression}' in current context`);
+  }
+  if (expression === 'pm-declaration request') {
+    return { result: `{"path": "${SOURCE}", "line": 2}\n`, variablesReference: 0 };
+  }
+  if (expression === 'pm-text request') {
+    return { result: '{"text": "{\\"id\\":1}", "truncated": false}\n', variablesReference: 0 };
+  }
+  return expression.endsWith('pm_debug_len()')
+    ? { result: String(CURVE_ENVELOPE.byteLength), variablesReference: 0 }
+    : { result: '(*mut u8) 0x1000', variablesReference: 0 };
+}
+
+/** A debugger on a scripted bridge, stopped in `handle` unless `available` is false. */
 function scriptedDebugger(available = true): { readonly debug: Debugger; readonly bridge: ScriptedDebugBridge } {
   const bridge = new ScriptedDebugBridge({
     pmSession: () => ({
@@ -248,17 +267,14 @@ function scriptedDebugger(available = true): { readonly debug: Debugger; readonl
         { name: 'curve', value: 'Line(…)', type: '&pm_geometry::curve::Curve', variablesReference: 0 },
       ],
     }),
-    evaluate: (args) =>
-      String(args['expression']).endsWith('pm_debug_len()')
-        ? { result: String(CURVE_ENVELOPE.byteLength), variablesReference: 0 }
-        : { result: '(*mut u8) 0x1000', variablesReference: 0 },
+    evaluate: evaluation,
     readMemory: () => ({ address: '0x1000', data: base64(CURVE_ENVELOPE) }),
     setBreakpoints: () => ({ breakpoints: [{ verified: true, line: 1 }] }),
     next: () => ({}),
   });
   const debug = createDebugger({
     client: new DapClient(bridge),
-    loadSource: () => Promise.resolve('fn a() {}\nfn handle() {}\n'),
+    loadSource: () => Promise.resolve('fn a() {}\nfn handle(request: &[u8]) { request }\n'),
   });
   return { debug, bridge };
 }
@@ -269,15 +285,63 @@ describe('Shell with a debugger', () => {
     expect(screen.queryByRole('tab', { name: t('tab.debug') })).toBeNull();
   });
 
-  it('shows where the kernel stopped: the stack, the variables and the source with the line marked', async () => {
+  it('shows where the kernel stopped: the stack, the variables with their types and the source', async () => {
     const { debug } = scriptedDebugger();
     renderShell({ debugger: debug });
     fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
     expect(await screen.findByText('pm_api::session::Session::handle')).toBeDefined();
     expect(screen.getByText('crates/api/src/session.rs:2')).toBeDefined();
     expect(await screen.findByText('&[u8](size=44)')).toBeDefined();
-    const current = await screen.findByText('fn handle() {}');
-    expect(current.closest('.source-line')?.className).toContain('current');
+    expect(screen.getByText('&pm_geometry::curve::Curve')).toBeDefined();
+    const gutter = await screen.findByRole('button', { name: t('debug.breakpoint', { line: 2 }) });
+    const current = gutter.closest('.source-line');
+    expect(current?.className).toContain('current');
+    // The source is highlighted as Rust.
+    expect(current?.querySelector('.tok-keyword')?.textContent).toBe('fn');
+    expect(current?.querySelector('.tok-function')?.textContent).toBe('handle');
+  });
+
+  it('inspects the variable under the pointer: its type, its value and where it is declared', async () => {
+    const { debug, bridge } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    await screen.findByRole('button', { name: t('debug.breakpoint', { line: 2 }) });
+    const source = within(screen.getByRole('region', { name: t('debug.source') }));
+    // The use of `request` in the body, after its declaration among the parameters.
+    const use = source.getAllByText('request').at(-1) ?? document.body;
+    fireEvent.mouseMove(use);
+    const card = await screen.findByRole('tooltip');
+    expect(within(card).getAllByText('&[u8]').length).toBeGreaterThan(0);
+    expect(within(card).getByText('&[u8](size=44)')).toBeDefined();
+    expect(bridge.requests.find((r) => r.command === 'evaluate')?.arguments).toEqual({
+      expression: 'request',
+      frameId: 7,
+      context: 'hover',
+    });
+    const declared = await within(card).findByRole('button', {
+      name: t('debug.declaredAt', { place: 'crates/api/src/session.rs:2' }),
+    });
+    fireEvent.click(declared);
+    const line = screen.getByRole('button', { name: t('debug.breakpoint', { line: 2 }) }).closest('.source-line');
+    expect(line?.className).toContain('revealed');
+    // A keyword asks the debugger nothing, and the card goes when the pointer leaves the source.
+    fireEvent.mouseMove(source.getAllByText('fn')[0] ?? document.body);
+    fireEvent.mouseLeave(source.getAllByRole('list')[0] ?? document.body);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  });
+
+  it('shows a variable that holds bytes as text', async () => {
+    const { debug } = scriptedDebugger();
+    renderShell({ debugger: debug });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    await screen.findByText('&[u8](size=44)');
+    // Only the slice of bytes has the button.
+    const show = screen.getAllByRole('button', { name: t('debug.showText') });
+    expect(show).toHaveLength(1);
+    fireEvent.click(show[0] ?? document.body);
+    expect(await screen.findByText('{"id":1}')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: t('debug.hideText') }));
+    await waitFor(() => expect(screen.queryByText('{"id":1}')).toBeNull());
   });
 
   it('steps the stopped kernel and sets a breakpoint by a click in the gutter', async () => {

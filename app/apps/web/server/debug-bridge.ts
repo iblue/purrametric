@@ -15,7 +15,7 @@
 // browser, which cannot start gdb.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { readFile, realpath } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import {
   DAP_EVENT,
@@ -45,6 +45,12 @@ const HEADER_END = '\r\n\r\n';
  * bridge counts the program as running from the request on.
  */
 const RESUMING = new Set(['continue', 'next', 'stepIn', 'stepOut']);
+
+/**
+ * The gdb commands of the debug tools, for what DAP does not report (where a variable is declared, bytes as text); see
+ * `DECLARATION_COMMAND` and `TEXT_COMMAND` of the bridge's protocol.
+ */
+const GDB_COMMANDS = join(import.meta.dirname, 'gdb-commands.py');
 
 /** HTTP status of a source the bridge does not serve. */
 const STATUS_NOT_FOUND = 404;
@@ -381,7 +387,7 @@ export interface DebugBridgeOptions {
   readonly prettyPrinters: string | null;
 }
 
-/** Starts gdb as a debug adapter. */
+/** Starts gdb as a debug adapter, with the commands of the debug tools. */
 function startGdb(prettyPrinters: string | null): ChildProcess {
   const loadPrinters =
     prettyPrinters === null
@@ -389,7 +395,10 @@ function startGdb(prettyPrinters: string | null): ChildProcess {
       : ['-iex', `add-auto-load-safe-path ${prettyPrinters}`, '-iex', `dir ${prettyPrinters}`];
   // Breakpoints set while the kernel runs take effect at once, not only after its next stop.
   const always = ['-iex', 'set breakpoint always-inserted on'];
-  return spawn('gdb', ['-q', '-i=dap', ...always, ...loadPrinters], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const commands = ['-iex', `source ${GDB_COMMANDS}`];
+  return spawn('gdb', ['-q', '-i=dap', ...always, ...loadPrinters, ...commands], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
 }
 
 /**

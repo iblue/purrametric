@@ -15,6 +15,8 @@ export const en = {
   'tab.debug': 'Debug',
   'left.tree': 'Feature tree',
   'left.pm': 'Feature settings',
+  'layout.leftWidth': 'Width of the left column: drag, or use the arrow keys',
+  'layout.sourceHeight': 'Height of the source: drag, or use the arrow keys',
 
   'tree.part': 'Part',
   'tree.bodies': 'Bodies ({count})',
@@ -246,6 +248,11 @@ export const en = {
   'debug.draw': 'Draw in the 3D view',
   'debug.undraw': 'Stop drawing',
   'debug.drawn': 'Drawn',
+  'debug.showText': 'Show the bytes as text',
+  'debug.hideText': 'Stop showing the bytes as text',
+  'debug.reading': 'Reading…',
+  'debug.truncated': ' … (only the first bytes)',
+  'debug.declaredAt': 'Declared in {place}',
 
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',

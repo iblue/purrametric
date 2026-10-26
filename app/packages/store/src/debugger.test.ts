@@ -1,9 +1,9 @@
-import { DapClient } from '@purrametric/kernel-client';
+import { DapClient, isRecord } from '@purrametric/kernel-client';
 import {
   base64,
   type DebugHandler,
   encodeEnvelope,
-  isRecord,
+  Refusal,
   ScriptedDebugBridge as FakeBridge,
 } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
@@ -60,6 +60,32 @@ function debuggerOn(bridge: FakeBridge, sources: string[] = []): Debugger {
     loadSource: (path) => {
       sources.push(path);
       return Promise.resolve(`// ${path}`);
+    },
+  });
+}
+
+/** A bridge stopped in `handle` whose gdb evaluates `body` (and its member `len`) and runs the commands of the tools. */
+function inspectingBridge(): FakeBridge {
+  return new FakeBridge({
+    ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+    evaluate: (args) => {
+      const expression = String(args['expression']);
+      if (args['context'] === 'repl') {
+        if (expression === 'pm-declaration body') {
+          return { result: `{"path": "${SOURCE}", "line": 121}\n`, variablesReference: 0 };
+        }
+        if (expression === 'pm-text body') {
+          return { result: '{"text": "hallo", "truncated": false}\n', variablesReference: 0 };
+        }
+        return new Refusal(`${expression} holds no bytes`);
+      }
+      if (expression === 'body') {
+        return { result: 'Vec(size=5)', type: 'alloc::vec::Vec<u8, alloc::alloc::Global>', variablesReference: 4 };
+      }
+      if (expression === 'body.len') {
+        return { result: '5', type: 'usize', variablesReference: 0 };
+      }
+      return new Refusal(`No symbol '${expression}' in current context`);
     },
   });
 }
@@ -262,6 +288,80 @@ describe('createDebugger', () => {
         error: 'No symbol "curve" in current context.',
       },
     ]);
+  });
+
+  it('inspects a variable of the chosen frame without calling the kernel, with where it is declared', async () => {
+    const bridge = inspectingBridge();
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.inspect('body', 'body');
+    expect(debug.store.getState().inspection).toEqual({
+      expression: 'body',
+      value: 'Vec(size=5)',
+      type: 'alloc::vec::Vec<u8, alloc::alloc::Global>',
+      reference: 4,
+      declaration: { path: SOURCE, line: 121 },
+    });
+    const evaluations = bridge.requests.filter((r) => r.command === 'evaluate').map((r) => r.arguments);
+    expect(evaluations).toEqual([
+      { expression: 'body', frameId: 10, context: 'hover' },
+      { expression: 'pm-declaration body', frameId: 10, context: 'repl' },
+    ]);
+  });
+
+  it('inspects a member without asking for a declaration, and nothing the frame does not know', async () => {
+    const bridge = inspectingBridge();
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.inspect('body.len', null);
+    expect(debug.store.getState().inspection).toMatchObject({ expression: 'body.len', declaration: null });
+    expect(bridge.requests.filter((r) => r.command === 'evaluate')).toHaveLength(1);
+    await debug.actions.inspect('other', 'other');
+    expect(debug.store.getState().inspection).toBeNull();
+    // A name the frame does not know is no refusal worth showing.
+    expect(debug.store.getState().error).toBeNull();
+  });
+
+  it('drops an inspection that ended or was replaced before the debugger answered, and ends it at the next run', async () => {
+    const bridge = inspectingBridge();
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    const ended = debug.actions.inspect('body', 'body');
+    debug.actions.endInspection();
+    await ended;
+    expect(debug.store.getState().inspection).toBeNull();
+    const replaced = debug.actions.inspect('body', 'body');
+    const later = debug.actions.inspect('body.len', null);
+    await Promise.all([replaced, later]);
+    expect(debug.store.getState().inspection?.expression).toBe('body.len');
+    bridge.emit('continued', { threadId: 1 });
+    expect(debug.store.getState().inspection).toBeNull();
+  });
+
+  it('shows bytes as text, reads them anew at every stop, and keeps why a variable holds no text', async () => {
+    const bridge = inspectingBridge();
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    const shown = debug.actions.toggleText('body');
+    expect(debug.store.getState().texts.get('body')).toEqual({ text: null, error: null });
+    await shown;
+    expect(debug.store.getState().texts.get('body')).toEqual({
+      text: { text: 'hallo', truncated: false },
+      error: null,
+    });
+    await debug.actions.toggleText('count');
+    expect(debug.store.getState().texts.get('count')).toEqual({ text: null, error: 'pm-text count holds no bytes' });
+    bridge.emit('stopped', { reason: 'step', threadId: 1 });
+    await settle();
+    const texts = bridge.requests.filter((r) => r.command === 'evaluate').map((r) => r.arguments);
+    expect(texts.filter((a) => isRecord(a) && a['expression'] === 'pm-text body')).toHaveLength(2);
+    expect([...debug.store.getState().texts.keys()]).toEqual(['body', 'count']);
+    await debug.actions.toggleText('body');
+    expect([...debug.store.getState().texts.keys()]).toEqual(['count']);
   });
 
   it('keeps the message of a refusal and ends the stop when the kernel exits', async () => {
