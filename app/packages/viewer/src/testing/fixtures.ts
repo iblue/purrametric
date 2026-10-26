@@ -40,7 +40,16 @@ export function quadFace(names: QuadNames, corners: readonly [Vec3, Vec3, Vec3, 
     normals: Float32Array.from([n, n, n, n].flat()),
     sideNormals: Float32Array.from(Array.from({ length: triangles.length }, () => n).flat()),
     triangles,
-    edges: names.edges.map((edge, i) => ({ edge, indices: Uint32Array.from([i, (i + 1) % 4]) })),
+    edges: names.edges.map((edge, i) => {
+      // A straight side: the same tangent at both ends, no curvature.
+      const tangent = normalize(sub(corners[(i + 1) % 4] ?? a, corners[i] ?? a));
+      return {
+        edge,
+        indices: Uint32Array.from([i, (i + 1) % 4]),
+        tangents: Float32Array.from([tangent, tangent].flat()),
+        curvatures: new Float32Array(6),
+      };
+    }),
     vertices: names.vertices.map((vertex, index) => ({ vertex, index })),
   };
 }

@@ -92,6 +92,12 @@ pub struct MeshEdge {
     pub edge: NameId,
     /// Indices into the face's points along the lane, in the lane's direction.
     pub indices: U32Buffer,
+    /// The unit tangent of the edge's curve at each of these points, in the lane's direction: `x, y, z` per point.
+    /// With them a renderer can draw the edge as a Hermite curve between the points.
+    pub tangents: F32Buffer,
+    /// The curvature vector of the edge's curve at each of these points: towards the centre of curvature, of length
+    /// 1/r in 1/mm, zero on a line; `x, y, z` per point.
+    pub curvatures: F32Buffer,
 }
 
 /// A corner of a face.
