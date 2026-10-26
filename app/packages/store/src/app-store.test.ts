@@ -56,7 +56,9 @@ class FakeKernel {
         const names: NameNode[] = [
           { id: SKETCH_NAME, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
         ];
-        this.features = [{ name: SKETCH_NAME, spec: body.edit.spec, suppressed: false, status: { type: 'ok' } }];
+        this.features = [
+          { name: SKETCH_NAME, spec: body.edit.spec, suppressed: false, hidden: false, status: { type: 'ok' } },
+        ];
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
       }
       case 'preview': {
@@ -67,7 +69,10 @@ class FakeKernel {
           type: 'failed' as const,
           error: { code: 'Parameter.LengthNotPositive', objects: [], numbers: [0], position: null },
         };
-        const features = [...this.features, { name: 1, spec: body.edit.spec, suppressed: false, status }];
+        const features = [
+          ...this.features,
+          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, status },
+        ];
         return {
           kind: 'ok',
           body: { type: 'part', part: { ...this.part(), features }, views: [emptyView('Preview')] },

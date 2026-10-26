@@ -322,6 +322,100 @@ fn an_unchanged_view_sends_no_mesh_again() {
 }
 
 #[test]
+fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
+    let mut ui = Ui::new();
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    let (shown, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch_feature = shown.features[0].name;
+    assert!(!shown.features[0].hidden && !shown.features[1].hidden);
+    let hide = |hidden| RequestBody::Edit {
+        edit: FeatureEdit::HideSketch {
+            feature: sketch_feature,
+            hidden,
+        },
+    };
+
+    let (hidden, views) = part(ui.send(hide(true)));
+    assert!(hidden.features[0].hidden);
+    assert!(hidden.can_undo, "hiding is a step of the history");
+    assert!(views[0].sketches.is_empty());
+    assert_eq!(views[0].bodies.len(), 1);
+    assert!(
+        views[0].faces.is_empty(),
+        "hiding regenerates nothing, so no mesh is sent again"
+    );
+
+    let (previewed, views) = part(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![region], 20.0),
+        },
+    }));
+    assert_eq!(
+        previewed.features[1].status,
+        FeatureStatus::Ok,
+        "the hidden region still extrudes"
+    );
+    assert_eq!(views.len(), 2);
+    assert!(
+        views.iter().all(|v| v.sketches.is_empty()),
+        "preview and base leave the sketch out too"
+    );
+    ui.send(RequestBody::EndPreview);
+
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    let (finished, views) = part(ui.send(RequestBody::FinishSketch));
+    assert!(finished.features[0].hidden, "an edited sketch stays hidden");
+    assert!(views[0].sketches.is_empty());
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart { content }));
+    assert!(opened.features[0].hidden);
+    assert!(views[0].sketches.is_empty());
+
+    let (undone, _) = part(ui.send(RequestBody::Undo));
+    assert!(
+        undone.features[0].hidden,
+        "undo goes back over the edit of the sketch first"
+    );
+    let (undone, views) = part(ui.send(RequestBody::Undo));
+    assert!(!undone.features[0].hidden);
+    assert_eq!(views[0].sketches.len(), 1);
+    let (_, views) = part(ui.send(hide(false)));
+    assert_eq!(views[0].sketches.len(), 1, "showing a shown sketch changes nothing");
+
+    let error = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::HideSketch {
+            feature: extrude,
+            hidden: true,
+        },
+    });
+    assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
+}
+
+#[test]
+fn a_file_without_hidden_sketches_shows_them() {
+    let mut ui = Ui::new();
+    block(&mut ui, 10.0);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let sketch_file = file["features"][0].as_object_mut().expect("the sketch feature");
+    assert_eq!(sketch_file.remove("hidden"), Some(serde_json::Value::Bool(false)));
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart {
+        content: file.to_string(),
+    }));
+    assert!(!opened.features[0].hidden);
+    assert_eq!(views[0].sketches.len(), 1);
+}
+
+#[test]
 fn a_saved_part_opens_with_the_same_features_and_names() {
     let mut ui = Ui::new();
     let (region, _, views) = block(&mut ui, 10.0);

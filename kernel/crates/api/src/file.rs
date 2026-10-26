@@ -187,6 +187,10 @@ enum FeatureFile {
     Sketch {
         name: NameIndex,
         suppressed: bool,
+        /// Absent in files written before sketches could be hidden, whose sketches are all shown. Rejected: a new
+        /// version of the format, which would refuse those files for a setting that has a natural default.
+        #[serde(default)]
+        hidden: bool,
         placement: PlacementFile,
         flip: bool,
         sketch: SketchFile,
@@ -664,6 +668,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Sketch(f) => FeatureFile::Sketch {
             name: table.name(f.name()),
             suppressed: f.is_suppressed(),
+            hidden: f.is_hidden(),
             placement: match f.placement() {
                 SketchPlacement::Base(plane) => PlacementFile::Base {
                     plane: match plane {
@@ -1113,6 +1118,7 @@ impl NameReader<'_> {
         let mut built = match feature {
             FeatureFile::Sketch {
                 name,
+                hidden,
                 placement,
                 flip,
                 sketch,
@@ -1128,7 +1134,9 @@ impl NameReader<'_> {
                     PlacementFile::OnFace { face } => SketchPlacement::OnFace(self.reference(face)?),
                 };
                 let sketch = self.sketch(name.clone(), sketch)?;
-                Feature::Sketch(SketchFeature::new(name, placement, *flip, sketch))
+                let mut feature = SketchFeature::new(name, placement, *flip, sketch);
+                feature.set_hidden(*hidden);
+                Feature::Sketch(feature)
             }
             FeatureFile::Extrude {
                 name,

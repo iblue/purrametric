@@ -69,6 +69,7 @@ pub fn part_view(
             name: names.id(feature.name()),
             spec: feature_spec(feature, names),
             suppressed: feature.is_suppressed(),
+            hidden: matches!(feature, Feature::Sketch(f) if f.is_hidden()),
             status: match failure {
                 _ if at < computed => FeatureStatus::Ok,
                 Some(f) if f.feature == at => FeatureStatus::Failed {
@@ -294,8 +295,9 @@ impl<'a> Input<'a> {
 /// Applies an edit to the part; the caller regenerates it.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a feature that does not exist or a position outside the list, and those of
-/// [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`] for a feature that cannot move there.
+/// [`Refusal::BadRequest`] for a feature that does not exist, a sketch to hide that is no sketch feature or a
+/// position outside the list, and those of [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`] for a feature
+/// that cannot move there.
 ///
 /// # Cost
 /// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features).
@@ -318,7 +320,7 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
             }
             let old = old.clone();
             let mut new = build_feature(spec, old.name().clone(), Some(&old), &mut Input::new(part, at), names)?;
-            new.set_suppressed(old.is_suppressed());
+            new.adopt_settings(&old);
             part.replace(at, new);
         }
         FeatureEdit::Remove { feature } => {
@@ -336,6 +338,16 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
         FeatureEdit::Suppress { feature, suppressed } => {
             let at = feature_at(part, *feature, names)?;
             part.suppress(at, *suppressed);
+        }
+        FeatureEdit::HideSketch { feature, hidden } => {
+            let at = feature_at(part, *feature, names)?;
+            if !matches!(part.features()[at], Feature::Sketch(_)) {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no sketch feature",
+                    part.features()[at].name().to_text()
+                )));
+            }
+            part.hide_sketch(at, *hidden);
         }
         FeatureEdit::SetRollback { position } => {
             let position = *position as usize;

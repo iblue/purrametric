@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
 use pm_features::State;
+use pm_naming::Name;
 use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, ViewKind};
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, World};
@@ -49,16 +50,22 @@ impl ViewCache {
     }
 
     /// The change that brings the UI's view of this kind to `state`, and the state taken as sent. The first change
-    /// resets the view.
+    /// resets the view. The sketches named in `hidden` are left out.
     ///
     /// # Preconditions
     /// `state` is the state after a feature: every edge and vertex has a name.
     ///
     /// # Cost
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family), O(faces · log
-    /// faces) for the comparison, the sampling of every sketch of the state, and the copy of the changed meshes into
-    /// the envelope.
-    pub fn update(&mut self, state: &State, names: &mut NameTable, writer: &mut EnvelopeWriter) -> ModelView {
+    /// faces) for the comparison, the sampling of every shown sketch of the state, O(sketches · hidden) to leave out
+    /// the hidden ones, and the copy of the changed meshes into the envelope.
+    pub fn update(
+        &mut self,
+        state: &State,
+        hidden: &[&Name],
+        names: &mut NameTable,
+        writer: &mut EnvelopeWriter,
+    ) -> ModelView {
         let quality = MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE);
         let world = state.world();
         let tessellation = match &self.sent {
@@ -95,7 +102,11 @@ impl ViewCache {
         let removed_faces = self.sent.as_ref().map_or_else(Vec::new, |s| {
             s.faces.keys().filter(|f| !faces.contains_key(f)).copied().collect()
         });
-        let sketches = state.sketches().map(|s| sketch_display(s, names, writer)).collect();
+        let sketches = state
+            .sketches()
+            .filter(|s| !hidden.contains(&&s.name))
+            .map(|s| sketch_display(s, names, writer))
+            .collect();
         let reset = self.sent.is_none();
         self.sent = Some(Arc::new(Sent {
             world: world.clone(),

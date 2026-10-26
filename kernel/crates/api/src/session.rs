@@ -434,8 +434,9 @@ impl SessionState {
 
     /// The change of the main view to the state the applied part shows.
     fn main_view(&mut self, writer: &mut EnvelopeWriter) -> ModelView {
-        let state = self.history.current().part.current();
-        self.main.update(state, &mut self.names, writer)
+        let part = &self.history.current().part;
+        self.main
+            .update(part.current(), &part.hidden_sketches(), &mut self.names, writer)
     }
 
     /// The applied part with the changes of the views.
@@ -457,13 +458,17 @@ impl SessionState {
     /// change of an existing feature also the state before it in the base view.
     fn preview(&mut self, edit: &FeatureEdit, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit)?;
-        let mut views = vec![self.preview.update(step.part.current(), &mut self.names, writer)];
+        let hidden = step.part.hidden_sketches();
+        let mut views = vec![
+            self.preview
+                .update(step.part.current(), &hidden, &mut self.names, writer),
+        ];
         if let FeatureEdit::Replace { feature, .. } = edit
             && let Some(base) = feature_at(&step.part, *feature, &self.names)
                 .ok()
                 .and_then(|at| step.part.state_before(at))
         {
-            views.push(self.base.update(base, &mut self.names, writer));
+            views.push(self.base.update(base, &hidden, &mut self.names, writer));
         }
         Ok(ReplyBody::Part {
             part: part_view(
@@ -503,7 +508,9 @@ impl SessionState {
             history: Arc::new(SketchHistory::new(f.sketch().with_frame(frame))),
             dragged: None,
         });
-        let base = self.base.update(&base, &mut self.names, writer);
+        let base = self
+            .base
+            .update(&base, &part.hidden_sketches(), &mut self.names, writer);
         Ok(self.sketch_body(&[], true, vec![base], writer))
     }
 
@@ -550,7 +557,7 @@ impl SessionState {
             old.flip(),
             open.history.current().clone(),
         ));
-        feature.set_suppressed(old.is_suppressed());
+        feature.adopt_settings(&part.features()[at]);
         part.replace(at, feature);
         let failure = regenerate(&mut part);
         self.history.push(Step { part, failure });

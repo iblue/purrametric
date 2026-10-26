@@ -30,6 +30,7 @@ const FEATURES: readonly FeatureView[] = [
     name: 10,
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
+    hidden: false,
     status: { type: 'ok' },
   },
   {
@@ -42,6 +43,7 @@ const FEATURES: readonly FeatureView[] = [
       operation: { type: 'newBody' },
     },
     suppressed: false,
+    hidden: false,
     status: {
       type: 'failed',
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },

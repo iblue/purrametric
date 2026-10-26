@@ -37,7 +37,15 @@ feature: NameId,
 /**
  * Whether it is suppressed afterwards.
  */
-suppressed: boolean, } | { "type": "setRollback", 
+suppressed: boolean, } | { "type": "hideSketch", 
+/**
+ * The sketch feature.
+ */
+feature: NameId, 
+/**
+ * Whether its sketch is hidden afterwards.
+ */
+hidden: boolean, } | { "type": "setRollback", 
 /**
  * The number of features before the marker.
  */

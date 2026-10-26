@@ -524,6 +524,61 @@ fn a_suppressed_feature_does_nothing() {
 }
 
 #[test]
+fn a_hidden_sketch_keeps_its_state_and_counts_a_revision() {
+    let mut block = block();
+    let before = names(block.part.current());
+    let revision = block.part.revision();
+    block.part.hide_sketch(0, true);
+    assert_eq!(block.part.hidden_sketches(), [block.part.features()[0].name()]);
+    assert_eq!(block.part.first_uncomputed(), None, "hiding drops no state");
+    assert_eq!(names(block.part.current()), before);
+    assert_eq!(block.part.revision(), revision + 1);
+    block.part.hide_sketch(0, true);
+    assert_eq!(
+        block.part.revision(),
+        revision + 1,
+        "hiding a hidden sketch changes nothing"
+    );
+    block.part.hide_sketch(0, false);
+    assert!(block.part.hidden_sketches().is_empty());
+    assert_eq!(block.part.revision(), revision + 2);
+}
+
+#[test]
+#[should_panic(expected = "is a sketch feature")]
+fn only_a_sketch_is_hidden() {
+    block().part.hide_sketch(1, true);
+}
+
+#[test]
+fn a_replacement_adopts_suppression_and_hiding() {
+    let mut block = block();
+    block.part.hide_sketch(0, true);
+    block.part.suppress(0, true);
+    let Feature::Sketch(old) = &block.part.features()[0] else {
+        panic!("the block starts with its sketch");
+    };
+    let mut new = Feature::Sketch(SketchFeature::new(
+        old.name().clone(),
+        old.placement().clone(),
+        old.flip(),
+        old.sketch().clone(),
+    ));
+    new.adopt_settings(&block.part.features()[0]);
+    let Feature::Sketch(adopted) = &new else {
+        panic!("built as a sketch feature");
+    };
+    assert!(adopted.is_hidden() && adopted.is_suppressed());
+
+    let mut extrusion = block.part.features()[1].clone();
+    extrusion.adopt_settings(&block.part.features()[0]);
+    assert!(
+        extrusion.is_suppressed(),
+        "suppression goes across kinds; hiding is the sketch's alone"
+    );
+}
+
+#[test]
 fn a_rebuild_gives_the_same_names_in_a_new_family() {
     let mut block = block();
     let before = names(block.part.current());

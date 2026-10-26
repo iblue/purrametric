@@ -61,6 +61,16 @@ impl Feature {
         }
     }
 
+    /// Takes over what the user set on `old` apart from its parameters: whether it is suppressed and, from one sketch
+    /// feature to another, whether its sketch is hidden. Fills a gap: a feature built anew from changed parameters
+    /// (or an edited sketch) keeps these settings of the feature it replaces.
+    pub fn adopt_settings(&mut self, old: &Feature) {
+        self.set_suppressed(old.is_suppressed());
+        if let (Feature::Sketch(new), Feature::Sketch(old)) = (self, old) {
+            new.set_hidden(old.is_hidden());
+        }
+    }
+
     /// Every reference of the feature, in a fixed order, for reordering and refreshing.
     ///
     /// Deviation: a list of borrows instead of a borrowed array, because the references of a feature lie in different

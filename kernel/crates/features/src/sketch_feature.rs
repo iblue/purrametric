@@ -92,20 +92,21 @@ pub enum SketchPlacement {
 /// application keeps the start values of the next solve current when it edits.
 ///
 /// # Cost
-/// About 40 bytes: the placement, two flags and a pointer to the sketch, which is shared rather than stored inline
+/// About 40 bytes: the placement, three flags and a pointer to the sketch, which is shared rather than stored inline
 /// (a sketch is about 300 bytes inline), so that a list of features stays compact.
 #[derive(Clone, Debug)]
 pub struct SketchFeature {
     name: Name,
     suppressed: bool,
+    hidden: bool,
     placement: SketchPlacement,
     flip: bool,
     sketch: Arc<Sketch>,
 }
 
 impl SketchFeature {
-    /// A sketch feature named `name` (e.g. Sketch 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
-    /// `flip` reverses the normal: the sketch looks at its plane from the other side.
+    /// A sketch feature named `name` (e.g. Sketch 1, drawn with [`crate::Part::new_feature_name`]), not suppressed
+    /// and shown. `flip` reverses the normal: the sketch looks at its plane from the other side.
     ///
     /// # Preconditions
     /// `sketch` is named `name`.
@@ -118,6 +119,7 @@ impl SketchFeature {
         SketchFeature {
             name,
             suppressed: false,
+            hidden: false,
             placement,
             flip,
             sketch: Arc::new(sketch),
@@ -137,6 +139,18 @@ impl SketchFeature {
     /// Suppresses the feature or brings it back.
     pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
         self.suppressed = suppressed;
+    }
+
+    /// True if the sketch is hidden: the views of the application do not show it. Fills a gap: hiding is a setting
+    /// of the part the user saves with it, like suppressing, but it changes no state, so a hidden sketch regenerates
+    /// and its regions can be extruded as before.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Hides the sketch or shows it again.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
     }
 
     /// Where the sketch lies.

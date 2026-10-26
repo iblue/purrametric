@@ -1,7 +1,7 @@
 // The first path through every layer, as a user takes it: a new part, a sketch on the base plane Top, a rectangle,
 // the sketch closed, its region picked, an extrusion blind by 10 mm, the length changed to 20 mm with a preview, the
-// part saved, the page reloaded and the file opened again. Every step is checked against what the kernel reported
-// (the part and the model views in the store), never against pixels.
+// sketch hidden, the part saved, the page reloaded and the file opened again. Every step is checked against what the
+// kernel reported (the part and the model views in the store), never against pixels.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -54,7 +54,13 @@ async function settled(page: Page): Promise<Snapshot> {
 
 /** What must be the same after saving and opening: everything but the numbers of the names, which are per session. */
 function persistent(state: Snapshot) {
-  return { features: state.features, bodies: state.bodies, faces: state.faces, top: state.top };
+  return {
+    features: state.features,
+    bodies: state.bodies,
+    faces: state.faces,
+    regions: state.regions.length,
+    top: state.top,
+  };
 }
 
 /** Opens the page and waits for the kernel. */
@@ -79,7 +85,9 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await page.getByRole('button', { name: 'Sketch', exact: true }).click();
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
-  expect((await settled(page)).features).toEqual([{ type: 'sketch', status: 'ok', plane: 'Top', length: null }]);
+  expect((await settled(page)).features).toEqual([
+    { type: 'sketch', status: 'ok', plane: 'Top', length: null, hidden: false },
+  ]);
 
   // A rectangle: two opposite corners; the kernel solves it and finds its region.
   await page.getByRole('button', { name: 'Rectangle' }).click();
@@ -107,8 +115,8 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
   const extruded = await settled(page);
   expect(extruded.features).toEqual([
-    { type: 'sketch', status: 'ok', plane: 'Top', length: null },
-    { type: 'extrude', status: 'ok', plane: null, length: FIRST_LENGTH },
+    { type: 'sketch', status: 'ok', plane: 'Top', length: null, hidden: false },
+    { type: 'extrude', status: 'ok', plane: null, length: FIRST_LENGTH, hidden: false },
   ]);
   expect(extruded.bodies).toBe(1);
   expect(extruded.faces).toBe(BOX_FACES);
@@ -129,11 +137,25 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
   const changed = await settled(page);
-  expect(changed.features[1]).toEqual({ type: 'extrude', status: 'ok', plane: null, length: SECOND_LENGTH });
+  expect(changed.features[1]).toEqual({
+    type: 'extrude',
+    status: 'ok',
+    plane: null,
+    length: SECOND_LENGTH,
+    hidden: false,
+  });
   expect(changed.faces).toBe(BOX_FACES);
   expect(changed.top).toBeCloseTo(SECOND_LENGTH, -Math.log10(LENGTH_TOLERANCE));
 
   expect(changed.notices).toEqual([]);
+
+  // The sketch hidden from its context menu: the main view leaves its region out, the body stays.
+  await page.getByRole('treeitem', { name: 'Sketch 1' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Hide sketch' }).click();
+  await expect.poll(async () => (await settled(page)).features[0]?.hidden).toBe(true);
+  const hidden = await settled(page);
+  expect(hidden.regions).toEqual([]);
+  expect(hidden.faces).toBe(BOX_FACES);
 
   // Saved as a file.
   const download = page.waitForEvent('download');
@@ -144,7 +166,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
 
   // Reloaded: a new session restores the part from the autosave.
   await start(page, appUrl(kernel));
-  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(changed));
+  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(hidden));
 
   // A new part, then the file opened: the same part again.
   page.once('dialog', (dialog) => void dialog.accept());
@@ -153,6 +175,6 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Open…', exact: true }).click();
   await (await chooser).setFiles(file);
-  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(changed));
+  await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(hidden));
   expect((await snapshot(page)).notices).toEqual(['opened']);
 });

@@ -125,6 +125,14 @@ pub enum FeatureEdit {
         /// Whether it is suppressed afterwards.
         suppressed: bool,
     },
+    /// Hide the sketch of a sketch feature in the views or show it again. Nothing is regenerated: a hidden sketch
+    /// keeps its regions, which features go on using.
+    HideSketch {
+        /// The sketch feature.
+        feature: NameId,
+        /// Whether its sketch is hidden afterwards.
+        hidden: bool,
+    },
     /// Move the rollback marker: the features behind it are not computed.
     SetRollback {
         /// The number of features before the marker.
@@ -230,6 +238,8 @@ pub struct FeatureView {
     pub spec: FeatureSpec,
     /// Whether it is suppressed.
     pub suppressed: bool,
+    /// Whether its sketch is hidden: the model views leave it out. False for a feature without a sketch.
+    pub hidden: bool,
     /// How its last regeneration went.
     pub status: FeatureStatus,
 }

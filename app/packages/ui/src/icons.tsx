@@ -60,6 +60,8 @@ const BODIES = {
   sheetBody: `<path d="M3 16c4-4 7-9 18-9" /><path d="M3 16c4-4 7-9 18-9v4c-11 0-14 5-18 9z" fill="${A}" fill-opacity=".25" stroke="${A}"/>`,
   suppress: `<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><path d="M4 4l16 16"/>`,
   unsuppress: `<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`,
+  hide: `<path d="M3 9c3 4 6 6 9 6s6-2 9-6"/><path d="M6.5 13l-2 2.5M12 15v3.2M17.5 13l2 2.5"/>`,
+  show: `<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="${A}" fill-opacity=".35" stroke="${A}"/>`,
   rollback: `<path d="M3 12h18" stroke="${A}" stroke-width="2.4"/>`,
   warning: `<path d="M12 3l10 18H2z" fill="#f0b400" fill-opacity=".25" stroke="${WARN}"/><path d="M12 10v5M12 18v.5" stroke="${WARN}"/>`,
   error: `<circle cx="12" cy="12" r="9" fill="${ERR}" fill-opacity=".15" stroke="${ERR}"/><path d="M12 7v6M12 16.5v.5" stroke="${ERR}"/>`,

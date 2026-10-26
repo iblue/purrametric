@@ -294,7 +294,8 @@ button {
   color: #9aa3ae;
   font-style: italic;
 }
-.tree-row.rolled .tree-icon {
+.tree-row.rolled .tree-icon,
+.tree-row.hidden-sketch .tree-icon {
   opacity: 0.4;
 }
 .tree-row.has-error .tree-name {

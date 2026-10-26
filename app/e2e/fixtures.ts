@@ -33,6 +33,8 @@ export interface Snapshot {
     readonly plane: string | null;
     /** The blind length of a one-sided extrusion. */
     readonly length: number | null;
+    /** Whether the feature's sketch is hidden. */
+    readonly hidden: boolean;
   }[];
   readonly bodies: number;
   readonly faces: number;
@@ -79,6 +81,7 @@ export function snapshot(page: Page): Promise<Snapshot> {
           feature.spec.extent.end.type === 'blind'
             ? feature.spec.extent.end.length
             : null,
+        hidden: feature.hidden,
       })),
       bodies: main.bodies.length,
       faces: main.faces.size,

@@ -27,6 +27,11 @@ async function row(text: string): Promise<HTMLElement> {
   return found;
 }
 
+/** The item of the open context menu with a label. */
+function menuItem(key: MessageKey): HTMLElement {
+  return screen.getByRole('menuitem', { name: t(key) });
+}
+
 describe('Shell', () => {
   it('shows the frame and the features of the part', async () => {
     renderShell();
@@ -60,6 +65,20 @@ describe('Shell', () => {
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
         { type: 'edit', edit: { type: 'suppress', feature: 11, suppressed: true } },
+      ]),
+    );
+  });
+
+  it('hides a sketch from its context menu, which offers it for sketches only', async () => {
+    const { transport } = renderShell();
+    fireEvent.contextMenu(await row(feature('Extrude', 1)));
+    expect(menuItem('command.hideSketch').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.contextMenu(await row(feature('Sketch', 1)));
+    expect(menuItem('command.showSketch').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(menuItem('command.hideSketch'));
+    await waitFor(() =>
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'hideSketch', feature: 10, hidden: true } },
       ]),
     );
   });

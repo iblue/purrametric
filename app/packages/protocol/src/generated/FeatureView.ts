@@ -20,6 +20,10 @@ spec: FeatureSpec,
  */
 suppressed: boolean, 
 /**
+ * Whether its sketch is hidden: the model views leave it out. False for a feature without a sketch.
+ */
+hidden: boolean, 
+/**
  * How its last regeneration went.
  */
 status: FeatureStatus, };

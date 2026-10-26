@@ -1,6 +1,6 @@
 // The feature tree: the part, its bodies, the base planes and the features in the order of regeneration, with the
 // rollback bar between them. A feature shows its status (failed with the reason as tooltip, not computed, suppressed,
-// behind the rollback bar); a double click edits it, the context menu offers the feature commands. The rollback bar
+// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The rollback bar
 // can be dragged to another place.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { useState } from 'react';
@@ -178,6 +178,7 @@ export function FeatureTree() {
         const failed = feature.status.type === 'failed' ? errorText(locale, feature.status.error, nameText) : null;
         const classes = [
           feature.suppressed ? 'suppressed' : '',
+          feature.hidden ? 'hidden-sketch' : '',
           index >= rollback || feature.status.type === 'notComputed' ? 'rolled' : '',
           failed ? 'has-error' : '',
         ].join(' ');

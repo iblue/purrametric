@@ -332,6 +332,24 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
       }
     },
   }),
+  ...([true, false] as const).map((hidden) =>
+    command({
+      id: hidden ? 'hideSketch' : 'showSketch',
+      icon: hidden ? 'hide' : 'show',
+      label: hidden ? 'command.hideSketch' : 'command.showSketch',
+      tip: hidden ? 'tip.hideSketch' : 'tip.showSketch',
+      enabled(context) {
+        const feature = selectedFeature(context.state)?.feature;
+        return inModel(context) && feature?.spec.type === 'sketch' && feature.hidden !== hidden;
+      },
+      run({ app, state }) {
+        const selected = selectedFeature(state);
+        if (selected) {
+          void app.actions.edit({ type: 'hideSketch', feature: selected.feature.name, hidden });
+        }
+      },
+    }),
+  ),
   command({
     id: 'rollbackHere',
     icon: 'rollback',
@@ -474,6 +492,8 @@ export const TITLE_COMMANDS: readonly string[] = ['newPart', 'openPart', 'savePa
 export const FEATURE_MENU: readonly string[] = [
   'editFeature',
   'editSketch',
+  'hideSketch',
+  'showSketch',
   'suppress',
   'unsuppress',
   'rollbackHere',

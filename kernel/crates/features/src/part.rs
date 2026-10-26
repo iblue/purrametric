@@ -292,6 +292,38 @@ impl Part {
         }
     }
 
+    /// Hides the sketch of `features[at]` or shows it again. No state changes, so the cache stays; the revision
+    /// counts, because the features changed. Fills a gap: the user hides sketches in the tree.
+    ///
+    /// # Preconditions
+    /// `features[at]` is a sketch feature.
+    pub fn hide_sketch(&mut self, at: usize, hidden: bool) {
+        let was_hidden = match &self.features[at] {
+            Feature::Sketch(sketch) => sketch.is_hidden(),
+            other => panic!("{} is a sketch feature", other.name().to_text()),
+        };
+        if was_hidden != hidden {
+            if let Feature::Sketch(sketch) = &mut Arc::make_mut(&mut self.features)[at] {
+                sketch.set_hidden(hidden);
+            }
+            self.revision += 1;
+        }
+    }
+
+    /// The names of the sketch features whose sketches are hidden, in the order of the features.
+    ///
+    /// # Cost
+    /// O(features).
+    pub fn hidden_sketches(&self) -> Vec<&Name> {
+        self.features
+            .iter()
+            .filter_map(|f| match f {
+                Feature::Sketch(s) if s.is_hidden() => Some(s.name()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Moves the rollback marker: `position` features before it. The states behind it are dropped; moving it
     /// forward, the features that come before it are computed by the next regeneration. Fills a gap: the marker is
     /// set by the user.
