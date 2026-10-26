@@ -154,7 +154,7 @@ impl Sketch {
                     (NO_RANK, false)
                 } else {
                     let mut ordered = same.clone();
-                    ordered.sort_by(|&a, &b| lexicographic(&boxes[a], &boxes[b]).then(a.cmp(&b)));
+                    ordered.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
                     let position = ordered.iter().position(|&j| j == i).expect("a member of its group");
                     let rank = FIRST_NUMBER + u32::try_from(position).expect("fewer than u32::MAX regions");
                     let ambiguous = same.iter().any(|&j| j != i && alike(&boxes[i], &boxes[j]));
@@ -192,17 +192,6 @@ impl Sketch {
         named.sort_by(|a, b| a.name.cmp(&b.name));
         named
     }
-}
-
-/// Boxes compared lexicographically by (min.x, min.y, min.z, max.x, max.y, max.z), exactly.
-fn lexicographic(a: &Box3, b: &Box3) -> Ordering {
-    let key = |x: &Box3| [x.min.x, x.min.y, x.min.z, x.max.x, x.max.y, x.max.z];
-    let (ka, kb) = (key(a), key(b));
-    ka.iter()
-        .zip(&kb)
-        .map(|(x, y)| x.total_cmp(y))
-        .find(|o| o.is_ne())
-        .unwrap_or(Ordering::Equal)
 }
 
 /// True if two boxes agree in all six numbers within the linear resolution.

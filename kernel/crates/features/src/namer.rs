@@ -146,7 +146,7 @@ impl Namer {
                         ambiguous: false,
                     };
                 }
-                same.sort_by(|&a, &b| lexicographic(&boxes[a], &boxes[b]));
+                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]));
                 let position = same.iter().position(|&j| j == i).expect("a member is in its own group");
                 let rank = FIRST_NUMBER + u32::try_from(position).expect("a group has fewer than u32::MAX members");
                 let ambiguous = same.iter().any(|&j| j != i && coincide(&boxes[i], &boxes[j]));
@@ -241,17 +241,6 @@ impl Namer {
         names.dedup();
         names
     }
-}
-
-/// The lexicographic order of two boxes by (min.x, min.y, min.z, max.x, max.y, max.z), compared exactly.
-fn lexicographic(a: &Box3, b: &Box3) -> std::cmp::Ordering {
-    let key = |b: &Box3| [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];
-    let (ka, kb) = (key(a), key(b));
-    ka.iter()
-        .zip(&kb)
-        .map(|(x, y)| x.total_cmp(y))
-        .find(|o| o.is_ne())
-        .unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// True if all six numbers of the boxes agree within the linear resolution: geometrically the same box.

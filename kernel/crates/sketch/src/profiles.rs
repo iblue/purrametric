@@ -27,8 +27,6 @@
 //! **Cost:** O(s²) comparisons for s segments of the chosen regions (a profile has few segments), O(s) for tracing
 //! and joining, one length per segment.
 
-use std::cmp::Ordering;
-
 use pm_geometry::{CurveEval, unroll};
 use pm_naming::Name;
 use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, same_parameter};
@@ -141,7 +139,7 @@ impl Sketch {
             let (outer, mut holes): (Vec<SketchLoop>, Vec<SketchLoop>) =
                 loops.into_iter().partition(|l| l.signed_area() > 0.0);
             assert_eq!(outer.len(), 1, "a connected profile has exactly one outer contour");
-            holes.sort_by(|a, b| lexicographic(first_point(a), first_point(b)));
+            holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
             let loops: Vec<SketchLoop> = outer.into_iter().chain(holes).collect();
             let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
             let mut short: Vec<Name> = loops
@@ -282,8 +280,7 @@ fn join(lane: &mut SketchLoop) {
 
 /// Step 6: lets the loop begin at its lexicographically smallest corner.
 fn rotate(lane: &mut SketchLoop) {
-    let Some(smallest) = (0..lane.corners.len()).min_by(|&a, &b| lexicographic(lane.corners[a], lane.corners[b]))
-    else {
+    let Some(smallest) = (0..lane.corners.len()).min_by(|&a, &b| lane.corners[a].total_cmp(&lane.corners[b])) else {
         return;
     };
     lane.corners.rotate_left(smallest);
@@ -299,9 +296,4 @@ fn first_point(lane: &SketchLoop) -> Vec3 {
             s.curve.eval(s.start_parameter())
         }
     }
-}
-
-/// Points compared by x, then y.
-fn lexicographic(a: Vec3, b: Vec3) -> Ordering {
-    a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
 }

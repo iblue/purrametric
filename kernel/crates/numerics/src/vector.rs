@@ -4,6 +4,7 @@
 //! [`crate::Transform::apply_point`] or [`crate::Transform::apply_vector`]. Every operation evaluates in the order
 //! written, with one rounding per operation: no fused multiply-add, so that the bits are the same on every platform.
 
+use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 
 use crate::math::{atan2, sqrt};
@@ -190,6 +191,15 @@ impl Vec3 {
         atan2(self.y, self.x)
     }
 
+    /// The lexicographic order by x, then y, then z, each compared exactly with `f64::total_cmp` (−0 before +0, NaN
+    /// last): a total order, so that sorting points is deterministic.
+    pub fn total_cmp(&self, other: &Vec3) -> Ordering {
+        self.x
+            .total_cmp(&other.x)
+            .then(self.y.total_cmp(&other.y))
+            .then(self.z.total_cmp(&other.z))
+    }
+
     /// The coordinate with index 0 (x), 1 (y) or 2 (z).
     ///
     /// # Preconditions
@@ -352,6 +362,15 @@ mod tests {
         assert!((Vec3::new(0.0, 2.0, -1.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
         assert_eq!(Vec3::new(-1.0, 0.0, 0.0).azimuth(), std::f64::consts::PI);
         assert_eq!(Vec3::Z.azimuth(), 0.0);
+    }
+
+    #[test]
+    fn total_cmp_is_lexicographic() {
+        let a = Vec3::new(1.0, 5.0, 9.0);
+        assert_eq!(a.total_cmp(&Vec3::new(2.0, 0.0, 0.0)), Ordering::Less);
+        assert_eq!(a.total_cmp(&Vec3::new(1.0, 4.0, 10.0)), Ordering::Greater);
+        assert_eq!(a.total_cmp(&Vec3::new(1.0, 5.0, 10.0)), Ordering::Less);
+        assert_eq!(a.total_cmp(&a), Ordering::Equal);
     }
 
     #[test]

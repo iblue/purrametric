@@ -3,6 +3,8 @@
 //! A box is closed: points on its boundary are inside, and boxes that touch intersect. The empty box has `min` = +∞
 //! and `max` = −∞ in every coordinate; it is the neutral element of `union`, contains nothing and intersects nothing.
 
+use std::cmp::Ordering;
+
 use crate::math::sqrt;
 use crate::vector::{Vec2, Vec3};
 
@@ -102,6 +104,12 @@ impl Box3 {
             "a box needs min <= max, got {min:?} and {max:?}"
         );
         Box3 { min, max }
+    }
+
+    /// The lexicographic order by `min`, then `max` ([`Vec3::total_cmp`]): a total order, so that sorting boxes is
+    /// deterministic.
+    pub fn total_cmp(&self, other: &Box3) -> Ordering {
+        self.min.total_cmp(&other.min).then(self.max.total_cmp(&other.max))
     }
 
     /// The box that contains exactly the point `p`.
@@ -235,6 +243,17 @@ mod tests {
 
     fn unit3() -> Box3 {
         Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))
+    }
+
+    #[test]
+    fn boxes_compare_by_min_then_max() {
+        let wide = Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
+        assert_eq!(unit3().total_cmp(&wide), Ordering::Less);
+        assert_eq!(
+            wide.total_cmp(&Box3::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0))),
+            Ordering::Less
+        );
+        assert_eq!(unit3().total_cmp(&unit3()), Ordering::Equal);
     }
 
     #[test]
