@@ -302,3 +302,89 @@ fn a_circle_becomes_a_cylinder_with_two_rings() {
     let p0 = edge.curve().eval(0.0);
     assert!(p0.dist(Vec3::new(2.0, 0.0, 0.0)).min(p0.dist(Vec3::new(2.0, 0.0, 5.0))) < 1e-12);
 }
+
+/// Names every edge and vertex from the names of the faces around it, as the feature layer does at the end of a
+/// feature.
+fn name_edges_and_vertices(world: &mut World) {
+    let edges: Vec<pm_topology::EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+    for e in edges {
+        let faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();
+        world.edge_mut(e).set_name(Name::edge(faces));
+    }
+    let vertices: Vec<pm_topology::VertexId> = world.vertices().iter().map(|(v, _)| v).collect();
+    for v in vertices {
+        let around: Vec<Name> = world
+            .vertex(v)
+            .edges()
+            .flat_map(|e| e.lanes().map(|l| l.face().name().clone()).collect::<Vec<_>>())
+            .collect();
+        world.vertex_mut(v).set_name(Name::vertex(around));
+    }
+}
+
+#[test]
+fn a_rectangle_with_a_circle_from_profile_to_mesh() {
+    use pm_analysis::prelude::*;
+    use pm_analysis::{MeshQuality, Tessellation};
+
+    let mut world = World::new();
+    let hole = circle(Vec3::new(2.0, 1.0, 0.0), 0.5, Direction::Against);
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0), hole]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), faces_only)
+        .expect("a plate with a hole");
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_edges_and_vertices(&mut world);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+
+    let body = world.body(solid);
+    assert_eq!(body.faces().count(), 7, "two caps, four sides and the wall of the hole");
+    let shell = body.outer_shell().expect("one shell");
+    assert_eq!(shell.closedness(), Closedness::Closed);
+    assert_eq!(shell.genus(), Ok(1), "the hole goes through");
+
+    let quality = MeshQuality::new(0.005, 0.2);
+    let tessellation = Tessellation::new(&world, quality);
+    assert_eq!(tessellation.len(), 7);
+    let mut volume = 0.0;
+    for face in world.body(solid).faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh per face");
+        assert_eq!(&mesh.face, face.name());
+        assert!(!mesh.triangles.is_empty());
+        for t in mesh.triangles.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            let n = (b - a).cross(c - a);
+            let normal = mesh.normals[t[0] as usize] + mesh.normals[t[1] as usize] + mesh.normals[t[2] as usize];
+            assert!(
+                n.dot(normal) >= 0.0,
+                "triangles counterclockwise from outside on {:?}",
+                face.name()
+            );
+            // The divergence theorem over the closed mesh gives the volume of the solid.
+            volume += a.dot(b.cross(c)) / 6.0;
+        }
+        // The normals point out of the material: into the hole on its wall, away from the plate elsewhere.
+        let centre = Vec3::new(2.0, 1.0, 1.5);
+        for (p, n) in mesh.points.iter().zip(&mesh.normals) {
+            let from_axis = Vec3::new(p.x - 2.0, p.y - 1.0, 0.0);
+            if from_axis.length() < 0.5 + 1e-9 && n.z == 0.0 {
+                assert!(n.dot(from_axis) < 0.0, "the wall of the hole faces the hole");
+            } else {
+                let outside = (p.x - centre.x) * n.x / 2.0 + (p.y - centre.y) * n.y + (p.z - centre.z) * n.z / 1.5;
+                assert!(outside > 0.0, "{:?} has a normal into the material", face.name());
+            }
+        }
+        assert_eq!(mesh.edges.len(), face.lanes().count());
+    }
+    let exact = 4.0 * 2.0 * 3.0 - PI * 0.25 * 3.0;
+    assert!(
+        (volume - exact).abs() < 0.01 * exact,
+        "the mesh encloses the solid: {volume} against {exact}"
+    );
+    let again = Tessellation::new(&world, quality);
+    for face in world.body(solid).faces() {
+        assert_eq!(again.face(face.id()), tessellation.face(face.id()), "deterministic");
+    }
+}

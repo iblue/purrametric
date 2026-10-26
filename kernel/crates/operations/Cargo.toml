@@ -16,5 +16,8 @@ pm-oriented-geometry = { path = "../oriented-geometry" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 
+[dev-dependencies]
+pm-analysis = { path = "../analysis" }
+
 [lints]
 workspace = true
