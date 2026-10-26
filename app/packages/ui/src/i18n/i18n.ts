@@ -1,0 +1,96 @@
+// Translation: the dictionaries, lookup with parameters, and the formatting of numbers. Every text the user sees comes
+// from here. A parameter is written `{name}` in a text and replaced by its value.
+import { de } from './de';
+import { en } from './en';
+
+/** The languages of the UI. */
+export type Locale = 'de' | 'en';
+
+/** The languages, in the order the language menu lists them. */
+export const LOCALES: readonly Locale[] = ['de', 'en'];
+
+/** The language when the user has not chosen one and the browser prefers none of ours. */
+export const DEFAULT_LOCALE: Locale = 'de';
+
+/** The key of a text. The English dictionary defines the keys; the others must have exactly the same. */
+export type MessageKey = keyof typeof en;
+
+/** A dictionary: a text for every key. */
+export type Dictionary = Readonly<Record<MessageKey, string>>;
+
+/** The dictionaries by language. */
+export const DICTIONARIES: Readonly<Record<Locale, Dictionary>> = { de, en };
+
+/** Values for the parameters of a text. */
+export type MessageParams = Readonly<Record<string, string | number>>;
+
+/** Translates a key with parameters; numbers among the parameters are formatted for the language. */
+export type Translate = (key: MessageKey, params?: MessageParams) => string;
+
+/**
+ * Most digits after the decimal point when a number is shown: a hundredth of a millimetre (or degree) is finer than
+ * the user types, coarser than the kernel's resolution, so that solved values like 9.999999 show as 10.
+ */
+export const DISPLAY_FRACTION_DIGITS = 2;
+
+/** The pattern of a parameter in a text. */
+const PARAMETER = /\{(\w+)\}/g;
+
+/**
+ * Whether a string is a key of the dictionaries, e.g. a key built from an error code of the kernel.
+ *
+ * # Cost
+ * O(1).
+ */
+export function isMessageKey(key: string): key is MessageKey {
+  return Object.hasOwn(en, key);
+}
+
+/**
+ * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point.
+ *
+ * # Preconditions
+ * None.
+ */
+export function formatNumber(locale: Locale, value: number): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }).format(value);
+}
+
+/**
+ * The text of a key in a language, with its parameters replaced. A parameter without a value stays as written, so
+ * that a missing value shows instead of vanishing.
+ *
+ * # Preconditions
+ * None.
+ */
+export function translate(locale: Locale, key: MessageKey, params: MessageParams = {}): string {
+  return DICTIONARIES[locale][key].replace(PARAMETER, (written, name: string) => {
+    const value = params[name];
+    if (value === undefined) {
+      return written;
+    }
+    return typeof value === 'number' ? formatNumber(locale, value) : value;
+  });
+}
+
+/** The parameters a text uses, sorted; for checking that all languages use the same. */
+export function parametersOf(text: string): readonly string[] {
+  return [...text.matchAll(PARAMETER)].map((match) => match[1] ?? '').toSorted();
+}
+
+/**
+ * The language the browser prefers among ours, or the default.
+ *
+ * # Preconditions
+ * None.
+ */
+export function preferredLocale(languages: readonly string[]): Locale {
+  for (const language of languages) {
+    const base = language.slice(0, 2).toLowerCase();
+    const match = LOCALES.find((locale) => locale === base);
+    if (match) {
+      return match;
+    }
+  }
+  return DEFAULT_LOCALE;
+}

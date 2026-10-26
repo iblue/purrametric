@@ -1,0 +1,96 @@
+// The state of the UI itself, apart from the application's: the language, the open tabs, the sketcher's tool, the
+// active selection field of a page, menus and editors. Nothing here is sent to the kernel.
+import type { NameId } from '@purrametric/protocol';
+import type { ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import { type Locale, preferredLocale } from './i18n/i18n';
+import type { DimensionDraft } from './modes/sketch/dimensions';
+import type { SketchToolId } from './modes/sketch/tools';
+
+/** The tabs of the command toolbar. */
+export type CommandTab = 'features' | 'sketch';
+
+/** A dimension being typed: what it constrains, where its editor shows, and the constraint it replaces, if any. */
+export interface DimensionEditing {
+  readonly draft: DimensionDraft;
+  /** Where the editor shows, in CSS pixels of the viewport. */
+  readonly at: ScreenPoint;
+  /** The constraint whose value is changed, or none for a new dimension. */
+  readonly replaces: NameId | null;
+}
+
+/** An open context menu: the commands it offers at a position of the page. */
+export interface ContextMenu {
+  readonly at: ScreenPoint;
+  readonly commands: readonly string[];
+}
+
+/** The state of the UI. */
+export interface UiState {
+  readonly locale: Locale;
+  readonly commandTab: CommandTab;
+  /** The sketcher's tool. */
+  readonly sketchTool: SketchToolId;
+  /** Whether the drawing tools create construction geometry. */
+  readonly construction: boolean;
+  /** The selection field of the open page that receives picks, or none. */
+  readonly activeField: string | null;
+  /** Whether the base planes are shown where a sketch can be placed. */
+  readonly basePlanesShown: boolean;
+  /** Whether the request log is open. */
+  readonly logOpen: boolean;
+  /** The pointer in the open sketch's coordinates, for the status bar. */
+  readonly cursor: readonly [number, number, number] | null;
+  readonly menu: ContextMenu | null;
+  readonly dimension: DimensionEditing | null;
+  /** The 3D view once the viewport created it, or none. */
+  readonly viewer: Viewer | null;
+}
+
+/** The key under which the chosen language is stored. */
+export const LOCALE_KEY = 'purrametric.locale';
+
+/** Where the UI keeps preferences across reloads, e.g. `localStorage`. */
+export interface Preferences {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/**
+ * The stored language, or the one the browser prefers.
+ *
+ * # Preconditions
+ * None; a storage that throws (e.g. disabled) counts as empty.
+ */
+export function initialLocale(preferences: Preferences | null, languages: readonly string[]): Locale {
+  let stored: string | null = null;
+  try {
+    stored = preferences?.getItem(LOCALE_KEY) ?? null;
+  } catch {
+    stored = null;
+  }
+  return stored === 'de' || stored === 'en' ? stored : preferredLocale(languages);
+}
+
+/**
+ * Creates the UI's state.
+ *
+ * # Preconditions
+ * None.
+ */
+export function createUiStore(locale: Locale): StoreApi<UiState> {
+  return createStore<UiState>()(() => ({
+    locale,
+    commandTab: 'features',
+    sketchTool: 'select',
+    construction: false,
+    activeField: null,
+    basePlanesShown: true,
+    logOpen: false,
+    cursor: null,
+    menu: null,
+    dimension: null,
+    viewer: null,
+  }));
+}

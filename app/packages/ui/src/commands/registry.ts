@@ -1,0 +1,488 @@
+// The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
+// application through the store's actions; none talks to the kernel itself.
+import type { FeatureView, Revived } from '@purrametric/protocol';
+import { type AppState, isReady, type SketchAction } from '@purrametric/store';
+
+import { newExtrude } from '../features/extrude-feature';
+import { newFillet } from '../features/fillet-feature';
+import { openFeaturePage } from '../features/pages';
+import { newSketch } from '../features/sketch-feature';
+import type { MessageKey } from '../i18n/i18n';
+import type { IconName } from '../icons';
+import { CONSTRAINT_KINDS, type ConstraintKind, constraintsFor } from '../modes/sketch/constraints';
+import { lookupSketch } from '../modes/sketch/sketch-model';
+import type { SketchToolId } from '../modes/sketch/tools';
+import type { CommandTab } from '../ui-store';
+import { frameForViewer } from '../viewer-values';
+import { type Command, type CommandContext, ctrl, DELETE_KEY, key, type Shortcut } from './command';
+
+/**
+ * The extension of part files. The content is the kernel's own format; the extension only lets the file dialog offer
+ * the user's parts.
+ */
+export const PART_FILE_EXTENSION = '.purr';
+
+/** A command with defaults for what it leaves out. */
+function command(
+  definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
+    Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
+): Command {
+  return {
+    shortcut: definition.shortcut ?? null,
+    enabled: () => true,
+    active: () => false,
+    ...definition,
+  };
+}
+
+/** Whether the model is shown with no page or sketch open, and the kernel ready. */
+function inModel({ state }: CommandContext): boolean {
+  return isReady(state) && state.mode.kind === 'model';
+}
+
+/** Whether a sketch is open. */
+function inSketch({ state }: CommandContext): boolean {
+  return state.mode.kind === 'sketch' && state.sketch !== null;
+}
+
+/** Whether the applied part has a body. */
+function hasBody(state: AppState): boolean {
+  return state.views.Main.bodies.length > 0;
+}
+
+/** The selected feature with its position, if exactly one feature is selected. */
+export function selectedFeature(
+  state: AppState,
+): { readonly feature: Revived<FeatureView>; readonly index: number } | null {
+  const [name] = state.selection;
+  if (state.selection.length !== 1 || name === undefined || !state.part) {
+    return null;
+  }
+  const index = state.part.features.findIndex((feature) => feature.name === name);
+  const feature = state.part.features[index];
+  return feature ? { feature, index } : null;
+}
+
+const FILE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'newPart',
+    icon: 'new',
+    label: 'command.newPart',
+    tip: 'tip.newPart',
+    enabled: inModel,
+    run({ app, environment, t }) {
+      if (environment.confirm(t('confirm.newPart'))) {
+        void app.actions.newPart();
+      }
+    },
+  }),
+  command({
+    id: 'openPart',
+    icon: 'open',
+    label: 'command.openPart',
+    tip: 'tip.openPart',
+    shortcut: ctrl('o'),
+    enabled: inModel,
+    run({ app, environment }) {
+      void environment.openFile().then((content) => (content === null ? undefined : app.actions.openPart(content)));
+    },
+  }),
+  command({
+    id: 'savePart',
+    icon: 'save',
+    label: 'command.savePart',
+    tip: 'tip.savePart',
+    shortcut: ctrl('s'),
+    enabled: inModel,
+    run({ app, environment, t }) {
+      void app.actions.savePart().then((content) => {
+        if (content !== null) {
+          environment.saveFile(content, `${t('file.defaultName')}${PART_FILE_EXTENSION}`);
+        }
+      });
+    },
+  }),
+  command({
+    id: 'undo',
+    icon: 'undo',
+    label: 'command.undo',
+    tip: 'tip.undo',
+    shortcut: ctrl('z'),
+    enabled: (context) =>
+      inSketch(context) ? (context.state.sketch?.canUndo ?? false) : inModel(context) && !!context.state.part?.canUndo,
+    run: ({ app, state }) => void (state.mode.kind === 'sketch' ? app.actions.undoSketch() : app.actions.undo()),
+  }),
+  command({
+    id: 'redo',
+    icon: 'redo',
+    label: 'command.redo',
+    tip: 'tip.redo',
+    shortcut: ctrl('y'),
+    enabled: (context) =>
+      inSketch(context) ? (context.state.sketch?.canRedo ?? false) : inModel(context) && !!context.state.part?.canRedo,
+    run: ({ app, state }) => void (state.mode.kind === 'sketch' ? app.actions.redoSketch() : app.actions.redo()),
+  }),
+  command({
+    id: 'requestLog',
+    icon: 'log',
+    label: 'command.requestLog',
+    tip: 'tip.requestLog',
+    active: ({ uiState }) => uiState.logOpen,
+    run: ({ ui, uiState }) => ui.setState({ logOpen: !uiState.logOpen }),
+  }),
+];
+
+const FEATURE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'sketch',
+    icon: 'sketch',
+    label: 'command.sketch',
+    tip: 'tip.sketch',
+    shortcut: key('s'),
+    enabled: inModel,
+    run: ({ app, ui, state }) => openFeaturePage(app, ui, newSketch(state), null),
+  }),
+  command({
+    id: 'extrude',
+    icon: 'extrude',
+    label: 'command.extrude',
+    tip: 'tip.extrude',
+    shortcut: key('e'),
+    enabled: inModel,
+    run: ({ app, ui, state }) => openFeaturePage(app, ui, newExtrude(state, 'newBody'), null),
+  }),
+  command({
+    id: 'cut',
+    icon: 'cut',
+    label: 'command.cut',
+    tip: 'tip.cut',
+    enabled: (context) => inModel(context) && hasBody(context.state),
+    run: ({ app, ui, state }) => openFeaturePage(app, ui, newExtrude(state, 'remove'), null),
+  }),
+  command({
+    id: 'fillet',
+    icon: 'fillet',
+    label: 'command.fillet',
+    tip: 'tip.fillet',
+    enabled: (context) => inModel(context) && hasBody(context.state),
+    run: ({ app, ui, state }) => openFeaturePage(app, ui, newFillet(state), null),
+  }),
+];
+
+/** The command that chooses a tool of the sketcher. */
+function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip: MessageKey, shortcut?: Shortcut) {
+  return command({
+    id: `tool.${tool}`,
+    icon,
+    label,
+    tip,
+    ...(shortcut ? { shortcut } : {}),
+    enabled: inSketch,
+    active: ({ uiState }) => uiState.sketchTool === tool,
+    run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null }),
+  });
+}
+
+/** The icon and texts of each constraint kind. */
+const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label: MessageKey; tip: MessageKey } } = {
+  horizontal: { icon: 'horizontal', label: 'constraint.horizontal', tip: 'tip.constraint.horizontal' },
+  vertical: { icon: 'vertical', label: 'constraint.vertical', tip: 'tip.constraint.vertical' },
+  parallel: { icon: 'parallel', label: 'constraint.parallel', tip: 'tip.constraint.parallel' },
+  perpendicular: { icon: 'perpendicular', label: 'constraint.perpendicular', tip: 'tip.constraint.perpendicular' },
+  tangent: { icon: 'tangent', label: 'constraint.tangent', tip: 'tip.constraint.tangent' },
+  equalLength: { icon: 'equalLength', label: 'constraint.equalLength', tip: 'tip.constraint.equalLength' },
+  equalRadius: { icon: 'equalRadius', label: 'constraint.equalRadius', tip: 'tip.constraint.equalRadius' },
+  pointOnCurve: { icon: 'pointOnCurve', label: 'constraint.pointOnCurve', tip: 'tip.constraint.pointOnCurve' },
+  fix: { icon: 'fix', label: 'constraint.fix', tip: 'tip.constraint.fix' },
+};
+
+/** The constraints of a kind on the sketch's selection. */
+function selectionConstraints(kind: ConstraintKind, { state }: CommandContext) {
+  return state.sketch ? constraintsFor(kind, state.selection, lookupSketch(state.sketch)) : [];
+}
+
+const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
+  command({
+    id: `constraint.${kind}`,
+    ...CONSTRAINT_LOOK[kind],
+    enabled: (context) => inSketch(context) && selectionConstraints(kind, context).length > 0,
+    run(context) {
+      const actions = selectionConstraints(kind, context).map((constraint) => ({
+        type: 'addConstraint' as const,
+        constraint: { type: 'spec' as const, constraint },
+      }));
+      void context.app.actions.applySketchActions(actions);
+    },
+  }),
+);
+
+/** The entities and constraints of the open sketch among the selection, which can be deleted. */
+function deletable({ state }: CommandContext): readonly SketchAction[] {
+  const sketch = state.sketch;
+  if (!sketch) {
+    return [];
+  }
+  const lookup = lookupSketch(sketch);
+  return state.selection.flatMap((name): SketchAction[] => {
+    if (lookup.entity(name)) {
+      return [{ type: 'operation', op: { type: 'removeEntity', entity: name } }];
+    }
+    if (lookup.constraint(name)) {
+      return [{ type: 'operation', op: { type: 'removeConstraint', constraint: name } }];
+    }
+    return [];
+  });
+}
+
+const SKETCH_COMMANDS: readonly Command[] = [
+  command({
+    id: 'finishSketch',
+    icon: 'exitSketch',
+    label: 'command.finishSketch',
+    tip: 'tip.finishSketch',
+    enabled: inSketch,
+    run: ({ app }) => void app.actions.finishSketch(),
+  }),
+  command({
+    id: 'cancelSketch',
+    icon: 'cancel',
+    label: 'command.cancelSketch',
+    tip: 'tip.cancelSketch',
+    enabled: inSketch,
+    run: ({ app }) => void app.actions.cancelSketch(),
+  }),
+  toolCommand('select', 'select', 'tool.select', 'tip.tool.select'),
+  toolCommand('line', 'line', 'tool.line', 'tip.tool.line', key('l')),
+  toolCommand('rect', 'rect', 'tool.rect', 'tip.tool.rect', key('r')),
+  toolCommand('circle', 'circle', 'tool.circle', 'tip.tool.circle', key('c')),
+  toolCommand('arc', 'arc', 'tool.arc', 'tip.tool.arc', key('a')),
+  toolCommand('point', 'point', 'tool.point', 'tip.tool.point', key('p')),
+  toolCommand('dimension', 'dimension', 'tool.dimension', 'tip.tool.dimension', key('d')),
+  toolCommand('trim', 'trim', 'tool.trim', 'tip.tool.trim', key('t')),
+  command({
+    id: 'construction',
+    icon: 'construction',
+    label: 'command.construction',
+    tip: 'tip.construction',
+    shortcut: key('g'),
+    enabled: inSketch,
+    active: ({ uiState }) => uiState.construction,
+    run: ({ ui, uiState }) => ui.setState({ construction: !uiState.construction }),
+  }),
+  ...CONSTRAINT_COMMANDS,
+  command({
+    id: 'deleteSelection',
+    icon: 'trash',
+    label: 'command.deleteSelection',
+    tip: 'tip.deleteSelection',
+    shortcut: key(DELETE_KEY),
+    enabled: (context) => inSketch(context) && deletable(context).length > 0,
+    run: (context) => void context.app.actions.applySketchActions(deletable(context)),
+  }),
+];
+
+const FEATURE_TREE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'editFeature',
+    icon: 'edit',
+    label: 'command.editFeature',
+    tip: 'tip.editFeature',
+    enabled: (context) => inModel(context) && selectedFeature(context.state) !== null,
+    run({ app, ui, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        openFeaturePage(app, ui, selected.feature.spec, selected.feature.name);
+      }
+    },
+  }),
+  command({
+    id: 'editSketch',
+    icon: 'sketch',
+    label: 'command.editSketch',
+    tip: 'tip.editSketch',
+    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.spec.type === 'sketch',
+    run({ app, ui, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        ui.setState({ sketchTool: 'select' });
+        void app.actions.openSketch(selected.feature.name);
+      }
+    },
+  }),
+  command({
+    id: 'suppress',
+    icon: 'suppress',
+    label: 'command.suppress',
+    tip: 'tip.suppress',
+    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.suppressed === false,
+    run({ app, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        void app.actions.edit({ type: 'suppress', feature: selected.feature.name, suppressed: true });
+      }
+    },
+  }),
+  command({
+    id: 'unsuppress',
+    icon: 'unsuppress',
+    label: 'command.unsuppress',
+    tip: 'tip.unsuppress',
+    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.suppressed === true,
+    run({ app, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        void app.actions.edit({ type: 'suppress', feature: selected.feature.name, suppressed: false });
+      }
+    },
+  }),
+  command({
+    id: 'rollbackHere',
+    icon: 'rollback',
+    label: 'command.rollbackHere',
+    tip: 'tip.rollbackHere',
+    enabled: (context) => inModel(context) && selectedFeature(context.state) !== null,
+    run({ app, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        void app.actions.edit({ type: 'setRollback', position: selected.index });
+      }
+    },
+  }),
+  command({
+    id: 'rollbackToEnd',
+    icon: 'rollback',
+    label: 'command.rollbackToEnd',
+    tip: 'tip.rollbackToEnd',
+    enabled: (context) =>
+      inModel(context) && !!context.state.part && context.state.part.rollback < context.state.part.features.length,
+    run({ app, state }) {
+      if (state.part) {
+        void app.actions.edit({ type: 'setRollback', position: state.part.features.length });
+      }
+    },
+  }),
+  command({
+    id: 'deleteFeature',
+    icon: 'trash',
+    label: 'command.deleteFeature',
+    tip: 'tip.deleteFeature',
+    shortcut: key(DELETE_KEY),
+    enabled: (context) => inModel(context) && selectedFeature(context.state) !== null,
+    run({ app, state }) {
+      const selected = selectedFeature(state);
+      if (selected) {
+        void app.actions.edit({ type: 'remove', feature: selected.feature.name });
+      }
+    },
+  }),
+];
+
+const VIEW_COMMANDS: readonly Command[] = [
+  command({
+    id: 'fit',
+    icon: 'fit',
+    label: 'command.fit',
+    tip: 'tip.fit',
+    shortcut: key('f'),
+    enabled: ({ viewer }) => viewer !== null,
+    run: ({ viewer }) => viewer?.fit(),
+  }),
+  command({
+    id: 'normalTo',
+    icon: 'normalTo',
+    label: 'command.normalTo',
+    tip: 'tip.normalTo',
+    shortcut: key('n'),
+    enabled: (context) => context.viewer !== null && inSketch(context),
+    run({ viewer, state }) {
+      if (viewer && state.sketch) {
+        viewer.lookAt(frameForViewer(state.sketch.frame));
+      }
+    },
+  }),
+  command({
+    id: 'basePlanes',
+    icon: 'planes',
+    label: 'command.basePlanes',
+    tip: 'tip.basePlanes',
+    active: ({ uiState }) => uiState.basePlanesShown,
+    run: ({ ui, uiState }) => ui.setState({ basePlanesShown: !uiState.basePlanesShown }),
+  }),
+  ...(['front', 'top', 'right', 'isometric'] as const).map((view) =>
+    command({
+      id: `view.${view}`,
+      icon: 'views',
+      label: `view.${view}`,
+      tip: 'tip.standardView',
+      enabled: ({ viewer }) => viewer !== null,
+      run: ({ viewer }) => viewer?.showStandardView(view),
+    }),
+  ),
+];
+
+/** Every command. */
+export const COMMANDS: readonly Command[] = [
+  ...FILE_COMMANDS,
+  ...FEATURE_COMMANDS,
+  ...SKETCH_COMMANDS,
+  ...FEATURE_TREE_COMMANDS,
+  ...VIEW_COMMANDS,
+];
+
+const BY_ID = new Map(COMMANDS.map((entry) => [entry.id, entry]));
+
+/**
+ * The command with an id.
+ *
+ * # Preconditions
+ * `id` is the id of a command of the registry.
+ */
+export function commandById(id: string): Command {
+  const found = BY_ID.get(id);
+  if (!found) {
+    throw new Error(`no command ${id}`);
+  }
+  return found;
+}
+
+/** A separator between groups of commands in the command toolbar. */
+export const SEPARATOR = '|';
+
+/** The commands of each tab of the command toolbar, in order. */
+export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
+  features: ['sketch', SEPARATOR, 'extrude', 'cut', 'fillet'],
+  sketch: [
+    'finishSketch',
+    SEPARATOR,
+    'tool.select',
+    'tool.line',
+    'tool.rect',
+    'tool.circle',
+    'tool.arc',
+    'tool.point',
+    SEPARATOR,
+    'tool.dimension',
+    ...CONSTRAINT_KINDS.map((kind) => `constraint.${kind}`),
+    SEPARATOR,
+    'tool.trim',
+    'construction',
+    'deleteSelection',
+  ],
+};
+
+/** The commands of the title bar. */
+export const TITLE_COMMANDS: readonly string[] = ['newPart', 'openPart', 'savePart', SEPARATOR, 'undo', 'redo'];
+
+/** The commands of the context menu of a feature in the tree. */
+export const FEATURE_MENU: readonly string[] = [
+  'editFeature',
+  'editSketch',
+  'suppress',
+  'unsuppress',
+  'rollbackHere',
+  'rollbackToEnd',
+  'deleteFeature',
+];
+
+/** The commands of the context menu of the 3D view, by mode. */
+export const VIEW_MENU: readonly string[] = ['fit', 'view.front', 'view.top', 'view.right', 'view.isometric'];

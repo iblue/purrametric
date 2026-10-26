@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="104 872 1054 166" role="img" aria-label="Purrametric">
+  <title>Purrametric</title>
+  <g fill="none" stroke-width="30">
+    <g stroke="#31a2fb" stroke-width="31">
+      <path d="M130 887V1026M130 903H180a31 31 0 0 1 0 62H130"/>
+      <path d="M253.5 924V978a34.5 34.5 0 0 0 69 0V924M322.5 924V1026"/>
+      <path d="M367.5 924V1026M367.5 990V972a33.5 33.5 0 0 1 33.5-33.5H415"/>
+      <path d="M440.5 924V1026M440.5 990V972a33.5 33.5 0 0 1 33.5-33.5H488"/>
+    </g>
+    <g stroke="#f7f6f8">
+      <circle cx="546" cy="975" r="38"/>
+      <path d="M586 924V1026"/>
+      <path d="M627 924V1026M627 990V968a31 31 0 0 1 62 0V1026M689 990V968a31 31 0 0 1 62 0V1026"/>
+      <path d="M862 975A37 37 0 1 0 853.3 998.8"/>
+      <path d="M800 975H877" stroke-width="20"/>
+      <path d="M900.5 894V995a16 16 0 0 0 16 16H936"/>
+      <path d="M877 936H936" stroke-width="26"/>
+      <path d="M959.5 924V1026M959.5 990V972a33.5 33.5 0 0 1 33.5-33.5H1006"/>
+      <path d="M1029.5 924V1026"/>
+      <circle cx="1029.5" cy="899" r="16.5" fill="#f7f6f8" stroke="none"/>
+      <path d="M1134.9 951.6A38 38 0 1 0 1134.9 998.4"/>
+    </g>
+  </g>
+</svg>

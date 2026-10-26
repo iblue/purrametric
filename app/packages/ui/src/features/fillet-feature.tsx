@@ -1,0 +1,146 @@
+// The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, and whether edges that
+// continue a chosen edge tangentially are taken along.
+import type { FilletSet, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
+
+import { useTranslate, useUiContext } from '../context';
+import { Icon } from '../icons';
+import { CheckField, NumberField, Section, SelectionBox } from './fields';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  nameItems,
+  type SelectionField,
+  type SpecOf,
+  toggled,
+} from './feature-module';
+
+type FilletSpec = SpecOf<'fillet'>;
+type RoundSet = Revived<FilletSet>;
+
+/** The radius of a new set in millimetres: a small round that shows on a part of usual size. */
+export const DEFAULT_FILLET_RADIUS = 1;
+
+/** The id of the selection field of a set. */
+function setFieldId(index: number): string {
+  return `set:${index}`;
+}
+
+/** The parameters with one set changed. */
+function withSet(spec: FilletSpec, index: number, set: RoundSet): FilletSpec {
+  return { ...spec, sets: spec.sets.map((existing, i) => (i === index ? set : existing)) };
+}
+
+/** The selection field of the set at an index. */
+function setField(index: number): SelectionField<'fillet'> {
+  return {
+    id: setFieldId(index),
+    label: 'fillet.targets',
+    hint: 'fillet.targetsHint',
+    kinds: ['edge', 'face'],
+    items: (spec) => nameItems(spec.sets[index]?.targets ?? []),
+    pick(spec, hit) {
+      const set = spec.sets[index];
+      if (!set || (hit.kind !== 'edge' && hit.kind !== 'face')) {
+        return null;
+      }
+      return withSet(spec, index, { ...set, targets: toggled(set.targets, hit.name) });
+    },
+    remove(spec, item) {
+      const set = spec.sets[index];
+      if (!set || item.kind !== 'name') {
+        return spec;
+      }
+      return withSet(spec, index, { ...set, targets: set.targets.filter((target) => target !== item.name) });
+    },
+  };
+}
+
+/** Whether every set has targets and a positive radius. */
+function complete(spec: FilletSpec): boolean {
+  return spec.sets.length > 0 && spec.sets.every((set) => set.targets.length > 0 && set.radius > 0);
+}
+
+/**
+ * The parameters of a new fillet: one set with the selected edges and faces and the default radius, taking tangent
+ * edges along.
+ *
+ * # Preconditions
+ * None.
+ */
+export function newFillet(state: AppState): FilletSpec {
+  const faces = state.views.Main.faces;
+  const edges = new Set<number>();
+  for (const mesh of faces.values()) {
+    for (const edge of mesh.edges) {
+      edges.add(edge.edge);
+    }
+  }
+  const targets = state.selection.filter((name) => faces.has(name) || edges.has(name));
+  return { type: 'fillet', sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }], propagate: true };
+}
+
+function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  return (
+    <>
+      {spec.sets.map((set, index) => (
+        // The sets have no identity but their position.
+        // oxlint-disable-next-line react/no-array-index-key
+        <Section key={index} title="fillet.set" icon="fillet">
+          <SelectionBox field={setField(index)} spec={spec} change={change} />
+          <NumberField
+            label="fillet.radius"
+            value={set.radius}
+            unit="mm"
+            change={(radius) => change(withSet(spec, index, { ...set, radius }))}
+          />
+          {spec.sets.length > 1 && (
+            <div className="pm-buttons">
+              <button
+                className="pm-btn"
+                onClick={() => {
+                  ui.setState({ activeField: setFieldId(0) });
+                  change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) });
+                }}
+              >
+                <Icon name="trash" />
+                {t('fillet.removeSet')}
+              </button>
+            </div>
+          )}
+        </Section>
+      ))}
+      <Section title="fillet.options" icon="fillet">
+        <div className="pm-buttons">
+          <button
+            className="pm-btn"
+            onClick={() => {
+              ui.setState({ activeField: setFieldId(spec.sets.length) });
+              change({ ...spec, sets: [...spec.sets, { targets: [], radius: DEFAULT_FILLET_RADIUS }] });
+            }}
+          >
+            {t('fillet.addSet')}
+          </button>
+        </div>
+        <CheckField
+          label="fillet.propagate"
+          checked={spec.propagate}
+          change={(propagate) => change({ ...spec, propagate })}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** The fillet feature in the registry. */
+export const FILLET_FEATURE: FeatureModule<'fillet'> = {
+  kind: 'fillet',
+  icon: 'fillet',
+  label: 'feature.fillet',
+  fields: (spec) => spec.sets.map((_, index) => setField(index)),
+  previewable: complete,
+  complete,
+  Page: FilletPage,
+};

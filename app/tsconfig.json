@@ -12,6 +12,12 @@
     },
     {
       "path": "packages/store"
+    },
+    {
+      "path": "packages/ui"
+    },
+    {
+      "path": "apps/web"
     }
   ]
 }

@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+
+import { errorText, requestErrorText } from './errors';
+import { DICTIONARIES, formatNumber, isMessageKey, LOCALES, parametersOf, preferredLocale, translate } from './i18n';
+import { nameVocabulary } from './vocabulary';
+
+const ENGLISH = Object.keys(DICTIONARIES.en).toSorted();
+
+describe('the dictionaries', () => {
+  it('have the same keys in every language', () => {
+    for (const locale of LOCALES) {
+      expect(Object.keys(DICTIONARIES[locale]).toSorted()).toEqual(ENGLISH);
+    }
+  });
+
+  it('use the same parameters in every language', () => {
+    for (const locale of LOCALES) {
+      const dictionary = DICTIONARIES[locale];
+      for (const key of ENGLISH.filter(isMessageKey)) {
+        expect([key, parametersOf(dictionary[key])]).toEqual([key, parametersOf(DICTIONARIES.en[key])]);
+      }
+    }
+  });
+
+  it('have no empty text', () => {
+    for (const locale of LOCALES) {
+      for (const text of Object.values(DICTIONARIES[locale])) {
+        expect(text.trim()).not.toBe('');
+      }
+    }
+  });
+
+  it('have a text for every token of the names the first features create', () => {
+    const tokens = ['Sketch', 'Extrude', 'Fillet', 'Point', 'Line', 'Circle', 'Arc', 'Region', 'Side', 'Start', 'End'];
+    for (const token of [...tokens, 'StartEdge', 'EndEdge', 'SideEdge', 'Body', 'SketchPoint', 'Constraint']) {
+      expect(Object.hasOwn(DICTIONARIES.en, `token.${token}`)).toBe(true);
+    }
+  });
+});
+
+describe('translate', () => {
+  it('replaces parameters and formats numbers for the language', () => {
+    expect(translate('en', 'tree.bodies', { count: 3 })).toBe('Bodies (3)');
+    expect(translate('de', 'error.Parameter.LengthNotPositive', { n0: -2.5 })).toBe(
+      'Die Länge muss größer als 0 sein (sie ist -2,5 mm).',
+    );
+  });
+
+  it('keeps a parameter without value visible', () => {
+    expect(translate('en', 'tree.bodies')).toBe('Bodies ({count})');
+  });
+
+  it('rounds to the shown digits', () => {
+    expect(formatNumber('en', 9.999999)).toBe('10');
+    expect(formatNumber('de', 1.234)).toBe('1,23');
+  });
+});
+
+describe('preferredLocale', () => {
+  it('takes the first language of ours the browser prefers', () => {
+    expect(preferredLocale(['fr-FR', 'en-GB', 'de'])).toBe('en');
+    expect(preferredLocale(['fr'])).toBe('de');
+  });
+});
+
+/** Names as their number. */
+function nameOf(name: number): string {
+  return `#${name}`;
+}
+
+describe('errorText', () => {
+  it('fills the objects and numbers of an error', () => {
+    const error = { code: 'Sketch.NotOnEntity', objects: [3, 4], numbers: [], position: null };
+    expect(errorText('en', error, nameOf)).toBe('#3 does not lie on #4.');
+  });
+
+  it('shows a code without a text', () => {
+    const error = { code: 'Operation.Future.Thing', objects: [], numbers: [], position: null };
+    expect(errorText('en', error, nameOf)).toContain('Operation.Future.Thing');
+  });
+
+  it('writes the refused requests', () => {
+    expect(requestErrorText('en', { type: 'unsupported', code: 'Feature.Fillet' }, nameOf)).toBe(
+      'The kernel cannot build fillets yet.',
+    );
+    expect(requestErrorText('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf)).toBe(
+      'Gerade nicht möglich (SketchOpen).',
+    );
+  });
+});
+
+describe('nameVocabulary', () => {
+  it('translates tokens and shows unknown ones as they are', () => {
+    const words = nameVocabulary('de');
+    expect(words.token('Extrude')).toBe('Extrusion');
+    expect(words.token('Hyperloft')).toBe('Hyperloft');
+    expect(words.number(1000)).toBe('1000');
+  });
+});

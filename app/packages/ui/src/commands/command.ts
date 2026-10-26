@@ -1,0 +1,97 @@
+// A command: something the user can do from the command toolbar, a context menu or a keyboard shortcut. Each command
+// says whether it is enabled in the current state and what it does; the frame only lists commands by id.
+import type { App, AppState } from '@purrametric/store';
+import type { Viewer } from '@purrametric/viewer/api';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { MessageKey, Translate } from '../i18n/i18n';
+import type { IconName } from '../icons';
+import type { UiState } from '../ui-store';
+
+/** What the browser provides for files and questions; replaced in tests. */
+export interface UiEnvironment {
+  /** Lets the user choose a part file and resolves with its content, or none if the user cancelled. */
+  openFile(): Promise<string | null>;
+  /** Offers content as a file to download. */
+  saveFile(content: string, fileName: string): void;
+  /** Asks the user to confirm something that cannot be undone. */
+  confirm(question: string): boolean;
+}
+
+/** What a command reads and works with. */
+export interface CommandContext {
+  readonly app: App;
+  readonly ui: StoreApi<UiState>;
+  /** The state when the command is checked or run. */
+  readonly state: AppState;
+  readonly uiState: UiState;
+  /** The 3D view, or none where no viewer is available. */
+  readonly viewer: Viewer | null;
+  readonly environment: UiEnvironment;
+  readonly t: Translate;
+}
+
+/** A key with modifiers. Letters are lower case; Ctrl stands for Cmd on a Mac as well. */
+export interface Shortcut {
+  readonly key: string;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+}
+
+/** A command. */
+export interface Command {
+  readonly id: string;
+  readonly icon: IconName;
+  readonly label: MessageKey;
+  /** The longer explanation of the tooltip. */
+  readonly tip: MessageKey;
+  readonly shortcut: Shortcut | null;
+  enabled(context: CommandContext): boolean;
+  /** Whether the command is on (a chosen tool, a shown option). */
+  active(context: CommandContext): boolean;
+  run(context: CommandContext): void;
+}
+
+/** A key without modifiers. */
+export function key(name: string): Shortcut {
+  return { key: name, ctrl: false, shift: false };
+}
+
+/** A key with Ctrl (or Cmd). */
+export function ctrl(name: string, shift = false): Shortcut {
+  return { key: name, ctrl: true, shift };
+}
+
+/** A key event as far as shortcuts are concerned. */
+export interface KeyPress {
+  readonly key: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+}
+
+/**
+ * Whether a key event is a shortcut.
+ *
+ * # Preconditions
+ * None.
+ */
+export function matches(shortcut: Shortcut, press: KeyPress): boolean {
+  return (
+    press.key.toLowerCase() === shortcut.key &&
+    (press.ctrlKey || press.metaKey) === shortcut.ctrl &&
+    press.shiftKey === shortcut.shift &&
+    !press.altKey
+  );
+}
+
+/** The key that deletes, the one shortcut that is no letter. */
+export const DELETE_KEY = 'delete';
+
+/** The text of a shortcut, e.g. `Ctrl+Z`. */
+export function shortcutText(shortcut: Shortcut, t: Translate): string {
+  const parts = [shortcut.ctrl ? t('key.ctrl') : null, shortcut.shift ? t('key.shift') : null];
+  const name = shortcut.key === DELETE_KEY ? t('key.delete') : shortcut.key.toUpperCase();
+  return [...parts.filter((part) => part !== null), name].join('+');
+}

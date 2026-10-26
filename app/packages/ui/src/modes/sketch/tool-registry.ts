@@ -1,0 +1,34 @@
+// The sketcher's tools by id.
+import { ARC_TOOL, CIRCLE_TOOL, LINE_TOOL, POINT_TOOL, RECTANGLE_TOOL } from './drawing-tools';
+import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
+import { instantiate, type SketchToolId, type ToolInstance } from './tools';
+
+/** The tools that create geometry, whose entities can be construction geometry. */
+export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set(['line', 'rect', 'circle', 'arc', 'point']);
+
+/**
+ * Starts a tool in its initial state.
+ *
+ * # Preconditions
+ * None.
+ */
+export function createTool(id: SketchToolId): ToolInstance {
+  switch (id) {
+    case 'select':
+      return instantiate(SELECT_TOOL);
+    case 'line':
+      return instantiate(LINE_TOOL);
+    case 'rect':
+      return instantiate(RECTANGLE_TOOL);
+    case 'circle':
+      return instantiate(CIRCLE_TOOL);
+    case 'arc':
+      return instantiate(ARC_TOOL);
+    case 'point':
+      return instantiate(POINT_TOOL);
+    case 'dimension':
+      return instantiate(DIMENSION_TOOL);
+    case 'trim':
+      return instantiate(TRIM_TOOL);
+  }
+}

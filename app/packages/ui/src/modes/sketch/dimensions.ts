@@ -1,0 +1,176 @@
+// Dimensions of the sketch: which constraint a pick of points and entities asks for, and its current value to start
+// the input with. The values are measured on the solved sketch the kernel sent, only to prefill the editor, so that
+// accepting the proposed value changes nothing; the kernel solves with whatever value the user enters.
+import type { ConstraintSpec, NameId, Revived } from '@purrametric/protocol';
+import type { SketchPosition } from '@purrametric/store';
+
+import type { SketchLookup } from './sketch-model';
+
+/** How a dimension's value is entered: millimetres, or degrees (radians on the wire). */
+export type DimensionUnit = 'length' | 'angle';
+
+/** A dimension about to be added or changed: the constraint with its proposed value. */
+export interface DimensionDraft {
+  readonly constraint: Revived<ConstraintSpec>;
+  readonly unit: DimensionUnit;
+}
+
+/** A point or an entity picked for a dimension. */
+export type DimensionPick =
+  { readonly kind: 'point'; readonly name: NameId } | { readonly kind: 'entity'; readonly name: NameId };
+
+/**
+ * Below this sine of the angle between two lines they count as parallel, and a pick of both asks for their distance
+ * instead of their angle. A thousandth (about 0.06°) is far below any angle a user dimensions on purpose and far
+ * above the noise of a solved sketch.
+ */
+export const PARALLEL_SINE = 1e-3;
+
+/** The constraints that carry a value, i.e. dimensions. */
+export type ValueConstraint = Extract<Revived<ConstraintSpec>, { readonly value: number }>;
+
+/** Whether a constraint is a dimension. */
+export function isDimension(constraint: Revived<ConstraintSpec>): constraint is ValueConstraint {
+  return 'value' in constraint;
+}
+
+/** The unit a dimension is entered in. */
+export function unitOf(constraint: ValueConstraint): DimensionUnit {
+  return constraint.type === 'angle' || constraint.type === 'arcAngle' ? 'angle' : 'length';
+}
+
+/** The same dimension with another value. */
+export function withValue(constraint: ValueConstraint, value: number): ValueConstraint {
+  return { ...constraint, value };
+}
+
+/** The value of a dimension in the unit it is entered in: degrees for angles, millimetres otherwise. */
+export function displayValue(constraint: ValueConstraint): number {
+  return unitOf(constraint) === 'angle' ? (constraint.value * 180) / Math.PI : constraint.value;
+}
+
+/** The value on the wire of an entered value: radians for angles, millimetres otherwise. */
+export function wireValue(unit: DimensionUnit, entered: number): number {
+  return unit === 'angle' ? (entered * Math.PI) / 180 : entered;
+}
+
+/**
+ * The dimension a pick asks for, with the current value, or none if the pick does not make one (yet):
+ *
+ * - a circle: its diameter; an arc: its radius;
+ * - a line and `complete`: its length;
+ * - two points: their distance; a point and a line: the point's distance from the line;
+ * - two lines: their angle, or their distance if they are parallel.
+ *
+ * # Preconditions
+ * The picked names are objects of the sketch of `lookup`.
+ */
+export function dimensionFor(
+  picks: readonly DimensionPick[],
+  lookup: SketchLookup,
+  complete: boolean,
+): DimensionDraft | null {
+  const [first, second] = picks;
+  if (!first) {
+    return null;
+  }
+  if (!second) {
+    return single(first, lookup, complete);
+  }
+  if (first.kind === 'point' && second.kind === 'point') {
+    return pointDistance(first.name, second.name, lookup);
+  }
+  if (first.kind === 'entity' && second.kind === 'entity') {
+    return lineLine(first.name, second.name, lookup);
+  }
+  const point = first.kind === 'point' ? first.name : second.name;
+  const line = first.kind === 'entity' ? first.name : second.name;
+  return pointLine(point, line, lookup);
+}
+
+function single(pick: DimensionPick, lookup: SketchLookup, complete: boolean): DimensionDraft | null {
+  if (pick.kind !== 'entity') {
+    return null;
+  }
+  const geometry = lookup.entity(pick.name)?.geometry;
+  if (geometry?.type === 'circle') {
+    return length({ type: 'diameter', circle: pick.name, value: 2 * geometry.radius });
+  }
+  if (geometry?.type === 'arc') {
+    const radius = distance(lookup.position(geometry.center), lookup.position(geometry.start));
+    return radius === null ? null : length({ type: 'radius', circle: pick.name, value: radius });
+  }
+  if (geometry?.type === 'line' && complete) {
+    return pointDistance(geometry.start, geometry.end, lookup);
+  }
+  return null;
+}
+
+function pointDistance(a: NameId, b: NameId, lookup: SketchLookup): DimensionDraft | null {
+  const value = distance(lookup.position(a), lookup.position(b));
+  return value === null ? null : length({ type: 'pointPointDistance', a, b, value });
+}
+
+function pointLine(point: NameId, line: NameId, lookup: SketchLookup): DimensionDraft | null {
+  const segment = lineEnds(line, lookup);
+  const p = lookup.position(point);
+  if (!segment || !p) {
+    return null;
+  }
+  const [a, b] = segment;
+  const direction = sub(b, a);
+  const span = Math.hypot(direction[0], direction[1]);
+  if (span === 0) {
+    return null;
+  }
+  const value = Math.abs(cross(direction, sub(p, a))) / span;
+  return length({ type: 'pointLineDistance', point, line, value });
+}
+
+function lineLine(lineA: NameId, lineB: NameId, lookup: SketchLookup): DimensionDraft | null {
+  const first = lineEnds(lineA, lookup);
+  const second = lineEnds(lineB, lookup);
+  if (!first || !second) {
+    return null;
+  }
+  const u = sub(first[1], first[0]);
+  const v = sub(second[1], second[0]);
+  const lengths = Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]);
+  if (lengths === 0) {
+    return null;
+  }
+  const sine = cross(u, v) / lengths;
+  if (Math.abs(sine) < PARALLEL_SINE) {
+    const span = Math.hypot(u[0], u[1]);
+    const value = Math.abs(cross(u, sub(second[0], first[0]))) / span;
+    return length({ type: 'lineLineDistance', lineA, lineB, value });
+  }
+  const angle = Math.atan2(Math.abs(cross(u, v)), u[0] * v[0] + u[1] * v[1]);
+  return { constraint: { type: 'angle', lineA, lineB, value: angle }, unit: 'angle' };
+}
+
+function length(constraint: ValueConstraint): DimensionDraft {
+  return { constraint, unit: 'length' };
+}
+
+function lineEnds(line: NameId, lookup: SketchLookup): readonly [SketchPosition, SketchPosition] | null {
+  const geometry = lookup.entity(line)?.geometry;
+  if (geometry?.type !== 'line') {
+    return null;
+  }
+  const a = lookup.position(geometry.start);
+  const b = lookup.position(geometry.end);
+  return a && b ? [a, b] : null;
+}
+
+function distance(a: SketchPosition | null, b: SketchPosition | null): number | null {
+  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : null;
+}
+
+function sub(a: SketchPosition, b: SketchPosition): readonly [number, number] {
+  return [a[0] - b[0], a[1] - b[1]];
+}
+
+function cross(u: readonly [number, number], v: readonly [number, number]): number {
+  return u[0] * v[1] - u[1] * v[0];
+}

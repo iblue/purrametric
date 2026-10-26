@@ -1,0 +1,84 @@
+// The controllers of the model and of a feature's page: hovering emphasizes the object under the pointer; a click
+// selects it (in the model) or puts it into the page's active field.
+import type { PickKind } from '@purrametric/viewer/api';
+
+import { pickableOnPage, pickIntoDraft } from '../features/pages';
+import {
+  type ControllerDependencies,
+  hitName,
+  type ModeController,
+  type PointerInput,
+  PRIMARY_BUTTON,
+} from './controller';
+
+/** What can be selected in the model. */
+export const MODEL_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex', 'region'];
+
+/** Hovering, shared by both controllers. */
+function hoverController({ app, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {
+  return {
+    pickable,
+    pointerMove(input: PointerInput) {
+      app.actions.setHover(hitName(viewer.pick(input.screen)));
+    },
+    pointerUp() {},
+    doubleClick() {},
+    pointerLeave() {
+      app.actions.setHover(null);
+    },
+    keyDown: () => false,
+    paint() {},
+    dispose() {},
+  };
+}
+
+/**
+ * The model: a click selects the object under the pointer, with a modifier it toggles it, on empty space it clears
+ * the selection.
+ *
+ * # Preconditions
+ * None.
+ */
+export function modelController(dependencies: ControllerDependencies): ModeController {
+  const { app, viewer } = dependencies;
+  return {
+    ...hoverController(dependencies, () => MODEL_PICKABLE),
+    pointerDown(input) {
+      if (input.button !== PRIMARY_BUTTON) {
+        return;
+      }
+      const name = hitName(viewer.pick(input.screen));
+      if (name === null) {
+        if (!input.toggle) {
+          app.actions.select([]);
+        }
+      } else if (input.toggle) {
+        app.actions.toggleSelected(name);
+      } else {
+        app.actions.select([name]);
+      }
+    },
+  };
+}
+
+/**
+ * A feature's page: a click puts the object under the pointer into the active selection field, or takes it out.
+ *
+ * # Preconditions
+ * The mode is `editFeature`.
+ */
+export function featureController(dependencies: ControllerDependencies): ModeController {
+  const { app, ui, viewer } = dependencies;
+  return {
+    ...hoverController(dependencies, () => pickableOnPage(app, ui)),
+    pointerDown(input) {
+      if (input.button !== PRIMARY_BUTTON) {
+        return;
+      }
+      const hit = viewer.pick(input.screen);
+      if (hit) {
+        pickIntoDraft(app, ui, hit);
+      }
+    },
+  };
+}

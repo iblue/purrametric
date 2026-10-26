@@ -1,0 +1,195 @@
+// The feature settings: the page of the feature being edited, or the page of the open sketch, or a hint when
+// neither is open.
+import type { FeatureDraft } from '@purrametric/store';
+import { sketchStatus } from '@purrametric/store';
+
+import { commandById } from '../commands/registry';
+import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
+import { changeDraft } from '../features/pages';
+import { withFeature } from '../features/registry';
+import { errorText, requestErrorText } from '../i18n/errors';
+import { Icon, type IconName } from '../icons';
+import { CONSTRAINT_KINDS } from '../modes/sketch/constraints';
+import { isDimension } from '../modes/sketch/dimensions';
+import { DRAWING_TOOLS } from '../modes/sketch/tool-registry';
+import { CheckField, Section } from '../features/fields';
+import { useCommandContext } from './use-commands';
+
+interface HeaderProps {
+  readonly icon: IconName;
+  readonly title: string;
+  readonly ok: { readonly enabled: boolean; readonly run: () => void; readonly label: string };
+  readonly cancel: { readonly run: () => void; readonly label: string };
+}
+
+function Header({ icon, title, ok, cancel }: HeaderProps) {
+  return (
+    <div className="pm-top">
+      <div className="pm-head">
+        <span className="pm-head-icon">
+          <Icon name={icon} />
+        </span>
+        <span className="pm-title">{title}</span>
+      </div>
+      <div className="pm-actions">
+        <button className="pm-ok" title={ok.label} aria-label={ok.label} disabled={!ok.enabled} onClick={ok.run}>
+          <Icon name="ok" />
+        </button>
+        <button className="pm-cancel" title={cancel.label} aria-label={cancel.label} onClick={cancel.run}>
+          <Icon name="cancel" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The error of a draft's preview: the kernel refused it, or the previewed feature failed. */
+function useDraftError(draft: FeatureDraft): string | null {
+  const nameText = useNameText();
+  const locale = useUi((state) => state.locale);
+  const { preview } = draft;
+  if (preview.status === 'refused') {
+    return requestErrorText(locale, preview.error, nameText);
+  }
+  if (preview.status === 'shown' && preview.feature?.status.type === 'failed') {
+    return errorText(locale, preview.feature.status.error, nameText);
+  }
+  return null;
+}
+
+function ErrorBox({ text }: { readonly text: string }) {
+  return (
+    <div className="pm-error" role="alert">
+      <Icon name="error" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function FeaturePage({ draft }: { readonly draft: FeatureDraft }) {
+  const t = useTranslate();
+  const nameText = useNameText();
+  const { app } = useUiContext();
+  const error = useDraftError(draft);
+  return withFeature(draft.spec, (module, spec) => (
+    <>
+      <Header
+        icon={module.icon}
+        title={draft.target === null ? t(module.label) : nameText(draft.target)}
+        ok={{ enabled: module.complete(spec), run: () => void app.actions.commitFeature(), label: t('common.ok') }}
+        cancel={{ run: () => void app.actions.cancelFeature(), label: t('common.cancel') }}
+      />
+      {error && <ErrorBox text={error} />}
+      <module.Page spec={spec} change={(next) => changeDraft(app, next)} />
+    </>
+  ));
+}
+
+function SketchPage() {
+  const t = useTranslate();
+  const nameText = useNameText();
+  const context = useCommandContext();
+  const { app, ui } = useUiContext();
+  const { state, uiState } = context;
+  const sketch = state.sketch;
+  if (!sketch) {
+    return null;
+  }
+  const status = sketchStatus(sketch);
+  const tool = uiState.sketchTool;
+  const selected = new Set(state.selection);
+  const constraintsOfSelection = sketch.constraints.filter(
+    (constraint) =>
+      selected.has(constraint.name) ||
+      Object.values(constraint.constraint).some((value) => typeof value === 'number' && selected.has(value)),
+  );
+  const applicable = CONSTRAINT_KINDS.map((kind) => commandById(`constraint.${kind}`)).filter((command) =>
+    command.enabled(context),
+  );
+  return (
+    <>
+      <Header
+        icon="sketch"
+        title={nameText(sketch.feature)}
+        ok={{ enabled: true, run: () => void app.actions.finishSketch(), label: t('command.finishSketch') }}
+        cancel={{ run: () => void app.actions.cancelSketch(), label: t('command.cancelSketch') }}
+      />
+      <Section title="sketch.status" icon="sketch">
+        <div className={`pm-note status-${status}`}>{t(`sketch.status.${status}`)}</div>
+        {status === 'over' && (
+          <div className="pm-note">
+            {t('sketch.conflicting', { constraints: sketch.conflicting.map(nameText).join(', ') })}
+          </div>
+        )}
+      </Section>
+      <Section title={`tool.${tool}`} icon={commandById(`tool.${tool}`).icon}>
+        <div className="pm-note">{t(`hint.tool.${tool}`)}</div>
+        {DRAWING_TOOLS.has(tool) && (
+          <CheckField
+            label="command.construction"
+            checked={uiState.construction}
+            change={(construction) => ui.setState({ construction })}
+          />
+        )}
+      </Section>
+      {state.selection.length > 0 && (
+        <Section title="sketch.selection" icon="select">
+          <ul className="pm-list">
+            {state.selection.map((name) => (
+              <li key={name}>{nameText(name)}</li>
+            ))}
+          </ul>
+          {applicable.length > 0 && (
+            <div className="pm-buttons">
+              {applicable.map((command) => (
+                <button key={command.id} className="pm-btn" onClick={() => command.run(context)}>
+                  <Icon name={command.icon} />
+                  {t(command.label)}
+                </button>
+              ))}
+            </div>
+          )}
+        </Section>
+      )}
+      {constraintsOfSelection.length > 0 && (
+        <Section title="sketch.constraints" icon="horizontal">
+          <ul className="pm-list">
+            {constraintsOfSelection.map((constraint) => (
+              <li key={constraint.name}>
+                <span>
+                  {isDimension(constraint.constraint) ? t('sketch.dimension') : t('sketch.relation')}{' '}
+                  {nameText(constraint.name)}
+                </span>
+                <button
+                  className="pm-x"
+                  title={t('sketch.removeConstraint')}
+                  aria-label={t('sketch.removeConstraint')}
+                  onClick={() =>
+                    void app.actions.applySketchActions([
+                      { type: 'operation', op: { type: 'removeConstraint', constraint: constraint.name } },
+                    ])
+                  }
+                >
+                  {t('pm.removeSymbol')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** The feature settings. */
+export function FeatureSettings() {
+  const t = useTranslate();
+  const mode = useAppState((state) => state.mode);
+  return (
+    <div className="pm">
+      {mode.kind === 'editFeature' && <FeaturePage draft={mode.draft} />}
+      {mode.kind === 'sketch' && <SketchPage />}
+      {mode.kind === 'model' && <div className="pm-empty">{t('pm.empty')}</div>}
+    </div>
+  );
+}

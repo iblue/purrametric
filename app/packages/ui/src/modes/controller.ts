@@ -1,0 +1,55 @@
+// The controller of a mode: pointer and key events of the 3D view go to the controller of the active mode, which
+// decides what they mean (selecting in the model, picking into a page's field, drawing in a sketch).
+import type { App } from '@purrametric/store';
+import type { OverlayContext, PickHit, PickKind, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { UiState } from '../ui-store';
+import type { SketchLabels } from './sketch/painter';
+
+/** The left mouse button, the one that selects and draws. */
+export const PRIMARY_BUTTON = 0;
+
+/** A pointer event on the 3D view. */
+export interface PointerInput {
+  readonly screen: ScreenPoint;
+  readonly button: number;
+  /** Whether a modifier that extends the selection is held (Ctrl, Shift or Cmd). */
+  readonly toggle: boolean;
+}
+
+/** A key pressed while the 3D view or the page has the focus (not a text field). */
+export interface KeyInput {
+  readonly key: string;
+}
+
+/** The controller of a mode. */
+export interface ModeController {
+  /** What the 3D view lets the user pick in this mode. */
+  pickable(): readonly PickKind[];
+  pointerDown(input: PointerInput): void;
+  pointerMove(input: PointerInput): void;
+  pointerUp(input: PointerInput): void;
+  doubleClick(input: PointerInput): void;
+  pointerLeave(): void;
+  /** Handles a key; returns whether it did. */
+  keyDown(input: KeyInput): boolean;
+  /** Draws the mode's overlay, or nothing. */
+  paint(overlay: OverlayContext): void;
+  /** Releases subscriptions. */
+  dispose(): void;
+}
+
+/** What a controller works with. */
+export interface ControllerDependencies {
+  readonly app: App;
+  readonly ui: StoreApi<UiState>;
+  readonly viewer: Viewer;
+  /** The labels of the sketch in the current language. */
+  readonly labels: () => SketchLabels;
+}
+
+/** The name of a hit for hover and selection, or none for a base plane. */
+export function hitName(hit: PickHit | null): number | null {
+  return hit && hit.kind !== 'basePlane' ? hit.name : null;
+}

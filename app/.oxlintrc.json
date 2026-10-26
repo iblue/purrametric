@@ -15,6 +15,8 @@
     "typescript/no-unnecessary-condition": "error",
     "import/no-cycle": "error",
     "typescript/consistent-return": "off",
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "no-restricted-imports": [
@@ -138,6 +140,44 @@
                 "group": ["@purrametric/viewer", "@purrametric/viewer/*"],
                 "allowTypeImports": true,
                 "message": "ui uses only the types of the viewer's api; the implementation is injected."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/ui/**/*.test.ts",
+        "packages/ui/**/*.test.tsx",
+        "packages/ui/**/*.fixture.ts",
+        "packages/ui/**/*.fixture.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@purrametric/*",
+                  "!@purrametric/protocol",
+                  "!@purrametric/store",
+                  "!@purrametric/viewer",
+                  "!@purrametric/kernel-client",
+                  "!@purrametric/kernel-client/testing"
+                ],
+                "message": "ui tests may import only store, protocol, the viewer's api and the test doubles of kernel-client."
+              },
+              {
+                "group": ["@purrametric/viewer", "@purrametric/viewer/*"],
+                "allowTypeImports": true,
+                "message": "ui uses only the types of the viewer's api; the implementation is injected."
+              },
+              {
+                "group": ["@purrametric/kernel-client"],
+                "allowTypeImports": true,
+                "message": "ui tests use only the test doubles of kernel-client."
               }
             ]
           }

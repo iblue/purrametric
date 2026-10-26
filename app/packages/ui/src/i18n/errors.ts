@@ -1,0 +1,85 @@
+// The texts of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
+// by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the names of the objects in order,
+// `{objects}` all of them, `{n0}`, `{n1}`, … the numbers.
+import type { NameId, Revived, ErrorView, RequestError } from '@purrametric/protocol';
+import type { NoticeMessage } from '@purrametric/store';
+
+import { isMessageKey, type Locale, type MessageParams, translate } from './i18n';
+
+/** The text of a name, from the session's name table. */
+export type NameTextOf = (name: NameId) => string;
+
+/** The parameters an error's data fill. */
+function errorParams(error: Revived<ErrorView>, nameOf: NameTextOf): MessageParams {
+  const params: Record<string, string | number> = {
+    code: error.code,
+    objects: error.objects.map(nameOf).join(', '),
+  };
+  error.objects.forEach((name, i) => {
+    params[`o${i}`] = nameOf(name);
+  });
+  error.numbers.forEach((value, i) => {
+    params[`n${i}`] = value;
+  });
+  return params;
+}
+
+/**
+ * The text of an error of the kernel, by its code; a code without a text shows a general text with the code.
+ *
+ * # Preconditions
+ * None.
+ */
+export function errorText(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): string {
+  const key = `error.${error.code}`;
+  const params = errorParams(error, nameOf);
+  return isMessageKey(key) ? translate(locale, key, params) : translate(locale, 'error.unknownCode', params);
+}
+
+/**
+ * The text of a request the kernel refused as a whole.
+ *
+ * # Preconditions
+ * None.
+ */
+export function requestErrorText(locale: Locale, error: Revived<RequestError>, nameOf: NameTextOf): string {
+  switch (error.type) {
+    case 'badRequest':
+      return translate(locale, 'requestError.badRequest');
+    case 'unsupported': {
+      const key = `unsupported.${error.code}`;
+      return isMessageKey(key)
+        ? translate(locale, key)
+        : translate(locale, 'requestError.unsupported', { code: error.code });
+    }
+    case 'wrongState':
+      return translate(locale, 'requestError.wrongState', { code: error.code });
+    case 'sketch':
+      return errorText(locale, error.error, nameOf);
+    case 'internal':
+      return translate(locale, 'requestError.internal', { error: errorText(locale, error.error, nameOf) });
+  }
+}
+
+/**
+ * The text of a notice of the store.
+ *
+ * # Preconditions
+ * None.
+ */
+export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameTextOf): string {
+  switch (message.kind) {
+    case 'requestFailed':
+      return requestErrorText(locale, message.error, nameOf);
+    case 'featureFailed':
+      return errorText(locale, message.error, nameOf);
+    case 'sessionLost':
+      return translate(locale, message.cause === 'cancelled' ? 'notice.cancelled' : 'notice.crashed');
+    case 'unreachable':
+      return translate(locale, 'notice.unreachable');
+    case 'unavailable':
+      return translate(locale, 'notice.unavailable');
+    case 'opened':
+      return translate(locale, 'notice.opened');
+  }
+}

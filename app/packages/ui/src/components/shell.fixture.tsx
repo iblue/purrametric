@@ -1,0 +1,230 @@
+// Doubles for the tests of the components (used by tests only): a scripted kernel with a part of two features, a
+// viewer that records what it is asked, and an environment without dialogs.
+import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
+import {
+  type FeatureView,
+  type NameNode,
+  type PartView,
+  PROTOCOL_VERSION,
+  type Request,
+  type SketchView,
+} from '@purrametric/protocol';
+import { type App, createApp } from '@purrametric/store';
+import type {
+  CreateViewer,
+  OverlayContext,
+  OverlayPainter,
+  PickHit,
+  ScreenPoint,
+  Viewer,
+} from '@purrametric/viewer/api';
+import { render } from '@testing-library/react';
+
+import type { UiEnvironment } from '../commands/command';
+import { Shell } from './Shell';
+
+/** The names of the test part: Sketch 1 (10), Extrude 1 (11), a region (12), a face (13). */
+export const NAMES: readonly NameNode[] = [
+  { id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
+  { id: 11, body: { type: 'numbered', owner: null, kind: 'Extrude', number: 1 } },
+  { id: 12, body: { type: 'created', creator: 10, role: 'Region', sources: [] } },
+  { id: 13, body: { type: 'created', creator: 11, role: 'End', sources: [12] } },
+];
+
+const FEATURES: readonly FeatureView[] = [
+  {
+    name: 10,
+    spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
+    suppressed: false,
+    status: { type: 'ok' },
+  },
+  {
+    name: 11,
+    spec: {
+      type: 'extrude',
+      regions: [12],
+      extent: { type: 'oneSide', end: { type: 'blind', length: 5 } },
+      flip: false,
+      operation: { type: 'newBody' },
+    },
+    suppressed: false,
+    status: {
+      type: 'failed',
+      error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
+    },
+  },
+];
+
+const PART: PartView = { features: [...FEATURES], rollback: 2, canUndo: true, canRedo: false };
+
+const SKETCH: SketchView = {
+  feature: 10,
+  frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+  points: [],
+  entities: [],
+  constraints: [],
+  regions: [],
+  created: [],
+  conflicting: [],
+  canUndo: false,
+  canRedo: false,
+};
+
+/** Where the names of objects created in the test sketch start. */
+export const CREATED_NAMES = 1000;
+
+/** Answers the requests of the UI for the test part. */
+export function answer(request: Request): ScriptedAnswer {
+  const body = request.body;
+  switch (body.type) {
+    case 'hello':
+      return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] } };
+    case 'newPart':
+    case 'openPart':
+      return {
+        kind: 'ok',
+        names: NAMES,
+        body: {
+          type: 'part',
+          part: PART,
+          views: [{ kind: 'Main', reset: true, bodies: [], faces: [], removedFaces: [], sketches: [] }],
+        },
+      };
+    case 'savePart':
+      return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
+    case 'openSketch':
+      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH } };
+    case 'editSketch':
+      // Every operation creates one object, named after the request so that names are unique.
+      return { kind: 'ok', body: { type: 'sketch', sketch: { ...SKETCH, created: [CREATED_NAMES + request.id] } } };
+    case 'finishSketch':
+    case 'cancelSketch':
+      return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
+    case 'edit':
+    case 'preview':
+    case 'endPreview':
+    case 'undo':
+    case 'redo':
+      return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
+    case 'undoSketch':
+    case 'redoSketch':
+      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH } };
+  }
+}
+
+/** A 2D context that accepts every drawing call and measures text by its length. */
+function recordingContext(): CanvasRenderingContext2D {
+  const target = { measureText: (text: string) => ({ width: text.length }) };
+  const context = new Proxy(target, {
+    get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
+    set: () => true,
+  });
+  // The proxy answers every method of the interface with a function that does nothing.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return context as unknown as CanvasRenderingContext2D;
+}
+
+/** A viewer double: it records the calls, picks what the test sets, and draws its overlays on request. */
+export class ViewerDouble implements Viewer {
+  readonly calls: string[] = [];
+  readonly views: string[] = [];
+  hit: PickHit | null = null;
+  pickable: readonly string[] = [];
+  readonly #painters = new Set<OverlayPainter>();
+  readonly #overlay: OverlayContext = {
+    context: recordingContext(),
+    project: (point) => ({ x: point[0], y: -point[1] }),
+  };
+
+  applyModelView(view: Parameters<Viewer['applyModelView']>[0]): void {
+    this.views.push(`${view.kind}${view.reset ? ' reset' : ''}`);
+  }
+  setVisibility(): void {
+    this.calls.push('setVisibility');
+  }
+  setEmphasis(): void {
+    this.calls.push('setEmphasis');
+  }
+  setPickable(kinds: Parameters<Viewer['setPickable']>[0]): void {
+    this.pickable = kinds;
+  }
+  pick(): PickHit | null {
+    return this.hit;
+  }
+  pointInFrame(at: ScreenPoint): [number, number, number] {
+    return [at.x, -at.y, 0];
+  }
+  setBasePlanes(): void {
+    this.calls.push('setBasePlanes');
+  }
+  addOverlay(painter: OverlayPainter): () => void {
+    this.#painters.add(painter);
+    return () => this.#painters.delete(painter);
+  }
+  showStandardView(view: string): void {
+    this.calls.push(`showStandardView ${view}`);
+  }
+  lookAt(): void {
+    this.calls.push('lookAt');
+  }
+  fit(): void {
+    this.calls.push('fit');
+  }
+  enableNavigation(): void {
+    this.calls.push('enableNavigation');
+  }
+  resize(): void {}
+  requestRender(): void {
+    for (const painter of this.#painters) {
+      painter(this.#overlay);
+    }
+  }
+  dispose(): void {
+    this.calls.push('dispose');
+  }
+}
+
+/** An environment that confirms everything and records saved files. */
+export class EnvironmentDouble implements UiEnvironment {
+  readonly saved: { content: string; fileName: string }[] = [];
+  openFile(): Promise<string | null> {
+    return Promise.resolve('opened file');
+  }
+  saveFile(content: string, fileName: string): void {
+    this.saved.push({ content, fileName });
+  }
+  confirm(): boolean {
+    return true;
+  }
+}
+
+/** The observer of sizes, which the test DOM lacks; the double never reports a change. */
+class ResizeObserverDouble {
+  observe(): void {}
+  disconnect(): void {}
+  unobserve(): void {}
+}
+
+/** Renders the frame on the scripted kernel, with a viewer double if asked for. */
+export function renderShell(options: { readonly viewer?: ViewerDouble; readonly languages?: readonly string[] } = {}) {
+  // The test DOM has no ResizeObserver, although the browser's types declare it.
+  if (!('ResizeObserver' in globalThis)) {
+    Object.assign(globalThis, { ResizeObserver: ResizeObserverDouble });
+  }
+  const transport = new ScriptedTransport(answer);
+  let clock = 0;
+  const app: App = createApp({ transport, storage: null, now: () => clock++ });
+  const environment = new EnvironmentDouble();
+  const viewer = options.viewer;
+  const createViewer: CreateViewer | null = viewer ? () => viewer : null;
+  const rendered = render(
+    <Shell
+      app={app}
+      createViewer={createViewer}
+      environment={environment}
+      preferences={null}
+      languages={options.languages ?? ['de']}
+    />,
+  );
+  return { ...rendered, app, transport, environment };
+}
