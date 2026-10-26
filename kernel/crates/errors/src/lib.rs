@@ -1,0 +1,185 @@
+//! Bugs of the kernel and the boundary that catches them.
+//!
+//! The kernel fails in two ways. A **failure** (the geometry cannot do it, the input does not fit, a reference is
+//! lost) is a `Result` with an error enum and part of every signature. A **bug** (a violated invariant, an ID that
+//! points at an empty slot, a face without a name) is never part of a signature: [`Bug::raise`] aborts, and only
+//! [`Bug::guard`] at the boundary catches the abort. Within the kernel nobody catches a bug; an operation that
+//! "handled" an abort and computed on would hide it.
+//!
+//! The boundary lies at the feature: the part runs every feature inside `Bug::guard`. The state before the feature
+//! stays intact, because the feature worked on a clone of the world and the input was never written, and there is no
+//! global state that could be left inconsistent. A cache whose build aborted is empty and is built again on the next
+//! access.
+//!
+//! What a bug carries is for developers: the kind, the module, the objects as names and a text with place and stack.
+//! No text reaches a user; the application shows the kind and the number under which the reproduction file was
+//! stored.
+//!
+//! The reproduction file and its sink, and the report that goes to the application, contain types of the feature
+//! layer (the state, the features, the kind of operation) and therefore live there, not here.
+
+use std::any::Any;
+use std::backtrace::Backtrace;
+use std::panic::{self, AssertUnwindSafe, Location};
+
+use pm_naming::Name;
+use pm_trace::Module;
+
+/// What kind of bug.
+///
+/// Two kinds of the directory carry data of higher layers there: a failed check its check error, an impossible
+/// failure the error of the operation. Here they carry none, because this crate lies below every layer that defines
+/// those errors and may not name them. Their data travels as text in [`BugPayload::detail`] (the raising layer formats
+/// the error), and the objects concerned in [`BugPayload::objects`]. That suffices, because a bug is for the kernel's
+/// developers: the application cannot act on the data of an impossible failure, it shows that a bug occurred, where,
+/// and its number. Rejected: a type-erased payload (`Box<dyn Any>`) that the boundary downcasts, which couples the
+/// boundary to every error type of every layer anyway; a type parameter on the kind, which would spread through every
+/// signature that raises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BugKind {
+    /// `get`, `get_mut` or `remove` on an empty slot of an arena: removed, assigned in another version, or never
+    /// assigned. Raised by the arena.
+    InvalidId,
+    /// A method of a body met a violated local invariant, e.g. an edge that would get a third lane, or a loop whose
+    /// lanes do not connect. Raised by the topology, with the names of the objects concerned as far as they have
+    /// names.
+    LocalInvariant,
+    /// A check of topology or geometry at the end of a feature found a violation; the check error is in the detail.
+    Check,
+    /// A face, an edge or a vertex without a name at the end of a feature. Raised by the features.
+    Unnamed,
+    /// Two objects of a state carry the same name; the name is in the objects. Raised by the features.
+    DuplicateName,
+    /// An operation reported a failure that the calling feature rules out by its invariants; the failure is in the
+    /// detail. Raised by the features.
+    ImpossibleFailure,
+    /// An abort without a [`BugPayload`]: an index out of bounds, a division by zero, a violated precondition in a
+    /// lower layer, an `expect`. Raised by any module.
+    Unspecified,
+}
+
+/// What a bug carries from the place of the abort to the boundary.
+#[derive(Clone, Debug)]
+pub struct BugPayload {
+    /// What kind of bug.
+    pub kind: BugKind,
+    /// The module that raised it; empty for [`BugKind::Unspecified`], where the language does not say.
+    pub module: Option<Module>,
+    /// Objects the place of the abort named, often empty.
+    pub objects: Vec<Name>,
+    /// Module, place and stack, and the data of the bug. For developers only, never for a user.
+    pub detail: String,
+}
+
+/// The number under which the sink of the application stored the reproduction file of a bug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BugId {
+    /// The number.
+    pub number: u64,
+}
+
+/// Raising and catching bugs.
+pub enum Bug {}
+
+impl Bug {
+    /// Aborts and does not return; only [`Bug::guard`] catches the abort. `detail` is for developers; the place of
+    /// the call and the stack are appended.
+    ///
+    /// # Cost
+    /// Captures the stack; only on a bug.
+    #[track_caller]
+    pub fn raise(kind: BugKind, module: Module, objects: Vec<Name>, detail: String) -> ! {
+        let location = Location::caller();
+        let detail = format!("{detail}\nat {location}\n{}", Backtrace::force_capture());
+        panic::panic_any(BugPayload {
+            kind,
+            module: Some(module),
+            objects,
+            detail,
+        })
+    }
+
+    /// Runs `call`. If it aborts, by [`Bug::raise`] or by an abort of the language such as an index out of bounds,
+    /// returns the payload; an abort without a [`BugPayload`] becomes [`BugKind::Unspecified`] with the message the
+    /// language delivers. Only the boundary at the feature calls this.
+    ///
+    /// `call` need not be unwind safe: whatever it modified is discarded with the aborted feature, which worked on a
+    /// clone. A parallel phase passes an abort of one of its threads on at the join, so it arrives here as well.
+    ///
+    /// # Errors
+    /// The payload of the abort.
+    pub fn guard<T>(call: impl FnOnce() -> T) -> Result<T, BugPayload> {
+        panic::catch_unwind(AssertUnwindSafe(call)).map_err(payload)
+    }
+}
+
+/// The payload of an abort, or an unspecified bug with the message of the language.
+fn payload(abort: Box<dyn Any + Send>) -> BugPayload {
+    match abort.downcast::<BugPayload>() {
+        Ok(payload) => *payload,
+        Err(other) => {
+            let detail = match other.downcast::<String>() {
+                Ok(message) => *message,
+                Err(other) => match other.downcast::<&'static str>() {
+                    Ok(message) => (*message).to_string(),
+                    Err(_) => "an abort without a message".to_string(),
+                },
+            };
+            BugPayload {
+                kind: BugKind::Unspecified,
+                module: None,
+                objects: Vec::new(),
+                detail,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_naming::Token;
+
+    use super::*;
+
+    #[test]
+    fn guard_returns_the_value() {
+        assert_eq!(Bug::guard(|| 42).map_err(|p| p.kind), Ok(42));
+    }
+
+    #[test]
+    fn guard_catches_a_raised_bug() {
+        let face = Name::numbered(None, Token::Extrude, 1);
+        let objects = vec![face.clone()];
+        let result: Result<(), BugPayload> =
+            Bug::guard(|| Bug::raise(BugKind::DuplicateName, Module::Features, objects, "twice".to_string()));
+        let payload = result.expect_err("raised");
+        assert_eq!(payload.kind, BugKind::DuplicateName);
+        assert_eq!(payload.module, Some(Module::Features));
+        assert_eq!(payload.objects, vec![face]);
+        assert!(payload.detail.starts_with("twice\nat "));
+        assert!(payload.detail.contains("lib.rs"));
+    }
+
+    #[test]
+    fn an_abort_of_the_language_is_unspecified() {
+        let index = std::hint::black_box(3);
+        let payload = Bug::guard(|| [1, 2, 3][index]).expect_err("out of bounds");
+        assert_eq!(payload.kind, BugKind::Unspecified);
+        assert_eq!(payload.module, None);
+        assert!(payload.detail.contains("index out of bounds"));
+    }
+
+    #[test]
+    fn a_violated_precondition_is_unspecified() {
+        let payload = Bug::guard(|| assert!(std::hint::black_box(false), "the box needs min <= max")).expect_err("x");
+        assert_eq!(payload.kind, BugKind::Unspecified);
+        assert_eq!(payload.detail, "the box needs min <= max");
+    }
+
+    #[test]
+    fn an_abort_without_a_message() {
+        let payload = Bug::guard(|| panic::panic_any(7_u8)).expect_err("aborted");
+        assert_eq!(payload.kind, BugKind::Unspecified);
+        assert_eq!(payload.detail, "an abort without a message");
+    }
+}
