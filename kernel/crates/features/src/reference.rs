@@ -116,7 +116,10 @@ pub struct Reference {
 }
 
 impl Reference {
-    /// The reference to the object that carries the name `name` in `state`, of the kind of that object.
+    /// The reference to the object that carries the name `name` in `state`, of the kind of that object. It keeps the
+    /// name as the object carries it in `state`, not `name` itself: an equal name may come from another state (e.g. a
+    /// view sent before a sketch gained regions), and its split groups, which do not belong to the identity of a name
+    /// but are the evidence for matching, would then describe the objects of that state instead of this one.
     ///
     /// # Errors
     /// [`ReferenceError::Lost`] if no object carries the name; [`ReferenceError::Ambiguous`] if the name contains an
@@ -131,7 +134,7 @@ impl Reference {
         }
         Ok(Reference {
             kind: object.kind(),
-            name,
+            name: state.name_of(object),
         })
     }
 
@@ -158,7 +161,9 @@ impl Reference {
     /// The objects of `state` that correspond to the reference: every candidate that shares a root with the name is
     /// related to it. A candidate that cannot be assigned reliably fails the whole resolution, because otherwise it
     /// would stay open whether the result is complete. If the referenced object itself is among the hits (`Same`),
-    /// same-named newcomers (twins) are no pieces of it and are dropped.
+    /// same-named newcomers (twins) are no pieces of it and are dropped, those that cannot be assigned reliably as
+    /// well: the object is there as it was, so nothing else is a piece of it (e.g. a region of a sketch that gained
+    /// regions after the reference was made, which the location alone cannot tell from it).
     ///
     /// # Errors
     /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit;
@@ -184,6 +189,7 @@ impl Reference {
         }
         if hits.iter().any(|(_, _, r)| *r == Relation::Same) {
             hits.retain(|(_, _, r)| *r == Relation::Same);
+            unclear.clear();
         }
         if !unclear.is_empty() {
             let mut candidates: Vec<Name> = hits.into_iter().map(|(n, _, _)| n).chain(unclear).collect();

@@ -1001,3 +1001,49 @@ fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
     assert_eq!(feature_names(&attempted), ["Sketch 1", "Extrude 1"]);
     assert_ne!(attempted, saved, "the circle is in the attempt");
 }
+
+#[test]
+fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart);
+    let (view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+    }));
+    let feature = view.features[0].name;
+    ui.send(RequestBody::OpenSketch { feature });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: rectangle(20.0, 10.0),
+    }));
+    // The name of the rectangle's region while it is the only one: the session numbers it now.
+    let region = drawn.regions[0].name;
+    ui.send(RequestBody::FinishSketch);
+    ui.send(RequestBody::OpenSketch { feature });
+    let mut square = rectangle(10.0, 10.0);
+    for op in &mut square {
+        if let SketchOp::AddPoint { position } = op {
+            position[0] += 40.0;
+        }
+    }
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: square }));
+    assert_eq!(drawn.regions.len(), 2);
+    assert!(
+        drawn.regions.iter().any(|r| r.name == region),
+        "the rectangle keeps the number of its name"
+    );
+    ui.send(RequestBody::FinishSketch);
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 5.0),
+        },
+    }));
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+}

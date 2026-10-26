@@ -1,0 +1,59 @@
+{
+  "test": "bugs/region-of-a-grown-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "87346aaf771af56f",
+  "bodies": [
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 18677.469628310253,
+      "area": 5885.660006751487,
+      "centroid": [
+        -23.3989158633627,
+        4.160230085750355,
+        5.000000000000001
+      ],
+      "min": [
+        -47.453703957948036,
+        -44.14683552143329,
+        0.0
+      ],
+      "max": [
+        2.6703082161681806,
+        45.4365058555974,
+        10.000000000000004
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)",
+        "Extrude 3 · Side(Sketch 3 / Line 5)",
+        "Extrude 3 · Side(Sketch 3 / Line 6)",
+        "Extrude 3 · Side(Sketch 3 / Line 7)",
+        "Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 5 Right, Sketch 3 / Line 6 Right, Sketch 3 / Line 7 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 128,
+        "Projections": 18
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 329,
+        "Projections": 18,
+        "SurfaceEvaluations": 198
+      }
+    }
+  ]
+}

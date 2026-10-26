@@ -1,0 +1,14 @@
+description = "Bug report 2026-10-26-210145: a region picked while it was the only region of its sketch, extruded after the sketch gained two more regions around it. The reference kept the split group of one region; the two newcomers could not be told apart from it by location, and the extrusion failed with Reference.Unclear although the region is there unchanged."
+
+# A prism of height 10 over the triangle of Line 6, Line 7 and the half of Line 5 up to its midpoint (point 8):
+# volume = 10 · A, area = 2 · A + 10 · perimeter, centroid = the mean of the corners at z = 5.
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 18677.469628310242
+area = 5885.660006751488
+centroid = [-23.398915863362703, 4.160230085750357, 5.0]

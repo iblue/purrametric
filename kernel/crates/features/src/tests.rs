@@ -296,6 +296,67 @@ fn a_reference_to_the_region_survives_a_new_dimension() {
     );
 }
 
+/// Draws a second square beside the rectangle of the block, not regenerated: the sketch gains a region, and the
+/// rectangle keeps its bounds, so its region keeps its name; only the split group of the names of the regions grows.
+fn add_a_second_region(block: &mut Block) {
+    let (sketch, _) = block
+        .sketch
+        .edit(&rectangle(40.0, 0.0, 10.0, 10.0))
+        .expect("the second square solves");
+    let name = block.part.features()[0].name().clone();
+    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch.clone());
+    block.part.replace(0, Feature::Sketch(feature));
+    block.sketch = sketch;
+}
+
+#[test]
+fn a_reference_survives_new_regions_beside_its_own() {
+    let mut block = block();
+    add_a_second_region(&mut block);
+    block.part.regenerate(0).expect("the extrusion still finds its region");
+    let state = block.part.state_after(1).expect("computed");
+    assert_eq!(state.sketches().next().expect("a sketch").regions.len(), 2);
+    assert_eq!(state.bodies().len(), 1, "only the rectangle is extruded");
+    assert!(
+        (right(state) - 20.0).abs() <= LINEAR_RESOLUTION,
+        "the rectangle, not the square"
+    );
+}
+
+#[test]
+fn a_reference_keeps_the_name_as_its_state_carries_it() {
+    let mut block = block();
+    let before = block
+        .part
+        .state_after(0)
+        .expect("computed")
+        .sketches()
+        .next()
+        .expect("a sketch")
+        .regions[0]
+        .name
+        .clone();
+    add_a_second_region(&mut block);
+    block.part.regenerate(0).expect("both features regenerate");
+    let state = block.part.state_after(0).expect("computed");
+    let regions = &state.sketches().next().expect("a sketch").regions;
+    let now = regions
+        .iter()
+        .find(|r| r.name == before)
+        .expect("the rectangle keeps its name")
+        .name
+        .clone();
+    assert!(
+        !now.same_node(&before),
+        "the name of today has the group of two regions"
+    );
+    let reference = Reference::new(state, before.clone()).expect("the region exists");
+    assert!(
+        reference.name().same_node(&now),
+        "the reference takes the name of the state, with the evidence of its regions"
+    );
+}
+
 #[test]
 fn the_rollback_marker_hides_the_features_behind_it() {
     let mut block = block();
