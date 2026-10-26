@@ -117,7 +117,7 @@ Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwri
 python3 tools/serve.py
 ```
 
-Das rendert alle Markdowns als HTML mit Live-Reload unter http://127.0.0.1:7001/. Der Port ist derselbe wie der von `pm-server`, also nicht gleichzeitig mit `npm run dev:native` starten. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md).
+Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md).
 
 ## Mitarbeit
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rendert die Markdown-Doku als HTML mit Live-Reload.
 
-Aufruf: python3 tools/serve.py  ->  http://127.0.0.1:7001/
+Aufruf: python3 tools/serve.py  ->  http://127.0.0.1:7080/
 """
 
 import html
@@ -13,7 +13,13 @@ import markdown
 from markdown.extensions.toc import TocExtension, slugify
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-HOST, PORT = "127.0.0.1", 7001
+# The port of the documentation: away from the kernel's debug server (7001), the end-to-end tests (7101, 5273) and
+# Vite (5173), so that the documentation runs beside the development servers.
+HOST, PORT = "127.0.0.1", 7080
+
+# The documentation: the Markdown files at the root (README.md, AGENTS.md) and everything under doc/. Nothing else is
+# watched or served, so that the build output and the npm packages (kernel/target, app/node_modules) stay out.
+DOC_DIR = ROOT / "doc"
 
 PAGE = """<!doctype html>
 <html lang="de">
@@ -120,10 +126,14 @@ def highlight_blocks(body):
     return CODE.sub(repl, body)
 
 
+def doc_files():
+    # The Markdown files of the documentation, sorted
+    return sorted([*ROOT.glob("*.md"), *DOC_DIR.rglob("*.md")])
+
+
 def stamp():
-    # Ändert sich, sobald irgendeine Markdown-Datei geändert, angelegt oder gelöscht wird
-    files = sorted(p for p in ROOT.rglob("*.md") if ".git" not in p.parts)
-    return str(hash(tuple((str(p), p.stat().st_mtime_ns) for p in files)))
+    # Changes as soon as a file of the documentation is changed, created or deleted
+    return str(hash(tuple((str(p), p.stat().st_mtime_ns) for p in doc_files())))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -134,7 +144,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/":
             path = "/README.md"
         file = (ROOT / path.lstrip("/")).resolve()
-        if ROOT not in file.parents or not file.is_file() or file.suffix != ".md":
+        if file not in doc_files():
             return self.send(404, "text/plain", "Nicht gefunden")
         md = markdown.Markdown(extensions=["tables", "fenced_code", TocExtension(slugify=slug), "sane_lists"])
         body = highlight_blocks(md.convert(file.read_text(encoding="utf-8")))
