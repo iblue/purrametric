@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_arena::Id;
 use pm_geometry::SurfaceEval;
+use pm_numerics::DisjointSets;
 use pm_trace::TopologyKind;
 
 use crate::handles::ShellRef;
@@ -175,30 +176,20 @@ fn terms_of(world: &World, faces: &[FaceId]) -> EulerTerms {
 /// The number of closed chains of boundary edges: components of the edges joined at shared vertices; a ring edge is
 /// a chain of its own.
 fn boundary_chains(world: &World, boundary: &[EdgeId]) -> i64 {
-    let mut parent: Vec<usize> = (0..boundary.len()).collect();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
+    let mut sets = DisjointSets::new(boundary.len());
     let mut at_vertex: BTreeMap<VertexId, usize> = BTreeMap::new();
     for (i, &e) in boundary.iter().enumerate() {
         let data = world.edges.get(e);
         for v in [data.start, data.end].into_iter().flatten() {
             match at_vertex.get(&v) {
-                Some(&j) => {
-                    let (a, b) = (root(&mut parent, i), root(&mut parent, j));
-                    parent[a.max(b)] = a.min(b);
-                }
+                Some(&j) => sets.union(i, j),
                 None => {
                     at_vertex.insert(v, i);
                 }
             }
         }
     }
-    (0..boundary.len()).filter(|&i| root(&mut parent, i) == i).count() as i64
+    (0..boundary.len()).filter(|&i| sets.find(i) == i).count() as i64
 }
 
 impl World {

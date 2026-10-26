@@ -1,6 +1,8 @@
 //! Rearranging shells and faces: moving them between bodies and shells, regrouping the shells of a body from the
 //! connectivity of its faces, choosing the outer shell, and reversing a shell.
 
+use pm_numerics::DisjointSets;
+
 use crate::ids::{BodyId, FaceId, ShellId};
 use crate::world::{World, local_invariant};
 
@@ -75,14 +77,7 @@ impl World {
     /// faces and one for union-find.
     pub fn regroup_shells(&mut self, body: BodyId) -> Vec<ShellId> {
         let faces: Vec<FaceId> = self.body(body).faces().map(|f| f.id()).collect();
-        let mut parent: Vec<usize> = (0..faces.len()).collect();
-        fn root(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
-            }
-            i
-        }
+        let mut sets = DisjointSets::new(faces.len());
         for (i, &face) in faces.iter().enumerate() {
             for lane in self.face(face).lanes() {
                 let Some(partner) = lane.partner() else {
@@ -92,15 +87,12 @@ impl World {
                 let j = faces
                     .binary_search(&other)
                     .unwrap_or_else(|_| local_invariant(vec![], "an edge connects two bodies".to_string()));
-                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
-                if a != b {
-                    // The smaller position becomes the root, so the root is the smallest face of the component.
-                    parent[a.max(b)] = a.min(b);
-                }
+                // The smaller position becomes the representative, the smallest face of the component.
+                sets.union(i, j);
             }
         }
         // Components in the order of their smallest face: roots in ascending order of position.
-        let roots: Vec<usize> = (0..faces.len()).map(|i| root(&mut parent, i)).collect();
+        let roots: Vec<usize> = (0..faces.len()).map(|i| sets.find(i)).collect();
         let mut components: Vec<usize> = roots.clone();
         components.sort_unstable();
         components.dedup();

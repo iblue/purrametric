@@ -1,5 +1,5 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! boxes and the global accuracy. Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it
+//! boxes, disjoint sets and the global accuracy. Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it
 //! receives through callbacks.
 //!
 //! # Determinism
@@ -41,6 +41,7 @@ mod math;
 mod matrix3;
 mod quadrature;
 mod roots;
+mod sets;
 mod solve;
 mod traced;
 mod transform;
@@ -57,6 +58,7 @@ pub use math::{acos, asin, atan, atan2, cbrt, cos, exp, exp2, hypot, ln, log2, l
 pub use matrix3::Mat3;
 pub use quadrature::{QUADRATURE_MAX_INTERVALS, Quadrature};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
+pub use sets::DisjointSets;
 pub use solve::{
     GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GaussNewton, GaussNewtonResult, LeastSquares,
     NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError,

@@ -19,7 +19,7 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, unroll};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
@@ -78,79 +78,6 @@ struct Occurrence {
     t: f64,
     item: usize,
     end: bool,
-}
-
-/// Union-find with the smallest index as the representative of every set.
-pub(crate) struct Sets {
-    parent: Vec<usize>,
-}
-
-impl Sets {
-    /// `n` sets of one member each.
-    pub(crate) fn new(n: usize) -> Sets {
-        Sets {
-            parent: (0..n).collect(),
-        }
-    }
-
-    /// The representative of the set of `i`: its smallest member.
-    pub(crate) fn find(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
-    /// Joins the sets of `a` and `b`.
-    pub(crate) fn union(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.find(a), self.find(b));
-        if ra < rb {
-            self.parent[rb] = ra;
-        } else {
-            self.parent[ra] = rb;
-        }
-    }
-}
-
-/// Union-find that also keeps whether each member runs against its representative.
-struct OrientedSets {
-    parent: Vec<usize>,
-    flipped: Vec<bool>,
-}
-
-impl OrientedSets {
-    fn new(n: usize) -> OrientedSets {
-        OrientedSets {
-            parent: (0..n).collect(),
-            flipped: vec![false; n],
-        }
-    }
-
-    /// The representative and whether `i` runs against it.
-    fn find(&self, mut i: usize) -> (usize, bool) {
-        let mut flipped = false;
-        while self.parent[i] != i {
-            flipped ^= self.flipped[i];
-            i = self.parent[i];
-        }
-        (i, flipped)
-    }
-
-    /// Joins the sets of `a` and `b`, `b` running in the direction of `a` if `same`.
-    fn union(&mut self, a: usize, b: usize, same: bool) {
-        let ((ra, fa), (rb, fb)) = (self.find(a), self.find(b));
-        if ra == rb {
-            return;
-        }
-        let (keep, join, flip) = if ra < rb {
-            (ra, rb, fa ^ fb ^ !same)
-        } else {
-            (rb, ra, fa ^ fb ^ !same)
-        };
-        self.parent[join] = keep;
-        self.flipped[join] = flip;
-    }
 }
 
 impl Sketch {
@@ -231,7 +158,7 @@ impl Sketch {
                 end: false,
             });
         }
-        let mut sets = Sets::new(positions.len());
+        let mut sets = DisjointSets::new(positions.len());
         if !positions.is_empty() {
             let boxes: Vec<Box3> = positions
                 .iter()
@@ -427,7 +354,7 @@ fn merge_overlapping(
     edges_of: &[Vec<usize>],
     overlaps: &[(usize, usize, pm_geometric_algorithms::CurveOverlap)],
 ) -> Vec<Edge> {
-    let mut sets = OrientedSets::new(edges.len());
+    let mut sets = DisjointSets::new(edges.len());
     for &(a, b, o) in overlaps {
         let (lo, hi) = (o.s0.min(o.s1), o.s0.max(o.s1));
         for &ea in &edges_of[a] {
@@ -447,14 +374,14 @@ fn merge_overlapping(
                     x.from == y.to && x.to == y.from
                 };
                 if matches {
-                    sets.union(ea, eb, o.same_direction);
+                    sets.union_oriented(ea, eb, o.same_direction);
                 }
             }
         }
     }
     let mut groups: Vec<Vec<usize>> = vec![Vec::new(); edges.len()];
     for e in 0..edges.len() {
-        groups[sets.find(e).0].push(e);
+        groups[sets.find(e)].push(e);
     }
     let mut merged = Vec::new();
     let mut taken: Vec<Option<Edge>> = edges.into_iter().map(Some).collect();
@@ -467,13 +394,13 @@ fn merge_overlapping(
                 name(cx).cmp(name(cy))
             })
             .expect("a group has a member");
-        let primary_flipped = sets.find(primary).1;
+        let primary_flipped = sets.find_oriented(primary).1;
         let others: Vec<(usize, bool)> = group
             .iter()
             .filter(|&&e| e != primary)
             .map(|&e| {
                 let curve = taken[e].as_ref().expect("not taken yet").curve;
-                (curve, sets.find(e).1 == primary_flipped)
+                (curve, sets.find_oriented(e).1 == primary_flipped)
             })
             .collect();
         let mut edge = taken[primary].take().expect("not taken yet");

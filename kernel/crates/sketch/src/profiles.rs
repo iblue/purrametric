@@ -31,10 +31,9 @@ use std::cmp::Ordering;
 
 use pm_geometry::{CurveEval, unroll};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, same_parameter};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, same_parameter};
 
 use crate::error::SketchError;
-use crate::graph::Sets;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::counterclockwise;
 use crate::regions::Region;
@@ -105,7 +104,7 @@ impl Sketch {
         chosen.sort();
         chosen.dedup();
         let pieces_of: Vec<Vec<Piece>> = chosen.iter().map(|&i| pieces(&all[i])).collect();
-        let mut sets = Sets::new(chosen.len());
+        let mut sets = DisjointSets::new(chosen.len());
         for a in 0..chosen.len() {
             for b in a + 1..chosen.len() {
                 let neighbours = pieces_of[a]

@@ -42,10 +42,10 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, RegionSide, SplitGroup, Token};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::error::SketchError;
-use crate::graph::{Arrangement, Sets};
+use crate::graph::Arrangement;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
 use crate::sketch::Sketch;
@@ -265,7 +265,7 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
         }
     }
     // Components: nodes joined by edges; an edge without nodes is a component of its own.
-    let mut sets = Sets::new(arrangement.nodes.len() + edges.len());
+    let mut sets = DisjointSets::new(arrangement.nodes.len() + edges.len());
     for (i, e) in edges.iter().enumerate() {
         match (e.from, e.to) {
             (Some(a), Some(b)) => sets.union(a, b),
