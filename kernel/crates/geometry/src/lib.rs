@@ -87,7 +87,10 @@ pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
 pub use pcurve::PCurve;
-pub use periodic::{contains_angle, unroll};
+pub use periodic::{
+    contains_angle, periods_between, periods_from, periods_up_to, representative_from, representative_in,
+    representative_up_to, unroll,
+};
 pub use plane::Plane;
 pub use sphere::Sphere;
 pub use surface::Surface;

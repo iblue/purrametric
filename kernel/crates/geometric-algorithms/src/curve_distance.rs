@@ -5,7 +5,7 @@
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{Circle, Curve, CurveEval, Line};
+use pm_geometry::{Circle, Curve, CurveEval, Line, representative_from};
 use pm_numerics::{Newton, Roots, Vec3};
 use pm_trace::{Counter, Trace};
 
@@ -41,7 +41,7 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
         return (t0, point.dist(circle.eval(t0)));
     }
     let angle = l.azimuth();
-    let first = (angle + TAU * ((t0 - angle) / TAU).ceil()).max(t0);
+    let first = representative_from(angle, t0, TAU);
     if first <= t1 {
         return (first, point.dist(circle.eval(first)));
     }

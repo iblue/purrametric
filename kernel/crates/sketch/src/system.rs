@@ -20,6 +20,8 @@ use std::f64::consts::TAU;
 
 use pm_numerics::{Matrix, Vec2, Vector};
 
+use pm_geometry::unroll;
+
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::EntityGeometry;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -335,7 +337,7 @@ impl Equation {
             Equation::Angle { a, b, target } => {
                 let (da, db) = (a.direction(x), b.direction(x));
                 let (angle, ga, gb) = angle_between(da.value, db.value);
-                let w = wrapped(angle - target);
+                let w = unroll(angle - target, 0.0, TAU);
                 let la = da.length();
                 rows.row(la.value * w)
                     .scalar(w, &la)
@@ -366,11 +368,6 @@ impl Equation {
             }
         }
     }
-}
-
-/// An angle difference wrapped into [−π, π].
-fn wrapped(angle: f64) -> f64 {
-    angle - TAU * (angle / TAU).round()
 }
 
 /// −1 for a negative value, otherwise 1: the side or sense a dimension keeps.

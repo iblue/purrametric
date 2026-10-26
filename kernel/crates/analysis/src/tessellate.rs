@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, BinaryHeap};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
-use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, unroll};
+use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, periods_between, unroll};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, LaneRef};
@@ -429,7 +429,7 @@ fn rotate_to_seam(c: &mut Chain, d: usize, a: f64, p: f64) {
         }
         c.points = rotated;
     }
-    let k = ((a - coord(c.points[0].uv, d)) / p).round();
+    let k = periods_between(coord(c.points[0].uv, d), a, p);
     for q in &mut c.points {
         q.uv = with_coord(q.uv, d, coord(q.uv, d) + k * p);
     }
@@ -525,7 +525,7 @@ fn polygons(
             match upper {
                 Some(k) => {
                     let start = coord(chains[k].points[0].uv, d);
-                    let shift = ((end - start) / p).round() * p;
+                    let shift = periods_between(start, end, p) * p;
                     let base = pts.len();
                     let n = chains[k].points.len();
                     for (i, q) in chains[k].points.iter().enumerate() {

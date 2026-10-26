@@ -1,5 +1,6 @@
-//! Parameters in periodic directions: unrolling an angle next to a reference, testing whether a range contains an
-//! angle, and the spans of an angle parameter.
+//! Parameters in periodic directions: unrolling a value next to a reference, the representative of a value at either
+//! end of a range, testing whether a range contains an angle, and the spans of an angle parameter. Every reduction of
+//! a periodic value in the kernel goes through these functions.
 //!
 //! A periodic parameter is unbounded (see the crate documentation): u and u + P name the same point, and whoever
 //! creates parameters picks the representative next to the previous one instead of reducing into [0, P).
@@ -15,8 +16,86 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 /// # Cost
 /// O(1).
 pub fn unroll(value: f64, near: f64, period: f64) -> f64 {
+    value + period * periods_between(value, near, period)
+}
+
+/// The whole number of periods nearest to `to − from` (ties rounded away from zero): how often a periodic value
+/// wound from `from` to `to`, or the shift that brings `from` next to `to`.
+///
+/// # Preconditions
+/// `period` > 0; all arguments are finite.
+///
+/// # Cost
+/// O(1).
+pub fn periods_between(from: f64, to: f64, period: f64) -> f64 {
     assert!(period > 0.0, "a period is positive, got {period}");
-    value + period * ((near - value) / period).round()
+    ((to - from) / period).round()
+}
+
+/// The smallest representative `value + k · period` that is at least `lo`, e.g. an angle in [0, 2π) for `lo` = 0.
+/// Never below `lo`, also where rounding would put it there.
+///
+/// # Preconditions
+/// `period` > 0; all arguments are finite.
+///
+/// # Cost
+/// O(1).
+pub fn representative_from(value: f64, lo: f64, period: f64) -> f64 {
+    (value + period * periods_from(value, lo, period)).max(lo)
+}
+
+/// The whole number of periods that brings `value` to its smallest representative at or above `lo`: ⌈(lo − value) /
+/// period⌉, e.g. the shift that moves a parameter into [0, P) for `lo` = 0.
+///
+/// # Preconditions
+/// `period` > 0; all arguments are finite.
+///
+/// # Cost
+/// O(1).
+pub fn periods_from(value: f64, lo: f64, period: f64) -> f64 {
+    assert!(period > 0.0, "a period is positive, got {period}");
+    ((lo - value) / period).ceil()
+}
+
+/// The largest representative `value + k · period` that is at most `hi`, e.g. an angle in (0, 2π] for `hi` = 2π or
+/// in (−π, π] for `hi` = π.
+///
+/// # Preconditions
+/// `period` > 0; all arguments are finite.
+///
+/// # Cost
+/// O(1).
+pub fn representative_up_to(value: f64, hi: f64, period: f64) -> f64 {
+    value + period * periods_up_to(value, hi, period)
+}
+
+/// The whole number of periods that brings `value` to its largest representative at or below `hi`: ⌊(hi − value) /
+/// period⌋.
+///
+/// # Preconditions
+/// `period` > 0; all arguments are finite.
+///
+/// # Cost
+/// O(1).
+pub fn periods_up_to(value: f64, hi: f64, period: f64) -> f64 {
+    assert!(period > 0.0, "a period is positive, got {period}");
+    ((hi - value) / period).floor()
+}
+
+/// The representative of `value` in [lo, hi]: with a period the first one from `lo` on ([`representative_from`]),
+/// without one or with an unbounded `lo` `value` itself; empty if it does not lie in the range.
+///
+/// # Preconditions
+/// `period`, if given, is positive; `value` is finite.
+///
+/// # Cost
+/// O(1).
+pub fn representative_in(value: f64, lo: f64, hi: f64, period: Option<f64>) -> Option<f64> {
+    let candidate = match period {
+        Some(p) if lo.is_finite() => representative_from(value, lo, p),
+        _ => value,
+    };
+    (lo <= candidate && candidate <= hi).then_some(candidate)
 }
 
 /// True if some representative `angle + 2π·k` lies in [t0, t1].
@@ -31,8 +110,7 @@ pub fn contains_angle(t0: f64, t1: f64, angle: f64) -> bool {
     if t1 - t0 >= TAU {
         return true;
     }
-    let first = angle + TAU * ((t0 - angle) / TAU).ceil();
-    first <= t1
+    representative_from(angle, t0, TAU) <= t1
 }
 
 /// The spans of an angle parameter over [t0, t1]: the multiples of a quarter period strictly inside, with t0 and t1,
@@ -84,6 +162,71 @@ mod tests {
         assert!((unroll(6.2, 0.0, TAU) - (6.2 - TAU)).abs() < 1e-15);
         assert_eq!(unroll(1.0, 1.2, TAU), 1.0);
         assert!((unroll(-3.0, 10.0 * PI, TAU) - (-3.0 + 5.0 * TAU)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn periods_between_counts_whole_periods() {
+        assert_eq!(periods_between(0.1, TAU + 0.2, TAU), 1.0);
+        assert_eq!(periods_between(0.0, -2.0 * TAU + 3.0, TAU), -2.0);
+        assert_eq!(periods_between(0.0, -TAU + 3.0, TAU), -1.0);
+        assert_eq!(periods_between(1.0, 1.4, TAU), 0.0);
+        assert_eq!(periods_between(0.0, 4.5, 3.0), 2.0);
+    }
+
+    #[test]
+    fn representative_from_is_the_first_at_or_above() {
+        assert_eq!(representative_from(-FRAC_PI_2, 0.0, TAU), -FRAC_PI_2 + TAU);
+        assert_eq!(representative_from(1.0, 0.0, TAU), 1.0);
+        assert_eq!(representative_from(0.0, 0.0, TAU), 0.0);
+        assert!((representative_from(0.5, 10.0, TAU) - (0.5 + 2.0 * TAU)).abs() < 1e-14);
+        assert_eq!(representative_from(TAU, 0.0, TAU), TAU - TAU);
+    }
+
+    #[test]
+    fn periods_from_counts_up_to_the_first_representative() {
+        assert_eq!(periods_from(-0.5, 0.0, TAU), 1.0);
+        assert_eq!(periods_from(0.5, 0.0, TAU), 0.0);
+        assert_eq!(periods_from(3.0 * TAU + 0.5, 0.0, TAU), -3.0);
+        assert_eq!(periods_from(1.0, 1.0, TAU), 0.0);
+    }
+
+    #[test]
+    fn periods_up_to_counts_down_to_the_last_representative() {
+        assert_eq!(periods_up_to(0.5, TAU, TAU), 0.0);
+        assert_eq!(periods_up_to(-0.5, TAU, TAU), 1.0);
+        assert_eq!(periods_up_to(3.0 * TAU + 0.5, TAU, TAU), -3.0);
+        assert_eq!(periods_up_to(TAU, TAU, TAU), 0.0);
+    }
+
+    #[test]
+    fn representative_up_to_is_the_last_at_or_below() {
+        assert_eq!(representative_up_to(0.0, TAU, TAU), TAU);
+        assert_eq!(representative_up_to(1.0, TAU, TAU), 1.0);
+        assert_eq!(representative_up_to(-1.0, TAU, TAU), -1.0 + TAU);
+        assert_eq!(representative_up_to(PI, PI, TAU), PI);
+        assert_eq!(representative_up_to(-PI, PI, TAU), PI);
+        assert_eq!(representative_up_to(1.5 * PI, PI, TAU), 1.5 * PI - TAU);
+    }
+
+    #[test]
+    fn the_representatives_at_both_ends_agree_with_unroll() {
+        for (value, lo) in [(0.3, 5.0), (-7.0, -1.0), (12.0, 0.0), (2.0, 2.0)] {
+            let first = representative_from(value, lo, TAU);
+            assert!(first >= lo && first < lo + TAU, "{value} {lo}");
+            assert!((first - unroll(value, first, TAU)).abs() < 1e-12);
+            let last = representative_up_to(value, lo + TAU, TAU);
+            assert!(last <= lo + TAU && last > lo, "{value} {lo}");
+            assert!((last - unroll(value, last, TAU)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn representative_in_a_range() {
+        assert_eq!(representative_in(0.5 - TAU, 0.0, 1.0, Some(TAU)), Some(0.5 - TAU + TAU));
+        assert_eq!(representative_in(2.0, 0.0, 1.0, Some(TAU)), None);
+        assert_eq!(representative_in(2.0, 0.0, 3.0, None), Some(2.0));
+        assert_eq!(representative_in(-2.0, 0.0, 3.0, None), None);
+        assert_eq!(representative_in(-2.0, f64::NEG_INFINITY, 3.0, Some(TAU)), Some(-2.0));
     }
 
     #[test]

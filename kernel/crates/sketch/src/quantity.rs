@@ -14,6 +14,8 @@ use std::f64::consts::TAU;
 
 use pm_numerics::{Matrix, Vec2, Vector, sqrt};
 
+use pm_geometry::representative_from;
+
 use crate::LENGTH_GUARD;
 
 /// Most unknowns a quantity of stage 1 depends on: the radius of an arc depends on its centre and its start, two
@@ -279,7 +281,7 @@ pub(crate) fn angle_between(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
 
 /// An angle in (−π, π] as an opening angle in [0, 2π).
 pub(crate) fn opening(angle: f64) -> f64 {
-    if angle < 0.0 { angle + TAU } else { angle }
+    representative_from(angle, 0.0, TAU)
 }
 
 /// Whether an arc from `start` through `mid` to `end` runs counterclockwise: (mid − start) × (end − mid) has a

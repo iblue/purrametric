@@ -4,7 +4,7 @@
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{Curve, CurveEval};
+use pm_geometry::{Curve, CurveEval, representative_from};
 use pm_numerics::{ANGULAR_RESOLUTION, sqrt};
 
 use crate::CURVATURE_RESOLUTION;
@@ -29,10 +29,7 @@ pub(crate) fn departure(curve: &Curve, t: f64, forward: bool) -> Departure {
     let (d1, d2) = (d.at(1), d.at(2));
     let sign = if forward { 1.0 } else { -1.0 };
     let speed = sqrt(d1.x * d1.x + d1.y * d1.y);
-    let mut angle = (d1 * sign).azimuth();
-    if angle < 0.0 {
-        angle += TAU;
-    }
+    let mut angle = representative_from((d1 * sign).azimuth(), 0.0, TAU);
     if angle >= TAU - ANGULAR_RESOLUTION {
         angle = 0.0;
     }

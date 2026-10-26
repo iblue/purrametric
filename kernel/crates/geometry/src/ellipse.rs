@@ -13,7 +13,7 @@ use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
-use crate::periodic::angle_spans;
+use crate::periodic::{angle_spans, representative_up_to};
 use crate::sphere::trig_derivatives;
 
 /// The tangent cone of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle. The angle ψ(t) =
@@ -29,12 +29,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
         atan2(b * c, -a * s)
     };
     let psi0 = psi(t0);
-    let mut turn = psi(t1) - psi0;
-    if turn > PI {
-        turn -= TAU;
-    } else if turn <= -PI {
-        turn += TAU;
-    }
+    let turn = representative_up_to(psi(t1) - psi0, PI, TAU);
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
     let turn = turn.max(0.0);
     let (s, c) = sin_cos(psi0 + turn / 2.0);

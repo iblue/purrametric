@@ -11,6 +11,7 @@ use std::f64::consts::TAU;
 
 use pm_geometry::{
     AnalyticSurface, Cone, CurveEval, Cylinder, ExtrusionSurface, Plane, Sphere, Surface, SurfaceEval, Torus,
+    representative_in,
 };
 use pm_numerics::{Box2, Newton, Vec2, Vec3, atan2};
 use pm_trace::{Counter, Trace};
@@ -119,21 +120,11 @@ impl ParameterLines for Torus {
     }
 }
 
-/// The representative of `value` in [lo, hi]: for a periodic direction the first from `lo` on, otherwise `value`
-/// itself; empty if it does not lie in the range.
-fn in_range(value: f64, lo: f64, hi: f64, period: Option<f64>) -> Option<f64> {
-    let candidate = match period {
-        Some(p) if lo.is_finite() => (value + p * ((lo - value) / p).ceil()).max(lo),
-        _ => value,
-    };
-    (lo <= candidate && candidate <= hi).then_some(candidate)
-}
-
 /// The best parameter on one side of the rim, a line or a circle along which the distance has a single minimum per
 /// period at `foot`: the foot if a representative lies in [lo, hi], otherwise the nearer finite end (on equal
 /// distances `lo`).
 fn best_on_side(foot: f64, lo: f64, hi: f64, circle: bool, distance: impl Fn(f64) -> f64) -> f64 {
-    if let Some(inside) = in_range(foot, lo, hi, circle.then_some(TAU)) {
+    if let Some(inside) = representative_in(foot, lo, hi, circle.then_some(TAU)) {
         return inside;
     }
     match (lo.is_finite(), hi.is_finite()) {
@@ -181,7 +172,10 @@ fn project_analytic<S: ParameterLines>(s: &S, p: Vec3, uv: Box2) -> (Vec2, f64) 
     let near = Vec2::new(reference(u0, u1), reference(v0, v1));
     let foot = s.uv_of(p, near);
     let (pu, pv) = s.periods();
-    if let (Some(u), Some(v)) = (in_range(foot.x, u0, u1, pu), in_range(foot.y, v0, v1, pv)) {
+    if let (Some(u), Some(v)) = (
+        representative_in(foot.x, u0, u1, pu),
+        representative_in(foot.y, v0, v1, pv),
+    ) {
         let at = Vec2::new(u, v);
         return (at, p.dist(s.eval(u, v)));
     }

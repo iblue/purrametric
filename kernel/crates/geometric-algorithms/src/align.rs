@@ -5,7 +5,7 @@
 //! same numbers, and comparing versions reports no change where there is none. Aligning lies here and not in the
 //! topology, because it evaluates geometry (the periods of the surface, the ends of the curves).
 
-use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, periods_between, periods_from};
 use pm_numerics::Vec2;
 
 /// A lane before it exists: without topology, only what aligning needs.
@@ -38,11 +38,6 @@ impl LoopPiece {
     }
 }
 
-/// The multiple of `period` nearest to `offset`, as a count; 0 for a direction without a period.
-fn periods_in(offset: f64, period: Option<f64>) -> f64 {
-    period.map_or(0.0, |p| (offset / p).round())
-}
-
 /// See [`crate::GeometricAlgorithmsSurface::align_loop`]. Every curve is moved once, by the sum of the shift that
 /// connects it to its predecessor and the normalization of the whole loop, so that a moved curve carries one rounding
 /// only.
@@ -67,16 +62,19 @@ pub(crate) fn align_loop(surface: &Surface, pieces: &[LoopPiece]) -> Vec<PCurve>
     counts.push((0.0, 0.0));
     let mut previous_end = pieces[0].end();
     for piece in &pieces[1..] {
-        let offset = previous_end - piece.start();
-        let count = (periods_in(offset.x, pu), periods_in(offset.y, pv));
+        let start = piece.start();
+        let count = (
+            pu.map_or(0.0, |p| periods_between(start.x, previous_end.x, p)),
+            pv.map_or(0.0, |p| periods_between(start.y, previous_end.y, p)),
+        );
         counts.push(count);
         let end = piece.end();
         previous_end = Vec2::new(end.x + count.0 * period.x, end.y + count.1 * period.y);
     }
     let first = pieces[0].start();
     let normal = (
-        pu.map_or(0.0, |p| -(first.x / p).floor()),
-        pv.map_or(0.0, |p| -(first.y / p).floor()),
+        pu.map_or(0.0, |p| periods_from(first.x, 0.0, p)),
+        pv.map_or(0.0, |p| periods_from(first.y, 0.0, p)),
     );
     pieces
         .iter()

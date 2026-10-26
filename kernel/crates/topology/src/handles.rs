@@ -10,7 +10,7 @@
 //! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
 //! through the methods of the world), so they have no writing handle.
 
-use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
@@ -289,9 +289,9 @@ impl<'w> LoopRef<'w> {
         }
         let first = self.lanes().next().expect("a loop has a lane, kept by every method");
         let last = self.lanes().last().expect("a loop has a lane, kept by every method");
-        let delta = last.end_uv() - first.start_uv();
-        let turns = |d: f64, p: Option<f64>| p.map_or(0, |p| (d / p).round() as i32);
-        (turns(delta.x, pu), turns(delta.y, pv))
+        let turns = |from: f64, to: f64, p: Option<f64>| p.map_or(0, |p| periods_between(from, to, p) as i32);
+        let (start, end) = (first.start_uv(), last.end_uv());
+        (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
     }
 }
 

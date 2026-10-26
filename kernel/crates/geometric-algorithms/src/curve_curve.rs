@@ -18,7 +18,9 @@
 
 use std::f64::consts::{PI, TAU};
 
-use pm_geometry::{Circle, Curve, CurveEval, Line};
+use pm_geometry::{
+    Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
+};
 use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, hypot, sqrt};
 
 use crate::curve_distance::{max_distance_between, project, samples, separation};
@@ -81,25 +83,15 @@ struct Pair<'c> {
     tol: f64,
 }
 
-/// The representative of `t` in [lo, hi]: for a periodic curve the first from `lo` on, otherwise `t` itself; empty
-/// if it does not lie in the range.
-fn representative(curve: &Curve, t: f64, lo: f64, hi: f64) -> Option<f64> {
-    let candidate = match curve.period() {
-        Some(p) => (t + p * ((lo - t) / p).ceil()).max(lo),
-        None => t,
-    };
-    (lo <= candidate && candidate <= hi).then_some(candidate)
-}
-
 /// The representative of `t` in [lo, hi], or the end nearer in the parameter if none lies in the range (for a
 /// periodic curve measured to the nearest representatives on both sides).
 fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
-    if let Some(inside) = representative(curve, t, lo, hi) {
+    if let Some(inside) = representative_in(t, lo, hi, curve.period()) {
         return inside;
     }
     match curve.period() {
         Some(p) => {
-            let above = t + p * ((lo - t) / p).ceil();
+            let above = representative_from(t, lo, p);
             if above - hi <= lo - (above - p) { hi } else { lo }
         }
         None => t.clamp(lo, hi),
@@ -124,8 +116,8 @@ impl Pair<'_> {
     /// and back onto `a`.
     fn settle(&self, t: f64, s: f64) -> Option<(f64, f64)> {
         let inside = (
-            representative(self.a, t, self.t0, self.t1),
-            representative(self.b, s, self.s0, self.s1),
+            representative_in(t, self.t0, self.t1, self.a.period()),
+            representative_in(s, self.s0, self.s1, self.b.period()),
         );
         let (tc, sc) = match inside {
             (Some(tc), Some(sc)) => (tc, sc),
@@ -441,8 +433,8 @@ impl Pair<'_> {
         let sign = if lx.x * ly.y - lx.y * ly.x >= 0.0 { 1.0 } else { -1.0 };
         let (ja, jb) = (phi0 + sign * self.s0, phi0 + sign * self.s1);
         let (jl, jh) = (ja.min(jb), ja.max(jb));
-        let first = ((self.t0 - jh) / TAU).ceil();
-        let last = ((self.t1 - jl) / TAU).floor();
+        let first = periods_from(jh, self.t0, TAU);
+        let last = periods_up_to(jl, self.t1, TAU);
         let mut k = first;
         while k <= last {
             let lo = self.t0.max(jl + TAU * k);
