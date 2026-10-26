@@ -1,0 +1,564 @@
+//! Tests of the sketch as a whole: solver, analysis and editing.
+
+use std::f64::consts::PI;
+
+use pm_naming::Name;
+use pm_numerics::{Vec3, Vector};
+
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::edit::SketchEdit;
+use crate::entity::EntityGeometry;
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::system::System;
+use crate::test_support::{
+    SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
+    entity_id, halved_rectangle, line, line_edits, named, near, point, position, rectangle,
+};
+
+#[test]
+fn a_dimensioned_rectangle_is_fully_determined() {
+    let (s, c) = build(&dimensioned_rectangle());
+    assert!(near(position(&s, &c[2][0]), Vec3::new(20.0, 8.0, 0.0), SOLVED));
+    assert!(near(position(&s, &c[0][0]), Vec3::ZERO, SOLVED));
+    let analysis = s.analysis();
+    assert_eq!(analysis.degrees_of_freedom, 0);
+    for names in &c[..8] {
+        assert!(
+            analysis.is_determined(&names[0]),
+            "{} is determined",
+            names[0].to_text()
+        );
+    }
+}
+
+#[test]
+fn an_underdetermined_rectangle_keeps_its_freedom() {
+    let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    // 8 coordinates, 4 equations.
+    assert_eq!(s.analysis().degrees_of_freedom, 4);
+    assert!(!s.analysis().is_determined(&c[0][0]));
+}
+
+#[test]
+fn a_contradicting_dimension_is_reported_and_changes_nothing() {
+    let (s, c) = build(&dimensioned_rectangle());
+    let contradiction = dimension(V::PointPointDistance {
+        a: named(&c[0][0]),
+        b: named(&c[1][0]),
+        value: 25.0,
+    });
+    let error = s.edit(&[contradiction]).expect_err("contradicts the width");
+    let SketchError::Overconstrained(names) = error else {
+        panic!("a contradiction is overconstrained, got {error:?}");
+    };
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0].to_text(), "Sketch 1 / Constraint 8");
+    assert_eq!(s.constraints().count(), 7);
+    // A consistent redundant dimension is no error.
+    let redundant = dimension(V::PointPointDistance {
+        a: named(&c[0][0]),
+        b: named(&c[1][0]),
+        value: 20.0,
+    });
+    let (t, _) = s.edit(&[redundant]).expect("consistent");
+    assert_eq!(t.analysis().degrees_of_freedom, 0);
+}
+
+#[test]
+fn dragging_a_corner_keeps_the_rectangle() {
+    let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    let dragged = s.drag(&c[2][0], Vec3::new(12.0, 7.0, 0.0)).expect("solves");
+    let (p1, p2, p3) = (
+        position(&dragged, &c[1][0]),
+        position(&dragged, &c[2][0]),
+        position(&dragged, &c[3][0]),
+    );
+    assert!(near(p2, Vec3::new(12.0, 7.0, 0.0), 1e-3));
+    assert!((p1.x - p2.x).abs() < 1e-7 && (p3.y - p2.y).abs() < 1e-7);
+    assert_eq!(dragged.analysis(), s.analysis());
+    // The end of the drag: solved and analysed as it is.
+    let (ended, _) = dragged.edit(&[]).expect("solves");
+    assert_eq!(ended.analysis().degrees_of_freedom, 4);
+}
+
+#[test]
+fn a_fixed_point_cannot_be_dragged() {
+    let (s, c) = build(&dimensioned_rectangle());
+    let dragged = s.drag(&c[0][0], Vec3::new(3.0, 3.0, 0.0)).expect("solves");
+    assert!(near(position(&dragged, &c[0][0]), Vec3::ZERO, SOLVED));
+}
+
+#[test]
+fn a_line_tangent_to_a_circle_touches_it() {
+    let mut edits = line_edits(0, -5.0, 0.0, 5.0, 0.0);
+    edits.extend(circle_edits(3, 0.0, 3.0, 2.0));
+    edits.push(condition(G::HorizontalLine { line: created(2, 0) }));
+    edits.push(condition(G::Tangent {
+        curve_a: created(2, 0),
+        curve_b: created(4, 0),
+    }));
+    let (s, c) = build(&edits);
+    let circle = entity_id(&s, &c[4][0]);
+    let EntityGeometry::Circle(k) = &s.entity(circle).geometry else {
+        panic!("a circle");
+    };
+    let center = position(&s, &c[3][0]);
+    let y = position(&s, &c[0][0]).y;
+    assert!(((center.y - y) - k.radius).abs() < 1e-8);
+}
+
+#[test]
+fn an_arc_keeps_its_points_on_its_circle() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let a = point(&mut s, 2.0, 0.0);
+    let m = point(&mut s, 0.3, 1.5);
+    let b = point(&mut s, -1.8, 0.2);
+    arc(&mut s, c, a, m, b);
+    let (s, _) = s.edit(&[]).expect("solves");
+    let r = |p: SketchPointId| s.point(p).position.dist(s.point(c).position);
+    assert!((r(m) - r(a)).abs() < 1e-8 && (r(b) - r(a)).abs() < 1e-8);
+    assert!(
+        (s.point(m).position.dist(s.point(a).position) - s.point(m).position.dist(s.point(b).position)).abs() < 1e-8
+    );
+    assert_eq!(s.analysis().degrees_of_freedom, 5);
+}
+
+#[test]
+fn the_jacobian_matches_central_differences() {
+    let mut s = empty();
+    let p: Vec<SketchPointId> = [
+        (0.1, 0.2),
+        (3.3, 0.9),
+        (1.2, 2.7),
+        (4.1, 3.6),
+        (-1.0, 1.5),
+        (2.2, -1.4),
+        (0.7, 4.4),
+        (5.2, 1.1),
+        (-2.1, -0.6),
+        (1.9, 1.3),
+        (3.0, 3.0),
+        (-0.4, 2.9),
+    ]
+    .iter()
+    .map(|&(x, y)| point(&mut s, x, y))
+    .collect();
+    let l1 = line(&mut s, p[0], p[1]);
+    let l2 = line(&mut s, p[2], p[3]);
+    let l3 = line(&mut s, p[1], p[5]);
+    let k1 = circle(&mut s, p[4], 1.7);
+    let k2 = circle(&mut s, p[6], 0.8);
+    let a1 = arc(&mut s, p[7], p[1], p[9], p[8]);
+    let a2 = arc(&mut s, p[10], p[8], p[11], p[2]);
+    let constraints: Vec<Constraint<SketchPointId, EntityId>> = vec![
+        Constraint::Geometric(G::HorizontalLine { line: l1 }),
+        Constraint::Geometric(G::VerticalPoints { a: p[2], b: p[3] }),
+        Constraint::Geometric(G::Parallel { line_a: l1, line_b: l2 }),
+        Constraint::Geometric(G::Perpendicular { line_a: l2, line_b: l3 }),
+        Constraint::Geometric(G::Collinear { line_a: l1, line_b: l2 }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: l1,
+            curve_b: l2,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: l1,
+            curve_b: l3,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: l2,
+            curve_b: k1,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: l1,
+            curve_b: a1,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: k1,
+            curve_b: k2,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: k1,
+            curve_b: a1,
+        }),
+        Constraint::Geometric(G::Tangent {
+            curve_a: a1,
+            curve_b: a2,
+        }),
+        Constraint::Geometric(G::CurvatureContinuous {
+            curve_a: a1,
+            curve_b: a2,
+        }),
+        Constraint::Geometric(G::G3 {
+            curve_a: l1,
+            curve_b: l3,
+        }),
+        Constraint::Geometric(G::Concentric { a: k1, b: a2 }),
+        Constraint::Geometric(G::EqualLength { line_a: l1, line_b: l3 }),
+        Constraint::Geometric(G::EqualRadius { a: k2, b: a1 }),
+        Constraint::Geometric(G::Midpoint { point: p[9], line: l2 }),
+        Constraint::Geometric(G::Symmetric {
+            a: p[4],
+            b: p[6],
+            line: l3,
+        }),
+        Constraint::Geometric(G::PointOnCurve { point: p[3], curve: l1 }),
+        Constraint::Geometric(G::PointOnCurve { point: p[5], curve: k2 }),
+        Constraint::Geometric(G::PointOnCurve { point: p[0], curve: a2 }),
+        Constraint::Geometric(G::Fix { point: p[11] }),
+        Constraint::Value(V::PointPointDistance {
+            a: p[0],
+            b: p[7],
+            value: 2.0,
+        }),
+        Constraint::Value(V::PointLineDistance {
+            point: p[4],
+            line: l2,
+            value: 1.0,
+        }),
+        Constraint::Value(V::LineLineDistance {
+            line_a: l3,
+            line_b: l2,
+            value: 1.5,
+        }),
+        Constraint::Value(V::HorizontalDistance {
+            a: p[3],
+            b: p[8],
+            value: 1.0,
+        }),
+        Constraint::Value(V::VerticalDistance {
+            a: p[5],
+            b: p[6],
+            value: 2.0,
+        }),
+        Constraint::Value(V::Angle {
+            line_a: l1,
+            line_b: l2,
+            value: 0.4,
+        }),
+        Constraint::Value(V::Radius { circle: a1, value: 1.0 }),
+        Constraint::Value(V::Diameter { circle: k1, value: 3.0 }),
+        Constraint::Value(V::ArcAngle { arc: a1, value: 2.0 }),
+        Constraint::Value(V::ArcAngle { arc: a2, value: 1.0 }),
+    ];
+    for c in constraints {
+        constrain(&mut s, c);
+    }
+    let system = System::new(&s, &s);
+    let x = system.start();
+    let (_, j) = system.evaluate(&x);
+    let h = 1e-6;
+    for k in 0..system.unknowns() {
+        let shifted = |d: f64| {
+            let mut y = x.clone();
+            y[k] += d;
+            system.evaluate(&y).0
+        };
+        let (plus, minus): (Vector, Vector) = (shifted(h), shifted(-h));
+        for row in 0..system.rows() {
+            let numeric = (plus[row] - minus[row]) / (2.0 * h);
+            assert!(
+                (j[(row, k)] - numeric).abs() <= 1e-6 * (1.0 + numeric.abs()),
+                "row {row} ({:?}), unknown {k}: {} against {numeric}",
+                system.owner(row),
+                j[(row, k)]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failing_edit_leaves_the_batch_undone() {
+    let start = empty();
+    let mut edits = line_edits(0, 0.0, 0.0, 4.0, 0.0);
+    edits.push(dimension(V::Radius {
+        circle: created(2, 0),
+        value: 1.0,
+    }));
+    let error = start.edit(&edits).expect_err("a line has no radius");
+    assert_eq!(error, SketchError::WrongEntityKind(edits_name_of_first_line()));
+    assert_eq!(start.points().count(), 0);
+    let (s, c) = start.edit(&line_edits(0, 0.0, 0.0, 4.0, 0.0)).expect("solves");
+    assert_eq!(c[2][0].to_text(), "Sketch 1 / Line 1");
+    assert_eq!(s.entities().count(), 1);
+    let unknown = s.remove_entity(&Name::numbered(Some(s.name().clone()), pm_naming::Token::Line, 9));
+    assert!(matches!(unknown, Err(SketchError::Unknown(_))));
+}
+
+fn edits_name_of_first_line() -> Name {
+    Name::numbered(Some(empty().name().clone()), pm_naming::Token::Line, 1)
+}
+
+#[test]
+fn splitting_a_line_gives_two_collinear_pieces() {
+    let mut edits = line_edits(0, 0.0, 0.0, 10.0, 0.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.0, 0.0, 0.0),
+    });
+    edits.push(condition(G::PointOnCurve {
+        point: created(3, 0),
+        curve: created(2, 0),
+    }));
+    edits.push(condition(G::HorizontalLine { line: created(2, 0) }));
+    let (s, c) = build(&edits);
+    let (split, pieces) = s.split(&c[2][0], &c[3][0]).expect("splits");
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0].to_text(), "Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1›");
+    assert_eq!(pieces[1].root(), c[2][0]);
+    assert_eq!(split.entities().count(), 2);
+    assert!(split.object(&c[2][0]).is_err());
+    // The point on the line is an end of both pieces now, Horizontal went to the first, Collinear ties them.
+    let kinds: Vec<String> = split
+        .constraints()
+        .map(|(id, _)| format!("{:?}", split.named_constraint(id)))
+        .collect();
+    assert_eq!(kinds.len(), 2);
+    assert!(kinds[0].starts_with("Geometric(HorizontalLine"));
+    assert!(kinds[1].starts_with("Geometric(Collinear"));
+    assert_eq!(split.analysis().degrees_of_freedom, 4);
+    let not_on = s.split(&c[2][0], &c[0][0]);
+    assert!(matches!(not_on, Err(SketchError::Degenerate(_))));
+}
+
+#[test]
+fn splitting_an_arc_keeps_its_circle() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let a = point(&mut s, 1.0, 0.0);
+    let m = point(&mut s, 0.0, 1.0);
+    let b = point(&mut s, -1.0, 0.0);
+    let at = point(&mut s, pm_numerics::cos(1.0), pm_numerics::sin(1.0));
+    arc(&mut s, c, a, m, b);
+    let (s, _) = s.edit(&[]).expect("solves");
+    let arc_name = s.entities().next().expect("the arc").1.name.clone();
+    let (split, pieces) = s.split(&arc_name, &s.point(at).name).expect("splits");
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(split.entities().count(), 2);
+    // The old mid point is unused and gone; both pieces have new ones in their middle.
+    assert!(split.object(&s.point(m).name).is_err());
+    let lengths: Vec<f64> = split
+        .entities()
+        .map(|(id, _)| {
+            let curve = split.entity_curve(id).expect("valid").expect("a curve");
+            curve.t1 - curve.t0
+        })
+        .collect();
+    assert!((lengths[0] - 1.0).abs() < 1e-9 && (lengths[1] - (PI - 1.0)).abs() < 1e-9);
+    // Sharing centre and split point, the pieces need no tie.
+    assert_eq!(split.constraints().count(), 0);
+}
+
+#[test]
+fn trimming_removes_the_piece_at_the_pick() {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.extend(line_edits(12, 5.0, -2.0, 5.0, 7.0));
+    let (s, c) = build(&edits);
+    let trimmed = s.trim(&c[14][0], Vec3::new(5.0, -1.5, 0.0)).expect("trims");
+    assert_eq!(trimmed.entities().count(), 5);
+    let piece = trimmed.entities().last().expect("the piece").1.clone();
+    assert_eq!(piece.name.root(), c[14][0]);
+    let EntityGeometry::Line(l) = piece.geometry else {
+        panic!("a line piece");
+    };
+    assert!(near(trimmed.point(l.start).position, Vec3::new(5.0, 0.0, 0.0), 1e-9));
+    assert!(near(trimmed.point(l.end).position, Vec3::new(5.0, 7.0, 0.0), 1e-9));
+    // The old lower end is gone; the new end lies on the bottom line.
+    assert!(trimmed.object(&c[12][0]).is_err());
+    let last = trimmed.constraints().last().expect("a constraint").0;
+    assert!(format!("{:?}", trimmed.named_constraint(last)).starts_with("Geometric(PointOnCurve"));
+    let none = trimmed.trim(&c[4][0], Vec3::new(1.0, 0.0, 0.0));
+    assert!(none.is_ok(), "the bottom line is cut by the piece");
+}
+
+#[test]
+fn trimming_a_circle_leaves_an_arc() {
+    let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
+    edits.extend(line_edits(2, 0.0, -3.0, 0.0, 3.0));
+    let (s, c) = build(&edits);
+    let trimmed = s.trim(&c[1][0], Vec3::new(-2.0, 0.0, 0.0)).expect("trims");
+    let arc = trimmed
+        .entities()
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+        .expect("an arc")
+        .0;
+    let curve = trimmed.entity_curve(arc).expect("valid").expect("a curve");
+    assert!((curve.t1 - PI).abs() < 1e-9);
+    assert!(near(
+        pm_geometry::CurveEval::eval(&curve.curve, PI / 2.0),
+        Vec3::new(2.0, 0.0, 0.0),
+        1e-9
+    ));
+    let lonely = build(&circle_edits(0, 0.0, 0.0, 2.0));
+    assert_eq!(
+        lonely.0.trim(&lonely.1[1][0], Vec3::ZERO).err(),
+        Some(SketchError::NoIntersection(lonely.1[1][0].clone()))
+    );
+}
+
+#[test]
+fn extending_a_line_reaches_its_target() {
+    let mut edits = line_edits(0, 0.0, 0.0, 2.0, 0.0);
+    edits.extend(line_edits(3, 5.0, -1.0, 5.0, 1.0));
+    let (s, c) = build(&edits);
+    let extended = s.extend(&c[2][0], &c[1][0], &c[5][0]).expect("extends");
+    assert!(near(position(&extended, &c[1][0]), Vec3::new(5.0, 0.0, 0.0), 1e-9));
+    let backwards = s.extend(&c[2][0], &c[0][0], &c[5][0]);
+    assert_eq!(backwards.err(), Some(SketchError::NoIntersection(c[2][0].clone())));
+    let not_an_end = s.extend(&c[2][0], &c[3][0], &c[5][0]);
+    assert!(matches!(not_an_end, Err(SketchError::NotOnEntity { .. })));
+}
+
+#[test]
+fn merging_points_joins_lines_and_refuses_degenerate_ones() {
+    let mut edits = line_edits(0, 0.0, 0.0, 2.0, 0.0);
+    edits.extend(line_edits(3, 2.0, 0.0, 2.0, 3.0));
+    let (s, c) = build(&edits);
+    let merged = s.merge_points(&c[1][0], &c[3][0]).expect("merges");
+    assert_eq!(merged.points().count(), 3);
+    assert_eq!(
+        merged.entities_on_point(merged.point_id(&c[1][0]).expect("kept")).len(),
+        2
+    );
+    let degenerate = s.merge_points(&c[0][0], &c[1][0]);
+    assert_eq!(degenerate.err(), Some(SketchError::Degenerate(c[2][0].clone())));
+}
+
+#[test]
+fn removing_an_entity_removes_its_constraints_and_unused_points() {
+    let mut edits = line_edits(0, 0.0, 0.0, 2.0, 0.0);
+    edits.push(condition(G::HorizontalLine { line: created(2, 0) }));
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(9.0, 9.0, 0.0),
+    });
+    let (s, c) = build(&edits);
+    let removed = s.remove_entity(&c[2][0]).expect("removes");
+    assert_eq!(removed.entities().count(), 0);
+    assert_eq!(removed.constraints().count(), 0);
+    assert_eq!(removed.points().count(), 1);
+    assert!(removed.object(&c[4][0]).is_ok());
+    let constraint = s.remove_constraint(&c[3][0]).expect("removes");
+    assert_eq!(constraint.constraints().count(), 0);
+}
+
+#[test]
+fn constraints_check_the_kinds_of_their_entities() {
+    let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
+    edits.extend(line_edits(2, 3.0, 0.0, 5.0, 1.0));
+    let (s, c) = build(&edits);
+    let parallel = Constraint::Geometric(G::Parallel {
+        line_a: c[4][0].clone(),
+        line_b: c[1][0].clone(),
+    });
+    assert_eq!(
+        s.add_constraint(parallel).err(),
+        Some(SketchError::WrongEntityKind(c[1][0].clone()))
+    );
+    let g2 = Constraint::Geometric(G::CurvatureContinuous {
+        curve_a: c[4][0].clone(),
+        curve_b: c[4][0].clone(),
+    });
+    assert!(s.add_constraint(g2).is_ok(), "a line shares its ends with itself");
+    let point_as_entity = Constraint::Geometric(G::HorizontalLine { line: c[0][0].clone() });
+    assert_eq!(
+        s.add_constraint(point_as_entity).err(),
+        Some(SketchError::WrongEntityKind(c[0][0].clone()))
+    );
+    assert!(matches!(
+        s.set_value(&c[0][0], 1.0),
+        Err(SketchError::WrongEntityKind(_))
+    ));
+}
+
+#[test]
+fn solving_again_gives_the_same_bits() {
+    let (s, _) = halved_rectangle();
+    let again = s.solve().expect("solves");
+    for (id, p) in s.points() {
+        let q = again.point(id).position;
+        assert_eq!(
+            (q.x.to_bits(), q.y.to_bits()),
+            (p.position.x.to_bits(), p.position.y.to_bits())
+        );
+    }
+    let (first, c) = build(&dimensioned_rectangle());
+    let (second, _) = build(&dimensioned_rectangle());
+    let (p, q) = (position(&first, &c[2][0]), position(&second, &c[2][0]));
+    assert_eq!((p.x.to_bits(), p.y.to_bits()), (q.x.to_bits(), q.y.to_bits()));
+}
+
+#[test]
+fn trimming_the_middle_of_a_line_leaves_two_collinear_pieces() {
+    let mut edits = line_edits(0, 0.0, 0.0, 10.0, 0.0);
+    edits.extend(line_edits(3, 3.0, -1.0, 3.0, 1.0));
+    edits.extend(line_edits(6, 7.0, -1.0, 7.0, 1.0));
+    let (s, c) = build(&edits);
+    let (trimmed, created) = s
+        .edit(&[SketchEdit::Trim {
+            entity: named(&c[2][0]),
+            pick: Vec3::new(5.0, 0.2, 0.0),
+        }])
+        .expect("trims");
+    // Two pieces, two new ends, then PointOnCurve twice and Collinear.
+    assert_eq!(created[0].len(), 7);
+    assert!(created[0][..2].iter().all(|n| n.root() == c[2][0]));
+    let tie = trimmed.constraint_id(&created[0][6]).expect("a constraint");
+    assert!(format!("{:?}", trimmed.named_constraint(tie)).starts_with("Geometric(Collinear"));
+    assert!(near(
+        position(&trimmed, &created[0][2]),
+        Vec3::new(3.0, 0.0, 0.0),
+        SOLVED
+    ));
+    assert!(near(
+        position(&trimmed, &created[0][3]),
+        Vec3::new(7.0, 0.0, 0.0),
+        SOLVED
+    ));
+}
+
+#[test]
+fn extending_an_arc_grows_it_around_its_centre() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let a = point(&mut s, 1.0, 0.0);
+    let m = point(&mut s, pm_numerics::cos(0.5), pm_numerics::sin(0.5));
+    let b = point(&mut s, pm_numerics::cos(1.0), pm_numerics::sin(1.0));
+    arc(&mut s, c, a, m, b);
+    let p = point(&mut s, -2.0, 0.5);
+    let q = point(&mut s, 2.0, 0.5);
+    line(&mut s, p, q);
+    let (s, _) = s.edit(&[]).expect("solves");
+    let names: Vec<Name> = s.entities().map(|(_, e)| e.name.clone()).collect();
+    let end = s.point(b).name.clone();
+    let extended = s.extend(&names[0], &end, &names[1]).expect("extends");
+    // Past 1 rad, the arc meets y = 0.5 first at π − asin(0.5).
+    let reached = position(&extended, &end);
+    assert!(near(reached, Vec3::new(-pm_numerics::sqrt(0.75), 0.5, 0.0), SOLVED));
+    let curve = extended
+        .entity_curve(entity_id(&extended, &names[0]))
+        .expect("valid")
+        .expect("a curve");
+    assert!((curve.t1 - (PI - pm_numerics::asin(0.5))).abs() < SOLVED);
+}
+
+#[test]
+fn an_impossible_triangle_does_not_solve() {
+    let mut edits = line_edits(0, 0.0, 0.0, 4.0, 0.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(2.0, 1.0, 0.0),
+    });
+    for (a, b, value) in [(0, 1, 5.0), (1, 3, 1.0), (3, 0, 1.0)] {
+        edits.push(dimension(V::PointPointDistance {
+            a: created(a, 0),
+            b: created(b, 0),
+            value,
+        }));
+    }
+    let error = empty()
+        .edit(&edits)
+        .expect_err("the sides break the triangle inequality");
+    assert!(matches!(
+        error,
+        SketchError::NotConverged(Some(_)) | SketchError::Overconstrained(_)
+    ));
+}

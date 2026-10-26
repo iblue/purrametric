@@ -1,0 +1,46 @@
+//! How an operation on a sketch fails.
+
+use pm_naming::Name;
+
+/// Why an edit, a solve, `regions` or `profiles` failed. A failure, not a bug: the application shows it and the
+/// sketch stays as it was.
+///
+/// Only the variants of planar sketches with lines, circles and arcs are present; the errors of spatial sketches
+/// (`PlanarOnly`, `SpatialOnly`) and of splines (`InvalidSpline`) come with them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SketchError {
+    /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name.
+    Overconstrained(Vec<Name>),
+    /// The solver found no solution. The constraint with the largest residual at the end; empty if the sketch has no
+    /// constraint.
+    NotConverged(Option<Name>),
+    /// The name denotes no object of this sketch.
+    Unknown(Name),
+    /// The object has not the class or kind the constraint or the operation needs, e.g. a circle for `Parallel`, a
+    /// point where an entity is needed, or a geometric constraint where a dimension is needed.
+    WrongEntityKind(Name),
+    /// The operation made the entity degenerate (e.g. `merge_points` with both ends of a line), or the entity gives
+    /// no valid curve at its solved position (a length or a radius below the linear resolution).
+    Degenerate(Name),
+    /// `split`: the point does not lie on the entity.
+    NotOnEntity {
+        /// The point.
+        point: Name,
+        /// The entity.
+        entity: Name,
+    },
+    /// `trim` and `extend`: no intersection with another entity or with the target.
+    NoIntersection(Name),
+    /// `regions` and `trim`: the intersection of two entities did not converge, or they touch at a node to second
+    /// order without being recognised as lying on each other.
+    IntersectionFailed {
+        /// The first entity.
+        a: Name,
+        /// The second entity.
+        b: Name,
+    },
+    /// `regions`: end and intersection points lie so close that they are neither one point nor apart. Sorted.
+    Crowded(Vec<Name>),
+    /// `profiles`: a piece of the boundary is shorter than the minimum size. The entities of the short pieces, sorted.
+    BelowMinimumSize(Vec<Name>),
+}

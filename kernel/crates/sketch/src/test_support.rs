@@ -1,0 +1,223 @@
+//! Helpers for the tests: sketches built directly (without solving) and through batches of edits.
+
+use pm_geometry::Frame;
+use pm_naming::{Name, Token};
+use pm_numerics::Vec3;
+
+use crate::id::SketchObject;
+
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::edit::{SketchEdit, SketchRef};
+use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::sketch::Sketch;
+
+/// The ground plane z = 0 of the world.
+pub(crate) fn ground() -> Frame {
+    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+}
+
+/// Sketch 1.
+pub(crate) fn sketch_name() -> Name {
+    Name::numbered(None, Token::Sketch, 1)
+}
+
+/// An empty Sketch 1 on the ground plane.
+pub(crate) fn empty() -> Sketch {
+    Sketch::new(sketch_name(), ground())
+}
+
+/// A point at (x, y), without solving.
+pub(crate) fn point(s: &mut Sketch, x: f64, y: f64) -> SketchPointId {
+    s.insert_point(Vec3::new(x, y, 0.0)).0
+}
+
+/// An entity, without solving.
+pub(crate) fn entity(s: &mut Sketch, geometry: EntityGeometry<SketchPointId>) -> EntityId {
+    let name = s.new_entity_name(geometry.token());
+    s.insert_entity(name, geometry, false)
+}
+
+/// A line, without solving.
+pub(crate) fn line(s: &mut Sketch, start: SketchPointId, end: SketchPointId) -> EntityId {
+    entity(s, EntityGeometry::Line(LineEntity { start, end }))
+}
+
+/// A circle, without solving.
+pub(crate) fn circle(s: &mut Sketch, center: SketchPointId, radius: f64) -> EntityId {
+    entity(s, EntityGeometry::Circle(CircleEntity { center, radius }))
+}
+
+/// An arc, without solving.
+pub(crate) fn arc(
+    s: &mut Sketch,
+    center: SketchPointId,
+    start: SketchPointId,
+    mid: SketchPointId,
+    end: SketchPointId,
+) -> EntityId {
+    entity(
+        s,
+        EntityGeometry::Arc(ArcEntity {
+            center,
+            start,
+            mid,
+            end,
+        }),
+    )
+}
+
+/// A constraint, without checking or solving.
+pub(crate) fn constrain(s: &mut Sketch, c: Constraint<SketchPointId, EntityId>) -> ConstraintId {
+    s.insert_constraint(c).0
+}
+
+/// A reference to the `index`-th object edit `edit` of the batch creates.
+pub(crate) fn created(edit: usize, index: usize) -> SketchRef {
+    SketchRef::Created { edit, index }
+}
+
+/// A reference by name.
+pub(crate) fn named(name: &Name) -> SketchRef {
+    SketchRef::Name(name.clone())
+}
+
+/// The edits of an axis-parallel rectangle from (x0, y0) to (x1, y1) as the rectangle tool makes it: four points
+/// (edits 0–3, counterclockwise from the lower left), four lines (edits 4–7: bottom, right, top, left), two
+/// horizontal and two vertical constraints (edits 8–11).
+pub(crate) fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<SketchEdit> {
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..4 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i, 0),
+                end: created((i + 1) % 4, 0),
+            }),
+            construction: false,
+        });
+    }
+    for (line, horizontal) in [(4, true), (5, false), (6, true), (7, false)] {
+        let line = created(line, 0);
+        let constraint = if horizontal {
+            GeometricConstraint::HorizontalLine { line }
+        } else {
+            GeometricConstraint::VerticalLine { line }
+        };
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(constraint),
+        });
+    }
+    edits
+}
+
+/// The edits of a circle around (x, y): its centre (edit 0) and the circle (edit 1), offset by `first`, the index of
+/// the first of these edits in the batch.
+pub(crate) fn circle_edits(first: usize, x: f64, y: f64, radius: f64) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(first, 0),
+                radius,
+            }),
+            construction: false,
+        },
+    ]
+}
+
+/// The edits of a line from (x0, y0) to (x1, y1): two points and the line, offset by `first`.
+pub(crate) fn line_edits(first: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(x0, y0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(x1, y1, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(first, 0),
+                end: created(first + 1, 0),
+            }),
+            construction: false,
+        },
+    ]
+}
+
+/// A dimension edit.
+pub(crate) fn dimension(constraint: ValueConstraint<SketchRef, SketchRef>) -> SketchEdit {
+    SketchEdit::AddConstraint {
+        constraint: Constraint::Value(constraint),
+    }
+}
+
+/// A geometric constraint edit.
+pub(crate) fn condition(constraint: GeometricConstraint<SketchRef, SketchRef>) -> SketchEdit {
+    SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(constraint),
+    }
+}
+
+/// How exactly a solved sketch meets its dimensions in these tests: the solver stops below the sketch target in every
+/// residual, which leaves the positions a few times that apart from the exact solution.
+pub(crate) const SOLVED: f64 = 1e-7;
+
+/// Applies a batch to an empty sketch.
+pub(crate) fn build(edits: &[SketchEdit]) -> (Sketch, Vec<Vec<Name>>) {
+    empty().edit(edits).expect("the batch applies and solves")
+}
+
+pub(crate) fn position(s: &Sketch, name: &Name) -> Vec3 {
+    let Ok(SketchObject::Point(p)) = s.object(name) else {
+        panic!("{} is a point", name.to_text());
+    };
+    s.point(p).position
+}
+
+pub(crate) fn entity_id(s: &Sketch, name: &Name) -> EntityId {
+    let Ok(SketchObject::Entity(e)) = s.object(name) else {
+        panic!("{} is an entity", name.to_text());
+    };
+    e
+}
+
+pub(crate) fn near(a: Vec3, b: Vec3, tol: f64) -> bool {
+    a.dist(b) <= tol
+}
+
+/// A rectangle from (0, 0) to (10, 5) with its lower left corner fixed and width 20, height 8.
+pub(crate) fn dimensioned_rectangle() -> Vec<SketchEdit> {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.push(condition(GeometricConstraint::Fix { point: created(0, 0) }));
+    edits.push(dimension(ValueConstraint::HorizontalDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 20.0,
+    }));
+    edits.push(dimension(ValueConstraint::VerticalDistance {
+        a: created(0, 0),
+        b: created(3, 0),
+        value: 8.0,
+    }));
+    edits
+}
+
+/// A rectangle with a dimensioned width and a vertical line across it.
+pub(crate) fn halved_rectangle() -> (Sketch, Vec<Vec<Name>>) {
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(line_edits(12, 5.0, -1.0, 5.0, 7.0));
+    edits.push(dimension(ValueConstraint::HorizontalDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 10.0,
+    }));
+    build(&edits)
+}

@@ -1,0 +1,437 @@
+//! The sketch: its data, the index of its names, reading access, and the low-level changes the editing methods are
+//! built from.
+
+use pm_arena::{Arena, PersistentMap};
+use pm_geometry::Frame;
+use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
+use pm_numerics::Vec3;
+
+use crate::analysis::SketchAnalysis;
+use crate::constraint::{Constraint, SketchConstraint};
+use crate::entity::{Entity, EntityGeometry, SketchPoint};
+use crate::error::SketchError;
+use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
+
+/// A planar sketch: points, entities and constraints in the plane z = 0 of a coordinate system.
+///
+/// A sketch is never changed: every editing method changes, solves and analyses in one step and returns a new sketch
+/// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
+///
+/// Invariants: every point has z exactly 0; entities that meet share the same point; every name in `index` denotes a
+/// living object with this name, and every object is in `index`; the stored coordinates and radii are the result of
+/// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
+/// [`Sketch::new`] and kept by the editing methods, which solve after every change and, except `drag`, analyse.
+///
+/// Deviation: there is no field `planar`, because spatial sketches do not exist yet; every sketch is planar. The
+/// counter of pieces after split and trim is a field of its own instead of a slot of `counters`: the slots of
+/// `counters` are tokens, which are part of the format of names, and a piece is no kind of named object.
+///
+/// # Cost
+/// About 300 bytes inline; on the heap 32 bytes per point, about 100 per entity, 40 per constraint and an entry of
+/// the index per object, in nodes shared between versions.
+#[derive(Clone, Debug)]
+pub struct Sketch {
+    name: Name,
+    counters: NameCounters,
+    next_piece: u32,
+    frame: Frame,
+    points: Arena<SketchPointId, SketchPoint>,
+    entities: Arena<EntityId, Entity>,
+    constraints: Arena<ConstraintId, SketchConstraint>,
+    index: PersistentMap<Name, SketchObject>,
+    analysis: SketchAnalysis,
+}
+
+impl Sketch {
+    /// An empty planar sketch with the name of its feature (e.g. Sketch 1) and its coordinate system. Fills a gap: the
+    /// sketch feature creates its sketch empty before the user draws.
+    ///
+    /// # Preconditions
+    /// `frame` is right-handed: z is the normal of the plane, x and y the axes of the sketch.
+    pub fn new(name: Name, frame: Frame) -> Sketch {
+        assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
+        Sketch {
+            name,
+            counters: NameCounters::new(),
+            next_piece: FIRST_NUMBER,
+            frame,
+            points: Arena::new(),
+            entities: Arena::new(),
+            constraints: Arena::new(),
+            index: PersistentMap::new(),
+            analysis: SketchAnalysis::default(),
+        }
+    }
+
+    /// The same sketch in another coordinate system. Fills a gap: the sketch feature determines the frame from its
+    /// plane at every regeneration and hands it to the sketch. The coordinates are those of the sketch and do not
+    /// change, so nothing needs solving.
+    ///
+    /// # Preconditions
+    /// `frame` is right-handed.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn with_frame(&self, frame: Frame) -> Sketch {
+        assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
+        Sketch { frame, ..self.clone() }
+    }
+
+    /// The name of the sketch feature, e.g. Sketch 1; the base of every name in the sketch.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The coordinate system: origin and axes of the sketch in space.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The result of the last analysis.
+    pub fn analysis(&self) -> &SketchAnalysis {
+        &self.analysis
+    }
+
+    /// Every point, ascending by ID (the order of creation).
+    pub fn points(&self) -> impl Iterator<Item = (SketchPointId, &SketchPoint)> + '_ {
+        self.points.iter()
+    }
+
+    /// Every entity, ascending by ID.
+    pub fn entities(&self) -> impl Iterator<Item = (EntityId, &Entity)> + '_ {
+        self.entities.iter()
+    }
+
+    /// Every constraint, ascending by ID.
+    pub fn constraints(&self) -> impl Iterator<Item = (ConstraintId, &SketchConstraint)> + '_ {
+        self.constraints.iter()
+    }
+
+    /// The point with this ID.
+    ///
+    /// # Preconditions
+    /// The point exists in this sketch.
+    pub fn point(&self, id: SketchPointId) -> &SketchPoint {
+        self.points.get(id)
+    }
+
+    /// The entity with this ID.
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    pub fn entity(&self, id: EntityId) -> &Entity {
+        self.entities.get(id)
+    }
+
+    /// The constraint with this ID.
+    ///
+    /// # Preconditions
+    /// The constraint exists in this sketch.
+    pub fn constraint(&self, id: ConstraintId) -> &SketchConstraint {
+        self.constraints.get(id)
+    }
+
+    /// What the name denotes in this sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] if it denotes no object of this sketch.
+    ///
+    /// # Cost
+    /// One lookup in the index.
+    pub fn object(&self, name: &Name) -> Result<SketchObject, SketchError> {
+        self.index
+            .get(name)
+            .copied()
+            .ok_or_else(|| SketchError::Unknown(name.clone()))
+    }
+
+    /// The geometry of an entity with the names of its points, as the interface shows it.
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    pub fn named_geometry(&self, id: EntityId) -> EntityGeometry<Name> {
+        self.entity(id).geometry.map(|&p| self.point(p).name.clone())
+    }
+
+    /// A constraint with the names of its points and entities, as the interface shows it.
+    ///
+    /// # Preconditions
+    /// The constraint exists in this sketch.
+    pub fn named_constraint(&self, id: ConstraintId) -> Constraint<Name, Name> {
+        self.constraint(id)
+            .constraint
+            .map(|&p| self.point(p).name.clone(), |&e| self.entity(e).name.clone())
+    }
+
+    /// The point a name denotes.
+    pub(crate) fn point_id(&self, name: &Name) -> Result<SketchPointId, SketchError> {
+        match self.object(name)? {
+            SketchObject::Point(id) => Ok(id),
+            SketchObject::Entity(_) | SketchObject::Constraint(_) => Err(SketchError::WrongEntityKind(name.clone())),
+        }
+    }
+
+    /// The entity a name denotes.
+    pub(crate) fn entity_id(&self, name: &Name) -> Result<EntityId, SketchError> {
+        match self.object(name)? {
+            SketchObject::Entity(id) => Ok(id),
+            SketchObject::Point(_) | SketchObject::Constraint(_) => Err(SketchError::WrongEntityKind(name.clone())),
+        }
+    }
+
+    /// The constraint a name denotes.
+    pub(crate) fn constraint_id(&self, name: &Name) -> Result<ConstraintId, SketchError> {
+        match self.object(name)? {
+            SketchObject::Constraint(id) => Ok(id),
+            SketchObject::Point(_) | SketchObject::Entity(_) => Err(SketchError::WrongEntityKind(name.clone())),
+        }
+    }
+
+    /// Replaces the analysis, after a structural change was solved.
+    pub(crate) fn set_analysis(&mut self, analysis: SketchAnalysis) {
+        self.analysis = analysis;
+    }
+
+    /// Appends a point at `position` (its z discarded: the plane of the sketch is z = 0) with the next number of
+    /// points.
+    pub(crate) fn insert_point(&mut self, position: Vec3) -> (SketchPointId, Name) {
+        let name = Name::numbered(
+            Some(self.name.clone()),
+            Token::SketchPoint,
+            self.counters.next(Token::SketchPoint),
+        );
+        let id = self.points.insert(SketchPoint {
+            name: name.clone(),
+            position: in_plane(position),
+        });
+        self.index.set(name.clone(), SketchObject::Point(id));
+        (id, name)
+    }
+
+    /// The name of a new entity of this kind: the sketch, the kind and the next number of the kind.
+    pub(crate) fn new_entity_name(&mut self, kind: Token) -> Name {
+        Name::numbered(Some(self.name.clone()), kind, self.counters.next(kind))
+    }
+
+    /// The name of a piece of `original` after a split or trim: the original with a link `Piece` in this sketch and
+    /// the next number of pieces, stored so that it does not depend on the geometry.
+    pub(crate) fn piece_name(&mut self, original: &Name) -> Name {
+        let number = self.next_piece;
+        self.next_piece = number
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("the numbers of pieces of a sketch are exhausted"));
+        Name::linked(
+            original.clone(),
+            Link {
+                kind: LinkKind::Piece,
+                feature: self.name.clone(),
+                key: Key {
+                    evidence: Evidence::Stored(vec![number]),
+                    rank: NO_RANK,
+                    ambiguous: false,
+                },
+                group: None,
+            },
+        )
+    }
+
+    /// Appends an entity with this name.
+    ///
+    /// # Preconditions
+    /// The name is new in the sketch, and the entity's invariant holds.
+    pub(crate) fn insert_entity(
+        &mut self,
+        name: Name,
+        geometry: EntityGeometry<SketchPointId>,
+        construction: bool,
+    ) -> EntityId {
+        assert!(
+            !self.index.contains_key(&name),
+            "the name {name:?} is new in the sketch"
+        );
+        let id = self.entities.insert(Entity {
+            name: name.clone(),
+            geometry,
+            construction,
+        });
+        self.index.set(name, SketchObject::Entity(id));
+        id
+    }
+
+    /// Appends a constraint with the next number of constraints.
+    pub(crate) fn insert_constraint(
+        &mut self,
+        constraint: Constraint<SketchPointId, EntityId>,
+    ) -> (ConstraintId, Name) {
+        let name = Name::numbered(
+            Some(self.name.clone()),
+            Token::Constraint,
+            self.counters.next(Token::Constraint),
+        );
+        let id = self.constraints.insert(SketchConstraint {
+            name: name.clone(),
+            constraint,
+        });
+        self.index.set(name.clone(), SketchObject::Constraint(id));
+        (id, name)
+    }
+
+    /// Moves a point (its z discarded).
+    pub(crate) fn set_position(&mut self, id: SketchPointId, position: Vec3) {
+        self.points.get_mut(id).position = in_plane(position);
+    }
+
+    /// Replaces the radius of a circle.
+    ///
+    /// # Preconditions
+    /// The entity is a circle.
+    pub(crate) fn set_radius(&mut self, id: EntityId, radius: f64) {
+        match &mut self.entities.get_mut(id).geometry {
+            EntityGeometry::Circle(c) => c.radius = radius,
+            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Arc(_) => {
+                panic!("only a circle has a radius of its own")
+            }
+        }
+    }
+
+    /// Replaces the geometry of an entity, keeping its name.
+    pub(crate) fn set_geometry(&mut self, id: EntityId, geometry: EntityGeometry<SketchPointId>) {
+        self.entities.get_mut(id).geometry = geometry;
+    }
+
+    /// Replaces the condition of a constraint, keeping its name.
+    pub(crate) fn set_constraint(&mut self, id: ConstraintId, constraint: Constraint<SketchPointId, EntityId>) {
+        self.constraints.get_mut(id).constraint = constraint;
+    }
+
+    /// Removes a point with its name.
+    pub(crate) fn remove_point(&mut self, id: SketchPointId) {
+        let point = self.points.remove(id);
+        self.index.remove(&point.name);
+    }
+
+    /// Removes an entity with its name (not its constraints and points).
+    pub(crate) fn remove_entity_only(&mut self, id: EntityId) {
+        let entity = self.entities.remove(id);
+        self.index.remove(&entity.name);
+    }
+
+    /// Removes a constraint with its name.
+    pub(crate) fn delete_constraint(&mut self, id: ConstraintId) {
+        let constraint = self.constraints.remove(id);
+        self.index.remove(&constraint.name);
+    }
+
+    /// The constraints that refer to the entity, ascending by ID.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn constraints_on_entity(&self, entity: EntityId) -> Vec<ConstraintId> {
+        self.constraints
+            .iter()
+            .filter(|(_, c)| c.constraint.entities().contains(&entity))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The entities that refer to the point, ascending by ID.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(crate) fn entities_on_point(&self, point: SketchPointId) -> Vec<EntityId> {
+        self.entities
+            .iter()
+            .filter(|(_, e)| e.geometry.points().contains(&point))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The constraints that refer to the point, ascending by ID.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn constraints_on_point(&self, point: SketchPointId) -> Vec<ConstraintId> {
+        self.constraints
+            .iter()
+            .filter(|(_, c)| c.constraint.points().contains(&point))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Removes those of `candidates` that no entity and no constraint refers to any more, e.g. the ends of a deleted
+    /// line. A point the user created on its own is never a candidate.
+    ///
+    /// # Cost
+    /// O(candidates · (entities + constraints)).
+    pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
+        for &p in candidates {
+            if self.points.try_get(p).is_some()
+                && self.entities_on_point(p).is_empty()
+                && self.constraints_on_point(p).is_empty()
+            {
+                self.remove_point(p);
+            }
+        }
+    }
+
+    /// True if the point exists in this sketch.
+    pub(crate) fn has_point(&self, id: SketchPointId) -> bool {
+        self.points.try_get(id).is_some()
+    }
+}
+
+/// The point in the plane of the sketch: z discarded.
+pub(crate) fn in_plane(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::LineEntity;
+    use crate::test_support::ground;
+
+    #[test]
+    fn names_are_numbered_per_kind_and_indexed() {
+        let mut s = Sketch::new(Name::numbered(None, Token::Sketch, 1), ground());
+        let (a, na) = s.insert_point(Vec3::new(1.0, 2.0, 3.0));
+        let (b, nb) = s.insert_point(Vec3::ZERO);
+        assert_eq!(s.point(a).position, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(na.to_text(), "Sketch 1 / SketchPoint 1");
+        assert_eq!(nb.to_text(), "Sketch 1 / SketchPoint 2");
+        let line = s.new_entity_name(Token::Line);
+        let l = s.insert_entity(
+            line.clone(),
+            EntityGeometry::Line(LineEntity { start: a, end: b }),
+            false,
+        );
+        assert_eq!(s.object(&line), Ok(SketchObject::Entity(l)));
+        assert_eq!(s.point_id(&na), Ok(a));
+        assert_eq!(s.entity_id(&na), Err(SketchError::WrongEntityKind(na.clone())));
+        assert_eq!(s.entities_on_point(a), vec![l]);
+        assert_eq!(
+            s.named_geometry(l),
+            EntityGeometry::Line(LineEntity {
+                start: na.clone(),
+                end: nb.clone()
+            })
+        );
+        let piece = s.piece_name(&line);
+        assert_eq!(piece.root(), line);
+        assert_eq!(piece.to_text(), "Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1›");
+        s.remove_entity_only(l);
+        s.remove_unused(&[a, b]);
+        assert!(!s.has_point(a) && !s.has_point(b));
+        assert_eq!(s.object(&na), Err(SketchError::Unknown(na)));
+    }
+
+    #[test]
+    fn a_new_frame_keeps_the_coordinates() {
+        let mut s = Sketch::new(Name::numbered(None, Token::Sketch, 1), ground());
+        let (a, _) = s.insert_point(Vec3::new(1.0, 2.0, 0.0));
+        let other = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let moved = s.with_frame(other);
+        assert_eq!(moved.frame(), &other);
+        assert_eq!(moved.point(a).position, s.point(a).position);
+    }
+}

@@ -112,6 +112,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-sketch"
+version = "0.1.0"
+dependencies = [
+ "pm-arena",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-trace"
 version = "0.1.0"
 

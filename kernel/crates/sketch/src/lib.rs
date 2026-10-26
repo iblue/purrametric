@@ -1,0 +1,89 @@
+//! Sketches: points, entities and constraints in a plane, the solver that satisfies the constraints, and the regions
+//! and profiles the entities bound.
+//!
+//! The sketch depends only on what it needs (geometric algorithms, geometry, numerics, names, arena, trace), not on
+//! topology or any layer above, so it can be compiled on its own and run e.g. as WebAssembly in the front end while
+//! the rest of the kernel runs in the back end.
+//!
+//! # Model
+//!
+//! A [`Sketch`] is an immutable value: a coordinate system (its [`Frame`](pm_geometry::Frame), handed over by the
+//! sketch feature), points with coordinates, entities that refer to points instead of storing coordinates, and
+//! constraints. Two entities that meet share the same point; there is no constraint "point on point". The solved
+//! coordinates and radii are both the result of the last solve and the start values of the next one, so that the
+//! solver picks the solution nearest to what the user sees.
+//!
+//! Every sketch is planar: its points lie in the plane z = 0 of its frame, and z is never an unknown. Spatial
+//! sketches, ellipses and splines do not exist yet; their entities, constraints and errors are absent, not half
+//! present.
+//!
+//! # Interface
+//!
+//! Objects live in arenas under internal IDs; to the outside every point, entity, constraint and region has a
+//! [`Name`](pm_naming::Name). Editing takes names and returns names. Every edit changes, solves and (except dragging)
+//! analyses in one step and returns a new sketch or an error; the old sketch stays as it was, a half-changed sketch
+//! does not exist. Edits arrive in batches ([`Sketch::edit`]) that apply completely or not at all.
+//!
+//! # Determinism
+//!
+//! The solver is deterministic: the same input (including the start values) and the same version give bit-identical
+//! results on every platform. Unknowns, equations and every list are in the order of the IDs, which is the order in
+//! which the objects were created; nothing iterates a hash map and nothing runs in threads.
+
+mod analysis;
+mod constraint;
+mod curve;
+mod cut;
+mod edit;
+mod entity;
+mod error;
+mod history;
+mod id;
+mod quantity;
+mod sketch;
+mod solve;
+mod system;
+
+#[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
+mod sketch_tests;
+
+pub use analysis::SketchAnalysis;
+pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
+pub use curve::EntityCurve;
+pub use edit::{SketchEdit, SketchRef};
+pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, SketchPoint};
+pub use error::SketchError;
+pub use history::SketchHistory;
+pub use id::{ConstraintId, EntityId, SketchObject, SketchPointId};
+pub use sketch::Sketch;
+
+use pm_numerics::{SKETCH_RESOLUTION, SKETCH_TARGET};
+
+/// Weight of the coordinates of a dragged point in the solver; every other unknown has the weight 1.
+///
+/// The solver takes the step of smallest weighted norm, so a heavy unknown moves little and the rest of the sketch
+/// follows the dragged point instead of pulling it back. 10⁴ moves the dragged point by about 10⁻⁴ of what a free
+/// point would move, below what a user sees, while the system stays well conditioned (the weights enter the matrix of
+/// the step as their inverses, so 10⁴ costs four of the sixteen digits of `f64`).
+pub const DRAG_WEIGHT: f64 = 1e4;
+
+/// Guard added to every length that a residual or a derivative divides by, in mm, so that the division stays finite
+/// when points coincide.
+///
+/// 10⁻⁴ times the sketch target: far below every length that matters for the solution, so it changes no residual
+/// noticeably (relative change below 10⁻⁸ for lengths above the linear resolution). Depends on the sketch target.
+pub const LENGTH_GUARD: f64 = 1e-4 * SKETCH_TARGET;
+
+/// Relative size below which a pivot of the QR decomposition of the Jacobian, or a component of a direction of its
+/// null space, counts as zero in the analysis.
+///
+/// The residuals are lengths and the unknowns are lengths, so the Jacobian is dimensionless. At a solved sketch the
+/// residuals are at most the sketch resolution, and rows that are dependent at the exact solution differ by about the
+/// residual per millimetre of lever; a smaller threshold would count redundant constraints as independent only
+/// because the solution is not exact. The sketch resolution per millimetre is that bound; genuine pivots of sketches
+/// whose sizes lie between the minimum feature size and metres are orders of magnitude larger. Depends on the sketch
+/// resolution.
+pub const ANALYSIS_RATIO: f64 = SKETCH_RESOLUTION;

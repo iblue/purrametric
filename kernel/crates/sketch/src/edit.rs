@@ -1,0 +1,490 @@
+//! Editing a sketch: batches of edits that change, solve once and analyse once, and the single editing methods built
+//! on them.
+//!
+//! A sketch is never changed. [`Sketch::edit`] applies a batch to a copy (O(1), the arenas share their parts), solves
+//! and analyses, and returns the new sketch or the first error; the sketch it was called on stays as it was, a
+//! half-changed sketch does not exist. Only because every edit also solves can it find that the result is no longer
+//! solvable. A batch is one step for the user (a rectangle is one batch of points, lines and constraints); later edits
+//! of a batch refer to objects earlier ones create through [`SketchRef::Created`].
+//!
+//! Every single method (`add_point`, `split`, …) is a batch of one edit, so there is one way of editing, not two.
+
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+
+use crate::analysis::analyze;
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::entity::EntityGeometry;
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::Sketch;
+use crate::solve::{Diagnosis, solve};
+
+/// A reference to an object of the sketch in an edit: an existing name, or an object an earlier edit of the same
+/// batch creates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SketchRef {
+    /// An object by its name; one an earlier edit of the batch created may also be named.
+    Name(Name),
+    /// The `index`-th object that edit `edit` of the batch creates, both counted from 0, in the order the edit
+    /// returns its names (see [`SketchEdit`]).
+    Created {
+        /// The edit in the batch; it comes earlier.
+        edit: usize,
+        /// The object among those the edit creates.
+        index: usize,
+    },
+}
+
+/// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
+/// `Split` and `Trim` the pieces in the order along the entity, then the new points, then the new constraints;
+/// `Extend` the constraint that keeps the new end on the target; the others nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SketchEdit {
+    /// A new point; its z is discarded.
+    AddPoint {
+        /// Where, in the coordinates of the sketch.
+        position: Vec3,
+    },
+    /// A new entity on existing points, named after the sketch, its kind and the next number of its kind (e.g.
+    /// Sketch 1 / Line 4).
+    AddEntity {
+        /// The kind and the points.
+        geometry: EntityGeometry<SketchRef>,
+        /// Construction geometry: solved, but part of no region.
+        construction: bool,
+    },
+    /// A new constraint (e.g. Sketch 1 / Constraint 12), after checking that its entities have the kinds it needs.
+    AddConstraint {
+        /// The condition.
+        constraint: Constraint<SketchRef, SketchRef>,
+    },
+    /// Delete a constraint.
+    RemoveConstraint {
+        /// The constraint.
+        constraint: SketchRef,
+    },
+    /// Delete an entity, every constraint that uses it, and those of its points nothing else uses afterwards.
+    RemoveEntity {
+        /// The entity.
+        entity: SketchRef,
+    },
+    /// Replace `remove` by `keep` everywhere and delete `remove`.
+    MergePoints {
+        /// The point that stays.
+        keep: SketchRef,
+        /// The point that goes.
+        remove: SketchRef,
+    },
+    /// Split a line or an arc at a point on it into two pieces.
+    Split {
+        /// The entity.
+        entity: SketchRef,
+        /// The point, which lies on the entity.
+        at: SketchRef,
+    },
+    /// Cut an entity at its intersections with every other entity and delete the piece nearest to `pick`.
+    Trim {
+        /// The entity.
+        entity: SketchRef,
+        /// Where the user picked, in the coordinates of the sketch; z is discarded.
+        pick: Vec3,
+    },
+    /// Extend a line or an arc at one end up to its nearest intersection with `target`.
+    Extend {
+        /// The entity.
+        entity: SketchRef,
+        /// The end point of the entity that moves.
+        end: SketchRef,
+        /// The entity it extends to.
+        target: SketchRef,
+    },
+    /// Change the value of a dimension; the constraint keeps its name. Fills a gap: editing a dimension is the most
+    /// frequent change of a sketch, and deleting and adding the constraint would give it a new name.
+    SetValue {
+        /// The dimension.
+        constraint: SketchRef,
+        /// The new value, valid for the dimension (see [`Constraint::assert_valid_value`]).
+        value: f64,
+    },
+}
+
+impl Sketch {
+    /// Applies a batch of edits in their order, then solves once and analyses once. Returns the new sketch and, per
+    /// edit, the names it created (see [`SketchEdit`]). With no edits, solves and analyses the sketch as it is, e.g.
+    /// at the end of a drag.
+    ///
+    /// # Preconditions
+    /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
+    /// and values are finite and values valid for their dimension.
+    ///
+    /// # Errors
+    /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
+    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error.
+    ///
+    /// # Cost
+    /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
+    /// O(m · n²).
+    pub fn edit(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        let mut work = self.clone();
+        let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let names = work.apply(edit, &created)?;
+            created.push(names);
+        }
+        let solved = solve(&work, self, None, Diagnosis::Conflicts)?;
+        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
+        let mut sketch = solved.sketch;
+        sketch.set_analysis(analysis);
+        Ok((sketch, created))
+    }
+
+    /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
+    ///
+    /// # Errors
+    /// Those of the solve (see [`Sketch::edit`]).
+    pub fn add_point(&self, position: Vec3) -> Result<(Sketch, Name), SketchError> {
+        self.single(SketchEdit::AddPoint { position })
+    }
+
+    /// Adds an entity on existing points. It is named after the sketch, its kind and the next number of its kind,
+    /// e.g. Sketch 1 / Line 4.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no point of the sketch;
+    /// [`SketchError::Degenerate`] if points that must differ are the same or a radius is not above the linear
+    /// resolution; those of the solve.
+    pub fn add_entity(
+        &self,
+        geometry: EntityGeometry<Name>,
+        construction: bool,
+    ) -> Result<(Sketch, Name), SketchError> {
+        self.single(SketchEdit::AddEntity {
+            geometry: geometry.map(|n| SketchRef::Name(n.clone())),
+            construction,
+        })
+    }
+
+    /// Adds a constraint, e.g. Sketch 1 / Constraint 12.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
+    /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
+    /// arcs with a common end point); those of the solve, e.g. [`SketchError::Overconstrained`].
+    pub fn add_constraint(&self, constraint: Constraint<Name, Name>) -> Result<(Sketch, Name), SketchError> {
+        self.single(SketchEdit::AddConstraint {
+            constraint: constraint.map(|n| SketchRef::Name(n.clone()), |n| SketchRef::Name(n.clone())),
+        })
+    }
+
+    /// Deletes a constraint.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no constraint; those of the
+    /// solve.
+    pub fn remove_constraint(&self, constraint: &Name) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::RemoveConstraint {
+            constraint: SketchRef::Name(constraint.clone()),
+        })
+    }
+
+    /// Deletes an entity, every constraint that uses it, and those of its points that afterwards no entity and no
+    /// constraint uses. Decision: the points go, because a point left over from a deleted line is a ghost the user
+    /// did not draw; a point the user created on its own, or one something still uses, stays.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; those of the solve.
+    pub fn remove_entity(&self, entity: &Name) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::RemoveEntity {
+            entity: SketchRef::Name(entity.clone()),
+        })
+    }
+
+    /// Replaces `remove` by `keep` in every entity and constraint and deletes `remove`. Merging a point with itself
+    /// changes nothing.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if a name is no point;
+    /// [`SketchError::Degenerate`] if an entity would use one point twice where it needs two (both ends of a line);
+    /// those of the solve.
+    pub fn merge_points(&self, keep: &Name, remove: &Name) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::MergePoints {
+            keep: SketchRef::Name(keep.clone()),
+            remove: SketchRef::Name(remove.clone()),
+        })
+    }
+
+    /// Splits a line or an arc at the point `at`, which lies on it, into two pieces and returns their names in the
+    /// order along the entity. The pieces are named after the original with a link `Piece` and a new number from the
+    /// counter of pieces; the original is deleted. Its points stay; two line pieces get `Collinear`; constraints on
+    /// the carrier go to the first piece, those at an end point to the piece that has it; `EqualLength`, `Midpoint`
+    /// and `ArcAngle` on the original, whose extent no piece has, go.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for a circle (it has no ends to split between) or a point entity;
+    /// [`SketchError::NotOnEntity`] if `at` lies farther than the linear resolution from the entity;
+    /// [`SketchError::Degenerate`] if `at` lies at an end; those of the solve.
+    pub fn split(&self, entity: &Name, at: &Name) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, mut created) = self.edit(&[SketchEdit::Split {
+            entity: SketchRef::Name(entity.clone()),
+            at: SketchRef::Name(at.clone()),
+        }])?;
+        let mut names = created.remove(0);
+        names.truncate(SPLIT_PIECES);
+        Ok((sketch, names))
+    }
+
+    /// Cuts the entity at its intersections with every other entity and deletes the piece nearest to `pick`; the
+    /// new ends get `PointOnCurve` on the entity that cuts there.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::NoIntersection`] if no other entity cuts
+    /// a line or an arc between its ends, or a circle in two points; [`SketchError::IntersectionFailed`]; those of
+    /// the solve.
+    pub fn trim(&self, entity: &Name, pick: Vec3) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::Trim {
+            entity: SketchRef::Name(entity.clone()),
+            pick,
+        })
+    }
+
+    /// Extends a line or an arc at `end` up to its nearest intersection with `target`; the new end gets
+    /// `PointOnCurve` on `target`.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] if the entity is no line or arc or the target no curve;
+    /// [`SketchError::NotOnEntity`] if `end` is no end of the entity; [`SketchError::NoIntersection`] if the
+    /// extension meets the target nowhere; those of the solve.
+    pub fn extend(&self, entity: &Name, end: &Name, target: &Name) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::Extend {
+            entity: SketchRef::Name(entity.clone()),
+            end: SketchRef::Name(end.clone()),
+            target: SketchRef::Name(target.clone()),
+        })
+    }
+
+    /// Changes the value of a dimension; the constraint keeps its name, so references to regions and the user's
+    /// view of the dimension survive.
+    ///
+    /// # Preconditions
+    /// `value` is valid for the dimension.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if it is no dimension;
+    /// those of the solve.
+    pub fn set_value(&self, constraint: &Name, value: f64) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::SetValue {
+            constraint: SketchRef::Name(constraint.clone()),
+            value,
+        })
+    }
+
+    /// A batch of one edit that creates one name.
+    fn single(&self, edit: SketchEdit) -> Result<(Sketch, Name), SketchError> {
+        let (sketch, mut created) = self.edit(&[edit])?;
+        let name = created.remove(0).remove(0);
+        Ok((sketch, name))
+    }
+
+    /// A batch of one edit whose names are not returned.
+    fn single_without_names(&self, edit: SketchEdit) -> Result<Sketch, SketchError> {
+        self.edit(&[edit]).map(|(sketch, _)| sketch)
+    }
+
+    /// The name a reference denotes.
+    fn reference(&self, r: &SketchRef, created: &[Vec<Name>]) -> Name {
+        match r {
+            SketchRef::Name(name) => name.clone(),
+            SketchRef::Created { edit, index } => {
+                assert!(
+                    *edit < created.len() && *index < created[*edit].len(),
+                    "a reference to an object created in the batch names an earlier edit and one of its objects, got \
+                     edit {edit}, object {index}"
+                );
+                created[*edit][*index].clone()
+            }
+        }
+    }
+
+    /// Applies one edit to this working copy and returns the names it created.
+    fn apply(&mut self, edit: &SketchEdit, created: &[Vec<Name>]) -> Result<Vec<Name>, SketchError> {
+        let point = |s: &Sketch, r: &SketchRef| s.point_id(&s.reference(r, created));
+        let entity = |s: &Sketch, r: &SketchRef| s.entity_id(&s.reference(r, created));
+        match edit {
+            SketchEdit::AddPoint { position } => {
+                assert!(
+                    position.x.is_finite() && position.y.is_finite(),
+                    "a point has finite coordinates, got {position:?}"
+                );
+                Ok(vec![self.insert_point(*position).1])
+            }
+            SketchEdit::AddEntity { geometry, construction } => {
+                let geometry = geometry.try_map(|r| point(self, r))?;
+                self.add_checked_entity(geometry, *construction)
+            }
+            SketchEdit::AddConstraint { constraint } => {
+                let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;
+                constraint.assert_valid_value();
+                self.check_kinds(&constraint)?;
+                Ok(vec![self.insert_constraint(constraint).1])
+            }
+            SketchEdit::RemoveConstraint { constraint } => {
+                let id = self.constraint_id(&self.reference(constraint, created))?;
+                self.delete_constraint(id);
+                Ok(Vec::new())
+            }
+            SketchEdit::RemoveEntity { entity: e } => {
+                let id = entity(self, e)?;
+                self.delete_entity(id);
+                Ok(Vec::new())
+            }
+            SketchEdit::MergePoints { keep, remove } => {
+                let (keep, remove) = (point(self, keep)?, point(self, remove)?);
+                self.merge(keep, remove)?;
+                Ok(Vec::new())
+            }
+            SketchEdit::Split { entity: e, at } => {
+                let (e, at) = (entity(self, e)?, point(self, at)?);
+                self.split_entity(e, at)
+            }
+            SketchEdit::Trim { entity: e, pick } => {
+                let e = entity(self, e)?;
+                self.trim_entity(e, *pick)
+            }
+            SketchEdit::Extend { entity: e, end, target } => {
+                let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
+                self.extend_entity(e, end, target)
+            }
+            SketchEdit::SetValue { constraint, value } => {
+                let name = self.reference(constraint, created);
+                let id = self.constraint_id(&name)?;
+                let changed = self
+                    .constraint(id)
+                    .constraint
+                    .with_value(*value)
+                    .ok_or(SketchError::WrongEntityKind(name))?;
+                self.set_constraint(id, changed);
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// Adds an entity after checking that it is not degenerate.
+    fn add_checked_entity(
+        &mut self,
+        geometry: EntityGeometry<SketchPointId>,
+        construction: bool,
+    ) -> Result<Vec<Name>, SketchError> {
+        let name = self.new_entity_name(geometry.token());
+        if let EntityGeometry::Circle(c) = &geometry {
+            assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
+            if c.radius <= LINEAR_RESOLUTION {
+                return Err(SketchError::Degenerate(name));
+            }
+        }
+        if geometry.is_degenerate() {
+            return Err(SketchError::Degenerate(name));
+        }
+        self.insert_entity(name.clone(), geometry, construction);
+        Ok(vec![name])
+    }
+
+    /// Deletes an entity, its constraints and its points that nothing uses afterwards.
+    pub(crate) fn delete_entity(&mut self, id: EntityId) {
+        for c in self.constraints_on_entity(id) {
+            self.delete_constraint(c);
+        }
+        let points = self.entity(id).geometry.points();
+        self.remove_entity_only(id);
+        self.remove_unused(&points);
+    }
+
+    /// Replaces `remove` by `keep` everywhere and deletes `remove`.
+    fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
+        if keep == remove {
+            return Ok(());
+        }
+        let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
+        for e in self.entities_on_point(remove) {
+            let geometry = self.entity(e).geometry.map(swap);
+            if geometry.is_degenerate() {
+                return Err(SketchError::Degenerate(self.entity(e).name.clone()));
+            }
+            self.set_geometry(e, geometry);
+        }
+        for c in self.constraints_on_point(remove) {
+            let constraint = self.constraint(c).constraint.map(swap, |e| *e);
+            self.set_constraint(c, constraint);
+        }
+        self.remove_point(remove);
+        Ok(())
+    }
+
+    /// Checks that every entity of the constraint has the kind it needs.
+    fn check_kinds(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
+        let kind = |e: EntityId| &self.entity(e).geometry;
+        let line = |e: EntityId| match kind(e) {
+            EntityGeometry::Line(_) => Ok(()),
+            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => wrong(e),
+        };
+        let round = |e: EntityId| match kind(e) {
+            EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
+            EntityGeometry::Point(_) | EntityGeometry::Line(_) => wrong(e),
+        };
+        let curve = |e: EntityId| match kind(e) {
+            EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
+            EntityGeometry::Point(_) => wrong(e),
+        };
+        let arc = |e: EntityId| match kind(e) {
+            EntityGeometry::Arc(_) => Ok(()),
+            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => wrong(e),
+        };
+        // G2 and G3 exist for two lines or two arcs at a common end point: a line and an arc can never be curvature
+        // continuous, and a circle has no end point.
+        let continuous = |a: EntityId, b: EntityId| {
+            let same_kind = match (kind(a), kind(b)) {
+                (EntityGeometry::Line(_), EntityGeometry::Line(_))
+                | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,
+                (EntityGeometry::Line(_) | EntityGeometry::Arc(_), _) => false,
+                _ => return wrong(a),
+            };
+            if same_kind && kind(a).shared_end(kind(b)).is_some() {
+                Ok(())
+            } else {
+                wrong(b)
+            }
+        };
+        match constraint {
+            Constraint::Geometric(g) => match *g {
+                G::HorizontalLine { line: l } | G::VerticalLine { line: l } => line(l),
+                G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::Fix { .. } => Ok(()),
+                G::Parallel { line_a, line_b }
+                | G::Perpendicular { line_a, line_b }
+                | G::Collinear { line_a, line_b }
+                | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
+                G::Tangent { curve_a, curve_b } => curve(curve_a).and(curve(curve_b)),
+                G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
+                    continuous(curve_a, curve_b)
+                }
+                G::Concentric { a, b } | G::EqualRadius { a, b } => round(a).and(round(b)),
+                G::Midpoint { line: l, .. } | G::Symmetric { line: l, .. } => line(l),
+                G::PointOnCurve { curve: c, .. } => curve(c),
+            },
+            Constraint::Value(v) => match *v {
+                V::PointPointDistance { .. } | V::HorizontalDistance { .. } | V::VerticalDistance { .. } => Ok(()),
+                V::PointLineDistance { line: l, .. } => line(l),
+                V::LineLineDistance { line_a, line_b, .. } | V::Angle { line_a, line_b, .. } => {
+                    line(line_a).and(line(line_b))
+                }
+                V::Radius { circle, .. } | V::Diameter { circle, .. } => round(circle),
+                V::ArcAngle { arc: a, .. } => arc(a),
+            },
+        }
+    }
+}
+
+/// Number of pieces a split creates.
+const SPLIT_PIECES: usize = 2;
