@@ -60,13 +60,7 @@ impl Vector {
 
     /// The largest absolute value of an entry, 0 for the empty vector. NaN entries make it NaN.
     pub fn max_abs(&self) -> f64 {
-        self.values.iter().fold(0.0, |m: f64, &v| {
-            if v.is_nan() || m.is_nan() {
-                f64::NAN
-            } else {
-                m.max(v.abs())
-            }
-        })
+        max_abs(&self.values)
     }
 
     /// The entries, consuming the vector.
@@ -313,6 +307,18 @@ impl IndexMut<(usize, usize)> for Matrix {
 }
 
 /// Sum of the products of two slices of equal length, in index order.
+/// The largest absolute value of `values`, 0 for none; NaN if any value is NaN, so that a NaN never counts as small,
+/// e.g. as an improvement of a residual. For vectors of fixed size as well as for [`Vector`].
+pub(crate) fn max_abs(values: &[f64]) -> f64 {
+    values.iter().fold(0.0, |m: f64, &v| {
+        if v.is_nan() || m.is_nan() {
+            f64::NAN
+        } else {
+            m.max(v.abs())
+        }
+    })
+}
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y)
 }

@@ -6,7 +6,7 @@
 
 use pm_trace::{Counter, Trace};
 
-use crate::linalg::{Matrix, SINGULAR_PIVOT, Vector};
+use crate::linalg::{Matrix, SINGULAR_PIVOT, Vector, max_abs};
 
 /// How a solver failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -126,17 +126,6 @@ impl Newton {
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
     }
-}
-
-/// The largest absolute value; NaN if any value is NaN, so that a NaN never counts as an improvement.
-fn max_abs(values: &[f64]) -> f64 {
-    values.iter().fold(0.0, |m: f64, &v| {
-        if v.is_nan() || m.is_nan() {
-            f64::NAN
-        } else {
-            m.max(v.abs())
-        }
-    })
 }
 
 /// Solves the small system a·x = b by Gaussian elimination with partial pivoting, on the stack. Empty if a pivot is
