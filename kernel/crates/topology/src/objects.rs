@@ -1,0 +1,365 @@
+//! The objects of the topology and their enums. Attributes are read everywhere through getters and written only
+//! inside this crate, by the methods of the world that keep both directions of every relation.
+
+use pm_geometry::{Curve, PCurve, Surface};
+use pm_naming::Name;
+use pm_numerics::Vec3;
+
+use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
+use crate::small::SmallList;
+use crate::{BODY_SHELLS_INLINE, FACE_LOOPS_INLINE, LOOP_LANES_INLINE, VERTEX_EDGES_INLINE};
+
+/// Whether a body bounds material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BodyKind {
+    /// The shells bound material; all are closed, every edge has exactly two lanes.
+    Solid,
+    /// No material; the one shell is open or closed (e.g. the sheet of a sphere that thickening turns into a hollow
+    /// sphere).
+    Sheet,
+}
+
+/// Whether every edge of a shell has two lanes. Computed on demand, never stored, so that no change of the topology
+/// has to maintain it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Closedness {
+    /// Every edge of the shell has exactly two lanes.
+    Closed,
+    /// At least one edge has only one lane (the boundary of a sheet).
+    Open,
+}
+
+/// In which direction the normal of the surface points relative to the material. The normal of a face always points
+/// out of the material (on a sheet: to its front side); `facing` connects it to the normal of the surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Facing {
+    /// The normal of the surface points out of the material.
+    Outward,
+    /// The normal of the surface points into the material.
+    Inward,
+}
+
+impl Facing {
+    /// The other facing.
+    pub fn reversed(self) -> Facing {
+        match self {
+            Facing::Outward => Facing::Inward,
+            Facing::Inward => Facing::Outward,
+        }
+    }
+}
+
+/// Whether a lane runs along its edge (rising parameter of the curve) or against it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// The lane runs in the direction of the edge.
+    Along,
+    /// The lane runs against the direction of the edge.
+    Against,
+}
+
+impl Direction {
+    /// The other direction.
+    pub fn reversed(self) -> Direction {
+        match self {
+            Direction::Along => Direction::Against,
+            Direction::Against => Direction::Along,
+        }
+    }
+}
+
+/// That a face is a blend, set by the operation that builds it, so that direct editing can remove and rebuild blends
+/// without recognizing them geometrically.
+///
+/// Only the variant whose data exists is present: the blend along an edge (`Section`, with the shared cross section
+/// and its laws) joins with the geometry of blends.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BlendKind {
+    /// A corner face where three or more blends meet.
+    Corner,
+}
+
+/// The object a user works with: one connected piece, solid or sheet.
+///
+/// Invariants: `shells` holds the outer shell first and the cavities after it; a sheet has exactly one shell; every
+/// shell in `shells` has `body` = this body. Established by `World::add_body`, `add_shell`, `move_shell` and
+/// `set_outer_shell`.
+///
+/// # Cost
+/// About 48 bytes: kind, name, two shells inline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub(crate) kind: BodyKind,
+    pub(crate) name: Name,
+    pub(crate) shells: SmallList<ShellId, BODY_SHELLS_INLINE>,
+}
+
+impl Body {
+    /// Solid or sheet.
+    pub fn kind(&self) -> BodyKind {
+        self.kind
+    }
+
+    /// The name of the body.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The shells, the outer first.
+    pub fn shells(&self) -> &[ShellId] {
+        self.shells.as_slice()
+    }
+}
+
+/// A connected set of faces. It stores no list of its faces: membership stands at each face (`Face::shell`), and
+/// the faces of a shell are a query over all faces. That is the one relation stored in one direction only, because
+/// it would be the only list that grows with the body (20,000 entries at 20,000 faces, copied by the first change in
+/// every version).
+///
+/// Invariant: `body` lists this shell in its shells. Established by `World::add_shell` and `move_shell`.
+///
+/// # Cost
+/// 4 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shell {
+    pub(crate) body: BodyId,
+}
+
+impl Shell {
+    /// The body the shell belongs to.
+    pub fn body(&self) -> BodyId {
+        self.body
+    }
+}
+
+/// A bounded piece of a surface: the part left of every loop, seen from the side the normal of the face points to.
+///
+/// Invariants: every loop in `loops` has `face` = this face; `shell` is alive. `loops` has no order: periodic
+/// surfaces have no outer loop (the mantle of a cylinder has two equal loops, a sphere none). Established by
+/// `World::add_face` and kept by every method.
+///
+/// # Cost
+/// About 176 bytes: the surface 128, the name 8, two loops inline 24, shell, facing and the blend in the padding (16
+/// bytes more once the blend along an edge carries its shared cross section).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub(crate) shell: ShellId,
+    pub(crate) loops: SmallList<LoopId, FACE_LOOPS_INLINE>,
+    pub(crate) surface: Surface,
+    pub(crate) facing: Facing,
+    pub(crate) name: Name,
+    pub(crate) blend: Option<BlendKind>,
+}
+
+impl Face {
+    /// The shell of the face.
+    pub fn shell(&self) -> ShellId {
+        self.shell
+    }
+
+    /// The loops, without order.
+    pub fn loops(&self) -> &[LoopId] {
+        self.loops.as_slice()
+    }
+
+    /// The surface the face bounds.
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    /// Whether the normal of the surface points out of the material.
+    pub fn facing(&self) -> Facing {
+        self.facing
+    }
+
+    /// The name of the face.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The kind of blend, empty if the face is no blend.
+    pub fn blend(&self) -> Option<&BlendKind> {
+        self.blend.as_ref()
+    }
+}
+
+/// A closed boundary of a face, a sequence of lanes in the direction of travel: the face lies left of every lane,
+/// seen from the side of the normal of the face.
+///
+/// Invariants: at least one lane; every lane has `loop` = this loop; each lane ends at the vertex at which the next
+/// begins, the last at the start of the first; a loop of one lane has a ring edge or a closed edge. Established by
+/// `World::add_face` and kept by every method.
+///
+/// # Cost
+/// About 48 bytes: the face and eight lanes inline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loop {
+    pub(crate) face: FaceId,
+    pub(crate) lanes: SmallList<LaneId, LOOP_LANES_INLINE>,
+}
+
+impl Loop {
+    /// The face of the loop.
+    pub fn face(&self) -> FaceId {
+        self.face
+    }
+
+    /// The lanes in the direction of travel; the last connects to the first.
+    pub fn lanes(&self) -> &[LaneId] {
+        self.lanes.as_slice()
+    }
+}
+
+/// An edge as one loop runs through it, with direction, and the edge in the parameter plane of the surface of the
+/// face. Named after the two lanes of a road: the face lies left of the lane, as with driving on the left.
+///
+/// Invariants: `loop` lists the lane, `edge` lists the lane. Established by `World::add_face`.
+///
+/// # Cost
+/// About 88 bytes: the curve in the parameter plane 72, loop, edge and direction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lane {
+    pub(crate) r#loop: LoopId,
+    pub(crate) edge: EdgeId,
+    pub(crate) direction: Direction,
+    pub(crate) pcurve: PCurve,
+}
+
+impl Lane {
+    /// The loop of the lane.
+    pub fn r#loop(&self) -> LoopId {
+        self.r#loop
+    }
+
+    /// The edge the lane runs through.
+    pub fn edge(&self) -> EdgeId {
+        self.edge
+    }
+
+    /// Whether the lane runs along its edge or against it.
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// The edge in the parameter plane of the surface of the face, in the direction of the edge and with the
+    /// parameter of its curve.
+    pub fn pcurve(&self) -> &PCurve {
+        &self.pcurve
+    }
+}
+
+/// An edge: a piece of a curve used by one lane (the boundary of a sheet) or two.
+///
+/// Invariants: at most two lanes, the first slot filled before the second; `start` and `end` both set or both empty
+/// (a ring edge); every vertex lists the edge; t0 < t1; `tol` is empty or above the linear resolution and at most
+/// `MAX_LOCAL_TOL`. Established by `World::add_edge` and kept by every method.
+///
+/// # Cost
+/// About 192 bytes: the curve 128, two lanes 8, two vertices 8, t0 and t1 16, the tolerance 16, the name 8 and
+/// `smooth` in the padding (the compiler orders the fields).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edge {
+    pub(crate) lanes: [Option<LaneId>; 2],
+    pub(crate) start: Option<VertexId>,
+    pub(crate) end: Option<VertexId>,
+    pub(crate) curve: Curve,
+    pub(crate) t0: f64,
+    pub(crate) t1: f64,
+    pub(crate) tol: Option<f64>,
+    pub(crate) smooth: bool,
+    pub(crate) name: Option<Name>,
+}
+
+impl Edge {
+    /// The lanes of the edge, zero to two.
+    pub fn lanes(&self) -> impl Iterator<Item = LaneId> + '_ {
+        self.lanes.iter().flatten().copied()
+    }
+
+    /// The number of lanes.
+    pub fn lane_count(&self) -> usize {
+        self.lanes.iter().flatten().count()
+    }
+
+    /// The vertex at t0, empty for a ring edge.
+    pub fn start(&self) -> Option<VertexId> {
+        self.start
+    }
+
+    /// The vertex at t1, empty for a ring edge.
+    pub fn end(&self) -> Option<VertexId> {
+        self.end
+    }
+
+    /// True for an edge without vertices: a closed curve, e.g. the circle of a cylinder.
+    pub fn is_ring(&self) -> bool {
+        self.start.is_none()
+    }
+
+    /// The curve of the edge.
+    pub fn curve(&self) -> &Curve {
+        &self.curve
+    }
+
+    /// The parameter of the curve at the start.
+    pub fn t0(&self) -> f64 {
+        self.t0
+    }
+
+    /// The parameter of the curve at the end.
+    pub fn t1(&self) -> f64 {
+        self.t1
+    }
+
+    /// The local tolerance; empty means the linear resolution.
+    pub fn tol(&self) -> Option<f64> {
+        self.tol
+    }
+
+    /// True if the two faces join tangentially along the whole edge, set by the operation that built the join.
+    pub fn is_smooth(&self) -> bool {
+        self.smooth
+    }
+
+    /// The name; empty only inside the feature that creates the edge.
+    pub fn name(&self) -> Option<&Name> {
+        self.name.as_ref()
+    }
+}
+
+/// An end point of edges.
+///
+/// Invariants: every edge in `edges` begins or ends here, each listed once (a closed edge, beginning and ending
+/// here, too); `tol` as at the edge. Established by `World::add_vertex` and `add_edge`.
+///
+/// # Cost
+/// About 72 bytes: the point 24, four edges inline 24, the tolerance 16, the name 8.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vertex {
+    pub(crate) edges: SmallList<EdgeId, VERTEX_EDGES_INLINE>,
+    pub(crate) point: Vec3,
+    pub(crate) tol: Option<f64>,
+    pub(crate) name: Option<Name>,
+}
+
+impl Vertex {
+    /// The edges that begin or end here, without order.
+    pub fn edges(&self) -> &[EdgeId] {
+        self.edges.as_slice()
+    }
+
+    /// The point.
+    pub fn point(&self) -> Vec3 {
+        self.point
+    }
+
+    /// The local tolerance; empty means the linear resolution.
+    pub fn tol(&self) -> Option<f64> {
+        self.tol
+    }
+
+    /// The name; empty only inside the feature that creates the vertex.
+    pub fn name(&self) -> Option<&Name> {
+        self.name.as_ref()
+    }
+}

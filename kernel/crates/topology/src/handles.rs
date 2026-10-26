@@ -1,0 +1,772 @@
+//! Handles: world and ID together for the duration of an expression, so that not every function takes world and ID
+//! separately. Only IDs are stored, never handles.
+//!
+//! A reading handle stores no data of its object and looks it up at every access. A writing handle is exclusive:
+//! while it lives there is no other handle on the world, which the borrow checker enforces, so no handle outlives a
+//! change of the world. The handles of the topology answer combinatorial questions (following references, reading
+//! `direction`); what evaluates geometry in the orientation of a lane or a face are extensions of the same handles in
+//! the layers above.
+//!
+//! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
+//! through the methods of the world), so they have no writing handle.
+
+use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+
+use crate::check::euler_terms;
+use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
+use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
+use crate::spec::{FaceSpec, LoopSpec};
+use crate::world::{World, local_tol};
+
+/// Reading handle of a body.
+#[derive(Clone, Copy, Debug)]
+pub struct BodyRef<'w> {
+    world: &'w World,
+    id: BodyId,
+}
+
+impl<'w> BodyRef<'w> {
+    pub(crate) fn new(world: &'w World, id: BodyId) -> BodyRef<'w> {
+        BodyRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> BodyId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Body {
+        self.world.bodies.get(self.id)
+    }
+
+    /// Solid or sheet.
+    pub fn kind(self) -> BodyKind {
+        self.data().kind
+    }
+
+    /// The name.
+    pub fn name(self) -> &'w Name {
+        &self.data().name
+    }
+
+    /// The shells, the outer first.
+    pub fn shells(self) -> impl Iterator<Item = ShellRef<'w>> + 'w {
+        let world = self.world;
+        self.data().shells.iter().map(move |s| ShellRef::new(world, s))
+    }
+
+    /// The outer shell, empty for a body without shells (an intermediate state of an operation).
+    pub fn outer_shell(self) -> Option<ShellRef<'w>> {
+        self.shells().next()
+    }
+
+    /// The faces of all shells of the body, in the order of their IDs: one pass over all faces of the world, because
+    /// a shell stores no list of its faces.
+    ///
+    /// # Cost
+    /// O(faces of the world · shells of the body).
+    pub fn faces(self) -> impl Iterator<Item = FaceRef<'w>> + 'w {
+        let world = self.world;
+        let shells = &self.data().shells;
+        world
+            .faces
+            .iter()
+            .filter(move |(_, f)| shells.contains(f.shell))
+            .map(move |(id, _)| FaceRef::new(world, id))
+    }
+}
+
+/// Reading handle of a shell.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellRef<'w> {
+    world: &'w World,
+    id: ShellId,
+}
+
+impl<'w> ShellRef<'w> {
+    pub(crate) fn new(world: &'w World, id: ShellId) -> ShellRef<'w> {
+        ShellRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> ShellId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Shell {
+        self.world.shells.get(self.id)
+    }
+
+    /// The body.
+    pub fn body(self) -> BodyRef<'w> {
+        BodyRef::new(self.world, self.data().body)
+    }
+
+    /// All faces with `face.shell` = this shell, in the order of their IDs: a pass over all faces of the world.
+    ///
+    /// # Cost
+    /// O(faces of the world), about 147 µs at 20,000 faces.
+    pub fn faces(self) -> impl Iterator<Item = FaceRef<'w>> + 'w {
+        let (world, id) = (self.world, self.id);
+        world
+            .faces
+            .iter()
+            .filter(move |(_, f)| f.shell == id)
+            .map(move |(face, _)| FaceRef::new(world, face))
+    }
+
+    /// Closed if every edge of the faces of the shell has exactly two lanes, otherwise open. Computed, not stored.
+    ///
+    /// # Cost
+    /// O(faces of the world + lanes of the shell).
+    pub fn closedness(self) -> Closedness {
+        let open = self
+            .faces()
+            .flat_map(|f| f.lanes())
+            .any(|l| l.edge().data().lane_count() != 2);
+        if open { Closedness::Open } else { Closedness::Closed }
+    }
+
+    /// The genus G of the shell from the Euler–Poincaré formula V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G − B, with the
+    /// genus g_f of every face from the windings of its loops: 1 on a surface periodic in both directions whose loops
+    /// all have winding (0, 0), otherwise 0. E counts edges with vertices only (ring edges contribute nothing), B
+    /// the boundaries (closed chains of edges with one lane). Not stored, like `closedness`.
+    ///
+    /// # Errors
+    /// The left side of the formula if it yields no G ≥ 0.
+    ///
+    /// # Cost
+    /// O(faces of the world + lanes of the shell); reads the ends of the curves in the parameter plane.
+    pub fn genus(self) -> Result<usize, i64> {
+        let terms = euler_terms(self);
+        let mut left = terms.vertices - terms.edges + terms.face_term;
+        for face in self.faces() {
+            let (pu, pv) = face.surface().periods();
+            if pu.is_some() && pv.is_some() && face.loops().all(|l| l.winding() == (0, 0)) {
+                left -= 2;
+            }
+        }
+        let twice = 2 - terms.boundaries - left;
+        if twice < 0 || twice % 2 != 0 {
+            return Err(left);
+        }
+        Ok((twice / 2) as usize)
+    }
+}
+
+/// Reading handle of a face.
+#[derive(Clone, Copy, Debug)]
+pub struct FaceRef<'w> {
+    world: &'w World,
+    id: FaceId,
+}
+
+impl<'w> FaceRef<'w> {
+    pub(crate) fn new(world: &'w World, id: FaceId) -> FaceRef<'w> {
+        FaceRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> FaceId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Face {
+        self.world.faces.get(self.id)
+    }
+
+    /// The shell.
+    pub fn shell(self) -> ShellRef<'w> {
+        ShellRef::new(self.world, self.data().shell)
+    }
+
+    /// The body of the shell.
+    pub fn body(self) -> BodyRef<'w> {
+        self.shell().body()
+    }
+
+    /// The loops, without order.
+    pub fn loops(self) -> impl Iterator<Item = LoopRef<'w>> + 'w {
+        let world = self.world;
+        self.data().loops.iter().map(move |l| LoopRef::new(world, l))
+    }
+
+    /// The lanes of all loops, loop by loop in the direction of travel.
+    pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
+        self.loops().flat_map(LoopRef::lanes)
+    }
+
+    /// The surface.
+    pub fn surface(self) -> &'w Surface {
+        &self.data().surface
+    }
+
+    /// Whether the normal of the surface points out of the material.
+    pub fn facing(self) -> Facing {
+        self.data().facing
+    }
+
+    /// The name.
+    pub fn name(self) -> &'w Name {
+        &self.data().name
+    }
+
+    /// The kind of blend, empty if the face is no blend.
+    pub fn blend(self) -> Option<&'w BlendKind> {
+        self.data().blend.as_ref()
+    }
+}
+
+/// Reading handle of a loop.
+#[derive(Clone, Copy, Debug)]
+pub struct LoopRef<'w> {
+    world: &'w World,
+    id: LoopId,
+}
+
+impl<'w> LoopRef<'w> {
+    pub(crate) fn new(world: &'w World, id: LoopId) -> LoopRef<'w> {
+        LoopRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> LoopId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Loop {
+        self.world.loops.get(self.id)
+    }
+
+    /// The face.
+    pub fn face(self) -> FaceRef<'w> {
+        FaceRef::new(self.world, self.data().face)
+    }
+
+    /// The lanes in the direction of travel.
+    pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
+        let world = self.world;
+        self.data().lanes.iter().map(move |l| LaneRef::new(world, l))
+    }
+
+    /// The winding number per periodic direction of the surface: the end of the chain of the curves in the parameter
+    /// plane minus its start, divided by the period, rounded to an integer. 0 for a loop closed in (u, v), ±1 for the
+    /// circles of a cylinder mantle, 0 in directions that are not periodic. Read from the ends of the curves, without
+    /// evaluating a surface; not stored.
+    ///
+    /// # Cost
+    /// Two evaluations of curves in the parameter plane.
+    pub fn winding(self) -> (i32, i32) {
+        let (pu, pv) = self.face().surface().periods();
+        if pu.is_none() && pv.is_none() {
+            return (0, 0);
+        }
+        let first = self.lanes().next().expect("a loop has a lane, kept by every method");
+        let last = self.lanes().last().expect("a loop has a lane, kept by every method");
+        let delta = last.end_uv() - first.start_uv();
+        let turns = |d: f64, p: Option<f64>| p.map_or(0, |p| (d / p).round() as i32);
+        (turns(delta.x, pu), turns(delta.y, pv))
+    }
+}
+
+/// Reading handle of a lane.
+#[derive(Clone, Copy, Debug)]
+pub struct LaneRef<'w> {
+    world: &'w World,
+    id: LaneId,
+}
+
+impl<'w> LaneRef<'w> {
+    pub(crate) fn new(world: &'w World, id: LaneId) -> LaneRef<'w> {
+        LaneRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> LaneId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Lane {
+        self.world.lanes.get(self.id)
+    }
+
+    /// The edge.
+    pub fn edge(self) -> EdgeRef<'w> {
+        EdgeRef::new(self.world, self.data().edge)
+    }
+
+    /// The loop.
+    pub fn r#loop(self) -> LoopRef<'w> {
+        LoopRef::new(self.world, self.data().r#loop)
+    }
+
+    /// The face of the loop.
+    pub fn face(self) -> FaceRef<'w> {
+        self.r#loop().face()
+    }
+
+    /// Whether the lane runs along its edge or against it.
+    pub fn direction(self) -> Direction {
+        self.data().direction
+    }
+
+    /// The edge in the parameter plane of the surface of the face.
+    pub fn pcurve(self) -> &'w PCurve {
+        &self.data().pcurve
+    }
+
+    /// The parameters of the curve at the start and the end in the direction of travel: (t0, t1) along the edge,
+    /// (t1, t0) against it.
+    pub fn range(self) -> (f64, f64) {
+        let e = self.edge().data();
+        match self.direction() {
+            Direction::Along => (e.t0, e.t1),
+            Direction::Against => (e.t1, e.t0),
+        }
+    }
+
+    /// The start in the parameter plane, in the direction of travel: the curve of the lane at its first parameter.
+    pub fn start_uv(self) -> pm_numerics::Vec2 {
+        self.pcurve().eval(self.range().0)
+    }
+
+    /// The end in the parameter plane, in the direction of travel.
+    pub fn end_uv(self) -> pm_numerics::Vec2 {
+        self.pcurve().eval(self.range().1)
+    }
+
+    /// The vertex at the start in the direction of travel: the start of the edge along it, the end against it. Empty
+    /// for a ring edge.
+    pub fn start_vertex(self) -> Option<VertexRef<'w>> {
+        let e = self.edge().data();
+        let v = match self.direction() {
+            Direction::Along => e.start,
+            Direction::Against => e.end,
+        };
+        v.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The vertex at the end in the direction of travel. Empty for a ring edge.
+    pub fn end_vertex(self) -> Option<VertexRef<'w>> {
+        let e = self.edge().data();
+        let v = match self.direction() {
+            Direction::Along => e.end,
+            Direction::Against => e.start,
+        };
+        v.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The other lane of the same edge, empty at the boundary of a sheet.
+    pub fn partner(self) -> Option<LaneRef<'w>> {
+        let id = self.id;
+        self.edge()
+            .data()
+            .lanes()
+            .find(|&l| l != id)
+            .map(|l| LaneRef::new(self.world, l))
+    }
+
+    /// The position of the lane in its loop, searched.
+    ///
+    /// # Cost
+    /// O(length of the loop).
+    pub fn position(self) -> usize {
+        self.r#loop()
+            .data()
+            .lanes
+            .position(self.id)
+            .expect("a lane is listed in its loop, kept by every method")
+    }
+
+    /// The next lane in the loop; after the last the first.
+    ///
+    /// # Cost
+    /// O(length of the loop).
+    pub fn next(self) -> LaneRef<'w> {
+        let lanes = &self.r#loop().data().lanes;
+        let i = self.position();
+        LaneRef::new(self.world, lanes.get((i + 1) % lanes.len()))
+    }
+
+    /// The previous lane in the loop; before the first the last.
+    ///
+    /// # Cost
+    /// O(length of the loop).
+    pub fn previous(self) -> LaneRef<'w> {
+        let lanes = &self.r#loop().data().lanes;
+        let i = self.position();
+        LaneRef::new(self.world, lanes.get((i + lanes.len() - 1) % lanes.len()))
+    }
+}
+
+/// Reading handle of an edge.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeRef<'w> {
+    world: &'w World,
+    id: EdgeId,
+}
+
+impl<'w> EdgeRef<'w> {
+    pub(crate) fn new(world: &'w World, id: EdgeId) -> EdgeRef<'w> {
+        EdgeRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> EdgeId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Edge {
+        self.world.edges.get(self.id)
+    }
+
+    /// The lanes, zero to two.
+    pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
+        let world = self.world;
+        self.data().lanes().map(move |l| LaneRef::new(world, l))
+    }
+
+    /// The vertex at t0, empty for a ring edge.
+    pub fn start(self) -> Option<VertexRef<'w>> {
+        self.data().start.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The vertex at t1, empty for a ring edge.
+    pub fn end(self) -> Option<VertexRef<'w>> {
+        self.data().end.map(|v| VertexRef::new(self.world, v))
+    }
+
+    /// The curve.
+    pub fn curve(self) -> &'w Curve {
+        &self.data().curve
+    }
+
+    /// The parameter at the start.
+    pub fn t0(self) -> f64 {
+        self.data().t0
+    }
+
+    /// The parameter at the end.
+    pub fn t1(self) -> f64 {
+        self.data().t1
+    }
+
+    /// The stored local tolerance; empty means the linear resolution.
+    pub fn tol(self) -> Option<f64> {
+        self.data().tol
+    }
+
+    /// The tolerance that applies: the local one, otherwise the linear resolution.
+    pub fn tolerance(self) -> f64 {
+        self.tol().unwrap_or(LINEAR_RESOLUTION)
+    }
+
+    /// True if the faces join tangentially along the edge.
+    pub fn is_smooth(self) -> bool {
+        self.data().smooth
+    }
+
+    /// True for an edge without vertices.
+    pub fn is_ring(self) -> bool {
+        self.data().is_ring()
+    }
+
+    /// The name; empty only inside the feature that creates the edge.
+    pub fn name(self) -> Option<&'w Name> {
+        self.data().name.as_ref()
+    }
+}
+
+/// Reading handle of a vertex.
+#[derive(Clone, Copy, Debug)]
+pub struct VertexRef<'w> {
+    world: &'w World,
+    id: VertexId,
+}
+
+impl<'w> VertexRef<'w> {
+    pub(crate) fn new(world: &'w World, id: VertexId) -> VertexRef<'w> {
+        VertexRef { world, id }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The ID.
+    pub fn id(self) -> VertexId {
+        self.id
+    }
+
+    /// The object.
+    pub fn data(self) -> &'w Vertex {
+        self.world.vertices.get(self.id)
+    }
+
+    /// The edges that begin or end here.
+    pub fn edges(self) -> impl Iterator<Item = EdgeRef<'w>> + 'w {
+        let world = self.world;
+        self.data().edges.iter().map(move |e| EdgeRef::new(world, e))
+    }
+
+    /// The point.
+    pub fn point(self) -> Vec3 {
+        self.data().point
+    }
+
+    /// The stored local tolerance; empty means the linear resolution.
+    pub fn tol(self) -> Option<f64> {
+        self.data().tol
+    }
+
+    /// The tolerance that applies: the local one, otherwise the linear resolution.
+    pub fn tolerance(self) -> f64 {
+        self.tol().unwrap_or(LINEAR_RESOLUTION)
+    }
+
+    /// The name; empty only inside the feature that creates the vertex.
+    pub fn name(self) -> Option<&'w Name> {
+        self.data().name.as_ref()
+    }
+}
+
+/// Reading handle of a planned face: the world and a reference to the [`FaceSpec`], so that face algorithms treat a
+/// planned face like a created one (the edges its lanes refer to lie in the world).
+#[derive(Clone, Copy, Debug)]
+pub struct FaceSpecRef<'w> {
+    world: &'w World,
+    spec: &'w FaceSpec,
+}
+
+impl<'w> FaceSpecRef<'w> {
+    pub(crate) fn new(world: &'w World, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
+        FaceSpecRef { world, spec }
+    }
+
+    /// The world.
+    pub fn world(self) -> &'w World {
+        self.world
+    }
+
+    /// The planned face.
+    pub fn spec(self) -> &'w FaceSpec {
+        self.spec
+    }
+
+    /// The surface.
+    pub fn surface(self) -> &'w Surface {
+        &self.spec.surface
+    }
+
+    /// Whether the normal of the surface points out of the material.
+    pub fn facing(self) -> Facing {
+        self.spec.facing
+    }
+
+    /// The loops.
+    pub fn loops(self) -> &'w [LoopSpec] {
+        &self.spec.loops
+    }
+}
+
+/// Writing handle of a body.
+#[derive(Debug)]
+pub struct BodyMut<'w> {
+    world: &'w mut World,
+    id: BodyId,
+}
+
+impl<'w> BodyMut<'w> {
+    pub(crate) fn new(world: &'w mut World, id: BodyId) -> BodyMut<'w> {
+        world.bodies.get(id);
+        BodyMut { world, id }
+    }
+
+    /// A reading handle for the duration of the borrow.
+    pub fn read(&self) -> BodyRef<'_> {
+        BodyRef::new(self.world, self.id)
+    }
+
+    /// Replaces the name. Deviation: the topology has no setter for names; the feature layer needs one to give a body
+    /// that arises from a body of the input that body's name, and to tell apart bodies with the same name at the end
+    /// of a feature. Names are never derived from the surroundings by the topology.
+    pub fn set_name(&mut self, name: Name) {
+        self.world.bodies.get_mut(self.id).name = name;
+    }
+}
+
+/// Writing handle of a face.
+#[derive(Debug)]
+pub struct FaceMut<'w> {
+    world: &'w mut World,
+    id: FaceId,
+}
+
+impl<'w> FaceMut<'w> {
+    pub(crate) fn new(world: &'w mut World, id: FaceId) -> FaceMut<'w> {
+        world.faces.get(id);
+        FaceMut { world, id }
+    }
+
+    /// A reading handle for the duration of the borrow.
+    pub fn read(&self) -> FaceRef<'_> {
+        FaceRef::new(self.world, self.id)
+    }
+
+    /// Replaces the surface, e.g. by its offset. A face that grows does not need this: it gets a larger piece of the
+    /// same surface. The curves of the lanes stay; that they hold on the new surface is the caller's responsibility,
+    /// the geometric check verifies it.
+    pub fn set_surface(&mut self, surface: Surface) {
+        self.world.faces.get_mut(self.id).surface = surface;
+    }
+
+    /// Sets or clears the kind of blend.
+    pub fn set_blend(&mut self, blend: Option<BlendKind>) {
+        self.world.faces.get_mut(self.id).blend = blend;
+    }
+
+    /// Replaces the name. Deviation: the topology has no setter for names; the feature layer needs one to give faces
+    /// with the same name their links at the end of a feature.
+    pub fn set_name(&mut self, name: Name) {
+        self.world.faces.get_mut(self.id).name = name;
+    }
+}
+
+/// Writing handle of a lane.
+#[derive(Debug)]
+pub struct LaneMut<'w> {
+    world: &'w mut World,
+    id: LaneId,
+}
+
+impl<'w> LaneMut<'w> {
+    pub(crate) fn new(world: &'w mut World, id: LaneId) -> LaneMut<'w> {
+        world.lanes.get(id);
+        LaneMut { world, id }
+    }
+
+    /// A reading handle for the duration of the borrow.
+    pub fn read(&self) -> LaneRef<'_> {
+        LaneRef::new(self.world, self.id)
+    }
+
+    /// Replaces the curve in the parameter plane.
+    pub fn set_pcurve(&mut self, pcurve: PCurve) {
+        self.world.lanes.get_mut(self.id).pcurve = pcurve;
+    }
+}
+
+/// Writing handle of an edge.
+#[derive(Debug)]
+pub struct EdgeMut<'w> {
+    world: &'w mut World,
+    id: EdgeId,
+}
+
+impl<'w> EdgeMut<'w> {
+    pub(crate) fn new(world: &'w mut World, id: EdgeId) -> EdgeMut<'w> {
+        world.edges.get(id);
+        EdgeMut { world, id }
+    }
+
+    /// A reading handle for the duration of the borrow.
+    pub fn read(&self) -> EdgeRef<'_> {
+        EdgeRef::new(self.world, self.id)
+    }
+
+    /// Sets the local tolerance; at or below the linear resolution it is stored empty.
+    ///
+    /// # Preconditions
+    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    pub fn set_tol(&mut self, tol: f64) {
+        let e = self.world.edges.get_mut(self.id);
+        e.tol = local_tol(Some(tol), e.name.as_ref());
+    }
+
+    /// Records that the two faces join tangentially along the edge.
+    pub fn set_smooth(&mut self, smooth: bool) {
+        self.world.edges.get_mut(self.id).smooth = smooth;
+    }
+
+    /// Sets the name. Deviation: the topology has no setter for names; the feature layer needs one to name new edges
+    /// at the end of the feature (from the names of their faces, or as the feature prescribes) and to tell apart
+    /// edges with the same name.
+    pub fn set_name(&mut self, name: Name) {
+        self.world.edges.get_mut(self.id).name = Some(name);
+    }
+}
+
+/// Writing handle of a vertex.
+#[derive(Debug)]
+pub struct VertexMut<'w> {
+    world: &'w mut World,
+    id: VertexId,
+}
+
+impl<'w> VertexMut<'w> {
+    pub(crate) fn new(world: &'w mut World, id: VertexId) -> VertexMut<'w> {
+        world.vertices.get(id);
+        VertexMut { world, id }
+    }
+
+    /// A reading handle for the duration of the borrow.
+    pub fn read(&self) -> VertexRef<'_> {
+        VertexRef::new(self.world, self.id)
+    }
+
+    /// Sets the local tolerance; at or below the linear resolution it is stored empty.
+    ///
+    /// # Preconditions
+    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    pub fn set_tol(&mut self, tol: f64) {
+        let v = self.world.vertices.get_mut(self.id);
+        v.tol = local_tol(Some(tol), v.name.as_ref());
+    }
+
+    /// Sets the name. Deviation: the topology has no setter for names; the feature layer needs one to name new
+    /// vertices at the end of the feature and to tell apart vertices with the same name.
+    pub fn set_name(&mut self, name: Name) {
+        self.world.vertices.get_mut(self.id).name = Some(name);
+    }
+}

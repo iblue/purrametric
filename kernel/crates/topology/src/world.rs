@@ -1,0 +1,385 @@
+//! The world: the arenas of all objects of a state, and the methods that create objects, from the bottom up.
+
+use pm_arena::Arena;
+use pm_errors::{Bug, BugKind};
+use pm_geometry::{Curve, Surface};
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
+use pm_trace::Module;
+
+use crate::handles::{
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FaceSpecRef, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
+    VertexRef,
+};
+use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
+use crate::objects::{BlendKind, Body, BodyKind, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
+use crate::small::SmallList;
+use crate::spec::{FaceSpec, LaneSpec, LoopSpec};
+
+/// All topology of a state: the arenas of all objects, one family of IDs. The value operations work on and every
+/// feature leaves a version of.
+///
+/// All arenas lie here, not at the parents: edges and vertices have no unique parent, an ID stays one number when its
+/// object changes the parent, and cloning a world clones seven arenas in O(1).
+///
+/// Invariants: the local invariants of every object (both directions of every relation stored, no reference to a
+/// removed object, at most two lanes per edge, every loop chained). Established by [`World::new`] and kept by every
+/// method; a method that meets a violation raises [`BugKind::LocalInvariant`]. The global invariants (every edge has
+/// lanes, every shell of a solid is closed, Euler–Poincaré, names) hold only at the end of an operation and are checked
+/// by [`World::check_topology`].
+///
+/// # Cost
+/// Seven arenas of 40 bytes inline; clone O(1).
+#[derive(Clone, Debug, Default)]
+pub struct World {
+    pub(crate) bodies: Arena<BodyId, Body>,
+    pub(crate) shells: Arena<ShellId, Shell>,
+    pub(crate) faces: Arena<FaceId, Face>,
+    pub(crate) loops: Arena<LoopId, Loop>,
+    pub(crate) lanes: Arena<LaneId, Lane>,
+    pub(crate) edges: Arena<EdgeId, Edge>,
+    pub(crate) vertices: Arena<VertexId, Vertex>,
+}
+
+/// Raises [`BugKind::LocalInvariant`] from the topology.
+#[cold]
+#[track_caller]
+pub(crate) fn local_invariant(objects: Vec<Name>, detail: String) -> ! {
+    Bug::raise(BugKind::LocalInvariant, Module::Topology, objects, detail)
+}
+
+/// The stored form of a local tolerance: empty at or below the linear resolution, which an empty tolerance means.
+///
+/// # Preconditions
+/// `tol` is at most [`MAX_LOCAL_TOL`] (operations check beforehand and fail); otherwise a bug.
+#[track_caller]
+pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>) -> Option<f64> {
+    let tol = tol?;
+    if tol > MAX_LOCAL_TOL || tol.is_nan() {
+        local_invariant(
+            name.into_iter().cloned().collect(),
+            format!("a local tolerance is at most {MAX_LOCAL_TOL}, got {tol}"),
+        );
+    }
+    (tol > LINEAR_RESOLUTION).then_some(tol)
+}
+
+impl World {
+    /// An empty world without objects; founds a new family of IDs.
+    pub fn new() -> World {
+        World::default()
+    }
+
+    /// All bodies.
+    pub fn bodies(&self) -> &Arena<BodyId, Body> {
+        &self.bodies
+    }
+
+    /// All shells.
+    pub fn shells(&self) -> &Arena<ShellId, Shell> {
+        &self.shells
+    }
+
+    /// All faces.
+    pub fn faces(&self) -> &Arena<FaceId, Face> {
+        &self.faces
+    }
+
+    /// All loops.
+    pub fn loops(&self) -> &Arena<LoopId, Loop> {
+        &self.loops
+    }
+
+    /// All lanes.
+    pub fn lanes(&self) -> &Arena<LaneId, Lane> {
+        &self.lanes
+    }
+
+    /// All edges.
+    pub fn edges(&self) -> &Arena<EdgeId, Edge> {
+        &self.edges
+    }
+
+    /// All vertices.
+    pub fn vertices(&self) -> &Arena<VertexId, Vertex> {
+        &self.vertices
+    }
+
+    /// The reading handle of a body. Every access looks the body up; one of a removed body raises
+    /// [`BugKind::InvalidId`].
+    pub fn body(&self, id: BodyId) -> BodyRef<'_> {
+        BodyRef::new(self, id)
+    }
+
+    /// The reading handle of a shell.
+    pub fn shell(&self, id: ShellId) -> ShellRef<'_> {
+        ShellRef::new(self, id)
+    }
+
+    /// The reading handle of a face.
+    pub fn face(&self, id: FaceId) -> FaceRef<'_> {
+        FaceRef::new(self, id)
+    }
+
+    /// The reading handle of a loop.
+    pub fn r#loop(&self, id: LoopId) -> LoopRef<'_> {
+        LoopRef::new(self, id)
+    }
+
+    /// The reading handle of a lane.
+    pub fn lane(&self, id: LaneId) -> LaneRef<'_> {
+        LaneRef::new(self, id)
+    }
+
+    /// The reading handle of an edge.
+    pub fn edge(&self, id: EdgeId) -> EdgeRef<'_> {
+        EdgeRef::new(self, id)
+    }
+
+    /// The reading handle of a vertex.
+    pub fn vertex(&self, id: VertexId) -> VertexRef<'_> {
+        VertexRef::new(self, id)
+    }
+
+    /// The reading handle of a planned face, so that face algorithms treat it like a created one.
+    pub fn face_spec<'w>(&'w self, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
+        FaceSpecRef::new(self, spec)
+    }
+
+    /// The writing handle of a body. Exclusive: while it lives there is no other handle on the world.
+    pub fn body_mut(&mut self, id: BodyId) -> BodyMut<'_> {
+        BodyMut::new(self, id)
+    }
+
+    /// The writing handle of a face.
+    pub fn face_mut(&mut self, id: FaceId) -> FaceMut<'_> {
+        FaceMut::new(self, id)
+    }
+
+    /// The writing handle of a lane.
+    pub fn lane_mut(&mut self, id: LaneId) -> LaneMut<'_> {
+        LaneMut::new(self, id)
+    }
+
+    /// The writing handle of an edge.
+    pub fn edge_mut(&mut self, id: EdgeId) -> EdgeMut<'_> {
+        EdgeMut::new(self, id)
+    }
+
+    /// The writing handle of a vertex.
+    pub fn vertex_mut(&mut self, id: VertexId) -> VertexMut<'_> {
+        VertexMut::new(self, id)
+    }
+
+    /// A new body without shells.
+    ///
+    /// # Cost
+    /// One insertion into the arena.
+    pub fn add_body(&mut self, kind: BodyKind, name: Name) -> BodyId {
+        self.bodies.insert(Body {
+            kind,
+            name,
+            shells: SmallList::new(),
+        })
+    }
+
+    /// A new shell without faces, appended to the shells of `body`. The first shell of a body is the outer one, every
+    /// further one a cavity.
+    ///
+    /// # Preconditions
+    /// `body` is alive; a sheet gets no second shell ([`BugKind::LocalInvariant`]).
+    pub fn add_shell(&mut self, body: BodyId) -> ShellId {
+        let b = self.bodies.get(body);
+        if b.kind == BodyKind::Sheet && !b.shells.is_empty() {
+            local_invariant(vec![b.name.clone()], "a sheet has exactly one shell".to_string());
+        }
+        let shell = self.shells.insert(Shell { body });
+        self.bodies.get_mut(body).shells.push(shell);
+        shell
+    }
+
+    /// A new vertex without edges. An empty `name` is given by the feature layer at the end of the feature; an
+    /// empty or small `tol` means the linear resolution.
+    ///
+    /// # Preconditions
+    /// `tol` is at most `MAX_LOCAL_TOL`.
+    pub fn add_vertex(&mut self, point: Vec3, tol: Option<f64>, name: Option<Name>) -> VertexId {
+        let tol = local_tol(tol, name.as_ref());
+        self.vertices.insert(Vertex {
+            edges: SmallList::new(),
+            point,
+            tol,
+            name,
+        })
+    }
+
+    /// A new edge without lanes over [t0, t1] of `curve`, entered into the edges of `start` and `end` (once if both
+    /// are the same vertex: a closed edge). Both empty make a ring edge. `smooth` is false; the operation that built
+    /// a tangential join sets it.
+    ///
+    /// # Preconditions
+    /// t0 < t1; `start` and `end` both set and alive, or both empty; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// [`BugKind::LocalInvariant`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the attributes of an edge, as the topology names them"
+    )]
+    pub fn add_edge(
+        &mut self,
+        curve: Curve,
+        t0: f64,
+        t1: f64,
+        start: Option<VertexId>,
+        end: Option<VertexId>,
+        tol: Option<f64>,
+        name: Option<Name>,
+    ) -> EdgeId {
+        let names = || name.iter().cloned().collect::<Vec<_>>();
+        if t0.partial_cmp(&t1) != Some(std::cmp::Ordering::Less) {
+            local_invariant(names(), format!("an edge runs over t0 < t1, got [{t0}, {t1}]"));
+        }
+        if start.is_some() != end.is_some() {
+            local_invariant(names(), "an edge has two vertices or none".to_string());
+        }
+        let tol = local_tol(tol, name.as_ref());
+        let edge = self.edges.insert(Edge {
+            lanes: [None, None],
+            start,
+            end,
+            curve,
+            t0,
+            t1,
+            tol,
+            smooth: false,
+            name,
+        });
+        if let (Some(s), Some(e)) = (start, end) {
+            self.vertices.get_mut(s).edges.push(edge);
+            if e != s {
+                self.vertices.get_mut(e).edges.push(edge);
+            }
+        }
+        edge
+    }
+
+    /// A new face in `shell` with its loops and lanes; every lane is entered into the lanes of its edge. A face is
+    /// created with its loops in one step, because a face without loops means another region (the whole surface) and
+    /// a lane cannot exist without a loop. `blend` is empty unless the operation creates a blend face.
+    ///
+    /// The curves in the parameter plane of the lanes are aligned by the caller (on periodic surfaces they form a
+    /// chain); this method does not check that, the geometric check does.
+    ///
+    /// # Preconditions
+    /// The local invariants, otherwise [`BugKind::LocalInvariant`]: no edge gets a third lane; no loop is empty; in
+    /// every loop each lane ends at the vertex at which the next begins (by its direction the start or the end of
+    /// its edge); a loop of one lane has a ring edge or a closed edge, and a ring edge forms a loop alone.
+    ///
+    /// # Cost
+    /// O(lanes): one insertion per face, loop and lane, one write per edge.
+    pub fn add_face(
+        &mut self,
+        shell: ShellId,
+        surface: Surface,
+        facing: Facing,
+        name: Name,
+        blend: Option<BlendKind>,
+        loops: Vec<LoopSpec>,
+    ) -> FaceId {
+        self.shells.get(shell);
+        for spec in &loops {
+            self.check_loop_spec(spec, &name);
+        }
+        let face = self.faces.insert(Face {
+            shell,
+            loops: SmallList::new(),
+            surface,
+            facing,
+            name,
+            blend,
+        });
+        for spec in loops {
+            let r#loop = self.loops.insert(Loop {
+                face,
+                lanes: SmallList::new(),
+            });
+            self.faces.get_mut(face).loops.push(r#loop);
+            for lane in spec.lanes {
+                let at = self.loops.get(r#loop).lanes.len();
+                self.new_lane(r#loop, at, lane);
+            }
+        }
+        face
+    }
+
+    /// Checks the local invariants of a loop before it is created: not empty, chained, a ring edge alone, a single
+    /// lane only on a ring or closed edge, no edge with a third lane.
+    fn check_loop_spec(&self, spec: &LoopSpec, face: &Name) {
+        let fail = |detail: &str| -> ! { local_invariant(vec![face.clone()], detail.to_string()) };
+        if spec.lanes.is_empty() {
+            fail("a loop has at least one lane");
+        }
+        for (i, lane) in spec.lanes.iter().enumerate() {
+            let edge = self.edges.get(lane.edge);
+            let extra = spec.lanes.iter().filter(|l| l.edge == lane.edge).count();
+            if edge.lane_count() + extra > 2 {
+                fail("an edge gets a third lane");
+            }
+            if edge.is_ring() {
+                if spec.lanes.len() != 1 {
+                    fail("a ring edge forms a loop alone");
+                }
+                continue;
+            }
+            let next = &spec.lanes[(i + 1) % spec.lanes.len()];
+            if self.spec_end_vertex(lane) != self.spec_start_vertex(next) {
+                fail("in a loop each lane ends at the vertex at which the next begins");
+            }
+        }
+    }
+
+    /// The vertex at the start of a lane that is to be created, in its direction of travel.
+    pub(crate) fn spec_start_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
+        let edge = self.edges.get(lane.edge);
+        match lane.direction {
+            Direction::Along => edge.start,
+            Direction::Against => edge.end,
+        }
+    }
+
+    /// The vertex at the end of a lane that is to be created, in its direction of travel.
+    pub(crate) fn spec_end_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
+        let edge = self.edges.get(lane.edge);
+        match lane.direction {
+            Direction::Along => edge.end,
+            Direction::Against => edge.start,
+        }
+    }
+
+    /// Creates a lane in `loop` at position `at` and enters it into the lanes of its edge.
+    ///
+    /// # Preconditions
+    /// The edge has fewer than two lanes, otherwise [`BugKind::LocalInvariant`]; `at` ≤ the length of the loop.
+    ///
+    /// # Cost
+    /// O(length of the loop) for the insertion.
+    pub(crate) fn new_lane(&mut self, r#loop: LoopId, at: usize, spec: LaneSpec) -> LaneId {
+        let edge = spec.edge;
+        let lane = self.lanes.insert(Lane {
+            r#loop,
+            edge,
+            direction: spec.direction,
+            pcurve: spec.pcurve,
+        });
+        let e = self.edges.get_mut(edge);
+        match e.lanes {
+            [None, _] => e.lanes[0] = Some(lane),
+            [Some(_), None] => e.lanes[1] = Some(lane),
+            [Some(_), Some(_)] => {
+                let names = e.name.iter().cloned().collect();
+                local_invariant(names, "an edge gets a third lane".to_string());
+            }
+        }
+        self.loops.get_mut(r#loop).lanes.insert(at, lane);
+        lane
+    }
+}
