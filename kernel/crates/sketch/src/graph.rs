@@ -17,7 +17,7 @@
 //!    the same. All bridges go at once, which changes nothing for the other edges.
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, unroll};
+use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
@@ -284,7 +284,7 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &m
     let period = curve.t1 - curve.t0;
     if curve.closed {
         for o in &mut list {
-            o.t = curve.t0 + (o.t - curve.t0).rem_euclid(period);
+            o.t = representative_from(o.t, curve.t0, period);
         }
     }
     list.sort_by(|a, b| a.t.total_cmp(&b.t).then(b.end.cmp(&a.end)).then(a.item.cmp(&b.item)));

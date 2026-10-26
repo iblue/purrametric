@@ -28,7 +28,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::CurveEval;
+use pm_geometry::{CurveEval, representative_from};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, MODEL_EXTENT, Vec3};
 
@@ -323,7 +323,7 @@ impl Sketch {
         let period = curve.t1 - curve.t0;
         if curve.closed {
             for c in &mut cuts {
-                c.t = curve.t0 + (c.t - curve.t0).rem_euclid(period);
+                c.t = representative_from(c.t, curve.t0, period);
             }
         } else {
             let (s, e) = (curve.curve.eval(curve.t0), curve.curve.eval(curve.t1));
