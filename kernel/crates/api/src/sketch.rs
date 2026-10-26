@@ -7,7 +7,6 @@
 
 use pm_features::SketchEntry;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Polygon, Triangulation};
 use pm_geometry::{CurveEval, Frame};
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
@@ -20,8 +19,7 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, DimensionGeometry, EntityGeometry, EntityId, GeometricConstraint as G,
-    LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchLoop, SketchRef,
-    ValueConstraint as V,
+    LineEntity, MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -606,61 +604,12 @@ fn region_view(
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> RegionView {
-    let (points, triangles) = region_mesh(region);
+    let (points, triangles) = region.mesh(DISPLAY_CHORD, DISPLAY_ANGLE);
     RegionView {
         name: names.id(&region.name),
         positions: writer.push_f32(&flat(&points, frame)),
         triangles: writer.push_u32(&triangles),
     }
-}
-
-/// The triangulation of a region in the sketch's coordinates: its loops sampled at the display quality, each corner
-/// taken bit for bit from the loop so that consecutive segments meet exactly, then triangulated with the loops as
-/// boundary. Returns the points and three indices per triangle, counterclockwise seen from +z.
-///
-/// # Preconditions
-/// The sampled loops do not cross: the loops of a region touch only at nodes, and a chord of the display quality
-/// stays within the region except on curves closer than it, which the regions' minimum distance rules out.
-///
-/// # Cost
-/// The sampling of every segment and the triangulation, O(n^1.5) for n points.
-pub fn region_mesh(region: &Region) -> (Vec<Vec3>, Vec<u32>) {
-    let polygons: Vec<Polygon> = region.loops.iter().map(loop_polygon).collect();
-    let triangulation = Triangulation::new(&polygons).expect("the sampled loops of a region do not cross");
-    let points = triangulation
-        .points()
-        .iter()
-        .map(|p| Vec3::new(p.x, p.y, 0.0))
-        .collect();
-    let triangles = triangulation
-        .triangles()
-        .flat_map(|t| triangulation.corners(t))
-        .collect();
-    (points, triangles)
-}
-
-/// The polygon of a loop: per segment its sampled points in the direction of travel without the last one, which is
-/// the start of the next segment; the first point of each segment is its corner.
-fn loop_polygon(lp: &SketchLoop) -> Polygon {
-    let mut points = Vec::new();
-    for (i, segment) in lp.segments.iter().enumerate() {
-        let mut parameters = segment
-            .curve
-            .sample(segment.t0, segment.t1, DISPLAY_CHORD, Some(DISPLAY_ANGLE));
-        if segment.reversed {
-            parameters.reverse();
-        }
-        parameters.pop();
-        for (k, &t) in parameters.iter().enumerate() {
-            let p = match lp.corners.get(i) {
-                Some(&corner) if k == 0 => corner,
-                _ => segment.curve.eval(t),
-            };
-            points.push(Vec2::new(p.x, p.y));
-        }
-    }
-    let splittable = vec![false; points.len()];
-    Polygon { points, splittable }
 }
 
 /// Points as `x, y, z` per point in `f32`, carried into the world by `frame` if given.
@@ -706,48 +655,6 @@ mod tests {
             .edit(&edits)
             .expect("solves")
             .0
-    }
-
-    #[test]
-    fn a_square_region_is_two_triangles_on_its_corners() {
-        let sketch = square(10.0);
-        let regions = sketch.regions().expect("regions");
-        assert_eq!(regions.len(), 1);
-        let (points, triangles) = region_mesh(&regions[0]);
-        assert_eq!(points.len(), 4);
-        assert_eq!(triangles.len(), 6);
-        let area: f64 = triangles
-            .chunks(3)
-            .map(|t| {
-                let (a, b, c) = (points[t[0] as usize], points[t[1] as usize], points[t[2] as usize]);
-                (b - a).cross(c - a).z / 2.0
-            })
-            .sum();
-        assert!((area - 100.0).abs() < 1e-9, "area {area}");
-    }
-
-    #[test]
-    fn a_circle_region_is_sampled_within_the_chord() {
-        let (sketch, _) = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame())
-            .edit(&[
-                SketchEdit::AddPoint { position: Vec3::ZERO },
-                SketchEdit::AddEntity {
-                    geometry: EntityGeometry::Circle(CircleEntity {
-                        center: pm_sketch::SketchRef::Created { edit: 0, index: 0 },
-                        radius: 5.0,
-                    }),
-                    construction: false,
-                },
-            ])
-            .expect("solves");
-        let regions = sketch.regions().expect("regions");
-        let (points, triangles) = region_mesh(&regions[0]);
-        assert!(points.len() > 8);
-        assert_eq!(triangles.len(), (points.len() - 2) * 3);
-        for p in &points {
-            let r = p.length();
-            assert!((5.0 - DISPLAY_CHORD..=5.0 + 1e-12).contains(&r), "r {r}");
-        }
     }
 
     #[test]

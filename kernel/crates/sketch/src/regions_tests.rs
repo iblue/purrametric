@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 
 use pm_naming::{Name, RegionSide};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec2, Vec3};
 
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
@@ -203,4 +203,51 @@ fn trimming_the_overhangs_of_a_line_keeps_the_halves() {
     let regions = trimmed.expect("trims").regions().expect("regions");
     assert_eq!(regions.len(), 2);
     assert!(regions.iter().all(|r| (r.loops[0].signed_area() - 25.0).abs() < 1e-6));
+}
+
+/// The chord of the sampling for the meshes of the tests, in mm: coarse enough for few points.
+const MESH_CHORD: f64 = 0.01;
+
+/// The angle of the sampling for the meshes of the tests, in rad: coarse enough for few points.
+const MESH_ANGLE: f64 = 0.2;
+
+#[test]
+fn the_polygon_of_a_rectangle_is_its_corners() {
+    let (s, _) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    let regions = s.regions().expect("regions");
+    let lp = &regions[0].loops[0];
+    let polygon = lp.polygon(MESH_CHORD, MESH_ANGLE);
+    let corners: Vec<Vec2> = lp.corners.iter().map(|c| Vec2::new(c.x, c.y)).collect();
+    assert_eq!(polygon.points, corners);
+    assert!(polygon.splittable.iter().all(|&s| !s));
+}
+
+#[test]
+fn a_square_region_is_two_triangles_on_its_corners() {
+    let (s, _) = build(&rectangle(0.0, 0.0, 10.0, 10.0));
+    let regions = s.regions().expect("regions");
+    let (points, triangles) = regions[0].mesh(MESH_CHORD, MESH_ANGLE);
+    assert_eq!(points.len(), 4);
+    assert_eq!(triangles.len(), 6);
+    let area: f64 = triangles
+        .chunks(3)
+        .map(|t| {
+            let (a, b, c) = (points[t[0] as usize], points[t[1] as usize], points[t[2] as usize]);
+            (b - a).cross(c - a).z / 2.0
+        })
+        .sum();
+    assert!((area - 100.0).abs() < 1e-9, "area {area}");
+}
+
+#[test]
+fn a_circle_region_is_sampled_within_the_chord() {
+    let (s, _) = build(&circle_edits(0, 0.0, 0.0, 5.0));
+    let regions = s.regions().expect("regions");
+    let (points, triangles) = regions[0].mesh(MESH_CHORD, MESH_ANGLE);
+    assert!(points.len() > 8);
+    assert_eq!(triangles.len(), (points.len() - 2) * 3);
+    for p in &points {
+        let r = p.length();
+        assert!((5.0 - MESH_CHORD..=5.0 + 1e-12).contains(&r), "r {r}");
+    }
 }

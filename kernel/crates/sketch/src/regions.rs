@@ -40,6 +40,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, RegionSide, SplitGroup, Token};
 use pm_numerics::{Box3, DisjointSets, LINEAR_RESOLUTION, Vec3};
@@ -72,6 +73,34 @@ pub struct Region {
     pub loops: Vec<SketchLoop>,
     /// The box of the outer contour, in the coordinates of the sketch.
     pub bounding_box: Box3,
+}
+
+impl Region {
+    /// The triangulation of the region in the sketch's coordinates: its loops as polygons sampled within `chord` and
+    /// `angle` ([`SketchLoop::polygon`]), triangulated with the loops as boundary. Returns the points (z = 0) and
+    /// three indices per triangle, counterclockwise seen from +z.
+    ///
+    /// # Preconditions
+    /// `chord` > 0; `angle` > 0; the sampled loops do not cross: the loops of a region touch only at nodes, and a
+    /// chord stays within the region except on curves closer than it, which the regions' minimum distance rules out
+    /// for a chord far below the size of the sketch.
+    ///
+    /// # Cost
+    /// The sampling of every segment and the triangulation, O(n^1.5) for n points.
+    pub fn mesh(&self, chord: f64, angle: f64) -> (Vec<Vec3>, Vec<u32>) {
+        let polygons: Vec<Polygon> = self.loops.iter().map(|l| l.polygon(chord, angle)).collect();
+        let triangulation = Triangulation::new(&polygons).expect("the sampled loops of a region do not cross");
+        let points = triangulation
+            .points()
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, 0.0))
+            .collect();
+        let triangles = triangulation
+            .triangles()
+            .flat_map(|t| triangulation.corners(t))
+            .collect();
+        (points, triangles)
+    }
 }
 
 /// A cycle of sides of edges: dart 2·e runs edge e in its direction, dart 2·e + 1 against it.

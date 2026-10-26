@@ -1,8 +1,10 @@
 //! Loops of pieces of entities: the boundaries of regions and profiles, with the area they enclose.
 
+use pm_geometric_algorithms::Polygon;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, Vec3};
+use pm_numerics::{Box3, Vec2, Vec3};
 
 use crate::order::{Departure, departure};
 
@@ -88,6 +90,36 @@ impl SketchSegment {
 }
 
 impl SketchLoop {
+    /// The polygon of the loop for a triangulation: per segment its points sampled within `chord` and `angle`
+    /// ([`GeometricAlgorithmsCurve::sample`]) in the direction of travel without the last one, which is the start of
+    /// the next segment; the first point of each segment is its corner, bit for bit, so that consecutive segments meet
+    /// exactly. No side may be split.
+    ///
+    /// # Preconditions
+    /// `chord` > 0; `angle` > 0.
+    ///
+    /// # Cost
+    /// The sampling of every segment; one allocation per segment and two for the polygon.
+    pub fn polygon(&self, chord: f64, angle: f64) -> Polygon {
+        let mut points = Vec::new();
+        for (i, segment) in self.segments.iter().enumerate() {
+            let mut parameters = segment.curve.sample(segment.t0, segment.t1, chord, Some(angle));
+            if segment.reversed {
+                parameters.reverse();
+            }
+            parameters.pop();
+            for (k, &t) in parameters.iter().enumerate() {
+                let p = match self.corners.get(i) {
+                    Some(&corner) if k == 0 => corner,
+                    _ => segment.curve.eval(t),
+                };
+                points.push(Vec2::new(p.x, p.y));
+            }
+        }
+        let splittable = vec![false; points.len()];
+        Polygon { points, splittable }
+    }
+
     /// The signed area: positive if the loop runs counterclockwise seen from +z.
     ///
     /// # Cost
