@@ -1,0 +1,15 @@
+[package]
+name = "pm-server"
+description = "The native kernel behind a local HTTP server, for debugging the UI against a kernel under a debugger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-api = { path = "../api" }
+tiny_http.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,141 @@
+//! The debug server: `pm-server [--port <port>] [--bugs <directory>]`.
+//!
+//! Listens on the loopback interface only (it is a tool for the developer's machine, without authentication) and
+//! handles one request at a time, as the UI sends them. Every request is logged to standard error with its session,
+//! its size, the size of the reply and the time it took.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use pm_server::{DEFAULT_PORT, DirectorySink, KERNEL_PATH, SESSION_HEADER, Sessions};
+use tiny_http::{Header, Method, Response, Server, StatusCode};
+
+/// The interface the server listens on: loopback, so that only the machine itself reaches it.
+const HOST: &str = "127.0.0.1";
+
+/// The name of the directory of reproduction files in the temporary directory of the system, unless `--bugs` names
+/// another.
+const BUG_DIRECTORY: &str = "purrametric-bugs";
+
+/// Milliseconds per second, to log times in ms. A unit conversion.
+const MILLIS_PER_SECOND: f64 = 1e3;
+
+/// HTTP status of a reply.
+const STATUS_OK: u16 = 200;
+/// HTTP status of a request without the session header.
+const STATUS_BAD_REQUEST: u16 = 400;
+/// HTTP status of a request for another path.
+const STATUS_NOT_FOUND: u16 = 404;
+/// HTTP status of a request that is no POST.
+const STATUS_METHOD_NOT_ALLOWED: u16 = 405;
+
+/// The command line.
+struct Options {
+    port: u16,
+    bugs: PathBuf,
+}
+
+/// Reads the command line.
+///
+/// # Errors
+/// A text for the user of the tool if an option is unknown or its value missing or invalid.
+fn options() -> Result<Options, String> {
+    let mut options = Options {
+        port: DEFAULT_PORT,
+        bugs: std::env::temp_dir().join(BUG_DIRECTORY),
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--port" => {
+                let port = value()?;
+                options.port = port.parse().map_err(|_| format!("{port} is no port"))?;
+            }
+            "--bugs" => options.bugs = PathBuf::from(value()?),
+            _ => {
+                return Err(format!(
+                    "unknown option {arg}; usage: pm-server [--port <port>] [--bugs <directory>]"
+                ));
+            }
+        }
+    }
+    Ok(options)
+}
+
+fn main() {
+    let options = match options() {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let sink = match DirectorySink::new(&options.bugs) {
+        Ok(sink) => sink,
+        Err(error) => {
+            eprintln!("cannot use {} for reproduction files: {error}", options.bugs.display());
+            std::process::exit(1);
+        }
+    };
+    let address = format!("{HOST}:{}", options.port);
+    let server = match Server::http(&address) {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!("cannot listen on {address}: {error}");
+            std::process::exit(1);
+        }
+    };
+    eprintln!(
+        "pm-server {} on http://{address}{KERNEL_PATH}, reproduction files in {}",
+        pm_api::KERNEL_VERSION,
+        options.bugs.display()
+    );
+    let mut sessions = Sessions::new(Arc::new(sink));
+    for mut request in server.incoming_requests() {
+        let response = respond(&mut sessions, &mut request);
+        if let Err(error) = request.respond(response) {
+            eprintln!("cannot answer: {error}");
+        }
+    }
+}
+
+/// The response to one HTTP request.
+fn respond(sessions: &mut Sessions, request: &mut tiny_http::Request) -> Response<std::io::Cursor<Vec<u8>>> {
+    if request.url() != KERNEL_PATH {
+        return status(STATUS_NOT_FOUND, "not found");
+    }
+    if *request.method() != Method::Post {
+        return status(STATUS_METHOD_NOT_ALLOWED, "POST only");
+    }
+    let Some(session) = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(SESSION_HEADER))
+        .map(|h| h.value.to_string())
+    else {
+        return status(STATUS_BAD_REQUEST, "no session header");
+    };
+    let mut body = Vec::new();
+    if let Err(error) = request.as_reader().read_to_end(&mut body) {
+        return status(STATUS_BAD_REQUEST, &format!("cannot read the body: {error}"));
+    }
+    let start = Instant::now();
+    let reply = sessions.handle(&session, &body);
+    eprintln!(
+        "{session}: {} bytes -> {} bytes in {:.1} ms",
+        body.len(),
+        reply.len(),
+        start.elapsed().as_secs_f64() * MILLIS_PER_SECOND
+    );
+    let content_type = Header::from_bytes("Content-Type", "application/octet-stream").expect("a valid header");
+    Response::from_data(reply)
+        .with_status_code(StatusCode(STATUS_OK))
+        .with_header(content_type)
+}
+
+/// A response with a status and a text for the developer.
+fn status(code: u16, text: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(text.as_bytes().to_vec()).with_status_code(StatusCode(code))
+}

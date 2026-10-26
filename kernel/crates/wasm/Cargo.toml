@@ -1,0 +1,19 @@
+[package]
+name = "pm-wasm"
+description = "The kernel as a WebAssembly module: one instance is one session, behind a small ABI of plain numbers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib: the module the browser loads (built with --target wasm32-unknown-unknown --profile web); rlib: the tests of
+# the target independent part, natively.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pm-api = { path = "../api" }
+
+[lints]
+workspace = true
