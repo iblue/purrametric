@@ -6,6 +6,7 @@ export * from './ConstraintSpec';
 export * from './DebugGeometry';
 export * from './DebugObject';
 export * from './DebugObjectKind';
+export * from './DebugObjectName';
 export * from './DebugRenderers';
 export * from './DebugShape';
 export * from './DebugValue';

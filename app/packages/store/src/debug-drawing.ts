@@ -1,8 +1,10 @@
 // Drawing a variable of the stopped kernel: which function of the debug server draws a value of its type, the call the
-// debugger evaluates for it, and the envelope it reads back from memory. The functions take the value's address and
-// return the address of the envelope of a DebugView; the table of them is generated from the debug server.
+// debugger evaluates for it, and the envelope it reads back from memory. The functions take the value's address (an ID
+// its index and the address of a world) and return the address of the envelope of a DebugView; the tables of them are
+// generated from the debug server.
 import {
   DEBUG_LENGTH_FUNCTION,
+  DEBUG_OBJECT_RENDERERS,
   DEBUG_RENDERERS,
   type DebugView,
   decodeEnvelope,
@@ -20,22 +22,74 @@ export interface DrawingCall {
   readonly length: string;
 }
 
+/** The type of a world, in which an ID is drawn. */
+export const WORLD_TYPE = 'pm_topology::world::World';
+
+/** An ID as its pretty printer writes it, e.g. `EdgeId(16)`, with its index. */
+const ID_TEXT = /^[A-Za-z]+Id\((\d+)\)$/;
+
+/** A variable as the debugger names it: an expression in a frame and its type. */
+export interface NamedVariable {
+  readonly expression: string;
+  readonly type: string;
+}
+
+/** A type without the prefix of a pointer or reference, and whether it had one. */
+function pointee(type: string): { readonly base: string; readonly pointer: boolean } {
+  const prefix = POINTER_PREFIXES.find((p) => type.startsWith(p));
+  return prefix === undefined ? { base: type, pointer: false } : { base: type.slice(prefix.length), pointer: true };
+}
+
+/** The address of a variable: the variable itself for a pointer or a reference, else `&expression`. */
+function addressOf(variable: NamedVariable): string {
+  return pointee(variable.type).pointer ? variable.expression : `&${variable.expression}`;
+}
+
+/** Whether a type is an ID, whose object is drawn in a world (see `DEBUG_OBJECT_RENDERERS`). */
+export function isIdType(type: string): boolean {
+  return DEBUG_OBJECT_RENDERERS[pointee(type).base] !== undefined;
+}
+
 /**
- * The call that draws a variable of type `type` named by `expression`: the variable's address is the variable itself
- * for a pointer or a reference to a drawable type, else `&expression`.
+ * The call that draws a variable of type `type` named by `expression`, or none if no function draws its type. A value
+ * is passed by its address (see `addressOf`). An ID is passed by its index, which `expression` gives as the ID is
+ * written (e.g. `EdgeId(16)`, see `drawingKey`), together with the address of `world`, the world it is drawn in; there
+ * is no call for an ID without a world.
  *
  * # Preconditions
- * `expression` names the variable in the frame the call is evaluated in.
+ * `expression` names the variable in the frame the call is evaluated in, or is the ID for an ID; `world`, if given,
+ * names a world there.
  */
-export function drawingCall(type: string, expression: string): DrawingCall | null {
-  const prefix = POINTER_PREFIXES.find((p) => type.startsWith(p));
-  const base = prefix === undefined ? type : type.slice(prefix.length);
-  const draw = DEBUG_RENDERERS[base];
-  if (draw === undefined) {
-    return null;
+export function drawingCall(type: string, expression: string, world: NamedVariable | null = null): DrawingCall | null {
+  const { base } = pointee(type);
+  const length = `${DEBUG_LENGTH_FUNCTION}()`;
+  const object = DEBUG_OBJECT_RENDERERS[base];
+  if (object !== undefined) {
+    const index = ID_TEXT.exec(expression)?.[1];
+    return index === undefined || world === null ? null : { draw: `${object}(${index}, ${addressOf(world)})`, length };
   }
-  const address = prefix === undefined ? `&${expression}` : expression;
-  return { draw: `${draw}(${address})`, length: `${DEBUG_LENGTH_FUNCTION}()` };
+  const draw = DEBUG_RENDERERS[base];
+  return draw === undefined ? null : { draw: `${draw}(${addressOf({ expression, type })})`, length };
+}
+
+/**
+ * What a variable is drawn as, its key among the drawn variables, or none if it cannot be drawn: an ID by the ID as
+ * its pretty printer writes it in `value` (so also an ID in a container, which has no expression), drawn anew in the
+ * world of every frame; any other drawable value by its `expression`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function drawingKey(type: string, expression: string | null, value: string | null): string | null {
+  if (isIdType(type)) {
+    return value !== null && ID_TEXT.test(value) ? value : null;
+  }
+  return expression !== null && DEBUG_RENDERERS[pointee(type).base] !== undefined ? expression : null;
+}
+
+/** The first variable among `variables` that is a world or a pointer or reference to one, or none. */
+export function worldAmong(variables: readonly NamedVariable[]): NamedVariable | null {
+  return variables.find((v) => pointee(v.type).base === WORLD_TYPE) ?? null;
 }
 
 /** A name of a field the debugger can access as it is: an identifier of the language. */
@@ -54,8 +108,7 @@ export function memberExpression(parent: string, parentType: string, name: strin
   if (!FIELD.test(name)) {
     return null;
   }
-  const pointer = POINTER_PREFIXES.some((p) => parentType.startsWith(p));
-  return pointer ? `(*${parent}).${name}` : `${parent}.${name}`;
+  return pointee(parentType).pointer ? `(*${parent}).${name}` : `${parent}.${name}`;
 }
 
 /** The first hexadecimal address in a value as the debugger writes it, e.g. `(*mut u8) 0x7ffff0001190`. */

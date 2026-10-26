@@ -61,6 +61,6 @@ pub use solve::{
     GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GaussNewton, GaussNewtonResult, LeastSquares,
     NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError,
 };
-pub use traced::TracedPoints;
+pub use traced::{TracedPoints, TracedVector};
 pub use transform::Transform;
 pub use vector::{Vec2, Vec3};

@@ -67,8 +67,10 @@ impl TraceValue for TracedSurface {
     }
 }
 
-/// A world, or some of its faces, drawn as the meshes of the faces, the curves of their edges and the points of their
-/// vertices, each shape with its object, so that a visualizer can select it.
+/// A world, or some of its faces, drawn as the meshes of the faces, the curves of the edges and the points of the
+/// vertices, each shape with its object, so that a visualizer can select it. A whole world draws every edge and vertex
+/// it has, also those no face bounds yet (e.g. the edges an operation has made before the faces between them); some
+/// faces draw their own edges and vertices.
 ///
 /// The world is a clone, which costs O(1) when the value is made; it costs memory only for what the feature changes
 /// afterwards, because the arenas share their unchanged parts.
@@ -101,12 +103,17 @@ impl TracedWorld {
         }
     }
 
-    /// The faces drawn and their edges and vertices, each in the order of their IDs.
+    /// The faces, edges and vertices drawn, each in the order of their IDs: all of a whole world, or the faces chosen
+    /// with their edges and the vertices of those.
     fn drawn(&self) -> (BTreeSet<FaceId>, BTreeSet<EdgeId>, BTreeSet<VertexId>) {
-        let faces: BTreeSet<FaceId> = match &self.faces {
-            Some(faces) => faces.iter().copied().collect(),
-            None => self.world.faces().iter().map(|(f, _)| f).collect(),
+        let Some(faces) = &self.faces else {
+            return (
+                self.world.faces().iter().map(|(f, _)| f).collect(),
+                self.world.edges().iter().map(|(e, _)| e).collect(),
+                self.world.vertices().iter().map(|(v, _)| v).collect(),
+            );
         };
+        let faces: BTreeSet<FaceId> = faces.iter().copied().collect();
         let edges: BTreeSet<EdgeId> = faces
             .iter()
             .flat_map(|&f| self.world.face(f).lanes().map(|l| l.edge().id()))
@@ -137,7 +144,8 @@ impl TraceValue for TracedWorld {
     }
 
     /// The faces with the tessellation, the edges as [`TracedCurve`]s, the vertices as points; with the chord and the
-    /// angle of the canvas.
+    /// angle of the canvas. Every object drawn that has a name gets it on the canvas (see
+    /// [`TraceCanvas::name_object`]), so that a visualizer shows what an object is.
     ///
     /// # Preconditions
     /// The faces drawn satisfy what the tessellation needs (closed loops), as at the end of every phase of an
@@ -146,18 +154,30 @@ impl TraceValue for TracedWorld {
         let quality = MeshQuality::new(canvas.chord(), canvas.angle());
         let (faces, edges, vertices) = self.drawn();
         for f in faces {
-            let mesh = tessellate(self.world.face(f), quality);
-            canvas.set_object(Some(TraceObject::new(TopologyKind::Face, f.index())));
+            let face = self.world.face(f);
+            let mesh = tessellate(face, quality);
+            let object = TraceObject::new(TopologyKind::Face, f.index());
+            canvas.name_object(object, face.name().to_text());
+            canvas.set_object(Some(object));
             canvas.triangles(&flat(&mesh.points), &flat(&mesh.normals), &mesh.triangles);
         }
         for e in edges {
             let edge = self.world.edge(e);
-            canvas.set_object(Some(TraceObject::new(TopologyKind::Edge, e.index())));
+            let object = TraceObject::new(TopologyKind::Edge, e.index());
+            if let Some(name) = edge.name() {
+                canvas.name_object(object, name.to_text());
+            }
+            canvas.set_object(Some(object));
             TracedCurve::new(edge.curve().clone(), edge.t0(), edge.t1()).render(canvas);
         }
         for v in vertices {
-            let p = self.world.vertex(v).point();
-            canvas.set_object(Some(TraceObject::new(TopologyKind::Vertex, v.index())));
+            let vertex = self.world.vertex(v);
+            let p = vertex.point();
+            let object = TraceObject::new(TopologyKind::Vertex, v.index());
+            if let Some(name) = vertex.name() {
+                canvas.name_object(object, name.to_text());
+            }
+            canvas.set_object(Some(object));
             canvas.points(&[p.x, p.y, p.z]);
         }
         canvas.set_object(None);

@@ -30,4 +30,12 @@ triangles: U32Buffer, } | { "type": "frame",
 /**
  * Origin and axes.
  */
-frame: FrameView, };
+frame: FrameView, } | { "type": "arrow", 
+/**
+ * Where it starts.
+ */
+start: [number, number, number], 
+/**
+ * Where its head points to.
+ */
+tip: [number, number, number], };

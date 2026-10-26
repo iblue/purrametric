@@ -11,11 +11,19 @@
 // start (e.g. on a taken port) would otherwise leave pages that cannot reach it, and nothing in the terminal saying
 // why.
 //
+// The breakpoints outlive a reload of a page (the bridge keeps them and tells every page that opens) and a restart of
+// the development server (the bridge saves them to a file and sets them again before the kernel starts).
+//
+// gdb loads the kernel's own pretty printers with the program (the debug server embeds them; see its crate), which
+// call the kernel to show a value, e.g. the text of a name. Such a call, as every function an evaluation calls, ends
+// on a signal or after a time instead of leaving the program stopped inside it, so that a value read from memory not
+// yet written cannot break the session.
+//
 // Rejected: a WebSocket server of its own next to Vite's, which needs a port and a dependency; a debug adapter in the
 // browser, which cannot start gdb.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { readFile, realpath } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import {
   DAP_EVENT,
@@ -25,6 +33,7 @@ import {
   isResponse,
   SESSION_REQUEST,
   type SessionBody,
+  type SourceBreakpoints,
   SOURCE_PARAMETER,
   SOURCE_PATH,
 } from '@purrametric/kernel-client/debug-bridge';
@@ -51,6 +60,22 @@ const RESUMING = new Set(['continue', 'next', 'stepIn', 'stepOut']);
  * `DECLARATION_COMMAND` and `TEXT_COMMAND` of the bridge's protocol.
  */
 const GDB_COMMANDS = join(import.meta.dirname, 'gdb-commands.py');
+
+/**
+ * The requests in which gdb may call a function of the program: an evaluation (e.g. the drawing of a value), and the
+ * variables, whose pretty printers call the kernel (e.g. for the text of a name).
+ */
+const CALLING = new Set(['evaluate', 'variables']);
+
+/**
+ * How long gdb lets a function it calls in the program run, in seconds, before it ends the call: the kernel's
+ * functions for the debugger take microseconds, so this ends only a call that never ends, e.g. the text of a name read
+ * from memory not yet written; long enough for drawing a large world.
+ */
+const CALL_TIMEOUT_SECONDS = 10;
+
+/** The indentation of the file of saved breakpoints, in spaces: so that a developer can read and compare it. */
+const SAVED_INDENT = 2;
 
 /** HTTP status of a source the bridge does not serve. */
 const STATUS_NOT_FOUND = 404;
@@ -106,14 +131,14 @@ export class DapReader {
 const FUNCTION_CALL_REASON = 'function call';
 
 /**
- * Where a request of a page came from, for a `setBreakpoints` the source it sets them in, and whether it is an
- * `evaluate`.
+ * Where a request of a page came from, for a `setBreakpoints` the source it sets them in, and whether gdb may call a
+ * function of the program in it (see [`CALLING`]).
  */
 interface Origin {
   readonly page: string;
   readonly seq: number;
   readonly breakpointsOf: string | null;
-  readonly evaluates: boolean;
+  readonly calls: boolean;
 }
 
 /** The categories of `output` events that are the program's own output, not gdb's. */
@@ -128,6 +153,8 @@ export interface BridgeOutputs {
   programOutput(text: string): void;
   /** The program ended with this exit code (none if gdb gives none). */
   programExited(code: number | null): void;
+  /** The breakpoints changed to these, to be saved for the next start. */
+  breakpointsChanged(breakpoints: readonly SourceBreakpoints[]): void;
 }
 
 /** What gdb runs: the program with its arguments in a directory. */
@@ -142,12 +169,14 @@ export interface DebugProgram {
  *
  * Invariants: `routes` holds every request of a page sent to gdb and not yet answered, under the bridge's sequence
  * number; `stoppedThread` is the thread of the last `stopped` event unless a `continued`, `exited` or `terminated`
- * event or a request of [`RESUMING`] came after it; `exited` is set by an `exited` or `terminated` event; `breakpoints` holds per source the lines of the last successful
- * `setBreakpoints`, sources without lines left out; `evaluating` counts the `evaluate` requests sent and not answered.
+ * event or a request of [`RESUMING`] came after it; `exited` is set by an `exited` or `terminated` event; `breakpoints`
+ * holds per source the lines of the last successful `setBreakpoints` (the saved ones until gdb set them), sources
+ * without lines left out; `calling` counts the requests of [`CALLING`] sent and not answered.
  *
- * An evaluation that calls a function of the program (as the drawing of a value does) lets the program run for the
- * call: gdb reports `continued`, then `stopped` with the reason [`FUNCTION_CALL_REASON`]. The program is back where it
- * stood, so the bridge passes neither on while an evaluation runs; a page would take them for a new stop.
+ * A request that calls a function of the program (as the drawing of a value, or a pretty printer, does) lets the
+ * program run for the call: gdb reports `continued`, then `stopped` with the reason [`FUNCTION_CALL_REASON`]. The
+ * program is back where it stood, so the bridge passes neither on while such a request runs; a page would take them
+ * for a new stop.
  */
 export class DapBridge {
   private seq = 0;
@@ -156,26 +185,32 @@ export class DapBridge {
   private stoppedThread: number | null = null;
   private exited = false;
   private readonly breakpoints = new Map<string, readonly number[]>();
-  private evaluating = 0;
+  private calling = 0;
   private readonly outputs: BridgeOutputs;
   private readonly available: boolean;
   private readonly kernel: string;
 
   /**
-   * Creates the bridge; `available` says whether gdb runs at all, `kernel` is the kernel's directory.
+   * Creates the bridge; `available` says whether gdb runs at all, `kernel` is the kernel's directory, `saved` the
+   * breakpoints saved at the last start, which the bridge sets before the program runs.
    *
    * # Preconditions
    * `kernel` is absolute.
    */
-  constructor(outputs: BridgeOutputs, available: boolean, kernel: string) {
+  constructor(outputs: BridgeOutputs, available: boolean, kernel: string, saved: readonly SourceBreakpoints[] = []) {
     this.outputs = outputs;
     this.available = available;
     this.kernel = kernel;
+    for (const { path, lines } of saved) {
+      if (lines.length > 0) {
+        this.breakpoints.set(path, lines);
+      }
+    }
   }
 
   /**
-   * Starts the program under gdb: initialize, launch, and once gdb reports `initialized`, configurationDone, so that
-   * the program runs. Breakpoints come from the pages later.
+   * Starts the program under gdb: initialize, launch, and once gdb reports `initialized`, the saved breakpoints and
+   * configurationDone, so that the program runs, already with the breakpoints. Further ones come from the pages.
    */
   start(program: DebugProgram): void {
     // Types and memory references of variables: the debug tools draw a variable by its type at its address.
@@ -201,7 +236,7 @@ export class DapBridge {
         available: this.available,
         stoppedThread: this.stoppedThread,
         exited: this.exited,
-        breakpoints: [...this.breakpoints].map(([source, lines]) => ({ path: source, lines })),
+        breakpoints: this.breakpointList(),
         kernel: this.kernel,
       };
       this.outputs.toPage(page, response(request.seq, request.command, true, body));
@@ -215,11 +250,11 @@ export class DapBridge {
       this.stoppedThread = null;
     }
     this.seq += 1;
-    const evaluates = request.command === 'evaluate';
-    if (evaluates) {
-      this.evaluating += 1;
+    const calls = CALLING.has(request.command);
+    if (calls) {
+      this.calling += 1;
     }
-    this.routes.set(this.seq, { page, seq: request.seq, breakpointsOf: breakpointSource(request), evaluates });
+    this.routes.set(this.seq, { page, seq: request.seq, breakpointsOf: breakpointSource(request), calls });
     this.outputs.toDebugger({ ...request, seq: this.seq });
   }
 
@@ -236,8 +271,8 @@ export class DapBridge {
       const origin = this.routes.get(answer.request_seq);
       if (origin !== undefined) {
         this.routes.delete(answer.request_seq);
-        if (origin.evaluates) {
-          this.evaluating -= 1;
+        if (origin.calls) {
+          this.calling -= 1;
         }
         if (origin.breakpointsOf !== null && answer.success) {
           this.recordBreakpoints(origin.breakpointsOf, answer);
@@ -251,9 +286,9 @@ export class DapBridge {
     }
   }
 
-  /** Whether an event belongs to a function an evaluation calls: see the class. */
+  /** Whether an event belongs to a function a request calls: see the class. */
   private ofFunctionCall(event: DebugProtocol.Event): boolean {
-    if (this.evaluating === 0) {
+    if (this.calling === 0) {
       return false;
     }
     if (event.event === 'continued') {
@@ -264,7 +299,12 @@ export class DapBridge {
     return body?.reason === FUNCTION_CALL_REASON;
   }
 
-  /** Keeps the lines gdb set in a source. */
+  /** The breakpoints as the bridge reports and saves them. */
+  private breakpointList(): SourceBreakpoints[] {
+    return [...this.breakpoints].map(([path, lines]) => ({ path, lines }));
+  }
+
+  /** Keeps the lines gdb set in a source, and has them saved. */
   private recordBreakpoints(source: string, answer: DebugProtocol.Response): void {
     // The body of a successful response to setBreakpoints, as the protocol defines it.
     const body: DebugProtocol.SetBreakpointsResponse['body'] = answer.body;
@@ -277,12 +317,18 @@ export class DapBridge {
     } else {
       this.breakpoints.set(source, lines);
     }
+    this.outputs.breakpointsChanged(this.breakpointList());
   }
 
   /** Follows whether the program is stopped, and finishes the start once gdb is initialized. */
   private track(event: DebugProtocol.Event): void {
     switch (event.event) {
       case 'initialized':
+        for (const { path, lines } of this.breakpointList()) {
+          this.ownRequest('setBreakpoints', { source: { path }, breakpoints: lines.map((line) => ({ line })) }, (a) =>
+            this.recordBreakpoints(path, a),
+          );
+        }
         this.ownRequest('configurationDone', {});
         break;
       case 'stopped': {
@@ -319,13 +365,18 @@ export class DapBridge {
     }
   }
 
-  /** Sends a request of the bridge itself; a refusal is logged, as there is no page to tell. */
-  private ownRequest(command: string, args: unknown): void {
+  /**
+   * Sends a request of the bridge itself, and hands a successful answer to `done`; a refusal is logged, as there is
+   * no page to tell.
+   */
+  private ownRequest(command: string, args: unknown, done?: (answer: DebugProtocol.Response) => void): void {
     this.seq += 1;
     this.own.set(this.seq, (answer) => {
       if (!answer.success) {
         console.error(`debug bridge: ${command} failed: ${answer.message ?? ''}`);
+        return;
       }
+      done?.(answer);
     });
     const request: DebugProtocol.Request = { seq: this.seq, type: 'request', command, arguments: args };
     this.outputs.toDebugger(request);
@@ -385,18 +436,66 @@ export interface DebugBridgeOptions {
   readonly kernel: string;
   /** The directory of gdb's Rust pretty printers (`lib/rustlib/etc` of the toolchain), or none. */
   readonly prettyPrinters: string | null;
+  /** The file the breakpoints are saved in, for the next start. */
+  readonly breakpoints: string;
 }
 
-/** Starts gdb as a debug adapter, with the commands of the debug tools. */
-function startGdb(prettyPrinters: string | null): ChildProcess {
+/**
+ * The breakpoints saved in a file, none if there is no file or it holds no breakpoints (e.g. written by another
+ * version), so that a broken file costs the breakpoints, not the start.
+ */
+export async function savedBreakpoints(file: string): Promise<SourceBreakpoints[]> {
+  let content: unknown;
+  try {
+    content = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  return content.filter(
+    (entry: unknown): entry is SourceBreakpoints =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      'path' in entry &&
+      typeof entry.path === 'string' &&
+      'lines' in entry &&
+      Array.isArray(entry.lines) &&
+      entry.lines.every((line: unknown) => typeof line === 'number'),
+  );
+}
+
+/** Saves the breakpoints to a file, creating its directory. */
+export async function saveBreakpoints(file: string, breakpoints: readonly SourceBreakpoints[]): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify(breakpoints, null, SAVED_INDENT)}\n`);
+}
+
+/**
+ * Starts gdb as a debug adapter for `program`, with the commands of the debug tools, the standard library's pretty
+ * printers and the kernel's own, which the program embeds.
+ */
+function startGdb(program: string, prettyPrinters: string | null): ChildProcess {
   const loadPrinters =
     prettyPrinters === null
       ? []
       : ['-iex', `add-auto-load-safe-path ${prettyPrinters}`, '-iex', `dir ${prettyPrinters}`];
-  // Breakpoints set while the kernel runs take effect at once, not only after its next stop.
-  const always = ['-iex', 'set breakpoint always-inserted on'];
+  const kernelPrinters = ['-iex', `add-auto-load-safe-path ${program}`];
+  const always = [
+    // Breakpoints set while the kernel runs take effect at once, not only after its next stop.
+    '-iex',
+    'set breakpoint always-inserted on',
+    // A function gdb calls in the program ends on a signal or after the timeout, back where the program stood.
+    '-iex',
+    'set unwind-on-signal on',
+    '-iex',
+    'set unwind-on-timeout on',
+    '-iex',
+    `set direct-call-timeout ${CALL_TIMEOUT_SECONDS}`,
+  ];
   const commands = ['-iex', `source ${GDB_COMMANDS}`];
-  return spawn('gdb', ['-q', '-i=dap', ...always, ...loadPrinters, ...commands], {
+  return spawn('gdb', ['-q', '-i=dap', ...always, ...loadPrinters, ...kernelPrinters, ...commands], {
     stdio: ['pipe', 'pipe', 'inherit'],
   });
 }
@@ -412,8 +511,11 @@ export function debugBridge(options: DebugBridgeOptions): Plugin {
   return {
     name: 'purrametric-debug-bridge',
     apply: 'serve',
-    configureServer(server: ViteDevServer) {
-      const gdb = options.program === null ? null : startGdb(options.prettyPrinters);
+    async configureServer(server: ViteDevServer) {
+      const gdb = options.program === null ? null : startGdb(options.program.program, options.prettyPrinters);
+      const saved = await savedBreakpoints(options.breakpoints);
+      // One save after the other, so that the file ends with the last breakpoints, not with a save that took longer.
+      let saving = Promise.resolve();
       const pages = new Map<string, { send(event: string, payload: unknown): void }>();
       let nextPage = 0;
       const bridge = new DapBridge(
@@ -429,9 +531,19 @@ export function debugBridge(options: DebugBridgeOptions): Plugin {
             );
             void server.close().then(() => process.exit(code === null || code === 0 ? 1 : code));
           },
+          breakpointsChanged: (breakpoints) => {
+            saving = saving
+              .then(() => saveBreakpoints(options.breakpoints, breakpoints))
+              .catch((error: unknown) =>
+                server.config.logger.error(
+                  `The breakpoints cannot be saved to ${options.breakpoints}: ${String(error)}`,
+                ),
+              );
+          },
         },
         gdb !== null,
         options.kernel,
+        saved,
       );
       if (gdb !== null && options.program !== null) {
         const reader = new DapReader();

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::counter::CounterSet;
-use crate::event::{DrawnShape, TraceCanvas, TraceEvent, TraceObject, TraceValue};
+use crate::event::{DrawnShape, ObjectName, TraceCanvas, TraceEvent, TraceObject, TraceValue};
 use crate::module::Module;
 use crate::span::Span;
 
@@ -291,6 +291,8 @@ pub struct RenderedValue {
     pub description: String,
     /// The shapes it drew, in order.
     pub shapes: Vec<DrawnShape>,
+    /// The names of the objects it drew, as far as it gave them.
+    pub names: Vec<ObjectName>,
 }
 
 impl RenderedValue {
@@ -304,13 +306,15 @@ impl RenderedValue {
     pub fn of(value: &dyn TraceValue, chord: f64, angle: f64) -> RenderedValue {
         let mut canvas = TraceCanvas::new(chord, angle);
         value.render(&mut canvas);
+        let names = canvas.names().to_vec();
         RenderedValue {
             description: value.describe(),
             shapes: canvas.into_shapes(),
+            names,
         }
     }
 
-    /// True if the description and every shape are the same, the shapes bit for bit.
+    /// True if the description, every shape and the names are the same, the shapes bit for bit.
     ///
     /// # Cost
     /// O(numbers of all shapes), no allocation.
@@ -318,6 +322,7 @@ impl RenderedValue {
         self.description == other.description
             && self.shapes.len() == other.shapes.len()
             && self.shapes.iter().zip(&other.shapes).all(|(a, b)| a.same_as(b))
+            && self.names == other.names
     }
 }
 

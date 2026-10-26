@@ -5,3 +5,4 @@ dist/
 test-results/
 playwright-report/
 app/apps/web/public/kernel/
+app/apps/web/.debug/

@@ -103,6 +103,11 @@ export interface Viewer {
   applyModelView(view: Revived<ModelView>): void;
   /** Chooses which views are shown. */
   setVisibility(visibility: ViewVisibility): void;
+  /**
+   * Shows or hides the model (the active and the ghost view), e.g. so that the debug values are seen without the part;
+   * base planes and debug values stay. Shown until hidden.
+   */
+  setModelShown(shown: boolean): void;
   /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
   setEmphasis(sets: readonly EmphasisSet[]): void;
   /** Restricts picking to the given kinds; an empty list turns picking off. */

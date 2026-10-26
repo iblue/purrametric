@@ -24,6 +24,7 @@ import { sketchLabels } from '../modes/sketch/labels';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
+import { DebugHoverCard } from './DebugHoverCard';
 import { DimensionEditor } from './DimensionEditor';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
@@ -124,12 +125,16 @@ function useViewerState(viewer: Viewer | null) {
   }, [viewer, sketchFeature, app]);
 }
 
-/** Keeps the variables the debugger draws in the view. */
+/** Keeps the variables the debugger draws in the view, and hides the model while the Debug tab asks so. */
 function useDebugDrawing(viewer: Viewer | null) {
   const drawn = useDebugState()?.drawn;
+  const modelHidden = useUi((state) => state.commandTab === 'debug' && state.debugModelHidden);
   useEffect(() => {
     viewer?.setDebug(drawn === undefined ? [] : drawnValues(drawn));
   }, [viewer, drawn]);
+  useEffect(() => {
+    viewer?.setModelShown(!modelHidden);
+  }, [viewer, modelHidden]);
 }
 
 /** Whether two lists of pick kinds are the same. */
@@ -157,10 +162,13 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
     });
     controller.current = created;
     const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
-    let pickable: readonly PickKind[] = created.pickable();
+    // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
+    const kinds = (): readonly PickKind[] =>
+      ui.getState().commandTab === 'debug' ? [...created.pickable(), 'debug'] : created.pickable();
+    let pickable: readonly PickKind[] = kinds();
     viewer.setPickable(pickable);
     const updatePickable = () => {
-      const next = created.pickable();
+      const next = kinds();
       if (!samePickable(next, pickable)) {
         pickable = next;
         viewer.setPickable(next);
@@ -340,6 +348,7 @@ export function Viewport() {
       <ConnectionBanner />
       <Toasts />
       <BusyBadge />
+      <DebugHoverCard />
       <DimensionEditor />
       {logOpen && <RequestLog />}
     </section>

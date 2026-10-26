@@ -31,6 +31,20 @@ pub struct DebugValue {
     pub description: String,
     /// The shapes it is drawn with, in the order they were drawn.
     pub shapes: Vec<DebugShape>,
+    /// The names of the objects drawn, as far as they have one, for developers: shown where the pointer rests on an
+    /// object.
+    pub names: Vec<DebugObjectName>,
+}
+
+/// The name of an object of a drawn value, as text for developers, the text the logs write.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DebugObjectName {
+    /// The object.
+    pub object: DebugObject,
+    /// The text of its name.
+    pub name: String,
 }
 
 /// A shape of a drawn value, with the object of the world it draws, if any.
@@ -103,5 +117,12 @@ pub enum DebugGeometry {
     Frame {
         /// Origin and axes.
         frame: FrameView,
+    },
+    /// An arrow, e.g. a vector: a line from the start to the tip, with a head at the tip.
+    Arrow {
+        /// Where it starts.
+        start: [f64; 3],
+        /// Where its head points to.
+        tip: [f64; 3],
     },
 }

@@ -1,7 +1,15 @@
 import { base64, encodeEnvelope } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
-import { addressIn, decodeDrawing, drawingCall, memberExpression } from './debug-drawing';
+import {
+  addressIn,
+  decodeDrawing,
+  drawingCall,
+  drawingKey,
+  isIdType,
+  memberExpression,
+  worldAmong,
+} from './debug-drawing';
 
 describe('drawingCall', () => {
   it('passes the address of a value and a pointer or reference as it is', () => {
@@ -16,9 +24,54 @@ describe('drawingCall', () => {
     expect(drawingCall('pm_topology::handles::FaceRef', 'face')?.draw).toBe('pm_server::debug::pm_debug_face(&face)');
   });
 
+  it('passes an ID by its index with the address of the world it is drawn in', () => {
+    const world = { expression: 'world', type: '&mut pm_topology::world::World' };
+    expect(drawingCall('pm_topology::ids::EdgeId', 'EdgeId(16)', world)?.draw).toBe(
+      'pm_server::debug::pm_debug_edge_id(16, world)',
+    );
+    const owned = { expression: 'result', type: 'pm_topology::world::World' };
+    expect(drawingCall('&pm_topology::ids::FaceId', 'FaceId(0)', owned)?.draw).toBe(
+      'pm_server::debug::pm_debug_face_id(0, &result)',
+    );
+  });
+
+  it('has no call for an ID without a world or that is not written as an ID', () => {
+    expect(drawingCall('pm_topology::ids::EdgeId', 'EdgeId(16)')).toBeNull();
+    const world = { expression: 'world', type: 'pm_topology::world::World' };
+    expect(drawingCall('pm_topology::ids::EdgeId', 'edge', world)).toBeNull();
+  });
+
   it('has no call for a type no function draws', () => {
     expect(drawingCall('&[u8]', 'request')).toBeNull();
     expect(drawingCall('*mut pm_api::session::Session', 'self')).toBeNull();
+  });
+});
+
+describe('drawingKey', () => {
+  it('keys an ID by the ID its printer writes, also without an expression, and any other value by its expression', () => {
+    expect(drawingKey('pm_topology::ids::EdgeId', null, 'EdgeId(16)')).toBe('EdgeId(16)');
+    expect(drawingKey('pm_topology::ids::EdgeId', 'id', 'EdgeId(16)')).toBe('EdgeId(16)');
+    expect(drawingKey('pm_geometry::curve::Curve', 'curve', 'Line(…)')).toBe('curve');
+  });
+
+  it('has none for a value without an expression, an ID written otherwise, or a type no function draws', () => {
+    expect(drawingKey('pm_geometry::curve::Curve', null, 'Line(…)')).toBeNull();
+    expect(drawingKey('pm_topology::ids::EdgeId', null, 'pm_topology::ids::EdgeId {__0: 17}')).toBeNull();
+    expect(drawingKey('u32', 'count', '3')).toBeNull();
+    expect(isIdType('*const pm_topology::ids::VertexId')).toBe(true);
+    expect(isIdType('pm_topology::world::World')).toBe(false);
+  });
+});
+
+describe('worldAmong', () => {
+  it('finds the first world, also behind a pointer or reference', () => {
+    const variables = [
+      { expression: 'p', type: 'pm_operations::sweep::Profile' },
+      { expression: 'world', type: '&mut pm_topology::world::World' },
+      { expression: 'other', type: 'pm_topology::world::World' },
+    ];
+    expect(worldAmong(variables)).toEqual(variables[1]);
+    expect(worldAmong(variables.slice(0, 1))).toBeNull();
   });
 });
 
@@ -46,7 +99,7 @@ describe('addressIn', () => {
 
 describe('decodeDrawing', () => {
   it('reads the view of an envelope in base64', () => {
-    const envelope = encodeEnvelope({ values: [{ description: 'line over [0, 1]', shapes: [] }] });
+    const envelope = encodeEnvelope({ values: [{ description: 'line over [0, 1]', shapes: [], names: [] }] });
     expect(decodeDrawing(base64(envelope)).values[0]?.description).toBe('line over [0, 1]');
   });
 });

@@ -20,6 +20,9 @@ const KERNEL_SERVER = `http://127.0.0.1:${KERNEL_PORT}`;
 /** The kernel's directory: the sources the debug tools show, and where its debug server runs. */
 const KERNEL = join(import.meta.dirname, '..', '..', '..', 'kernel');
 
+/** The file the debug bridge saves the breakpoints in, so that they outlive a restart; ignored by git. */
+const BREAKPOINTS = join(import.meta.dirname, '.debug', 'breakpoints.json');
+
 /** The debug server to run under gdb, or none. */
 const DEBUG_PROGRAM = process.env['PM_DEBUG_PROGRAM'] ?? null;
 
@@ -29,6 +32,7 @@ export default defineConfig({
       program: DEBUG_PROGRAM === null ? null : { program: DEBUG_PROGRAM, args: ['--port', KERNEL_PORT], cwd: KERNEL },
       kernel: KERNEL,
       prettyPrinters: process.env['PM_RUST_PRINTERS'] ?? null,
+      breakpoints: BREAKPOINTS,
     }),
   ],
   server: {

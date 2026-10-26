@@ -138,6 +138,8 @@ export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
   readonly views: string[] = [];
   hit: PickHit | null = null;
+  /** Whether the model is shown, as the last call of `setModelShown` left it. */
+  modelShown = true;
   pickable: readonly string[] = [];
   readonly #painters = new Set<OverlayPainter>();
   readonly #overlay: OverlayContext = {
@@ -148,6 +150,10 @@ export class ViewerDouble implements Viewer {
   applyModelView(view: Parameters<Viewer['applyModelView']>[0]): void {
     this.views.push(`${view.kind}${view.reset ? ' reset' : ''}`);
   }
+  setModelShown(shown: boolean): void {
+    this.modelShown = shown;
+  }
+
   setVisibility(): void {
     this.calls.push('setVisibility');
   }

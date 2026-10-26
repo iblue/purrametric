@@ -1,8 +1,12 @@
 // The state of the debugger of the native kernel and its flows: whether gdb runs the kernel and where it stopped, the
-// stack of the stopped thread, the variables of the chosen frame (loaded as they are opened), the breakpoints, the
-// source file shown, the variable inspected in the source, the variables shown as text, and the variables drawn in the
-// 3D view. Every request to gdb goes through an action here; the
-// debug tools of the UI only read the state.
+// stack of the stopped thread, the variables of the chosen frame (loaded as they are opened, and opened again at the
+// next stop), the breakpoints, the source file shown, the variable inspected in the source, the variables shown as
+// text, and the variables drawn in the 3D view. Every request to gdb goes through an action here; the debug tools of
+// the UI only read the state.
+//
+// A stop replaces the one before only once it is loaded (its stack, its scopes and the variables open in them), and
+// the stop before stays in the state while the kernel runs, so that the tools keep their content (and their place in
+// it) through a step instead of emptying and filling again.
 import {
   type BytesText,
   bytesTextIn,
@@ -19,7 +23,7 @@ import {
 import type { DebugValue, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import { addressIn, decodeDrawing, drawingCall } from './debug-drawing';
+import { addressIn, decodeDrawing, drawingCall, isIdType, type NamedVariable, worldAmong } from './debug-drawing';
 
 /**
  * Where the debugger stands: `connecting` until the bridge answered, `unavailable` without gdb (the development server
@@ -37,9 +41,12 @@ export interface ShownSource {
   readonly line: number | null;
 }
 
-/** A variable drawn in the 3D view, drawn anew at every stop and for every frame chosen. */
+/**
+ * A variable drawn in the 3D view, drawn anew at every stop and for every frame chosen; an ID in the world among the
+ * variables of the chosen frame (see `worldAmong`).
+ */
 export interface DrawnVariable {
-  /** The expression that names it in the chosen frame, e.g. `curve`. */
+  /** The expression that names it in the chosen frame, e.g. `curve`; for an ID the ID, e.g. `EdgeId(16)`. */
   readonly expression: string;
   /** Its type, as the debugger names it. */
   readonly type: string;
@@ -74,21 +81,57 @@ export interface TextView {
   readonly error: string | null;
 }
 
-/** The state of the debugger. */
+/**
+ * A variable or scope by the names that lead to it, which stay the same from one stop to the next while its variables
+ * reference does not: in the tree of the chosen frame from its scope (`frame`), or in the tree of the inspection from
+ * its expression (`inspection`). Shadowed variables of the same name share a path.
+ */
+export interface VariablePath {
+  readonly root: 'frame' | 'inspection';
+  readonly names: readonly string[];
+}
+
+/** The path of a member of the variable or scope at `path`. */
+export function memberPath(path: VariablePath, name: string): VariablePath {
+  return { root: path.root, names: [...path.names, name] };
+}
+
+/** The key of a path in `DebuggerState.toggled`. */
+function pathKey(path: VariablePath): string {
+  return JSON.stringify([path.root, ...path.names]);
+}
+
+/**
+ * Whether the variable or scope at `path` is open: `byDefault` (see `opensAtStop` for a scope, closed for a variable),
+ * unless the user toggled it.
+ */
+export function isOpen(toggled: ReadonlySet<string>, path: VariablePath, byDefault: boolean): boolean {
+  return byDefault !== toggled.has(pathKey(path));
+}
+
+/**
+ * The state of the debugger.
+ *
+ * Invariant: `thread` is set exactly while stopped; `frames`, `frame`, `scopes` and `children` are those of the stop
+ * shown, the current one while stopped and the last one while the kernel runs, and empty before the first stop and
+ * after the kernel exited. Established by the flows of `createDebugger`.
+ */
 export interface DebuggerState {
   readonly status: DebugStatus;
   /** The kernel's directory, absolute, once the bridge answered: relative paths of sources are relative to it. */
   readonly kernel: string | null;
   /** The thread that stopped, while stopped. */
   readonly thread: number | null;
-  /** The stack of the stopped thread, innermost first. */
+  /** The stack of the thread of the stop shown, innermost first. */
   readonly frames: readonly DebugProtocol.StackFrame[];
-  /** The chosen frame, while stopped. */
+  /** The chosen frame of the stop shown. */
   readonly frame: number | null;
   /** The scopes of the chosen frame (arguments, locals, registers). */
   readonly scopes: readonly DebugProtocol.Scope[];
   /** The children of the variables and scopes loaded so far, by their variables reference. */
   readonly children: ReadonlyMap<number, readonly DebugProtocol.Variable[]>;
+  /** The keys of the paths of the variables and scopes the user opened or closed, against their default. */
+  readonly toggled: ReadonlySet<string>;
   /** The lines with a breakpoint, by source path. */
   readonly breakpoints: ReadonlyMap<string, readonly number[]>;
   readonly source: ShownSource | null;
@@ -118,13 +161,19 @@ export interface DebuggerActions {
   selectFrame(frame: number): Promise<void>;
   /** Loads the children of a variable or scope, unless loaded. */
   loadChildren(reference: number): Promise<void>;
+  /**
+   * Opens or closes the variable or scope at `path` with the variables reference `reference` (see `isOpen` for
+   * `byDefault`), and loads its children when it opens. It stays so at the next stops, as long as the names lead to it.
+   */
+  toggleOpen(path: VariablePath, reference: number, byDefault: boolean): Promise<void>;
   /** Sets a breakpoint on a line of a source, or removes the one there. */
   toggleBreakpoint(path: string, line: number): Promise<void>;
   /** Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel. */
   showSource(path: string): Promise<void>;
   /**
    * Draws a variable of the chosen frame in the 3D view, or stops drawing it if it is drawn. Only a variable whose type
-   * a function of the debug server draws (see `drawingCall`) can be drawn.
+   * a function of the debug server draws (see `drawingCall`) can be drawn; `expression` is its key (see
+   * `drawingKey`), for an ID the ID.
    */
   toggleDrawing(expression: string, type: string): Promise<void>;
   /**
@@ -181,6 +230,7 @@ const INITIAL_STATE: DebuggerState = {
   frame: null,
   scopes: [],
   children: new Map(),
+  toggled: new Set(),
   breakpoints: new Map(),
   source: null,
   error: null,
@@ -189,8 +239,8 @@ const INITIAL_STATE: DebuggerState = {
   texts: new Map(),
 };
 
-/** The state while the kernel runs: nothing of a stop. */
-const RUNNING: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'children' | 'inspection'> = {
+/** The state without a stop to show: before the first stop and after the kernel exited. */
+const NO_STOP: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'children' | 'inspection'> = {
   thread: null,
   frames: [],
   frame: null,
@@ -198,6 +248,12 @@ const RUNNING: Pick<DebuggerState, 'thread' | 'frames' | 'frame' | 'scopes' | 'c
   children: new Map(),
   inspection: null,
 };
+
+/** A frame as the tools show it: its scopes and the children of the variables and scopes open in them. */
+interface FrameView {
+  readonly scopes: readonly DebugProtocol.Scope[];
+  readonly children: ReadonlyMap<number, readonly DebugProtocol.Variable[]>;
+}
 
 /**
  * Creates the debugger on a client of the bridge.
@@ -246,9 +302,39 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     }
   };
 
+  /**
+   * Loads a frame as the tools show it: its scopes, and the children of every scope and variable open in it, level by
+   * level, so that the tree comes out whole.
+   *
+   * # Errors
+   * Throws `DapError` when gdb refuses a request.
+   */
+  const loadFrame = async (frame: number): Promise<FrameView> => {
+    const { toggled } = store.getState();
+    const { scopes } = await client.request('scopes', { frameId: frame });
+    const children = new Map<number, readonly DebugProtocol.Variable[]>();
+    const open = async (reference: number, path: VariablePath): Promise<void> => {
+      const { variables } = await client.request('variables', { variablesReference: reference });
+      children.set(reference, variables);
+      await Promise.all(
+        variables
+          .filter((v) => v.variablesReference > 0 && isOpen(toggled, memberPath(path, v.name), false))
+          .map((v) => open(v.variablesReference, memberPath(path, v.name))),
+      );
+    };
+    await Promise.all(
+      scopes
+        .map((scope) => ({ scope, path: { root: 'frame', names: [scope.name] } satisfies VariablePath }))
+        .filter(({ scope, path }) => isOpen(toggled, path, opensAtStop(scope)))
+        .map(({ scope, path }) => open(scope.variablesReference, path)),
+    );
+    return { scopes, children };
+  };
+
   const loadChildren = (reference: number): Promise<void> =>
     guarded(async () => {
-      if (store.getState().children.has(reference)) {
+      const { children: loaded, thread } = store.getState();
+      if (thread === null || loaded.has(reference)) {
         return;
       }
       const at = stop;
@@ -261,12 +347,25 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       store.setState({ children });
     });
 
+  /** The first world among the variables of the scopes of the chosen frame, in which IDs are drawn, or none. */
+  const frameWorld = (): NamedVariable | null => {
+    const { scopes, children } = store.getState();
+    const variables = scopes
+      .flatMap((s) => children.get(s.variablesReference) ?? [])
+      .flatMap((v) => (v.type === undefined ? [] : [{ expression: v.name, type: v.type }]));
+    return worldAmong(variables);
+  };
+
   /**
    * Draws a variable in a frame: the debugger evaluates the drawing call, which returns the address of the envelope,
    * then the length, and reads the envelope from memory. A refusal or a failed read becomes the entry's error.
    */
   const draw = async (variable: DrawnVariable, frame: number): Promise<DrawnVariable> => {
-    const call = drawingCall(variable.type, variable.expression);
+    const world = isIdType(variable.type) ? frameWorld() : null;
+    if (isIdType(variable.type) && world === null) {
+      return { ...variable, value: null, error: 'no World among the variables of this frame' };
+    }
+    const call = drawingCall(variable.type, variable.expression, world);
     if (call === null) {
       return { ...variable, value: null, error: `no function draws ${variable.type}` };
     }
@@ -333,44 +432,68 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     }
   };
 
+  /** Shows the source of a frame, and draws and reads the variables anew in it. */
+  const followFrame = async (chosen: DebugProtocol.StackFrame): Promise<void> => {
+    const path = chosen.source?.path;
+    await (path === undefined ? Promise.resolve() : showSource(path, chosen.line));
+    await Promise.all([redraw(chosen.id), reread(chosen.id)]);
+  };
+
   const selectFrame = (frame: number): Promise<void> =>
     guarded(async () => {
       const chosen = store.getState().frames.find((f) => f.id === frame);
-      if (chosen === undefined) {
+      if (chosen === undefined || store.getState().thread === null) {
         return;
       }
       const at = stop;
-      store.setState({ frame, scopes: [], children: new Map(), inspection: null });
-      const path = chosen.source?.path;
-      const source = path === undefined ? Promise.resolve() : showSource(path, chosen.line);
-      const { scopes } = await client.request('scopes', { frameId: frame });
+      const view = await loadFrame(frame);
       if (at !== stop) {
         return;
       }
-      store.setState({ scopes });
-      await Promise.all([source, ...scopes.filter(opensAtStop).map((s) => loadChildren(s.variablesReference))]);
-      await Promise.all([redraw(frame), reread(frame)]);
+      store.setState({ frame, ...view, inspection: null });
+      await followFrame(chosen);
     });
 
-  const stopped = (thread: number): Promise<void> =>
-    guarded(async () => {
-      stop += 1;
-      const at = stop;
-      store.setState({ status: 'stopped', ...RUNNING, thread, error: null });
+  /**
+   * Loads the stop of a thread and shows it in place of the stop before, all at once; a refusal of gdb shows the stop
+   * without its stack, with the refusal.
+   */
+  const stopped = async (thread: number): Promise<void> => {
+    stop += 1;
+    const at = stop;
+    try {
       const { stackFrames } = await client.request('stackTrace', { threadId: thread, levels: STACK_DEPTH });
+      const first = stackFrames.find((f) => f.source?.path !== undefined) ?? stackFrames[0];
+      const view: FrameView = first === undefined ? { scopes: [], children: new Map() } : await loadFrame(first.id);
       if (at !== stop) {
         return;
       }
-      store.setState({ frames: stackFrames });
-      const first = stackFrames.find((f) => f.source?.path !== undefined) ?? stackFrames[0];
+      store.setState({
+        status: 'stopped',
+        thread,
+        error: null,
+        frames: stackFrames,
+        frame: first?.id ?? null,
+        ...view,
+        inspection: null,
+      });
       if (first !== undefined) {
-        await selectFrame(first.id);
+        await guarded(() => followFrame(first));
       }
-    });
+    } catch (error) {
+      if (!(error instanceof DapError)) {
+        throw error;
+      }
+      if (at === stop) {
+        store.setState({ status: 'stopped', ...NO_STOP, thread, error: error.detail });
+      }
+    }
+  };
 
+  /** The kernel runs: the stop shown stays until the next one is loaded, without a thread to ask about it. */
   const running = (): void => {
     stop += 1;
-    store.setState({ status: 'running', ...RUNNING });
+    store.setState({ status: 'running', thread: null, inspection: null });
   };
 
   const onEvent = (event: DebugProtocol.Event): void => {
@@ -389,7 +512,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       case 'exited':
       case 'terminated':
         stop += 1;
-        store.setState({ status: 'exited', ...RUNNING });
+        store.setState({ status: 'exited', ...NO_STOP });
         break;
       default:
         break;
@@ -450,6 +573,15 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     stepOut: () => resume((threadId) => client.request('stepOut', { threadId })),
     selectFrame,
     loadChildren,
+    toggleOpen: (path, reference, byDefault) => {
+      const key = pathKey(path);
+      const toggled = new Set(store.getState().toggled);
+      if (!toggled.delete(key)) {
+        toggled.add(key);
+      }
+      store.setState({ toggled });
+      return isOpen(toggled, path, byDefault) ? loadChildren(reference) : Promise.resolve();
+    },
     toggleBreakpoint: (path, line) =>
       guarded(async () => {
         const lines = store.getState().breakpoints.get(path) ?? [];
@@ -471,14 +603,14 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
         store.setState({ breakpoints: next });
       }),
     toggleDrawing: async (expression, type) => {
-      const { drawn, frame } = store.getState();
+      const { drawn, frame, thread } = store.getState();
       if (drawn.some((d) => d.expression === expression)) {
         store.setState({ drawn: drawn.filter((d) => d.expression !== expression) });
         return;
       }
       const added: DrawnVariable = { expression, type, value: null, error: null };
       const at = stop;
-      const entry = frame === null ? added : await draw(added, frame);
+      const entry = frame === null || thread === null ? added : await draw(added, frame);
       if (at === stop) {
         store.setState({ drawn: [...store.getState().drawn, entry] });
       }
@@ -487,8 +619,8 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       guarded(async () => {
         inspections += 1;
         const inspection = inspections;
-        const { frame } = store.getState();
-        if (frame === null) {
+        const { frame, thread } = store.getState();
+        if (frame === null || thread === null) {
           return;
         }
         const at = stop;
@@ -535,7 +667,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       store.setState({ inspection: null });
     },
     toggleText: async (expression) => {
-      const { texts, frame } = store.getState();
+      const { texts, frame, thread } = store.getState();
       const next = new Map(texts);
       if (texts.has(expression)) {
         next.delete(expression);
@@ -544,7 +676,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
       }
       next.set(expression, { text: null, error: null });
       store.setState({ texts: next });
-      if (frame === null) {
+      if (frame === null || thread === null) {
         return;
       }
       const at = stop;
@@ -571,7 +703,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
  * shapes that says why.
  */
 export function drawnValues(drawn: readonly DrawnVariable[]): readonly Revived<DebugValue>[] {
-  return drawn.map((d) => d.value ?? { description: d.error ?? d.expression, shapes: [] });
+  return drawn.map((d) => d.value ?? { description: d.error ?? d.expression, shapes: [], names: [] });
 }
 
 /** The breakpoints of the bridge by path. */

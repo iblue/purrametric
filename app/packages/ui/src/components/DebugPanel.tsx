@@ -1,17 +1,20 @@
 // The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack, the
 // variables of the chosen frame with their types (sequences of bytes also as text), and the variables drawn in the 3D
-// view. Names, values, types and paths come from gdb
-// and are shown as they are; they are for developers (see the rules of the debug tools).
+// view. While the kernel runs, the stop before stays, dimmed and inert, until the next one replaces it, so that the
+// column keeps its place through a step. Names, values, types and paths come from gdb and are shown as they are; they
+// are for developers (see the rules of the debug tools).
 import {
   type DebugProtocol,
   type DebuggerState,
-  drawingCall,
+  drawingKey,
   holdsBytes,
+  isOpen,
   memberExpression,
+  memberPath,
   opensAtStop,
+  type VariablePath,
 } from '@purrametric/store';
 import { debugCssColor } from '@purrametric/viewer';
-import { useState } from 'react';
 
 import { useDebugState, useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
@@ -19,6 +22,19 @@ import { Icon } from '../icons';
 /** A path as shown: relative to the kernel's directory where it lies inside, else as gdb names it. */
 export function shownPath(path: string, kernel: string | null): string {
   return kernel !== null && path.startsWith(`${kernel}/`) ? path.slice(kernel.length + 1) : path;
+}
+
+/**
+ * Keys for rows by their names, which stay from one stop to the next: the name, and for a name that occurs again (a
+ * shadowed variable, two scopes of registers) how often it occurred before.
+ */
+export function nameKeys(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const before = seen.get(name) ?? 0;
+    seen.set(name, before + 1);
+    return `${name}#${String(before)}`;
+  });
 }
 
 /** The line of status: where the kernel stands, and the last refusal of gdb. */
@@ -132,9 +148,10 @@ function TextOfBytes({ expression, state }: { readonly expression: string; reado
 }
 
 /**
- * A scope or a variable with its members, opened on demand. `expression` names a variable in the chosen frame (its
- * name for a variable of a scope, the path of fields for a member, see `memberExpression`); a variable that has one and
- * whose type the debug server draws gets the button that draws it.
+ * A scope or a variable with its members, opened on demand and open as long as its path leads to it (see
+ * `DebuggerActions.toggleOpen`). `expression` names a variable in the chosen frame (its name for a variable of a
+ * scope, the path of fields for a member, see `memberExpression`); a variable the debug server draws (see
+ * `drawingKey`: one with an expression and a drawable type, or an ID, also without) gets the button that draws it.
  */
 export function VariableNode({
   label,
@@ -143,7 +160,8 @@ export function VariableNode({
   expression,
   reference,
   scope,
-  open: initiallyOpen,
+  path,
+  openByDefault,
   state,
 }: {
   readonly label: string;
@@ -153,12 +171,14 @@ export function VariableNode({
   readonly reference: number;
   /** Whether the node is a scope, whose members are the variables of the frame. */
   readonly scope: boolean;
-  readonly open: boolean;
+  readonly path: VariablePath;
+  /** Whether it is open unless the user toggled it. */
+  readonly openByDefault: boolean;
   readonly state: DebuggerState;
 }) {
   const t = useTranslate();
   const debug = useUiContext().debugger;
-  const [open, setOpen] = useState(initiallyOpen);
+  const open = isOpen(state.toggled, path, openByDefault);
   const children = state.children.get(reference);
   const childExpression = (child: DebugProtocol.Variable): string | null => {
     if (scope) {
@@ -166,12 +186,9 @@ export function VariableNode({
     }
     return expression === null || type === null ? null : memberExpression(expression, type, child.name);
   };
-  const toggle = () => {
-    if (!open) {
-      void debug?.actions.loadChildren(reference);
-    }
-    setOpen(!open);
-  };
+  const toggle = () => void debug?.actions.toggleOpen(path, reference, openByDefault);
+  const keys = nameKeys(children?.map((c) => c.name) ?? []);
+  const drawn = type === null ? null : drawingKey(type, expression, value);
   return (
     <li className="debug-variable">
       <div className="debug-variable-row" title={type === null ? undefined : `${type}\n${value ?? ''}`}>
@@ -193,23 +210,22 @@ export function VariableNode({
         {expression !== null && type !== null && holdsBytes(type) && (
           <TextToggle expression={expression} state={state} />
         )}
-        {expression !== null && type !== null && drawingCall(type, expression) !== null && (
-          <DrawToggle expression={expression} type={type} state={state} />
-        )}
+        {drawn !== null && type !== null && <DrawToggle expression={drawn} type={type} state={state} />}
       </div>
       {expression !== null && <TextOfBytes expression={expression} state={state} />}
       {open && children !== undefined && (
         <ul className="debug-variables">
-          {children.map((child: DebugProtocol.Variable) => (
+          {children.map((child: DebugProtocol.Variable, index) => (
             <VariableNode
-              key={`${child.name}:${child.variablesReference}`}
+              key={keys[index]}
               label={child.name}
               value={child.value}
               type={child.type ?? null}
               expression={childExpression(child)}
               reference={child.variablesReference}
               scope={false}
-              open={false}
+              path={memberPath(path, child.name)}
+              openByDefault={false}
               state={state}
             />
           ))}
@@ -222,6 +238,7 @@ export function VariableNode({
 /** The variables of the chosen frame, by scope; the scopes loaded at the stop open. */
 function Variables({ state }: { readonly state: DebuggerState }) {
   const t = useTranslate();
+  const keys = nameKeys(state.scopes.map((s) => s.name));
   return (
     <section className="debug-section">
       <h3 className="debug-heading">{t('debug.variables')}</h3>
@@ -229,17 +246,17 @@ function Variables({ state }: { readonly state: DebuggerState }) {
         <div className="debug-empty">{t('debug.noVariables')}</div>
       ) : (
         <ul className="debug-variables">
-          {state.scopes.map((scope) => (
+          {state.scopes.map((scope, index) => (
             <VariableNode
-              // A new frame brings new scopes with new references, and the tree of the frame before goes.
-              key={`${state.frame ?? 0}:${scope.variablesReference}`}
+              key={keys[index]}
               label={scope.name}
               value={null}
               type={null}
               expression={null}
               reference={scope.variablesReference}
               scope
-              open={opensAtStop(scope)}
+              path={{ root: 'frame', names: [scope.name] }}
+              openByDefault={opensAtStop(scope)}
               state={state}
             />
           ))}
@@ -286,12 +303,15 @@ export function DebugPanel() {
         <Icon name="debug" />
         <Status state={state} />
       </div>
-      {state.status === 'stopped' && (
-        <>
+      {state.frames.length > 0 && (
+        <div
+          className={state.status === 'stopped' ? 'debug-stop' : 'debug-stop debug-stale'}
+          inert={state.status !== 'stopped'}
+        >
           <Stack state={state} />
           <Variables state={state} />
           <Drawn state={state} />
-        </>
+        </div>
       )}
     </div>
   );

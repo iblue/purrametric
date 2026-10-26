@@ -16,6 +16,9 @@ const COORDINATES: usize = 3;
 /// Numbers of a coordinate frame on a [`TraceCanvas`]: origin, x, y and z axis, each with [`COORDINATES`] numbers.
 pub const FRAME_LEN: usize = 4 * COORDINATES;
 
+/// Numbers of an arrow on a [`TraceCanvas`]: its start and its tip, each with [`COORDINATES`] numbers.
+pub const ARROW_LEN: usize = 2 * COORDINATES;
+
 /// What the kernel just computed.
 pub struct TraceEvent {
     /// For developers, e.g. `"face 12 x face 88: 2 curves"`. Never shown to the user of the application.
@@ -97,6 +100,8 @@ pub enum TraceShape {
     },
     /// A coordinate frame, e.g. of a sketch: origin, x, y and z axis.
     Frame([f64; FRAME_LEN]),
+    /// An arrow from its start to its tip, e.g. a vector: start, then tip.
+    Arrow([f64; ARROW_LEN]),
 }
 
 impl TraceShape {
@@ -127,9 +132,20 @@ impl TraceShape {
                 },
             ) => bits(a, b) && bits(an, bn) && ai == bi,
             (TraceShape::Frame(a), TraceShape::Frame(b)) => bits(a, b),
+            (TraceShape::Arrow(a), TraceShape::Arrow(b)) => bits(a, b),
             _ => false,
         }
     }
+}
+
+/// The name of an object a value draws, as text for developers, so that a visualizer shows it at the object (e.g. on
+/// hover). The trace knows no names, only their text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectName {
+    /// The object.
+    pub object: TraceObject,
+    /// The text of its name.
+    pub name: String,
 }
 
 /// A drawn shape with the object of the world it draws, if any.
@@ -158,13 +174,14 @@ impl DrawnShape {
 /// set by [`TraceCanvas::set_object`] when it was drawn.
 ///
 /// Invariant: every shape satisfies the preconditions of the method that drew it (whole points, valid indices),
-/// established by those methods.
+/// established by those methods; every object has at most one name. Established by [`TraceCanvas::name_object`].
 #[derive(Debug)]
 pub struct TraceCanvas {
     chord: f64,
     angle: f64,
     object: Option<TraceObject>,
     shapes: Vec<DrawnShape>,
+    names: Vec<ObjectName>,
 }
 
 impl TraceCanvas {
@@ -183,12 +200,29 @@ impl TraceCanvas {
             angle,
             object: None,
             shapes: Vec::new(),
+            names: Vec::new(),
         }
     }
 
     /// Sets the object the following shapes draw, none for geometry without topology. A new canvas starts with none.
     pub fn set_object(&mut self, object: Option<TraceObject>) {
         self.object = object;
+    }
+
+    /// Gives an object the value draws its name, as text; a later name of the same object replaces the earlier one.
+    ///
+    /// # Cost
+    /// O(names) to find an earlier name of the object.
+    pub fn name_object(&mut self, object: TraceObject, name: String) {
+        match self.names.iter_mut().find(|n| n.object == object) {
+            Some(named) => named.name = name,
+            None => self.names.push(ObjectName { object, name }),
+        }
+    }
+
+    /// The names given so far, in the order they were first given.
+    pub fn names(&self) -> &[ObjectName] {
+        &self.names
     }
 
     /// Largest deviation of the drawing from the geometry, in mm.
@@ -249,6 +283,11 @@ impl TraceCanvas {
         self.push(TraceShape::Frame(*axes));
     }
 
+    /// Draws an arrow: start, then tip, three numbers each.
+    pub fn arrow(&mut self, ends: &[f64; ARROW_LEN]) {
+        self.push(TraceShape::Arrow(*ends));
+    }
+
     /// The drawn shapes, in the order they were drawn.
     pub fn into_shapes(self) -> Vec<DrawnShape> {
         self.shapes
@@ -293,10 +332,39 @@ mod tests {
         canvas.polyline(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         canvas.triangles(&[0.0; 9], &[0.0; 9], &[0, 1, 2]);
         canvas.frame(&[0.0; FRAME_LEN]);
+        canvas.arrow(&[0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
         let shapes = canvas.into_shapes();
-        assert_eq!(shapes.len(), 4);
+        assert_eq!(shapes.len(), 5);
         assert!(matches!(shapes[0].shape, TraceShape::Points(_)));
         assert!(matches!(shapes[3].shape, TraceShape::Frame(_)));
+        assert!(
+            shapes[4]
+                .shape
+                .same_as(&TraceShape::Arrow([0.0, 0.0, 0.0, 1.0, 2.0, 3.0]))
+        );
+    }
+
+    #[test]
+    fn an_object_has_one_name_the_last_given() {
+        let face = TraceObject::new(TopologyKind::Face, 7);
+        let edge = TraceObject::new(TopologyKind::Edge, 2);
+        let mut canvas = TraceCanvas::new(0.01, 0.1);
+        canvas.name_object(face, "Extrude 1 · Start()".to_string());
+        canvas.name_object(edge, "Edge(…)".to_string());
+        canvas.name_object(face, "Extrude 1 · End()".to_string());
+        assert_eq!(
+            canvas.names(),
+            [
+                ObjectName {
+                    object: face,
+                    name: "Extrude 1 · End()".to_string()
+                },
+                ObjectName {
+                    object: edge,
+                    name: "Edge(…)".to_string()
+                },
+            ]
+        );
     }
 
     #[test]

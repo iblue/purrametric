@@ -246,6 +246,21 @@ describe('Scene', () => {
     expect(scene.ghostGeometry()?.faces).toHaveLength(6);
   });
 
+  it('hides the model: an empty active view, no ghost, nothing to fit; shown again as it was', () => {
+    const scene = new Scene();
+    scene.applyModelView(modelView({ bodies: [box], faces }));
+    scene.applyModelView(modelView({ kind: 'Preview', bodies: [box], faces: faces.slice(0, 2) }));
+    scene.setVisibility({ active: 'Preview', ghost: 'Main' });
+    const shown = scene.activeGeometry();
+    scene.setModelShown(false);
+    expect(scene.activeGeometry().faces).toHaveLength(0);
+    expect(scene.ghostGeometry()).toBeNull();
+    expect(scene.pivot()).toBeNull();
+    scene.setModelShown(true);
+    expect(scene.activeGeometry()).toBe(shown);
+    expect(scene.ghostGeometry()?.faces).toHaveLength(6);
+  });
+
   it('fits and orbits about the model, or fits the base planes without one', () => {
     const scene = new Scene();
     scene.setBasePlanes(BASE_PLANES);

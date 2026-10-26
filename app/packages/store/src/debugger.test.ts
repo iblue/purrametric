@@ -8,7 +8,7 @@ import {
 } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
-import { createDebugger, type Debugger, STACK_DEPTH } from './debugger';
+import { createDebugger, type Debugger, isOpen, memberPath, STACK_DEPTH } from './debugger';
 
 /** The lines of the breakpoints of a setBreakpoints request. */
 function lines(breakpoints: unknown): number[] {
@@ -193,7 +193,7 @@ describe('createDebugger', () => {
     expect(bridge.commands().filter((c) => c === 'variables')).toHaveLength(2);
   });
 
-  it('steps the stopped thread, forgets the stop when the kernel runs, and does not step while it runs', async () => {
+  it('steps the stopped thread, keeps its stop shown but not askable while it runs, and does not step then', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -203,10 +203,85 @@ describe('createDebugger', () => {
     await debug.actions.stepOver();
     expect(bridge.requests.at(-1)).toMatchObject({ command: 'next', arguments: { threadId: 1 } });
     // gdb sends no continued event for a step: the request itself lets the kernel run.
-    expect(debug.store.getState()).toMatchObject({ status: 'running', thread: null, frames: [], frame: null });
+    const state = debug.store.getState();
+    expect(state).toMatchObject({ status: 'running', thread: null, frame: 10 });
+    expect(state.frames.map((f) => f.id)).toEqual([10, 11]);
+    expect([...state.children.keys()]).toEqual([1]);
     const before = bridge.requests.length;
     await debug.actions.stepOver();
+    await debug.actions.loadChildren(2);
+    await debug.actions.selectFrame(11);
     expect(bridge.requests).toHaveLength(before);
+  });
+
+  it('replaces the stop shown only once the next stop is loaded, all at once', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+    );
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.stepOver();
+    const shown: string[] = [];
+    debug.store.subscribe((state) => {
+      shown.push(
+        `${state.status} ${String(state.frames.length)} ${String(state.scopes.length)} ${String(state.children.size)}`,
+      );
+    });
+    bridge.emit('stopped', { reason: 'step', threadId: 1 });
+    await settle();
+    // Never a state with the stack but without its scopes, or with the scopes but without their variables.
+    expect(shown.every((s) => s === 'running 2 3 1' || s === 'stopped 2 3 1')).toBe(true);
+    expect(debug.store.getState().status).toBe('stopped');
+  });
+
+  it('keeps the variables the user opened, and the scopes they closed, at the next stop by their names', async () => {
+    let stops = 0;
+    // The references change from stop to stop, the names stay.
+    const reference = (n: number) => n + 100 * stops;
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+      stackTrace: () => {
+        stops += 1;
+        return { stackFrames: [{ id: 10, name: 'extrude', line: 168, column: 0, source: { path: SOURCE } }] };
+      },
+      scopes: () => ({
+        scopes: [
+          { name: 'Locals', variablesReference: reference(1), expensive: false },
+          { name: 'Arguments', variablesReference: reference(2), expensive: false },
+        ],
+      }),
+      variables: (args) => {
+        const asked = Number(args['variablesReference']) % 100;
+        const variables: Record<number, unknown[]> = {
+          1: [{ name: 'p', value: 'Profile', variablesReference: reference(3) }],
+          2: [{ name: 'world', value: 'World', variablesReference: reference(4) }],
+          3: [{ name: 'edges', value: 'Vec(size=1)', variablesReference: reference(5) }],
+          5: [{ name: '[0]', value: '7', variablesReference: 0 }],
+        };
+        return { variables: variables[asked] ?? [] };
+      },
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    const locals = { root: 'frame', names: ['Locals'] } as const;
+    const p = memberPath(locals, 'p');
+    const edges = memberPath(p, 'edges');
+    const args = { root: 'frame', names: ['Arguments'] } as const;
+    await debug.actions.toggleOpen(p, 103, false);
+    await debug.actions.toggleOpen(edges, 105, false);
+    await debug.actions.toggleOpen(args, 102, true);
+    expect(isOpen(debug.store.getState().toggled, args, true)).toBe(false);
+    bridge.emit('stopped', { reason: 'step', threadId: 1 });
+    await settle();
+    const state = debug.store.getState();
+    expect([...state.children.keys()].toSorted((a, b) => a - b)).toEqual([201, 203, 205]);
+    expect(isOpen(state.toggled, p, false)).toBe(true);
+    expect(isOpen(state.toggled, memberPath(locals, 'q'), false)).toBe(false);
+    // Closing again forgets the toggle.
+    await debug.actions.toggleOpen(p, 203, false);
+    expect(isOpen(debug.store.getState().toggled, p, false)).toBe(false);
   });
 
   it('pauses a running kernel in its main thread, without asking for the threads gdb does not list while it runs', async () => {
@@ -254,7 +329,7 @@ describe('createDebugger', () => {
       },
       readMemory: (args) => {
         expect(args).toEqual({ memoryReference: '0x7ffff0001190', count: 64 });
-        const envelope = encodeEnvelope({ values: [{ description: `curve ${drawings}`, shapes: [] }] });
+        const envelope = encodeEnvelope({ values: [{ description: `curve ${drawings}`, shapes: [], names: [] }] });
         return { address: '0x7ffff0001190', data: base64(envelope) };
       },
     });
@@ -269,6 +344,51 @@ describe('createDebugger', () => {
     expect(debug.store.getState().drawn.map((d) => d.value?.description)).toEqual(['curve 2']);
     await debug.actions.toggleDrawing('curve', 'pm_geometry::curve::Curve');
     expect(debug.store.getState().drawn).toEqual([]);
+  });
+
+  it('draws an ID in the world among the variables of the frame, and says when there is none', async () => {
+    const evaluated: string[] = [];
+    const withWorld = (world: boolean) =>
+      new FakeBridge({
+        ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+        variables: () => ({
+          variables: [
+            {
+              name: 'sides',
+              value: 'BTreeMap(size=1)',
+              type: 'alloc::collections::btree::map::BTreeMap',
+              variablesReference: 0,
+            },
+            ...(world
+              ? [{ name: 'world', value: '…', type: '&mut pm_topology::world::World', variablesReference: 0 }]
+              : []),
+          ],
+        }),
+        evaluate: (args) => {
+          const expression = String(args['expression']);
+          evaluated.push(expression);
+          return expression.endsWith('pm_debug_len()')
+            ? { result: '64', variablesReference: 0 }
+            : { result: '(*mut u8) 0x1000', variablesReference: 0 };
+        },
+        readMemory: () => {
+          const envelope = encodeEnvelope({
+            values: [{ description: 'EdgeId(16) Extrude 1 · Side', shapes: [], names: [] }],
+          });
+          return { address: '0x1000', data: base64(envelope) };
+        },
+      });
+    const debug = debuggerOn(withWorld(true));
+    await debug.actions.start();
+    await settle();
+    await debug.actions.toggleDrawing('EdgeId(16)', 'pm_topology::ids::EdgeId');
+    expect(evaluated[0]).toBe('pm_server::debug::pm_debug_edge_id(16, world)');
+    expect(debug.store.getState().drawn[0]?.value?.description).toBe('EdgeId(16) Extrude 1 · Side');
+    const without = debuggerOn(withWorld(false));
+    await without.actions.start();
+    await settle();
+    await without.actions.toggleDrawing('EdgeId(16)', 'pm_topology::ids::EdgeId');
+    expect(without.store.getState().drawn[0]?.error).toBe('no World among the variables of this frame');
   });
 
   it('keeps a variable it cannot draw in a frame with the reason', async () => {

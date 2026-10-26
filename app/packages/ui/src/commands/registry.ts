@@ -493,6 +493,14 @@ const DEBUG_COMMANDS: readonly Command[] = [
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.stepOut(),
   }),
+  command({
+    id: 'debug.hideModel',
+    icon: 'hide',
+    label: 'command.debugHideModel',
+    tip: 'tip.debugHideModel',
+    active: ({ uiState }) => uiState.debugModelHidden,
+    run: ({ ui, uiState }) => ui.setState({ debugModelHidden: !uiState.debugModelHidden }),
+  }),
 ];
 
 /** Every command. */
@@ -526,7 +534,16 @@ export const SEPARATOR = '|';
 
 /** The commands of each tab of the command toolbar, in order. */
 export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
-  debug: ['debug.continue', 'debug.pause', SEPARATOR, 'debug.stepOver', 'debug.stepInto', 'debug.stepOut'],
+  debug: [
+    'debug.continue',
+    'debug.pause',
+    SEPARATOR,
+    'debug.stepOver',
+    'debug.stepInto',
+    'debug.stepOut',
+    SEPARATOR,
+    'debug.hideModel',
+  ],
   features: ['sketch', SEPARATOR, 'extrude', 'cut', 'fillet'],
   sketch: [
     'finishSketch',

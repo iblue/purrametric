@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ScreenPoint } from './api';
 import type { CameraPose, Viewport } from './camera/camera';
 import { depthReach, ScreenProjection, standardOrientation } from './camera/camera';
+import { arrowHead } from './debug-overlay';
 import {
   EMPHASIS_ERROR,
   EMPHASIS_HOVER,
@@ -13,6 +15,7 @@ import {
 } from './emphasis';
 import { dragZoomFactor, gestureFor, wheelZoomFactor } from './navigation';
 import { projectForOverlay } from './overlay';
+import { DEBUG_ARROW_HEAD_ANGLE, DEBUG_ARROW_HEAD_PIXELS } from './render/palette';
 import { drawingBufferSize, fitDrawingBuffer } from './viewer';
 
 const NONE = { ctrl: false, shift: false, alt: false };
@@ -143,5 +146,45 @@ describe('fitDrawingBuffer', () => {
     const canvas = countingCanvas(200, 100);
     expect(fitDrawingBuffer(canvas, { width: 200, height: 100 })).toBe(false);
     expect(canvas.writes).toBe(0);
+  });
+});
+
+/** The length of a stroke of an arrow head and its angle to the shaft, which points from the tip back to the start. */
+function strokeOf(tip: ScreenPoint, end: ScreenPoint, back: ScreenPoint): { length: number; angle: number } {
+  const length = Math.hypot(end.x - tip.x, end.y - tip.y);
+  const angle = Math.acos(((end.x - tip.x) * back.x + (end.y - tip.y) * back.y) / length / Math.hypot(back.x, back.y));
+  return { length, angle };
+}
+
+describe('arrowHead', () => {
+  it('puts two strokes of the head length at the head angle to the shaft, one on each side', () => {
+    const start = { x: 10, y: 20 };
+    const tip = { x: 110, y: -30 };
+    const head = arrowHead(start, tip);
+    expect(head).not.toBeNull();
+    const back = { x: start.x - tip.x, y: start.y - tip.y };
+    for (const end of head ?? []) {
+      const { length, angle } = strokeOf(tip, end, back);
+      expect(length).toBeCloseTo(DEBUG_ARROW_HEAD_PIXELS);
+      expect(angle).toBeCloseTo(DEBUG_ARROW_HEAD_ANGLE);
+    }
+    const [a, b] = head ?? [tip, tip];
+    const side = (p: ScreenPoint) => Math.sign(back.x * (p.y - tip.y) - back.y * (p.x - tip.x));
+    expect(side(a)).toBe(-side(b));
+  });
+
+  it('gives a shaft shorter than the head a head as long as the shaft, as the general case scaled', () => {
+    const tip = { x: 0, y: 0 };
+    const short = arrowHead({ x: 4, y: 0 }, tip);
+    const long = arrowHead({ x: 400, y: 0 }, tip);
+    const factor = 4 / DEBUG_ARROW_HEAD_PIXELS;
+    for (const [s, l] of [0, 1].map((i) => [short?.[i], long?.[i]] as const)) {
+      expect(s?.x).toBeCloseTo((l?.x ?? Number.NaN) * factor);
+      expect(s?.y).toBeCloseTo((l?.y ?? Number.NaN) * factor);
+    }
+  });
+
+  it('gives no head to an arrow without length on screen', () => {
+    expect(arrowHead({ x: 5, y: 5 }, { x: 5, y: 5 })).toBeNull();
   });
 });

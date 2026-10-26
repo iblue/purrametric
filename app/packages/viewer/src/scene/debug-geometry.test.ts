@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { cube, debugFrame, debugPoints, debugPolyline, debugQuad, debugValue, modelView } from '../testing/fixtures';
+import {
+  cube,
+  debugArrow,
+  debugFrame,
+  debugPoints,
+  debugPolyline,
+  debugQuad,
+  debugValue,
+  modelView,
+} from '../testing/fixtures';
 import { assembleDebugGeometry } from './debug-geometry';
 import { CORNER_NORMAL, CORNER_POSITION, CORNER_SIDE_0, CORNER_SLOT, CORNER_STRIDE } from './face-corners';
 import { SEGMENT_VERTICES, SLOT_VERTEX_STRIDE } from './view-geometry';
@@ -48,6 +57,14 @@ describe('assembleDebugGeometry', () => {
     ]);
     expect(debug.frames.map((f) => f.shape)).toEqual([2]);
     expect(debug.bounds).toEqual({ min: [0, 0, 0], max: [3, 1, 5] });
+  });
+
+  it('draws the shaft of an arrow as a polyline and keeps its ends for the head', () => {
+    const debug = assembleDebugGeometry([debugValue('vector (0, 0, -2)', [debugArrow([0, 0, 0], [0, 0, -2])])]);
+    expect(debug.polylines.map((p) => [p.value, p.shape, Array.from(p.points)])).toEqual([[0, 0, [0, 0, 0, 0, 0, -2]]]);
+    expect(debug.arrows.map((a) => [a.value, a.shape, a.start, a.tip])).toEqual([[0, 0, [0, 0, 0], [0, 0, -2]]]);
+    expect(debug.layers[0]?.segmentCount).toBe(1);
+    expect(debug.bounds).toEqual({ min: [0, 0, -2], max: [0, 0, 0] });
   });
 
   it('assembles no values to nothing', () => {

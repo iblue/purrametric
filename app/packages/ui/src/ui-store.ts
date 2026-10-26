@@ -1,7 +1,7 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
-import type { ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { DebugHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type Locale, preferredLocale } from './i18n/i18n';
@@ -24,6 +24,12 @@ export interface ContextMenu {
   readonly commands: readonly string[];
 }
 
+/** A shape of a drawn debug value under the pointer, and where the pointer is, in CSS pixels of the viewport. */
+export interface DebugHover {
+  readonly hit: DebugHit;
+  readonly at: ScreenPoint;
+}
+
 /** The state of the UI. */
 export interface UiState {
   readonly locale: Locale;
@@ -38,6 +44,8 @@ export interface UiState {
   readonly basePlanesShown: boolean;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
+  /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
+  readonly debugModelHidden: boolean;
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
@@ -50,6 +58,8 @@ export interface UiState {
   readonly panels: PanelSizes;
   /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
   readonly hoverPlane: BasePlane | null;
+  /** The shape of a drawn debug value under the pointer, while the Debug tab is open. */
+  readonly debugHover: DebugHover | null;
 }
 
 /** The key under which the chosen language is stored. */
@@ -150,6 +160,7 @@ export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANEL
     activeField: null,
     basePlanesShown: true,
     logOpen: false,
+    debugModelHidden: false,
     cursor: null,
     menu: null,
     dimension: null,
@@ -157,5 +168,6 @@ export function createUiStore(locale: Locale, panels: PanelSizes = DEFAULT_PANEL
     viewerUnavailable: false,
     panels,
     hoverPlane: null,
+    debugHover: null,
   }));
 }

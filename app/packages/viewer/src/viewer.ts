@@ -130,6 +130,11 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
+  setModelShown(shown: boolean): void {
+    this.scene.setModelShown(shown);
+    this.requestRender();
+  }
+
   setVisibility(visibility: ViewVisibility): void {
     this.scene.setVisibility(visibility);
     this.requestRender();

@@ -5,6 +5,11 @@
 //!
 //! [`Sessions`] keeps one session per ID; [`DirectorySink`] writes the reproduction files; [`debug`] offers a debugger
 //! the functions that draw the values it holds. The HTTP loop is in the binary.
+//!
+//! The crate embeds gdb's pretty printers of the kernel's common types (`gdb/printers.py`) into every program built
+//! with it, so that gdb loads them with the program, once the program's directory is a safe path of gdb's auto-load.
+
+#![debugger_visualizer(gdb_script_file = "../gdb/printers.py")]
 
 pub mod debug;
 

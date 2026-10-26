@@ -112,7 +112,8 @@ function InspectionCard({
           expression={inspection.expression}
           reference={inspection.reference}
           scope={false}
-          open={false}
+          path={{ root: 'inspection', names: [inspection.expression] }}
+          openByDefault={false}
           state={state}
         />
       </ul>

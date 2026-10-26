@@ -1,5 +1,6 @@
-// The controllers of the model and of a feature's page: hovering emphasizes the object under the pointer; a click
-// selects it (in the model) or puts it into the page's active field.
+// The controllers of the model and of a feature's page: hovering emphasizes the object under the pointer (or, for a
+// drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the model) or puts it into
+// the page's active field.
 import type { PickKind } from '@purrametric/viewer/api';
 
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
@@ -25,12 +26,16 @@ function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: 
       if (ui.getState().hoverPlane !== plane) {
         ui.setState({ hoverPlane: plane });
       }
+      const debug = hit?.kind === 'debug' ? { hit, at: input.screen } : null;
+      if (debug !== null || ui.getState().debugHover !== null) {
+        ui.setState({ debugHover: debug });
+      }
     },
     pointerUp() {},
     doubleClick() {},
     pointerLeave() {
       app.actions.setHover(null);
-      ui.setState({ hoverPlane: null });
+      ui.setState({ hoverPlane: null, debugHover: null });
     },
     keyDown: () => false,
     paint() {},

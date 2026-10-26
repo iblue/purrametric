@@ -17,11 +17,16 @@
 //! A panic while drawing (e.g. of a world in the middle of an operation, whose loops are not closed yet) is caught
 //! here, before it would leave an `extern "C"` function and abort the program; the envelope then says why nothing was
 //! drawn.
+//!
+//! Besides drawing, the kernel gives the debugger the text of a name ([`pm_debug_name_text`]), which the pretty
+//! printer of names shows (see the gdb script of this crate), so that the debugger shows the same text as the logs
+//! instead of formatting names a second time.
 
 use std::sync::{Mutex, PoisonError};
 
 use pm_api::debug::{
-    BodyRef, Curve, DebugTarget, EdgeRef, FaceRef, State, Surface, Vec3, VertexRef, World, debug_failure_envelope,
+    BodyId, BodyRef, Curve, DebugTarget, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LoopId, Name, PCurve, ShellId,
+    State, Surface, TopologyKind, TraceObject, Vec3, VertexId, VertexRef, World, debug_failure_envelope,
     debug_target_envelope,
 };
 
@@ -44,17 +49,62 @@ trait Drawable {
 /// see their path as a module (of the closure) instead of a function it can call.
 fn render<T: Drawable>(value: &T) -> *const u8 {
     let draw = std::panic::AssertUnwindSafe(|| debug_target_envelope(value.target()));
-    let envelope = std::panic::catch_unwind(draw).unwrap_or_else(|payload| {
-        let detail = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .unwrap_or("a panic without a message");
-        debug_failure_envelope(detail)
-    });
+    let envelope =
+        std::panic::catch_unwind(draw).unwrap_or_else(|payload| debug_failure_envelope(panic_detail(&*payload)));
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
     *drawn = envelope;
     drawn.as_ptr()
+}
+
+/// The message of a panic, as far as it has one.
+fn panic_detail(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("a panic without a message")
+}
+
+/// The text the last call of [`pm_debug_name_text`] returned; its address is what the call returned. Apart from
+/// [`DRAWN`], so that a printer showing a name between the calls of a drawing does not replace its envelope.
+static TEXT: Mutex<String> = Mutex::new(String::new());
+
+/// The text of a name as the logs show it ([`Name::to_text`]), UTF-8 at the returned address; [`pm_debug_text_len`]
+/// gives its length. A panic (e.g. of a name the debugger reads from memory not yet written) becomes a text that says
+/// why.
+///
+/// # Safety
+/// `value` is the address of a live name, which nothing changes during the call: the debugger passes the address of a
+/// value of the stopped program.
+#[allow(
+    unsafe_code,
+    reason = "a function the debugger finds by its plain name; see the module"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pm_debug_name_text(value: *const Name) -> *const u8 {
+    #[allow(unsafe_code, reason = "the address the debugger passes; see the module")]
+    // SAFETY: the precondition of the function.
+    let name = unsafe { &*value };
+    let mut shown = TEXT.lock().unwrap_or_else(PoisonError::into_inner);
+    *shown = name_text(name);
+    shown.as_ptr()
+}
+
+/// The text of a name, or why it could not be formatted. Apart from [`pm_debug_name_text`] for the same reason as
+/// [`render`]: a closure in the body of an export would hide the export from the debugger.
+fn name_text(name: &Name) -> String {
+    let format = std::panic::AssertUnwindSafe(|| name.to_text());
+    std::panic::catch_unwind(format).unwrap_or_else(|payload| format!("not formatted: {}", panic_detail(&*payload)))
+}
+
+/// The length of the text the last call of [`pm_debug_name_text`] returned, in bytes.
+#[allow(
+    unsafe_code,
+    reason = "a function the debugger finds by its plain name; see the module"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn pm_debug_text_len() -> usize {
+    TEXT.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
 
 /// The length of the envelope the last drawing returned, in bytes.
@@ -108,19 +158,76 @@ macro_rules! renderers {
             }
         )*
 
-        /// Keeps the exported functions in the binary, which nothing else in the program calls. Called once by `main`.
-        pub fn keep_exports() {
+        /// Keeps the functions of [`renderers`] in the binary.
+        fn keep_renderers() {
             $(std::hint::black_box($function as unsafe extern "C" fn(*const $ty) -> *const u8);)*
-            std::hint::black_box(pm_debug_len as extern "C" fn() -> usize);
         }
     };
 }
 
+/// An ID together with the world it means, as a debugger draws it.
+struct InWorld<'a> {
+    world: &'a World,
+    object: TraceObject,
+}
+
+impl Drawable for InWorld<'_> {
+    fn target(&self) -> DebugTarget<'_> {
+        DebugTarget::Object(self.world, self.object)
+    }
+}
+
+/// Declares per kind of ID its exported function, which draws the object of an ID in a world, and its entry of
+/// [`object_renderers`], from one list, as [`renderers!`] does for values.
+macro_rules! object_renderers {
+    ($($function:ident: $ty:ty => $kind:ident;)*) => {
+        /// The functions a debugger calls to draw the object of an ID in a world: (the ID's type as the debugger names
+        /// it, the function by its path). Each takes the index of the ID (as its pretty printer shows it, e.g. 16 of
+        /// `EdgeId(16)`) and the address of the world, so that an ID is drawn wherever the debugger shows it, also in a
+        /// container that gives it no expression.
+        pub fn object_renderers() -> Vec<(String, &'static str)> {
+            vec![$((std::any::type_name::<$ty>().to_string(), concat!(module_path!(), "::", stringify!($function)))),*]
+        }
+
+        $(
+            #[doc = concat!("Draws the object of a `", stringify!($ty), "` with the index `index` in `world`.")]
+            ///
+            /// # Safety
+            /// `world` is the address of a live world, which nothing changes during the call: the debugger passes the
+            /// address of a variable of the stopped program.
+            #[allow(unsafe_code, reason = "a function the debugger finds by its plain name; see the module")]
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn $function(index: u32, world: *const World) -> *const u8 {
+                #[allow(unsafe_code, reason = "the address the debugger passes; see the module")]
+                // SAFETY: the precondition of the function.
+                let world = unsafe { &*world };
+                render(&InWorld { world, object: TraceObject::new(TopologyKind::$kind, index) })
+            }
+        )*
+
+        /// Keeps the functions of [`object_renderers`] in the binary.
+        fn keep_object_renderers() {
+            $(std::hint::black_box($function as unsafe extern "C" fn(u32, *const World) -> *const u8);)*
+        }
+    };
+}
+
+/// Keeps the exported functions in the binary, which nothing else in the program calls. Called once by `main`.
+pub fn keep_exports() {
+    keep_renderers();
+    keep_object_renderers();
+    std::hint::black_box(pm_debug_len as extern "C" fn() -> usize);
+    std::hint::black_box(pm_debug_name_text as unsafe extern "C" fn(*const Name) -> *const u8);
+    std::hint::black_box(pm_debug_text_len as extern "C" fn() -> usize);
+}
+
 renderers! {
-    /// Draws a point.
-    pm_debug_point: Vec3 => |p| DebugTarget::Point(*p);
+    /// Draws a `Vec3`, a point or a vector, as an arrow from the origin with its tip marked.
+    pm_debug_vector: Vec3 => |v| DebugTarget::Vector(*v);
     /// Draws a curve.
     pm_debug_curve: Curve => |c| DebugTarget::Curve(c);
+    /// Draws a curve of the parameter plane in its parameter plane.
+    pm_debug_pcurve: PCurve => |c| DebugTarget::PCurve(c);
     /// Draws a surface.
     pm_debug_surface: Surface => |s| DebugTarget::Surface(s);
     /// Draws a world.
@@ -137,6 +244,16 @@ renderers! {
     pm_debug_vertex: VertexRef<'static> => |v| DebugTarget::Vertex(*v);
 }
 
+object_renderers! {
+    pm_debug_body_id: BodyId => Body;
+    pm_debug_shell_id: ShellId => Shell;
+    pm_debug_face_id: FaceId => Face;
+    pm_debug_loop_id: LoopId => Loop;
+    pm_debug_lane_id: LaneId => Lane;
+    pm_debug_edge_id: EdgeId => Edge;
+    pm_debug_vertex_id: VertexId => Vertex;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,16 +262,25 @@ mod tests {
     /// program exports instead of a copy.
     #[test]
     fn export_debug_renderers() {
-        let entries: String = renderers()
-            .iter()
-            .map(|(ty, function)| format!("  '{ty}': '{function}',\n"))
-            .collect();
+        let table = |renderers: Vec<(String, &str)>| -> String {
+            renderers
+                .iter()
+                .map(|(ty, function)| format!("  '{ty}': '{function}',\n"))
+                .collect()
+        };
+        let entries = table(renderers());
+        let objects = table(object_renderers());
         let text = format!(
             "// Generated by pm-server (test export_debug_renderers). Do not edit.\n\n\
              /**\n * The function of the debug server a debugger calls to draw a value, by the value's type as the\n \
              * debugger names it: it takes the value's address and returns the address of the envelope of a DebugView.\n \
              */\n\
              export const DEBUG_RENDERERS: Readonly<Record<string, string>> = {{\n{entries}}};\n\n\
+             /**\n * The function of the debug server a debugger calls to draw the object of an ID in a world, by the\n \
+             * ID's type as the debugger names it: it takes the index of the ID and the address of the world and\n \
+             * returns the address of the envelope of a DebugView.\n \
+             */\n\
+             export const DEBUG_OBJECT_RENDERERS: Readonly<Record<string, string>> = {{\n{objects}}};\n\n\
              /** The function that returns the length of the envelope the last drawing returned, in bytes. */\n\
              export const DEBUG_LENGTH_FUNCTION = '{LENGTH_FUNCTION}';\n"
         );
@@ -191,11 +317,24 @@ mod tests {
     }
 
     #[test]
-    fn a_drawing_returns_its_envelope_and_a_panic_its_reason() {
-        let point = Vec3::X;
+    fn a_name_gives_its_text_as_the_logs_show_it() {
+        let name = Name::numbered(None, pm_api::debug::Token::Extrude, 3);
         #[allow(unsafe_code, reason = "calls an export as the debugger does")]
-        // SAFETY: the address of a live point.
-        let address = unsafe { pm_debug_point(&point) };
+        // SAFETY: the address of a live name.
+        let address = unsafe { pm_debug_name_text(&name) };
+        let length = pm_debug_text_len();
+        #[allow(unsafe_code, reason = "reads the text as the debugger does")]
+        // SAFETY: the text lives in TEXT until the next call, which no other test makes.
+        let text = unsafe { std::slice::from_raw_parts(address, length) };
+        assert_eq!(std::str::from_utf8(text), Ok("Extrude 3"));
+    }
+
+    #[test]
+    fn a_drawing_returns_its_envelope_and_a_panic_its_reason() {
+        let vector = Vec3::X;
+        #[allow(unsafe_code, reason = "calls an export as the debugger does")]
+        // SAFETY: the address of a live vector.
+        let address = unsafe { pm_debug_vector(&vector) };
         let length = pm_debug_len();
         {
             let drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);

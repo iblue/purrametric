@@ -813,11 +813,11 @@ button {
 }
 
 /* ---------- busy badge ---------- */
+/* Top left, where the viewport shows nothing else, so that it covers neither the HUD nor the model in the middle. */
 .busy-badge {
   position: absolute;
   top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 10px;
   display: none;
   align-items: center;
   gap: 10px;
@@ -1066,6 +1066,35 @@ button {
   font-family: var(--mono);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+/* The card at the pointer over a drawn debug value: out of the pointer's way, never in the way of a click. */
+.debug-hover {
+  position: absolute;
+  z-index: 20;
+  max-width: min(560px, 80%);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgba(10, 16, 23, 0.18);
+  font-size: 12px;
+  pointer-events: none;
+}
+.debug-hover-value {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text-2);
+}
+.debug-hover-object,
+.debug-hover-name {
+  margin-top: 2px;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+/* The stop before while the kernel runs: still there, so the column keeps its place, but plainly not current. */
+.debug-stale {
+  opacity: 0.5;
 }
 .debug-section {
   padding: 6px 0;

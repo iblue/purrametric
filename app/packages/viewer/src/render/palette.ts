@@ -175,6 +175,15 @@ export const DEBUG_POINT_RADIUS = VERTEX_DOT_RADIUS;
 /** The length of the axes of a debug frame on screen, in CSS pixels: readable at any zoom. */
 export const DEBUG_AXIS_PIXELS = 40;
 
+/**
+ * The length of the two strokes of the head of a debug arrow on screen, in CSS pixels: five times the stroke width, so
+ * that the head reads as one at any zoom; an arrow shorter on screen gets a head as long as itself.
+ */
+export const DEBUG_ARROW_HEAD_PIXELS = 5 * DEBUG_STROKE_WIDTH;
+
+/** The angle between the shaft of a debug arrow and each stroke of its head, in rad: 30°, as in technical drawings. */
+export const DEBUG_ARROW_HEAD_ANGLE = Math.PI / 6;
+
 /** The colours of the x, y and z axes of a debug frame: red, green and blue, as common in CAD. */
 export const DEBUG_AXIS_COLORS: readonly [Vec3, Vec3, Vec3] = [rgb(0xe53935), rgb(0x43a047), rgb(0x1e88e5)];
 

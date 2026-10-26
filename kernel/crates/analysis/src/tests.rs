@@ -577,6 +577,23 @@ fn a_world_draws_faces_edges_and_vertices_without_names() {
 }
 
 #[test]
+fn a_world_draws_the_edges_and_vertices_no_face_bounds_yet() {
+    let mut world = World::new();
+    let a = square(&mut world, 1.0, Facing::Outward);
+    let start = world.add_vertex(Vec3::new(5.0, 0.0, 0.0), None, None);
+    let end = world.add_vertex(Vec3::new(5.0, 0.0, 2.0), None, None);
+    let line = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Z));
+    world.add_edge(line, 0.0, 2.0, Some(start), Some(end), None, None);
+    world.add_vertex(Vec3::new(9.0, 0.0, 0.0), None, None);
+    let whole = TracedWorld::new(world.clone());
+    assert_eq!(whole.describe(), "a world: 1 faces, 5 edges, 7 vertices");
+    assert_eq!(drawn(&whole).len(), 1 + 5 + 7);
+    // The faces alone draw only what bounds them, as before.
+    let some = TracedWorld::faces(world, vec![a]);
+    assert_eq!(some.describe(), "of a world: 1 faces, 4 edges, 4 vertices");
+}
+
+#[test]
 fn some_faces_of_a_world_draw_with_their_edges_and_vertices() {
     let mut world = World::new();
     let a = square(&mut world, 1.0, Facing::Outward);

@@ -5,8 +5,9 @@
  * debugger names it: it takes the value's address and returns the address of the envelope of a DebugView.
  */
 export const DEBUG_RENDERERS: Readonly<Record<string, string>> = {
-  'pm_numerics::vector::Vec3': 'pm_server::debug::pm_debug_point',
+  'pm_numerics::vector::Vec3': 'pm_server::debug::pm_debug_vector',
   'pm_geometry::curve::Curve': 'pm_server::debug::pm_debug_curve',
+  'pm_geometry::pcurve::PCurve': 'pm_server::debug::pm_debug_pcurve',
   'pm_geometry::surface::Surface': 'pm_server::debug::pm_debug_surface',
   'pm_topology::world::World': 'pm_server::debug::pm_debug_world',
   'pm_features::state::State': 'pm_server::debug::pm_debug_state',
@@ -14,6 +15,21 @@ export const DEBUG_RENDERERS: Readonly<Record<string, string>> = {
   'pm_topology::handles::FaceRef': 'pm_server::debug::pm_debug_face',
   'pm_topology::handles::EdgeRef': 'pm_server::debug::pm_debug_edge',
   'pm_topology::handles::VertexRef': 'pm_server::debug::pm_debug_vertex',
+};
+
+/**
+ * The function of the debug server a debugger calls to draw the object of an ID in a world, by the
+ * ID's type as the debugger names it: it takes the index of the ID and the address of the world and
+ * returns the address of the envelope of a DebugView.
+ */
+export const DEBUG_OBJECT_RENDERERS: Readonly<Record<string, string>> = {
+  'pm_topology::ids::BodyId': 'pm_server::debug::pm_debug_body_id',
+  'pm_topology::ids::ShellId': 'pm_server::debug::pm_debug_shell_id',
+  'pm_topology::ids::FaceId': 'pm_server::debug::pm_debug_face_id',
+  'pm_topology::ids::LoopId': 'pm_server::debug::pm_debug_loop_id',
+  'pm_topology::ids::LaneId': 'pm_server::debug::pm_debug_lane_id',
+  'pm_topology::ids::EdgeId': 'pm_server::debug::pm_debug_edge_id',
+  'pm_topology::ids::VertexId': 'pm_server::debug::pm_debug_vertex_id',
 };
 
 /** The function that returns the length of the envelope the last drawing returned, in bytes. */

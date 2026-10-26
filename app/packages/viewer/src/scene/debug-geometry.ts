@@ -1,8 +1,10 @@
 // The debug values the UI shows (values of the kernel drawn by its trace, e.g. what a debugger holds), assembled for
-// drawing and picking: per value its corner records and line segments for the GPU, and its meshes, polylines, points
-// and frames for picking and the overlay, each with the value and shape it comes from, and the box around all of them.
+// drawing and picking: per value its corner records and line segments for the GPU, and its meshes, polylines, points,
+// frames and arrows for picking and the overlay, each with the value and shape it comes from, and the box around all
+// of them.
 import type { DebugObject, DebugValue, FrameView, Revived } from '@purrametric/protocol';
 
+import type { Vec3 } from '../api';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
 import { pointAt } from '../math/vec3';
@@ -37,6 +39,12 @@ export interface DebugFrame extends DebugSource {
   readonly frame: Revived<FrameView>;
 }
 
+/** An arrow of a debug value: its shaft is also one of the polylines, the overlay draws its head. */
+export interface DebugArrow extends DebugSource {
+  readonly start: Vec3;
+  readonly tip: Vec3;
+}
+
 /**
  * What the GPU draws of one debug value, in its colour: its triangles as corner records (see `expandCorners`, slot 0)
  * and its polylines as line segments (see `ViewGeometry.edgeSegments`, slot 0).
@@ -58,6 +66,7 @@ export interface DebugGeometry {
   readonly polylines: readonly DebugPolyline[];
   readonly points: readonly DebugPoint[];
   readonly frames: readonly DebugFrame[];
+  readonly arrows: readonly DebugArrow[];
   /** The box around every shape, or none if there is none. */
   readonly bounds: Bounds | null;
 }
@@ -97,6 +106,7 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
   const polylines: DebugPolyline[] = [];
   const points: DebugPoint[] = [];
   const frames: DebugFrame[] = [];
+  const arrows: DebugArrow[] = [];
   const bounds = new BoundsBuilder();
   values.forEach((value, v) => {
     const ownMeshes: DebugMesh[] = [];
@@ -136,11 +146,19 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
           bounds.addPoint(origin[0], origin[1], origin[2]);
           break;
         }
+        case 'arrow': {
+          const { start, tip } = geometry;
+          ownPolylines.push({ ...source, points: Float32Array.from([...start, ...tip]) });
+          arrows.push({ ...source, start, tip });
+          bounds.addPoint(start[0], start[1], start[2]);
+          bounds.addPoint(tip[0], tip[1], tip[2]);
+          break;
+        }
       }
     });
     layers.push(layerOf(v, ownMeshes, ownPolylines));
     meshes.push(...ownMeshes);
     polylines.push(...ownPolylines);
   });
-  return { layers, meshes, polylines, points, frames, bounds: bounds.build() };
+  return { layers, meshes, polylines, points, frames, arrows, bounds: bounds.build() };
 }

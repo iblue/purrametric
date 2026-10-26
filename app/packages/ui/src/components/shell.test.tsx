@@ -226,7 +226,7 @@ describe('Viewport', () => {
 const SOURCE = '/kernel/crates/api/src/session.rs';
 
 /** The envelope the debug server of the tests draws a curve as: a value without shapes. */
-const CURVE_ENVELOPE = encodeEnvelope({ values: [{ description: 'line over [-100, 100]', shapes: [] }] });
+const CURVE_ENVELOPE = encodeEnvelope({ values: [{ description: 'line over [-100, 100]', shapes: [], names: [] }] });
 
 /** The answers of the debugger of the tests to the evaluations of the tools: hover, the commands, drawing calls. */
 function evaluation(args: Readonly<Record<string, unknown>>): unknown {
@@ -277,6 +277,11 @@ function scriptedDebugger(available = true): { readonly debug: Debugger; readonl
     loadSource: () => Promise.resolve('fn a() {}\nfn handle(request: &[u8]) { request }\n'),
   });
   return { debug, bridge };
+}
+
+/** The innermost frame of the stack of the debugger of the tests. */
+function stackFrame(): HTMLElement {
+  return screen.getByText('pm_api::session::Session::handle');
 }
 
 describe('Shell with a debugger', () => {
@@ -357,6 +362,11 @@ describe('Shell with a debugger', () => {
       source: { path: SOURCE },
       breakpoints: [{ line: 1 }],
     });
+    // While the kernel runs, the stop stays in its place, inert, until the next stop replaces it.
+    expect(stackFrame().closest('[inert]')).not.toBeNull();
+    expect(screen.getByText('&[u8](size=44)')).toBeDefined();
+    bridge.emit('stopped', { reason: 'step', threadId: 1 });
+    await waitFor(() => expect(stackFrame().closest('[inert]')).toBeNull());
   });
 
   it('draws a variable whose type the kernel draws in the 3D view, and lists it with what was drawn', async () => {
@@ -375,6 +385,42 @@ describe('Shell with a debugger', () => {
       frameId: 7,
     });
     expect(viewer.debugValues.map((v) => v.description)).toEqual(['line over [-100, 100]']);
+  });
+
+  it('picks the drawn values on the Debug tab and tells at the pointer what the shape under it draws', async () => {
+    const { debug } = scriptedDebugger();
+    const viewer = new ViewerDouble();
+    const { container } = renderShell({ debugger: debug, viewer });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    await waitFor(() => expect(viewer.pickable).toContain('debug'));
+    await screen.findByText('&[u8](size=44)');
+    fireEvent.click(screen.getAllByRole('button', { name: t('debug.draw') })[0] ?? document.body);
+    await screen.findByText('line over [-100, 100]');
+    viewer.hit = { kind: 'debug', value: 0, shape: 0, object: { kind: 'Edge', index: 16 }, point: [0, 0, 0] };
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    fireEvent.pointerMove(overlay, { clientX: 5, clientY: 5 });
+    const card = await screen.findByRole('tooltip');
+    expect(within(card).getByText('EdgeId(16)')).toBeDefined();
+    expect(within(card).getByText('line over [-100, 100]')).toBeDefined();
+    fireEvent.pointerLeave(overlay);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  });
+
+  it('hides the model while the Debug tab asks so, and shows it again outside the tab', async () => {
+    const { debug } = scriptedDebugger();
+    const viewer = new ViewerDouble();
+    renderShell({ debugger: debug, viewer });
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    const hide = await screen.findByRole('button', { name: t('command.debugHideModel') });
+    fireEvent.click(hide);
+    await waitFor(() => expect(viewer.modelShown).toBe(false));
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.features') }));
+    await waitFor(() => expect(viewer.modelShown).toBe(true));
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    await waitFor(() => expect(viewer.modelShown).toBe(false));
   });
 
   it('says how to start a debugger when none runs, with the steps disabled', async () => {

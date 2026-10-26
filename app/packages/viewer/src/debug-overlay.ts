@@ -1,11 +1,14 @@
-// The markers of debug values on the 2D overlay: their points as dots and their frames as three short axes, each value
-// in its own colour. Markers have a size on the screen, not in the model, as the dots on emphasized vertices; the lines
-// and triangles of debug values are drawn by the renderer.
-import type { Vec3 } from './api';
+// The markers of debug values on the 2D overlay: their points as dots, their frames as three short axes and the heads
+// of their arrows, each value in its own colour. Markers have a size on the screen, not in the model, as the dots on
+// emphasized vertices; the lines and triangles of debug values, the shafts of arrows among them, are drawn by the
+// renderer.
+import type { ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { addScaled } from './math/vec3';
 import {
   cssColor,
+  DEBUG_ARROW_HEAD_ANGLE,
+  DEBUG_ARROW_HEAD_PIXELS,
   DEBUG_AXIS_COLORS,
   DEBUG_AXIS_PIXELS,
   DEBUG_POINT_RADIUS,
@@ -15,13 +18,38 @@ import {
 import type { DebugGeometry } from './scene/debug-geometry';
 
 /**
- * Draws the markers of the debug values: the axes of the frames, then the points, over everything.
+ * The ends of the two strokes of the head of an arrow from `start` to `tip` on screen: each [`DEBUG_ARROW_HEAD_PIXELS`]
+ * long and at [`DEBUG_ARROW_HEAD_ANGLE`] to the shaft, at most as long as the shaft; none if the arrow has no length
+ * on screen (it points at the viewer), where its tip's dot alone shows it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function arrowHead(start: ScreenPoint, tip: ScreenPoint): readonly [ScreenPoint, ScreenPoint] | null {
+  const dx = start.x - tip.x;
+  const dy = start.y - tip.y;
+  const shaft = Math.hypot(dx, dy);
+  if (shaft === 0) {
+    return null;
+  }
+  const scale = Math.min(DEBUG_ARROW_HEAD_PIXELS, shaft) / shaft;
+  const stroke = (angle: number): ScreenPoint => {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return { x: tip.x + (dx * cos - dy * sin) * scale, y: tip.y + (dx * sin + dy * cos) * scale };
+  };
+  return [stroke(DEBUG_ARROW_HEAD_ANGLE), stroke(-DEBUG_ARROW_HEAD_ANGLE)];
+}
+
+/**
+ * Draws the markers of the debug values: the axes of the frames, the heads of the arrows, then the points, over
+ * everything.
  *
  * # Preconditions
  * `pixel` is the world size of one CSS pixel.
  *
  * # Cost
- * O(f + p) for f frames and p points.
+ * O(f + a + p) for f frames, a arrows and p points.
  */
 export function paintDebugMarkers(
   context: CanvasRenderingContext2D,
@@ -48,6 +76,19 @@ export function paintDebugMarkers(
       context.lineTo(end.x, end.y);
       context.stroke();
     }
+  }
+  for (const arrow of debug.arrows) {
+    const tip = projection.point(arrow.tip);
+    const head = arrowHead(projection.point(arrow.start), tip);
+    if (head === null) {
+      continue;
+    }
+    context.strokeStyle = cssColor(debugColor(arrow.value));
+    context.beginPath();
+    context.moveTo(head[0].x, head[0].y);
+    context.lineTo(tip.x, tip.y);
+    context.lineTo(head[1].x, head[1].y);
+    context.stroke();
   }
   for (const point of debug.points) {
     const s = projection.point(point.point);

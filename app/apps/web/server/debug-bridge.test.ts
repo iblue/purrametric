@@ -12,7 +12,17 @@ import {
 } from '@purrametric/kernel-client';
 import { describe, expect, it } from 'vitest';
 
-import { type BridgeOutputs, DapBridge, DapReader, frame, servedSource } from './debug-bridge';
+import type { SourceBreakpoints } from '@purrametric/kernel-client/debug-bridge';
+
+import {
+  type BridgeOutputs,
+  DapBridge,
+  DapReader,
+  frame,
+  saveBreakpoints,
+  savedBreakpoints,
+  servedSource,
+} from './debug-bridge';
 
 /** Records what the bridge sends. */
 class Recorder implements BridgeOutputs {
@@ -21,6 +31,7 @@ class Recorder implements BridgeOutputs {
   readonly everyone: DebugProtocol.ProtocolMessage[] = [];
   readonly output: string[] = [];
   readonly exits: (number | null)[] = [];
+  readonly saved: (readonly SourceBreakpoints[])[] = [];
 
   toDebugger(message: DebugProtocol.ProtocolMessage): void {
     this.debugger.push(message);
@@ -40,6 +51,10 @@ class Recorder implements BridgeOutputs {
 
   programExited(code: number | null): void {
     this.exits.push(code);
+  }
+
+  breakpointsChanged(breakpoints: readonly SourceBreakpoints[]): void {
+    this.saved.push(breakpoints);
   }
 }
 
@@ -171,6 +186,44 @@ describe('DapBridge', () => {
     ]);
   });
 
+  it('sets the saved breakpoints before the program runs, and saves what gdb set', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL, [
+      { path: '/k/a.rs', lines: [12] },
+      { path: '/k/b.rs', lines: [] },
+    ]);
+    bridge.fromPage('a', request(1, 'pmSession'));
+    expect(responses(out.pages)[0]?.[1].body).toMatchObject({ breakpoints: [{ path: '/k/a.rs', lines: [12] }] });
+    bridge.start(program);
+    bridge.fromDebugger(event('initialized'));
+    expect(commands(out.debugger)).toEqual(['initialize', 'launch', 'setBreakpoints', 'configurationDone']);
+    const set = out.debugger[2];
+    expect(set).toMatchObject({ arguments: { source: { path: '/k/a.rs' }, breakpoints: [{ line: 12 }] } });
+    // gdb moves the breakpoint to the next line with code, which the bridge keeps and saves.
+    bridge.fromDebugger(response(set?.seq ?? 0, 'setBreakpoints', { breakpoints: [{ verified: true, line: 13 }] }));
+    expect(out.saved).toEqual([[{ path: '/k/a.rs', lines: [13] }]]);
+    expect(out.pages).toHaveLength(1);
+  });
+
+  it('saves the breakpoints a page sets', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL);
+    bridge.fromPage('a', request(1, 'setBreakpoints', { source: { path: '/k/a.rs' }, breakpoints: [{ line: 4 }] }));
+    bridge.fromDebugger(response(1, 'setBreakpoints', { breakpoints: [{ verified: true, line: 4 }] }));
+    expect(out.saved).toEqual([[{ path: '/k/a.rs', lines: [4] }]]);
+  });
+
+  it('keeps the run and stop of a function a pretty printer calls while listing variables from the pages', () => {
+    const out = new Recorder();
+    const bridge = new DapBridge(out, true, KERNEL);
+    bridge.fromDebugger(event('stopped', { reason: 'breakpoint', threadId: 1 }));
+    bridge.fromPage('a', request(1, 'variables', { variablesReference: 3 }));
+    bridge.fromDebugger(event('continued', { threadId: 1, allThreadsContinued: true }));
+    bridge.fromDebugger(event('stopped', { reason: 'function call', threadId: 1 }));
+    bridge.fromDebugger(response(1, 'variables', { variables: [] }));
+    expect(out.everyone.map((e) => (isEvent(e) ? e.event : ''))).toEqual(['stopped']);
+  });
+
   it('keeps the run and stop of a function an evaluation calls from the pages, and no other events', () => {
     const out = new Recorder();
     const bridge = new DapBridge(out, true, KERNEL);
@@ -220,6 +273,25 @@ describe('DapBridge', () => {
     });
     expect(threads).toMatchObject({ request_seq: 2, success: false });
     expect(out.debugger).toEqual([]);
+  });
+});
+
+describe('the saved breakpoints', () => {
+  it('come back as they were saved, in a directory created for them', async () => {
+    const file = join(await mkdtemp(join(tmpdir(), 'pm-breakpoints-')), 'state', 'breakpoints.json');
+    const breakpoints = [{ path: '/k/a.rs', lines: [3, 9] }];
+    await saveBreakpoints(file, breakpoints);
+    expect(await savedBreakpoints(file)).toEqual(breakpoints);
+  });
+
+  it('are none without a file, and none of a file that holds no breakpoints', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'pm-breakpoints-'));
+    expect(await savedBreakpoints(join(directory, 'none.json'))).toEqual([]);
+    const broken = join(directory, 'broken.json');
+    await writeFile(broken, '{"path": "/k/a.rs"');
+    expect(await savedBreakpoints(broken)).toEqual([]);
+    await writeFile(broken, '[{"path": "/k/a.rs", "lines": [1]}, {"path": 3}, {"path": "/k/b.rs", "lines": ["x"]}]');
+    expect(await savedBreakpoints(broken)).toEqual([{ path: '/k/a.rs', lines: [1] }]);
   });
 });
 

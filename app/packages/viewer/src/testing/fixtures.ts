@@ -127,9 +127,13 @@ export function basePlaneView(plane: BasePlane): BasePlaneView {
   return view;
 }
 
-/** A debug value of shapes, described by `description`. */
-export function debugValue(description: string, shapes: readonly Revived<DebugShape>[]): Revived<DebugValue> {
-  return { description, shapes };
+/** A debug value of shapes, described by `description`, with the names of objects it gives. */
+export function debugValue(
+  description: string,
+  shapes: readonly Revived<DebugShape>[],
+  names: Revived<DebugValue>['names'] = [],
+): Revived<DebugValue> {
+  return { description, shapes, names };
 }
 
 /** A debug shape of a planar quadrilateral (corners counterclockwise seen from its normal), drawing `object`. */
@@ -166,6 +170,11 @@ export function debugPoints(points: readonly Vec3[], object: Revived<DebugObject
 /** A debug shape of the world's frame moved to `origin`. */
 export function debugFrame(origin: Vec3): Revived<DebugShape> {
   return { object: null, geometry: { type: 'frame', frame: { ...WORLD_FRAME, origin: [...origin] } } };
+}
+
+/** A debug shape of an arrow from `start` to `tip`. */
+export function debugArrow(start: Vec3, tip: Vec3): Revived<DebugShape> {
+  return { object: null, geometry: { type: 'arrow', start: [...start], tip: [...tip] } };
 }
 
 /** The name of the corner `i` of the cube of [`cube`]. */

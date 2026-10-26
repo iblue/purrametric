@@ -13,7 +13,10 @@ import type { DebugGeometry } from './debug-geometry';
 import { assembleDebugGeometry } from './debug-geometry';
 import type { ViewGeometry } from './view-geometry';
 import { assembleViewGeometry } from './view-geometry';
-import { ModelViews } from './view-state';
+import { ModelViews, ViewState } from './view-state';
+
+/** What a hidden model shows: an empty view, assembled once. */
+const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
 
 /** The visibility before the UI chooses one: the main view alone. */
 const INITIAL_VISIBILITY: ViewVisibility = { active: 'Main', ghost: null };
@@ -26,6 +29,7 @@ export class Scene {
   private readonly views = new ModelViews();
   private readonly cache = new Map<ViewKind, { readonly revision: number; readonly geometry: ViewGeometry }>();
   private shownViews: ViewVisibility = INITIAL_VISIBILITY;
+  private modelShown = true;
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
   private debugGeometry: DebugGeometry | null = null;
@@ -45,6 +49,14 @@ export class Scene {
   /** Chooses which views are shown. */
   setVisibility(visibility: ViewVisibility): void {
     this.shownViews = visibility;
+  }
+
+  /**
+   * Shows or hides the model: hidden, the active view is empty and no view is ghosted, so that nothing of the model
+   * is drawn, picked or fitted; base planes and debug values stay.
+   */
+  setModelShown(shown: boolean): void {
+    this.modelShown = shown;
   }
 
   /** Replaces the emphasized objects. */
@@ -101,13 +113,13 @@ export class Scene {
 
   /** The geometry of the active view. */
   activeGeometry(): ViewGeometry {
-    return this.geometry(this.shownViews.active);
+    return this.modelShown ? this.geometry(this.shownViews.active) : HIDDEN_MODEL;
   }
 
   /** The geometry of the ghost view, or none if no view is ghosted. */
   ghostGeometry(): ViewGeometry | null {
     const { ghost } = this.shownViews;
-    return ghost === null ? null : this.geometry(ghost);
+    return ghost === null || !this.modelShown ? null : this.geometry(ghost);
   }
 
   /** The emphasis code of a name in the active view. */
