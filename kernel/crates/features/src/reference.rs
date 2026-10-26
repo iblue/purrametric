@@ -135,6 +135,16 @@ impl Reference {
         })
     }
 
+    /// The reference of kind `kind` to the object that was named `name` when the reference was made. Fills a gap: a
+    /// file stores references, and a part opened from it has no state the references could be made in; they are
+    /// resolved as usual when their features regenerate.
+    ///
+    /// # Preconditions
+    /// `kind` and `name` are those of a reference made by [`Reference::new`] (e.g. written to a file before).
+    pub fn restore(kind: EntityKind, name: Name) -> Reference {
+        Reference { kind, name }
+    }
+
     /// The kind of the referenced object.
     pub fn kind(&self) -> EntityKind {
         self.kind

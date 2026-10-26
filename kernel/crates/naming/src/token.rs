@@ -286,6 +286,26 @@ impl NameCounters {
             .unwrap_or_else(|| panic!("the numbers of {} are exhausted", kind.name()));
         number
     }
+
+    /// The number [`NameCounters::next`] would return for the kind, without drawing it. Fills a gap: a file stores
+    /// the counters, so that a part or a sketch opened again never reuses a number.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn peek(&self, kind: Token) -> u32 {
+        self.next[usize::from(kind.value())]
+    }
+
+    /// Raises the counter of the kind to `next` if it is lower; a higher counter stays. Fills a gap: opening a file
+    /// starts from [`NameCounters::new`] and raises every counter to its stored value. Raising instead of setting keeps
+    /// the invariant that a counter only grows, so no caller can make a number be drawn twice.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn raise(&mut self, kind: Token, next: u32) {
+        let slot = &mut self.next[usize::from(kind.value())];
+        *slot = (*slot).max(next);
+    }
 }
 
 impl Default for NameCounters {
@@ -389,5 +409,25 @@ mod tests {
         assert_eq!(counters.next(Token::Extrude), FIRST_NUMBER + 1);
         assert_eq!(counters.next(Token::Sketch), FIRST_NUMBER);
         assert_eq!(counters.next(Token::Extrude), FIRST_NUMBER + 2);
+    }
+
+    #[test]
+    fn peek_shows_the_next_number_without_drawing_it() {
+        let mut counters = NameCounters::new();
+        assert_eq!(counters.peek(Token::Line), FIRST_NUMBER);
+        counters.next(Token::Line);
+        assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
+        assert_eq!(counters.peek(Token::Line), FIRST_NUMBER + 1);
+        assert_eq!(counters.next(Token::Line), FIRST_NUMBER + 1);
+    }
+
+    #[test]
+    fn raise_only_moves_a_counter_up() {
+        let mut counters = NameCounters::new();
+        counters.raise(Token::Sketch, 7);
+        assert_eq!(counters.next(Token::Sketch), 7);
+        counters.raise(Token::Sketch, 3);
+        assert_eq!(counters.next(Token::Sketch), 8);
+        assert_eq!(counters.peek(Token::Extrude), FIRST_NUMBER);
     }
 }

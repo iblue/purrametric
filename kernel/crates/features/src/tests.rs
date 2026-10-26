@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use pm_errors::{BugId, BugKind};
-use pm_naming::{LinkKind, Name, NameBody, Token};
+use pm_naming::{LinkKind, Name, NameBody, NameCounters, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{
     CircleEntity, Constraint, EntityGeometry, GeometricConstraint, LineEntity, Sketch, SketchEdit, SketchRef,
@@ -532,6 +532,50 @@ fn a_rebuild_gives_the_same_names_in_a_new_family() {
     block.part.rebuild().expect("rebuilds");
     assert_eq!(names(block.part.current()), before);
     assert!(!block.part.current().world().faces().same_family(&old));
+}
+
+#[test]
+fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
+    let block = block();
+    let features: Vec<Feature> = block
+        .part
+        .features()
+        .iter()
+        .map(|f| match f {
+            Feature::Extrude(e) => {
+                let regions = e
+                    .regions()
+                    .iter()
+                    .map(|r| Reference::restore(r.kind(), r.name().clone()))
+                    .collect();
+                Feature::Extrude(ExtrudeFeature::new(
+                    e.name().clone(),
+                    regions,
+                    e.extent().clone(),
+                    e.flip(),
+                    e.operation(),
+                ))
+            }
+            other => other.clone(),
+        })
+        .collect();
+    let mut part = Part::restore(block.sink.clone(), features, 2, block.part.counters().clone());
+    assert_eq!(part.first_uncomputed(), Some(0));
+    part.regenerate(0).expect("regenerates");
+    assert_eq!(names(part.current()), names(block.part.current()));
+    assert_eq!(part.new_feature_name(Token::Extrude).to_text(), "Extrude 2");
+}
+
+#[test]
+#[should_panic(expected = "was drawn from the counters")]
+fn a_restored_part_needs_the_counters_of_its_features() {
+    let block = block();
+    let _ = Part::restore(
+        block.sink.clone(),
+        block.part.features().to_vec(),
+        2,
+        NameCounters::new(),
+    );
 }
 
 #[test]

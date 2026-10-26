@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_arena::ID_REBUILD_THRESHOLD;
 use pm_errors::{Bug, BugPayload};
-use pm_naming::{Name, NameCounters, Token};
+use pm_naming::{Name, NameBody, NameCounters, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
@@ -75,6 +75,51 @@ impl Part {
             clock: monotonic_clock,
             revision: 0,
         }
+    }
+
+    /// A part with these features, the rollback marker before `features[rollback]` and the counters the numbers of
+    /// its features were drawn from; nothing is computed yet, and the states will lie in a new family. The trace is
+    /// off. Fills a gap: a part is opened from a file, and the application regenerates it afterwards.
+    ///
+    /// # Preconditions
+    /// The names of the features are unique and each lies below the counter of its kind (it was drawn from
+    /// `counters`); `rollback` is at most the number of features.
+    ///
+    /// # Cost
+    /// O(features²) comparisons of names for the check of uniqueness, a few per feature in practice.
+    pub fn restore(sink: Arc<dyn BugSink>, features: Vec<Feature>, rollback: usize, counters: NameCounters) -> Part {
+        assert!(
+            rollback <= features.len(),
+            "the marker lies within the list, got {rollback}"
+        );
+        for (i, feature) in features.iter().enumerate() {
+            assert!(
+                features[..i].iter().all(|f| f.name() != feature.name()),
+                "the name {} is unique in the part",
+                feature.name().to_text()
+            );
+            if let NameBody::Numbered { kind, number, .. } = feature.name().body() {
+                assert!(
+                    *number < counters.peek(*kind),
+                    "the number of {} was drawn from the counters",
+                    feature.name().to_text()
+                );
+            }
+        }
+        let states = vec![None; features.len()];
+        Part {
+            features: Arc::new(features),
+            rollback,
+            counters,
+            states: Arc::new(states),
+            ..Part::new(sink)
+        }
+    }
+
+    /// The counters the numbers of the features are drawn from. Fills a gap: a file stores them, so that a part
+    /// opened again never reuses the number of a deleted feature.
+    pub fn counters(&self) -> &NameCounters {
+        &self.counters
     }
 
     /// Records every feature at `level` and hands the recording to `sink`, on success, failure and bug alike;

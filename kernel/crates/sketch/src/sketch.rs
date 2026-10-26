@@ -200,12 +200,24 @@ impl Sketch {
             Token::SketchPoint,
             self.counters.next(Token::SketchPoint),
         );
+        (self.insert_named_point(name.clone(), position), name)
+    }
+
+    /// Appends a point with this name at `position` (its z discarded).
+    ///
+    /// # Preconditions
+    /// The name is new in the sketch.
+    pub(crate) fn insert_named_point(&mut self, name: Name, position: Vec3) -> SketchPointId {
+        assert!(
+            !self.index.contains_key(&name),
+            "the name {name:?} is new in the sketch"
+        );
         let id = self.points.insert(SketchPoint {
             name: name.clone(),
             position: in_plane(position),
         });
-        self.index.set(name.clone(), SketchObject::Point(id));
-        (id, name)
+        self.index.set(name, SketchObject::Point(id));
+        id
     }
 
     /// The name of a new entity of this kind: the sketch, the kind and the next number of the kind.
@@ -268,12 +280,44 @@ impl Sketch {
             Token::Constraint,
             self.counters.next(Token::Constraint),
         );
+        (self.insert_named_constraint(name.clone(), constraint), name)
+    }
+
+    /// Appends a constraint with this name.
+    ///
+    /// # Preconditions
+    /// The name is new in the sketch.
+    pub(crate) fn insert_named_constraint(
+        &mut self,
+        name: Name,
+        constraint: Constraint<SketchPointId, EntityId>,
+    ) -> ConstraintId {
+        assert!(
+            !self.index.contains_key(&name),
+            "the name {name:?} is new in the sketch"
+        );
         let id = self.constraints.insert(SketchConstraint {
             name: name.clone(),
             constraint,
         });
-        self.index.set(name.clone(), SketchObject::Constraint(id));
-        (id, name)
+        self.index.set(name, SketchObject::Constraint(id));
+        id
+    }
+
+    /// The next number of every kind of object.
+    pub(crate) fn counters(&self) -> &NameCounters {
+        &self.counters
+    }
+
+    /// The next number of a piece.
+    pub(crate) fn next_piece(&self) -> u32 {
+        self.next_piece
+    }
+
+    /// Replaces the counters and the next number of a piece, when a sketch is built from its content.
+    pub(crate) fn restore_counters(&mut self, counters: NameCounters, next_piece: u32) {
+        self.counters = counters;
+        self.next_piece = next_piece;
     }
 
     /// Moves a point (its z discarded).

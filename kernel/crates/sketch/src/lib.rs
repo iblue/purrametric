@@ -32,6 +32,7 @@
 
 mod analysis;
 mod constraint;
+mod content;
 mod curve;
 mod cut;
 mod edit;
@@ -60,6 +61,7 @@ mod regions_tests;
 
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
+pub use content::{ContentConstraint, ContentEntity, ContentPoint, SketchContent};
 pub use curve::EntityCurve;
 pub use edit::{SketchEdit, SketchRef};
 pub use entity::{ArcEntity, CircleEntity, Entity, EntityGeometry, LineEntity, PointEntity, SketchPoint};

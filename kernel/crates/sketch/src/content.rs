@@ -1,0 +1,293 @@
+//! The content of a sketch by name: what a file stores to build the same sketch again.
+//!
+//! Every object keeps its name, and the counters keep the numbers already drawn, so that a sketch opened from a file
+//! names its objects as before and never reuses a number. The objects are listed in the order of their IDs, the order
+//! the solver and every list of the sketch follow; a sketch built from its content therefore solves bit for bit like
+//! the original.
+
+use pm_geometry::Frame;
+use pm_naming::{Name, NameCounters};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+
+use crate::constraint::Constraint;
+use crate::entity::EntityGeometry;
+use crate::error::SketchError;
+use crate::sketch::Sketch;
+
+/// A point of the content: its name and its solved position in the coordinates of the sketch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentPoint {
+    /// The name, e.g. Sketch 1 / SketchPoint 3.
+    pub name: Name,
+    /// The solved position; z is 0.
+    pub position: Vec3,
+}
+
+/// An entity of the content, on the names of its points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentEntity {
+    /// The name, e.g. Sketch 1 / Line 4.
+    pub name: Name,
+    /// The kind on the names of its points; the radius of a circle is the solved one.
+    pub geometry: EntityGeometry<Name>,
+    /// Construction geometry.
+    pub construction: bool,
+}
+
+/// A constraint of the content, on the names of its points and entities.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentConstraint {
+    /// The name, e.g. Sketch 1 / Constraint 12.
+    pub name: Name,
+    /// The condition.
+    pub constraint: Constraint<Name, Name>,
+}
+
+/// Everything a sketch consists of besides its name and frame, by name.
+///
+/// Invariant (for content returned by [`Sketch::content`]): the objects are in the order of their IDs; every name is
+/// unique; every reference names an object of the content of the kind it needs. [`Sketch::from_content`] checks the
+/// references and kinds and requires the rest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchContent {
+    /// The next number of every kind of object.
+    pub counters: NameCounters,
+    /// The next number of a piece after a split or trim.
+    pub next_piece: u32,
+    /// The points.
+    pub points: Vec<ContentPoint>,
+    /// The entities.
+    pub entities: Vec<ContentEntity>,
+    /// The constraints.
+    pub constraints: Vec<ContentConstraint>,
+}
+
+impl Sketch {
+    /// The content of the sketch by name, in the order of the IDs. Fills a gap: a part is saved to a file.
+    ///
+    /// # Cost
+    /// O(points + entities + constraints), one allocation per list.
+    pub fn content(&self) -> SketchContent {
+        SketchContent {
+            counters: self.counters().clone(),
+            next_piece: self.next_piece(),
+            points: self
+                .points()
+                .map(|(_, p)| ContentPoint {
+                    name: p.name.clone(),
+                    position: p.position,
+                })
+                .collect(),
+            entities: self
+                .entities()
+                .map(|(id, e)| ContentEntity {
+                    name: e.name.clone(),
+                    geometry: self.named_geometry(id),
+                    construction: e.construction,
+                })
+                .collect(),
+            constraints: self
+                .constraints()
+                .map(|(id, c)| ContentConstraint {
+                    name: c.name.clone(),
+                    constraint: self.named_constraint(id),
+                })
+                .collect(),
+        }
+    }
+
+    /// The sketch named `name` in `frame` with this content, solved and analysed (a batch of no edits). Fills a gap:
+    /// a part is opened from a file. The content of a solved sketch is a solution, so the solve keeps every position
+    /// and the result equals the sketch the content was taken from.
+    ///
+    /// # Preconditions
+    /// `frame` is right-handed; every name of the content is unique; positions and radii are finite and every value
+    /// is valid for its dimension.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
+    /// reference to an object of another class or a constraint on entities of the wrong kind;
+    /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
+    /// resolution; the errors of the solve (see [`Sketch::edit`]).
+    ///
+    /// # Cost
+    /// O(objects) for building, then one solve and one analysis.
+    pub fn from_content(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
+        let mut sketch = Sketch::new(name, frame);
+        sketch.restore_counters(content.counters, content.next_piece);
+        for point in content.points {
+            assert!(
+                point.position.x.is_finite() && point.position.y.is_finite(),
+                "a point has finite coordinates, got {:?}",
+                point.position
+            );
+            sketch.insert_named_point(point.name, point.position);
+        }
+        for entity in content.entities {
+            let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
+            if let EntityGeometry::Circle(c) = &geometry {
+                assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
+                if c.radius <= LINEAR_RESOLUTION {
+                    return Err(SketchError::Degenerate(entity.name));
+                }
+            }
+            if geometry.is_degenerate() {
+                return Err(SketchError::Degenerate(entity.name));
+            }
+            sketch.insert_entity(entity.name, geometry, entity.construction);
+        }
+        for constraint in content.constraints {
+            let condition = constraint
+                .constraint
+                .try_map(|p| sketch.point_id(p), |e| sketch.entity_id(e))?;
+            condition.assert_valid_value();
+            sketch.check_kinds(&condition)?;
+            sketch.insert_named_constraint(constraint.name, condition);
+        }
+        sketch.edit(&[]).map(|(solved, _)| solved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_naming::Token;
+
+    use super::*;
+    use crate::constraint::{GeometricConstraint, ValueConstraint};
+    use crate::edit::{SketchEdit, SketchRef};
+    use crate::entity::{CircleEntity, LineEntity};
+    use crate::test_support::{empty, ground, sketch_name};
+
+    fn created(edit: usize) -> SketchRef {
+        SketchRef::Created { edit, index: 0 }
+    }
+
+    /// A line with a fixed start and a length, a circle, and a deleted line in between, so that numbers have gaps.
+    fn edited() -> Sketch {
+        let (s, _) = empty()
+            .edit(&[
+                SketchEdit::AddPoint {
+                    position: Vec3::new(0.0, 0.0, 0.0),
+                },
+                SketchEdit::AddPoint {
+                    position: Vec3::new(10.0, 0.0, 0.0),
+                },
+                SketchEdit::AddEntity {
+                    geometry: EntityGeometry::Line(LineEntity {
+                        start: created(0),
+                        end: created(1),
+                    }),
+                    construction: false,
+                },
+                SketchEdit::AddPoint {
+                    position: Vec3::new(20.0, 5.0, 0.0),
+                },
+                SketchEdit::AddPoint {
+                    position: Vec3::new(25.0, 5.0, 0.0),
+                },
+                SketchEdit::AddEntity {
+                    geometry: EntityGeometry::Line(LineEntity {
+                        start: created(3),
+                        end: created(4),
+                    }),
+                    construction: true,
+                },
+                SketchEdit::AddEntity {
+                    geometry: EntityGeometry::Circle(CircleEntity {
+                        center: created(3),
+                        radius: 4.0,
+                    }),
+                    construction: false,
+                },
+                SketchEdit::AddConstraint {
+                    constraint: Constraint::Geometric(GeometricConstraint::Fix { point: created(0) }),
+                },
+                SketchEdit::AddConstraint {
+                    constraint: Constraint::Value(ValueConstraint::PointPointDistance {
+                        a: created(0),
+                        b: created(1),
+                        value: 12.0,
+                    }),
+                },
+            ])
+            .expect("solves");
+        let construction = s
+            .entities()
+            .find(|(_, e)| e.construction)
+            .map(|(_, e)| e.name.clone())
+            .expect("the construction line");
+        s.remove_entity(&construction).expect("removes")
+    }
+
+    #[test]
+    fn a_sketch_comes_back_from_its_content() {
+        let original = edited();
+        let content = original.content();
+        assert_eq!(content.points.len(), original.points().count());
+        let restored = Sketch::from_content(sketch_name(), ground(), content.clone()).expect("restores");
+        assert_eq!(restored.content(), content);
+        assert_eq!(restored.analysis(), original.analysis());
+        let (next, names) = restored
+            .edit(&[SketchEdit::AddPoint { position: Vec3::ZERO }])
+            .expect("solves");
+        let (expected, expected_names) = original
+            .edit(&[SketchEdit::AddPoint { position: Vec3::ZERO }])
+            .expect("solves");
+        assert_eq!(names, expected_names);
+        assert_eq!(next.content(), expected.content());
+    }
+
+    #[test]
+    fn numbers_are_not_reused_after_restoring() {
+        let original = edited();
+        let restored = Sketch::from_content(sketch_name(), ground(), original.content()).expect("restores");
+        assert_eq!(
+            restored.content().counters.peek(Token::Line),
+            original.content().counters.peek(Token::Line)
+        );
+        assert!(restored.content().counters.peek(Token::Line) > 2);
+    }
+
+    #[test]
+    fn a_reference_to_a_missing_point_is_unknown() {
+        let mut content = edited().content();
+        let lost = content.points.remove(1).name;
+        assert_eq!(
+            Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),
+            Err(SketchError::Unknown(lost))
+        );
+    }
+
+    #[test]
+    fn a_constraint_on_the_wrong_kind_is_refused() {
+        let mut content = edited().content();
+        let circle = content
+            .entities
+            .iter()
+            .find(|e| matches!(e.geometry, EntityGeometry::Circle(_)))
+            .map(|e| e.name.clone())
+            .expect("the circle");
+        content.constraints.push(ContentConstraint {
+            name: Name::numbered(Some(sketch_name()), Token::Constraint, 99),
+            constraint: Constraint::Geometric(GeometricConstraint::HorizontalLine { line: circle.clone() }),
+        });
+        assert_eq!(
+            Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),
+            Err(SketchError::WrongEntityKind(circle))
+        );
+    }
+
+    #[test]
+    fn a_degenerate_entity_is_refused() {
+        let mut content = edited().content();
+        let line = &mut content.entities[0];
+        let name = line.name.clone();
+        if let EntityGeometry::Line(l) = &mut line.geometry {
+            l.end = l.start.clone();
+        }
+        assert_eq!(
+            Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),
+            Err(SketchError::Degenerate(name))
+        );
+    }
+}

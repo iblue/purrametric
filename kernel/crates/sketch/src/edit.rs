@@ -421,7 +421,7 @@ impl Sketch {
     }
 
     /// Checks that every entity of the constraint has the kind it needs.
-    fn check_kinds(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
+    pub(crate) fn check_kinds(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
