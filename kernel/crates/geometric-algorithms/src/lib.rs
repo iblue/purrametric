@@ -341,15 +341,17 @@ pub trait GeometricAlgorithmsSurface {
         tol: f64,
     ) -> DistanceCheck;
 
-    /// The curves of the pieces of a loop in the parameter plane, moved so that they form a chain: each piece from
-    /// the second on is moved as a whole by the multiple of the period that connects its start (in the direction of
-    /// travel) to the end of the previous one, and the whole loop so that the start of the first piece lies in [0, P).
-    /// Without a periodic direction the curves come back unchanged.
+    /// The curves of the pieces of a loop (or of a path) in the parameter plane, moved so that they form a chain:
+    /// each piece from the second on is moved as a whole by the multiple of the period that connects its start (in
+    /// the direction of travel) to the end of the previous one, and the whole chain so that the start of the first
+    /// piece lies at `anchor` up to whole periods (where a path attaches), or without an anchor in [0, P), which
+    /// makes the representation of a loop unique. Without a periodic direction the curves come back unchanged.
     ///
     /// # Preconditions
     /// Consecutive pieces meet up to a multiple of the period within the tolerance of their vertices (otherwise the
-    /// caller made an error that `check_geometry` finds).
-    fn align_loop(&self, pieces: &[LoopPiece]) -> Vec<PCurve>;
+    /// caller made an error that `check_geometry` finds); the start of the first piece lies within the parameter
+    /// resolution of `anchor` up to a multiple of the period.
+    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -521,8 +523,8 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_distance::max_distance(self, other, uv, other_uv, inside, tol)
     }
 
-    fn align_loop(&self, pieces: &[LoopPiece]) -> Vec<PCurve> {
-        align::align_loop(self, pieces)
+    fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve> {
+        align::align_loop(self, pieces, anchor)
     }
 }
 
@@ -638,7 +640,7 @@ mod tests {
                 reversed: true,
             },
         ];
-        let aligned = e.surface.align_loop(&pieces);
+        let aligned = e.surface.align_loop(&pieces, None);
         let start = aligned[0].eval(TAU);
         assert!((0.0..TAU).contains(&start.x));
         let plane = Plane::new(ground());

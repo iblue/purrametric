@@ -2,8 +2,13 @@
 //!
 //! 1. The edges of the lanes are sampled into polylines (deviation of the chords at most `chord`, tangents of
 //!    neighbouring points at most `angle` apart); vertices are always points, and samples next to a vertex that lie
-//!    on another edge there are left out (where two edges touch at a vertex). Every face of an edge samples the same
-//!    curve with the same parameters, so the meshes meet at the edge.
+//!    on another edge there are left out (where two edges touch at a vertex). Where the polygons of two loops of a
+//!    face cross because the loops lie closer than the chord, the face samples its boundary at half the chord, and
+//!    so on until they do not; a strip gets a sample of every winding loop on its seam (step 2). The face alone
+//!    decides that ([`PlaneRegion::new`], the region of the mass properties); for a mesh the samples of every edge
+//!    are decided once for all faces at it, with the finest chord they ask for and all their samples on seams
+//!    ([`Boundaries`](crate::boundary::Boundaries)), and every face is built from those ([`PlaneRegion::shared`]), so
+//!    that the meshes meet at the edge.
 //! 2. The chain of each loop in the parameter plane, run so that the face lies left, gives a polygon. A loop that
 //!    winds around a periodic surface (the circles of a cylinder mantle) is open in the plane; the meshes close the
 //!    strip between two such loops (or between one and a pole) by sides on the line u = a and u = a + P, where the
@@ -25,7 +30,10 @@
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
+use std::sync::Arc;
 
+use pm_arena::PersistentMap;
+use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
 use pm_geometry::{
@@ -34,7 +42,8 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
+use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexRef, World};
+use pm_trace::Module;
 
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 
@@ -44,6 +53,12 @@ use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 /// thousand points at most. Depends on nothing else.
 const MESH_MAX_POINTS: usize = 1 << 18;
 
+/// The finest chord at which a face samples its boundary so that the polygons of its loops do not cross: half the
+/// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
+/// so their polylines, each within the chord of its curve, cannot cross below half of it; a face whose polygons still
+/// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
+pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+
 /// The plane the triangulation runs in: the parameter plane scaled per direction so that a unit in it is the step the
 /// quality allows along that direction on the surface. So the Delaunay criterion makes triangles as long in each
 /// direction as the surface allows there: on a cylinder narrow around the axis, where the chord needs points every few
@@ -52,8 +67,8 @@ const MESH_MAX_POINTS: usize = 1 << 18;
 /// The step along a direction of normal curvature κ (the largest over the face, [`SurfaceEval::parameter_scales`]) is
 /// the chord whose sagitta h²·κ / 8 is the chord of the quality, and whose ends' normals differ by at most its angle:
 /// h = min(√(8·chord / κ), angle / κ). Along a straight direction (κ = 0, a plane, the axis of a cylinder) the step is
-/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the same
-/// in both directions.
+/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the
+/// same in both directions.
 ///
 /// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one scale per
 /// direction and face. In the bare parameter plane a unit of u on a cylinder of radius 50 is 50 mm long and a unit of v
@@ -276,25 +291,14 @@ struct Chain {
     winding: i32,
 }
 
-/// See the module documentation.
-///
-/// # Preconditions
-/// As for [`PlaneRegion::new`].
-///
-/// # Cost
-/// O(points · log points) for the triangulation and the refinement; allocations per face, none per point beyond the
-/// growth of the buffers.
-pub(crate) fn tessellate(face: FaceRef<'_>, quality: MeshQuality) -> FaceMesh {
-    PlaneRegion::new(face, quality).mesh(quality)
-}
-
 /// A face in the parameter plane of its surface: its lanes sampled (step 1), the chains of its loops closed into
 /// polygons (step 2) and their triangulation (step 3) before the refinement. The mesh refines it; the mass properties
 /// integrate over its triangles and correct its sides on lanes to the curves of the lanes.
 ///
 /// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
 /// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`; `tri` lies in
-/// the plane of `metric`, and `uvs` holds the (u, v) of each of its vertices. Established by [`PlaneRegion::new`].
+/// the plane of `metric`, and `uvs` holds the (u, v) of each of its vertices; the samples of `request` on the seam are
+/// samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and [`PlaneRegion::shared`].
 pub(crate) struct PlaneRegion<'w> {
     face: FaceRef<'w>,
     lanes: Vec<LanePoints<'w>>,
@@ -303,6 +307,50 @@ pub(crate) struct PlaneRegion<'w> {
     metric: Metric,
     tri: Triangulation,
     uvs: Vec<Vec2>,
+    request: BoundaryRequest,
+}
+
+/// What the boundary of a face asks of the samples of its edges, decided from the face alone: the chord at which
+/// its edges are sampled so that the polygons of its loops do not cross, and on a strip the line where its mesh
+/// closes, with the sample of every winding loop on that line. Every face of an edge samples it with the finest chord
+/// its faces ask for and with all their samples on seams, so that the meshes meet at the edge.
+///
+/// Invariant: `on_seam` has one entry per winding loop of the face, in the order of its loops: a lane of that loop
+/// and the parameter on the curve of its edge where the loop crosses the seam; empty without `seam`, which is
+/// (direction, coordinate, period) as in [`seam_position`]. Established by [`PlaneRegion::own`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BoundaryRequest {
+    chord: f64,
+    seam: Option<SeamLine>,
+    on_seam: Vec<(LaneId, f64)>,
+}
+
+impl BoundaryRequest {
+    /// The chord at which the face samples its edges.
+    pub(crate) fn chord(&self) -> f64 {
+        self.chord
+    }
+
+    /// The parameters on the curve of `edge` where the seam of the face crosses it, in the order of its loops.
+    pub(crate) fn seam_samples(&self, world: &World, edge: EdgeId) -> impl Iterator<Item = f64> {
+        self.on_seam
+            .iter()
+            .filter(move |(lane, _)| world.lane(*lane).edge().id() == edge)
+            .map(|&(_, t)| t)
+    }
+}
+
+/// The line where the mesh of a strip closes in the parameter plane: the direction d (0 for u, 1 for v), the
+/// coordinate a along it and the period p, the line being where the coordinate d is a modulo p.
+type SeamLine = (usize, f64, f64);
+
+/// Where the samples of the lanes of a [`PlaneRegion`] come from.
+#[derive(Clone, Copy)]
+enum Sampling<'a> {
+    /// The face alone: every edge sampled at this chord, the seam decided from these samples.
+    Own(f64),
+    /// The samples every edge shares with the other faces at it, and the seam the face asked for.
+    Shared(&'a PersistentMap<EdgeId, Arc<[f64]>>, &'a BoundaryRequest),
 }
 
 /// A side of the triangulation of a [`PlaneRegion`] that lies on a lane: the chord from `uv.0` to `uv.1`, whose
@@ -317,8 +365,10 @@ pub(crate) struct LaneSide<'w> {
 }
 
 impl<'w> PlaneRegion<'w> {
-    /// The region of `face`, its lanes sampled to `quality`; where the polygons of two loops cross because the
-    /// loops lie closer than the chord, the boundary is sampled finer until they do not.
+    /// The region of `face` alone, its lanes sampled to `quality`; where the polygons of two loops cross because the
+    /// loops lie closer than the chord, the boundary is sampled finer until they do not. Its [`BoundaryRequest`] is
+    /// what the face asks of the samples of its edges; the mass properties integrate over this region, the meshes
+    /// over the one from the samples the faces of each edge share ([`PlaneRegion::shared`]).
     ///
     /// # Preconditions
     /// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding
@@ -328,26 +378,86 @@ impl<'w> PlaneRegion<'w> {
     /// # Cost
     /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
     pub(crate) fn new(face: FaceRef<'w>, quality: MeshQuality) -> PlaneRegion<'w> {
-        let floor = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
-        let mut chord = quality.chord();
+        PlaneRegion::own(face, quality, quality.chord())
+    }
+
+    /// The region of `face` alone as for [`PlaneRegion::new`], its lanes sampled with chords of at most `chord`
+    /// (at most the chord of `quality`), halved until the polygons of its loops do not cross.
+    ///
+    /// # Preconditions
+    /// As for [`PlaneRegion::new`]; `chord` is positive.
+    ///
+    /// # Cost
+    /// As for [`PlaneRegion::new`].
+    pub(crate) fn own(face: FaceRef<'w>, quality: MeshQuality, chord: f64) -> PlaneRegion<'w> {
+        let mut chord = chord;
         loop {
-            match PlaneRegion::attempt(face, quality, chord) {
+            match PlaneRegion::attempt(face, quality, Sampling::Own(chord)) {
                 Ok(region) => return region,
                 Err(TriangulationError::Crossing) => {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
-                    // boundary finer. Below half the minimum size the loops of a valid face cannot cross.
-                    assert!(chord > floor, "the loops of {:?} cross", face.name());
+                    // boundary finer.
+                    if chord <= FINEST_BOUNDARY_CHORD {
+                        invalid_face(face, format!("its loops cross at a chord of {chord}"));
+                    }
                     chord /= 2.0;
                 }
             }
         }
     }
 
-    /// One region with the boundary sampled at `boundary_chord`.
+    /// The region of `face` from the samples its edges share with the other faces at them (`samples`, per edge
+    /// ascending from t0 to t1) and the seam the face asked for in `request`, so that its mesh meets the meshes of
+    /// those faces at every edge.
+    ///
+    /// # Preconditions
+    /// As for [`PlaneRegion::new`]; `samples` holds every edge of the face, with the samples of `request` on its
+    /// seam among them; `request` is the one of a region of `face` alone in this world.
+    ///
+    /// # Errors
+    /// [`TriangulationError::Crossing`] if the polygons of the loops cross with these samples, because the samples
+    /// of the neighbours brought a polyline across another one where two loops lie closer than the chord.
+    ///
+    /// # Cost
+    /// As for one triangulation of [`PlaneRegion::new`].
+    pub(crate) fn shared(
+        face: FaceRef<'w>,
+        quality: MeshQuality,
+        samples: &PersistentMap<EdgeId, Arc<[f64]>>,
+        request: &BoundaryRequest,
+    ) -> Result<PlaneRegion<'w>, TriangulationError> {
+        PlaneRegion::attempt(face, quality, Sampling::Shared(samples, request))
+    }
+
+    /// What the face asks of the samples of its edges, as decided for this region.
+    pub(crate) fn request(&self) -> &BoundaryRequest {
+        &self.request
+    }
+
+    /// True if every lane of the region has exactly the samples `samples` holds for its edge, so that
+    /// [`PlaneRegion::shared`] with them would build this region again.
+    ///
+    /// # Cost
+    /// O(boundary points), no allocation.
+    pub(crate) fn uses(&self, samples: &PersistentMap<EdgeId, Arc<[f64]>>) -> bool {
+        self.lanes.iter().all(|lp| {
+            let Some(shared) = samples.get(&lp.lane.edge().id()) else {
+                return false;
+            };
+            let (s, t) = lp.lane.uv_range();
+            if s > t {
+                lp.ts.iter().rev().eq(shared.iter())
+            } else {
+                lp.ts[..] == shared[..]
+            }
+        })
+    }
+
+    /// One region with the boundary sampled as `sampling` says.
     fn attempt(
         face: FaceRef<'w>,
         quality: MeshQuality,
-        boundary_chord: f64,
+        sampling: Sampling<'_>,
     ) -> Result<PlaneRegion<'w>, TriangulationError> {
         let surface = face.surface();
         let periods = surface.periods();
@@ -361,7 +471,13 @@ impl<'w> PlaneRegion<'w> {
             }
             let mut indices = Vec::new();
             for lane in in_order {
-                let mut ts = edge_samples(lane.edge(), boundary_chord, quality.angle());
+                let mut ts = match sampling {
+                    Sampling::Own(chord) => edge_samples(lane.edge(), chord, quality.angle()),
+                    Sampling::Shared(samples, _) => samples
+                        .get(&lane.edge().id())
+                        .expect("every edge of the face has shared samples")
+                        .to_vec(),
+                };
                 let (s, t) = lane.uv_range();
                 if s > t {
                     ts.reverse();
@@ -384,54 +500,101 @@ impl<'w> PlaneRegion<'w> {
             .iter()
             .find(|w| **w != (0, 0))
             .map(|w| if w.0 != 0 { 0 } else { 1 });
-        if let Some(d) = strip {
-            assert!(
-                windings.iter().all(|w| (if d == 0 { w.1 } else { w.0 }) == 0),
-                "the loops of {:?} wind in at most one direction",
-                face.name()
-            );
+        if let Some(d) = strip
+            && windings.iter().any(|w| (if d == 0 { w.1 } else { w.0 }) != 0)
+        {
+            invalid_face(face, "its loops wind in both directions".to_string());
         }
-        // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy of the
-        // periodic parameter plane), and runs along no lane.
-        let polylines: Vec<(Vec<Vec2>, bool)> = loops
-            .iter()
-            .zip(&windings)
-            .map(|(l, w)| {
-                let points = l
+        let winding_loops = || {
+            loops
+                .iter()
+                .zip(&windings)
+                .filter(|(_, w)| **w != (0, 0))
+                .map(|(l, _)| l)
+        };
+        // Per winding loop its sample on the seam, as the lane (an index into `lanes`) and the index of the
+        // parameter in its samples.
+        let (seam, on_seam): (Option<SeamLine>, Vec<(usize, usize)>) = match sampling {
+            Sampling::Own(_) => {
+                // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy
+                // of the periodic parameter plane), and runs along no lane.
+                let polylines: Vec<(Vec<Vec2>, bool)> = loops
                     .iter()
-                    .flat_map(|&i| {
-                        let lane = &lanes[i];
-                        lane.ts.iter().map(move |&t| lane.lane.pcurve().eval(t))
+                    .zip(&windings)
+                    .map(|(l, w)| {
+                        let points = l
+                            .iter()
+                            .flat_map(|&i| {
+                                let lane = &lanes[i];
+                                lane.ts.iter().map(move |&t| lane.lane.pcurve().eval(t))
+                            })
+                            .collect();
+                        (points, *w != (0, 0))
                     })
                     .collect();
-                (points, *w != (0, 0))
-            })
-            .collect();
-        let seam = strip.map(|d| {
-            let first = loops[windings.iter().position(|w| *w != (0, 0)).expect("a winding loop")][0];
-            let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
-            let p = period(periods, d);
-            (d, seam_position(uv.component(d), &polylines, d, p), p)
-        });
-        // Per loop the sample on the seam, for a winding loop.
-        let on_seam: Vec<Option<(usize, usize)>> = loops
-            .iter()
-            .zip(&windings)
-            .map(|(l, w)| match seam {
-                Some((d, a, p)) if *w != (0, 0) => Some(put_point_on_seam(&mut lanes, l, d, a, p)),
-                _ => None,
-            })
-            .collect();
+                let seam = strip.map(|d| {
+                    let first = winding_loops().next().expect("a winding loop")[0];
+                    let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
+                    let p = period(periods, d);
+                    (d, seam_position(uv.component(d), &polylines, d, p), p)
+                });
+                let on_seam = match seam {
+                    Some((d, a, p)) => {
+                        let indices: Vec<Vec<usize>> = winding_loops().cloned().collect();
+                        indices
+                            .iter()
+                            .map(|l| put_point_on_seam(&mut lanes, l, d, a, p))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                (seam, on_seam)
+            }
+            Sampling::Shared(_, request) => {
+                assert_eq!(
+                    request.seam.map(|s| s.0),
+                    strip,
+                    "the request of {:?} belongs to its loops",
+                    face.id()
+                );
+                let on_seam = winding_loops()
+                    .zip(&request.on_seam)
+                    .map(|(l, &(lane, t))| {
+                        let i = *l
+                            .iter()
+                            .find(|&&i| lanes[i].lane.id() == lane)
+                            .expect("the sample on the seam lies on a lane of its loop");
+                        let j = lanes[i]
+                            .ts
+                            .iter()
+                            .position(|&s| s == t)
+                            .expect("the shared samples hold the samples on the seams");
+                        (i, j)
+                    })
+                    .collect();
+                (request.seam, on_seam)
+            }
+        };
+        let request = match sampling {
+            Sampling::Own(chord) => BoundaryRequest {
+                chord,
+                seam,
+                on_seam: on_seam
+                    .iter()
+                    .map(|&(i, j)| (lanes[i].lane.id(), lanes[i].ts[j]))
+                    .collect(),
+            },
+            Sampling::Shared(_, request) => request.clone(),
+        };
         let mut chains: Vec<Chain> = loops
             .iter()
             .zip(&windings)
             .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
             .collect();
         if let Some((d, a, p)) = seam {
-            for (c, sample) in chains.iter_mut().zip(&on_seam) {
-                if let Some(sample) = sample {
-                    rotate_to_seam(c, *sample, d, a, p);
-                }
+            let winding_chains = chains.iter_mut().filter(|c| c.winding != 0);
+            for (c, &sample) in winding_chains.zip(&on_seam) {
+                rotate_to_seam(c, sample, d, a, p);
             }
         }
         place_closed_chains(&mut chains, periods, seam);
@@ -446,6 +609,7 @@ impl<'w> PlaneRegion<'w> {
             metric,
             tri,
             uvs,
+            request,
         })
     }
 
@@ -493,22 +657,29 @@ impl<'w> PlaneRegion<'w> {
         self.uvs[vertex_of(&self.tri, &self.places, chain, index) as usize]
     }
 
-    /// Steps 3 (refinement) and 4: the mesh of the face.
-    fn mesh(self, quality: MeshQuality) -> FaceMesh {
+    /// Steps 3 (refinement) and 4: the mesh of the face. The refinement works on a copy of the triangulation, so
+    /// that regions decided together can be meshed in parallel from a shared list.
+    ///
+    /// # Cost
+    /// O(points · log points); the copy of the triangulation is O(boundary points).
+    pub(crate) fn mesh(&self, quality: MeshQuality) -> FaceMesh {
         let PlaneRegion {
             face,
             lanes,
             chains,
             places,
             metric,
-            mut tri,
-            mut uvs,
+            tri,
+            uvs,
+            ..
         } = self;
+        let (face, metric) = (*face, *metric);
+        let (mut tri, mut uvs) = (tri.clone(), uvs.clone());
         let mirrored = face.is_uv_mirrored();
         let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
         let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
         let complete = refine(&face, quality, metric, &mut tri, &mut uvs, &mut points, &mut normals);
-        let vertex_of = |chain: usize, index: usize| vertex_of(&tri, &places, chain, index);
+        let vertex_of = |chain: usize, index: usize| vertex_of(&tri, places, chain, index);
         let mut triangles = Vec::new();
         let mut side_normals = Vec::new();
         for t in tri.triangles() {
@@ -562,6 +733,20 @@ impl<'w> PlaneRegion<'w> {
     }
 }
 
+/// Raises [`BugKind::Inconsistent`] for a face whose loops do not bound a region in the parameter plane of its
+/// surface, although a valid face has one (see the preconditions of [`PlaneRegion::new`]): the face is named as the
+/// object, `detail` says why.
+#[cold]
+#[track_caller]
+fn invalid_face(face: FaceRef<'_>, detail: String) -> ! {
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::Analysis,
+        vec![face.name().clone()],
+        format!("the face {:?} bounds no region: {detail}", face.id()),
+    )
+}
+
 /// The vertex of `tri` at the point `index` of chain `chain`, by the places of the chains in the polygons.
 fn vertex_of(tri: &Triangulation, places: &[Vec<(usize, usize)>], chain: usize, index: usize) -> u32 {
     let (polygon, position) = places[chain][index];
@@ -582,7 +767,7 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
     // The coordinates in periods from the line a, snapped onto a line within the parameter resolution, and without
     // repeated points (the shared ends of lanes).
     let snapped = |x: f64| {
-        let k = ((x - a) / p).round();
+        let k = periods_between(a, x, p);
         if same_parameter(x, a + k * p) { k } else { (x - a) / p }
     };
     let mut ts: Vec<f64> = Vec::with_capacity(points.len());
@@ -657,7 +842,7 @@ fn seam_position(preferred: f64, polylines: &[(Vec<Vec2>, bool)], d: usize, p: f
 /// outer loop, or, without one, beyond the line that cuts no loop. A loop of a face may come in any copy, because the
 /// region of a face on a periodic surface is periodic. In the direction across a strip on a surface periodic in both
 /// directions the loops stay where they are (see the preconditions of [`PlaneRegion::new`]).
-fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>), seam: Option<(usize, f64, f64)>) {
+fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>), seam: Option<SeamLine>) {
     let lowest = |c: &Chain, d: usize| c.points.iter().fold(f64::INFINITY, |m, q| m.min(q.uv.component(d)));
     for d in 0..2 {
         let Some(p) = (if d == 0 { periods.0 } else { periods.1 }) else {
@@ -706,7 +891,8 @@ fn signed_area(c: &Chain) -> f64 {
 ///
 /// Decided here once, not again from the coordinates: the parameter found is on the seam within the resolution of the
 /// parameter of the lane, which on a long curve (e.g. an intersection curve parametrized by its length) is coarser than
-/// the resolution of the coordinate of the seam.
+/// the resolution of the coordinate of the seam. A sample within that resolution of the parameter found is taken
+/// instead, so that no two samples of a lane lie closer than the resolution.
 fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) -> (usize, usize) {
     let on_seam = |uv: Vec2| same_parameter(unroll(uv.component(d), a, p), a);
     for &i in indices {
@@ -721,18 +907,23 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
         let ts = &lanes[i].ts;
         for j in 0..ts.len() - 1 {
             let (ca, cb) = (pcurve.eval(ts[j]).component(d), pcurve.eval(ts[j + 1]).component(d));
-            let (fa, fb) = ((ca - a) / p, (cb - a) / p);
-            let n = fa.min(fb).ceil();
-            if n > fa.max(fb) {
+            // The first line of the seam at or after the lower end of the chord, if it is not beyond the upper.
+            let target = representative_from(a, ca.min(cb), p);
+            if target > ca.max(cb) {
                 continue;
             }
-            let target = a + n * p;
             let (lo, hi) = (ts[j].min(ts[j + 1]), ts[j].max(ts[j + 1]));
             let f = |t: f64| {
                 let dv = pcurve.derivatives(t, 1);
                 (dv.at(0).component(d) - target, dv.at(1).component(d))
             };
             let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
+            if same_parameter(t, ts[j]) {
+                return (i, j);
+            }
+            if same_parameter(t, ts[j + 1]) {
+                return (i, j + 1);
+            }
             lanes[i].ts.insert(j + 1, t);
             return (i, j + 1);
         }
@@ -842,11 +1033,7 @@ fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f
 }
 
 /// The polygons of the face and, per chain and chain index, the polygon and the position of the point.
-fn polygons(
-    face: FaceRef<'_>,
-    chains: &[Chain],
-    seam: Option<(usize, f64, f64)>,
-) -> (Vec<Polygon>, Vec<Vec<(usize, usize)>>) {
+fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec<Polygon>, Vec<Vec<(usize, usize)>>) {
     let mut polygons: Vec<Polygon> = Vec::new();
     let mut places: Vec<Vec<(usize, usize)>> = chains.iter().map(|c| vec![(0, 0); c.points.len()]).collect();
     let mut outer = false;
@@ -886,7 +1073,9 @@ fn polygons(
         let mut bands: Vec<(Option<usize>, Option<usize>)> = Vec::new();
         for &k in &strips {
             if high_side(&chains[k]) {
-                assert!(pending.is_none(), "the strips of {:?} nest", face.name());
+                if pending.is_some() {
+                    invalid_face(face, "its strips nest".to_string());
+                }
                 pending = Some(Some(k));
             } else {
                 bands.push((pending.take().unwrap_or(None), Some(k)));
@@ -907,11 +1096,9 @@ fn polygons(
                     chains[k].points.iter().map(|q| q.uv).collect()
                 }
                 None => {
-                    assert!(
-                        lo.is_finite(),
-                        "the face {:?} is bounded below in its strip",
-                        face.name()
-                    );
+                    if !lo.is_finite() {
+                        invalid_face(face, "it is unbounded below in its strip".to_string());
+                    }
                     let a = seam.map_or(0.0, |s| s.1);
                     let sign = if d == 0 { 1.0 } else { -1.0 };
                     vec![
@@ -939,11 +1126,9 @@ fn polygons(
                     }
                 }
                 None => {
-                    assert!(
-                        hi.is_finite(),
-                        "the face {:?} is bounded above in its strip",
-                        face.name()
-                    );
+                    if !hi.is_finite() {
+                        invalid_face(face, "it is unbounded above in its strip".to_string());
+                    }
                     let begin = low_points[0].component(d);
                     pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, end));
                     splittable.push(true);
@@ -965,11 +1150,9 @@ fn polygons(
             }
             Some(p) => (0.0, p),
             None => {
-                assert!(
-                    lo.is_finite() && hi.is_finite(),
-                    "the face {:?} without a bounding loop is bounded",
-                    face.name()
-                );
+                if !(lo.is_finite() && hi.is_finite()) {
+                    invalid_face(face, "it has no bounding loop on an unbounded surface".to_string());
+                }
                 (lo, hi)
             }
         };

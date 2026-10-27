@@ -1,5 +1,8 @@
 //! A spatial index over boxes (bounding volume hierarchy), e.g. over the faces of a body.
 
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
+
 use crate::boxes::Box3;
 use crate::vector::Vec3;
 
@@ -130,6 +133,25 @@ impl BoxTree {
         self.collect(|bx| bx.intersects_segment(a, b))
     }
 
+    /// The indices of all boxes in the order of their distance from `p` ([`Box3::distance_to`]), on equal distances
+    /// ascending, produced lazily: a best-first walk that opens a node only when no box waits that is nearer than
+    /// it. A search that stops at the first box that answers (e.g. the face nearest to a point that decides whether
+    /// it lies in a body) opens only the nodes on the way to it.
+    ///
+    /// # Cost
+    /// O(log n) per box taken while the nearest boxes lie in few leaves, at worst O(n log n) for all; one allocation
+    /// for the queue of the walk.
+    pub fn nearest_first(&self, p: Vec3) -> NearestFirst<'_> {
+        let mut queue = BinaryHeap::new();
+        if let Some(root) = self.nodes.first() {
+            queue.push(Reverse(Pending {
+                distance: root.bounds.distance_to(p),
+                item: Item::Node(0),
+            }));
+        }
+        NearestFirst { tree: self, p, queue }
+    }
+
     /// Indices of all boxes for which `hit` holds, visiting only nodes whose bounds `hit` holds for, ascending.
     fn collect(&self, hit: impl Fn(&Box3) -> bool) -> Vec<usize> {
         let mut found = Vec::new();
@@ -161,6 +183,86 @@ impl BoxTree {
         }
         found.sort_unstable();
         found
+    }
+}
+
+/// The iterator of [`BoxTree::nearest_first`].
+///
+/// Invariant: the queue holds the nodes not yet opened and the boxes of opened leaves not yet given out, each with
+/// its distance from `p`; every box is given out at most once. Established by [`BoxTree::nearest_first`].
+pub struct NearestFirst<'t> {
+    tree: &'t BoxTree,
+    p: Vec3,
+    queue: BinaryHeap<Reverse<Pending>>,
+}
+
+/// A node or a box waiting in the walk of [`NearestFirst`], with its distance.
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    distance: f64,
+    item: Item,
+}
+
+/// What waits: a node to open (its index), or a box to give out (its index in the input).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Item {
+    /// Before every box, so that a node at the distance of a box is opened first and boxes of equal distance come
+    /// out by index.
+    Node(u32),
+    Box(u32),
+}
+
+impl PartialEq for Pending {
+    fn eq(&self, other: &Pending) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Pending {}
+
+impl PartialOrd for Pending {
+    fn partial_cmp(&self, other: &Pending) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Pending {
+    fn cmp(&self, other: &Pending) -> Ordering {
+        self.distance
+            .total_cmp(&other.distance)
+            .then(self.item.cmp(&other.item))
+    }
+}
+
+impl Iterator for NearestFirst<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        let tree = self.tree;
+        while let Some(Reverse(pending)) = self.queue.pop() {
+            match pending.item {
+                Item::Box(i) => return Some(i as usize),
+                Item::Node(n) => match tree.nodes[n as usize].kind {
+                    NodeKind::Leaf { start, count } => {
+                        for &i in &tree.order[start as usize..(start + count) as usize] {
+                            self.queue.push(Reverse(Pending {
+                                distance: tree.boxes[i as usize].distance_to(self.p),
+                                item: Item::Box(i),
+                            }));
+                        }
+                    }
+                    NodeKind::Inner { left, right } => {
+                        for child in [left, right] {
+                            self.queue.push(Reverse(Pending {
+                                distance: tree.nodes[child as usize].bounds.distance_to(self.p),
+                                item: Item::Node(child),
+                            }));
+                        }
+                    }
+                },
+            }
+        }
+        None
     }
 }
 
@@ -216,6 +318,31 @@ mod tests {
                 .collect();
             assert_eq!(tree.query_segment(a, b), expected);
         }
+    }
+
+    #[test]
+    fn nearest_first_matches_sorting_by_distance_and_index() {
+        let boxes = random_boxes(500);
+        let tree = BoxTree::new(boxes.clone());
+        for q in random_boxes(30) {
+            let p = q.min * 1.2 - Vec3::new(10.0, 10.0, 10.0);
+            let mut expected: Vec<usize> = (0..boxes.len()).collect();
+            expected.sort_by(|&a, &b| {
+                boxes[a]
+                    .distance_to(p)
+                    .total_cmp(&boxes[b].distance_to(p))
+                    .then(a.cmp(&b))
+            });
+            assert_eq!(tree.nearest_first(p).collect::<Vec<_>>(), expected);
+        }
+        // Equal distances (a point inside many boxes) come out by index.
+        let same = BoxTree::new(vec![Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)); 20]);
+        let inside = Vec3::new(0.5, 0.5, 0.5);
+        assert_eq!(
+            same.nearest_first(inside).collect::<Vec<_>>(),
+            (0..20).collect::<Vec<_>>()
+        );
+        assert_eq!(BoxTree::new(Vec::new()).nearest_first(inside).next(), None);
     }
 
     #[test]

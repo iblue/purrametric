@@ -123,14 +123,12 @@ impl World {
         let (first, second) = self.arcs(k, at_start, at_end);
         let new = self.new_face_like(face);
         let k2 = self.new_loop(new, &second);
-        for (i, spec) in path.iter().enumerate() {
-            self.new_lane(k2, i, spec.clone());
-        }
-        self.loops.get_mut(k).lanes = SmallList::from_slice(&first);
-        for spec in reversed(&path) {
-            let at = self.loops.get(k).lanes.len();
-            self.new_lane(k, at, spec);
-        }
+        let mut along: Vec<LaneId> = path.iter().map(|spec| self.create_lane(k2, spec.clone())).collect();
+        along.extend_from_slice(&second);
+        self.loops.get_mut(k2).lanes = SmallList::from_slice(&along);
+        let mut lanes = first;
+        lanes.extend(LaneSpec::backwards(&path).map(|spec| self.create_lane(k, spec)));
+        self.loops.get_mut(k).lanes = SmallList::from_slice(&lanes);
         self.move_loops(face, new, inner_to_new);
         new
     }
@@ -139,12 +137,12 @@ impl World {
     /// of the face, with any winding number; a single ring edge is such a chain.
     ///
     /// The ring does not separate exactly when the surface is periodic in both directions, no loop of the face winds
-    /// and the ring winds (windings from the ends of the curves in the parameter plane, as [`crate::LoopRef::winding`]).
-    /// Then the face gets the ring in both directions as two loops, both lanes of every edge in the same face, and
-    /// the result is empty. Otherwise a new face arises left of the ring (in its direction of travel, seen from the
-    /// side of the normal of the face) with the ring and the loops `loops_to_new`; the face keeps its ID, the ring
-    /// reversed and the other loops. The new face has the shell, surface, facing, name and blend of the original.
-    /// Returns the new face.
+    /// and the ring winds (windings from the ends of the curves in the parameter plane, as
+    /// [`crate::LoopRef::winding`]). Then the face gets the ring in both directions as two loops, both lanes of every
+    /// edge in the same face, and the result is empty. Otherwise a new face arises left of the ring (in its direction
+    /// of travel, seen from the side of the normal of the face) with the ring and the loops `loops_to_new`; the face
+    /// keeps its ID, the ring reversed and the other loops. The new face has the shell, surface, facing, name and
+    /// blend of the original. Returns the new face.
     ///
     /// # Preconditions
     /// In `ring` each lane ends at the vertex at which the next begins and the curves in the parameter plane are
@@ -168,7 +166,7 @@ impl World {
                 local_invariant([&name], "a ring that does not separate moves no loop".to_string());
             }
             let backwards = LoopSpec {
-                lanes: reversed(&ring.lanes).collect(),
+                lanes: LaneSpec::backwards(&ring.lanes).collect(),
             };
             self.add_loop(face, ring);
             self.add_loop(face, backwards);
@@ -176,7 +174,7 @@ impl World {
         }
         let new = self.new_face_like(face);
         let backwards = LoopSpec {
-            lanes: reversed(&ring.lanes).collect(),
+            lanes: LaneSpec::backwards(&ring.lanes).collect(),
         };
         self.add_loop(new, ring);
         self.add_loop(face, backwards);
@@ -202,10 +200,6 @@ impl World {
         self.check_attachment(face, k1, at_start, at_end, &path, false);
         let (_, round1) = self.arcs(k1, at_start, at_start);
         let (_, round2) = self.arcs(k2, at_end, at_end);
-        let mut lanes = round1;
-        let after_first = lanes.len();
-        lanes.extend_from_slice(&round2);
-        self.loops.get_mut(k1).lanes = SmallList::from_slice(&lanes);
         for &lane in &round2 {
             self.lanes.get_mut(lane).r#loop = k1;
         }
@@ -215,13 +209,11 @@ impl World {
             .expect("a loop is listed at its face, kept by every method");
         loops.remove(i);
         self.loops.remove(k2);
-        for (i, spec) in path.iter().enumerate() {
-            self.new_lane(k1, after_first + i, spec.clone());
-        }
-        for spec in reversed(&path) {
-            let at = self.loops.get(k1).lanes.len();
-            self.new_lane(k1, at, spec);
-        }
+        let mut lanes = round1;
+        lanes.extend(path.iter().map(|spec| self.create_lane(k1, spec.clone())));
+        lanes.extend_from_slice(&round2);
+        lanes.extend(LaneSpec::backwards(&path).map(|spec| self.create_lane(k1, spec)));
+        self.loops.get_mut(k1).lanes = SmallList::from_slice(&lanes);
     }
 
     /// The position of the lane in its loop, searched.
@@ -281,15 +273,15 @@ impl World {
                 fail("the edges of a chain have no lanes yet");
             }
             if let Some(next) = path.get(i + 1)
-                && self.spec_end_vertex(lane) != self.spec_start_vertex(next)
+                && lane.end_vertex(self) != next.start_vertex(self)
             {
                 fail("in a chain each edge ends at the vertex at which the next begins");
             }
         }
-        if self.lane_start(at_start) != self.spec_start_vertex(first) {
+        if self.lane_start(at_start) != first.start_vertex(self) {
             fail("a chain begins where the lane at its start begins");
         }
-        if self.lane_start(at_end) != self.spec_end_vertex(last) {
+        if self.lane_start(at_end) != last.end_vertex(self) {
             fail("a chain ends where the lane at its end begins");
         }
     }
@@ -340,9 +332,12 @@ impl World {
     /// A new loop of `face` with new lanes from `spec`.
     fn add_loop(&mut self, face: FaceId, spec: LoopSpec) {
         let r#loop = self.new_loop(face, &[]);
-        for (i, lane) in spec.lanes.into_iter().enumerate() {
-            self.new_lane(r#loop, i, lane);
-        }
+        let lanes: Vec<LaneId> = spec
+            .lanes
+            .into_iter()
+            .map(|lane| self.create_lane(r#loop, lane))
+            .collect();
+        self.loops.get_mut(r#loop).lanes = SmallList::from_slice(&lanes);
     }
 
     /// Moves the loops from `from` to `to`.
@@ -361,14 +356,4 @@ impl World {
             self.loops.get_mut(r#loop).face = to;
         }
     }
-}
-
-/// The lanes of a path backwards: in reverse order with the direction switched and the same curve in the parameter
-/// plane, the other side of the same chain.
-fn reversed(path: &[LaneSpec]) -> impl Iterator<Item = LaneSpec> + '_ {
-    path.iter().rev().map(|l| LaneSpec {
-        edge: l.edge,
-        direction: l.direction.reversed(),
-        pcurve: l.pcurve.clone(),
-    })
 }

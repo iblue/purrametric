@@ -557,8 +557,8 @@ fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
     let b = cuboid(&mut world, 2, Vec3::new(0.5, 0.25, 0.5), Vec3::new(1.5, 0.75, 1.5));
     let top_a = box_face(&world, a, 1);
     let left_b = box_face(&world, b, 4);
-    // The side x = 0.5 of b cuts the top z = 1 of a in the line x = 0.5, z = 1 for y in [0.25, 0.75]; its ends are where
-    // the edges of b along x... meet: the edges of the side of b pierce the top of a at (0.5, 0.25, 1) and (0.5, 0.75, 1).
+    // The side x = 0.5 of b cuts the top z = 1 of a in the line x = 0.5, z = 1 for y in [0.25, 0.75]; its ends are
+    // where the edges of the side of b pierce the top of a, at (0.5, 0.25, 1) and (0.5, 0.75, 1).
     let through = vec![Vec3::new(0.5, 0.25, 1.0), Vec3::new(0.5, 0.75, 1.0)];
     let x = world
         .face(top_a)
@@ -583,16 +583,16 @@ fn stacked_boxes_lie_on_each_other_oppositely() {
     let bottom_b = box_face(&world, b, 0);
     assert_eq!(
         world.face(top_a).coincidence(world.face(bottom_b), [None, None]),
-        Ok(Some(Orientation::Opposite))
+        Some(Orientation::Opposite)
     );
     let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
     let top_c = box_face(&world, c, 1);
     assert_eq!(
         world.face(top_a).coincidence(world.face(top_c), [None, None]),
-        Ok(Some(Orientation::Same))
+        Some(Orientation::Same)
     );
     let side = box_face(&world, b, 4);
-    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), Ok(None));
+    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), None);
 }
 
 #[test]
@@ -607,7 +607,7 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
     for (a, b) in [(top, bottom), (bottom, top)] {
         assert_eq!(
             world.face(a).coincidence(world.face(b), [None, None]),
-            Ok(Some(Orientation::Opposite))
+            Some(Orientation::Opposite)
         );
     }
     // With the indices of the faces the same.
@@ -615,7 +615,7 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
         world
             .face(top)
             .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
-        Ok(Some(Orientation::Opposite))
+        Some(Orientation::Opposite)
     );
 }
 
@@ -749,4 +749,69 @@ fn an_outer_shell_points_outwards_and_a_reversed_one_inwards() {
         FaceAlgorithmsShellRef::classify(shell, Vec3::new(3.0, 0.1, 1.0), None),
         Containment3::Outside
     );
+}
+
+/// A sheet of one square face in the plane z = 0 from (0, 0) to (1, 1), its normal up (+z).
+fn square_sheet(world: &mut World) -> BodyId {
+    let body = world.add_body(BodyKind::Sheet, name(7));
+    let shell = world.add_shell(body);
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let vertices: Vec<VertexId> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let lanes = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let line = Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")));
+            let edge = world.add_edge(
+                line,
+                0.0,
+                1.0,
+                Some(vertices[i]),
+                Some(vertices[(i + 1) % 4]),
+                None,
+                None,
+            );
+            LaneSpec {
+                edge,
+                direction: Direction::Along,
+                pcurve: world.edge(edge).curve().on_plane(&plane),
+            }
+        })
+        .collect();
+    world.add_face(
+        shell,
+        Surface::Plane(plane),
+        Facing::Outward,
+        name(70),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    body
+}
+
+#[test]
+fn a_point_lies_in_front_of_behind_or_on_a_sheet() {
+    let mut world = World::new();
+    let sheet = square_sheet(&mut world);
+    let index = FaceIndex::new(world.body(sheet));
+    let s = world.body(sheet);
+    for index in [None, Some(&index)] {
+        // In front: the side the normal points to.
+        assert_eq!(s.side(Vec3::new(0.5, 0.5, 1.0), index), Containment3::Outside);
+        assert_eq!(s.side(Vec3::new(0.2, 0.7, -2.0), index), Containment3::Inside);
+        assert!(matches!(
+            s.side(Vec3::new(0.5, 0.5, 0.0), index),
+            Containment3::OnFace(..)
+        ));
+        // Beyond the rim the side of the face it is tried against: a sheet has no box that would bound it.
+        assert_eq!(s.side(Vec3::new(5.0, 5.0, -1.0), index), Containment3::Inside);
+    }
+}
+
+#[test]
+#[should_panic(expected = "only a sheet has sides")]
+fn a_solid_has_no_sides() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    world.body(body).side(Vec3::new(0.5, 0.5, 0.5), None);
 }

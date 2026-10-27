@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+use pm_errors::{Bug, BugKind};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
+use pm_trace::Module;
 
 use crate::prelude::*;
 use crate::{ProfileError, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
@@ -257,26 +259,43 @@ fn failures_of_the_sweep() {
     let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
     let flat = world.extrude(profile, Vec3::new(1.0, 0.0, 1e-5), name(Token::Body, 2), faces_only);
     assert_eq!(flat, Err(SweepError::TooShort(1e-5)));
-    let unnamed = world.extrude(
-        profile,
-        Vec3::new(0.0, 0.0, 1.0),
-        name(Token::Body, 2),
-        |w, cell| match cell {
-            SweepCell::Side(_) => None,
-            other => faces_only(w, other),
-        },
-    );
-    assert!(matches!(unnamed, Err(SweepError::Unnamed(SweepCell::Side(_)))));
+    assert_eq!(world.bodies().live(), 1, "a failure leaves nothing behind");
+}
+
+#[test]
+fn a_face_the_sweep_leaves_unnamed_is_a_bug_before_anything_is_created() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+    let before = world.clone();
+    let payload = Bug::guard(|| {
+        let _ = world.extrude(
+            profile,
+            Vec3::new(0.0, 0.0, 1.0),
+            name(Token::Body, 2),
+            |w, cell| match cell {
+                SweepCell::Side(_) => None,
+                other => faces_only(w, other),
+            },
+        );
+    })
+    .expect_err("a bug");
     assert_eq!(
-        world.bodies().live(),
-        1,
-        "a failure before creating leaves nothing behind"
+        (payload.kind, payload.module),
+        (BugKind::Unnamed, Some(Module::Operations))
     );
+    assert!(payload.detail.contains("Side"), "{}", payload.detail);
+    assert_eq!(world.bodies().live(), before.bodies().live(), "nothing is created");
+}
+
+#[test]
+#[should_panic(expected = "is a sheet of one face on a plane")]
+fn a_profile_that_is_no_planar_sheet_is_a_bug() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle(4.0, 2.0)]);
     let solid = world
         .extrude(profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), faces_only)
         .expect("a box");
-    let again = world.extrude(solid, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 3), faces_only);
-    assert_eq!(again, Err(SweepError::NotPlanarSheet));
+    let _ = world.extrude(solid, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 3), faces_only);
 }
 
 #[test]

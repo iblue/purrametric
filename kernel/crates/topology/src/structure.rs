@@ -74,9 +74,10 @@ impl World {
                     continue;
                 };
                 let other = partner.r#loop().face().id();
-                let j = faces
-                    .binary_search(&other)
-                    .unwrap_or_else(|_| local_invariant([], "an edge connects two bodies".to_string()));
+                let j = faces.binary_search(&other).unwrap_or_else(|_| {
+                    let names = [&self.faces.get(face).name, &self.faces.get(other).name];
+                    local_invariant(names, "an edge connects two bodies".to_string())
+                });
                 // The smaller position becomes the representative, the smallest face of the component.
                 sets.union(i, j);
             }

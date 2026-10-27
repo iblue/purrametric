@@ -14,8 +14,9 @@ use pm_numerics::{Box2, Vec3};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{TraceCanvas, TraceObject, TraceValue};
 
+use crate::boundary::Boundaries;
 use crate::mesh::{FaceMesh, MeshQuality};
-use crate::tessellate::{mesh_patch, tessellate};
+use crate::tessellate::mesh_patch;
 
 /// A rectangle of a surface in its parameter plane, drawn as a triangle mesh with the normals of the surface.
 /// Unbounded surfaces (a plane, a cylinder along its axis) need the rectangle from the caller, e.g. the box of a face
@@ -163,16 +164,12 @@ impl TracedWorld {
                 self.world.vertices().iter().map(|(v, _)| v).collect(),
             );
         };
-        let faces: BTreeSet<FaceId> = faces.iter().copied().collect();
-        let edges: BTreeSet<EdgeId> = faces
-            .iter()
-            .flat_map(|&f| self.world.face(f).lanes().map(|l| l.edge().id()))
-            .collect();
-        let vertices: BTreeSet<VertexId> = edges
-            .iter()
-            .flat_map(|&e| self.world.edge(e).vertices().map(|v| v.id()))
-            .collect();
-        (faces, edges, vertices)
+        let (edges, vertices) = self.world.edges_and_vertices(faces);
+        (
+            faces.iter().copied().collect(),
+            edges.into_iter().collect(),
+            vertices.into_iter().collect(),
+        )
     }
 }
 
@@ -188,9 +185,10 @@ impl TraceValue for TracedWorld {
         )
     }
 
-    /// The faces with the tessellation, the edges as [`TracedCurve`]s, the vertices as points; with the chord and the
-    /// angle of the canvas. Every object drawn that has a name gets it on the canvas (see
-    /// [`TraceCanvas::name_object`]), so that a visualizer shows what an object is.
+    /// The faces with the tessellation (the samples of their edges decided among the faces drawn), the edges as
+    /// [`TracedCurve`]s, the vertices as points; with the chord and the angle of the canvas. Every object drawn that
+    /// has a name gets it on the canvas (see [`TraceCanvas::name_object`]), so that a visualizer shows what an object
+    /// is.
     ///
     /// # Preconditions
     /// The faces drawn satisfy what the tessellation needs (closed loops), as at the end of every phase of an
@@ -198,9 +196,11 @@ impl TraceValue for TracedWorld {
     fn render(&self, canvas: &mut TraceCanvas) {
         let quality = MeshQuality::new(canvas.chord(), canvas.angle());
         let (faces, edges, vertices) = self.drawn();
-        for f in faces {
+        let faces: Vec<FaceId> = faces.into_iter().collect();
+        let (_, regions) = Boundaries::new(&self.world, &faces, quality);
+        for (f, region) in regions {
             let face = self.world.face(f);
-            let mesh = tessellate(face, quality);
+            let mesh = region.mesh(quality);
             let object = TraceObject::from(f);
             canvas.name_object(object, face.name().to_text());
             canvas.set_object(Some(object));

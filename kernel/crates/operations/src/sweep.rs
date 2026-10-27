@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -18,6 +17,9 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 use pm_trace::{Module, Span, Trace};
+
+use crate::align::aligned;
+use crate::unnamed;
 
 /// An end of the path of a sweep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -44,18 +46,12 @@ pub enum SweepCell {
     VertexCopy(VertexId, SweepEnd),
 }
 
-/// Why a sweep fails.
-///
-/// Only `TooShort` can arise from a valid feature; the others are violations of the contract by the caller, which a
-/// feature treats as a bug.
+/// Why a sweep fails. A profile that is not a planar sheet and a face the callback leaves unnamed are violated
+/// preconditions, bugs of the caller, not failures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SweepError {
-    /// The profile is not a sheet of exactly one face on a plane.
-    NotPlanarSheet,
     /// The height of the vector over the plane lies below the minimum size; the measured height with sign.
     TooShort(f64),
-    /// The callback gave no name for a face.
-    Unnamed(SweepCell),
 }
 
 /// The profile of a sweep, gathered over the loops of its face.
@@ -148,18 +144,20 @@ pub(crate) fn extrude(
     mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     Trace::span(Span::Extrude, Module::Operations, || {
-        let p = profile(world, profile_body).ok_or(SweepError::NotPlanarSheet)?;
+        let Some(p) = profile(world, profile_body) else {
+            panic!("the profile {profile_body:?} of an extrusion is a sheet of one face on a plane");
+        };
         let normal = world.face(p.face).normal(Vec2::ZERO);
         let height = vector.dot(normal);
         if height.abs() < minimum_size(world, &p) {
             return Err(SweepError::TooShort(height));
         }
-        let mut face_name = |cell: SweepCell| name(world, cell).ok_or(SweepError::Unnamed(cell));
-        let start_cap = face_name(SweepCell::Cap(p.face, SweepEnd::Start))?;
-        let end_cap = face_name(SweepCell::Cap(p.face, SweepEnd::End))?;
+        let mut face_name = |cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
+        let start_cap = face_name(SweepCell::Cap(p.face, SweepEnd::Start));
+        let end_cap = face_name(SweepCell::Cap(p.face, SweepEnd::End));
         let mut sides = BTreeMap::new();
         for &e in &p.edges {
-            sides.insert(e, face_name(SweepCell::Side(e))?);
+            sides.insert(e, face_name(SweepCell::Side(e)));
         }
         let up = height > 0.0;
         let shift = Transform::from_translation(vector);
@@ -256,25 +254,20 @@ impl Sweep {
             .loops
             .iter()
             .map(|lanes| {
-                let mut specs: Vec<LaneSpec> = lanes
-                    .iter()
-                    .map(|&l| {
-                        let lane = world.lane(l);
-                        LaneSpec {
-                            edge: edges[&lane.edge().id()],
-                            direction: if reversed {
-                                lane.direction().reversed()
-                            } else {
-                                lane.direction()
-                            },
-                            pcurve: lane.pcurve().clone(),
-                        }
-                    })
-                    .collect();
-                if reversed {
-                    specs.reverse();
-                }
-                LoopSpec { lanes: specs }
+                let copy = LoopSpec {
+                    lanes: lanes
+                        .iter()
+                        .map(|&l| {
+                            let lane = world.lane(l);
+                            LaneSpec {
+                                edge: edges[&lane.edge().id()],
+                                direction: lane.direction(),
+                                pcurve: lane.pcurve().clone(),
+                            }
+                        })
+                        .collect(),
+                };
+                if reversed { copy.reversed() } else { copy }
             })
             .collect();
         let facing = if reversed { p.facing.reversed() } else { p.facing };
@@ -355,28 +348,12 @@ impl Sweep {
             facing
         };
         let surface = extruded.surface;
-        let loops = loops.into_iter().map(|pieces| aligned(&surface, pieces)).collect();
+        let loops = loops
+            .into_iter()
+            .map(|pieces| LoopSpec {
+                lanes: aligned(&surface, pieces, None),
+            })
+            .collect();
         world.add_face(self.shell, surface, facing, name, None, loops);
     }
-}
-
-/// The loop with the curves of its lanes aligned on `surface` so that they form a chain; each lane with the range
-/// [t0, t1] of its edge.
-pub(crate) fn aligned(surface: &Surface, pieces: Vec<(LaneSpec, f64, f64)>) -> LoopSpec {
-    let loop_pieces: Vec<LoopPiece> = pieces
-        .iter()
-        .map(|(spec, t0, t1)| LoopPiece {
-            pcurve: spec.pcurve.clone(),
-            t0: *t0,
-            t1: *t1,
-            reversed: spec.direction == Direction::Against,
-        })
-        .collect();
-    let curves = surface.align_loop(&loop_pieces);
-    let lanes = pieces
-        .into_iter()
-        .zip(curves)
-        .map(|((spec, _, _), pcurve)| LaneSpec { pcurve, ..spec })
-        .collect();
-    LoopSpec { lanes }
 }

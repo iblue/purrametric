@@ -12,12 +12,12 @@ use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
 
-use crate::boolean::{BooleanError, CandidatePair, Operands, inconsistent};
+use crate::boolean::{BooleanError, CandidatePair, Operands, face_names, inconsistent};
 use crate::imprint::{GroupError, GroupMember, PointGroups};
 
 /// Where a point lies on an operand.
@@ -123,6 +123,9 @@ pub(crate) struct Table {
     /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
     /// a pattern of holes on a plate).
     lane_indices: BTreeMap<FaceId, LaneIndex>,
+    /// The sections that can lie on a pair with a face, built once the sections are complete (after phase 2): a
+    /// section on a face under that face, a section on an edge under the faces at its own edge. Ascending.
+    sections_by_face: BTreeMap<FaceId, Vec<usize>>,
 }
 
 impl Table {
@@ -145,6 +148,7 @@ impl Table {
             },
             used: Vec::new(),
             lane_indices: BTreeMap::new(),
+            sections_by_face: BTreeMap::new(),
         };
         let mut faces = Vec::new();
         for &pair in &pairs {
@@ -155,6 +159,7 @@ impl Table {
             }
         }
         table.check_partner_curves(world);
+        table.index_sections(world);
         for (a, b) in faces {
             table
                 .cut(world, a, b)
@@ -249,7 +254,7 @@ impl Table {
                     match s.along {
                         Some(lane) => {
                             if side == 0 {
-                                let partner = lane_edge(face, lane);
+                                let partner = face.lane_at(lane).edge().id();
                                 self.attach_partner_curve(e, partner, f, s.t0, s.t1, &s.pcurve);
                             }
                         }
@@ -308,32 +313,63 @@ impl Table {
             if let SectionPartner::OnEdge { edge, pcurves, .. } = &s.partner {
                 for lane in world.edge(*edge).lanes() {
                     if !pcurves.iter().any(|(f, _)| *f == lane.face().id()) {
-                        inconsistent(format!(
-                            "an edge lies on an edge of the other operand, but not along it on its face {:?}",
-                            lane.face().id()
-                        ));
+                        inconsistent(
+                            vec![lane.face().name().clone()],
+                            format!(
+                                "an edge lies on an edge of the other operand, but not along it on its face {:?}",
+                                lane.face().id()
+                            ),
+                        );
                     }
                 }
             }
         }
     }
 
-    /// The sections that lie on the pair of faces (a of the target, b of the tool): edges of one on the other face,
-    /// and edges of a on edges of b.
+    /// Indexes the sections by face for [`Table::sections_on`]: a section on a face under that face, a section on an
+    /// edge under the faces at its own edge.
+    ///
+    /// # Cost
+    /// O(sections · log faces).
+    fn index_sections(&mut self, world: &World) {
+        let mut by_face: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        for (i, s) in self.sections.iter().enumerate() {
+            match &s.partner {
+                SectionPartner::OnFace { face, .. } => by_face.entry(*face).or_default().push(i),
+                SectionPartner::OnEdge { .. } => {
+                    for lane in world.edge(s.edge).lanes() {
+                        let list = by_face.entry(lane.face().id()).or_default();
+                        if list.last() != Some(&i) {
+                            list.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        self.sections_by_face = by_face;
+    }
+
+    /// The sections that lie on the pair of faces (a of the target, b of the tool), ascending: edges of one on the
+    /// other face, and edges of a on edges of b. Taken from the sections indexed under a and b, so that phase 3 costs
+    /// O(sections at the faces of a pair) per pair instead of O(sections).
     fn sections_on(&self, world: &World, a: FaceId, b: FaceId) -> Vec<usize> {
-        let edges = |f: FaceId| -> BTreeSet<EdgeId> { world.face(f).lanes().map(|l| l.edge().id()).collect() };
-        let (ea, eb) = (edges(a), edges(b));
-        (0..self.sections.len())
+        let at = |edge: EdgeId, face: FaceId| world.edge(edge).lanes().any(|l| l.face().id() == face);
+        let under = |f: FaceId| self.sections_by_face.get(&f).into_iter().flatten().copied();
+        let mut found: Vec<usize> = under(a)
+            .chain(under(b))
             .filter(|&i| {
                 let s = &self.sections[i];
                 match &s.partner {
                     SectionPartner::OnFace { face, .. } => {
-                        (ea.contains(&s.edge) && *face == b) || (eb.contains(&s.edge) && *face == a)
+                        (*face == b && at(s.edge, a)) || (*face == a && at(s.edge, b))
                     }
-                    SectionPartner::OnEdge { edge, .. } => ea.contains(&s.edge) && eb.contains(edge),
+                    SectionPartner::OnEdge { edge, .. } => at(s.edge, a) && at(*edge, b),
                 }
             })
-            .collect()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// True if the sections form at least one closed ring: a whole ring edge, or a cycle in the graph whose nodes are
@@ -385,7 +421,7 @@ impl Table {
                     .or_insert_with(|| LaneIndex::new(world.face(f)));
             }
             let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
-            if let Some(orientation) = fa.coincidence(fb, indices)? {
+            if let Some(orientation) = fa.coincidence(fb, indices) {
                 self.coincident.push(CoincidentFaces {
                     faces: [a, b],
                     orientation,
@@ -424,7 +460,10 @@ impl Table {
                         .find(|(f, _)| *f == b)
                         .map(|(_, p)| p.clone())
                         .unwrap_or_else(|| {
-                            inconsistent("a section on an edge lacks the curve on its face".to_string())
+                            inconsistent(
+                                face_names(world, [a, b]),
+                                "a section on an edge lacks the curve on its face".to_string(),
+                            )
                         });
                     (lane_pcurve(fa, s.edge), on_b)
                 }
@@ -626,19 +665,17 @@ fn on_edge(edge: EdgeRef<'_>, t: f64, p: Vec3) -> Carrier {
         .map_or(Carrier::OnEdge(edge.id(), t), |v| Carrier::OnVertex(v.id()))
 }
 
-/// The edge of the lane of a face at a place.
-fn lane_edge(face: FaceRef<'_>, lane: pm_topology::LanePos) -> EdgeId {
-    let world = face.world();
-    let r#loop = face.data().loops()[lane.r#loop];
-    world.lane(world.r#loop(r#loop).data().lanes()[lane.index]).edge().id()
-}
-
 /// The curve in the parameter plane of the lane of `edge` in `face`.
 fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
     face.lanes()
         .find(|l| l.edge().id() == edge)
         .map(|l| l.pcurve().clone())
-        .unwrap_or_else(|| inconsistent(format!("the edge {edge:?} has no lane in the face {:?}", face.id())))
+        .unwrap_or_else(|| {
+            inconsistent(
+                vec![face.name().clone()],
+                format!("the edge {edge:?} has no lane in the face {:?}", face.id()),
+            )
+        })
 }
 
 /// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of both operands, each grown by its tolerance
@@ -657,7 +694,7 @@ fn candidates(world: &World, ops: &Operands) -> Vec<CandidatePair> {
     };
     let face_box = |f: FaceId| {
         let face = world.face(f);
-        face.surface().bounding_box(face.uv_box()).expanded(LINEAR_RESOLUTION)
+        face.space_box().expanded(LINEAR_RESOLUTION)
     };
     let small = if ops.faces[1].len() <= ops.faces[0].len() { 1 } else { 0 };
     let large = 1 - small;

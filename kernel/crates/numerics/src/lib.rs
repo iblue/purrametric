@@ -59,7 +59,7 @@ pub use bernstein::{
     bernstein_to_power, bernstein_value_and_slope, binomial, power_to_bernstein,
 };
 pub use bit_hash::BitHash;
-pub use box_tree::{BOX_TREE_LEAF, BoxTree};
+pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use hasher::StableHasher;
 pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, SymmetricEigen2, Vector, max_abs};

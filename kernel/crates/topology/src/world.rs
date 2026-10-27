@@ -10,13 +10,12 @@ use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_trace::Module;
 
 use crate::handles::{
-    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FaceSpecRef, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
-    VertexRef,
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut, VertexRef,
 };
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
 use crate::small::SmallList;
-use crate::spec::{FaceSpec, LaneSpec, LoopSpec};
+use crate::spec::{LaneSpec, LoopSpec};
 
 /// All topology of a state: the arenas of all objects, one family of IDs. The value operations work on and every
 /// feature leaves a version of.
@@ -170,11 +169,6 @@ impl World {
         (edges, vertices)
     }
 
-    /// The reading handle of a planned face, so that face algorithms treat it like a created one.
-    pub fn face_spec<'w>(&'w self, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
-        FaceSpecRef::new(self, spec)
-    }
-
     /// The writing handle of a body. Exclusive: while it lives there is no other handle on the world.
     pub fn body_mut(&mut self, id: BodyId) -> BodyMut<'_> {
         BodyMut::new(self, id)
@@ -322,17 +316,21 @@ impl World {
             name,
             blend,
         });
+        let mut loop_ids = Vec::with_capacity(loops.len());
         for spec in loops {
             let r#loop = self.loops.insert(Loop {
                 face,
                 lanes: SmallList::new(),
             });
-            self.faces.get_mut(face).loops.push(r#loop);
-            for lane in spec.lanes {
-                let at = self.loops.get(r#loop).lanes.len();
-                self.new_lane(r#loop, at, lane);
-            }
+            let lanes: Vec<LaneId> = spec
+                .lanes
+                .into_iter()
+                .map(|lane| self.create_lane(r#loop, lane))
+                .collect();
+            self.loops.get_mut(r#loop).lanes = SmallList::from_slice(&lanes);
+            loop_ids.push(r#loop);
         }
+        self.faces.get_mut(face).loops = SmallList::from_slice(&loop_ids);
         face
     }
 
@@ -364,20 +362,10 @@ impl World {
                 continue;
             }
             let next = &spec.lanes[(i + 1) % spec.lanes.len()];
-            if self.spec_end_vertex(lane) != self.spec_start_vertex(next) {
+            if lane.end_vertex(self) != next.start_vertex(self) {
                 fail("in a loop each lane ends at the vertex at which the next begins");
             }
         }
-    }
-
-    /// The vertex at the start of a lane that is to be created, in its direction of travel.
-    pub(crate) fn spec_start_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        self.edges.get(lane.edge).vertices_along(lane.direction).0
-    }
-
-    /// The vertex at the end of a lane that is to be created, in its direction of travel.
-    pub(crate) fn spec_end_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        self.edges.get(lane.edge).vertices_along(lane.direction).1
     }
 
     /// Creates a lane in `loop` at position `at` and enters it into the lanes of its edge.
@@ -386,8 +374,23 @@ impl World {
     /// The edge has fewer than two lanes, otherwise [`BugKind::LocalInvariant`]; `at` ≤ the length of the loop.
     ///
     /// # Cost
-    /// O(length of the loop) for the insertion.
+    /// O(length of the loop) for the insertion; beyond the inline room of the loop one allocation.
     pub(crate) fn new_lane(&mut self, r#loop: LoopId, at: usize, spec: LaneSpec) -> LaneId {
+        let lane = self.create_lane(r#loop, spec);
+        self.loops.get_mut(r#loop).lanes.insert(at, lane);
+        lane
+    }
+
+    /// Creates a lane of `loop` and enters it into the lanes of its edge, but not into the list of the loop: the
+    /// caller enters the lanes it creates at once, so that a long loop is listed with one allocation, not one per
+    /// lane.
+    ///
+    /// # Preconditions
+    /// The edge has fewer than two lanes, otherwise [`BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn create_lane(&mut self, r#loop: LoopId, spec: LaneSpec) -> LaneId {
         let edge = spec.edge;
         let lane = self.lanes.insert(Lane {
             r#loop,
@@ -403,7 +406,6 @@ impl World {
                 local_invariant(&e.name, "an edge gets a third lane".to_string());
             }
         }
-        self.loops.get_mut(r#loop).lanes.insert(at, lane);
         lane
     }
 }

@@ -21,8 +21,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pm_analysis::prelude::*;
-use pm_exchange::read_step;
+use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
+use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
 use pm_numerics::Vec3;
 use pm_protocol::testing::BodySnapshot;
 use pm_topology::World;
@@ -432,7 +433,7 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// A text for the developer if the file cannot be read, a solid fails the full check or cannot be measured.
 fn reference_figures(reference: &[u8]) -> Result<Vec<BodySnapshot>, String> {
     let mut world = World::new();
-    let bodies = read_step(reference, &mut world).map_err(|e| format!("{e:?}"))?;
+    let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));
     }
@@ -440,6 +441,27 @@ fn reference_figures(reference: &[u8]) -> Result<Vec<BodySnapshot>, String> {
         .into_iter()
         .map(|b| figures(world.body(b)).map_err(|f| f.reason))
         .collect()
+}
+
+/// The name of an object of a reference file, which no feature reads: a twin of its kind under `Import 1`, keyed by
+/// its index in the file, so that every object has a name of its own, as the full check requires.
+fn reference_name(cell: ImportCell) -> Option<Name> {
+    let feature = Name::numbered(None, Token::Import, 1);
+    let (role, index) = match cell {
+        ImportCell::Body(i) => (Token::Body, i),
+        ImportCell::Face(i) => (Token::Face, i),
+        ImportCell::Edge(i) => (Token::SideEdge, i),
+        ImportCell::Vertex(i) => (Token::Corner, i),
+    };
+    let key = Key {
+        evidence: Evidence::Stored(vec![
+            u32::try_from(index).expect("fewer objects in a file than u32 counts"),
+        ]),
+        rank: NO_RANK,
+        ambiguous: false,
+    };
+    let base = Name::created(feature.clone(), role, vec![]);
+    Some(Name::linked(base, Link::new(LinkKind::Twin, feature, key, None)))
 }
 
 /// The first difference between our solids and those of the reference: their number, then per solid of the

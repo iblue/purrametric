@@ -1,5 +1,6 @@
 //! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the trace ([`TracedSurface`], [`TracedWorld`]).
+//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the
+//! trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
 //! Deviation: what it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face
@@ -12,6 +13,7 @@
 //! [`AnalysisVertexRef`], [`AnalysisBodyRef`], [`AnalysisWorld`]), exported in the [`prelude`]. `box` of the
 //! documentation is called `bounding_box`, as in the geometry, because `box` is a reserved word of the language.
 
+mod boundary;
 mod check;
 mod mass;
 mod mesh;
@@ -25,30 +27,32 @@ pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, SurfaceEval};
+use pm_geometry::CurveEval;
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyRef, EdgeRef, FaceRef, VertexRef, World};
+use pm_topology::{BodyId, BodyRef, EdgeRef, FaceId, FaceRef, VertexRef, World};
+
+use crate::boundary::Boundaries;
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
-    /// A conservative box of the face in `frame`: the box of the surface over the (u, v) range of the face, its eight
-    /// corners transformed by `frame` and enclosed. It encloses the piece of the surface over the whole rectangle of
-    /// the range, more than the face; that is allowed (it need not be tight), and it is deterministic because the box
-    /// of a surface is computed from its stored data.
+    /// A conservative box of the face in `frame`: its box in space ([`OrientedFaceRef::space_box`]), the eight
+    /// corners transformed by `frame` and enclosed. It need not be tight.
     ///
     /// # Cost
     /// O(lanes of the face) for the range, O(1) for the box of an analytic surface.
     fn bounding_box(self, frame: &Transform) -> Box3;
 
     /// The mesh of the face at `quality`, as [`Tessellation`] meshes it among all faces of the world, e.g. to inspect
-    /// the mesh of one face without meshing the others.
+    /// the mesh of one face without meshing the others. The samples of its edges are decided with the faces of its
+    /// body, as for the tessellation (no edge joins two bodies).
     ///
     /// # Preconditions
-    /// As for [`Tessellation::new`]: the loops of the face are closed.
+    /// As for [`Tessellation::new`]: the loops of the faces of its body are closed.
     ///
     /// # Cost
-    /// The tessellation of the face: O(points · log points).
+    /// The tessellation of the face, O(points · log points), plus a triangulation of the boundary of every face of
+    /// its body and O(faces of the world) to find them.
     fn mesh(self, quality: MeshQuality) -> FaceMesh;
 }
 
@@ -71,12 +75,18 @@ pub trait AnalysisEdgeRef {
     fn polyline(self, chord: f64) -> Vec<Vec3>;
 
     /// The parameters, ascending from t0 to t1, at which the meshes of its faces at `quality` sample the edge, so
-    /// that the meshes meet at it. A face whose loops lie closer to each other than the chord samples its boundary
-    /// finer.
+    /// that the meshes meet at it, as [`Tessellation::samples`] gives them: decided with the faces of its body. A
+    /// face whose loops lie closer to each other than the chord asks for a finer chord, and a face on a periodic
+    /// surface for the point where the line on which its mesh closes crosses the edge. An edge without faces is
+    /// sampled at the chord of `quality`.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisFaceRef::mesh`], for the faces of the body of the edge.
     ///
     /// # Cost
     /// O(samples) evaluations, and per vertex and other edge there a projection per sample up to the first one off
-    /// it.
+    /// it; with faces a triangulation of the boundary of every face of its body and O(faces of the world) to find
+    /// them.
     fn samples(self, quality: MeshQuality) -> Vec<f64>;
 
     /// The largest distance of the curve of a lane, on its surface, from the curve of the edge at the same parameter
@@ -165,11 +175,17 @@ pub trait AnalysisWorld {
 
 impl AnalysisFaceRef for FaceRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
-        self.surface().bounding_box(self.uv_box()).transformed(frame)
+        self.space_box().transformed(frame)
     }
 
     fn mesh(self, quality: MeshQuality) -> FaceMesh {
-        tessellate::tessellate(self, quality)
+        let faces: Vec<FaceId> = self.body().faces().map(|f| f.id()).collect();
+        let (_, regions) = Boundaries::new(self.world(), &faces, quality);
+        let (_, region) = regions
+            .iter()
+            .find(|(f, _)| *f == self.id())
+            .expect("a face is a face of its body");
+        region.mesh(quality)
     }
 }
 
@@ -183,7 +199,15 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
     }
 
     fn samples(self, quality: MeshQuality) -> Vec<f64> {
-        tessellate::edge_samples(self, quality.chord(), quality.angle())
+        let Some(lane) = self.lanes().next() else {
+            return tessellate::edge_samples(self, quality.chord(), quality.angle());
+        };
+        let faces: Vec<FaceId> = lane.face().body().faces().map(|f| f.id()).collect();
+        let (boundaries, _) = Boundaries::new(self.world(), &faces, quality);
+        boundaries
+            .samples(self.id())
+            .expect("the faces of the body of an edge sample it")
+            .to_vec()
     }
 
     fn deviation(self) -> f64 {

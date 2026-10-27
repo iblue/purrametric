@@ -12,6 +12,9 @@ pub enum Parameter {
     Real(f64),
     /// A string, with the escape of the apostrophe resolved; other escapes are kept as written.
     String(String),
+    /// A binary, `"…"`: its hexadecimal digits as written, the first giving the number of unused bits of the last
+    /// digit.
+    Binary(String),
     /// An enumeration value without its dots, e.g. `T` or `MILLI`.
     Enumeration(String),
     /// A reference to another instance by its number.
@@ -29,15 +32,25 @@ pub enum Parameter {
 /// An instance of the data section: a simple one with one entity, or a complex one with several partial entities
 /// (e.g. a rational B-spline curve), each with its own parameters.
 ///
-/// Invariant: a complex instance has at least one part, in the order of the file (which the standard sorts by name).
-/// Established by [`Part21::parse`].
+/// Invariant: an instance has at least one part, the parts of a complex one in the order of the file (which the
+/// standard sorts by name). Established by [`Part21::parse`]; the parts are private, so nothing else changes them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instance {
-    /// The partial entities: name in upper case and parameters.
-    pub parts: Vec<(String, Vec<Parameter>)>,
+    parts: Vec<(String, Vec<Parameter>)>,
 }
 
 impl Instance {
+    /// The partial entities: name in upper case and parameters, at least one.
+    pub fn parts(&self) -> &[(String, Vec<Parameter>)] {
+        &self.parts
+    }
+
+    /// The first partial entity, the only one of a simple instance: its name and its parameters.
+    pub fn first_part(&self) -> (&str, &[Parameter]) {
+        let (name, parameters) = &self.parts[0];
+        (name, parameters)
+    }
+
     /// The parameters of the partial entity `name`, if the instance has it.
     pub fn part(&self, name: &str) -> Option<&[Parameter]> {
         self.parts.iter().find(|(n, _)| n == name).map(|(_, p)| p.as_slice())
@@ -82,7 +95,7 @@ impl Part21 {
     pub fn parse(text: &[u8]) -> Result<Part21, SyntaxError> {
         let mut lexer = Lexer { text, at: 0 };
         let mut instances = BTreeMap::new();
-        while let Some(data) = lexer.find_keyword(b"DATA") {
+        while let Some(data) = lexer.find_keyword(b"DATA")? {
             lexer.at = data;
             lexer.expect(Token::Semicolon, "';' after DATA")?;
             loop {
@@ -136,6 +149,7 @@ enum Token {
     Integer(i64),
     Real(f64),
     String(String),
+    Binary(String),
     Enumeration(String),
     Open,
     Close,
@@ -154,16 +168,22 @@ struct Lexer<'a> {
 
 impl Lexer<'_> {
     /// The offset just after the next keyword `word` that stands alone (not part of a longer name or a string), or
-    /// empty if none follows.
-    fn find_keyword(&mut self, word: &[u8]) -> Option<usize> {
-        while let Ok(token) = self.next() {
-            if let Token::Keyword(k) = &token
+    /// empty if none follows before the end of the input.
+    ///
+    /// # Errors
+    /// [`SyntaxError`] for a token that does not follow the syntax before it, e.g. an unclosed comment or string.
+    fn find_keyword(&mut self, word: &[u8]) -> Result<Option<usize>, SyntaxError> {
+        loop {
+            self.skip()?;
+            if self.at >= self.text.len() {
+                return Ok(None);
+            }
+            if let Token::Keyword(k) = self.next()?
                 && k.as_bytes() == word
             {
-                return Some(self.at);
+                return Ok(Some(self.at));
             }
         }
-        None
     }
 
     fn error(&self, expected: &'static str) -> SyntaxError {
@@ -244,7 +264,7 @@ impl Lexer<'_> {
                     return Err(self.error("the closing quote of a binary"));
                 }
                 self.at += 1;
-                Ok(Token::String(hex))
+                Ok(Token::Binary(hex))
             }
             b'+' | b'-' | b'0'..=b'9' => self.number(),
             c if c.is_ascii_alphabetic() || c == b'!' => {
@@ -344,6 +364,7 @@ impl Lexer<'_> {
             Token::Integer(i) => Parameter::Integer(i),
             Token::Real(r) => Parameter::Real(r),
             Token::String(s) => Parameter::String(s),
+            Token::Binary(b) => Parameter::Binary(b),
             Token::Enumeration(e) => Parameter::Enumeration(e),
             Token::Instance(n) => Parameter::Reference(n),
             Token::Dollar => Parameter::Unset,
@@ -395,7 +416,7 @@ END-ISO-10303-21;
             Parameter::List(vec![Parameter::Real(0.0), Parameter::Real(-1.5), Parameter::Real(2e-3)])
         );
         let direction = file.get(2).expect("#2");
-        assert_eq!(direction.parts[0].1[0], Parameter::String("it's".to_string()));
+        assert_eq!(direction.first_part().1[0], Parameter::String("it's".to_string()));
         let unit = file.get(3).expect("#3");
         assert_eq!(unit.simple_name(), None);
         assert_eq!(
@@ -406,16 +427,52 @@ END-ISO-10303-21;
             ]
         );
         assert_eq!(unit.part("NAMED_UNIT").expect("NAMED_UNIT"), &[Parameter::Derived]);
-        let measure = &file.get(4).expect("#4").parts[0].1[0];
+        let measure = &file.get(4).expect("#4").first_part().1[0];
         assert_eq!(
             *measure,
             Parameter::Typed("LENGTH_MEASURE".to_string(), Box::new(Parameter::Real(1e-8)))
         );
-        let spline = &file.get(5).expect("#5").parts[0].1;
+        let spline = file.get(5).expect("#5").first_part().1;
         assert_eq!(spline[1], Parameter::Integer(3));
         assert_eq!(
-            file.get(6).expect("#6").parts[0].1[1..3],
+            file.get(6).expect("#6").first_part().1[1..3],
             [Parameter::Unset, Parameter::Derived]
+        );
+    }
+
+    #[test]
+    fn a_complex_instance_has_its_parts_in_the_order_of_the_file() {
+        let file = Part21::parse(FILE).expect("parses");
+        let unit = file.get(3).expect("#3");
+        let names: Vec<&str> = unit.parts().iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["LENGTH_UNIT", "NAMED_UNIT", "SI_UNIT"]);
+        assert_eq!(unit.first_part(), ("LENGTH_UNIT", &[][..]));
+        assert_eq!(file.get(1).expect("#1").parts().len(), 1);
+    }
+
+    #[test]
+    fn a_binary_is_a_parameter_of_its_own() {
+        let file = Part21::parse(b"DATA;\n#1=A(\"0F3\",'0F3');\nENDSEC;").expect("parses");
+        assert_eq!(
+            file.get(1).expect("#1").first_part().1,
+            &[
+                Parameter::Binary("0F3".to_string()),
+                Parameter::String("0F3".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_comment_or_string_before_the_data_is_an_error() {
+        let comment = b"ISO-10303-21;\nHEADER;\n/* open\nENDSEC;\nDATA;\n#1=A();\nENDSEC;";
+        assert_eq!(
+            Part21::parse(comment).expect_err("fails").expected,
+            "the end of a comment"
+        );
+        let string = b"ISO-10303-21;\nHEADER;\nFILE_NAME('open);\n";
+        assert_eq!(
+            Part21::parse(string).expect_err("fails").expected,
+            "the closing apostrophe of a string"
         );
     }
 

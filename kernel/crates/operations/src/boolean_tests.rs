@@ -6,7 +6,7 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use pm_geometry::{Circle, Curve, Frame, Line, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{Quadrature, Vec3, sin_cos, sqrt};
+use pm_numerics::{MAX_LOCAL_TOL, Quadrature, Vec3, sin_cos, sqrt};
 use pm_topology::{BodyId, CheckScope, Direction, World};
 
 use crate::prelude::*;
@@ -837,4 +837,129 @@ fn a_crossed_cylinder_whose_ends_touch_the_target_cuts_it_in_two_as_a_longer_one
         let tool = column_on(&mut world, 2, axis, 57.5, 2.0 * half);
         run(&mut world, target, &[tool], BoolOp::Subtract, &[piece, piece]);
     }
+}
+
+/// The vertex of `body` at `p`.
+fn vertex_at(world: &World, body: BodyId, p: Vec3) -> pm_topology::VertexId {
+    world
+        .body(body)
+        .vertices()
+        .find(|v| v.point().dist(p) < 1e-12)
+        .expect("a vertex there")
+        .id()
+}
+
+#[test]
+fn a_solid_with_an_open_shell_is_no_operand() {
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let tool = block(&mut world, 2, Vec3::new(5.0, 5.0, 5.0), Vec3::new(15.0, 15.0, 15.0));
+    let top = world.body(tool).faces().last().expect("faces").id();
+    world.remove_face(top);
+    assert_eq!(
+        world.boolean(target, &[tool], BoolOp::Unite),
+        Err(crate::BooleanError::OpenOperand(tool))
+    );
+}
+
+#[test]
+#[should_panic(expected = "distinct bodies")]
+fn a_tool_given_twice_is_a_bug() {
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let tool = block(&mut world, 2, Vec3::new(5.0, 5.0, 5.0), Vec3::new(15.0, 15.0, 15.0));
+    let _ = world.boolean(target, &[tool, tool], BoolOp::Unite);
+}
+
+#[test]
+fn corners_that_meet_only_within_a_tolerance_above_the_largest_fail() {
+    // The corner of the tool lies half the largest local tolerance beside the corner of the cube, both with nine
+    // tenths of it: they fall into one group that would need 1.4 times the largest tolerance.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let corner = Vec3::new(10.0, 10.0, 10.0);
+    let offset = Vec3::new(0.5 * MAX_LOCAL_TOL, 0.0, 0.0);
+    let tool = block(
+        &mut world,
+        2,
+        corner + offset,
+        corner + offset + Vec3::new(5.0, 5.0, 5.0),
+    );
+    for (body, p) in [(target, corner), (tool, corner + offset)] {
+        let v = vertex_at(&world, body, p);
+        world.vertex_mut(v).set_tol(0.9 * MAX_LOCAL_TOL);
+    }
+    let error = world.boolean(target, &[tool], BoolOp::Unite).expect_err("fails");
+    assert!(matches!(error, crate::BooleanError::ToleranceExceeded(..)), "{error:?}");
+}
+
+/// A solid ball named after `n`: one face on a whole sphere, without loops.
+fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
+    let body = world.add_body(pm_topology::BodyKind::Solid, name(Token::Body, n));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = pm_geometry::Surface::Sphere(pm_geometry::Sphere::new(frame, r));
+    world.add_face(
+        shell,
+        sphere,
+        pm_topology::Facing::Outward,
+        name(Token::Side, n),
+        None,
+        vec![],
+    );
+    body
+}
+
+#[test]
+fn a_cavity_touching_the_top_face_from_inside_fails() {
+    // A ball of radius 2 below the top of the cube, touching it in one point: the wall would have no thickness there.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let tool = ball(&mut world, 2, Vec3::new(5.0, 5.0, 8.0), 2.0);
+    let error = world.boolean(target, &[tool], BoolOp::Subtract).expect_err("fails");
+    assert!(matches!(error, crate::BooleanError::Touching(..)), "{error:?}");
+}
+
+#[test]
+fn an_edge_lying_in_a_sphere_is_an_intersection_the_kernel_does_not_have_yet() {
+    // The top circle of a cylinder of radius 3 is the equator of a ball of radius 3: the section of the edge on the
+    // sphere needs a fitted curve in its parameter plane.
+    let mut world = World::new();
+    let target = column(&mut world, 1, 0.0, 0.0, 3.0, -5.0, 5.0);
+    let tool = ball(&mut world, 2, Vec3::ZERO, 3.0);
+    let error = world.boolean(target, &[tool], BoolOp::Unite).expect_err("fails");
+    assert!(
+        matches!(
+            error,
+            crate::BooleanError::IntersectionFailed(_, pm_geometric_algorithms::IntersectionError::Unsupported(_))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_tool_corner_within_the_tolerance_of_two_close_vertices_of_the_target_fails() {
+    // The top of the prism has a vertex half the largest local tolerance beside its corner at (5, 10), a detail
+    // above the minimum size; the corner of the tool between them, with half the largest tolerance, joins both into
+    // its group.
+    let mut world = World::new();
+    let gap = 5.0 * MAX_LOCAL_TOL / 10.0;
+    let target = prism(
+        &mut world,
+        1,
+        &[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (5.0 + gap, 10.0),
+            (5.0, 10.0),
+            (0.0, 10.0),
+        ],
+    );
+    let corner = Vec3::new(5.0 + gap / 2.0, 10.0, 30.0);
+    let tool = block(&mut world, 2, corner - Vec3::new(3.0, 1.0, 1.0), corner);
+    let v = vertex_at(&world, tool, corner);
+    world.vertex_mut(v).set_tol(MAX_LOCAL_TOL / 2.0);
+    let error = world.boolean(target, &[tool], BoolOp::Subtract).expect_err("fails");
+    assert!(matches!(error, crate::BooleanError::BelowMinimumSize(..)), "{error:?}");
 }

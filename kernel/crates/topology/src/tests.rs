@@ -357,6 +357,78 @@ fn a_planned_loop_has_the_range_and_winding_of_the_created_one() {
 }
 
 #[test]
+fn a_planned_lane_has_the_vertices_of_the_created_one_and_runs_backwards_on_the_other_side() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    let spec = LoopSpec {
+        lanes: face
+            .lanes()
+            .map(|lane| LaneSpec {
+                edge: lane.edge().id(),
+                direction: lane.direction(),
+                pcurve: lane.pcurve().clone(),
+            })
+            .collect(),
+    };
+    for (lane, planned) in face.lanes().zip(&spec.lanes) {
+        assert_eq!(planned.start_vertex(&world), lane.start_vertex().map(|v| v.id()));
+        assert_eq!(planned.end_vertex(&world), lane.end_vertex().map(|v| v.id()));
+        let back = planned.reversed();
+        assert_eq!((back.edge, &back.pcurve), (planned.edge, &planned.pcurve));
+        assert_eq!(back.direction, planned.direction.reversed());
+        assert_eq!(back.start_vertex(&world), planned.end_vertex(&world));
+        assert_eq!(back.reversed(), *planned);
+    }
+    // The loop backwards is a chain again: the reversed lanes in reverse order, each ending where the next begins.
+    let back = spec.reversed();
+    assert_eq!(back.lanes.len(), spec.lanes.len());
+    for (b, s) in back.lanes.iter().zip(spec.lanes.iter().rev()) {
+        assert_eq!(*b, s.reversed());
+    }
+    for (i, lane) in back.lanes.iter().enumerate() {
+        let next = &back.lanes[(i + 1) % back.lanes.len()];
+        assert_eq!(lane.end_vertex(&world), next.start_vertex(&world));
+    }
+    assert_eq!(back.reversed(), spec);
+    let path: Vec<LaneSpec> = LaneSpec::backwards(&spec.lanes[..2]).collect();
+    assert_eq!(path, vec![spec.lanes[1].reversed(), spec.lanes[0].reversed()]);
+    assert_eq!(LaneSpec::backwards(&[]).count(), 0);
+    // A ring edge has no vertices.
+    let ring = cylinder(&mut world);
+    let ring = world
+        .body(ring)
+        .faces()
+        .next()
+        .expect("the mantle")
+        .lanes()
+        .next()
+        .expect("a lane");
+    let planned = LaneSpec {
+        edge: ring.edge().id(),
+        direction: ring.direction(),
+        pcurve: ring.pcurve().clone(),
+    };
+    assert_eq!((planned.start_vertex(&world), planned.end_vertex(&world)), (None, None));
+}
+
+#[test]
+fn a_face_finds_a_lane_by_its_place_and_its_largest_edge_tolerance() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    for (r#loop, l) in face.loops().enumerate() {
+        for (index, lane) in l.lanes().enumerate() {
+            assert_eq!(face.lane_at(LanePos { r#loop, index }).id(), lane.id());
+        }
+    }
+    assert_eq!(face.largest_edge_tolerance(), LINEAR_RESOLUTION);
+    let (face, edge) = (face.id(), face.lanes().nth(2).expect("a lane").edge().id());
+    world.edge_mut(edge).set_tol(3.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.face(face).largest_edge_tolerance(), 3.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
 fn a_torus_without_loops_has_genus_one() {
     let mut world = World::new();
     let body = world.add_body(BodyKind::Solid, name(1));
@@ -450,6 +522,56 @@ fn a_third_lane_is_a_bug() {
     .expect_err("a third lane");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
     let _ = ring;
+}
+
+#[test]
+fn an_edge_joining_two_bodies_is_a_bug_naming_the_faces() {
+    // A circle bounding a disc in one sheet and, from the other side, a disc in another.
+    let mut world = World::new();
+    let circle = world.add_edge(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        )),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let disc = |direction| {
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(
+            pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            1.0,
+        ));
+        vec![LoopSpec {
+            lanes: vec![LaneSpec {
+                edge: circle,
+                direction,
+                pcurve,
+            }],
+        }]
+    };
+    let mut bodies = Vec::new();
+    for (n, (facing, direction)) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = world.add_body(BodyKind::Sheet, name(20 + n as u32));
+        let shell = world.add_shell(body);
+        world.add_face(shell, plane(), facing, name(30 + n as u32), None, disc(direction));
+        bodies.push(body);
+    }
+    let payload = Bug::guard(move || {
+        world.regroup_shells(bodies[0]);
+    })
+    .expect_err("an edge between two bodies");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    assert_eq!(payload.objects, vec![name(30), name(31)]);
 }
 
 #[test]
@@ -717,6 +839,91 @@ fn the_check_finds_broken_relations_and_unreachable_objects() {
 }
 
 #[test]
+fn the_check_finds_lanes_of_an_edge_in_the_same_direction_and_the_gap_in_their_loop() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let lane = world
+        .body(body)
+        .faces()
+        .next()
+        .expect("faces")
+        .lanes()
+        .next()
+        .expect("lanes");
+    let (lane, edge, r#loop) = (lane.id(), lane.edge().id(), lane.r#loop().id());
+    // Turn one lane directly in the arena: both lanes of its edge run the same way, and its loop breaks there.
+    let turned = world.lanes.get(lane).direction.reversed();
+    world.lanes.get_mut(lane).direction = turned;
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::SameDirection { edge }), "{errors:?}");
+    assert!(errors.contains(&CheckError::LoopGap { r#loop }), "{errors:?}");
+}
+
+#[test]
+fn the_check_finds_a_vertex_without_edges() {
+    let mut world = World::new();
+    cube(&mut world, 1);
+    let vertex = world.add_vertex(Vec3::new(5.0, 5.0, 5.0), None, None);
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(
+        errors.contains(&CheckError::VertexWithoutEdges { vertex }),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_check_finds_an_edge_between_two_shells() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    let (face, edge) = (face.id(), face.lanes().next().expect("lanes").edge().id());
+    let second = world.add_shell(body);
+    world.faces.get_mut(face).shell = second;
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::CrossShell { edge }), "{errors:?}");
+}
+
+#[test]
+fn the_check_finds_a_shell_against_the_formula_of_euler_and_poincare() {
+    // A disc bounded by a ring edge added to the shell of the cube: one more face, its boundary a chain of its own,
+    // and no vertex or edge with vertices, so the reduced characteristic rises from 2 to 4.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let shell = world.body(body).outer_shell().expect("a shell").id();
+    let ring = world.add_edge(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        )),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(
+        pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+        1.0,
+    ));
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve,
+    }];
+    world.add_face(shell, plane(), Facing::Outward, name(9), None, vec![LoopSpec { lanes }]);
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(
+        errors.contains(&CheckError::EulerPoincare {
+            shell,
+            characteristic: 4,
+            doubly_periodic: 0,
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_sheet_with_a_boundary_satisfies_the_formula() {
     let mut world = World::new();
     let body = world.add_body(BodyKind::Sheet, name(1));
@@ -746,20 +953,6 @@ fn a_sheet_with_a_boundary_satisfies_the_formula() {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!(world.shell(shell).closedness(), Closedness::Open);
     assert_eq!(world.shell(shell).genus(), Ok(0));
-}
-
-#[test]
-fn a_planned_face_is_read_through_its_handle() {
-    let world = World::new();
-    let spec = FaceSpec {
-        surface: plane(),
-        facing: Facing::Inward,
-        loops: vec![],
-    };
-    let handle = world.face_spec(&spec);
-    assert_eq!(handle.facing(), Facing::Inward);
-    assert_eq!(handle.surface(), &plane());
-    assert!(handle.loops().is_empty());
 }
 
 #[test]

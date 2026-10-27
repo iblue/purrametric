@@ -10,7 +10,7 @@ use pm_topology::{EdgeId, FaceId, VertexId, World};
 
 use crate::OperationsWorld;
 use crate::boolean::table::{Carrier, SectionPartner, Table};
-use crate::boolean::{BooleanError, Operands, inconsistent};
+use crate::boolean::{BooleanError, Operands, face_names, inconsistent, names_at};
 use crate::imprint::{EdgeSplit, ImprintEdge};
 
 /// An edge of the target and its counterpart in the tool: the same cut piece, or an edge and the section on it.
@@ -128,7 +128,10 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                     let ends = e.start().zip(e.end()).map(|(a, b)| {
                         let group = |v: VertexId| {
                             group_at[own].get(&v).copied().unwrap_or_else(|| {
-                                inconsistent("a piece of an edge on a face ends at no group".to_string())
+                                inconsistent(
+                                    face_names(world, [*face]),
+                                    "a piece of an edge on a face ends at no group".to_string(),
+                                )
                             })
                         };
                         (group(a.id()), group(b.id()))
@@ -188,7 +191,10 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                                 _ => None,
                             });
                             found.unwrap_or_else(|| {
-                                inconsistent("a piece of an edge on an edge has no counterpart".to_string())
+                                inconsistent(
+                                    names_at(world, *edge),
+                                    "a piece of an edge on an edge has no counterpart".to_string(),
+                                )
                             })
                         }
                     };

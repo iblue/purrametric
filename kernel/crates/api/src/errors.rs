@@ -223,16 +223,8 @@ impl Coded for ProfileError {
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
-            SweepError::NotPlanarSheet => {
-                data.segment("NotPlanarSheet");
-            }
             SweepError::TooShort(height) => {
                 data.segment("TooShort").number(*height);
-            }
-            // The cell names objects by their IDs, which mean nothing outside the kernel; the feature translates
-            // what it can into the objects of the failure.
-            SweepError::Unnamed(_) => {
-                data.segment("Unnamed");
             }
         }
     }

@@ -1,12 +1,14 @@
-//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, and of a planned
-//! face against a created one.
+//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, and of planned
+//! loops against created ones.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface};
+use pm_geometry::{
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3};
-use pm_topology::{BodyKind, Direction, FaceId, FaceSpec, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
 
@@ -154,6 +156,18 @@ fn the_box_in_the_parameter_plane() {
 }
 
 #[test]
+fn the_box_in_space_is_the_box_of_the_surface_over_the_box_in_the_parameter_plane() {
+    let mut world = World::new();
+    for facing in [Facing::Outward, Facing::Inward] {
+        let (face, _) = mantle(&mut world, facing, Direction::Along);
+        let b = world.face(face).space_box();
+        assert_eq!(b, world.face(face).surface().bounding_box(world.face(face).uv_box()));
+        // The mantle of radius 2 from z = 0 to 1, whichever way it faces.
+        assert!(b.min.dist(Vec3::new(-2.0, -2.0, 0.0)) < EPS && b.max.dist(Vec3::new(2.0, 2.0, 1.0)) < EPS);
+    }
+}
+
+#[test]
 fn the_boxes_of_loops_and_planned_loops_make_the_box_of_the_face() {
     let mut world = World::new();
     let (face, lanes) = mantle(&mut world, Facing::Outward, Direction::Along);
@@ -168,27 +182,6 @@ fn the_boxes_of_loops_and_planned_loops_make_the_box_of_the_face() {
     let planned: Vec<LoopSpec> = lanes.into_iter().map(|l| LoopSpec { lanes: vec![l] }).collect();
     assert_eq!(f.spec_uv_box(&planned), f.uv_box());
     assert_eq!(f.spec_uv_box(&planned[..1]), boxes[0]);
-}
-
-#[test]
-fn a_planned_face_has_the_quantities_of_the_created_one() {
-    let mut world = World::new();
-    let (face, lanes) = mantle(&mut world, Facing::Inward, Direction::Along);
-    let spec = FaceSpec {
-        surface: world.face(face).surface().clone(),
-        facing: Facing::Inward,
-        loops: lanes.iter().map(|l| LoopSpec { lanes: vec![l.clone()] }).collect(),
-    };
-    let created = world.face(face);
-    let planned = world.face_spec(&spec);
-    let uv = Vec2::new(1.0, 0.25);
-    assert_eq!(created.normal(uv), planned.normal(uv));
-    assert_eq!(created.point(uv), planned.point(uv));
-    assert_eq!(created.uv_box(), planned.uv_box());
-    for (lane, spec_lane) in created.lanes().zip(&lanes) {
-        assert_eq!(lane.uv_tangent(0.3), planned.spec_uv_tangent(spec_lane, 0.3));
-        assert_eq!(lane.uv_tangent(0.3), created.spec_uv_tangent(spec_lane, 0.3));
-    }
 }
 
 /// A disc of radius 3 on the plane z = 0, bounded by a circle, with the given facing and direction of its lane.

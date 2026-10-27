@@ -5,7 +5,7 @@
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Line, SurfaceEval};
+use pm_geometry::{Curve, Line};
 use pm_naming::Name;
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -13,27 +13,25 @@ use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef, ShellRef, World};
 use pm_trace::Module;
 
 use crate::classify::{classify as classify_in_face, inner_point};
-use crate::source::lane_at;
 use crate::{Containment, Containment3};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
 ///
-/// Invariant: `faces` ascend by ID; `boxes` and the boxes of `tree` have the same index; `hull` is their union.
-/// Established by [`FaceIndex::new`].
+/// Invariant: `faces` ascend by ID; the boxes of `tree` are those of the faces, with the same index; `hull` is their
+/// union. Established by [`FaceIndex::new`].
 ///
 /// # Cost
-/// A box of 48 bytes and an ID per face, plus the tree.
+/// An ID per face, plus the tree with a box of 48 bytes per face.
 #[derive(Clone, Debug)]
 pub struct FaceIndex {
     faces: Vec<FaceId>,
-    boxes: Vec<Box3>,
     tree: BoxTree,
     hull: Box3,
 }
 
 impl FaceIndex {
-    /// The index over the faces of `body`: the box of every face from the box of its surface over its range in the
-    /// parameter plane, as the boxes of the analysis, and the tree of the numerics over them.
+    /// The index over the faces of `body`: the box of every face in space ([`OrientedFaceRef::space_box`]) and the
+    /// tree of the numerics over them.
     ///
     /// # Cost
     /// O(faces of the world) to find the faces, a box per face, O(n log n) for the tree.
@@ -53,18 +51,11 @@ impl FaceIndex {
     /// The index over `faces`, sorted by ID.
     fn of_faces(world: &World, mut faces: Vec<FaceId>) -> FaceIndex {
         faces.sort_unstable();
-        let boxes: Vec<Box3> = faces
-            .iter()
-            .map(|&f| {
-                let face = world.face(f);
-                face.surface().bounding_box(face.uv_box())
-            })
-            .collect();
+        let boxes: Vec<Box3> = faces.iter().map(|&f| world.face(f).space_box()).collect();
         let hull = boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
         FaceIndex {
-            tree: BoxTree::new(boxes.clone()),
+            tree: BoxTree::new(boxes),
             faces,
-            boxes,
             hull,
         }
     }
@@ -124,9 +115,9 @@ pub(crate) fn classify_faces(world: &World, p: Vec3, index: &FaceIndex, owner: &
     })
 }
 
-/// See [`crate::FaceAlgorithmsShellRef::points_outward`]: a point outside the box of the shell lies outside the region it
-/// encloses, so the first hit of a segment from there enters the region; the shell points outwards if the normal there
-/// points against the segment, which the decision of the point in body reports as `Outside`.
+/// See [`crate::FaceAlgorithmsShellRef::points_outward`]: a point outside the box of the shell lies outside the region
+/// it encloses, so the first hit of a segment from there enters the region; the shell points outwards if the normal
+/// there points against the segment, which the decision of the point in body reports as `Outside`.
 pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
     assert!(!index.faces.is_empty(), "a shell has faces");
     let reach = index.hull.diagonal() + MAX_LOCAL_TOL;
@@ -144,14 +135,13 @@ pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
 }
 
 /// The decision by the first face, in the order of the distance of its box from `p` and then of the IDs, whose
-/// segment from `p` to its inner point is not degenerate; empty if every one is.
+/// segment from `p` to its inner point is not degenerate; empty if every one is. The faces come from the tree nearest
+/// first ([`BoxTree::nearest_first`]), so a decision by the nearest face opens only the nodes on the way to it.
+///
+/// # Cost
+/// Per face tried an inner point and the intersections of the segment; O(log faces) per face taken from the tree.
 fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Containment3> {
-    let mut order: Vec<usize> = (0..index.faces.len()).collect();
-    order.sort_by(|&i, &j| {
-        let (di, dj) = (index.boxes[i].distance_to(p), index.boxes[j].distance_to(p));
-        di.total_cmp(&dj).then(index.faces[i].cmp(&index.faces[j]))
-    });
-    order.into_iter().find_map(|i| {
+    index.tree.nearest_first(p).find_map(|i| {
         let target = world.face(index.faces[i]);
         decide(world, p, target, inner_point(target), index)
     })
@@ -179,7 +169,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         for point in &x.points {
             let (boundary, tol) = match classify_in_face(face, point.uv) {
                 Containment::Inside => (false, LINEAR_RESOLUTION),
-                Containment::Boundary(lane, _) => (true, lane_at(face, lane).edge().tolerance()),
+                Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
                 Containment::Outside => continue,
             };
             let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential

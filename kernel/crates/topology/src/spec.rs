@@ -1,10 +1,16 @@
-//! Loops, lanes and faces before they are created: the values `World::add_face` takes, and the planned face of
-//! operations that split and classify a face before it is decided whether it is created.
+//! Loops and lanes before they are created: the values `World::add_face` takes, and the loops planned for a created
+//! face that operations split and classify before it is decided whether they are created.
+//!
+//! Deviation: no planned face of its own (a surface, a facing and loops, with a reading handle), because every
+//! operation so far plans loops on the surface of a created face, which the face algorithms read as that face with
+//! the planned loops. A planned face on a surface of its own joins with the blend, the first operation that
+//! classifies faces before it creates their surfaces; until then it would be a second representation of a planned
+//! face without a user.
 
-use pm_geometry::{PCurve, Surface};
+use pm_geometry::PCurve;
 
 use crate::ids::EdgeId;
-use crate::objects::{Direction, Facing};
+use crate::objects::Direction;
 
 /// A lane before it exists: its edge, direction and curve in the parameter plane. Holds no IDs of loops and lanes,
 /// because those exist only after `World::add_face`.
@@ -39,19 +45,4 @@ pub struct LanePos {
     pub r#loop: usize,
     /// The index of the lane in the loop.
     pub index: usize,
-}
-
-/// A face before it is created: what `World::add_face` takes besides shell, name and blend.
-///
-/// Invariant as for a created face: in every loop each lane ends at the vertex at which the next begins; a loop of
-/// one lane has a ring edge or a closed edge. Established by the caller that builds it. The methods that split a
-/// planned face (as the methods of the world split a created one) join with the operations that need them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FaceSpec {
-    /// The surface.
-    pub surface: Surface,
-    /// Whether the normal of the surface points out of the material.
-    pub facing: Facing,
-    /// The loops.
-    pub loops: Vec<LoopSpec>,
 }

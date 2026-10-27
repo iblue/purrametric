@@ -10,25 +10,13 @@ use std::cell::Cell;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
 use crate::classify::{classify, classify_in};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
-
-/// The largest tolerance of the edges of the face, at least the linear resolution.
-fn tolerance(face: FaceRef<'_>) -> f64 {
-    face.lanes()
-        .map(|l| l.edge().tolerance())
-        .fold(LINEAR_RESOLUTION, f64::max)
-}
-
-/// The box of the face in space: the box of its surface over its range in the parameter plane.
-fn space_box(face: FaceRef<'_>) -> Box3 {
-    face.surface().bounding_box(face.uv_box())
-}
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
 pub(crate) fn intersect(
@@ -37,8 +25,8 @@ pub(crate) fn intersect(
     through: &[Vec3],
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
-    let space = space_box(a).intersection(&space_box(b));
+    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
+    let space = a.space_box().intersection(&b.space_box());
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
     }
@@ -94,15 +82,11 @@ pub(crate) fn intersect(
 
 /// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
 /// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
-/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways, and the samples of the
-/// smaller face land in the larger: those of a large face miss a small one lying on it, and classifying them in a
-/// face with many loops (a plate with thousands of holes) costs as many lanes each.
-pub(crate) fn coincidence(
-    a: FaceRef<'_>,
-    b: FaceRef<'_>,
-    indices: [Option<&LaneIndex>; 2],
-) -> Result<Option<Orientation>, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
+/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways,
+/// and the samples of the smaller face land in the larger: those of a large face miss a small one lying on it, and
+/// classifying them in a face with many loops (a plate with thousands of holes) costs as many lanes each.
+pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
+    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
         ((b, indices[1]), (a, indices[0]))
@@ -111,18 +95,18 @@ pub(crate) fn coincidence(
     };
     for (from, onto) in [(small, large), (large, small)] {
         match lying_on(from, onto, tol) {
-            Lying::Apart => return Ok(None),
+            Lying::Apart => return None,
             Lying::On(p, q) => {
-                return Ok(Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
+                return Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
                     Orientation::Same
                 } else {
                     Orientation::Opposite
-                }));
+                });
             }
             Lying::NoCommonPoint => {}
         }
     }
-    Ok(None)
+    None
 }
 
 /// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,

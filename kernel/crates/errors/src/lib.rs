@@ -46,7 +46,8 @@ pub enum BugKind {
     LocalInvariant,
     /// A check of topology or geometry at the end of a feature found a violation; the check error is in the detail.
     Check,
-    /// A face, an edge or a vertex without a name at the end of a feature. Raised by the features.
+    /// A face, an edge or a vertex without a name at the end of a feature, raised by the features; or a new face or
+    /// body that the naming callback of a feature leaves without a name, raised by the operations.
     Unnamed,
     /// Two objects of a state carry the same name; the name is in the objects. Raised by the features.
     DuplicateName,
@@ -55,7 +56,9 @@ pub enum BugKind {
     ImpossibleFailure,
     /// Two answers of the kernel contradict each other, e.g. the crossings of a test whether a point lies in a face
     /// sum to neither 0 nor −1 (the face overlaps itself or a loop is not closed), or no reference point of the test
-    /// is free of degenerate crossings. Raised by the face algorithms and the operations, with the faces concerned.
+    /// is free of degenerate crossings; or a face or a solid that contradicts its validity, e.g. loops that bound no
+    /// region in the parameter plane of their face, or a solid whose volume is not positive. Raised by the face
+    /// algorithms, the analysis and the operations, with the faces or bodies concerned.
     ///
     /// A kind of its own, because such a contradiction is neither a broken invariant of the topology nor a failed
     /// check.

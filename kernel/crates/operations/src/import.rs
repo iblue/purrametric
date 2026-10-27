@@ -8,13 +8,14 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, PCurve, Surface};
+use pm_geometry::{Curve, CurveEval, PCurve, Surface, representative_from};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, VertexId, World};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, same_parameter};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::sweep::aligned;
+use crate::align::aligned;
+use crate::unnamed;
 
 /// Solids as a file describes them, before they exist in a world. Edges and vertices are shared by index, so that two
 /// faces that meet at an edge refer to the same one.
@@ -143,7 +144,7 @@ pub(crate) fn import_solids(
         let mut bodies = Vec::with_capacity(spec.solids.len());
         let mut face_index = 0;
         for (b, solid) in spec.solids.iter().enumerate() {
-            let body_name = name(ImportCell::Body(b)).expect("an imported body is named");
+            let body_name = name(ImportCell::Body(b)).unwrap_or_else(|| unnamed(ImportCell::Body(b)));
             let body = world.add_body(BodyKind::Solid, body_name);
             for (s, faces) in solid.shells.iter().enumerate() {
                 let shell = world.add_shell(body);
@@ -165,9 +166,12 @@ pub(crate) fn import_solids(
                             };
                             pieces.push((lane, t0, t1));
                         }
-                        loops.push(aligned(&face.surface, pieces));
+                        loops.push(LoopSpec {
+                            lanes: aligned(&face.surface, pieces, None),
+                        });
                     }
-                    let face_name = name(ImportCell::Face(face_index)).expect("an imported face is named");
+                    let cell = ImportCell::Face(face_index);
+                    let face_name = name(cell).unwrap_or_else(|| unnamed(cell));
                     world.add_face(shell, face.surface.clone(), face.facing, face_name, None, loops);
                     face_index += 1;
                 }
@@ -180,14 +184,14 @@ pub(crate) fn import_solids(
         }
         for (i, &e) in edges.iter().enumerate() {
             let deviation = world.edge(e).deviation();
-            set_tolerance(deviation, ImportCell::Edge(i))?;
+            check_tolerance(deviation, ImportCell::Edge(i))?;
             if deviation > LINEAR_RESOLUTION {
                 world.edge_mut(e).set_tol(deviation);
             }
         }
         for (i, &v) in vertices.iter().enumerate() {
             let deviation = world.vertex(v).deviation();
-            set_tolerance(deviation, ImportCell::Vertex(i))?;
+            check_tolerance(deviation, ImportCell::Vertex(i))?;
             if deviation > LINEAR_RESOLUTION {
                 world.vertex_mut(v).set_tol(deviation);
             }
@@ -196,8 +200,8 @@ pub(crate) fn import_solids(
     })
 }
 
-/// Fails if a measured deviation exceeds the largest local tolerance.
-fn set_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> {
+/// Fails if a measured deviation exceeds the largest local tolerance, which an edge or a vertex may then not get.
+fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> {
     if deviation > MAX_LOCAL_TOL {
         return Err(ImportError::OutOfTolerance { cell, deviation });
     }
@@ -206,7 +210,8 @@ fn set_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> {
 
 /// The range [t0, t1] of every edge on its curve: the parameters of its vertices, projected onto the curve. On a
 /// periodic curve the end is the first parameter of the end vertex after the start, one whole period for a closed
-/// edge.
+/// edge. An edge whose two vertices project to the same parameter within the parameter resolution (on a periodic
+/// curve modulo the period), or whose end lies before its start, has no length: [`ImportError::EmptyEdge`].
 fn edge_ranges(spec: &BoundarySpec) -> Result<Vec<(f64, f64)>, ImportError> {
     spec.edges
         .iter()
@@ -224,16 +229,15 @@ fn edge_ranges(spec: &BoundarySpec) -> Result<Vec<(f64, f64)>, ImportError> {
             let t1 = match e.curve.period() {
                 Some(period) if e.start == e.end => t0 + period,
                 Some(period) => {
-                    let t = parameter(e.end)?;
-                    let ahead = (t - t0).rem_euclid(period);
-                    if ahead == 0.0 {
+                    let t1 = representative_from(parameter(e.end)?, t0, period);
+                    if same_parameter(t1, t0 + period) {
                         return Err(ImportError::EmptyEdge(i));
                     }
-                    t0 + ahead
+                    t1
                 }
                 None => parameter(e.end)?,
             };
-            if t1 <= t0 {
+            if t1 <= t0 || same_parameter(t1, t0) {
                 return Err(ImportError::EmptyEdge(i));
             }
             Ok((t0, t1))
@@ -530,5 +534,89 @@ mod tests {
         spec.vertices[1] = spec.vertices[0];
         let error = World::new().import_solids(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::EmptyEdge(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_vertex_a_rounding_error_off_the_other_end_gives_no_near_empty_edge() {
+        // The end of an edge a hair beside its start: within the parameter resolution, no length.
+        let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+        spec.vertices[1] = spec.vertices[0] + Vec3::new(1e-12, 0.0, 0.0);
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert!(matches!(error, ImportError::EmptyEdge(_)), "{error:?}");
+        // On a circle two distinct vertices at the same place, the end a rounding error before the start.
+        let mut spec = cylinder(1.0, 1.0);
+        spec.vertices.push(spec.vertices[0] - Vec3::new(0.0, 1e-13, 0.0));
+        spec.edges[0].end = 2;
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert_eq!(error, ImportError::EmptyEdge(0));
+    }
+
+    #[test]
+    fn a_curve_or_a_surface_a_file_does_not_give_fails() {
+        let mut spec = cylinder(1.0, 1.0);
+        let on_plane = pm_geometry::SurfaceCurve::new(
+            Surface::Plane(Plane::new(
+                Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            )),
+            pm_geometry::PCurve::Line2(pm_geometry::Line2::new(
+                pm_numerics::Vec2::ZERO,
+                pm_numerics::Vec2::new(1.0, 0.0),
+            )),
+        );
+        spec.edges[1].curve = Curve::Surface(std::sync::Arc::new(on_plane));
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert_eq!(error, ImportError::UnsupportedCurve(1));
+        let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+        // A circle swept obliquely to its axis: a surface of extrusion.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 1.0));
+        let swept = circle.extrude(Vec3::new(1.0, 0.0, 1.0), LINEAR_RESOLUTION).surface;
+        assert!(matches!(swept, Surface::Extrusion(_)));
+        spec.solids[0].shells[0][2].surface = swept;
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert_eq!(error, ImportError::UnsupportedSurface(2));
+    }
+
+    #[test]
+    fn a_lane_that_cannot_be_fitted_fails() {
+        // The top of the box on a sphere whose pole lies inside an edge of it: there the inverse of the curve jumps
+        // by half a period in u, which no curve in the parameter plane follows.
+        let mut spec = block(Vec3::new(2.0, 1.0, 1.0));
+        let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        spec.solids[0].shells[0][1].surface = Surface::Sphere(pm_geometry::Sphere::new(frame, 1.0));
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        assert!(matches!(error, ImportError::Fit { face: 1, .. }), "{error:?}");
+    }
+
+    #[test]
+    fn an_edge_farther_from_its_face_than_the_largest_tolerance_fails() {
+        // The top of the box lifted by ten times the largest local tolerance: its lanes lie that far from their edges.
+        let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+        let Surface::Plane(top) = &spec.solids[0].shells[0][1].surface else {
+            unreachable!("a box has planes")
+        };
+        let f = top.frame();
+        let lifted = Frame::new(f.origin() + Vec3::new(0.0, 0.0, 10.0 * MAX_LOCAL_TOL), f.z(), f.x());
+        spec.solids[0].shells[0][1].surface = Surface::Plane(Plane::new(lifted.expect("not parallel")));
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let ImportError::OutOfTolerance { cell, deviation } = error else {
+            panic!("out of tolerance, got {error:?}");
+        };
+        assert!(matches!(cell, ImportCell::Edge(_)), "{cell:?}");
+        assert!((deviation - 10.0 * MAX_LOCAL_TOL).abs() < 1e-9, "{deviation}");
+    }
+
+    #[test]
+    fn a_body_or_a_face_the_callback_leaves_unnamed_is_a_bug() {
+        for left in [ImportCell::Body(0), ImportCell::Face(3)] {
+            let payload = pm_errors::Bug::guard(|| {
+                let _ = World::new().import_solids(&block(Vec3::new(1.0, 1.0, 1.0)), |cell| {
+                    if cell == left { None } else { named(cell) }
+                });
+            })
+            .expect_err("a bug");
+            assert_eq!(payload.kind, pm_errors::BugKind::Unnamed);
+            assert!(payload.detail.contains(&format!("{left:?}")), "{}", payload.detail);
+        }
     }
 }

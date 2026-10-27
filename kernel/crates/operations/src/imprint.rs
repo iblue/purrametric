@@ -11,11 +11,13 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
 use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
 use pm_trace::Module;
+
+use crate::align::aligned;
 
 /// A point to be grouped.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,57 +266,28 @@ impl Chain {
     /// The chain run the other way.
     fn reversed(&self) -> Chain {
         Chain {
-            lanes: self
-                .lanes
-                .iter()
-                .rev()
-                .map(|l| LaneSpec {
-                    edge: l.edge,
-                    direction: l.direction.reversed(),
-                    pcurve: l.pcurve.clone(),
-                })
-                .collect(),
+            lanes: LaneSpec::backwards(&self.lanes).collect(),
             closed: self.closed,
         }
     }
-}
-
-/// The vertex at the start of a planned lane in its direction.
-fn spec_start(world: &World, lane: &LaneSpec) -> Option<VertexId> {
-    world.edge(lane.edge).data().vertices_along(lane.direction).0
-}
-
-/// The vertex at the end of a planned lane in its direction.
-fn spec_end(world: &World, lane: &LaneSpec) -> Option<VertexId> {
-    world.edge(lane.edge).data().vertices_along(lane.direction).1
 }
 
 /// The chain with the curves of its lanes moved by multiples of the periods of the surface of `face`, so that every
 /// lane begins where the one before ends and the first at `start` (where the chain attaches; where it lies if empty).
 /// Each creator of a curve in the parameter plane picks one of its representations, and a loop must form a chain.
 fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> Chain {
-    let (pu, pv) = world.face(face).surface().periods();
-    let shift = |from: Vec2, to: Vec2| {
-        Vec2::new(
-            pu.map_or(0.0, |p| p * periods_between(from.x, to.x, p)),
-            pv.map_or(0.0, |p| p * periods_between(from.y, to.y, p)),
-        )
-    };
-    let mut at = start;
-    let mut lanes = Vec::with_capacity(chain.lanes.len());
-    for lane in &chain.lanes {
-        let (a, b) = lane.range(world);
-        let d = at.map_or(Vec2::ZERO, |to| shift(lane.pcurve.eval(a), to));
-        let pcurve = if d == Vec2::ZERO {
-            lane.pcurve.clone()
-        } else {
-            lane.pcurve.shifted(d)
-        };
-        at = Some(pcurve.eval(b));
-        lanes.push(LaneSpec { pcurve, ..lane.clone() });
-    }
+    let first = &chain.lanes[0];
+    let anchor = start.unwrap_or_else(|| first.pcurve.eval(first.range(world).0));
+    let lanes = chain
+        .lanes
+        .iter()
+        .map(|lane| {
+            let e = world.edge(lane.edge);
+            (lane.clone(), e.t0(), e.t1())
+        })
+        .collect();
     Chain {
-        lanes,
+        lanes: aligned(world.face(face).surface(), lanes, Some(anchor)),
         closed: chain.closed,
     }
 }
@@ -345,7 +318,7 @@ fn align_loops(world: &mut World, face: FaceId) {
             })
             .collect();
         let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
-        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces)) {
+        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, None)) {
             if aligned != piece.pcurve {
                 world.lane_mut(id).set_pcurve(aligned);
             }
@@ -475,7 +448,7 @@ fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
 fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
     let first = &chain.lanes[0];
     let last = &chain.lanes[chain.lanes.len() - 1];
-    let (Some(s), Some(t)) = (spec_start(world, first), spec_end(world, last)) else {
+    let (Some(s), Some(t)) = (first.start_vertex(world), last.end_vertex(world)) else {
         return Some(Insertion::Ring);
     };
     let (ls, lt) = (loops_at(world, piece, s), loops_at(world, piece, t));
@@ -494,8 +467,8 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
 /// counterclockwise of the other. Decision: two departures count as tangent when their angle Δθ is within what the
-/// tolerance leaves open, as two directions are equal in the tolerance model if they part by at most the tolerance over
-/// the length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
+/// tolerance leaves open, as two directions are equal in the kernel if they part by at most the tolerance over the
+/// length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
 /// by the tolerance: tangent if |Δθ| · d ≤ tol, i.e. |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution. The
 /// tangent of a fitted curve (an intersection) at its end is good to about 10⁻⁴ only, while its curvature tells the
 /// side clearly. Rejected: comparing at the angular resolution, where that error decides; comparing chords at a fixed
@@ -722,7 +695,7 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         }
         [chain.clone(), chain.reversed()]
             .into_iter()
-            .find(|candidate| on_loop(spec_start(world, &candidate.lanes[0])))
+            .find(|candidate| on_loop(candidate.lanes[0].start_vertex(world)))
             .map(|candidate| (c, candidate))
     })?;
     let face = world.face(piece);
@@ -733,7 +706,7 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
     let mut current = start;
     for _ in 0..pending.len() {
         let last = &current.lanes[current.lanes.len() - 1];
-        let v = spec_end(world, last);
+        let v = last.end_vertex(world);
         if on_loop(v) {
             return Some(NetPart::Path(path, used));
         }
@@ -742,22 +715,7 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
             return Some(NetPart::Ring(path[lanes..].to_vec(), used[count..].to_vec()));
         }
         passed.push((node, path.len(), used.len()));
-        // The chain that turns most to the left: the last counterclockwise from the way back.
-        let back = Departure::of_spec(face, world, last, true);
-        let mut best: Option<(Departure, usize, Chain)> = None;
-        for &c in pending.iter().filter(|c| !used.contains(c)) {
-            for candidate in [chains[c].clone(), chains[c].reversed()] {
-                let lane = &candidate.lanes[0];
-                if spec_start(world, lane) != v {
-                    continue;
-                }
-                let outgoing = Departure::of_spec(face, world, lane, false);
-                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
-                    best = Some((outgoing, c, candidate));
-                }
-            }
-        }
-        let Some((_, c, chain)) = best else {
+        let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
             break;
         };
         path.extend(chain.lanes.iter().cloned());
@@ -767,37 +725,51 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
     inconsistent(world, piece, "a path of chains from a loop reaches no loop")
 }
 
+/// Among the chains of `pending` not yet `used`, run either way, the one that leaves the end of `last` turning most
+/// to the left: the last counterclockwise from the way back along `last`. Returns its index and the chain run so
+/// that it leaves there; empty if no such chain leaves there.
+fn leftmost_next(
+    world: &World,
+    face: FaceRef<'_>,
+    chains: &[Chain],
+    pending: &[usize],
+    used: &[usize],
+    last: &LaneSpec,
+) -> Option<(usize, Chain)> {
+    let node = last.end_vertex(world);
+    let back = Departure::of_spec(face, world, last, true);
+    let mut best: Option<(Departure, usize, Chain)> = None;
+    for &c in pending.iter().filter(|c| !used.contains(c)) {
+        for candidate in [chains[c].clone(), chains[c].reversed()] {
+            let lane = &candidate.lanes[0];
+            if lane.start_vertex(world) != node {
+                continue;
+            }
+            let outgoing = Departure::of_spec(face, world, lane, false);
+            if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
+                best = Some((outgoing, c, candidate));
+            }
+        }
+    }
+    best.map(|(_, c, chain)| (c, chain))
+}
+
 /// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
 /// turns most to the left, until the path comes back. Returns the ring and the indices of the chains in it.
 fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> (Vec<LaneSpec>, Vec<usize>) {
     let face = world.face(piece);
     let first = &chains[pending[0]];
-    let start = spec_start(world, &first.lanes[0]).expect("a chain of a net has ends");
+    let start = first.lanes[0].start_vertex(world).expect("a chain of a net has ends");
     let mut ring: Vec<LaneSpec> = first.lanes.clone();
     let mut used = vec![pending[0]];
     let mut current = first.clone();
     for _ in 0..pending.len() {
         let last = &current.lanes[current.lanes.len() - 1];
-        let v = spec_end(world, last).expect("a chain of a net has ends");
+        let v = last.end_vertex(world).expect("a chain of a net has ends");
         if v == start {
             return (ring, used);
         }
-        // The chain that turns most to the left: the last counterclockwise from the way back.
-        let back = Departure::of_spec(face, world, last, true);
-        let mut best: Option<(Departure, usize, Chain)> = None;
-        for &c in pending.iter().filter(|c| !used.contains(c)) {
-            for candidate in [chains[c].clone(), chains[c].reversed()] {
-                let lane = &candidate.lanes[0];
-                if spec_start(world, lane) != Some(v) {
-                    continue;
-                }
-                let outgoing = Departure::of_spec(face, world, lane, false);
-                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
-                    best = Some((outgoing, c, candidate));
-                }
-            }
-        }
-        let Some((_, c, chain)) = best else {
+        let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
             break;
         };
         ring.extend(chain.lanes.iter().cloned());
@@ -886,8 +858,8 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
     let ends = |chain: &Chain| {
         let first = &chain.lanes[0];
         let last = &chain.lanes[chain.lanes.len() - 1];
-        let s = spec_start(world, first).expect("an open chain has ends");
-        let t = spec_end(world, last).expect("an open chain has ends");
+        let s = first.start_vertex(world).expect("an open chain has ends");
+        let t = last.end_vertex(world).expect("an open chain has ends");
         let leaving = Departure::of_spec(face, world, first, false);
         let returning = Departure::of_spec(face, world, last, true);
         (

@@ -9,7 +9,7 @@
 //! | 4 Groups | all points once into groups, with position and tolerance | `table` |
 //! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
-//! | 7 Assembling | choose the pieces by the operation, join the operands along the cut edges, shells and bodies | `assemble` |
+//! | 7 Assembling | the pieces chosen by the operation, joined along the cut edges into shells, bodies | `assemble` |
 //! | 8 Checking | `check_topology` | here |
 //!
 //! Four decisions shape the phases. **Low dimensions first**: an edge is cut once against the face of the other
@@ -29,8 +29,8 @@
 //!
 //! | target | tool | `Subtract` | `Intersect` |
 //! |---|---|---|---|
-//! | solid | sheet | trims: the part in front of the sheet remains, closed by the pieces of the sheet within it | the part behind the sheet, closed the same way |
-//! | sheet | solid | the pieces of the sheet outside the solid: a sheet with a hole or trimmed | the pieces inside the solid |
+//! | solid | sheet | the part in front of the sheet, closed by the pieces of the sheet in it | the part behind, alike |
+//! | sheet | solid | the pieces of the sheet outside the solid: with a hole or trimmed | the pieces inside |
 //!
 //! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
 //! ([`BooleanError::NotDividing`]). A union with a sheet and two sheets are no boolean of the kernel
@@ -48,6 +48,7 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::CurveEval;
+use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
@@ -187,6 +188,12 @@ pub(crate) fn boolean(
     tools: &[BodyId],
     op: BoolOp,
 ) -> Result<BooleanResult, BooleanError> {
+    let mut operands: Vec<BodyId> = [target].iter().chain(tools).copied().collect();
+    operands.sort_unstable();
+    assert!(
+        operands.windows(2).all(|w| w[0] != w[1]),
+        "the target and the tools of a boolean are distinct bodies, got {target:?} and {tools:?}"
+    );
     let sheets: BTreeMap<BodyId, bool> = [target]
         .iter()
         .chain(tools)
@@ -221,7 +228,7 @@ pub(crate) fn boolean(
         Bug::raise(
             BugKind::Check,
             Module::Operations,
-            Vec::new(),
+            bodies.iter().map(|&b| world.body(b).name().clone()).collect(),
             format!("the result of a boolean violates the topology: {errors:?}"),
         );
     }
@@ -241,9 +248,19 @@ fn rim_inside(world: &World, target: &[BodyId], tool: BodyId) -> bool {
     })
 }
 
-/// Raises [`BugKind::Inconsistent`] from the boolean: two of its answers contradict each other.
+/// Raises [`BugKind::Inconsistent`] from the boolean: two of its answers about the `objects` contradict each other.
 #[cold]
 #[track_caller]
-pub(crate) fn inconsistent(detail: String) -> ! {
-    Bug::raise(BugKind::Inconsistent, Module::Operations, Vec::new(), detail)
+pub(crate) fn inconsistent(objects: Vec<Name>, detail: String) -> ! {
+    Bug::raise(BugKind::Inconsistent, Module::Operations, objects, detail)
+}
+
+/// The names of `faces`, e.g. the objects of a bug; faces always have one.
+pub(crate) fn face_names(world: &World, faces: impl IntoIterator<Item = FaceId>) -> Vec<Name> {
+    faces.into_iter().map(|f| world.face(f).name().clone()).collect()
+}
+
+/// The names of the faces at `edge`, e.g. the objects of a bug about an edge, which may have no name yet.
+pub(crate) fn names_at(world: &World, edge: EdgeId) -> Vec<Name> {
+    face_names(world, world.edge(edge).lanes().map(|l| l.face().id()))
 }

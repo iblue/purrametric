@@ -16,8 +16,8 @@
 //!
 //! Deviation: the algorithms read a face through an interface ([`FaceSource`] inside the crate) so that each exists
 //! once, but are offered for created faces only, and for the loops planned for a created face
-//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face (`FaceSpecRef`) join with the
-//! blend, the first operation that classifies faces before it creates them.
+//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face of its own surface join with
+//! the blend, the first operation that classifies faces before it creates them, as another source.
 
 mod body;
 mod classify;
@@ -229,7 +229,8 @@ pub trait FaceAlgorithmsFaceRef {
     /// `index` is built over this face, which has not changed since.
     ///
     /// # Cost
-    /// Per path a query of the trees and the intersections with the lanes near it.
+    /// Per path a query of the trees and the intersections with the lanes near it; one allocation per query and for
+    /// the walk over the lanes nearest to the point.
     fn classify_with(self, uv: Vec2, index: &LaneIndex) -> Containment;
 
     /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the
@@ -304,18 +305,12 @@ pub trait FaceAlgorithmsFaceRef {
     /// within the tolerance of the largest edge of both faces (from the other face if the samples of the smaller find
     /// no common point). `Same` if their normals point the same way at the first such point, otherwise `Opposite`;
     /// empty if the distance exceeds the tolerance or the faces have no common point. `indices`: of this face and of
-    /// `other`, built before, for classifying the samples; empty, then without.
-    ///
-    /// # Errors
-    /// None yet; the result type leaves room for the largest distance on surfaces where it needs a solver.
+    /// `other`, built before, for classifying the samples; empty, then without. The measure cannot fail on the
+    /// surfaces there are; where a surface needs a solver for the largest distance, the result becomes a `Result`.
     ///
     /// # Cost
     /// Per sample of the largest distance over the smaller face a classification in both faces.
-    fn coincidence(
-        self,
-        other: FaceRef<'_>,
-        indices: [Option<&LaneIndex>; 2],
-    ) -> Result<Option<Orientation>, IntersectionError>;
+    fn coincidence(self, other: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation>;
 }
 
 /// The extension of [`VertexRef`].
@@ -374,7 +369,7 @@ pub trait FaceAlgorithmsBodyRef {
     ///
     /// # Cost
     /// An inner point and the intersections of the segment with the faces its box meets, per face tried; usually
-    /// one.
+    /// one, taken nearest first from the index in O(log faces) (without an index, building one first).
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
 
     /// On which side of the sheet `p` lies: `Inside` behind it (on the side its normals point away from), `Outside`
@@ -484,11 +479,7 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         face_face::intersect(self, other, through, known)
     }
 
-    fn coincidence(
-        self,
-        other: FaceRef<'_>,
-        indices: [Option<&LaneIndex>; 2],
-    ) -> Result<Option<Orientation>, IntersectionError> {
+    fn coincidence(self, other: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
         face_face::coincidence(self, other, indices)
     }
 }
