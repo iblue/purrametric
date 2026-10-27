@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use pm_errors::{BugId, BugKind};
-use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Token};
+use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Relation, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{
     CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, Sketch,
@@ -1701,4 +1701,54 @@ fn the_frame_of_a_sketch_fails_where_its_face_does() {
         body.frame(&input),
         Err(FeatureError::Reference(0, ReferenceError::WrongKind))
     ));
+}
+
+#[test]
+fn a_union_merges_the_faces_on_one_plane_into_one_that_references_to_either_find() {
+    // Two boxes 10 × 10 × 5 overlapping by half in x unite into one box 15 × 10 × 5: the tops, the bottoms, the fronts
+    // and the backs of both lie on one plane each and merge, and the edges along them merge at the corners where the
+    // boxes met, the pieces of one edge and the edges of both boxes on one line.
+    let rects = [(0.0, 0.0, 10.0, 10.0), (5.0, 0.0, 10.0, 10.0)];
+    let (mut part, names) = boxes(&rects);
+    let before = part.current().clone();
+    let tops: Vec<Name> = before
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .filter(|n| matches!(n.body(), NameBody::Created { role: Token::End, .. }))
+        .collect();
+    assert_eq!(tops.len(), 2);
+    let references: Vec<Reference> = tops
+        .iter()
+        .map(|n| Reference::new(&before, n.clone()).expect("the top exists"))
+        .collect();
+    let united = boolean_of(&mut part, |r| BooleanSpec::Unite(vec![r(&names[0]), r(&names[1])])).expect("unites");
+    assert_volumes(&united, &[750.0]);
+    let state = part.current().clone();
+    let world = state.world();
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 12, 8),
+        "one box"
+    );
+    let merged = Name::merged(tops.clone());
+    let (top, _) = world
+        .faces()
+        .iter()
+        .find(|(_, f)| f.name() == &merged)
+        .expect("the tops merged into one face named after both");
+    for reference in &references {
+        let resolution = reference.resolve(&state, Need::One).expect("resolves");
+        assert_eq!(resolution.hits, vec![Located::Face(top)]);
+        assert_eq!(resolution.relations, vec![Relation::Contains]);
+    }
+    let along_x = world.edges().iter().filter(|(_, e)| e.t1() - e.t0() > 10.0).count();
+    assert_eq!(along_x, 4, "the four edges along x run over the whole box");
+    // The merged face is found again after the part regenerates from its first feature.
+    let reference = Reference::new(&state, merged).expect("the merged top exists");
+    part.regenerate(0).expect("regenerates");
+    let again = reference.resolve(part.current(), Need::One).expect("resolves");
+    assert_eq!(again.relations, vec![Relation::Same]);
+    assert_eq!(again.hits.len(), 1);
 }

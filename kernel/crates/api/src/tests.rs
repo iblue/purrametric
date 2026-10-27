@@ -1309,6 +1309,110 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
     assert_eq!(regenerated.entities().count(), 1);
 }
 
+#[test]
+fn a_sketch_on_a_merged_face_survives_the_part_file() {
+    use pm_features::prelude::*;
+    use pm_features::{
+        BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation,
+        Feature, Part, SketchFeature, SketchPlacement as Placement,
+    };
+    use pm_naming::{Name, NameBody, Reference, Token};
+    use pm_numerics::Vec3;
+    use pm_sketch::{EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef as Ref};
+
+    // Two boxes 10 × 10 × 5 overlapping by half in x, united: their tops merge into one face named after both, on
+    // which Sketch 3 lies. Written and read again, the part regenerates with Sketch 3 on that face.
+    let mut kernel = Part::new(Arc::new(Count::default()));
+    let created = |edit| Ref::Created { edit, index: 0 };
+    let square = |x: f64| -> Vec<SketchEdit> {
+        let corners = [(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)];
+        let mut edits: Vec<SketchEdit> = corners
+            .iter()
+            .map(|&(x, y)| SketchEdit::AddPoint {
+                position: Vec3::new(x, y, 0.0),
+            })
+            .collect();
+        for i in 0..4 {
+            edits.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: created(i),
+                    end: created((i + 1) % 4),
+                }),
+                construction: false,
+            });
+        }
+        edits
+    };
+    let mut bodies = Vec::new();
+    for x in [0.0, 5.0] {
+        let name = kernel.new_feature_name(Token::Sketch);
+        let (sketch, _) = Sketch::new(name.clone(), Plane::Top.frame(false))
+            .edit(&square(x))
+            .expect("solves");
+        let at = kernel.insert(Feature::Sketch(SketchFeature::new(
+            name,
+            Placement::Base(Plane::Top),
+            false,
+            sketch,
+        )));
+        kernel.regenerate(at).expect("regenerates");
+        let state = kernel.current();
+        let region = state.sketches().last().expect("the sketch").regions[0].name.clone();
+        let region = Reference::new(state, region).expect("the region exists");
+        let name = kernel.new_feature_name(Token::Extrude);
+        let at = kernel.insert(Feature::Extrude(ExtrudeFeature::new(
+            name,
+            vec![region],
+            ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+            false,
+            ExtrudeOperation::NewBody,
+        )));
+        kernel.regenerate(at).expect("regenerates");
+        let state = kernel.current();
+        let body = *state.bodies().last().expect("a new body");
+        bodies.push(Reference::new(state, state.world().body(body).name().clone()).expect("the body exists"));
+    }
+    let name = kernel.new_feature_name(Token::Boolean);
+    let at = kernel.insert(Feature::Boolean(BooleanFeature::new(name, BooleanSpec::Unite(bodies))));
+    kernel.regenerate(at).expect("unites");
+    let state = kernel.current();
+    let top: Name = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| {
+            matches!(n.body(), NameBody::Merged { parts } if parts.iter().all(|p| matches!(
+                p.body(),
+                NameBody::Created { role: Token::End, .. }
+            )))
+        })
+        .expect("the tops merged into one face");
+    let face = Reference::new(state, top).expect("the merged top exists");
+    let name = kernel.new_feature_name(Token::Sketch);
+    let sketch = Sketch::new(name.clone(), Plane::Top.frame(false));
+    let at = kernel.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        Placement::OnFace(face),
+        false,
+        sketch,
+    )));
+    kernel.regenerate(at).expect("the sketch lies on the merged top");
+    let frame = *kernel.current().sketches().last().expect("Sketch 3").sketch.frame();
+    let content = crate::file::write_part(&kernel);
+    let opened = crate::file::read_part(&content).expect("reads");
+    let mut read = Part::restore(
+        Arc::new(Count::default()),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+    );
+    read.regenerate(0).expect("the part read regenerates");
+    let again = *read.current().sketches().last().expect("Sketch 3").sketch.frame();
+    assert_eq!(again, frame);
+    assert_eq!(frame.origin().z, 5.0, "on the top");
+}
+
 /// A block of length 10 and a new sketch on Top opened on it; returns the open sketch and the face of the block at
 /// z = 10 (its end) as the base view shows it, with its edges and vertices.
 fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMesh) {

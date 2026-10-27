@@ -336,7 +336,7 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
 /// lanes moved by multiples of the periods so that they form a chain whose first lane begins in [0, P). After a split
 /// the lanes of a loop come from the old loops and from the chains, and a chain that winds around the surface ends a
 /// period away from where the old lanes continue.
-fn align_loops(world: &mut World, face: FaceId) {
+pub(crate) fn align_loops(world: &mut World, face: FaceId) {
     let surface = world.face(face).surface().clone();
     if surface.periods() == (None, None) {
         return;

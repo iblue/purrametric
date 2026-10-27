@@ -1,13 +1,16 @@
 description = "Two cylinders of radius 10 about z through (0, 0) and (15, 0), each 40 long, added: their sides meet in two lines."
 
 # Checked by hand: 2 · π · 10² · 40 − 40 · (200 acos(0.75) − 7.5 √175) = 23319.4942128, less the lens they share.
+# Faces, edges and vertices by hand: both ends one face each, merged from the ends of both cylinders, and the two
+# mantles; each end bounded by an arc of each cylinder between the two points where the circles cross, and the two
+# lines where the mantles meet: 4 faces, 6 edges, 4 vertices.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 8
-edges = 12
-vertices = 6
+faces = 4
+edges = 6
+vertices = 4
 genus = 0
 volume = 23319.494212807902
 area = 5036.148159882598

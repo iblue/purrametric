@@ -130,9 +130,16 @@ impl<'a> Regeneration<'a> {
         Ok(bodies)
     }
 
-    /// A boolean on the world of the state, its error translated into the error of the feature: the IDs it names
-    /// become names where the objects have one (objects new in this feature, such as the edges of a tool, have none
-    /// yet), and the place it names becomes the position.
+    /// A boolean on the world of the state, followed by merging the faces it left side by side on one surface
+    /// across [`BooleanResult::edges`] ([`OperationsWorld::merge_faces_along`]); its error translated into the error of the
+    /// feature: the IDs it names become names where the objects have one (objects new in this feature, such as the
+    /// edges of a tool, have none yet), and the place it names becomes the position.
+    ///
+    /// Decision: every boolean of every feature merges, here, where all features run their booleans. A merge joins
+    /// names, so it is the feature's call and not the boolean's; but no feature has a reason to keep two faces on one
+    /// surface apart, and a feature that forgot the call would leave them. Rejected: merging at the end of the feature
+    /// for all bodies, which would look at every face instead of the seams of the booleans; and an option of the
+    /// boolean, against the rule that the boolean does not clean up.
     ///
     /// # Errors
     /// [`FeatureError::Operation`] with the error of the boolean.
@@ -143,6 +150,9 @@ impl<'a> Regeneration<'a> {
         op: BoolOp,
     ) -> Result<BooleanResult, FeatureError> {
         let result = self.operation(OperationKind::Boolean, |world| world.boolean(target, tools, op));
+        if let Ok(done) = &result {
+            self.operation(OperationKind::MergeFaces, |world| world.merge_faces_along(&done.edges));
+        }
         result.map_err(|error| {
             let world = self.state().world();
             let face = |f: FaceId| world.faces().try_get(f).map(|x| x.name().clone());

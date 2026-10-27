@@ -149,6 +149,8 @@ pub enum OperationKind {
     Extrude,
     /// A boolean.
     Boolean,
+    /// Merging the faces on one surface after a boolean.
+    MergeFaces,
 }
 
 /// The error of an operation, as the operation reports it.

@@ -412,6 +412,7 @@ dependencies = [
  "pm-api",
  "pm-arena",
  "pm-exchange",
+ "pm-face-algorithms",
  "pm-features",
  "pm-naming",
  "pm-numerics",

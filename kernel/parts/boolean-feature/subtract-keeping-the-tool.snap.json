@@ -102,9 +102,9 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 435,
+        "CurveEvaluations": 443,
         "LeafCopies": 5,
-        "Projections": 16,
+        "Projections": 18,
         "SurfaceEvaluations": 404
       }
     }

@@ -40,6 +40,29 @@ pub(crate) struct Stamped {
     pub(crate) lonely: BTreeSet<EdgeId>,
 }
 
+impl Stamped {
+    /// The edges that still exist at the cut edges and their counterparts, and at the vertices of the groups: what
+    /// the boolean created or changed, see [`crate::BooleanResult::edges`].
+    ///
+    /// # Cost
+    /// O(pairs + groups · edges at their vertices).
+    pub(crate) fn touched(&self, world: &World) -> Vec<EdgeId> {
+        let mut edges: Vec<EdgeId> = self
+            .pairs
+            .iter()
+            .flat_map(|p| p.edges)
+            .chain(self.lonely.iter().copied())
+            .filter(|&e| world.edges().try_get(e).is_some())
+            .collect();
+        for &v in self.group_vertex.iter().flat_map(|side| side.values()) {
+            if world.vertices().try_get(v).is_some() {
+                edges.extend(world.vertex(v).edges().map(|e| e.id()));
+            }
+        }
+        edges
+    }
+}
+
 /// Phase 5 for both operands: vertices, split edges, cut edges, edges from sections, split faces.
 ///
 /// # Errors

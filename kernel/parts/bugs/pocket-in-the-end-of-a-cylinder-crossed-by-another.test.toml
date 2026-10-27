@@ -7,13 +7,18 @@ description = "Bug report 2026-10-27-194637: a plate 10 thick, on its side Line 
 # independent of the height, so ∫ (s₁(y) − s₀(y)) · (√(r² − y²) − z₀) dy (Gauss–Kronrod in 2000 pieces) = 3290.4373299;
 # 781551.4344874. The centroid from the moments of the part before and of the pocket: [−8.7905145, 53.6709290,
 # 3.6104229].
+# Faces by hand after merging: the start of the second cylinder (Extrude 3) lies on the side Line 3 of the plate, which
+# it cut in two, and merges with both pieces into one face; the start of the pocket (Extrude 4) lies on the end of the
+# first cylinder, which Extrude 3 and the pocket cut in four, and merges with all four; 6 faces fewer than the 21
+# before. The edges and vertices between them go, and edges left on one line or circle at a vertex merge: 34 edges, 22
+# vertices, V − E + F − (L − F) = 2 with the two loops of the mantle of the second cylinder.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 21
-edges = 45
-vertices = 27
+faces = 15
+edges = 34
+vertices = 22
 genus = 0
 volume = 781551.4344885818
 area = 69161.5771912867
