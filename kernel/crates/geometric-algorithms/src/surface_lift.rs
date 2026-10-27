@@ -13,7 +13,7 @@ use pm_geometry::{
     Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, representative_from,
     unroll,
 };
-use pm_numerics::{LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, same_parameter};
 
 use crate::curve_distance::is_longer_than;
 
@@ -339,7 +339,7 @@ fn within(
             }
             Some(_) => None,
         };
-        let small = y - x <= PARAMETER_RESOLUTION * (1.0 + x.abs().max(y.abs()));
+        let small = same_parameter(x, y);
         match verdict {
             Some(true) => add(x, y),
             Some(false) => {}

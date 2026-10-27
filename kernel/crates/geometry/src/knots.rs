@@ -7,7 +7,7 @@
 //! degree − 2, in a periodic direction every knot, also k_0 joined with k_N, so that every NURBS is C2 in its
 //! parametrization, at the seam too.
 
-use pm_numerics::{PARAMETER_RESOLUTION, Vec2, same_parameter};
+use pm_numerics::{Vec2, parameter_resolution_at, same_parameter};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
 
@@ -247,7 +247,7 @@ impl KnotVector {
     /// t lies in the range within the parameter resolution; periodic: already reduced.
     pub fn span(&self, t: f64) -> usize {
         let (lo, hi) = self.range();
-        let slack = PARAMETER_RESOLUTION * (1.0 + lo.abs().max(hi.abs()));
+        let slack = parameter_resolution_at(lo.abs().max(hi.abs()));
         assert!(
             t >= lo - slack && t <= hi + slack,
             "a NURBS is evaluated in its range [{lo}, {hi}], got {t}"

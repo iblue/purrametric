@@ -50,7 +50,7 @@ mod vector;
 
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, PARAMETER_RESOLUTION,
-    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, same_parameter,
+    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, parameter_resolution_at, same_parameter,
 };
 pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree};

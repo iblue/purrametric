@@ -69,13 +69,25 @@ const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 /// of mechanical parts.
 pub const MIN_FEATURE_FACTOR: f64 = 10.0;
 
-/// True if the parameters `a` and `b` are equal within [`PARAMETER_RESOLUTION`]: |a − b| ≤ `PARAMETER_RESOLUTION` ·
-/// (1 + max(|a|, |b|)).
+/// The parameter resolution at parameters of the magnitude `magnitude`: `PARAMETER_RESOLUTION` · (1 + |magnitude|).
+/// Absolute near 0, relative above 1, because parameters have no unit and the spacing of `f64` grows with their
+/// magnitude. The one place of this rule, e.g. for the slack of a range [lo, hi] at max(|lo|, |hi|) or the width of a
+/// box of parameters at its largest coordinate.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn parameter_resolution_at(magnitude: f64) -> f64 {
+    PARAMETER_RESOLUTION * (1.0 + magnitude.abs())
+}
+
+/// True if the parameters `a` and `b` are equal within the parameter resolution at the larger of them: |a − b| ≤
+/// [`parameter_resolution_at`]\(max(|a|, |b|)).
 ///
 /// # Cost
 /// O(1).
 pub fn same_parameter(a: f64, b: f64) -> bool {
-    (a - b).abs() <= PARAMETER_RESOLUTION * (1.0 + a.abs().max(b.abs()))
+    (a - b).abs() <= parameter_resolution_at(a.abs().max(b.abs()))
 }
 
 #[cfg(test)]
@@ -94,6 +106,16 @@ mod tests {
     fn the_resolution_is_far_above_the_spacing_of_f64_at_the_edge() {
         let spacing = MODEL_EXTENT * f64::EPSILON;
         assert!(LINEAR_RESOLUTION / spacing > 1e4);
+    }
+
+    #[test]
+    fn the_parameter_resolution_is_absolute_near_zero_and_relative_above_one() {
+        assert_eq!(parameter_resolution_at(0.0), PARAMETER_RESOLUTION);
+        assert_eq!(parameter_resolution_at(-3.0), parameter_resolution_at(3.0));
+        assert_eq!(parameter_resolution_at(1e6), PARAMETER_RESOLUTION * (1.0 + 1e6));
+        // same_parameter is the resolution at the larger magnitude: just inside and just outside it.
+        let (a, step) = (-50.0, parameter_resolution_at(50.0));
+        assert!(same_parameter(a, a + 0.5 * step) && !same_parameter(a, a + 2.0 * step));
     }
 
     #[test]

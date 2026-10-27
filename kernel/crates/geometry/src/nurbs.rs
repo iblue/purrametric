@@ -26,7 +26,7 @@ use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Transform, Vec2, Vec3, sqrt,
+    BitHash, Box2, Box3, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, parameter_resolution_at, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -825,7 +825,7 @@ impl PCurveEval for NurbsCurve2 {
         match reach {
             Reach::Bounded => {
                 let size = b.min.x.abs().max(b.min.y.abs()).max(b.max.x.abs()).max(b.max.y.abs());
-                b.expanded(PARAMETER_RESOLUTION * (1.0 + size))
+                b.expanded(parameter_resolution_at(size))
             }
             Reach::Unbounded => Box2::unbounded(),
         }
