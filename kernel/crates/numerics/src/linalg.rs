@@ -331,9 +331,13 @@ impl IndexMut<(usize, usize)> for Matrix {
     }
 }
 
-/// The largest absolute value of `values`, 0 for none; NaN if any value is NaN, so that a NaN never counts as small,
-/// e.g. as an improvement of a residual. For vectors of fixed size as well as for [`Vector`].
-pub(crate) fn max_abs(values: &[f64]) -> f64 {
+/// The largest absolute value of `values` (their maximum norm), 0 for none; NaN if any value is NaN, so that a NaN
+/// never counts as small, e.g. as an improvement of a residual or as the error estimate of a piece of an integral.
+/// For vectors of fixed size as well as for [`Vector`].
+///
+/// # Cost
+/// O(n), no allocation.
+pub fn max_abs(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |m: f64, &v| {
         if v.is_nan() || m.is_nan() {
             f64::NAN
@@ -555,6 +559,15 @@ mod tests {
     fn residual(a: &Matrix, x: &Vector, b: &Vector) -> f64 {
         let ax = a.mul_vector(x);
         (0..b.len()).fold(0.0, |m: f64, i| m.max((ax[i] - b[i]).abs()))
+    }
+
+    #[test]
+    fn max_abs_is_the_maximum_norm_and_never_drops_a_nan() {
+        assert_eq!(max_abs(&[1.0, -3.0, 2.0]), 3.0);
+        assert_eq!(max_abs(&[]), 0.0);
+        assert!(max_abs(&[f64::NAN, 1.0]).is_nan());
+        assert!(max_abs(&[1.0, f64::NAN]).is_nan());
+        assert_eq!(max_abs(&[f64::NEG_INFINITY, 1.0]), f64::INFINITY);
     }
 
     #[test]

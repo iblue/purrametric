@@ -8,6 +8,7 @@
 use pm_trace::{Counter, Trace};
 
 use crate::boxes::Box2;
+use crate::linalg::max_abs;
 use crate::solve::SolveError;
 use crate::vector::Vec2;
 
@@ -82,7 +83,8 @@ pub trait Integrand: Copy {
     /// The value times `factor`, component by component.
     fn times(self, factor: f64) -> Self;
 
-    /// The largest absolute value of a component.
+    /// The largest absolute value of a component; NaN if a component is NaN, so that a NaN error estimate never
+    /// accepts a piece.
     fn magnitude(self) -> f64;
 }
 
@@ -114,7 +116,7 @@ impl<const N: usize> Integrand for [f64; N] {
     }
 
     fn magnitude(self) -> f64 {
-        self.iter().fold(0.0, |m, x| m.max(x.abs()))
+        max_abs(&self)
     }
 }
 
@@ -322,6 +324,16 @@ mod tests {
     }
 
     #[test]
+    fn a_nan_component_does_not_converge() {
+        let r = Quadrature::integrate(|x| [x, f64::NAN], 0.0, 1.0, 1e-9);
+        assert_eq!(r, Err(SolveError::NotConverged));
+        assert_eq!(
+            Quadrature::integrate(|_| f64::NAN, 0.0, 1.0, 1e-9),
+            Err(SolveError::NotConverged)
+        );
+    }
+
+    #[test]
     fn a_singularity_does_not_converge() {
         let r = Quadrature::integrate(|x: f64| 1.0 / x, 0.0, 1.0, 1e-9);
         assert_eq!(r, Err(SolveError::NotConverged));
@@ -390,6 +402,7 @@ mod tests {
     fn the_worst_component_decides_the_subdivision() {
         assert_eq!([1.0, -3.0, 2.0].magnitude(), 3.0);
         assert_eq!((-2.5f64).magnitude(), 2.5);
+        assert!([1.0, f64::NAN].magnitude().is_nan() && f64::NAN.magnitude().is_nan());
         assert_eq!([1.0, 2.0].plus([3.0, 4.0]).times(0.5), [2.0, 3.0]);
         assert_eq!(<[f64; 2]>::ZERO, [0.0, 0.0]);
     }

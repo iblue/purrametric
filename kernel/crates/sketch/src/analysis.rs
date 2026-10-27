@@ -10,7 +10,7 @@
 //! structure, not on the values, and the dense QR costs O(m·n²), seconds at 2,000 unknowns.
 
 use pm_naming::Name;
-use pm_numerics::{Matrix, SKETCH_RESOLUTION, Vector};
+use pm_numerics::{Matrix, SKETCH_RESOLUTION, Vector, max_abs};
 
 use crate::ANALYSIS_RATIO;
 use crate::entity::EntityGeometry;
@@ -95,18 +95,20 @@ fn free_unknowns(jacobian: &Matrix, n: usize) -> Freedom {
     }
     let qr = jacobian.qr();
     let threshold = ANALYSIS_RATIO * qr.largest_pivot();
-    let null = qr.null_space(threshold);
+    // One basis direction of the null space per row.
+    let directions = qr.null_space(threshold).transposed();
     let mut moves = vec![false; n];
-    for j in 0..null.columns() {
-        let scale = (0..n).fold(0.0, |m: f64, i| m.max(null[(i, j)].abs()));
-        for (i, m) in moves.iter_mut().enumerate() {
-            if null[(i, j)].abs() > ANALYSIS_RATIO * scale {
+    for j in 0..directions.rows() {
+        let direction = directions.row(j);
+        let scale = max_abs(direction);
+        for (m, motion) in moves.iter_mut().zip(direction) {
+            if motion.abs() > ANALYSIS_RATIO * scale {
                 *m = true;
             }
         }
     }
     Freedom {
-        directions: null.columns(),
+        directions: directions.rows(),
         moves,
     }
 }
