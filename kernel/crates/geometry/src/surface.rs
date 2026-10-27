@@ -15,6 +15,7 @@ use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
+use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
 use crate::nurbs_surface::NurbsSurface;
 use crate::plane::Plane;
@@ -105,7 +106,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.parameter_line(axis, at))
     }
 
+    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
+    /// check it), then forwards.
     fn transformed(&self, t: &Transform) -> Surface {
+        assert_rigid(t);
         each!(self, s => s.transformed(t))
     }
 }
@@ -385,6 +389,15 @@ mod tests {
             .foot(Vec3::new(0.3, -0.2, 5.0), Vec2::ZERO, region, 1e-12)
             .expect("a plane is linear");
         assert!((uv - Vec2::new(0.3, -0.2)).length() < 1e-15);
+    }
+
+    #[test]
+    #[should_panic(expected = "rigid motions only")]
+    fn a_surface_is_not_scaled() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, frame.z())));
+        extrusion.transformed(&Transform::from_scale(2.0));
     }
 
     #[test]

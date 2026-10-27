@@ -12,6 +12,7 @@ use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
+use crate::frame::assert_rigid;
 use crate::intersection_curve::IntersectionCurve;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -97,7 +98,10 @@ impl CurveEval for Curve {
         each!(self, c => c.length(t0, t1))
     }
 
+    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
+    /// check it), then forwards.
     fn transformed(&self, t: &Transform) -> Curve {
+        assert_rigid(t);
         each!(self, c => c.transformed(t))
     }
 }
@@ -154,6 +158,14 @@ mod tests {
             Curve::Ellipse(Ellipse::new(frame, 5.0, 1.5)).to_string(),
             "ellipse a=5 b=1.5"
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "rigid motions only")]
+    fn a_curve_is_not_scaled() {
+        let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let nurbs = NurbsCurve::new(k, vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("a regular segment");
+        Curve::Nurbs(Arc::new(nurbs)).transformed(&Transform::from_scale(2.0));
     }
 
     #[test]
