@@ -22,6 +22,13 @@ vec3 cubeDirection(vec2 fragment) {
  * The studio in view space (x right, y up, z towards the viewer), fixed to the camera like lights around a turntable:
  * a grey cyclorama with a lighter ceiling, a darker band at the horizon and a mid-grey floor, lit by softboxes. The
  * round key light is not part of it: it is an analytic light with a shadow.
+ *
+ * The values are linear radiances for an exposure of 1 (see `EXPOSURE`), chosen by eye against the key light (radiance
+ * 2.6, see `KEY_COLOR`) and the tone mapper, which starts to compress at 0.76: the cyclorama stays below 1, so that it
+ * reads as greys and the model's shading stays visible in its reflection; the softboxes lie well above 1, so that
+ * their reflections become white highlights even after the prefiltering spreads them over a rough surface. Directions
+ * need not have unit length (the shader normalizes them); extents are half sizes in the plane at unit distance, i.e.
+ * tangents of half angles.
  */
 const STUDIO = `
 // A rectangular softbox: its direction from the model, the up direction of its long side, its half extents (in the
@@ -29,30 +36,45 @@ const STUDIO = `
 struct Softbox { vec3 direction; vec3 up; float halfWidth; float halfHeight; float softness; vec3 radiance; };
 const vec3 UP_Y = vec3(0.0, 1.0, 0.0);
 const vec3 UP_Z = vec3(0.0, 0.0, 1.0);
-// A white bounce card behind the camera: what the faces turned to the viewer reflect.
+// A white bounce card behind the camera (positive z): what the faces turned to the viewer reflect. Large (about 74° by
+// 53°) and very soft (no visible edge), and dim, below 1, so that a face seen head-on gets a faint even sheen that does
+// not wash out its shading.
 const Softbox BOUNCE_CARD = Softbox(vec3(0.25, 0.3, 1.0), UP_Y, 0.75, 0.5, 0.45, vec3(0.42, 0.43, 0.45));
-// Two tall strips left and right behind the model: the bright lines along cylinders and rounds.
+// Two tall strips left and right, a little behind the model: the bright lines along cylinders and rounds. Narrow
+// (about 9° and 7° wide) with sharp edges, so that their reflection is a crisp line; tall (about 84°), so that the
+// line runs along the whole round. Being narrow, they need a high radiance to carry the energy of a broad box: their
+// radiance times their area is about 1.8 and 1.0, of the order of the other boxes. The left one is brighter, so that
+// the two sides of a round differ and it shows the key light's direction (upper left).
 const Softbox LEFT_STRIP = Softbox(vec3(-0.97, 0.08, -0.12), UP_Y, 0.075, 0.9, 0.02, vec3(6.5));
 const Softbox RIGHT_STRIP = Softbox(vec3(0.94, 0.14, -0.3), UP_Y, 0.06, 0.85, 0.02, vec3(4.8));
-// A wide box overhead: the light on the top faces.
+// A wide box overhead: the light on the top faces. The most energy of all boxes (radiance times area about 2.5), so
+// that faces turned up read brightest, as under a studio ceiling.
 const Softbox OVERHEAD = Softbox(vec3(0.05, 0.97, 0.25), UP_Z, 0.6, 0.25, 0.04, vec3(4.2));
-// A fill in front on the right, slightly cool, that opens the shadow side of the key light.
+// A fill in front on the right, opposite the key light: it opens the key light's shadow side. Its radiance is below
+// the key light's, and it is slightly cool against the warm key, so that the two sides differ in temperature too.
 const Softbox FRONT_FILL = Softbox(vec3(0.72, 0.28, 0.63), UP_Y, 0.28, 0.4, 0.05, vec3(2.0, 2.02, 2.1));
-// A rim light behind the model that separates its outline from the background.
+// A rim light behind the model and above it: it separates the model's outline from the background, as bright as the
+// key light, so that the outline holds against the lit faces.
 const Softbox BACK_RIM = Softbox(vec3(-0.2, 0.42, -0.88), UP_Y, 0.4, 0.22, 0.05, vec3(2.6));
-// How much darker a softbox's diffuser is at its border than at its centre.
+// How much darker a softbox's diffuser is at its border than at its centre, as a real diffuser: 15 %, so that a
+// highlight has a gradient without a visible ring.
 const float DIFFUSER_FALLOFF = 0.15;
 
 // The cyclorama: wall colour at the horizon and towards the ceiling, floor colour far and near, and the heights
-// (sines of the elevation) between which they blend.
+// (sines of the elevation) between which they blend. The wall is a mid grey that brightens upwards (faces turned up
+// reflect a light ceiling), the floor darker (faces turned down are darker, which grounds the model); the walls blend
+// over nearly the whole upper hemisphere, the floor from 12° below the horizon to straight down.
 const vec3 WALL_HORIZON = vec3(0.3, 0.31, 0.33);
 const vec3 WALL_CEILING = vec3(0.62, 0.64, 0.67);
 const vec2 WALL_BLEND = vec2(0.05, 0.95);
 const vec3 FLOOR_FAR = vec3(0.16, 0.162, 0.168);
 const vec3 FLOOR_NEAR = vec3(0.34, 0.345, 0.35);
 const vec2 FLOOR_BLEND = vec2(-0.2, -1.0);
+// Half the height (sine of the elevation, about 3°) over which wall and floor meet.
 const float HORIZON_BLEND = 0.05;
-// The dark band at the horizon: its depth and how narrow it is.
+// The dark band at the horizon, which reflects on flat and cylindrical faces as a line that shows their orientation,
+// as the horizon in a studio photograph: it darkens by its depth at the horizon and falls off as exp(-h² · sharpness),
+// to half at h = sqrt(ln 2 / 700) ≈ 0.03, about 1.8° of elevation: a thin line.
 const float HORIZON_BAND_DEPTH = 0.7;
 const float HORIZON_BAND_SHARPNESS = 700.0;
 
