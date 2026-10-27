@@ -85,11 +85,7 @@ pub(crate) fn intersect(
 /// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways, and the samples of the
 /// smaller face land in the larger: those of a large face miss a small one lying on it, and classifying them in a
 /// face with many loops (a plate with thousands of holes) costs as many lanes each.
-pub(crate) fn coincidence(
-    a: FaceRef<'_>,
-    b: FaceRef<'_>,
-    indices: [Option<&LaneIndex>; 2],
-) -> Result<Option<Orientation>, IntersectionError> {
+pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
     let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
@@ -99,18 +95,18 @@ pub(crate) fn coincidence(
     };
     for (from, onto) in [(small, large), (large, small)] {
         match lying_on(from, onto, tol) {
-            Lying::Apart => return Ok(None),
+            Lying::Apart => return None,
             Lying::On(p, q) => {
-                return Ok(Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
+                return Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
                     Orientation::Same
                 } else {
                     Orientation::Opposite
-                }));
+                });
             }
             Lying::NoCommonPoint => {}
         }
     }
-    Ok(None)
+    None
 }
 
 /// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,

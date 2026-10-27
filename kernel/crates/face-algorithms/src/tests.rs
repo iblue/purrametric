@@ -583,16 +583,16 @@ fn stacked_boxes_lie_on_each_other_oppositely() {
     let bottom_b = box_face(&world, b, 0);
     assert_eq!(
         world.face(top_a).coincidence(world.face(bottom_b), [None, None]),
-        Ok(Some(Orientation::Opposite))
+        Some(Orientation::Opposite)
     );
     let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
     let top_c = box_face(&world, c, 1);
     assert_eq!(
         world.face(top_a).coincidence(world.face(top_c), [None, None]),
-        Ok(Some(Orientation::Same))
+        Some(Orientation::Same)
     );
     let side = box_face(&world, b, 4);
-    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), Ok(None));
+    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), None);
 }
 
 #[test]
@@ -607,7 +607,7 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
     for (a, b) in [(top, bottom), (bottom, top)] {
         assert_eq!(
             world.face(a).coincidence(world.face(b), [None, None]),
-            Ok(Some(Orientation::Opposite))
+            Some(Orientation::Opposite)
         );
     }
     // With the indices of the faces the same.
@@ -615,7 +615,7 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
         world
             .face(top)
             .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
-        Ok(Some(Orientation::Opposite))
+        Some(Orientation::Opposite)
     );
 }
 

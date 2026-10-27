@@ -388,7 +388,7 @@ impl Table {
                     .or_insert_with(|| LaneIndex::new(world.face(f)));
             }
             let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
-            if let Some(orientation) = fa.coincidence(fb, indices)? {
+            if let Some(orientation) = fa.coincidence(fb, indices) {
                 self.coincident.push(CoincidentFaces {
                     faces: [a, b],
                     orientation,
