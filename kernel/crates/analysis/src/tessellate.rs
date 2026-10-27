@@ -1,7 +1,8 @@
 //! The tessellation of one face, in the parameter plane of its surface:
 //!
 //! 1. The edges of the lanes are sampled into polylines (deviation of the chords at most `chord`, tangents of
-//!    neighbouring points at most `angle` apart); vertices are always points. Every face of an edge samples the same
+//!    neighbouring points at most `angle` apart); vertices are always points, and samples next to a vertex that lie
+//!    on another edge there are left out (where two edges touch at a vertex). Every face of an edge samples the same
 //!    curve with the same parameters, so the meshes meet at the edge.
 //! 2. The chain of each loop in the parameter plane, run so that the face lies left, gives a polygon. A loop that
 //!    winds around a periodic surface (the circles of a cylinder mantle) is open in the plane; the meshes close the
@@ -28,7 +29,7 @@ use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
 use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, periods_between, unroll};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{FaceRef, LaneRef};
+use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 
@@ -114,6 +115,45 @@ pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> P
 struct LanePoints<'w> {
     lane: LaneRef<'w>,
     ts: Vec<f64>,
+}
+
+/// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex, within the sum
+/// of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two edges touch at a vertex, the
+/// face between them has no width there, and a sample a hair from the vertex (e.g. where the sampling breaks a circle
+/// at a quadrant point) can lie across the other edge, so that the polygon of the face would cross itself. Decided per
+/// edge against all edges at its vertices, not per face against the neighbouring lane, so that every face of the edge
+/// keeps the same samples and the meshes meet at it. `ts` ascends along the curve.
+///
+/// # Cost
+/// Per vertex and other edge a projection per sample up to the first one off it, usually one.
+fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
+    let n = ts.len();
+    if n <= 2 {
+        return;
+    }
+    let run = |vertex: Option<VertexRef<'_>>, inner: &[f64], backwards: bool| -> usize {
+        let Some(vertex) = vertex else {
+            return 0;
+        };
+        vertex
+            .edges()
+            .filter(|other| other.id() != edge.id())
+            .map(|other| {
+                let tol = edge.tolerance() + other.tolerance();
+                let (curve, s0, s1) = (other.curve(), other.t0(), other.t1());
+                if backwards {
+                    edge.curve().leading_on(inner.iter().rev().copied(), curve, s0, s1, tol)
+                } else {
+                    edge.curve().leading_on(inner.iter().copied(), curve, s0, s1, tol)
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    let after = run(edge.start(), &ts[1..n - 1], false);
+    let before = run(edge.end(), &ts[1 + after..n - 1], true);
+    ts.drain(n - 1 - before..n - 1);
+    ts.drain(1..1 + after);
 }
 
 /// A point of a chain in the parameter plane, unrolled.
@@ -217,6 +257,7 @@ impl<'w> PlaneRegion<'w> {
             for lane in in_order {
                 let e = lane.edge();
                 let mut ts = e.curve().sample(e.t0(), e.t1(), boundary_chord, Some(quality.angle()));
+                without_corner_samples(e, &mut ts);
                 let (s, t) = lane.uv_range();
                 if s > t {
                     ts.reverse();

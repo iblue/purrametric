@@ -106,7 +106,8 @@ impl SketchLoop {
     ///
     /// # Cost
     /// The sampling of every segment, and per end of a segment the projection of its points onto the neighbour up to
-    /// the first one off it, usually one; one allocation per segment and two for the polygon.
+    /// the first one off it ([`GeometricAlgorithmsCurve::leading_on`]), usually one; one allocation per segment and
+    /// two for the polygon.
     pub fn polygon(&self, chord: f64, angle: f64) -> Polygon {
         let mut points = Vec::new();
         let n = self.segments.len();
@@ -121,12 +122,22 @@ impl SketchLoop {
             let mut inner = &parameters[1.min(parameters.len())..];
             if neighbours {
                 let (previous, next) = (&self.segments[(i + n - 1) % n], &self.segments[(i + 1) % n]);
-                let on = |other: &SketchSegment, t: f64| {
-                    other.curve.project(segment.curve.eval(t), other.t0, other.t1).1 <= LINEAR_RESOLUTION
-                };
-                let after = inner.iter().take_while(|&&t| on(previous, t)).count();
+                let curve = &segment.curve;
+                let after = curve.leading_on(
+                    inner.iter().copied(),
+                    &previous.curve,
+                    previous.t0,
+                    previous.t1,
+                    LINEAR_RESOLUTION,
+                );
                 inner = &inner[after..];
-                let before = inner.iter().rev().take_while(|&&t| on(next, t)).count();
+                let before = curve.leading_on(
+                    inner.iter().rev().copied(),
+                    &next.curve,
+                    next.t0,
+                    next.t1,
+                    LINEAR_RESOLUTION,
+                );
                 inner = &inner[..inner.len() - before];
             }
             if let Some(&first) = parameters.first() {

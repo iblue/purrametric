@@ -112,6 +112,21 @@ pub trait GeometricAlgorithmsCurve {
     /// spans.
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64);
 
+    /// How many of `parameters`, in their order, give points of the curve that lie on `other` over [s0, s1] within
+    /// `tol`: the run of samples at a corner where the curve meets `other` that belong to the corner. Where two curves
+    /// touch at a corner the region between them has no width there, and a sample a hair from the corner (e.g. where
+    /// the sampling breaks a circle at a quadrant point) can lie across the other curve within the tolerance; a
+    /// polygon through it would cross itself. Whoever builds a polygon of a boundary leaves these samples out; the
+    /// samples farther from the corner lie on the side of `other` the boundary decided.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, as for [`GeometricAlgorithmsCurve::project`]; `tol` > 0.
+    ///
+    /// # Cost
+    /// A projection onto `other` per parameter up to the first that lies off it, usually one.
+    fn leading_on(&self, parameters: impl IntoIterator<Item = f64>, other: &Curve, s0: f64, s1: f64, tol: f64)
+    -> usize;
+
     /// The largest distance of the curve over [t0, t1] from the whole of `other`, measured by the projection of each
     /// point: the start values of [`GeometricAlgorithmsCurve::project`], from each a local maximum. Stops at the first
     /// point farther than `tol`. Not a proof: a deviation narrower than the spacing of the start values whose basin
@@ -366,6 +381,21 @@ impl GeometricAlgorithmsCurve for Curve {
         curve_distance::max_distance_to_curve(self, other, t0, t1, tol)
     }
 
+    fn leading_on(
+        &self,
+        parameters: impl IntoIterator<Item = f64>,
+        other: &Curve,
+        s0: f64,
+        s1: f64,
+        tol: f64,
+    ) -> usize {
+        assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+        parameters
+            .into_iter()
+            .take_while(|&t| curve_distance::project(other, self.eval(t), s0, s1).1 <= tol)
+            .count()
+    }
+
     fn intersect_curve(
         &self,
         other: &Curve,
@@ -584,5 +614,24 @@ mod tests {
             let (a, b) = (line.eval(p.t), circle.eval(p.s));
             assert!((a - b).length() < 1e-12 && (p.position.xy() - a).length() < 1e-12);
         }
+    }
+
+    #[test]
+    fn the_samples_of_a_curve_near_a_corner_on_a_touching_curve_are_counted() {
+        // A circle of radius 2 touching the x axis at the origin, sampled from the touch point on.
+        let frame = Frame::new(Vec3::new(0.0, 2.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let bottom = 3.0 * TAU / 4.0;
+        let samples = [bottom + 1e-9, bottom + 1e-6, bottom + 0.1, bottom + 1e-9];
+        assert_eq!(circle.leading_on(samples, &axis, -5.0, 5.0, LINEAR_RESOLUTION), 2);
+        assert_eq!(
+            circle.leading_on([bottom + 0.1], &axis, -5.0, 5.0, LINEAR_RESOLUTION),
+            0
+        );
+        assert_eq!(
+            circle.leading_on(std::iter::empty(), &axis, -5.0, 5.0, LINEAR_RESOLUTION),
+            0
+        );
     }
 }

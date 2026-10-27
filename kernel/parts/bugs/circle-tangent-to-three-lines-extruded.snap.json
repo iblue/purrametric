@@ -1,0 +1,270 @@
+{
+  "test": "bugs/circle-tangent-to-three-lines-extruded",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "90e46e3bb60db600",
+  "bodies": [
+    {
+      "name": "Extrude 5 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 75472.5290268159,
+      "area": 18582.62213907974,
+      "centroid": [
+        -4.090654264564867e-15,
+        38.98884935672296,
+        5.0
+      ],
+      "min": [
+        -57.39612490303358,
+        -1.4210854715202004e-14,
+        0.0
+      ],
+      "max": [
+        57.39612490303358,
+        92.23809108254154,
+        10.000000000000004
+      ],
+      "faceNames": [
+        "Extrude 5 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Circle 1 Right)›, Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 5 · Side(Sketch 2 / Circle 1)",
+        "Extrude 5 · Side(Sketch 2 / Line 1)",
+        "Extrude 5 · Side(Sketch 2 / Line 2)",
+        "Extrude 5 · Side(Sketch 2 / Line 3)",
+        "Extrude 5 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Circle 1 Right)›, Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    },
+    {
+      "name": "Extrude 7 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 377362.64522790775,
+      "area": 34211.643685154064,
+      "centroid": [
+        -22.048065030717197,
+        38.988849365057234,
+        60.0
+      ],
+      "min": [
+        -57.39612490303358,
+        0.0,
+        10.0
+      ],
+      "max": [
+        2.5904510487576486e-9,
+        92.2380911003214,
+        110.00000000000006
+      ],
+      "faceNames": [
+        "Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)",
+        "Extrude 7 · Side(Sketch 5 / Arc 1)",
+        "Extrude 7 · Side(Sketch 5 / Line 1)",
+        "Extrude 7 · Side(Sketch 5 / Line 2)",
+        "Extrude 7 · Side(Sketch 5 / Line 3)",
+        "Extrude 7 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)"
+      ]
+    },
+    {
+      "name": "Extrude 9 · Body() ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 11500.043267179864,
+      "area": 4193.454885777383,
+      "centroid": [
+        -18.053152840175862,
+        59.15073964486592,
+        115.0
+      ],
+      "min": [
+        -42.384230877324484,
+        24.159603144631514,
+        110.0
+      ],
+      "max": [
+        -4.999999997485143,
+        86.85470409862327,
+        120.0
+      ],
+      "faceNames": [
+        "Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)",
+        "Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))))",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)"
+      ]
+    },
+    {
+      "name": "Extrude 9 · Body() ‹Extrude 9: Twin, Around(Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 787.7827244953163,
+      "area": 841.7069502085449,
+      "centroid": [
+        -9.279641064148045,
+        9.279641065135054,
+        115.0
+      ],
+      "min": [
+        -24.159603142679366,
+        4.999999999802817,
+        110.0
+      ],
+      "max": [
+        -4.999999997581618,
+        24.159603144631518,
+        120.0
+      ],
+      "faceNames": [
+        "Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)",
+        "Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)"
+      ]
+    },
+    {
+      "name": "Extrude 9 · Body() ‹Extrude 9: Twin, Around(Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›, Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 1591.1977067917842,
+      "area": 1206.4598883278907,
+      "centroid": [
+        -42.404172034382874,
+        10.897639478502118,
+        115.0
+      ],
+      "min": [
+        -50.5175926768295,
+        4.999999999802817,
+        110.0
+      ],
+      "max": [
+        -24.159603142679362,
+        30.071737836468646,
+        120.0
+      ],
+      "faceNames": [
+        "Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)",
+        "Extrude 9 · Side(Sketch 8 / Circle 1) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))) ‹Extrude 9: Twin, Around(Extrude 9 · Side(Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)))), Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›), Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›))›",
+        "Extrude 9 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)"
+      ]
+    },
+    {
+      "name": "Extrude 10 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 23064.969616789276,
+      "area": 4714.163701132327,
+      "centroid": [
+        -24.15960314267936,
+        24.15960314490056,
+        120.0
+      ],
+      "min": [
+        -43.31920628777711,
+        4.999999999802817,
+        110.0
+      ],
+      "max": [
+        -4.999999997581618,
+        43.319206289998306,
+        130.0
+      ],
+      "faceNames": [
+        "Extrude 10 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Left)›)",
+        "Extrude 10 · Side(Sketch 8 / Circle 1)",
+        "Extrude 10 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 344,
+        "Projections": 2,
+        "SurfaceEvaluations": 296
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 45,
+        "GaussNewtonSteps": 1335,
+        "LeafCopies": 4,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 7",
+      "counters": {
+        "CurveEvaluations": 312,
+        "Projections": 6,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 103,
+        "LeafCopies": 2,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 9",
+      "counters": {
+        "CurveEvaluations": 855,
+        "Projections": 6,
+        "SurfaceEvaluations": 756
+      }
+    },
+    {
+      "feature": "Extrude 10",
+      "counters": {
+        "CurveEvaluations": 256,
+        "Projections": 6,
+        "SurfaceEvaluations": 164
+      }
+    }
+  ]
+}

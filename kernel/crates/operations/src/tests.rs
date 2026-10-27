@@ -399,3 +399,80 @@ fn a_rectangle_with_a_circle_from_profile_to_mesh() {
         assert_eq!(again.face(face.id()), tessellation.face(face.id()), "deterministic");
     }
 }
+
+/// The tip of a corner between two lines from the origin at the angles `alpha` and `alpha + opening`, cut off by the
+/// circle of radius `radius` tangent to both: the corner, the side along the first line to the tangent point, the
+/// near side of the circle (clockwise) to the tangent point on the second line, and back along it. The circle has the
+/// radius `radius · (1 + grow)`, so that with `grow` ≠ 0 it crosses the lines or misses them by about as much as a
+/// solved tangency does; the corners stay those of the exact tangency.
+fn corner_tip(alpha: f64, opening: f64, radius: f64, grow: f64) -> ProfileLoop {
+    use pm_geometry::representative_from;
+    use pm_numerics::{atan2, cos, sin, tan};
+    let along = |angle: f64| Vec3::new(cos(angle), sin(angle), 0.0);
+    let (a, b) = (along(alpha), along(alpha + opening));
+    let reach = radius / tan(opening / 2.0);
+    let (t1, t2) = (a * reach, b * reach);
+    let centre = (a + b).normalized().expect("an opening below π") * (radius / sin(opening / 2.0));
+    let angle_of = |p: Vec3| atan2(p.y - centre.y, p.x - centre.x);
+    let start = angle_of(t2);
+    let end = representative_from(angle_of(t1), start, TAU);
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let arc = ProfileSegment {
+        curve: Curve::Circle(Circle::new(frame, radius * (1.0 + grow))),
+        t0: start,
+        t1: end,
+        direction: Direction::Against,
+        name: entity(10),
+    };
+    ProfileLoop {
+        segments: vec![segment(Vec3::ZERO, t1, 1), arc, segment(t2, Vec3::ZERO, 2)],
+        corners: vec![Vec3::ZERO, t1, t2],
+    }
+}
+
+/// A sweep over corners cut off by a tangent circle, the cusps of every region that a circle touching two lines
+/// leaves: every opening, rotations that put a quadrant point of the circle a hair inside or outside the range of
+/// the arc at a tangent point (where the sampling breaks the circle), and circles that cross or miss the lines by
+/// the target of the sketch solver. Each profile is extruded, checked, tessellated and its volume measured.
+#[test]
+fn corners_cut_off_by_a_tangent_circle_extrude_tessellate_and_have_their_volume() {
+    use pm_analysis::prelude::*;
+    use pm_analysis::{MeshQuality, Tessellation};
+    use pm_numerics::tan;
+
+    let (radius, height) = (5.0, 3.0);
+    let hairs = [0.0, 1e-11, -1e-11, 1e-9, -1e-9];
+    let mut cases = 0;
+    for opening in [PI / 6.0, PI / 3.0, PI / 2.0, 2.0 * PI / 3.0] {
+        // The tangent point on the first line lies at the angle alpha − π/2 seen from the centre: a quadrant point for
+        // alpha = k · π/2.
+        let quarters = (0..4).map(|k| k as f64 * PI / 2.0);
+        let turns = (0..12).map(|k| k as f64 * PI / 6.0 + 0.1);
+        for alpha in quarters.chain(turns) {
+            for hair in hairs {
+                for grow in [0.0, 1e-9, -1e-9] {
+                    let mut world = World::new();
+                    let profile = sheet(&mut world, &[corner_tip(alpha + hair, opening, radius, grow)]);
+                    let solid = world
+                        .extrude(profile, Vec3::new(0.0, 0.0, height), name(Token::Body, 2), faces_only)
+                        .expect("a solid");
+                    world.remove_body(profile);
+                    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+                    let _ = Tessellation::new(&world, MeshQuality::new(0.01, 0.2));
+                    let exact = height * radius * radius * (1.0 / tan(opening / 2.0) - (PI - opening) / 2.0);
+                    let volume = world
+                        .body(solid)
+                        .mass_properties(1e-9 * exact)
+                        .expect("converges")
+                        .volume;
+                    assert!(
+                        (volume - exact).abs() <= 1e-6 * exact,
+                        "opening {opening}, alpha {alpha} + {hair}, grow {grow}: {volume} against {exact}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 4 * 16 * 5 * 3);
+}
