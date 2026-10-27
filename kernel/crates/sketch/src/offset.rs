@@ -290,7 +290,7 @@ impl Derived {
         if piece.reversed { (end, start) } else { (start, end) }
     }
 
-    /// Twice the signed area a closed chain encloses through the starts and middles of its pieces: positive if it runs
+    /// The signed area a closed chain encloses through the starts and middles of its pieces: positive if it runs
     /// counterclockwise. The polygon has the sense of the chain, which is all that is asked of it.
     fn orientation(&self, chain: &Chain) -> f64 {
         let mut corners = Vec::new();
@@ -301,7 +301,7 @@ impl Derived {
                 corners.push(self.at(a.mid).xy());
             }
         }
-        (0..corners.len()).fold(0.0, |area, i| area + corners[i].cross(corners[(i + 1) % corners.len()]))
+        Vec2::signed_area(corners)
     }
 
     /// A piece moved by `side` times the distance along its left normal (`side` positive: to the left).

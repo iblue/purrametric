@@ -121,6 +121,25 @@ impl Vec2 {
         atan2(self.y, self.x)
     }
 
+    /// The signed area of the closed polygon through `corners`, the last back to the first: positive if it runs
+    /// counterclockwise. By the shoelace formula ½ Σ pᵢ × pᵢ₊₁, summed in the order of the corners; 0 for fewer than
+    /// three corners.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    pub fn signed_area(corners: impl IntoIterator<Item = Vec2>) -> f64 {
+        let mut corners = corners.into_iter();
+        let Some(first) = corners.next() else {
+            return 0.0;
+        };
+        let (mut previous, mut twice) = (first, 0.0);
+        for p in corners {
+            twice += previous.cross(p);
+            previous = p;
+        }
+        (twice + previous.cross(first)) / 2.0
+    }
+
     /// The angle from the direction of `self` to that of `other`, counterclockwise, in (−π, π]; 0 if one of them is
     /// zero. As atan2(self × other, self · other): accurate also for small angles, where the arccosine of the dot
     /// product loses half the digits, and without normalizing.
@@ -488,6 +507,25 @@ mod tests {
         assert_eq!(-a, Vec2::new(-1.0, -2.0));
         assert_eq!(a.dot(b), 1.0);
         assert_eq!(Vec2::new(3.0, 4.0).length(), 5.0);
+    }
+
+    #[test]
+    fn the_signed_area_of_a_polygon_is_positive_counterclockwise() {
+        let square = [
+            Vec2::ZERO,
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        assert_eq!(Vec2::signed_area(square), 4.0);
+        assert_eq!(Vec2::signed_area(square.into_iter().rev()), -4.0);
+        // Moved away from the origin, the area stays.
+        assert_eq!(Vec2::signed_area(square.map(|p| p + Vec2::new(5.0, -3.0))), 4.0);
+        let triangle = [Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0), Vec2::new(1.0, 5.0)];
+        assert_eq!(Vec2::signed_area(triangle), 6.0);
+        assert_eq!(Vec2::signed_area([]), 0.0);
+        assert_eq!(Vec2::signed_area([Vec2::X]), 0.0);
+        assert_eq!(Vec2::signed_area([Vec2::X, Vec2::Y]), 0.0);
     }
 
     #[test]
