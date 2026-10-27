@@ -127,7 +127,7 @@ impl Sessions {
             if !Session::opens_session(request) {
                 return Session::lost(request);
             }
-            let session = Session::new(SessionConfig::untraced(self.sink.clone()));
+            let session = Session::new(SessionConfig::new(self.sink.clone()));
             self.sessions.insert(id.to_string(), session);
         }
         self.sessions

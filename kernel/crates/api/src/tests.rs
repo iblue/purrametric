@@ -2,7 +2,6 @@
 //! its region, a new length with a preview, undo and redo, saving and opening, refused requests and a caught bug.
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
@@ -16,7 +15,7 @@ use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, 
 use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 
-use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceConfig, TraceLevel, TraceRecord, TraceSink};
+use crate::{BugFile, BugId, BugSink, Session, SessionConfig};
 
 /// Counts the reproduction files.
 #[derive(Default)]
@@ -27,16 +26,6 @@ impl BugSink for Count {
         BugId {
             number: self.0.fetch_add(1, Ordering::Relaxed) + 1,
         }
-    }
-}
-
-/// Collects the names of the recorded features.
-#[derive(Default)]
-struct Records(Vec<String>);
-
-impl TraceSink for Records {
-    fn write(&mut self, record: TraceRecord) {
-        self.0.push(record.feature);
     }
 }
 
@@ -53,7 +42,6 @@ impl Ui {
         let session = Session::new(SessionConfig {
             sink: Arc::new(Count::default()),
             build: "test".to_string(),
-            trace: None,
         });
         Ui {
             session,
@@ -777,32 +765,9 @@ fn a_transport_without_the_session_answers_session_lost() {
 }
 
 #[test]
-fn an_untraced_session_reports_the_build_of_the_kernel() {
-    let config = SessionConfig::untraced(Arc::new(Count::default()));
+fn a_configuration_reports_the_build_of_the_kernel() {
+    let config = SessionConfig::new(Arc::new(Count::default()));
     assert_eq!(config.build, crate::KERNEL_VERSION);
-    assert!(config.trace.is_none());
-}
-
-#[test]
-fn a_trace_records_every_feature() {
-    let records = Arc::new(Mutex::new(Records::default()));
-    let session = Session::new(SessionConfig {
-        sink: Arc::new(Count::default()),
-        build: "test".to_string(),
-        trace: Some(TraceConfig {
-            level: TraceLevel::Spans,
-            sink: records.clone(),
-            clock: crate::monotonic_clock,
-        }),
-    });
-    let mut ui = Ui {
-        session,
-        next: 1,
-        nodes: Vec::new(),
-    };
-    block(&mut ui, 10.0);
-    let recorded = records.lock().expect("not poisoned").0.clone();
-    assert!(recorded.contains(&"Extrude 1".to_string()), "{recorded:?}");
 }
 
 #[test]

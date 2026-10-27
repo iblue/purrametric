@@ -12,8 +12,8 @@
 //! convention of codes), [`file`] (the kernel's file format of a part), and [`debug`] (values of the kernel drawn for
 //! the debug tools).
 //!
-//! For its transports the crate re-exports what they implement or pass in: the sink of reproduction files, the
-//! trace, and the version of the kernel.
+//! For its transports the crate re-exports what they implement or pass in: the sink of reproduction files and the
+//! version of the kernel; for the part tests, which record the trace of a part, the trace.
 
 pub mod debug;
 pub mod errors;
@@ -27,7 +27,7 @@ pub mod views;
 pub use pm_errors::{Bug, BugId};
 pub use pm_features::{BugFile, BugSink, KERNEL_VERSION};
 pub use pm_trace::{Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
-pub use session::{Session, SessionConfig, TraceConfig};
+pub use session::{Session, SessionConfig};
 
 /// The largest deviation of what the UI draws from the model, in mm: of the meshes from the surfaces, of the
 /// polylines of edges and sketch curves from the curves, of the triangles of regions from their boundary.

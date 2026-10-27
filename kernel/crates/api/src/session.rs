@@ -1,7 +1,7 @@
 //! The session: one part, its history for undo and redo, the open sketch with its own history, the names and views
 //! sent so far, and the handling of one request from its JSON to the envelope of its reply.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pm_errors::Bug;
 use pm_features::{
@@ -16,7 +16,7 @@ use pm_protocol::part::{
 use pm_protocol::sketch::SketchOp;
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
-use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
+use pm_trace::TraceObject;
 use serde::Deserialize;
 
 use crate::debug::{inspection, inspection_fields};
@@ -39,38 +39,28 @@ pub const UNKNOWN_REQUEST_ID: u32 = 0;
 /// accumulate the states of every edit.
 pub const HISTORY_DEPTH: usize = 100;
 
-/// How the parts of a session record their features. The protocol has no request for traces yet, so only a transport
-/// that keeps them itself (e.g. the native debug server, which logs them) sets one.
-#[derive(Clone)]
-pub struct TraceConfig {
-    /// How much is recorded.
-    pub level: TraceLevel,
-    /// Where the recordings go.
-    pub sink: Arc<Mutex<dyn TraceSink>>,
-    /// The clock of the platform.
-    pub clock: Clock,
-}
-
-/// What the transport gives the session: where reproduction files go, the version of the build, and the trace.
+/// What the transport gives the session: where reproduction files go and the version of the build.
+///
+/// A session records no trace of its features: the protocol has no request that delivers recordings, so nothing
+/// would read them, and without a trace the kernel reads no clock, which WebAssembly without a host does not have.
+/// Rejected: a trace set by the transport. No transport keeps one (a sink of the debug server would need the file
+/// format of a recording, which is not decided), and once the debug tools ask for recordings, the request that asks
+/// sets the trace on the part, not the transport.
 #[derive(Clone)]
 pub struct SessionConfig {
     /// Writes the reproduction file of a bug in a feature.
     pub sink: Arc<dyn BugSink>,
     /// The version of the build, for the handshake and bug reports.
     pub build: String,
-    /// The trace of the features, if the transport keeps one. Without, nothing is recorded and no clock is read, so a
-    /// platform without a clock (WebAssembly without a host) needs none.
-    pub trace: Option<TraceConfig>,
 }
 
 impl SessionConfig {
-    /// The configuration of a transport that keeps no recordings: the build of this kernel ([`KERNEL_VERSION`]) and
-    /// no trace.
-    pub fn untraced(sink: Arc<dyn BugSink>) -> SessionConfig {
+    /// The configuration of a transport: its sink of reproduction files and the build of this kernel
+    /// ([`KERNEL_VERSION`]).
+    pub fn new(sink: Arc<dyn BugSink>) -> SessionConfig {
         SessionConfig {
             sink,
             build: KERNEL_VERSION.to_string(),
-            trace: None,
         }
     }
 }
@@ -286,18 +276,9 @@ fn failure(id: u32, names: Vec<pm_protocol::NameNode>, error: RequestError) -> V
     })
 }
 
-/// An empty part with the session's sink and trace.
+/// An empty part with the session's sink.
 fn new_part(config: &SessionConfig) -> Part {
-    let mut part = Part::new(config.sink.clone());
-    configure(&mut part, config);
-    part
-}
-
-/// Sets the session's trace on a part.
-fn configure(part: &mut Part, config: &SessionConfig) {
-    if let Some(trace) = &config.trace {
-        part.set_trace(trace.level, Some(trace.sink.clone()), trace.clock);
-    }
+    Part::new(config.sink.clone())
 }
 
 /// A step as the feature tree shows it, with what undo and redo can do from `history`: the applied step or the step of
@@ -361,7 +342,6 @@ impl SessionState {
                     }
                 }
                 let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
-                configure(&mut part, config);
                 let failure = regenerate(&mut part);
                 self.sketch = None;
                 self.history = History::new(Step { part, failure });

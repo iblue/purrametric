@@ -64,7 +64,7 @@ impl Kernel {
     /// A kernel with a new session.
     pub fn new() -> Kernel {
         Kernel {
-            session: Session::new(SessionConfig::untraced(Arc::new(Uncaught::default()))),
+            session: Session::new(SessionConfig::new(Arc::new(Uncaught::default()))),
             request: Vec::new(),
             reply: Vec::new(),
         }
