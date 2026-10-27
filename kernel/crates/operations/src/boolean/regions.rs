@@ -30,7 +30,7 @@ use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
 use crate::boolean::stamp::Stamped;
 use crate::boolean::table::Table;
-use crate::boolean::{BooleanError, Operands, inconsistent};
+use crate::boolean::{BooleanError, Operands, face_names, inconsistent, names_at};
 
 /// The class of a region relative to the other operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub(crate) fn classify(
                 Ok(None) => by_point(world, region, &others),
                 Err(contradiction) => match sheet {
                     Some(tool) => return Err(BooleanError::NotDividing(tool)),
-                    None => inconsistent(contradiction),
+                    None => inconsistent(face_names(world, region.iter().copied()), contradiction),
                 },
             };
             overlap |= matches!(class, Class::Inside | Class::On(Orientation::Same));
@@ -172,7 +172,10 @@ fn region_class(
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
     if let Some(&orientation) = on_faces.first() {
         if on_faces.len() != region.len() || on_faces.iter().any(|&o| o != orientation) {
-            inconsistent("a region mixes pieces lying on the other operand with others".to_string());
+            inconsistent(
+                face_names(world, region.iter().copied()),
+                "a region mixes pieces lying on the other operand with others".to_string(),
+            );
         }
         return Ok(Some(Class::On(orientation)));
     }
@@ -214,7 +217,10 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let flat = match normals[..] {
         [_] => true,
         [a, b] => a.cross(b).length() <= ANGULAR_RESOLUTION || matches!(c.convexity(s), Convexity::Smooth),
-        _ => inconsistent("an edge of a solid has one or two lanes".to_string()),
+        _ => inconsistent(
+            names_at(world, other),
+            "an edge of a solid has one or two lanes".to_string(),
+        ),
     };
     if flat {
         if dots[0] < -eps {
@@ -271,5 +277,8 @@ fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, Fa
             return Class::Outside;
         }
     }
-    inconsistent("every face of a region lies on the boundary of the other operand".to_string())
+    inconsistent(
+        face_names(world, region.iter().copied()),
+        "every face of a region lies on the boundary of the other operand".to_string(),
+    )
 }

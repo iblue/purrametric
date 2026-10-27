@@ -190,7 +190,12 @@ fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<Ver
                         .iter()
                         .find(|(f, _)| *f == root)
                         .map(|(_, p)| p.clone())
-                        .unwrap_or_else(|| inconsistent("a joined lane has no curve on its face".to_string()))
+                        .unwrap_or_else(|| {
+                            inconsistent(
+                                vec![lane.face().name().clone()],
+                                "a joined lane has no curve on its face".to_string(),
+                            )
+                        })
                 })
                 .collect()
         };
@@ -257,7 +262,7 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
                 size(*i).total_cmp(&size(*j)).then(i.cmp(j))
             })
             .map(|(i, _)| i)
-            .unwrap_or_else(|| inconsistent("a cavity lies in no outer shell".to_string()));
+            .unwrap_or_else(|| inconsistent(vec![face.name().clone()], "a cavity lies in no outer shell".to_string()));
         outer[container].1.push(c);
     }
     let mut taken: BTreeSet<usize> = BTreeSet::new();

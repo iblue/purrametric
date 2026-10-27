@@ -17,7 +17,7 @@ use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLU
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
 
-use crate::boolean::{BooleanError, CandidatePair, Operands, inconsistent};
+use crate::boolean::{BooleanError, CandidatePair, Operands, face_names, inconsistent};
 use crate::imprint::{GroupError, GroupMember, PointGroups};
 
 /// Where a point lies on an operand.
@@ -308,10 +308,13 @@ impl Table {
             if let SectionPartner::OnEdge { edge, pcurves, .. } = &s.partner {
                 for lane in world.edge(*edge).lanes() {
                     if !pcurves.iter().any(|(f, _)| *f == lane.face().id()) {
-                        inconsistent(format!(
-                            "an edge lies on an edge of the other operand, but not along it on its face {:?}",
-                            lane.face().id()
-                        ));
+                        inconsistent(
+                            vec![lane.face().name().clone()],
+                            format!(
+                                "an edge lies on an edge of the other operand, but not along it on its face {:?}",
+                                lane.face().id()
+                            ),
+                        );
                     }
                 }
             }
@@ -424,7 +427,10 @@ impl Table {
                         .find(|(f, _)| *f == b)
                         .map(|(_, p)| p.clone())
                         .unwrap_or_else(|| {
-                            inconsistent("a section on an edge lacks the curve on its face".to_string())
+                            inconsistent(
+                                face_names(world, [a, b]),
+                                "a section on an edge lacks the curve on its face".to_string(),
+                            )
                         });
                     (lane_pcurve(fa, s.edge), on_b)
                 }
@@ -631,7 +637,12 @@ fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
     face.lanes()
         .find(|l| l.edge().id() == edge)
         .map(|l| l.pcurve().clone())
-        .unwrap_or_else(|| inconsistent(format!("the edge {edge:?} has no lane in the face {:?}", face.id())))
+        .unwrap_or_else(|| {
+            inconsistent(
+                vec![face.name().clone()],
+                format!("the edge {edge:?} has no lane in the face {:?}", face.id()),
+            )
+        })
 }
 
 /// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of both operands, each grown by its tolerance
