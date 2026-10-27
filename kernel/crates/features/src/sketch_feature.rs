@@ -13,9 +13,9 @@ use pm_sketch::{Derived, Sketch};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::reference::{Located, Need, ReferenceError};
-use crate::regeneration::Regeneration;
-use crate::state::SketchEntry;
+use crate::reference::{Located, Need, ReferenceError, Resolution};
+use crate::regeneration::{Regeneration, resolve_parameter};
+use crate::state::{SketchEntry, State};
 
 /// One of the three base planes through the origin of the world.
 ///
@@ -215,7 +215,10 @@ impl SketchFeature {
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let frame = match &self.placement {
             SketchPlacement::Base(plane) => plane.frame(self.flip),
-            SketchPlacement::OnFace(_) => self.face_frame(ctx)?,
+            SketchPlacement::OnFace(_) => {
+                let resolution = ctx.resolve(0, EntityKind::Face, Need::One)?;
+                self.face_frame(ctx.input(), &resolution)?
+            }
         };
         let derived = self.derive(ctx, &frame)?;
         let solved = self
@@ -250,13 +253,36 @@ impl SketchFeature {
         Ok(derived)
     }
 
-    /// The frame on the planar face of the reference.
-    fn face_frame(&self, ctx: &mut Regeneration<'_>) -> Result<Frame, FeatureError> {
-        let resolution = ctx.resolve(0, EntityKind::Face, Need::One)?;
+    /// The frame the sketch lies in on `input`, the state before the feature: that of its base plane, or that on the
+    /// planar face of its placement (steps 1 and 2 of [`SketchFeature::regenerate`]). Fills a gap: the application
+    /// opens a sketch whose regeneration failed in this frame, so that the user can repair it (e.g. a derivation whose
+    /// source was lost), although the failed feature placed no sketch in a state.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] with index 0 if the face cannot be resolved with [`Need::One`] or the reference is
+    /// of another kind ([`ReferenceError::WrongKind`]); [`ParameterError::NotPlanarFace`].
+    ///
+    /// # Cost
+    /// For a face its resolution and a box of it, O(lanes of the face); O(1) for a base plane.
+    pub fn frame(&self, input: &State) -> Result<Frame, FeatureError> {
+        match &self.placement {
+            SketchPlacement::Base(plane) => Ok(plane.frame(self.flip)),
+            SketchPlacement::OnFace(face) => {
+                let resolution = resolve_parameter(face, 0, EntityKind::Face, input, Need::One)?;
+                self.face_frame(input, &resolution)
+            }
+        }
+    }
+
+    /// The frame on the planar face the placement resolved to in `input`.
+    ///
+    /// # Preconditions
+    /// `resolution` is that of the face of the placement in `input`.
+    fn face_frame(&self, input: &State, resolution: &Resolution) -> Result<Frame, FeatureError> {
         let Located::Face(f) = resolution.hits[0] else {
             panic!("a reference to a face resolves to faces");
         };
-        let face = ctx.input().world().face(f);
+        let face = input.world().face(f);
         let Surface::Plane(plane) = face.surface() else {
             return Err(FeatureError::Parameter(ParameterError::NotPlanarFace {
                 face: face.name().clone(),

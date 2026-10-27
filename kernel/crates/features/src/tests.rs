@@ -1637,3 +1637,68 @@ fn a_boolean_without_effect_or_with_too_few_bodies_fails() {
     }));
     assert_eq!(overlap, ParameterError::NoOverlap(sorted(names)));
 }
+
+/// The sketch feature at `at`.
+fn sketch_at(part: &Part, at: usize) -> &SketchFeature {
+    let Feature::Sketch(f) = &part.features()[at] else {
+        panic!("a sketch feature at {at}");
+    };
+    f
+}
+
+#[test]
+fn the_frame_of_a_sketch_is_the_one_its_regeneration_places_it_in() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    for (placement, flip) in [
+        (SketchPlacement::OnFace(top_face.clone()), false),
+        (SketchPlacement::OnFace(top_face), true),
+        (SketchPlacement::Base(BasePlane::Front), false),
+        (SketchPlacement::Base(BasePlane::Right), true),
+    ] {
+        let name = block.part.new_feature_name(Token::Sketch);
+        let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
+        let at = block
+            .part
+            .insert(Feature::Sketch(SketchFeature::new(name, placement, flip, sketch)));
+        block.part.regenerate(at).expect("the sketch regenerates");
+        let state = block.part.state_after(at).expect("computed");
+        let regenerated = *state.sketches().last().expect("the sketch").sketch.frame();
+        let input = block.part.state_before(at).expect("computed");
+        let frame = sketch_at(&block.part, at).frame(input).expect("the placement resolves");
+        assert_eq!(frame, regenerated);
+    }
+}
+
+#[test]
+fn the_frame_of_a_sketch_fails_where_its_face_does() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(4.0)), false).expect("extrudes");
+    let input = part.state_after(at).expect("computed").clone();
+    let sketch_of = |part: &mut Part, face: Reference| {
+        let name = part.new_feature_name(Token::Sketch);
+        let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
+        SketchFeature::new(name, SketchPlacement::OnFace(face), false, sketch)
+    };
+    let mantle = face_reference(&part, at, Token::Side);
+    let curved = sketch_of(&mut part, mantle.clone());
+    assert!(matches!(
+        curved.frame(&input),
+        Err(FeatureError::Parameter(ParameterError::NotPlanarFace { face })) if face == *mantle.name()
+    ));
+    // Before the extrusion the face does not exist yet.
+    let end = face_reference(&part, at, Token::End);
+    let end = sketch_of(&mut part, end);
+    let before = part.state_before(at).expect("computed");
+    assert!(matches!(
+        end.frame(before),
+        Err(FeatureError::Reference(0, ReferenceError::Lost))
+    ));
+    let body = input.world().body(input.bodies()[0]).name().clone();
+    let body = sketch_of(&mut part, Reference::new(&input, body).expect("the body exists"));
+    assert!(matches!(
+        body.frame(&input),
+        Err(FeatureError::Reference(0, ReferenceError::WrongKind))
+    ));
+}

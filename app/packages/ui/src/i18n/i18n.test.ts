@@ -97,6 +97,12 @@ describe('errorText', () => {
     expect(noticeText('en', { kind: 'opened' }, nameOf)).toBe(DICTIONARIES.en['notice.opened']);
   });
 
+  it('writes a state the request needs by its own text', () => {
+    expect(requestErrorText('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf)).toBe(
+      DICTIONARIES.de['wrongState.SketchPlaced'],
+    );
+  });
+
   it('writes a refused choice by the text of its error', () => {
     expect(requestErrorText('en', { type: 'wrongState', code: 'Reference.NotInInput' }, nameOf)).toBe(
       DICTIONARIES.en['error.Reference.NotInInput'],

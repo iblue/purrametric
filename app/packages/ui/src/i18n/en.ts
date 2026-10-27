@@ -431,6 +431,8 @@ export const en = {
   'requestError.internal': 'Internal error of the kernel: {error}',
   'unsupported.Feature.Fillet': 'The kernel cannot build fillets yet.',
   'unsupported.Sketch.Constraint': 'The part has a sketch constraint this application cannot show yet.',
+  'wrongState.SketchPlaced':
+    'The sketch cannot be opened because its face cannot be found or is not planar. Choose a new placement with “Edit feature”.',
 
   'name.edge': 'Edge',
   'name.vertex': 'Vertex',

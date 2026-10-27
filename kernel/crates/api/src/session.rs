@@ -4,9 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use pm_errors::Bug;
-use pm_features::{
-    BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlacement, State,
-};
+use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, State};
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
@@ -628,22 +626,30 @@ impl SessionState {
 
     /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on.
     ///
-    /// The sketch opens in the frame its last regeneration placed it in; a sketch on a base plane that was not
-    /// computed takes the frame of its plane.
+    /// The sketch opens in the frame its last regeneration placed it in. A sketch that was not computed (e.g. because
+    /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input
+    /// ([`SketchFeature::frame`]), so that the user can repair it.
+    ///
+    /// # Errors
+    /// Those of finding the feature; [`Refusal::WrongState`] with `InputComputed` if a feature before it fails, and
+    /// with `SketchPlaced` if the sketch was not computed and its placement fails in the input (its face is lost,
+    /// unclear or not planar): no frame places it then, and the user chooses a new placement on the page of the
+    /// feature, whose status names the cause.
     fn open_sketch(&mut self, feature: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let part = self.history.current().part.clone();
         let at = feature_at(&part, feature, &self.names)?;
         let f = sketch_feature(&part, at)?;
-        // The solved sketch has its derivations up to date with the model; a sketch that failed (e.g. because a
-        // derivation lost its source) opens as it was stored, so that the user can repair it.
-        let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
-        let sketch = match (solved, f.placement()) {
-            (Some(entry), _) => entry.sketch.clone(),
-            (None, SketchPlacement::Base(plane)) => f.sketch().with_frame(plane.frame(f.flip())),
-            (None, SketchPlacement::OnFace(_)) => return Err(Refusal::WrongState("SketchComputed")),
-        };
         let mut input = Input::new(&part, at);
         let base = input.state()?.clone();
+        // The solved sketch has its derivations up to date with the model.
+        let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
+        let sketch = match solved {
+            Some(entry) => entry.sketch.clone(),
+            None => {
+                let frame = f.frame(&base).map_err(|_| Refusal::WrongState("SketchPlaced"))?;
+                f.sketch().with_frame(frame)
+            }
+        };
         self.sketch = Some(OpenSketch {
             feature: f.header().name().clone(),
             history: Arc::new(SketchHistory::new(sketch)),
