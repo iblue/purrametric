@@ -15,13 +15,20 @@
 //! Deviation: the start values come from both curves, not only from the first. A long line has a single span, and
 //! its start values would lie too far apart to see a small ellipse crossing it twice; from both curves the search
 //! does not depend on which curve comes first or how their sizes compare.
+//!
+//! A line and a curve known to lie in a common plane (curves of the parameter plane, see
+//! [`intersect_curve_in_plane`]) take, in place of the start values of the line, the roots and the extrema of the
+//! signed distance of the curve from the line between the start values of the curve. The start values of a line lie
+//! far from the curve, each a projection onto the whole of it (e.g. a ray of a classification against a long
+//! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
+//! closer than two start values of the curve (a shallow cut), which the distance without sign misses.
 
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
-use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
+use pm_numerics::{Box3, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
 
 use crate::curve_distance::{
     Onto, distance_samples, is_longer_than, max_distance_between, project, separation, separation_slope,
@@ -41,7 +48,7 @@ pub(crate) const PROBE_GROWTH: f64 = 2.0;
 /// reaches to infinity (a NURBS with its straight extension).
 const PROBE_WINDOW: f64 = 2.0;
 
-/// See [`crate::GeometricAlgorithmsCurve::intersect_curve`]. Every unordered pair once, the earlier variant first.
+/// See [`crate::GeometricAlgorithmsCurve::intersect_curve`].
 pub(crate) fn intersect_curve(
     a: &Curve,
     b: &Curve,
@@ -50,6 +57,36 @@ pub(crate) fn intersect_curve(
     s0: f64,
     s1: f64,
     tol: f64,
+) -> Result<CurveIntersection, IntersectionError> {
+    intersect(a, b, (t0, t1), (s0, s1), tol, None)
+}
+
+/// As [`intersect_curve`] for curves that lie in a common plane with the unit normal `normal` (e.g. curves of the
+/// parameter plane carried onto z = 0): a line against a curve without a closed form takes the signed distance (see
+/// the module).
+///
+/// # Preconditions
+/// As for [`intersect_curve`]; both curves lie in a plane with the unit normal `normal`.
+pub(crate) fn intersect_curve_in_plane(
+    a: &Curve,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    normal: Vec3,
+) -> Result<CurveIntersection, IntersectionError> {
+    intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal))
+}
+
+/// The intersection of two curves, in a common plane with the unit normal `plane` if given. Every unordered pair once,
+/// the earlier variant first.
+fn intersect(
+    a: &Curve,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    plane: Option<Vec3>,
 ) -> Result<CurveIntersection, IntersectionError> {
     assert!(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
@@ -64,18 +101,18 @@ pub(crate) fn intersect_curve(
         s0,
         s1,
         tol,
+        plane,
     };
+    let swapped = || Ok(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?.swapped());
     match (a, b) {
         (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
         (Curve::Line(x), Curve::Circle(y)) => Ok(pair.line_circle(x, y)),
-        (Curve::Circle(_), Curve::Line(_)) => Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped()),
+        (Curve::Circle(_), Curve::Line(_)) => swapped(),
         (Curve::Circle(x), Curve::Circle(y)) => Ok(pair.circle_circle(x, y)),
         (Curve::Line(_), Curve::Ellipse(_))
         | (Curve::Circle(_), Curve::Ellipse(_))
         | (Curve::Ellipse(_), Curve::Ellipse(_)) => pair.general(),
-        (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => {
-            Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
-        }
+        (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => swapped(),
         (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_), Curve::Nurbs(_))
         | (
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
@@ -95,11 +132,11 @@ pub(crate) fn intersect_curve(
         | (
             Curve::Surface(_),
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
-        ) => Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped()),
+        ) => swapped(),
     }
 }
 
-/// Two curves with their ranges and the tolerance.
+/// Two curves with their ranges and the tolerance, and the unit normal of a plane both lie in, if known.
 #[derive(Clone, Copy)]
 struct Pair<'c> {
     a: &'c Curve,
@@ -109,6 +146,7 @@ struct Pair<'c> {
     s0: f64,
     s1: f64,
     tol: f64,
+    plane: Option<Vec3>,
 }
 
 /// The representative of `t` in [lo, hi], or the end nearer in the parameter if none lies in the range (for a
@@ -495,15 +533,26 @@ impl Pair<'_> {
     fn general(&self) -> Result<CurveIntersection, IntersectionError> {
         let mut candidates: Vec<(f64, f64)> = Vec::new();
         let mut runs: Vec<(f64, f64)> = Vec::new();
-        scan(
-            self.a,
-            self.b,
-            (self.t0, self.t1),
-            (self.s0, self.s1),
-            self.tol,
-            |t, s| candidates.push((t, s)),
-            |lo, hi| runs.push((lo, hi)),
-        )?;
+        match (self.a, self.plane) {
+            (Curve::Line(line), Some(normal)) => line_scan(
+                line,
+                normal,
+                self.b,
+                (self.t0, self.t1),
+                (self.s0, self.s1),
+                self.tol,
+                |t, s| candidates.push((t, s)),
+            )?,
+            _ => scan(
+                self.a,
+                self.b,
+                (self.t0, self.t1),
+                (self.s0, self.s1),
+                self.tol,
+                |t, s| candidates.push((t, s)),
+                |lo, hi| runs.push((lo, hi)),
+            )?,
+        }
         let mut mapped: Vec<(f64, f64)> = Vec::new();
         scan(
             self.b,
@@ -610,22 +659,107 @@ fn scan(
     let onto = Onto::new(b, s0, s1);
     candidate(t0, separation(a, &onto, t0).s);
     candidate(t1, separation(a, &onto, t1).s);
-    let near = b.bounding_box(s0, s1).expanded(tol);
-    let spans = a.spans(t0, t1);
+    for group in near_groups(a, (t0, t1), &b.bounding_box(s0, s1).expanded(tol), tol) {
+        scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
+    }
+    Ok(())
+}
+
+/// The groups of spans of `a` over [t0, t1] in a row whose boxes, widened by `tol`, meet `near`, each as the bounds of
+/// its spans.
+fn near_groups(a: &Curve, (t0, t1): (f64, f64), near: &Box3, tol: f64) -> Vec<Vec<f64>> {
+    let mut groups = Vec::new();
     let mut group: Vec<f64> = Vec::new();
-    for w in spans.windows(2) {
-        if a.bounding_box(w[0], w[1]).expanded(tol).intersects(&near) {
+    for w in a.spans(t0, t1).windows(2) {
+        if a.bounding_box(w[0], w[1]).expanded(tol).intersects(near) {
             if group.is_empty() {
                 group.push(w[0]);
             }
             group.push(w[1]);
         } else if !group.is_empty() {
-            scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
-            group.clear();
+            groups.push(std::mem::take(&mut group));
         }
     }
     if !group.is_empty() {
-        scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
+        groups.push(group);
+    }
+    groups
+}
+
+/// The candidates of the line `line` over [t0, t1] against the curve `b` over [s0, s1] in a common plane with the unit
+/// normal `normal` (see the module): with g(s) = m · (B(s) − o) the signed distance of `b` from the line (m the unit
+/// normal of the line in the plane, o its origin), every root of g between start values of `b` where g changes sign,
+/// every extremum of g within the tolerance between start values where g′ changes sign, every start value where g or
+/// g′ vanishes, and the ends of `b`, each with its foot on the line. Only the groups of spans of `b` near the line are
+/// scanned, as in [`scan`].
+///
+/// The ends of the line need no candidates of their own: where `b` comes within the tolerance of an end, it crosses
+/// or touches the line or its extension there (a root or an extremum of g), or ends there.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
+fn line_scan(
+    line: &Line,
+    normal: Vec3,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    mut candidate: impl FnMut(f64, f64),
+) -> Result<(), IntersectionError> {
+    let (origin, direction) = (line.origin(), line.direction());
+    let across = normal.cross(direction);
+    let foot = |s: f64| (b.eval(s) - origin).dot(direction).clamp(t0, t1);
+    // g, g′ and g″ at s.
+    let signed = |s: f64| {
+        let d = b.derivatives(s, 2);
+        [across.dot(d.at(0) - origin), across.dot(d.at(1)), across.dot(d.at(2))]
+    };
+    let failed = |s: f64| IntersectionError::NotConverged(b.eval(s));
+    for s in [s0, s1] {
+        candidate(foot(s), s);
+    }
+    let segment = Box3::from_points([line.eval(t0), line.eval(t1)]).expanded(tol);
+    for group in near_groups(b, (s0, s1), &segment, tol) {
+        let ss = distance_samples(&group);
+        let gs: Vec<[f64; 3]> = ss.iter().map(|&s| signed(s)).collect();
+        for i in 0..ss.len() {
+            let [g, slope, _] = gs[i];
+            if g == 0.0 || (slope == 0.0 && g.abs() <= tol) {
+                candidate(foot(ss[i]), ss[i]);
+            }
+            let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
+                continue;
+            };
+            if (g < 0.0) != (h < 0.0) && g != 0.0 && h != 0.0 {
+                let s = Roots::find_in(
+                    |x| {
+                        let [v, d, _] = signed(x);
+                        (v, d)
+                    },
+                    ss[i],
+                    ss[i + 1],
+                    0.0,
+                )
+                .map_err(|_| failed(ss[i]))?;
+                candidate(foot(s), s);
+            }
+            if (slope < 0.0) != (next_slope < 0.0) && slope != 0.0 && next_slope != 0.0 {
+                let s = Roots::find_in(
+                    |x| {
+                        let [_, d, dd] = signed(x);
+                        (d, dd)
+                    },
+                    ss[i],
+                    ss[i + 1],
+                    0.0,
+                )
+                .map_err(|_| failed(ss[i]))?;
+                if signed(s)[0].abs() <= tol {
+                    candidate(foot(s), s);
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -739,6 +873,17 @@ mod tests {
     }
 
     fn general(a: &Curve, b: &Curve, (t0, t1): (f64, f64), (s0, s1): (f64, f64)) -> CurveIntersection {
+        general_with(a, b, (t0, t1), (s0, s1), None)
+    }
+
+    /// The general way, the curves in a common plane with the unit normal `plane` if given.
+    fn general_with(
+        a: &Curve,
+        b: &Curve,
+        (t0, t1): (f64, f64),
+        (s0, s1): (f64, f64),
+        plane: Option<Vec3>,
+    ) -> CurveIntersection {
         Pair {
             a,
             b,
@@ -747,9 +892,17 @@ mod tests {
             s0,
             s1,
             tol: TOL,
+            plane,
         }
         .general()
         .expect("converges")
+    }
+
+    /// The general way in the plane of `frame()` (a line by the signed distance) and in space agree; returns the first.
+    fn agree_in_plane(a: &Curve, b: &Curve, ta: (f64, f64), sb: (f64, f64)) -> CurveIntersection {
+        let in_plane = general_with(a, b, ta, sb, Some(frame().z()));
+        same_within_tolerance(a, &general(a, b, ta, sb), &in_plane);
+        in_plane
     }
 
     /// The closed form and the general way agree: the same points within the tolerance with the same contact, and
@@ -940,6 +1093,38 @@ mod tests {
         let touch = agree(&a, &lifted, (0.0, TAU), (-PI, PI));
         assert_eq!(touch.points.len(), 1, "{touch:?}");
         assert_eq!(touch.points[0].contact, Contact::Tangential);
+    }
+
+    #[test]
+    fn in_their_plane_a_line_meets_an_ellipse_as_in_space() {
+        let e = ellipse(1.0, 2.0, 3.0, 1.0);
+        let full = (0.0, TAU);
+        let along = |y: f64| line(at(-50.0, y), dir(1.0, 0.0));
+        let crossing = agree_in_plane(&along(2.5), &e, (0.0, 100.0), full);
+        assert_eq!(crossing.points.len(), 2);
+        assert!(crossing.points.iter().all(|p| p.contact == Contact::Transversal));
+        let touching = agree_in_plane(&along(3.0 + 0.5 * TOL), &e, (0.0, 100.0), full);
+        assert_eq!(touching.points.len(), 1);
+        assert_eq!(touching.points[0].contact, Contact::Tangential);
+        assert!(agree_in_plane(&along(3.1), &e, (0.0, 100.0), full).points.is_empty());
+        // Ending inside the ellipse, the line crosses it once; through the ellipse's own end, it meets it there.
+        assert_eq!(agree_in_plane(&along(2.5), &e, (0.0, 51.0), full).points.len(), 1);
+        let oblique = line(at(-5.0, -3.0), dir(3.0, 2.0));
+        assert_eq!(agree_in_plane(&oblique, &e, (0.0, 12.0), (0.1, 4.0)).points.len(), 1);
+    }
+
+    #[test]
+    fn in_their_plane_a_line_finds_a_shallow_cut_where_the_curves_come_closest() {
+        // Below the top of the circle by half the tolerance, the line crosses it twice closer together than two start
+        // values of the circle: by the signed distance one touch at the top, as the closed form says.
+        let c = circle(1.0, 2.0, 2.0);
+        let full = (0.0, TAU);
+        for y in [2.5, 4.0 + 0.5 * TOL, 4.0 - 0.5 * TOL, 4.1] {
+            let l = line(at(-5.0, y), dir(1.0, 0.0));
+            let closed = intersect(&l, &c, (0.0, 12.0), full);
+            let in_plane = general_with(&l, &c, (0.0, 12.0), full, Some(frame().z()));
+            same_within_tolerance(&l, &closed, &in_plane);
+        }
     }
 
     #[test]

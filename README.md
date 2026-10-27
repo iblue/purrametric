@@ -129,7 +129,10 @@ cargo test --workspace
 cargo run -p pm-testing                     # alle Part-Tests: Urteil, Laufzeit, Fehlschläge und Änderungen
 cargo run -p pm-testing -- extrude/blind    # nur die Tests, deren Name so beginnt
 cargo run -p pm-testing -- approve          # schreibt die Snapshots der geänderten Tests (nie die gescheiterten)
+cargo run -p pm-testing -- approve <name>…  # auch die genannten, die nur an Zählern über der Toleranz scheitern
 ```
+
+Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
 

@@ -361,7 +361,8 @@ pub trait GeometricAlgorithmsPCurve {
     /// Intersects the curve over [t0, t1] with `other` over [s0, s1] in the parameter plane, as
     /// [`GeometricAlgorithmsCurve::intersect_curve`] does in space: both curves are carried onto the plane z = 0, where
     /// (u, v) are (x, y), and intersected there; the positions of the result are (u, v, 0). `tol` is a distance in the
-    /// parameter plane, converted by the caller.
+    /// parameter plane, converted by the caller. Lying in one plane, a line against a curve without a closed form is
+    /// intersected by the signed distance of the curve from the line, without projections onto the curve.
     ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsPCurve::on`] (a line has a direction of length 1) and for
@@ -528,7 +529,8 @@ impl GeometricAlgorithmsPCurve for PCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
-        create::on(self, &plane).intersect_curve(&create::on(other, &plane), t0, t1, s0, s1, tol)
+        let (a, b) = (create::on(self, &plane), create::on(other, &plane));
+        curve_curve::intersect_curve_in_plane(&a, &b, (t0, t1), (s0, s1), tol, Vec3::Z)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

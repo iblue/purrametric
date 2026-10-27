@@ -67,6 +67,9 @@ pub struct TestFailure {
     pub reason: String,
     /// The place of the violation, where it has one.
     pub position: Option<[f64; 3]>,
+    /// True if the check is a counter above its tolerance: more work than the snapshot, which its author may approve
+    /// as intended (e.g. a cheaper step taken more often in place of a costly one), unlike every other check.
+    pub counter: bool,
 }
 
 /// The time of one feature in a run.

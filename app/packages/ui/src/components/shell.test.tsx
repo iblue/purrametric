@@ -703,7 +703,9 @@ function partTest(test: string, verdict: PartTestResult['verdict']): PartTestRes
     description: `the test ${test}`,
     verdict,
     failures:
-      verdict === 'failed' ? [{ reason: 'Extrude 1 fails with Parameter.LengthNotPositive', position: null }] : [],
+      verdict === 'failed'
+        ? [{ reason: 'Extrude 1 fails with Parameter.LengthNotPositive', position: null, counter: false }]
+        : [],
     changes: [],
     times: [{ feature: 'Extrude 1', time: 0.25 }],
     snapshot: {

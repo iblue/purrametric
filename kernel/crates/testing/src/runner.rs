@@ -273,15 +273,22 @@ impl TestRunner {
         Ok(self.run(&test))
     }
 
-    /// Writes the snapshot of every result that changed and passed every check. A failed result is never approved:
-    /// if a hard expectation is wrong, the test is changed, not the snapshot. Returns the number written.
+    /// Writes the snapshot of every result that changed and passed every check, and with `named` (the tests were
+    /// named one by one) also of every result that failed only by counters above their tolerance: more work that its
+    /// author approves as intended. Otherwise a failed result is never approved: if a hard expectation is wrong, the
+    /// test is changed, not the snapshot. Returns the number written.
     ///
     /// # Errors
     /// The error of the file system for the first snapshot that cannot be written.
-    pub fn approve(&self, results: &[PartTestResult]) -> std::io::Result<usize> {
+    pub fn approve(&self, results: &[PartTestResult], named: bool) -> std::io::Result<usize> {
         let mut written = 0;
         for result in results {
-            if let (Verdict::Changed, Some(snapshot)) = (result.verdict, &result.snapshot) {
+            let approvable = match result.verdict {
+                Verdict::Changed => true,
+                Verdict::Failed => named && result.failures.iter().all(|f| f.counter),
+                Verdict::Unchanged => false,
+            };
+            if let (true, Some(snapshot)) = (approvable, &result.snapshot) {
                 let path = self
                     .parts
                     .join(format!("{}{}", result.test, crate::test::SNAPSHOT_EXTENSION));
@@ -331,7 +338,11 @@ impl TestRunner {
 
 /// A failure without a place.
 fn failure(reason: String) -> TestFailure {
-    TestFailure { reason, position: None }
+    TestFailure {
+        reason,
+        position: None,
+        counter: false,
+    }
 }
 
 /// How the regeneration ended.
@@ -465,6 +476,7 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
                     Expectation::Centroid { .. } => Some(b.centroid),
                     _ => None,
                 },
+                counter: false,
             });
         }
     }
@@ -590,10 +602,13 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
             }
             let text = format!("{}: {name} {was} → {is}", f.feature);
             if is as f64 > was as f64 * (1.0 + COUNTER_TOLERANCE) && was > 0 {
-                failures.push(failure(format!(
-                    "{text}, more than {} % above the snapshot",
-                    COUNTER_TOLERANCE * 100.0
-                )));
+                failures.push(TestFailure {
+                    counter: true,
+                    ..failure(format!(
+                        "{text}, more than {} % above the snapshot",
+                        COUNTER_TOLERANCE * 100.0
+                    ))
+                });
             } else {
                 changes.push(text);
             }
@@ -638,6 +653,43 @@ mod tests {
     }
 
     #[test]
+    fn a_test_failed_only_by_its_counters_is_approved_when_named() {
+        let parts = std::env::temp_dir().join(format!("pm-testing-counters-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&parts);
+        fs::create_dir_all(&parts).expect("a temporary directory");
+        let runner = TestRunner::new(parts.clone());
+        let counter = TestFailure {
+            counter: true,
+            ..failure("Extrude 1: RootSteps 100 → 200, more than 10 % above the snapshot".to_string())
+        };
+        let result = |failures: Vec<TestFailure>| PartTestResult {
+            test: "t".to_string(),
+            description: String::new(),
+            verdict: Verdict::Failed,
+            failures,
+            changes: Vec::new(),
+            times: Vec::new(),
+            snapshot: Some(snapshot()),
+        };
+        let more_work = result(vec![counter.clone()]);
+        assert_eq!(
+            runner.approve(std::slice::from_ref(&more_work), false).expect("writes"),
+            0,
+            "not named"
+        );
+        let broken = result(vec![counter, failure("the body is not valid".to_string())]);
+        assert_eq!(
+            runner.approve(&[broken], true).expect("writes"),
+            0,
+            "another check fails"
+        );
+        assert!(!parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).exists());
+        assert_eq!(runner.approve(&[more_work], true).expect("writes"), 1);
+        assert!(parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).is_file());
+        fs::remove_dir_all(&parts).expect("removed");
+    }
+
+    #[test]
     fn a_test_is_created_from_a_part_with_the_proposed_expectations() {
         let parts = std::env::temp_dir().join(format!("pm-testing-create-{}", std::process::id()));
         let _ = fs::remove_dir_all(&parts);
@@ -661,7 +713,7 @@ mod tests {
         assert!(runner.create("copy", "", &content).is_err(), "no directory");
         assert!(runner.create("extrude/broken", "", "{}").is_err(), "refused");
         assert!(!parts.join("extrude/broken.part.json").exists());
-        assert_eq!(runner.approve(&[result]).expect("writes"), 1);
+        assert_eq!(runner.approve(&[result], false).expect("writes"), 1);
         assert_eq!(runner.run(test).verdict, Verdict::Unchanged);
         fs::remove_dir_all(&parts).expect("removes");
     }

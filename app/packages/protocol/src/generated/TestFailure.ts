@@ -11,4 +11,9 @@ reason: string,
 /**
  * The place of the violation, where it has one.
  */
-position: [number, number, number] | null, };
+position: [number, number, number] | null, 
+/**
+ * True if the check is a counter above its tolerance: more work than the snapshot, which its author may approve
+ * as intended (e.g. a cheaper step taken more often in place of a costly one), unlike every other check.
+ */
+counter: boolean, };

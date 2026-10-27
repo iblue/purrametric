@@ -8,7 +8,9 @@
 //! ```
 //!
 //! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
-//! its result, which the author checks; the new test is changed until it is approved. `run` writes one line per test with its verdict, name and time, and below it what failed and what changed; with
+//! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
+//! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
+//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what failed and what changed; with
 //! `--json` it writes the report as JSON instead, for the development server of the UI. It ends with status 1 if a
 //! test failed. Without `--parts` the tests are those of the repository.
 
@@ -163,7 +165,7 @@ fn main() -> ExitCode {
         print!("{}", text(&report));
     }
     if let Command::Approve = options.command {
-        match runner.approve(&report.tests) {
+        match runner.approve(&report.tests, !options.filters.is_empty()) {
             Ok(n) => eprintln!("{n} snapshots written"),
             Err(error) => {
                 eprintln!("cannot write a snapshot: {error}");
