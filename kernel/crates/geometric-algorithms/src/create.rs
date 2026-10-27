@@ -11,7 +11,7 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2,
     Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Surface, SurfaceCurve, SurfaceEval,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sin_cos};
 
 use crate::IntersectionError;
 
@@ -260,7 +260,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         return None;
     }
     let d = frame.local_vector(direction).xy();
-    (d.length() > 0.0).then(|| atan2(d.y, d.x))
+    (d.length() > 0.0).then(|| d.azimuth())
 }
 
 /// (u, v) on an analytic `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along
@@ -389,7 +389,7 @@ pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> 
     let across = |v: Vec3| Vec2::new(v.dot(f.x()), v.dot(f.y()));
     let (centre, a2, b2) = (across(e.origin() - f.origin()), across(a), across(b));
     let sense = a2.cross(b2).signum();
-    let phi = atan2(a2.y, a2.x);
+    let phi = a2.azimuth();
     let (sin, cos) = sin_cos(phi);
     let expected_b = Vec2::new(-sin, cos) * (sense * r);
     let off = centre.length() + (a2.length() - r).abs() + (b2 - expected_b).length();

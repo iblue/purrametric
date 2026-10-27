@@ -154,7 +154,7 @@ fn generators(
         let line = Curve::Line(Line::new(top, d));
         let local = f.local_vector(d).xy();
         let on_cone = Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(atan2(local.y, local.x), cone.apex_v()),
+            Vec2::new(local.azimuth(), cone.apex_v()),
             Vec2::Y,
         )));
         let on_other = other(&line)?;
@@ -323,7 +323,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     }
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
     let local = f.local_vector(w).xy();
-    let u0 = atan2(local.y, local.x);
+    let u0 = local.azimuth();
     let mut geometry = Geometry::default();
     let range = if torus.is_spindle() {
         (-torus.spindle_end(), torus.spindle_end(), false)
@@ -389,7 +389,7 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
         };
         let local = y.frame().local_vector(l.direction()).xy();
         Ok(Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(atan2(local.y, local.x), y.apex_v()),
+            Vec2::new(local.azimuth(), y.apex_v()),
             Vec2::Y,
         ))))
     };
