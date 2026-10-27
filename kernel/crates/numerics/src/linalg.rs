@@ -393,9 +393,12 @@ fn apply_reflection(r: &mut Matrix, k: usize, column: usize, tau: f64, target: u
     }
 }
 
-/// The Cholesky decomposition A = L·Lᵀ.
+/// The Cholesky decomposition A = L·Lᵀ, with L lower triangular and stored within the envelope of A: row i of L from
+/// its first nonzero column of A to the diagonal, where alone L can be nonzero.
 ///
-/// Invariant: `l` is lower triangular with a positive diagonal. Established by [`Matrix::cholesky`].
+/// Invariant: for an n×n matrix A, `first` has n entries and `start` n + 1; per row i, `first[i]` ≤ i, `start[0]` = 0
+/// and `start[i + 1]` − `start[i]` = i + 1 − `first[i]` (the entries of row i from column `first[i]` to the diagonal),
+/// `values` has `start[n]` entries, and the diagonal entry L(i, i) is positive. Established by [`Matrix::cholesky`].
 #[derive(Clone, Debug)]
 pub struct Cholesky {
     /// Per row the first column of the envelope.
