@@ -40,6 +40,16 @@ pub trait AnalysisFaceRef {
     /// # Cost
     /// O(lanes of the face) for the range, O(1) for the box of an analytic surface.
     fn bounding_box(self, frame: &Transform) -> Box3;
+
+    /// The mesh of the face at `quality`, as [`Tessellation`] meshes it among all faces of the world, e.g. to inspect
+    /// the mesh of one face without meshing the others.
+    ///
+    /// # Preconditions
+    /// As for [`Tessellation::new`]: the loops of the face are closed.
+    ///
+    /// # Cost
+    /// The tessellation of the face: O(points · log points).
+    fn mesh(self, quality: MeshQuality) -> FaceMesh;
 }
 
 /// The extension of [`EdgeRef`].
@@ -59,6 +69,15 @@ pub trait AnalysisEdgeRef {
     /// # Cost
     /// O(points) evaluations.
     fn polyline(self, chord: f64) -> Vec<Vec3>;
+
+    /// The parameters, ascending from t0 to t1, at which the meshes of its faces at `quality` sample the edge, so
+    /// that the meshes meet at it. A face whose loops lie closer to each other than the chord samples its boundary
+    /// finer.
+    ///
+    /// # Cost
+    /// O(samples) evaluations, and per vertex and other edge there a projection per sample up to the first one off
+    /// it.
+    fn samples(self, quality: MeshQuality) -> Vec<f64>;
 }
 
 /// The extension of [`VertexRef`].
@@ -133,6 +152,10 @@ impl AnalysisFaceRef for FaceRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
         self.surface().bounding_box(self.uv_box()).transformed(frame)
     }
+
+    fn mesh(self, quality: MeshQuality) -> FaceMesh {
+        tessellate::tessellate(self, quality)
+    }
 }
 
 impl AnalysisEdgeRef for EdgeRef<'_> {
@@ -142,6 +165,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn polyline(self, chord: f64) -> Vec<Vec3> {
         self.curve().polyline(self.t0(), self.t1(), chord, None)
+    }
+
+    fn samples(self, quality: MeshQuality) -> Vec<f64> {
+        tessellate::edge_samples(self, quality.chord(), quality.angle())
     }
 }
 

@@ -569,6 +569,14 @@ const DEBUG_COMMANDS: readonly Command[] = [
     run: ({ debug }) => void debug?.debugger.actions.stepOut(),
   }),
   command({
+    id: 'xray',
+    icon: 'xray',
+    label: 'command.xray',
+    tip: 'tip.xray',
+    active: ({ uiState }) => uiState.xrayOpen,
+    run: ({ ui, uiState }) => ui.setState({ xrayOpen: !uiState.xrayOpen }),
+  }),
+  command({
     id: 'debug.hideModel',
     icon: 'hide',
     label: 'command.debugHideModel',
@@ -670,6 +678,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tests.save',
     'tests.approve',
   ],
+  evaluate: ['xray'],
   features: ['sketch', SEPARATOR, 'extrude', 'cut', 'boolean', 'fillet'],
   sketch: [
     'finishSketch',

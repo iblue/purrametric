@@ -167,8 +167,13 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
       }
     });
     layers.push(layerOf(v, ownMeshes, ownPolylines));
-    meshes.push(...ownMeshes);
-    polylines.push(...ownPolylines);
+    // Appended one by one: a value can have more shapes (e.g. the sides of a large mesh) than a call takes arguments.
+    for (const mesh of ownMeshes) {
+      meshes.push(mesh);
+    }
+    for (const polyline of ownPolylines) {
+      polylines.push(polyline);
+    }
   });
   return { layers, meshes, polylines, points, frames, arrows, bounds: bounds.build() };
 }

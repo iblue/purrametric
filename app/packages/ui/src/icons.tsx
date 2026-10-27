@@ -26,6 +26,7 @@ const BODIES = {
   extrude: `<path d="M5 15l7 3 7-3-7-3z" fill="${A}" fill-opacity=".25"/><path d="M5 15V8l7-3 7 3v7M12 12V5M12 18v-6"/><path d="M12 5V1.5M10.5 3L12 1.5 13.5 3" stroke="${A}"/>`,
   cut: `<path d="M4 8l8-4 8 4v9l-8 4-8-4z"/><path d="M9 9.5l3-1.5 3 1.5v5l-3 1.5-3-1.5z" fill="${A}" fill-opacity=".3" stroke="${A}"/>`,
   boolean: `<rect x="3" y="7" width="11" height="11"/><circle cx="15" cy="10" r="6" fill="${A}" fill-opacity=".3" stroke="${A}"/>`,
+  xray: `<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8M4 16l8-4 8 4" stroke="${A}" stroke-dasharray="2 1.5"/>`,
   fillet: `<path d="M4 20V10a6 6 0 016-6h10"/><path d="M4 4h6M4 4v6" stroke-dasharray="1.5 2"/><path d="M4 10a6 6 0 016-6" stroke="${A}" stroke-width="2.2"/>`,
   line: `<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.6" fill="currentColor"/><circle cx="19" cy="5" r="1.6" fill="currentColor"/>`,
   rect: `<rect x="4" y="6" width="16" height="12"/><circle cx="4" cy="6" r="1.5" fill="currentColor"/><circle cx="20" cy="18" r="1.5" fill="currentColor"/>`,

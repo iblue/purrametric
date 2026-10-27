@@ -19,18 +19,17 @@ fn assert_range(t0: f64, t1: f64) {
     );
 }
 
-/// A curve over [t0, t1], drawn as a polyline through points of the curve, on request also with those points.
+/// A curve over [t0, t1], drawn as a polyline through points of the curve.
 ///
 /// Invariant: t0 ≤ t1, both finite. Established by [`TracedCurve::new`].
 ///
 /// # Cost
-/// The curve (cheap to clone, see [`Curve`]), two numbers and a flag.
+/// The curve (cheap to clone, see [`Curve`]) and two numbers.
 #[derive(Clone, Debug)]
 pub struct TracedCurve {
     curve: Curve,
     t0: f64,
     t1: f64,
-    points: bool,
 }
 
 impl TracedCurve {
@@ -40,18 +39,7 @@ impl TracedCurve {
     /// t0 ≤ t1, both finite.
     pub fn new(curve: Curve, t0: f64, t1: f64) -> TracedCurve {
         assert_range(t0, t1);
-        TracedCurve {
-            curve,
-            t0,
-            t1,
-            points: false,
-        }
-    }
-
-    /// The same value, also drawing the points of the polyline, e.g. so that an inspector shows how an edge is
-    /// sampled.
-    pub fn with_points(self) -> TracedCurve {
-        TracedCurve { points: true, ..self }
+        TracedCurve { curve, t0, t1 }
     }
 }
 
@@ -60,17 +48,13 @@ impl TraceValue for TracedCurve {
         format!("{} over [{}, {}]", self.curve, self.t0, self.t1)
     }
 
-    /// The polyline of [`GeometricAlgorithmsCurve::sample`] with the chord and the angle of the canvas, and its points
-    /// if asked for.
+    /// The polyline of [`GeometricAlgorithmsCurve::sample`] with the chord and the angle of the canvas.
     fn render(&self, canvas: &mut TraceCanvas) {
         let xyz = Vec3::flatten(
             self.curve
                 .polyline(self.t0, self.t1, canvas.chord(), Some(canvas.angle())),
         );
         canvas.polyline(&xyz);
-        if self.points {
-            canvas.points(&xyz);
-        }
     }
 }
 
@@ -158,17 +142,6 @@ mod tests {
         assert_eq!(xyz.len(), ts.len() * 3);
         let last = circle.eval(TAU / 4.0);
         assert_eq!(&xyz[xyz.len() - 3..], &<[f64; 3]>::from(last));
-    }
-
-    #[test]
-    fn a_curve_with_points_draws_the_points_of_its_polyline_too() {
-        let circle = Curve::Circle(Circle::new(frame(), 5.0));
-        let plain = TracedCurve::new(circle.clone(), 0.0, TAU / 4.0);
-        let xyz = polyline(&plain);
-        let rendered = RenderedValue::of(&plain.with_points(), CHORD, ANGLE);
-        assert_eq!(rendered.shapes.len(), 2);
-        assert!(rendered.shapes[0].shape.same_as(&TraceShape::Polyline(xyz.clone())));
-        assert!(rendered.shapes[1].shape.same_as(&TraceShape::Points(xyz)));
     }
 
     #[test]

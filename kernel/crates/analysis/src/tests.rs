@@ -600,14 +600,22 @@ fn a_world_draws_the_edges_and_vertices_no_face_bounds_yet() {
 }
 
 #[test]
-fn the_tessellation_of_a_face_draws_its_triangles_and_every_side_once() {
+fn the_mesh_of_a_face_draws_its_triangles_every_side_once_and_its_points() {
     let mut world = World::new();
     let a = square(&mut world, 1.0, Facing::Outward);
-    let value = TracedTessellation::new(world.clone(), a);
-    let shapes = drawn(&value);
     name_all(&mut world);
-    let mesh = Tessellation::new(&world, quality()).face(a).expect("a mesh").clone();
-    // The triangles as the model view tessellates the face.
+    let mesh = world.face(a).mesh(quality());
+    let value = TracedTessellation::new(mesh.clone());
+    assert_eq!(
+        value.describe(),
+        format!(
+            "the mesh of {a:?}: {} points, {} triangles",
+            mesh.points.len(),
+            mesh.triangles.len() / 3
+        )
+    );
+    let shapes = drawn(&value);
+    assert_eq!(shapes.len(), 3);
     let (_, _, indices) = triangles(&shapes[0]);
     assert_eq!(indices, mesh.triangles.as_slice());
     // Euler for a disc of triangles: sides = points + triangles - 1.
@@ -615,7 +623,40 @@ fn the_tessellation_of_a_face_draws_its_triangles_and_every_side_once() {
         panic!("the sides as segments");
     };
     assert_eq!(xyz.len() / 6, mesh.points.len() + mesh.triangles.len() / 3 - 1);
+    let TraceShape::Points(xyz) = &shapes[2].shape else {
+        panic!("the points");
+    };
+    assert_eq!(xyz.len() / 3, mesh.points.len());
     assert!(shapes.iter().all(|s| s.object.is_some_and(|o| o.index == a.index())));
+}
+
+#[test]
+fn the_mesh_of_one_face_is_its_mesh_among_all_faces() {
+    let mut world = World::new();
+    let a = square(&mut world, 1.0, Facing::Outward);
+    let b = mantle(&mut world, 0.0);
+    name_all(&mut world);
+    let all = Tessellation::new(&world, quality());
+    for f in [a, b] {
+        assert_eq!(&world.face(f).mesh(quality()), all.face(f).expect("a mesh").as_ref());
+    }
+}
+
+#[test]
+fn the_samples_of_an_edge_are_the_points_of_its_faces_meshes_on_it() {
+    let mut world = World::new();
+    let a = mantle(&mut world, 0.0);
+    name_all(&mut world);
+    let mesh = world.face(a).mesh(quality());
+    for edge in &mesh.edges {
+        let samples = world.edge(edge.edge).samples(quality());
+        // A lane over the line where the mesh of the mantle closes passes both copies of the point there.
+        let seam = usize::from(edge.indices.len() == samples.len() + 1);
+        assert_eq!(edge.indices.len(), samples.len() + seam, "{:?}", edge.edge);
+        assert!(samples.is_sorted());
+        let e = world.edge(edge.edge);
+        assert_eq!((samples[0], samples[samples.len() - 1]), (e.t0(), e.t1()));
+    }
 }
 
 #[test]

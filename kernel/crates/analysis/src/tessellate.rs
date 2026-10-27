@@ -119,6 +119,17 @@ struct LanePoints<'w> {
     ts: Vec<f64>,
 }
 
+/// The parameters at which the faces of `edge` sample it (step 1): chords deviating at most `chord`, tangents at most
+/// `angle` apart, ascending from t0 to t1, without the samples next to a vertex that lie on another edge there.
+///
+/// # Cost
+/// O(samples) evaluations, plus the projections of [`without_corner_samples`].
+pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64) -> Vec<f64> {
+    let mut ts = edge.curve().sample(edge.t0(), edge.t1(), chord, Some(angle));
+    without_corner_samples(edge, &mut ts);
+    ts
+}
+
 /// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex, within the sum
 /// of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two edges touch at a vertex, the
 /// face between them has no width there, and a sample a hair from the vertex (e.g. where the sampling breaks a circle
@@ -257,9 +268,7 @@ impl<'w> PlaneRegion<'w> {
             }
             let mut indices = Vec::new();
             for lane in in_order {
-                let e = lane.edge();
-                let mut ts = e.curve().sample(e.t0(), e.t1(), boundary_chord, Some(quality.angle()));
-                without_corner_samples(e, &mut ts);
+                let mut ts = edge_samples(lane.edge(), boundary_chord, quality.angle());
                 let (s, t) = lane.uv_range();
                 if s > t {
                     ts.reverse();

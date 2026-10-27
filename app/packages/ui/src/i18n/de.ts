@@ -14,6 +14,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'tab.features': 'Features',
   'tab.sketch': 'Skizze',
+  'tab.evaluate': 'Auswerten',
   'tab.debug': 'Debug',
   'left.tree': 'Feature-Baum',
   'left.pm': 'Eigenschaften',
@@ -56,6 +57,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.extrude': 'Extrusion',
   'command.cut': 'Schnitt',
   'command.fillet': 'Verrundung',
+  'command.xray': 'Röntgenblick',
   'command.boolean': 'Boolean',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
@@ -98,6 +100,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.extrude': 'Bereiche einer Skizze zu einem Körper extrudieren.',
   'tip.cut': 'Material entfernen, indem Bereiche einer Skizze extrudiert werden.',
   'tip.fillet': 'Kanten mit einem Radius verrunden.',
+  'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
@@ -300,6 +303,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.draw': 'In der 3D-Ansicht zeichnen',
   'debug.undraw': 'Nicht mehr zeichnen',
   'debug.drawn': 'Gezeichnet',
+  'xray.title': 'Röntgenblick',
+  'xray.fields': 'Daten des Kernels',
+  'xray.hint':
+    'Eine Fläche, eine Kante oder einen Punkt anklicken. Die 3D-Ansicht zeigt das Netz: die Dreiecke, ihre Seiten und Punkte, bei einer Kante ihre Abtastung.',
   'debug.inspector': 'Inspector',
   'debug.inspectHint':
     'Eine Face, eine Edge oder einen Vertex des Modells wählen, um zu sehen, was der Kernel darüber weiß.',

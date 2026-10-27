@@ -815,15 +815,28 @@ fn an_object_of_the_main_view_is_inspected_with_its_fields_and_its_tessellation(
     assert_eq!(of_face.object.kind, DebugObjectKind::Face);
     assert_eq!(field(&of_face, "surface"), "plane");
     assert!(field(&of_face, "body").contains("Solid"));
-    // The triangles of the tessellation, as the main view meshes the face, and their sides.
+    // The triangles of the tessellation, as the main view meshes the face, their sides and their points; a planar
+    // rectangle needs no point inside, so its triangles fan between its corners.
     let geometries: Vec<&DebugGeometry> = of_face.drawing.shapes.iter().map(|s| &s.geometry).collect();
     assert!(matches!(
         geometries[..],
-        [DebugGeometry::Triangles { .. }, DebugGeometry::Segments { .. }]
+        [
+            DebugGeometry::Triangles { .. },
+            DebugGeometry::Segments { .. },
+            DebugGeometry::Points { .. }
+        ]
     ));
+    let count =
+        |inspection: &DebugInspection, label: &str| -> usize { field(inspection, label).parse().expect("a count") };
+    assert_eq!(count(&of_face, "mesh points"), 4);
+    assert_eq!(count(&of_face, "mesh points on the boundary"), 4);
+    assert_eq!(count(&of_face, "mesh triangles"), 2);
+    assert_eq!(field(&of_face, "mesh quality"), "chord 0.01 mm, angle 0.2 rad");
     let of_edge = inspected(&mut ui, face.edges[0].edge);
     assert_eq!(of_edge.object.kind, DebugObjectKind::Edge);
     assert!(field(&of_edge, "curve").starts_with("line"));
+    // A line is sampled at its ends.
+    assert_eq!(count(&of_edge, "mesh samples"), 2);
     let geometries: Vec<&DebugGeometry> = of_edge.drawing.shapes.iter().map(|s| &s.geometry).collect();
     assert!(matches!(
         geometries[..],
@@ -832,6 +845,8 @@ fn an_object_of_the_main_view_is_inspected_with_its_fields_and_its_tessellation(
     let of_vertex = inspected(&mut ui, face.vertices[0].vertex);
     assert_eq!(of_vertex.object.kind, DebugObjectKind::Vertex);
     assert!(field(&of_vertex, "point").starts_with('('));
+    // A corner of the block: three edges and three faces.
+    assert_eq!(field(&of_vertex, "faces").split(", ").count(), 3);
     // A region is no object of the world, and a number the session never gave names nothing.
     assert_eq!(
         ui.refused(RequestBody::Inspect { object: region }),

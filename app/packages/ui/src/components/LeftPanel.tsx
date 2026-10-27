@@ -1,6 +1,7 @@
 // The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a page
 // or a sketch opens, or a command of the sketch asks for a value, the tree when the user is back in the model. On the
-// Debug tab of the command toolbar it shows the debugger and the part tests under tabs instead.
+// Debug tab of the command toolbar it shows the debugger and the part tests under tabs instead, on the Evaluate tab the
+// X-Ray while it is open.
 import { useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
@@ -10,6 +11,7 @@ import { FeatureTree } from './FeatureTree';
 import { PartTestsPanel } from './PartTestsPanel';
 import { panelStyle } from './panel-style';
 import { FeatureSettings } from './FeatureSettings';
+import { XRayPanel } from './XRayPanel';
 
 type LeftTab = 'tree' | 'pm';
 
@@ -63,12 +65,13 @@ export function LeftPanel() {
   const tab: LeftTab = choice?.inModel === inModel && choice.asking === asking ? choice.tab : inModel ? 'tree' : 'pm';
   const setTab = (chosen: LeftTab) => setChoice({ inModel, asking, tab: chosen });
   const debugging = useUi((state) => state.commandTab === 'debug');
+  const xray = useUi((state) => state.commandTab === 'evaluate' && state.xrayOpen);
   const width = useUi((state) => state.panels.leftWidth);
   const style = panelStyle('--left-width', width);
-  if (debugging) {
+  if (debugging || xray) {
     return (
       <aside className="left" style={style}>
-        <DebugColumn />
+        {debugging ? <DebugColumn /> : <XRayPanel />}
       </aside>
     );
   }

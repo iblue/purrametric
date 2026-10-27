@@ -1,4 +1,4 @@
-//! The values of trace events that numerics records: points and vectors.
+//! The values of trace events that numerics records: points, polylines and vectors.
 
 use pm_trace::{TraceCanvas, TraceValue};
 
@@ -25,6 +25,33 @@ impl TraceValue for TracedPoints {
 
     fn render(&self, canvas: &mut TraceCanvas) {
         let xyz = Vec3::flatten(self.points.iter().copied());
+        canvas.points(&xyz);
+    }
+}
+
+/// A polyline as the value of a trace event, drawn as its segments and its points, e.g. the samples of an edge, so
+/// that both the chords and where they end are seen.
+#[derive(Clone, Debug, Default)]
+pub struct TracedPolyline {
+    /// The points of the polyline, in order.
+    pub points: Vec<Vec3>,
+}
+
+impl TracedPolyline {
+    /// The value for the polyline through these points.
+    pub fn new(points: Vec<Vec3>) -> TracedPolyline {
+        TracedPolyline { points }
+    }
+}
+
+impl TraceValue for TracedPolyline {
+    fn describe(&self) -> String {
+        format!("a polyline of {} points", self.points.len())
+    }
+
+    fn render(&self, canvas: &mut TraceCanvas) {
+        let xyz = Vec3::flatten(self.points.iter().copied());
+        canvas.polyline(&xyz);
         canvas.points(&xyz);
     }
 }
@@ -65,6 +92,19 @@ mod tests {
     use pm_trace::TraceShape;
 
     use super::*;
+
+    #[test]
+    fn a_polyline_draws_as_its_segments_and_its_points() {
+        let value = TracedPolyline::new(vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]);
+        assert_eq!(value.describe(), "a polyline of 2 points");
+        let mut canvas = TraceCanvas::new(0.01, 0.1);
+        value.render(&mut canvas);
+        let shapes = canvas.into_shapes();
+        let xyz = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        assert_eq!(shapes.len(), 2);
+        assert!(shapes[0].shape.same_as(&TraceShape::Polyline(xyz.clone())));
+        assert!(shapes[1].shape.same_as(&TraceShape::Points(xyz)));
+    }
 
     #[test]
     fn points_draw_as_points() {

@@ -1,5 +1,5 @@
-//! The values of trace events that need the tessellation: a rectangle of a surface, a world, and the tessellation of
-//! a face itself. A debugger draws them the same way, e.g. the world a feature is working on, halfway through an
+//! The values of trace events that need the tessellation: a rectangle of a surface, a world, and the mesh of a face
+//! itself. A debugger draws them the same way, e.g. the world a feature is working on, halfway through an
 //! operation.
 //!
 //! Deviation: [`TracedSurface`] lives here, not in the geometry. Drawing a surface meshes it with the refinement of
@@ -14,7 +14,7 @@ use pm_numerics::{Box2, Vec3};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{TraceCanvas, TraceObject, TraceValue};
 
-use crate::mesh::MeshQuality;
+use crate::mesh::{FaceMesh, MeshQuality};
 use crate::tessellate::{mesh_patch, tessellate};
 
 /// A rectangle of a surface in its parameter plane, drawn as a triangle mesh with the normals of the surface.
@@ -60,45 +60,41 @@ impl TraceValue for TracedSurface {
     }
 }
 
-/// The tessellation of a face, drawn as its triangles and their sides, so that the triangles themselves are seen, e.g.
-/// by an inspector of the face. The face is tessellated as the model view tessellates it with the same quality.
+/// The mesh of a face, drawn as its triangles, the sides of its triangles and its points, so that the triangles and
+/// where they meet are seen, e.g. by an inspector of the face.
 ///
-/// Invariant: `face` is a face of `world`. Established by [`TracedTessellation::new`].
+/// # Cost
+/// The mesh.
 #[derive(Clone, Debug)]
 pub struct TracedTessellation {
-    world: World,
-    face: FaceId,
+    mesh: FaceMesh,
 }
 
 impl TracedTessellation {
-    /// The value for the face `face` of `world`.
-    ///
-    /// # Preconditions
-    /// `face` is a face of `world`, which satisfies what the tessellation needs (closed loops).
-    pub fn new(world: World, face: FaceId) -> TracedTessellation {
-        assert!(
-            world.faces().try_get(face).is_some(),
-            "the face of a tessellation is a face of the world"
-        );
-        TracedTessellation { world, face }
+    /// The value for `mesh`, e.g. of [`AnalysisFaceRef::mesh`](crate::AnalysisFaceRef::mesh).
+    pub fn new(mesh: FaceMesh) -> TracedTessellation {
+        TracedTessellation { mesh }
     }
 }
 
 impl TraceValue for TracedTessellation {
     fn describe(&self) -> String {
-        "the tessellation of a face".to_string()
+        format!(
+            "the mesh of {:?}: {} points, {} triangles",
+            self.mesh.face,
+            self.mesh.points.len(),
+            self.mesh.triangles.len() / 3
+        )
     }
 
-    /// The triangles with the normals of the face, then every side of a triangle once, as segments.
+    /// The triangles with the normals of the face, then every side of a triangle once, as segments, then the points.
+    /// The mesh is drawn as it is, whatever the chord and the angle of the canvas.
     ///
     /// # Cost
-    /// The tessellation of the face, and O(t log t) for the t triangles to give a side shared by two triangles once.
+    /// O(t log t) for the t triangles to give a side shared by two triangles once.
     fn render(&self, canvas: &mut TraceCanvas) {
-        let mesh = tessellate(
-            self.world.face(self.face),
-            MeshQuality::new(canvas.chord(), canvas.angle()),
-        );
-        canvas.set_object(Some(TraceObject::from(self.face)));
+        let mesh = &self.mesh;
+        canvas.set_object(Some(TraceObject::from(mesh.face)));
         draw_mesh(canvas, &mesh.points, &mesh.normals, &mesh.triangles);
         let sides: BTreeSet<(u32, u32)> = mesh
             .triangles
@@ -116,6 +112,7 @@ impl TraceValue for TracedTessellation {
             })
             .collect();
         canvas.segments(&xyz);
+        canvas.points(&Vec3::flatten(mesh.points.iter().copied()));
         canvas.set_object(None);
     }
 }

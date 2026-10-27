@@ -36,8 +36,8 @@ pub struct DebugValue {
     pub names: Vec<DebugObjectName>,
 }
 
-/// What the kernel knows about an object of the model, for the inspector of the debug tools: its fields as the kernel
-/// writes them, and the object drawn with its tessellation.
+/// What the kernel knows about an object of the model, for the inspectors of the UI (X-Ray, the debug tools): its fields
+/// as the kernel writes them, with its tessellation, and the object drawn as the model view tessellates it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -46,8 +46,8 @@ pub struct DebugInspection {
     pub object: DebugObject,
     /// What the kernel knows about it, in the order the kernel lists it.
     pub fields: Vec<DebugField>,
-    /// The object drawn: a face as the triangles of its tessellation and their sides, an edge as the points and the
-    /// polyline it is drawn with, a vertex as its point.
+    /// The object drawn: a face as the triangles of its mesh, their sides and their points, an edge as the polyline
+    /// through the samples its faces mesh it with and those samples, a vertex as its point.
     pub drawing: DebugValue,
 }
 

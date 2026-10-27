@@ -20,7 +20,25 @@ import { Scene } from './scene';
 
 const FACE_3 = { kind: 'Face', index: 3 } as const;
 
+/**
+ * The sides of a mesh in a test of size: more than a function call takes as arguments in the engines (V8 takes about
+ * 120 000), as many as a face of a quarter of a million points has.
+ */
+const MANY_SIDES = 800_000;
+
 describe('assembleDebugGeometry', () => {
+  it('takes a value with more segments than a call takes arguments', () => {
+    const positions = new Float32Array(MANY_SIDES * 6);
+    for (let i = 0; i < MANY_SIDES; i++) {
+      positions[i * 6 + 3] = 1;
+    }
+    const debug = assembleDebugGeometry([
+      debugValue('the sides of a large mesh', [{ object: null, geometry: { type: 'segments', positions } }]),
+    ]);
+    expect(debug.polylines).toHaveLength(MANY_SIDES);
+    expect(debug.bounds).toEqual({ min: [0, 0, 0], max: [1, 0, 0] });
+  });
+
   it('keeps each shape with its value, its index and its object', () => {
     const debug = assembleDebugGeometry([
       debugValue('a curve', [

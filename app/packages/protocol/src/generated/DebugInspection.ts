@@ -4,8 +4,8 @@ import type { DebugObject } from "./DebugObject";
 import type { DebugValue } from "./DebugValue";
 
 /**
- * What the kernel knows about an object of the model, for the inspector of the debug tools: its fields as the kernel
- * writes them, and the object drawn with its tessellation.
+ * What the kernel knows about an object of the model, for the inspectors of the UI (X-Ray, the debug tools): its fields
+ * as the kernel writes them, with its tessellation, and the object drawn as the model view tessellates it.
  */
 export type DebugInspection = { 
 /**
@@ -17,7 +17,7 @@ object: DebugObject,
  */
 fields: Array<DebugField>, 
 /**
- * The object drawn: a face as the triangles of its tessellation and their sides, an edge as the points and the
- * polyline it is drawn with, a vertex as its point.
+ * The object drawn: a face as the triangles of its mesh, their sides and their points, an edge as the polyline
+ * through the samples its faces mesh it with and those samples, a vertex as its point.
  */
 drawing: DebugValue, };

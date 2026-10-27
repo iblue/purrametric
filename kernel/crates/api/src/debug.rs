@@ -16,11 +16,14 @@ pub use pm_topology::{
 };
 pub use pm_trace::{TopologyKind, TraceObject};
 
-use pm_analysis::{TracedSurface, TracedTessellation, TracedWorld};
+use std::collections::BTreeSet;
+
+use pm_analysis::prelude::*;
+use pm_analysis::{MeshQuality, TracedSurface, TracedTessellation, TracedWorld};
 use pm_arena::Id;
 use pm_geometric_algorithms::{TracedCurve, TracedPCurve};
 use pm_geometry::{CurveEval, Frame, PCurveEval, Plane, SurfaceEval};
-use pm_numerics::{Box2, TracedPoints, TracedVector, Vec2};
+use pm_numerics::{Box2, TracedPoints, TracedPolyline, TracedVector, Vec2};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::debug::{
     DebugField, DebugGeometry, DebugInspection, DebugObject, DebugObjectKind, DebugObjectName, DebugShape, DebugValue,
@@ -244,9 +247,11 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
     Some(Labelled::new(format!("{} {name}", object_text(object)), parts))
 }
 
-/// What the kernel knows about a face, an edge or a vertex of `world`, for the inspector of the debug tools: its fields
-/// as the kernel writes them (see [`inspection_fields`]), and the object drawn with its tessellation, the buffers
-/// pushed to `writer`. None for another kind of object or an ID without an object in the world.
+/// What the kernel knows about a face, an edge or a vertex of `world`, for the inspector: its fields as the kernel
+/// writes them (see [`inspection_fields`]) with the tessellation at the quality of the display, and the object drawn
+/// as the model view tessellates it, the buffers pushed to `writer`: a face as its mesh (triangles, their sides and
+/// their points), an edge as the polyline through the samples its faces mesh it with, a vertex as its point. None for
+/// another kind of object or an ID without an object in the world.
 ///
 /// # Preconditions
 /// A face of `world` satisfies what the tessellation needs (closed loops), as in every finished state.
@@ -255,29 +260,55 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 /// The tessellation of a face, or the sampling of an edge, at the quality of the display; O(lanes) of a face, O(edges)
 /// at a vertex for the fields.
 pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWriter) -> Option<DebugInspection> {
-    let (fields, drawing) = inspected(world, object)?;
+    let mut fields = Fields(inspection_fields(world, object)?);
+    let quality = MeshQuality::new(DISPLAY_CHORD, DISPLAY_ANGLE);
+    fields.add(
+        "mesh quality",
+        format!("chord {} mm, angle {} rad", quality.chord(), quality.angle()),
+    );
+    let drawing: Box<dyn TraceValue> = match object.kind {
+        TopologyKind::Face => {
+            let mesh = world.face(FaceId::from_index(object.index)).mesh(quality);
+            let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+            fields.add("mesh points", mesh.points.len().to_string());
+            fields.add("mesh points on the boundary", boundary.len().to_string());
+            fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
+            let uv = Box2::from_points(mesh.uvs.iter().copied());
+            fields.add(
+                "mesh uv",
+                format!("[{}, {}] x [{}, {}]", uv.min.x, uv.max.x, uv.min.y, uv.max.y),
+            );
+            Box::new(TracedTessellation::new(mesh))
+        }
+        TopologyKind::Edge => {
+            let edge = world.edge(EdgeId::from_index(object.index));
+            let samples = edge.samples(quality);
+            fields.add("mesh samples", samples.len().to_string());
+            let points = samples.iter().map(|&t| edge.curve().eval(t)).collect();
+            Box::new(TracedPolyline::new(points))
+        }
+        TopologyKind::Vertex => Box::new(TracedPoints::new(vec![
+            world.vertex(VertexId::from_index(object.index)).point(),
+        ])),
+        TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
+    };
     Some(DebugInspection {
         object: debug_object(object),
-        fields,
+        fields: fields.0,
         drawing: debug_value(&*drawing, writer),
     })
 }
 
 /// The fields of what the kernel knows about a face, an edge or a vertex of `world`, as the kernel writes them (IDs as
-/// `EdgeId(16)`, names as their text, geometry as its description and its data), without drawing it: e.g. for a bug
-/// report. None for another kind of object or an ID without an object in the world.
+/// `EdgeId(16)`, names as their text, geometry as its description and its data), without the tessellation: e.g. for a
+/// bug report. None for another kind of object or an ID without an object in the world.
 ///
 /// # Cost
-/// O(lanes) of a face, O(edges) at a vertex; an edge computes its length.
+/// O(lanes) of a face, O(edges and their faces) at a vertex; an edge computes its length.
 pub fn inspection_fields(world: &World, object: TraceObject) -> Option<Vec<DebugField>> {
-    inspected(world, object).map(|(fields, _)| fields)
-}
-
-/// The fields of an object and what draws it, which draws nothing until it is drawn.
-fn inspected(world: &World, object: TraceObject) -> Option<(Vec<DebugField>, Box<dyn TraceValue>)> {
     let index = object.index;
     let mut fields = Fields::default();
-    let drawing: Box<dyn TraceValue> = match object.kind {
+    match object.kind {
         TopologyKind::Face => {
             let id = FaceId::from_index(index);
             world.faces().try_get(id)?;
@@ -301,7 +332,6 @@ fn inspected(world: &World, object: TraceObject) -> Option<(Vec<DebugField>, Box
                     .collect();
                 fields.add(&format!("{:?}", lp.id()), lanes.join(", "));
             }
-            Box::new(TracedTessellation::new(world.clone(), id))
         }
         TopologyKind::Edge => {
             let id = EdgeId::from_index(index);
@@ -330,7 +360,6 @@ fn inspected(world: &World, object: TraceObject) -> Option<(Vec<DebugField>, Box
                     ),
                 );
             }
-            Box::new(TracedCurve::new(edge.curve().clone(), edge.t0(), edge.t1()).with_points())
         }
         TopologyKind::Vertex => {
             let id = VertexId::from_index(index);
@@ -343,11 +372,13 @@ fn inspected(world: &World, object: TraceObject) -> Option<(Vec<DebugField>, Box
             fields.add("tolerance", format!("{} (own: {:?})", vertex.tolerance(), vertex.tol()));
             let edges: Vec<String> = vertex.edges().map(|e| format!("{:?}", e.id())).collect();
             fields.add("edges", edges.join(", "));
-            Box::new(TracedPoints::new(vec![p]))
+            let faces: BTreeSet<FaceId> = vertex.edges().flat_map(|e| e.lanes().map(|l| l.face().id())).collect();
+            let faces: Vec<String> = faces.iter().map(|f| format!("{f:?}")).collect();
+            fields.add("faces", faces.join(", "));
         }
         TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
-    };
-    Some((fields.0, drawing))
+    }
+    Some(fields.0)
 }
 
 /// The fields of an inspection, in the order they are added.

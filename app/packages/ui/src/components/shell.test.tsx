@@ -84,6 +84,24 @@ describe('Shell', () => {
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 
+  it('opens the X-Ray on the Evaluate tab, which inspects the selected object until it closes', async () => {
+    const { app, transport } = renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
+    const xray = await screen.findByRole('button', { name: t('command.xray') });
+    fireEvent.click(xray);
+    expect(await screen.findByText(t('xray.fields'))).toBeDefined();
+    expect(screen.getByText(t('xray.hint'))).toBeDefined();
+    act(() => app.actions.select([13]));
+    expect(await screen.findByText('plane')).toBeDefined();
+    expect(transport.requestsOf('inspect')).toEqual([{ type: 'inspect', object: 13 }]);
+    expect(app.store.getState().inspection?.value.drawing.description).toBe('the tessellation of a face');
+    fireEvent.click(xray);
+    await waitFor(() => expect(screen.queryByText(t('xray.fields'))).toBeNull());
+    expect(app.store.getState().inspection).toBeNull();
+    expect(await row(feature('Extrude', 1))).toBeDefined();
+  });
+
   it('marks a failed feature with the text of its error', async () => {
     renderShell();
     const failed = await row(feature('Extrude', 1));
@@ -826,6 +844,7 @@ describe('Shell after a reload', () => {
       originShown: false,
       commandTab: 'features',
       debugColumn: 'debugger',
+      xrayOpen: false,
       activeField: 'regions',
       held: {
         mode: {
@@ -879,6 +898,7 @@ describe('Shell after a reload', () => {
       originShown: true,
       commandTab: 'sketch',
       debugColumn: 'debugger',
+      xrayOpen: false,
       activeField: null,
       held: {
         mode: { kind: 'sketch', feature: 10 },

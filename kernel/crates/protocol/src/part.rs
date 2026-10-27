@@ -114,7 +114,7 @@ pub enum RequestBody {
         picks: Vec<NameId>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
-    /// a vertex), for the inspector of the debug tools.
+    /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
     Inspect {
         /// The object.
         object: NameId,
