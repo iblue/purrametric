@@ -9,4 +9,5 @@ mod part21;
 mod step;
 
 pub use part21::{Instance, Parameter, Part21, SyntaxError};
+pub use pm_operations::ImportCell;
 pub use step::{StepError, read_step};

@@ -6,7 +6,8 @@
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3, cos_sin_derivative, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2, Vec3,
+    cos_sin_derivative, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -204,6 +205,21 @@ impl Frame {
         let d = p - self.origin;
         Vec2::new(d.dot(self.radial(angle)), d.dot(self.z))
     }
+
+    /// True if `other` is the same coordinate system within the resolutions: the origins at most
+    /// [`LINEAR_RESOLUTION`] apart, every axis within [`ANGULAR_RESOLUTION`] of the other's (the distance of unit
+    /// vectors, the angle between them for small angles), and both mirrored or both not. E.g. a placement that maps
+    /// one frame onto the other moves nothing.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn coincides(&self, other: &Frame) -> bool {
+        self.origin.dist(other.origin) <= LINEAR_RESOLUTION
+            && self.x.dist(other.x) <= ANGULAR_RESOLUTION
+            && self.y.dist(other.y) <= ANGULAR_RESOLUTION
+            && self.z.dist(other.z) <= ANGULAR_RESOLUTION
+            && self.mirrored == other.mirrored
+    }
 }
 
 /// A coordinate system in the parameter plane: an origin and two unit axes, y = x turned by +90° or −90°, so that a
@@ -313,6 +329,34 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.dist(b) <= 1e-12
+    }
+
+    #[test]
+    fn a_frame_coincides_with_itself_within_the_resolutions_and_not_with_a_moved_turned_or_mirrored_one() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        assert!(f.coincides(&f));
+        let nudged = f.transformed(&Transform::from_translation(Vec3::new(
+            0.5 * LINEAR_RESOLUTION,
+            0.0,
+            0.0,
+        )));
+        assert!(f.coincides(&nudged));
+        let moved = f.transformed(&Transform::from_translation(Vec3::new(
+            2.0 * LINEAR_RESOLUTION,
+            0.0,
+            0.0,
+        )));
+        assert!(!f.coincides(&moved));
+        let origin = f.origin();
+        let turn = |angle: f64| {
+            Transform::from_translation(-origin)
+                .then(&Transform::from_rotation(Vec3::Z, angle))
+                .then(&Transform::from_translation(origin))
+        };
+        assert!(f.coincides(&f.transformed(&turn(0.5 * ANGULAR_RESOLUTION))));
+        assert!(!f.coincides(&f.transformed(&turn(1e-6))));
+        let mirrored = Frame::from_axes(f.origin(), f.x(), f.y(), -f.z());
+        assert!(!f.coincides(&mirrored));
     }
 
     #[test]
