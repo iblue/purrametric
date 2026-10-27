@@ -917,6 +917,59 @@ describe('Shell after a reload', () => {
     expect(viewer.calls).not.toContain('lookAt');
     expect(viewer.cameraState).toEqual(camera);
   });
+  it('brings back the Evaluate tab', async () => {
+    const memory = tabStorage();
+    keepView(memory, {
+      camera: null,
+      basePlanesShown: true,
+      originShown: true,
+      commandTab: 'evaluate',
+      debugColumn: 'debugger',
+      xrayOpen: false,
+      activeField: null,
+      held: null,
+    });
+    const { app } = renderShell({ viewer: new ViewerDouble(), memory });
+    await waitFor(() => expect(app.store.getState().part).not.toBeNull());
+    expect(screen.getByRole('tab', { name: t('tab.evaluate') }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('brings back the Debug tab with the sketch that was open, and follows a sketch that closes', async () => {
+    const memory = tabStorage();
+    keepView(memory, {
+      camera: null,
+      basePlanesShown: true,
+      originShown: true,
+      commandTab: 'debug',
+      debugColumn: 'debugger',
+      xrayOpen: false,
+      activeField: null,
+      held: {
+        mode: { kind: 'sketch', feature: 10 },
+        selection: [],
+        nodes: [{ id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } }],
+      },
+    });
+    const { debug } = scriptedDebugger();
+    const { app } = renderShell({ viewer: new ViewerDouble(), memory, debugger: debug });
+    await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
+    expect(screen.getByRole('tab', { name: t('tab.debug') }).getAttribute('aria-selected')).toBe('true');
+    await act(() => app.actions.finishSketch());
+    expect(screen.getByRole('tab', { name: t('tab.features') }).getAttribute('aria-selected')).toBe('true');
+  });
+    expect(await act(() => first.app.actions.commitFeature())).toBe(false);
+    expect(first.transport.requestsOf('edit')).toEqual([]);
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    cleanup();
+    const second = renderShell({ viewer: new ViewerDouble(), memory });
+    await waitFor(() => expect(second.app.store.getState().mode.kind).toBe('editFeature'));
+    const shown = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    expect(shown instanceof HTMLSelectElement && shown.value).toBe('upToVertex');
+    expect(second.transport.requestsOf('preview')).toEqual([]);
+  });
 });
 
 describe('Shell with bug reports', () => {

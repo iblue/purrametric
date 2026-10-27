@@ -1,9 +1,9 @@
 // The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open; the
 // debug tab is there where a debugger of the kernel is.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { COMMAND_TABS, SEPARATOR } from '../commands/registry';
-import { useAppState, useUiContext } from '../context';
+import { useAppState, useUi, useUiContext } from '../context';
 import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { useCommandContext } from './use-commands';
@@ -20,9 +20,20 @@ export function CommandToolbar() {
   const { ui, debugger: debug } = useUiContext();
   const { t, uiState } = context;
   const sketching = useAppState((state) => state.mode.kind === 'sketch');
+  // The tab follows a sketch that opens or closes, but not the first render, which keeps the tab the page had before a
+  // reload, nor the sketch that opens again after it, which was open with that tab. The flag is read in the render in
+  // which the sketch opens, before the 3D view takes it as consumed.
+  const restoringSketch = useUi((state) => state.restoring?.sketch === true);
+  const sketchingBefore = useRef(sketching);
   useEffect(() => {
-    ui.setState({ commandTab: sketching ? 'sketch' : 'features' });
-  }, [sketching, ui]);
+    if (sketchingBefore.current === sketching) {
+      return;
+    }
+    sketchingBefore.current = sketching;
+    if (!restoringSketch) {
+      ui.setState({ commandTab: sketching ? 'sketch' : 'features' });
+    }
+  }, [sketching, restoringSketch, ui]);
   const tab = uiState.commandTab;
   return (
     <nav className="cmdmgr">
