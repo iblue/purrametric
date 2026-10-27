@@ -13,7 +13,7 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, sqrt,
+    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
@@ -564,16 +564,11 @@ impl Departure {
         )
     }
 
-    /// The angle from `self` to `other`, positive counterclockwise, in (−π, π].
-    fn angle_to(self, other: Departure) -> f64 {
-        atan2(self.tangent.cross(other.tangent), self.tangent.dot(other.tangent))
-    }
-
     /// True if the two leave along the same tangent within the tolerance (see the type).
     fn is_tangent_to(self, other: Departure) -> bool {
         let tol = self.across.max(other.across);
         let open = sqrt((self.curvature - other.curvature).abs() * tol / 2.0);
-        self.angle_to(other).abs() <= open.max(ANGULAR_RESOLUTION)
+        self.tangent.angle(other.tangent).abs() <= open.max(ANGULAR_RESOLUTION)
     }
 
     /// The angle from `self` to `other` counterclockwise, in [0, 2π). Tangent to `self` it is 0 if `other` bends at
@@ -583,7 +578,7 @@ impl Departure {
         if self.is_tangent_to(other) {
             return if other.curvature >= self.curvature { 0.0 } else { TAU };
         }
-        let angle = self.angle_to(other);
+        let angle = self.tangent.angle(other.tangent);
         if angle < 0.0 { angle + TAU } else { angle }
     }
 
