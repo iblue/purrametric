@@ -15,6 +15,7 @@
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]). Blends join with their feature.
 
+mod align;
 mod boolean;
 mod import;
 mod imprint;

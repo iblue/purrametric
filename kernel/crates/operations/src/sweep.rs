@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -18,6 +17,8 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 use pm_trace::{Module, Span, Trace};
+
+use crate::align::aligned;
 
 /// An end of the path of a sweep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -350,28 +351,12 @@ impl Sweep {
             facing
         };
         let surface = extruded.surface;
-        let loops = loops.into_iter().map(|pieces| aligned(&surface, pieces)).collect();
+        let loops = loops
+            .into_iter()
+            .map(|pieces| LoopSpec {
+                lanes: aligned(&surface, pieces, None),
+            })
+            .collect();
         world.add_face(self.shell, surface, facing, name, None, loops);
     }
-}
-
-/// The loop with the curves of its lanes aligned on `surface` so that they form a chain; each lane with the range
-/// [t0, t1] of its edge.
-pub(crate) fn aligned(surface: &Surface, pieces: Vec<(LaneSpec, f64, f64)>) -> LoopSpec {
-    let loop_pieces: Vec<LoopPiece> = pieces
-        .iter()
-        .map(|(spec, t0, t1)| LoopPiece {
-            pcurve: spec.pcurve.clone(),
-            t0: *t0,
-            t1: *t1,
-            reversed: spec.direction == Direction::Against,
-        })
-        .collect();
-    let curves = surface.align_loop(&loop_pieces);
-    let lanes = pieces
-        .into_iter()
-        .zip(curves)
-        .map(|((spec, _, _), pcurve)| LaneSpec { pcurve, ..spec })
-        .collect();
-    LoopSpec { lanes }
 }

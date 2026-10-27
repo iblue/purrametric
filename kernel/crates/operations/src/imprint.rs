@@ -11,11 +11,13 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
 use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
 use pm_trace::Module;
+
+use crate::align::aligned;
 
 /// A point to be grouped.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,28 +276,18 @@ impl Chain {
 /// lane begins where the one before ends and the first at `start` (where the chain attaches; where it lies if empty).
 /// Each creator of a curve in the parameter plane picks one of its representations, and a loop must form a chain.
 fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> Chain {
-    let (pu, pv) = world.face(face).surface().periods();
-    let shift = |from: Vec2, to: Vec2| {
-        Vec2::new(
-            pu.map_or(0.0, |p| p * periods_between(from.x, to.x, p)),
-            pv.map_or(0.0, |p| p * periods_between(from.y, to.y, p)),
-        )
-    };
-    let mut at = start;
-    let mut lanes = Vec::with_capacity(chain.lanes.len());
-    for lane in &chain.lanes {
-        let (a, b) = lane.range(world);
-        let d = at.map_or(Vec2::ZERO, |to| shift(lane.pcurve.eval(a), to));
-        let pcurve = if d == Vec2::ZERO {
-            lane.pcurve.clone()
-        } else {
-            lane.pcurve.shifted(d)
-        };
-        at = Some(pcurve.eval(b));
-        lanes.push(LaneSpec { pcurve, ..lane.clone() });
-    }
+    let first = &chain.lanes[0];
+    let anchor = start.unwrap_or_else(|| first.pcurve.eval(first.range(world).0));
+    let lanes = chain
+        .lanes
+        .iter()
+        .map(|lane| {
+            let e = world.edge(lane.edge);
+            (lane.clone(), e.t0(), e.t1())
+        })
+        .collect();
     Chain {
-        lanes,
+        lanes: aligned(world.face(face).surface(), lanes, Some(anchor)),
         closed: chain.closed,
     }
 }
@@ -326,7 +318,7 @@ fn align_loops(world: &mut World, face: FaceId) {
             })
             .collect();
         let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
-        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces)) {
+        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, None)) {
             if aligned != piece.pcurve {
                 world.lane_mut(id).set_pcurve(aligned);
             }

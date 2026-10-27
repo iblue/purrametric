@@ -11,10 +11,10 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, Surface};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::sweep::aligned;
+use crate::align::aligned;
 
 /// Solids as a file describes them, before they exist in a world. Edges and vertices are shared by index, so that two
 /// faces that meet at an edge refer to the same one.
@@ -165,7 +165,9 @@ pub(crate) fn import_solids(
                             };
                             pieces.push((lane, t0, t1));
                         }
-                        loops.push(aligned(&face.surface, pieces));
+                        loops.push(LoopSpec {
+                            lanes: aligned(&face.surface, pieces, None),
+                        });
                     }
                     let face_name = name(ImportCell::Face(face_index)).expect("an imported face is named");
                     world.add_face(shell, face.surface.clone(), face.facing, face_name, None, loops);
