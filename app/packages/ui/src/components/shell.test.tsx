@@ -154,6 +154,19 @@ describe('Shell', () => {
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
   });
 
+  it('takes a length on a feature page as an expression with units, as a dimension', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const length = await screen.findByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
+    fireEvent.change(length, { target: { value: '1in + 2' } });
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
+      extent: { type: 'oneSide', end: { type: 'blind', length: 27.4 } },
+    });
+    fireEvent.change(length, { target: { value: '1 apple' } });
+    expect(length.classList).toContain('invalid');
+  });
+
   it('changes the language', async () => {
     renderShell();
     await row(feature('Sketch', 1));

@@ -5,7 +5,7 @@ import type { AppState } from '@purrametric/store';
 
 import { useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { CheckField, NumberField, Section, SelectionBox } from './fields';
+import { CheckField, LengthField, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -94,10 +94,9 @@ function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
         // oxlint-disable-next-line react/no-array-index-key
         <Section key={index} title="fillet.set" icon="fillet">
           <SelectionBox field={setField(index)} spec={spec} change={change} />
-          <NumberField
+          <LengthField
             label="fillet.radius"
             value={set.radius}
-            unit="mm"
             change={(radius) => change(withSet(spec, index, { ...set, radius }))}
           />
           {spec.sets.length > 1 && (

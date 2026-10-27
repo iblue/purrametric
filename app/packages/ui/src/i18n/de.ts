@@ -261,7 +261,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'boolean.keepTools': 'Werkzeuge behalten',
 
   'unit.mm': 'mm',
-  'unit.degree': '°',
 
   'hint.model':
     'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, ' +

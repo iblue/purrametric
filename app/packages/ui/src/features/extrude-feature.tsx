@@ -7,7 +7,7 @@ import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametr
 
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { CheckField, ChoiceField, type ChoiceOption, NumberField, Section, SelectionBox } from './fields';
+import { CheckField, ChoiceField, type ChoiceOption, LengthField, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -310,10 +310,9 @@ function EndEditor({
         />
       )}
       {kind === 'blind' && end?.type === 'blind' && (
-        <NumberField
+        <LengthField
           label="extrude.length"
           value={end.length}
-          unit="mm"
           change={(length) => change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) })}
         />
       )}
@@ -349,10 +348,9 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
         />
         {(kind === 'blind' || kind === 'upToVertex') && <EndEditor {...props} slot="end" choosable={false} />}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
-          <NumberField
+          <LengthField
             label="extrude.totalLength"
             value={extent.length}
-            unit="mm"
             change={(length) => change({ ...spec, extent: { type: 'symmetric', length } })}
           />
         )}

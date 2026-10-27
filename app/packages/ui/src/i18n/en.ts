@@ -257,7 +257,6 @@ export const en = {
   'boolean.keepTools': 'Keep the tools',
 
   'unit.mm': 'mm',
-  'unit.degree': '°',
 
   'hint.model': 'Pick faces, edges or regions; choose a command. Middle mouse button: rotate, right: pan, wheel: zoom.',
   'hint.feature': 'Pick objects for the active field of the page; OK applies the feature.',
