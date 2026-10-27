@@ -2,7 +2,7 @@
 //! the polylines and the full check.
 
 use std::collections::BTreeSet;
-use std::f64::consts::{FRAC_PI_4, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
@@ -405,6 +405,11 @@ fn a_whole_sphere_and_a_cap() {
 
 /// A square of side 4 in the plane z = 0 as a sheet, with a circular hole of radius 1 in its middle.
 fn square_with_a_hole(world: &mut World) -> FaceId {
+    square_with_a_hole_at(world, Vec2::new(2.0, 2.0))
+}
+
+/// The square [0, 4]² in the plane z = 0 as a sheet with a hole of radius 1 about `centre`.
+fn square_with_a_hole_at(world: &mut World, centre: Vec2) -> FaceId {
     let shell = sheet(world, 5);
     let corners = [
         Vec3::ZERO,
@@ -432,9 +437,9 @@ fn square_with_a_hole(world: &mut World) -> FaceId {
             pcurve: PCurve::Line2(Line2::new(Vec2::new(a.x, a.y), Vec2::new(d.x, d.y))),
         });
     }
-    let centre = Frame::new(Vec3::new(2.0, 2.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let around = Frame::new(Vec3::new(centre.x, centre.y, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
     let hole = world.add_edge(
-        Curve::Circle(Circle::new(centre, 1.0)),
+        Curve::Circle(Circle::new(around, 1.0)),
         0.0,
         TAU,
         None,
@@ -446,7 +451,7 @@ fn square_with_a_hole(world: &mut World) -> FaceId {
         edge: hole,
         direction: Direction::Against,
         pcurve: PCurve::Circle2(pm_geometry::Circle2::new(
-            pm_geometry::Frame2::new(Vec2::new(2.0, 2.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
             1.0,
         )),
     }];
@@ -1048,6 +1053,96 @@ fn a_ball_without_loops_is_the_whole_sphere() {
     check_masses(&world, body, v, centre, diagonal(i, i, i));
     let area = world.body(body).area(1e-9).expect("converges");
     assert!((area - 2.0 * TAU * r * r).abs() <= 1e-9);
+}
+
+/// A disc of radius 2 about the origin in the plane z = 0 as a sheet, its rim one edge from and to the vertex at
+/// (0, 2) (the angle π/2, whose cosine rounds, so that the curve of the rim begins a rounding beside (0, 2) in the
+/// parameter plane), and a slit from that vertex to the centre, its curve beginning exactly at (0, 2): the loop runs
+/// round the rim, down the slit and back up.
+fn disc_with_a_slit(world: &mut World) -> FaceId {
+    let shell = sheet(world, 6);
+    let (cos, sin) = (pm_numerics::cos(FRAC_PI_2), pm_numerics::sin(FRAC_PI_2));
+    let top = world.add_vertex(Vec3::new(0.0, 2.0, 0.0), None, None);
+    let centre = world.add_vertex(Vec3::ZERO, None, None);
+    let start = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(cos, sin, 0.0)).expect("not parallel");
+    let rim = world.add_edge(
+        Curve::Circle(Circle::new(start, 2.0)),
+        0.0,
+        TAU,
+        Some(top),
+        Some(top),
+        None,
+        None,
+    );
+    let slit = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(0.0, 2.0, 0.0), -Vec3::Y)),
+        0.0,
+        2.0,
+        Some(top),
+        Some(centre),
+        None,
+        None,
+    );
+    let rim_uv = PCurve::Circle2(pm_geometry::Circle2::new(
+        pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(cos, sin), Vec2::new(-sin, cos)),
+        2.0,
+    ));
+    let slit_uv = PCurve::Line2(Line2::new(Vec2::new(0.0, 2.0), Vec2::new(0.0, -1.0)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = vec![
+        lane(rim, Direction::Along, rim_uv),
+        lane(slit, Direction::Along, slit_uv.clone()),
+        lane(slit, Direction::Against, slit_uv),
+    ];
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let face = world.add_face(shell, plane, Facing::Outward, name(15), None, vec![LoopSpec { lanes }]);
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_slit_from_the_vertex_of_a_ring_bounds_nothing() {
+    let mut world = World::new();
+    let face = disc_with_a_slit(&mut world);
+    let rim_start = world.face(face).lanes().next().expect("a lane").start_uv();
+    assert_ne!(
+        rim_start,
+        Vec2::new(0.0, 2.0),
+        "the rim begins a rounding beside the slit"
+    );
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    check_orientation(&mesh);
+    let area: f64 = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    // The mesh is inscribed in the rim with a sagitta of at most the chord of the quality, 0.01, so it misses less
+    // than 0.01 times the perimeter 4π.
+    let disc = std::f64::consts::PI * 4.0;
+    assert!(
+        area <= disc && area > disc - 0.01 * 4.0 * std::f64::consts::PI,
+        "the slit takes no area: {area}"
+    );
+    let body = world.face(face).body().id();
+    let exact = world.body(body).area(1e-10).expect("converges");
+    assert!((exact - disc).abs() <= 1e-10, "area {exact}");
+}
+
+#[test]
+fn loops_that_cross_are_a_bug_of_the_face() {
+    let mut world = World::new();
+    let face = square_with_a_hole_at(&mut world, Vec2::new(3.7, 2.0));
+    let bug = pm_errors::Bug::guard(|| Tessellation::new(&world, quality())).expect_err("the hole crosses the rim");
+    assert_eq!(bug.kind, pm_errors::BugKind::Inconsistent);
+    assert_eq!(bug.objects, vec![world.face(face).name().clone()]);
 }
 
 #[test]

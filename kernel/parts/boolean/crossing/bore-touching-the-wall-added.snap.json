@@ -16,7 +16,7 @@
       "volume": 14437.298784091838,
       "area": 3883.055927658514,
       "centroid": [
-        -2.4023448510619295e-12,
+        -2.4023230382294755e-12,
         0.6940316295742239,
         9.82506564015531e-12
       ],
@@ -64,15 +64,15 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 20387,
+        "CurveEvaluations": 20379,
         "LeafCopies": 4,
         "NewtonSolves": 3145,
         "NewtonSteps": 3436,
         "NotConverged": 17,
-        "Projections": 12523,
+        "Projections": 12515,
         "QuadratureIntervals": 213,
         "RootSteps": 8242,
-        "SurfaceEvaluations": 40493
+        "SurfaceEvaluations": 40485
       }
     }
   ]
