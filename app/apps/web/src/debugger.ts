@@ -2,14 +2,7 @@
 // debug bridge of the development server, and the kernel's sources it serves), the kernel's part tests, which the
 // development server runs, and the bug reports it writes. Production builds have none of them, and without `--debug`
 // the bridge answers that no debugger runs.
-import {
-  DAP_EVENT,
-  type DapChannel,
-  DapClient,
-  DebugServerClient,
-  SOURCE_PARAMETER,
-  SOURCE_PATH,
-} from '@purrametric/kernel-client';
+import { DAP_EVENT, type DapChannel, DapClient, DebugServerClient } from '@purrametric/kernel-client';
 import {
   type App,
   type BugReporter,
@@ -33,20 +26,6 @@ export function hotChannel(hot: ViteHotContext): DapChannel {
 }
 
 /**
- * Loads a source of the kernel from the bridge.
- *
- * # Errors
- * Rejects when the bridge does not serve the file.
- */
-export async function loadSource(path: string): Promise<string> {
-  const response = await fetch(`${SOURCE_PATH}?${new URLSearchParams({ [SOURCE_PARAMETER]: path }).toString()}`);
-  if (!response.ok) {
-    throw new Error(`the development server does not serve ${path}: ${response.status}`);
-  }
-  return response.text();
-}
-
-/**
  * The debugger of a development build, or none in a production build.
  *
  * # Preconditions
@@ -57,7 +36,8 @@ export function createDevelopmentDebugger(): Debugger | null {
   if (!import.meta.env.DEV || hot === undefined) {
     return null;
   }
-  return createDebugger({ client: new DapClient(hotChannel(hot)), loadSource });
+  const server = debugServer();
+  return createDebugger({ client: new DapClient(hotChannel(hot)), loadSource: (path) => server.source(path) });
 }
 
 /**

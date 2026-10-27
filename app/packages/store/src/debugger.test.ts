@@ -1,4 +1,4 @@
-import { DapClient, isRecord } from '@purrametric/kernel-client';
+import { DapClient, DebugServerError, isRecord } from '@purrametric/kernel-client';
 import {
   base64,
   type DebugHandler,
@@ -54,12 +54,13 @@ function stoppedHandlers(session: Record<string, unknown>): Record<string, Debug
   };
 }
 
-function debuggerOn(bridge: FakeBridge, sources: string[] = []): Debugger {
+/** A debugger on `bridge` whose server serves every source, or fails on each with `failure`; it records the paths. */
+function debuggerOn(bridge: FakeBridge, sources: string[] = [], failure: Error | null = null): Debugger {
   return createDebugger({
     client: new DapClient(bridge),
     loadSource: (path) => {
       sources.push(path);
-      return Promise.resolve(`// ${path}`);
+      return failure === null ? Promise.resolve(`// ${path}`) : Promise.reject(failure);
     },
   });
 }
@@ -178,6 +179,18 @@ describe('createDebugger', () => {
     await debug.actions.showSource('crates/api/src/session.rs');
     expect(debug.store.getState().source).toEqual({ path: SOURCE, text: `// ${SOURCE}`, line: null });
     expect(sources).toEqual([SOURCE]);
+  });
+
+  it('shows a source the server does not serve as missing, and lets any other failure of the loader go on', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+    );
+    const missing = debuggerOn(bridge, [], new DebugServerError('HTTP 404: not found'));
+    await missing.actions.showSource('/kernel/missing.rs');
+    expect(missing.store.getState().source).toEqual({ path: '/kernel/missing.rs', text: null, line: null });
+    const bug = new Error('a bug of the loader');
+    const failing = debuggerOn(bridge, [], bug);
+    await expect(failing.actions.showSource('/kernel/other.rs')).rejects.toBe(bug);
   });
 
   it('loads the children of a variable once', async () => {

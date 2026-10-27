@@ -16,6 +16,8 @@ import {
   DECLARATION_COMMAND,
   declarationIn,
   type DebugProtocol,
+  DebugServerError,
+  isRecord,
   SESSION_REQUEST,
   type SourceBreakpoints,
   TEXT_COMMAND,
@@ -211,7 +213,13 @@ export interface Debugger {
 /** What the debugger needs from its environment. */
 export interface DebuggerDependencies {
   readonly client: DapClient;
-  /** Loads a source file of the kernel by the path gdb names it with. */
+  /**
+   * Loads a source file of the kernel by the path gdb names it with (the development server's
+   * `DebugServerClient.source`).
+   *
+   * # Errors
+   * Rejects with a `DebugServerError` when the development server does not serve the file.
+   */
   readonly loadSource: (path: string) => Promise<string>;
 }
 
@@ -304,7 +312,11 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     let text: string | null;
     try {
       text = await loadSource(path);
-    } catch {
+    } catch (error) {
+      // Only a file the server does not serve is shown as missing; anything else is a bug and goes on.
+      if (!(error instanceof DebugServerError)) {
+        throw error;
+      }
       text = null;
     }
     const current = store.getState().source;
@@ -510,10 +522,10 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   const onEvent = (event: DebugProtocol.Event): void => {
     switch (event.event) {
       case 'stopped': {
-        // The body of a stopped event, as the protocol defines it.
-        const body: DebugProtocol.StoppedEvent['body'] = event.body;
-        if (body.threadId !== undefined) {
-          void stopped(body.threadId);
+        // The body of an event is untyped in the protocol's types; the thread is read with a guard.
+        const body: unknown = event.body;
+        if (isRecord(body) && typeof body['threadId'] === 'number') {
+          void stopped(body['threadId']);
         }
         break;
       }
