@@ -296,7 +296,7 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
         return Ok(Geometry::default());
     }
     let pcurve_a = on_plane(&curve, plane);
-    let pcurve_b = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let pcurve_b = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
     Ok(Geometry {
         branches: vec![Raw::exact(
             curve,

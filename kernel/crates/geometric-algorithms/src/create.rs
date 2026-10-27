@@ -145,7 +145,7 @@ fn extrude_line(line: &Line, vector: Vec3, direction: Vec3) -> Parts {
 /// along z up to vector · z at the top rim.
 fn along_axis(frame: &Frame, radius: f64, vector: Vec3, direction: Vec3) -> Parts {
     let cylinder = pm_geometry::Cylinder::new(*frame, radius);
-    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
     let side = Vec2::new(0.0, direction.dot(frame.z()));
     (Surface::Cylinder(cylinder), rim(0.0), rim(vector.dot(frame.z())), side)
 }
@@ -153,8 +153,8 @@ fn along_axis(frame: &Frame, radius: f64, vector: Vec3, direction: Vec3) -> Part
 /// The extrusion surface along the unit direction: u the parameter of the curve, v the arc length along it.
 fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(curve.clone(), direction)));
-    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
-    (surface, rim(0.0), rim(height), Vec2::new(0.0, 1.0))
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+    (surface, rim(0.0), rim(height), Vec2::Y)
 }
 
 /// The components of a direction along the parameter axes of `plane`.

@@ -83,12 +83,6 @@ pub struct DimensionCandidate {
     pub measured: MeasuredDimension,
 }
 
-/// The unit x axis of the sketch.
-const X_AXIS: Vec2 = Vec2 { x: 1.0, y: 0.0 };
-
-/// The unit y axis of the sketch.
-const Y_AXIS: Vec2 = Vec2 { x: 0.0, y: 1.0 };
-
 impl Sketch {
     /// What a constraint measures now and where it lies, if it is a dimension.
     ///
@@ -248,8 +242,8 @@ impl Sketch {
         };
         match *v {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
-            V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(X_AXIS)),
-            V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Y_AXIS)),
+            V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::X)),
+            V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::Y)),
             V::PointLineDistance { point, line, .. } => {
                 let p = self.at(point);
                 linear(p, self.foot(p, line), None)

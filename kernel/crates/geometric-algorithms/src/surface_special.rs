@@ -155,7 +155,7 @@ fn generators(
         let local = f.local_vector(d).xy();
         let on_cone = Lift::Exact(PCurve::Line2(Line2::new(
             Vec2::new(atan2(local.y, local.x), cone.apex_v()),
-            Vec2::new(0.0, 1.0),
+            Vec2::Y,
         )));
         let on_other = other(&line)?;
         let lifts = if cone_is_a {
@@ -352,7 +352,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
         if !lies_in_plane(&circle, plane) {
             return Err(Unclosed::Traced);
         }
-        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))));
+        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y)));
         let on_plane_lift = Lift::Exact(on_plane(&circle, plane));
         let lifted = Lifted {
             curve: &circle,
@@ -390,7 +390,7 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
         let local = y.frame().local_vector(l.direction()).xy();
         Ok(Lift::Exact(PCurve::Line2(Line2::new(
             Vec2::new(atan2(local.y, local.x), y.apex_v()),
-            Vec2::new(0.0, 1.0),
+            Vec2::Y,
         ))))
     };
     generators(pair, true, x, &ds, on_y, contact, &mut geometry)?;

@@ -25,6 +25,10 @@ pub struct Vec2 {
 impl Vec2 {
     /// The zero vector.
     pub const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 };
+    /// The unit vector along x, e.g. the direction of increasing u in a parameter plane.
+    pub const X: Vec2 = Vec2 { x: 1.0, y: 0.0 };
+    /// The unit vector along y, e.g. the direction of increasing v in a parameter plane.
+    pub const Y: Vec2 = Vec2 { x: 0.0, y: 1.0 };
 
     /// The vector (x, y).
     pub const fn new(x: f64, y: f64) -> Vec2 {
@@ -417,6 +421,15 @@ mod tests {
         assert!(x.cross(Vec2::new(0.0, 1.0)) > 0.0);
         assert!(x.cross(Vec2::new(0.0, -1.0)) < 0.0);
         assert_eq!(x.cross(x), 0.0);
+    }
+
+    #[test]
+    fn the_axes_of_the_plane_are_units_turned_by_a_quarter() {
+        assert_eq!((Vec2::X, Vec2::Y), (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)));
+        assert!(Vec2::X.is_unit() && Vec2::Y.is_unit());
+        assert_eq!(Vec2::X.perpendicular(), Vec2::Y);
+        assert_eq!(Vec2::X.cross(Vec2::Y), 1.0);
+        assert_eq!((Vec2::X.with_z(0.0), Vec2::Y.with_z(0.0)), (Vec3::X, Vec3::Y));
     }
 
     #[test]
