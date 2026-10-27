@@ -1,6 +1,8 @@
+import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   composeView,
   EMPTY_VIEW,
+  EMPTY_VIEWS,
   type FaceMesh,
   type ModelView,
   type Revived,
@@ -9,7 +11,9 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
-import { activeView, shownAnswer, sketchStatus } from './selectors';
+import { type AppState, createApp } from './app-store';
+import { REGION_NAMES } from './held.fixture';
+import { activeView, bodyNames, isReady, shownAnswer, sketchStatus } from './selectors';
 import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
@@ -169,5 +173,32 @@ describe('sketchStatus', () => {
 
   it('is over-constrained when constraints contradict', () => {
     expect(sketchStatus({ ...sketch, conflicting: [3] })).toBe('over');
+  });
+});
+
+/** The state of a store that has not started. */
+function initial(): AppState {
+  const transport = new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' }));
+  return createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES }).store.getState();
+}
+
+describe('bodyNames and isReady', () => {
+  it('lists the bodies of the applied part in its order', () => {
+    const bodies = [
+      { name: 9, solid: true, faces: [1] },
+      { name: 7, solid: false, faces: [] },
+    ];
+    const main = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
+    expect(bodyNames({ ...initial(), views: { ...EMPTY_VIEWS, Main: main } })).toEqual([9, 7]);
+    expect(bodyNames(initial())).toEqual([]);
+  });
+
+  it('is ready once the kernel answered and the part is there', () => {
+    const ready = { status: 'ready', build: 'test', basePlanes: [] } as const;
+    const part = { features: [], rollback: 0, canUndo: false, canRedo: false };
+    expect(isReady(initial())).toBe(false);
+    expect(isReady({ ...initial(), connection: ready })).toBe(false);
+    expect(isReady({ ...initial(), part })).toBe(false);
+    expect(isReady({ ...initial(), connection: ready, part })).toBe(true);
   });
 });
