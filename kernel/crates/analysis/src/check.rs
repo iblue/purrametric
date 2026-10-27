@@ -7,7 +7,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, EdgeRef, LoopId, VertexId, VertexRef, World};
+use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, LoopId, VertexId, VertexRef, World};
 
 /// A violation the full check finds.
 ///
@@ -64,9 +64,7 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
         None => world.bodies().iter().map(|(b, _)| b).collect(),
     };
     let mut errors = Vec::new();
-    let mut edges = BTreeSet::new();
-    let mut vertices = BTreeSet::new();
-    let mut loops = BTreeSet::new();
+    let mut faces: Vec<FaceId> = Vec::new();
     for &b in &bodies {
         for shell in world.body(b).shells() {
             if let Err(characteristic) = shell.genus() {
@@ -78,17 +76,16 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
                 }));
             }
         }
-        for face in world.body(b).faces() {
-            for lp in face.loops() {
-                loops.insert(lp.id());
-                for lane in lp.lanes() {
-                    let e = lane.edge();
-                    edges.insert(e.id());
-                    vertices.extend(e.vertices().map(|v| v.id()));
-                }
-            }
-        }
+        faces.extend(world.body(b).faces().map(|f| f.id()));
     }
+    // In the order of the IDs, so that the errors are.
+    let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
+    edges.sort_unstable();
+    vertices.sort_unstable();
+    let loops: BTreeSet<LoopId> = faces
+        .iter()
+        .flat_map(|&f| world.face(f).loops().map(|l| l.id()))
+        .collect();
     for &e in &edges {
         check_edge(world, e, &mut errors);
     }

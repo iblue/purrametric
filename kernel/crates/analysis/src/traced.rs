@@ -164,16 +164,12 @@ impl TracedWorld {
                 self.world.vertices().iter().map(|(v, _)| v).collect(),
             );
         };
-        let faces: BTreeSet<FaceId> = faces.iter().copied().collect();
-        let edges: BTreeSet<EdgeId> = faces
-            .iter()
-            .flat_map(|&f| self.world.face(f).lanes().map(|l| l.edge().id()))
-            .collect();
-        let vertices: BTreeSet<VertexId> = edges
-            .iter()
-            .flat_map(|&e| self.world.edge(e).vertices().map(|v| v.id()))
-            .collect();
-        (faces, edges, vertices)
+        let (edges, vertices) = self.world.edges_and_vertices(faces);
+        (
+            faces.iter().copied().collect(),
+            edges.into_iter().collect(),
+            vertices.into_iter().collect(),
+        )
     }
 }
 

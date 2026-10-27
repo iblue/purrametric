@@ -130,13 +130,12 @@ impl Boundaries {
             PlaneRegion::own(world.face(f), quality, chord)
         });
         let mut own = BTreeMap::new();
-        let mut edges = BTreeSet::new();
         for (&(f, _), region) in asked.iter().zip(alone) {
             self.requests.set(f, Arc::new(region.request().clone()));
-            edges.extend(world.face(f).lanes().map(|l| l.edge().id()));
             own.insert(f, region);
         }
-        let edges: Vec<EdgeId> = edges.into_iter().collect();
+        let faces: Vec<FaceId> = asked.iter().map(|&(f, _)| f).collect();
+        let (edges, _) = world.edges_and_vertices(&faces);
         let this = &*self;
         let sampled = map_slots(Module::Analysis, &edges, |&e| {
             this.shared_samples(world.edge(e), quality)
