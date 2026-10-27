@@ -557,8 +557,8 @@ fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
     let b = cuboid(&mut world, 2, Vec3::new(0.5, 0.25, 0.5), Vec3::new(1.5, 0.75, 1.5));
     let top_a = box_face(&world, a, 1);
     let left_b = box_face(&world, b, 4);
-    // The side x = 0.5 of b cuts the top z = 1 of a in the line x = 0.5, z = 1 for y in [0.25, 0.75]; its ends are where
-    // the edges of b along x... meet: the edges of the side of b pierce the top of a at (0.5, 0.25, 1) and (0.5, 0.75, 1).
+    // The side x = 0.5 of b cuts the top z = 1 of a in the line x = 0.5, z = 1 for y in [0.25, 0.75]; its ends are
+    // where the edges of the side of b pierce the top of a, at (0.5, 0.25, 1) and (0.5, 0.75, 1).
     let through = vec![Vec3::new(0.5, 0.25, 1.0), Vec3::new(0.5, 0.75, 1.0)];
     let x = world
         .face(top_a)

@@ -82,9 +82,9 @@ pub(crate) fn intersect(
 
 /// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
 /// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
-/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways, and the samples of the
-/// smaller face land in the larger: those of a large face miss a small one lying on it, and classifying them in a
-/// face with many loops (a plate with thousands of holes) costs as many lanes each.
+/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways,
+/// and the samples of the smaller face land in the larger: those of a large face miss a small one lying on it, and
+/// classifying them in a face with many loops (a plate with thousands of holes) costs as many lanes each.
 pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
     let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();

@@ -9,7 +9,7 @@
 //! | 4 Groups | all points once into groups, with position and tolerance | `table` |
 //! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
-//! | 7 Assembling | choose the pieces by the operation, join the operands along the cut edges, shells and bodies | `assemble` |
+//! | 7 Assembling | the pieces chosen by the operation, joined along the cut edges into shells, bodies | `assemble` |
 //! | 8 Checking | `check_topology` | here |
 //!
 //! Four decisions shape the phases. **Low dimensions first**: an edge is cut once against the face of the other
@@ -29,8 +29,8 @@
 //!
 //! | target | tool | `Subtract` | `Intersect` |
 //! |---|---|---|---|
-//! | solid | sheet | trims: the part in front of the sheet remains, closed by the pieces of the sheet within it | the part behind the sheet, closed the same way |
-//! | sheet | solid | the pieces of the sheet outside the solid: a sheet with a hole or trimmed | the pieces inside the solid |
+//! | solid | sheet | the part in front of the sheet, closed by the pieces of the sheet in it | the part behind, alike |
+//! | sheet | solid | the pieces of the sheet outside the solid: with a hole or trimmed | the pieces inside |
 //!
 //! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
 //! ([`BooleanError::NotDividing`]). A union with a sheet and two sheets are no boolean of the kernel

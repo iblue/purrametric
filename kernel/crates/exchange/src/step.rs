@@ -818,11 +818,11 @@ impl Reader<'_> {
     }
 }
 
-/// A closed B-spline curve in the unclamped form of STEP (n control points, n + p + 1 knots, the last p points repeating
-/// the first p) in the periodic form of the kernel: one period of knots, k_p to k_n, and the n − p distinct points. On
-/// the first interval of the period the kernel reads the points −p to 0 (modulo their number), STEP the points 0 to
-/// p, so the kernel's point i is the STEP point i + p. Checked: the repeated points and weights agree within the
-/// linear resolution (relative for weights), and the knots outside the period continue it.
+/// A closed B-spline curve in the unclamped form of STEP (n control points, n + p + 1 knots, the last p points
+/// repeating the first p) in the periodic form of the kernel: one period of knots, k_p to k_n, and the n − p distinct
+/// points. On the first interval of the period the kernel reads the points −p to 0 (modulo their number), STEP the
+/// points 0 to p, so the kernel's point i is the STEP point i + p. Checked: the repeated points and weights agree
+/// within the linear resolution (relative for weights), and the knots outside the period continue it.
 #[allow(clippy::type_complexity)]
 fn periodic(
     number: u64,

@@ -1,5 +1,6 @@
 //! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the trace ([`TracedSurface`], [`TracedWorld`]).
+//! edges, the mass properties and the area of bodies, the full check and the drawing of surfaces and worlds for the
+//! trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
 //! Deviation: what it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face

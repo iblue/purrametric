@@ -67,8 +67,8 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 /// The step along a direction of normal curvature κ (the largest over the face, [`SurfaceEval::parameter_scales`]) is
 /// the chord whose sagitta h²·κ / 8 is the chord of the quality, and whose ends' normals differ by at most its angle:
 /// h = min(√(8·chord / κ), angle / κ). Along a straight direction (κ = 0, a plane, the axis of a cylinder) the step is
-/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the same
-/// in both directions.
+/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the
+/// same in both directions.
 ///
 /// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one scale per
 /// direction and face. In the bare parameter plane a unit of u on a cylinder of radius 50 is 50 mm long and a unit of v

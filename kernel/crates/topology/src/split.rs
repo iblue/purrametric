@@ -137,12 +137,12 @@ impl World {
     /// of the face, with any winding number; a single ring edge is such a chain.
     ///
     /// The ring does not separate exactly when the surface is periodic in both directions, no loop of the face winds
-    /// and the ring winds (windings from the ends of the curves in the parameter plane, as [`crate::LoopRef::winding`]).
-    /// Then the face gets the ring in both directions as two loops, both lanes of every edge in the same face, and
-    /// the result is empty. Otherwise a new face arises left of the ring (in its direction of travel, seen from the
-    /// side of the normal of the face) with the ring and the loops `loops_to_new`; the face keeps its ID, the ring
-    /// reversed and the other loops. The new face has the shell, surface, facing, name and blend of the original.
-    /// Returns the new face.
+    /// and the ring winds (windings from the ends of the curves in the parameter plane, as
+    /// [`crate::LoopRef::winding`]). Then the face gets the ring in both directions as two loops, both lanes of every
+    /// edge in the same face, and the result is empty. Otherwise a new face arises left of the ring (in its direction
+    /// of travel, seen from the side of the normal of the face) with the ring and the loops `loops_to_new`; the face
+    /// keeps its ID, the ring reversed and the other loops. The new face has the shell, surface, facing, name and
+    /// blend of the original. Returns the new face.
     ///
     /// # Preconditions
     /// In `ring` each lane ends at the vertex at which the next begins and the curves in the parameter plane are

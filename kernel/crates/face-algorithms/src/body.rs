@@ -115,9 +115,9 @@ pub(crate) fn classify_faces(world: &World, p: Vec3, index: &FaceIndex, owner: &
     })
 }
 
-/// See [`crate::FaceAlgorithmsShellRef::points_outward`]: a point outside the box of the shell lies outside the region it
-/// encloses, so the first hit of a segment from there enters the region; the shell points outwards if the normal there
-/// points against the segment, which the decision of the point in body reports as `Outside`.
+/// See [`crate::FaceAlgorithmsShellRef::points_outward`]: a point outside the box of the shell lies outside the region
+/// it encloses, so the first hit of a segment from there enters the region; the shell points outwards if the normal
+/// there points against the segment, which the decision of the point in body reports as `Outside`.
 pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
     assert!(!index.faces.is_empty(), "a shell has faces");
     let reach = index.hull.diagonal() + MAX_LOCAL_TOL;
