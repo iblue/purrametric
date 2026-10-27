@@ -290,6 +290,11 @@ fn assemble(
 /// The pieces of a branch not covered by a known branch: a known branch covers the range between the feet of its
 /// ends on the branch if its ends and its middle lie within the tolerance of the branch (and its deviation). A closed
 /// branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
+///
+/// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
+/// of the range: a known branch covers the arc from one end through the foot of its middle to the other, which may
+/// run across the seam. Rejected: the range between the smaller and the larger foot, which turns a known arc ending
+/// on the seam into the complement of itself.
 fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: f64) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
@@ -302,8 +307,24 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
         if let BranchEnds::Closed = k.ends {
             return Vec::new();
         }
-        let (s, e) = (feet[0].0, feet[2].0);
-        covered.push((s.min(e), s.max(e)));
+        let (s, m, e) = (feet[0].0, feet[1].0, feet[2].0);
+        covered.push(match period {
+            Some(p) => {
+                let from = if representative_from(m, s, p) <= representative_from(e, s, p) {
+                    s
+                } else {
+                    e
+                };
+                let to = if from == s { e } else { s };
+                let start = representative_from(from, raw.t0, p);
+                let mut end = representative_from(to, start, p);
+                if end < representative_from(m, start, p) {
+                    end += p;
+                }
+                (start, end)
+            }
+            None => (s.min(e), s.max(e)),
+        });
     }
     if covered.is_empty() {
         return vec![(raw.t0, raw.t1, period.is_some())];
@@ -312,13 +333,18 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
     let mut pieces = Vec::new();
     match period {
         Some(p) => {
-            // On a closed branch the uncovered arcs run from the end of one covered piece to the start of the next,
-            // the last one across the seam.
-            for (i, &(_, end)) in covered.iter().enumerate() {
-                let next = covered.get(i + 1).map_or(covered[0].0 + p, |c| c.0);
-                if next > end {
-                    pieces.push((end, next, false));
+            // The uncovered arcs run from the farthest end reached so far to the start of the next covered arc, the
+            // last one across the seam to the start of the first.
+            let first = covered[0].0;
+            let mut reach = first;
+            for &(start, end) in &covered {
+                if start > reach {
+                    pieces.push((reach, start, false));
                 }
+                reach = reach.max(end);
+            }
+            if first + p > reach {
+                pieces.push((reach, first + p, false));
             }
         }
         None => {
@@ -699,6 +725,52 @@ mod tests {
             "the known one and the two uncovered pieces beyond its ends"
         );
         assert!(x.branches[1..].iter().all(|br| br.contact == Contact::Transversal));
+    }
+
+    #[test]
+    fn known_arcs_ending_on_the_seam_cover_their_own_part_of_a_closed_branch() {
+        // A plane across a cylinder cuts a circle; the known arcs are its quarters, the last one ending on the seam,
+        // where the foot of its end may come back at the start of the range of the circle.
+        let (p, c) = (plane(Vec3::ZERO, Vec3::Z), cylinder(Vec3::new(0.0, 0.0, -1.0), 2.0));
+        let r = around(region(5.0), false, true);
+        let circle = intersect(&p, &c, &r, &Hints::default()).branches[0].clone();
+        assert_eq!(circle.ends, BranchEnds::Closed);
+        let quarter = |i: usize| {
+            let (t0, t1) = (circle.t0 + i as f64 * FRAC_PI_2, circle.t0 + (i + 1) as f64 * FRAC_PI_2);
+            IntersectionBranch {
+                t0,
+                t1,
+                ends: BranchEnds::Open(i, (i + 1) % 4),
+                ..circle.clone()
+            }
+        };
+        let through: Vec<Vec3> = (0..4).map(|i| circle.curve.eval(quarter(i).t0)).collect();
+        let all = Hints {
+            through: through.clone(),
+            known: (0..4).map(quarter).collect(),
+        };
+        let x = intersect(&p, &c, &r, &all);
+        assert_eq!(
+            x.branches.len(),
+            4,
+            "the quarters cover the whole circle: {:?}",
+            x.branches
+        );
+        // Alone, with only its ends as points through which the intersection runs, so that nothing splits the rest.
+        let last = Hints {
+            through: vec![through[3], through[0]],
+            known: vec![IntersectionBranch {
+                ends: BranchEnds::Open(0, 1),
+                ..quarter(3)
+            }],
+        };
+        let x = intersect(&p, &c, &r, &last);
+        assert_eq!(x.branches.len(), 2, "the last quarter and the three others in one arc");
+        let rest = &x.branches[1];
+        assert!(
+            ((rest.t1 - rest.t0) - 3.0 * FRAC_PI_2).abs() < 1e-9,
+            "the uncovered arc is three quarters: {rest:?}"
+        );
     }
 
     #[test]
