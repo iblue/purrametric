@@ -1,0 +1,20 @@
+description = "Bug report 2026-10-27-194637: a plate 10 thick, on its side Line 1 a cylinder of radius 25.72 extruded 100 outwards (Extrude 2), on its side Line 3 a cylinder of radius 31.95 extruded 200 through the plate and past the end of the first (Extrude 3), and a rectangle on the end of the first, z from 4.2 up, removed 10 outwards (Extrude 4): a pocket in the second cylinder just beyond the end of the first. The bottom z = 4.2 of the pocket runs along the axis of the second cylinder; the closed form of a plane along a cylinder took the lines along the axis only where the plane through the middle of the space, across the axis, met the face of the plane, and that slice of the oblique strip of the bottom missed the cylinder. Without the two lines a chain on the mantle of the second cylinder became a slit between two loops, its two sides classified the region Inside and Outside. Now the face of a plane is projected along the axis onto that slice."
+
+# Checked by hand: the part before the pocket has the volume 784841.8718173 (its result before Extrude 4, unchanged
+# by the fix). The pocket removes the second cylinder (axis through (86.72909, 27.93919, 3.26956) along (0.93410,
+# −0.35701, 0), radius 31.947841454352098, s from −200 to 0) between the planes of the end of the first and 10 beyond
+# it, above z = 4.204399235197601: at each y across the axis the range of s between the planes and the ends is
+# independent of the height, so ∫ (s₁(y) − s₀(y)) · (√(r² − y²) − z₀) dy (Gauss–Kronrod in 2000 pieces) = 3290.4373299;
+# 781551.4344874. The centroid from the moments of the part before and of the pocket: [−8.7905145, 53.6709290,
+# 3.6104229].
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 45
+vertices = 27
+genus = 0
+volume = 781551.4344885818
+area = 69161.5771912867
+centroid = [-8.790514503264985, 53.67092895877293, 3.610422867460896]

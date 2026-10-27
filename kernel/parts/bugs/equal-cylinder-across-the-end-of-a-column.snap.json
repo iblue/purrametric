@@ -75,7 +75,7 @@
         "CurveEvaluations": 2319,
         "LeafCopies": 7,
         "Projections": 831,
-        "SurfaceEvaluations": 1015
+        "SurfaceEvaluations": 1031
       }
     },
     {
@@ -96,7 +96,7 @@
         "Projections": 1280,
         "QuadratureIntervals": 20,
         "RootSteps": 1299,
-        "SurfaceEvaluations": 5078
+        "SurfaceEvaluations": 5090
       }
     }
   ]

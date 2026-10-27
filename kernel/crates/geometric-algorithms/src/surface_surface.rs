@@ -594,6 +594,39 @@ mod tests {
     }
 
     #[test]
+    fn a_strip_of_a_plane_oblique_to_a_cylinder_along_it_cuts_its_lines_where_they_cross_the_strip() {
+        // The cylinder of radius 2 about the x axis and the plane z = 1, its range in the parameter plane the strip
+        // v in [3, 4] across the axes (u along (1, 1, 0) / √2, v along (−1, 1, 0) / √2). The plane through the middle
+        // of the space perpendicular to the axis (x = 0) meets the strip only for y in [3√2, 4√2], beyond the
+        // cylinder, but the lines y = ±√3 along the axis cross the strip at x in [y − 4√2, y − 3√2].
+        let axis = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+        let c = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        let diagonal = Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero");
+        let strip = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, diagonal).expect("not parallel"),
+        ));
+        let mut r = around(region(10.0), false, true);
+        r.uv_a = Box2::new(Vec2::new(-20.0, 3.0), Vec2::new(20.0, 4.0));
+        let x = intersect(&strip, &c, &r, &Hints::default());
+        consistent(&strip, &c, &x);
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        let root2 = pm_numerics::sqrt(2.0);
+        for br in &x.branches {
+            let (p, q) = (br.curve.eval(br.t0), br.curve.eval(br.t1));
+            let y = p.y;
+            assert!(
+                (y.abs() - pm_numerics::sqrt(3.0)).abs() < 1e-9 && (p.z - 1.0).abs() < 1e-9,
+                "{p:?}"
+            );
+            let (lo, hi) = (p.x.min(q.x), p.x.max(q.x));
+            assert!(
+                (lo - (y - 4.0 * root2)).abs() < 1e-9 && (hi - (y - 3.0 * root2)).abs() < 1e-9,
+                "{p:?} {q:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_plane_across_a_cylinder_cuts_a_circle_split_at_a_hint() {
         let c = cylinder(Vec3::ZERO, 2.0);
         let r = around(region(5.0), false, true);
