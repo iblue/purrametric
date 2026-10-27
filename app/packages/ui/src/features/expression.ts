@@ -26,7 +26,7 @@ const UNITS: Readonly<Record<string, { readonly unit: ExpressionUnit; readonly f
 };
 
 /** Radians per degree. */
-const RADIANS_PER_DEGREE = Math.PI / 180;
+export const RADIANS_PER_DEGREE = Math.PI / 180;
 
 /** The functions of an expression, of one argument; the trigonometric ones of degrees. */
 const FUNCTIONS: Readonly<Record<string, (x: number) => number>> = {
