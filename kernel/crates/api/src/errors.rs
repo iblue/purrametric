@@ -123,6 +123,21 @@ impl Coded for ParameterError {
             ParameterError::LengthNotPositive { length } => {
                 data.segment("LengthNotPositive").number(*length);
             }
+            ParameterError::AngleNotPositive { angle } => {
+                data.segment("AngleNotPositive").number(*angle);
+            }
+            ParameterError::AngleAboveFullTurn { angle } => {
+                data.segment("AngleAboveFullTurn").number(*angle);
+            }
+            ParameterError::AxisNotStraight { axis } => {
+                data.segment("AxisNotStraight").objects([axis]);
+            }
+            ParameterError::PathFromDifferentSketches(sketches) => {
+                data.segment("PathFromDifferentSketches").objects(sketches);
+            }
+            ParameterError::PathOffProfile { distance } => {
+                data.segment("PathOffProfile").number(*distance);
+            }
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }
@@ -220,11 +235,30 @@ impl Coded for ProfileError {
     }
 }
 
+/// The edge of `Unsupported` comes as an object of the failure, which the feature translated into its name.
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
             SweepError::TooShort(height) => {
                 data.segment("TooShort").number(*height);
+            }
+            SweepError::AxisNotInPlane(segment) => {
+                data.segment("AxisNotInPlane").number(f64::from(*segment));
+            }
+            SweepError::CrossesAxis(segment) => {
+                data.segment("CrossesAxis").number(f64::from(*segment));
+            }
+            SweepError::Unsupported(_, segment) => {
+                data.segment("Unsupported").number(f64::from(*segment));
+            }
+            SweepError::UnsupportedPath(segment) => {
+                data.segment("UnsupportedPath").number(f64::from(*segment));
+            }
+            SweepError::PathCorner(joint) => {
+                data.segment("PathCorner").number(f64::from(*joint));
+            }
+            SweepError::Reverses(segment) => {
+                data.segment("Reverses").number(f64::from(*segment));
             }
         }
     }
@@ -302,6 +336,9 @@ impl Coded for SketchError {
             }
             SketchError::BelowMinimumSize(names) => {
                 data.segment("BelowMinimumSize").objects(names);
+            }
+            SketchError::NotAChain(names) => {
+                data.segment("NotAChain").objects(names);
             }
             SketchError::Derived(name) => {
                 data.segment("Derived").objects([name]);

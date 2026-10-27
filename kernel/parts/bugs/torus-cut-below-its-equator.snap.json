@@ -1,0 +1,81 @@
+{
+  "test": "bugs/torus-cut-below-its-equator",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "06831b550c43fb78",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 1,
+      "volume": 863925.9483220828,
+      "area": 76853.00644853487,
+      "centroid": [
+        15.871569696503968,
+        -1.4410722702781107e-12,
+        4.156651494283892
+      ],
+      "min": [
+        -101.15955071721582,
+        -101.15955071721582,
+        -28.08306034526952
+      ],
+      "max": [
+        1.2388408742350535e-14,
+        101.15955071721582,
+        0.19753165721392618
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Right, Sketch 3 / Line 3 Right, Sketch 3 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Right, Sketch 3 / Line 3 Right, Sketch 3 / Line 4 Right)›) ‹Extrude 1: Twin, Rank 1›",
+        "Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Right, Sketch 3 / Line 3 Right, Sketch 3 / Line 4 Right)›) ‹Extrude 1: Twin, Rank 2›",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 11
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 40,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 3325,
+        "LeafCopies": 3,
+        "NewtonSolves": 540,
+        "NewtonSteps": 603,
+        "NotConverged": 7,
+        "Projections": 884,
+        "QuadratureIntervals": 47,
+        "RootSteps": 550,
+        "SurfaceEvaluations": 6023
+      }
+    }
+  ]
+}

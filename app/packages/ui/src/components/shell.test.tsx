@@ -161,7 +161,7 @@ describe('Shell', () => {
     renderShell();
     await row(feature('Extrude', 1));
     fireEvent.click(screen.getByRole('button', { name: t('command.extrude') }));
-    expect(await screen.findByText(t('extrude.regionsHint'))).toBeDefined();
+    expect(await screen.findByText(t('toolBody.regionsHint'))).toBeDefined();
     const buttons = screen.getAllByRole('button', { name: t('common.ok') });
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
   });
@@ -179,7 +179,7 @@ describe('Shell', () => {
   it('lists the objects of a selection field by their short labels', async () => {
     renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
-    const regions = await screen.findByRole('listbox', { name: t('extrude.regions') });
+    const regions = await screen.findByRole('listbox', { name: t('toolBody.regions') });
     expect(within(regions).getByRole('option').textContent).toContain(
       t('name.owned', { part: t('token.Region'), whole: feature('Sketch', 1) }),
     );
@@ -200,11 +200,11 @@ describe('Shell', () => {
   it('chooses the operation of an extrusion by its icon', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
-    const operations = await screen.findByRole('radiogroup', { name: t('extrude.operation') });
+    const operations = await screen.findByRole('radiogroup', { name: t('toolBody.operation') });
     expect(within(operations).getByRole('radio', { checked: true }).getAttribute('aria-label')).toBe(
-      t('extrude.operation.newBody'),
+      t('toolBody.operation.newBody'),
     );
-    fireEvent.click(within(operations).getByRole('radio', { name: t('extrude.operation.remove') }));
+    fireEvent.click(within(operations).getByRole('radio', { name: t('toolBody.operation.remove') }));
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
       operation: { type: 'remove', scope: [14] },
@@ -222,6 +222,31 @@ describe('Shell', () => {
     });
     fireEvent.change(length, { target: { value: '1 apple' } });
     expect(length.classList).toContain('invalid');
+  });
+
+  it('opens the page of a new revolution, which waits for its axis and takes its angle in degrees', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.revolve') }));
+    expect(await screen.findByText(t('revolve.axisHint'))).toBeDefined();
+    const angle = screen.getByRole('textbox', { name: (name) => name.startsWith(t('revolve.angle')) });
+    expect(angle instanceof HTMLInputElement && angle.value).toBe('360');
+    expect(angle.nextElementSibling?.textContent).toBe(t('unit.deg'));
+    fireEvent.change(angle, { target: { value: '45 + 45' } });
+    const { mode } = app.store.getState();
+    const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
+    expect(spec?.type === 'revolve' && spec.extent.type === 'oneSide' && spec.extent.angle).toBeCloseTo(Math.PI / 2);
+    expect(spec).toMatchObject({ axis: null, flip: false });
+  });
+
+  it('opens the page of a new sweep, which waits for regions and the path', async () => {
+    renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.sweep') }));
+    expect(await screen.findByText(t('toolBody.regionsHint'))).toBeDefined();
+    expect(screen.getByText(t('sweep.pathHint'))).toBeDefined();
+    const buttons = screen.getAllByRole('button', { name: t('common.ok') });
+    expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
   });
 
   it('changes the language', async () => {

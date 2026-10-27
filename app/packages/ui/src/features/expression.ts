@@ -190,3 +190,23 @@ export function evaluateExpression(text: string, unit: ExpressionUnit): number |
   const value = new Reader(found, unit).read();
   return value !== null && Number.isFinite(value) ? value : null;
 }
+
+/**
+ * A value on the wire in the unit it is entered in: degrees for angles (radians on the wire), millimetres for lengths.
+ *
+ * # Preconditions
+ * None.
+ */
+export function displayValue(unit: ExpressionUnit, value: number): number {
+  return unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
+}
+
+/**
+ * The value on the wire of an entered value: radians for angles (entered in degrees), millimetres for lengths.
+ *
+ * # Preconditions
+ * None.
+ */
+export function wireValue(unit: ExpressionUnit, entered: number): number {
+  return unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
+}

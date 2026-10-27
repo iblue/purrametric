@@ -1,5 +1,5 @@
-//! Creating geometry where deciding the analytic type needs a tolerance: the extrusion of a curve, and the curve of a
-//! plane curve in the parameter plane of its plane and back; and the curve in the parameter plane of a curve on an
+//! Creating geometry where deciding the analytic type needs a tolerance: the extrusion and the revolution of a curve,
+//! and the curve of a plane curve in the parameter plane of its plane and back; and the curve in the parameter plane of a curve on an
 //! analytic surface where it has no closed form, fitted (e.g. an ellipse on a cylinder, a wave in (u, v)).
 //!
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
@@ -7,11 +7,14 @@
 
 use std::sync::Arc;
 
+use std::f64::consts::{PI, TAU};
+
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2,
-    Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Surface, SurfaceCurve, SurfaceEval,
+    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
+    Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, Torus, representative_from,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
 
 use crate::IntersectionError;
 
@@ -57,6 +60,50 @@ impl Extruded {
     /// 0 to |vector| (arc length).
     pub fn side(&self, t: f64) -> PCurve {
         PCurve::Line2(Line2::new(self.start.eval(t), self.side_direction))
+    }
+}
+
+/// The surface a plane curve sweeps turning about an axis in its plane, with everything a revolve needs for a side
+/// face. The surface is parametrized with u the angle of the turn: u = 0 is the half plane of the curve, and u grows
+/// with the turn (counterclockwise looking against the direction of the axis).
+///
+/// Invariant: `surface(start(t))` is curve(t), `surface(end(t))` is curve(t) turned by the angle, and
+/// `surface(side(t)(s))` is curve(t) turned by s, each within the tolerance of the revolution. Established by the
+/// revolution.
+///
+/// # Cost
+/// The surface plus two curves in the plane, about 300 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Revolved {
+    /// The swept surface: a plane, cylinder, cone, sphere or torus.
+    pub surface: Surface,
+    /// The curve itself in the parameter plane of `surface`, with its parameter.
+    pub start: PCurve,
+    /// The curve turned by the angle in the parameter plane of `surface`, with its parameter.
+    pub end: PCurve,
+    /// The normal of `surface` is −(curve′ × w) instead of curve′ × w, with w = axis × (curve − axis origin) the
+    /// velocity of the point of the curve in the turn.
+    pub normal_reversed: bool,
+}
+
+impl Revolved {
+    /// The circle the point curve(t) describes in the parameter plane, with the angle of the turn as its parameter
+    /// from 0: a line along u on the surfaces whose u is that angle, a circle about the axis on a plane.
+    ///
+    /// # Preconditions
+    /// curve(t) does not lie on the axis.
+    pub fn side(&self, t: f64) -> PCurve {
+        let at = self.start.eval(t);
+        match &self.surface {
+            Surface::Plane(_) => {
+                let radius = at.length();
+                let Some(x) = at.normalized() else {
+                    panic!("a point on the axis of a revolution describes no circle");
+                };
+                PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, x, x.perpendicular()), radius))
+            }
+            _ => PCurve::Line2(Line2::new(at, Vec2::X)),
+        }
     }
 }
 
@@ -155,6 +202,116 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(curve.clone(), direction)));
     let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
     (surface, rim(0.0), rim(height), Vec2::Y)
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::revolve`]. In the frame of the axis with x towards the half plane of the
+/// curve (the direction from the axis to the point of the curve farthest from it among its ends and its middle), a
+/// point has the distance ρ from the axis and the height h along it:
+///
+/// - A line along which ρ changes by at most `tol` sweeps a cylinder, one along which h changes by at most `tol` a
+///   plane perpendicular to the axis (with its origin on the axis, so that the circles of the turn are centred at
+///   (0, 0)), any other a cone about its far end, whose apex lies on the axis.
+/// - A circle whose centre lies within `tol` of the axis sweeps a sphere, any other a torus with the signed distance
+///   of the centre as its major radius: a ring, or a lemon or apple where the circle crosses the axis.
+/// - Everything else would be a surface of revolution of its own, a type the geometry does not have: empty.
+///
+/// On the cylinder, cone, sphere and torus the curve is a line in the parameter plane at u = 0 (along v), and its
+/// image after the turn the same line moved by the angle in u. On the plane it is the line in the coordinates of the
+/// plane, and its image the line turned about (0, 0). Whether the normal is reversed is read in the middle of the
+/// range, which lies off the axis.
+pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(t0 < t1, "a curve is revolved over a range t0 < t1, got [{t0}, {t1}]");
+    assert!(
+        angle > 0.0 && angle <= TAU,
+        "a curve is revolved by an angle in (0, 2π], got {angle}"
+    );
+    let a = axis.direction();
+    let o = axis.origin();
+    let middle = (t0 + t1) / 2.0;
+    let farthest = [t0, middle, t1]
+        .into_iter()
+        .map(|t| (curve.eval(t) - o).perpendicular_to(a))
+        .fold(Vec3::ZERO, |best, d| if d.length() > best.length() { d } else { best });
+    let Some(frame) = Frame::new(o, a, farthest) else {
+        panic!("a curve revolved about an axis does not lie on the axis");
+    };
+    let meridian = |p: Vec3| {
+        let local = frame.local(p);
+        Vec2::new(local.x, local.z)
+    };
+    let (surface, start, end) = match curve {
+        Curve::Line(line) => revolve_line(line, t0, t1, &frame, angle, tol),
+        Curve::Circle(circle) => {
+            let centre = meridian(circle.frame().origin());
+            let x = meridian(circle.frame().origin() + circle.frame().x()) - centre;
+            let y = meridian(circle.frame().origin() + circle.frame().y()) - centre;
+            let turn = if x.cross(y) > 0.0 { 1.0 } else { -1.0 };
+            let at_middle = atan2(x.y, x.x) + turn * middle;
+            let v0 = representative_from(at_middle, -PI, TAU) - turn * middle;
+            let start = PCurve::Line2(Line2::new(Vec2::new(0.0, v0), Vec2::new(0.0, turn)));
+            let placed =
+                Frame::new(frame.origin() + a * centre.y, a, frame.x()).expect("x is perpendicular to the axis");
+            let surface = if centre.x.abs() <= tol {
+                Surface::Sphere(Sphere::new(placed, circle.radius()))
+            } else {
+                Surface::Torus(Torus::new(placed, centre.x, circle.radius()))
+            };
+            let end = start.shifted(Vec2::new(angle, 0.0));
+            (surface, start, end)
+        }
+        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+    };
+    let p = curve.eval(middle);
+    let swept = curve.derivative(middle).cross(a.cross(p - o));
+    let uv = start.eval(middle);
+    let normal_reversed = surface.normal(uv.x, uv.y).dot(swept) < 0.0;
+    Some(Revolved {
+        surface,
+        start,
+        end,
+        normal_reversed,
+    })
+}
+
+/// The surface, the start and the end of a line revolved in `frame` (origin and z on the axis, x towards the half
+/// plane of the line), see [`revolve`].
+fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f64) -> (Surface, PCurve, PCurve) {
+    let a = frame.z();
+    let d = frame.local_vector(line.direction());
+    let (d_rho, d_h) = (d.x, d.z);
+    let length = t1 - t0;
+    let local = |t: f64| frame.local(line.eval(t));
+    let shifted = |start: &PCurve| start.shifted(Vec2::new(angle, 0.0));
+    if d_rho.abs() * length <= tol {
+        let radius = local((t0 + t1) / 2.0).x;
+        let cylinder = Cylinder::new(*frame, radius);
+        let start = PCurve::Line2(Line2::new(Vec2::new(0.0, local(0.0).z), Vec2::new(0.0, d_h)));
+        let end = shifted(&start);
+        return (Surface::Cylinder(cylinder), start, end);
+    }
+    if d_h.abs() * length <= tol {
+        let height = local((t0 + t1) / 2.0).z;
+        let plane =
+            Plane::new(Frame::new(frame.origin() + a * height, a, frame.x()).expect("x is perpendicular to the axis"));
+        let (s, c) = sin_cos(angle);
+        let turned = |p: Vec2| Vec2::new(c * p.x - s * p.y, s * p.x + c * p.y);
+        let origin = Vec2::new(local(0.0).x, 0.0);
+        let direction = Vec2::new(d_rho, 0.0);
+        let start = PCurve::Line2(Line2::new(origin, direction));
+        let end = PCurve::Line2(Line2::new(turned(origin), turned(direction)));
+        return (Surface::Plane(plane), start, end);
+    }
+    // The cone about the end farther from the axis, so that its radius there is positive.
+    let far = if local(t0).x >= local(t1).x { t0 } else { t1 };
+    let rho_sign = if d_rho > 0.0 { 1.0 } else { -1.0 };
+    let z = if d_rho * d_h > 0.0 { a } else { -a };
+    let apex_side = Frame::from_axes(frame.origin() + a * local(far).z, frame.x(), frame.y(), z);
+    let half_angle = atan2(d_rho.abs(), d_h.abs());
+    let cone = Cone::new(apex_side, local(far).x, half_angle);
+    let start = PCurve::Line2(Line2::new(Vec2::new(0.0, -far * rho_sign), Vec2::new(0.0, rho_sign)));
+    let end = shifted(&start);
+    (Surface::Cone(cone), start, end)
 }
 
 /// The components of a direction along the parameter axes of `plane`.
@@ -454,9 +611,10 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{Cylinder, FIT_ACCURACY, Sphere};
+    use pm_geometry::FIT_ACCURACY;
+    use pm_numerics::Transform;
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
@@ -718,5 +876,137 @@ mod tests {
             (pm_geometry::representative_from(end.x, -std::f64::consts::PI, TAU) - FRAC_PI_2).abs() < 1e-6,
             "{end:?}"
         );
+    }
+
+    /// The axis of the revolutions in the tests: through (1, 2, 3), tilted.
+    fn axis() -> Line {
+        Line::new(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.2, -0.3, 1.0).normalized().expect("not zero"),
+        )
+    }
+
+    /// The point (ρ, h) of the half plane of x about [`axis`]: ρ from the axis along x, h along it.
+    fn meridian(x: Vec3, rho: f64, h: f64) -> Vec3 {
+        let a = axis();
+        a.origin() + x * rho + a.direction() * h
+    }
+
+    /// A direction perpendicular to [`axis`], the x of the half plane of the curves.
+    fn half_plane() -> Vec3 {
+        Vec3::new(1.0, 0.5, 0.0)
+            .perpendicular_to(axis().direction())
+            .normalized()
+            .expect("not zero")
+    }
+
+    /// `p` turned about [`axis`] by `angle`.
+    fn turned(p: Vec3, angle: f64) -> Vec3 {
+        let a = axis();
+        Transform::from_rotation_about(a.origin(), a.direction(), angle).apply_point(p)
+    }
+
+    /// Revolves `curve` over [t0, t1] by `angle` and checks the invariant of [`Revolved`] and its orientation within
+    /// `tol`, at the samples off the axis.
+    fn check_revolved(curve: &Curve, t0: f64, t1: f64, angle: f64, tol: f64) -> Revolved {
+        let r = revolve(curve, t0, t1, &axis(), angle, LINEAR_RESOLUTION).expect("an analytic type");
+        let at = |c: &PCurve, x: f64| {
+            let uv = c.eval(x);
+            r.surface.eval(uv.x, uv.y)
+        };
+        let a = axis();
+        for i in 0..=8 {
+            let t = t0 + (t1 - t0) * i as f64 / 8.0;
+            let p = curve.eval(t);
+            assert!(close(at(&r.start, t), p, tol), "the start at {t}");
+            assert!(close(at(&r.end, t), turned(p, angle), tol), "the end at {t}");
+            if (p - a.origin()).perpendicular_to(a.direction()).length() > tol {
+                for s in [0.0, 0.3 * angle, angle] {
+                    assert!(close(at(&r.side(t), s), turned(p, s), tol), "the side at {t}, {s}");
+                }
+                let uv = r.start.eval(t);
+                let swept = curve.derivative(t).cross(a.direction().cross(p - a.origin()));
+                let n = r.surface.normal(uv.x, uv.y);
+                assert_eq!(n.dot(swept) < 0.0, r.normal_reversed, "the orientation at {t}");
+            }
+        }
+        r
+    }
+
+    #[test]
+    fn a_line_along_the_axis_sweeps_a_cylinder_in_either_direction() {
+        let x = half_plane();
+        let a = axis().direction();
+        for sign in [1.0, -1.0] {
+            let line = Curve::Line(Line::new(meridian(x, 2.0, 1.0), a * sign));
+            let r = check_revolved(&line, 0.0, 3.0, 1.0, 1e-12);
+            assert!(matches!(r.surface, Surface::Cylinder(_)));
+        }
+    }
+
+    #[test]
+    fn a_line_across_the_axis_sweeps_a_plane_about_it_up_to_a_full_turn() {
+        let x = half_plane();
+        for (rho, sign) in [(0.0, 1.0), (1.0, 1.0), (4.0, -1.0)] {
+            let line = Curve::Line(Line::new(meridian(x, rho, -1.0), x * sign));
+            let (t0, t1) = if sign > 0.0 { (0.0, 2.0) } else { (0.0, 3.0) };
+            for angle in [0.5, 4.0, TAU] {
+                let r = check_revolved(&line, t0, t1, angle, 1e-12);
+                assert!(matches!(r.surface, Surface::Plane(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn an_oblique_line_sweeps_a_cone_that_widens_either_way_also_from_the_axis() {
+        let x = half_plane();
+        let a = axis().direction();
+        for (rho, d) in [(1.0, x + a), (1.0, x - a), (3.0, -x + a), (0.0, x * 2.0 - a)] {
+            let line = Curve::Line(Line::new(meridian(x, rho, 0.5), d.normalized().expect("not zero")));
+            let r = check_revolved(&line, 0.0, 1.0, 2.0, 1e-12);
+            assert!(matches!(r.surface, Surface::Cone(_)), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn an_arc_about_a_centre_on_the_axis_sweeps_a_sphere_also_from_pole_to_pole() {
+        let x = half_plane();
+        let a = axis().direction();
+        let centre = meridian(x, 0.0, 2.0);
+        for (z, t0, t1) in [(x.cross(a), -FRAC_PI_2, FRAC_PI_2), (a.cross(x), 0.2, 1.0)] {
+            let frame = Frame::new(centre, z, x).expect("not parallel");
+            let arc = Curve::Circle(Circle::new(frame, 1.5));
+            let r = check_revolved(&arc, t0, t1, 3.0, 1e-12);
+            assert!(matches!(r.surface, Surface::Sphere(_)));
+        }
+    }
+
+    #[test]
+    fn an_arc_off_the_axis_sweeps_a_ring_a_lemon_or_an_apple() {
+        let x = half_plane();
+        let a = axis().direction();
+        // A ring: the whole circle at distance 3; a lemon: the arc of a circle with its centre beyond the axis that
+        // reaches over it; an apple: the larger arc of a circle crossing the axis.
+        let cases = [
+            (3.0, 1.0, 0.0, TAU),
+            (-1.0, 2.0, -FRAC_PI_2 + 0.6, FRAC_PI_2 - 0.6),
+            (1.0, 2.0, -2.0, 2.0),
+        ];
+        for (rho, radius, t0, t1) in cases {
+            let frame = Frame::new(meridian(x, rho, 1.0), x.cross(a), a).expect("not parallel");
+            let frame = Frame::from_axes(frame.origin(), x, a, frame.z());
+            let arc = Curve::Circle(Circle::new(frame, radius));
+            let r = check_revolved(&arc, t0, t1, 2.5, 1e-12);
+            assert!(matches!(r.surface, Surface::Torus(_)), "{rho}");
+        }
+    }
+
+    #[test]
+    fn an_ellipse_has_no_surface_of_revolution_yet() {
+        let x = half_plane();
+        let a = axis().direction();
+        let frame = Frame::new(meridian(x, 3.0, 0.0), x.cross(a), x).expect("not parallel");
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
+        assert!(revolve(&ellipse, 0.0, 1.0, &axis(), 1.0, LINEAR_RESOLUTION).is_none());
     }
 }

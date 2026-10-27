@@ -51,7 +51,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use create::Extruded;
+pub use create::{Extruded, Revolved};
 pub use flatten::Flattened;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
@@ -62,7 +62,7 @@ pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
-use pm_geometry::{Curve, CurveEval, Frame, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3};
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
@@ -99,6 +99,24 @@ pub trait GeometricAlgorithmsCurve {
     /// `vector` is not zero; the curve is a line not parallel to `vector`, or a plane curve with `vector` outside its
     /// plane; `tol` > 0.
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded;
+
+    /// The surface the curve sweeps over [t0, t1] turning about `axis` by `angle` (counterclockwise looking against the
+    /// direction of the axis), with the curves in its parameter plane of its rims: a plane, cylinder, cone, sphere or
+    /// torus where the shape is one within `tol`. See [`Revolved`].
+    ///
+    /// Deviations: takes the range, because a circle that crosses the axis sweeps a lemon or an apple depending on
+    /// which of its arcs is revolved; the angle, for the rim of the turned curve; and returns the curves of the rims
+    /// with the surface, as the extrusion does, because whoever builds a surface knows them exactly. Empty where the
+    /// surface would be a surface of revolution of no analytic type (an ellipse, a NURBS curve): the geometry does not
+    /// have that type yet.
+    ///
+    /// # Preconditions
+    /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis,
+    /// on one side of the axis and not on it (its ends may lie on it); a circle crosses the half plane of the curve.
+    ///
+    /// # Cost
+    /// O(1): three evaluations, an arc tangent and a sine and cosine.
+    fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
 
     /// The curve in the parameter plane of `plane` with the same parameter: exact, because the map into the plane is
     /// affine (an isometry).
@@ -439,6 +457,10 @@ pub trait GeometricAlgorithmsPCurve {
 impl GeometricAlgorithmsCurve for Curve {
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
         create::extrude(self, vector, tol)
+    }
+
+    fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {
+        create::revolve(self, t0, t1, axis, angle, tol)
     }
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {

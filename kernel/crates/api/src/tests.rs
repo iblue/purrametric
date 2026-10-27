@@ -1,5 +1,6 @@
-//! Tests over the session, request by request as the UI sends them: a sketch on Top with a rectangle, an extrusion of
-//! its region, a new length with a preview, undo and redo, saving and opening, refused requests and a caught bug.
+//! Tests over the session, request by request as the UI sends them: a sketch on Top with a rectangle, an extrusion,
+//! a revolution and a sweep of its region, a new length with a preview, undo and redo, saving and opening, refused
+//! requests and a caught bug.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, RevolveExtent, SketchPlacement,
+    ToolOperation,
 };
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -191,12 +193,26 @@ fn blind(regions: Vec<NameId>, length: f64) -> FeatureSpec {
             end: EndCondition::Blind { length },
         },
         flip: false,
-        operation: ExtrudeOperation::NewBody,
+        operation: ToolOperation::NewBody,
     }
 }
 
-/// A session with a 20 × 10 rectangle on Top extruded blind by `length`; returns the region and the extrusion.
+/// A session with the 20 × 10 rectangle of `rectangle_on_top` extruded blind by `length`; returns the region and the
+/// extrusion.
 fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
+    let (region, _) = rectangle_on_top(ui);
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], length),
+        },
+    }));
+    assert_eq!(extruded.features.len(), 2);
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    (region, extruded.features[1].name, views)
+}
+
+/// A session with a 20 × 10 rectangle on Top from the origin, not extruded; returns its region and the sketch.
+fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
@@ -236,14 +252,7 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
     assert_eq!(closed.features[0].status, FeatureStatus::Ok);
     let region = views[0].sketches[0].regions[0].name;
     assert_eq!(region, drawn.regions[0].name);
-    let (extruded, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert {
-            spec: blind(vec![region], length),
-        },
-    }));
-    assert_eq!(extruded.features.len(), 2);
-    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
-    (region, extruded.features[1].name, views)
+    (region, drawn)
 }
 
 #[test]
@@ -1137,7 +1146,7 @@ fn two_sides(region: NameId, vertex: NameId) -> FeatureSpec {
             second: EndCondition::UpToVertex { vertex },
         },
         flip: false,
-        operation: ExtrudeOperation::NewBody,
+        operation: ToolOperation::NewBody,
     }
 }
 
@@ -1333,8 +1342,8 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
 fn a_sketch_on_a_merged_face_survives_the_part_file() {
     use pm_features::prelude::*;
     use pm_features::{
-        BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation,
-        Feature, Part, SketchFeature, SketchPlacement as Placement,
+        BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part,
+        SketchFeature, SketchPlacement as Placement, ToolOperation,
     };
     use pm_naming::{Name, NameBody, Reference, Token};
     use pm_numerics::Vec3;
@@ -1385,7 +1394,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
             vec![region],
             ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
             false,
-            ExtrudeOperation::NewBody,
+            ToolOperation::NewBody,
         )));
         kernel.regenerate(at).expect("regenerates");
         let state = kernel.current();
@@ -1761,7 +1770,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         regions: vec![region],
         extent: ExtrudeExtent::Symmetric { length: 4.0 },
         flip: false,
-        operation: ExtrudeOperation::Remove { scope },
+        operation: ToolOperation::Remove { scope },
     };
     let (empty, _) = part(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -1823,6 +1832,114 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     assert_eq!(views[0].bodies.len(), 1);
 }
 
+/// The line of `drawn` whose ends both lie at `x` in the sketch's coordinates.
+fn line_at_x(drawn: &SketchView, x: f64) -> NameId {
+    let at_x = |point: NameId| drawn.points.iter().any(|p| p.name == point && p.position[0] == x);
+    drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::Line { start, end } if at_x(start) && at_x(end)))
+        .expect("the rectangle has a side at x")
+        .name
+}
+
+#[test]
+fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let revolve = |axis: Option<NameId>| FeatureSpec::Revolve {
+        regions: vec![region],
+        axis,
+        extent: RevolveExtent::OneSide {
+            angle: 2.0 * std::f64::consts::PI,
+        },
+        flip: false,
+        operation: ToolOperation::NewBody,
+    };
+    assert!(matches!(
+        ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec: revolve(None) }
+        }),
+        RequestError::BadRequest { detail } if detail == "a revolution turns about an axis"
+    ));
+    let axis = line_at_x(&drawn, 0.0);
+    let (revolved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: revolve(Some(axis)),
+        },
+    }));
+    assert_eq!(revolved.features[1].status, FeatureStatus::Ok);
+    assert_eq!(revolved.features[1].spec, revolve(Some(axis)));
+    let bodies = &views[0].bodies;
+    assert_eq!(bodies.len(), 1);
+    // A full turn of the rectangle about its side: the cylinder's mantle and its two caps.
+    assert_eq!(bodies[0].faces.len(), 3);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    assert_eq!(opened.features[1].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies[0].faces.len(), 3);
+}
+
+#[test]
+fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (with_path, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::Base {
+                    plane: BasePlane::Front,
+                },
+                flip: false,
+            },
+        },
+    }));
+    ui.send(RequestBody::OpenSketch {
+        feature: with_path.features[1].name,
+    });
+    // A line from the origin, which lies in the plane of the profile, perpendicular to it.
+    let (path, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [0.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [0.0, 15.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    ui.send(RequestBody::FinishSketch);
+    let sweep = FeatureSpec::Sweep {
+        regions: vec![region],
+        path: vec![path.entities[0].name],
+        operation: ToolOperation::NewBody,
+    };
+    let (swept, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: sweep.clone() },
+    }));
+    assert_eq!(swept.features[2].status, FeatureStatus::Ok);
+    assert_eq!(swept.features[2].spec, sweep);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+}
+
 #[test]
 fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     use crate::features::names_in_edit;
@@ -1836,7 +1953,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 second: EndCondition::Blind { length: 5.0 },
             },
             flip: false,
-            operation: ExtrudeOperation::Remove {
+            operation: ToolOperation::Remove {
                 scope: vec![n(5), n(2)],
             },
         },
@@ -1970,7 +2087,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                     end: EndCondition::Blind { length: 5.0 },
                 },
                 flip: true,
-                operation: ExtrudeOperation::NewBody,
+                operation: ToolOperation::NewBody,
             },
         },
     }));

@@ -7,12 +7,9 @@ import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import { RADIANS_PER_DEGREE } from '../../features/expression';
+import type { ExpressionUnit } from '../../features/expression';
 import { inSector, scale, sub } from './planar';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
-
-/** How a dimension's value is entered: millimetres, or degrees (radians on the wire). */
-export type DimensionUnit = 'length' | 'angle';
 
 /** A dimension of the sketch as the kernel sends it. */
 export type ValueConstraint = Extract<ViewConstraint, { readonly value: number }>;
@@ -51,7 +48,7 @@ export const DEFAULT_OFFSET = 5;
 /** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
   readonly target: DimensionTarget;
-  readonly unit: DimensionUnit;
+  readonly unit: ExpressionUnit;
   /** The current value on the wire: millimetres or radians. */
   readonly value: number;
 }
@@ -62,18 +59,8 @@ export function isDimension(constraint: ViewConstraint): constraint is ValueCons
 }
 
 /** The unit a kind of dimension is entered in. */
-export function unitOf(type: ValueConstraint['type']): DimensionUnit {
+export function unitOf(type: ValueConstraint['type']): ExpressionUnit {
   return type === 'angle' || type === 'arcAngle' ? 'angle' : 'length';
-}
-
-/** A value on the wire in the unit it is entered in: degrees for angles, millimetres otherwise. */
-export function displayValue(unit: DimensionUnit, value: number): number {
-  return unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
-}
-
-/** The value on the wire of an entered value: radians for angles, millimetres otherwise. */
-export function wireValue(unit: DimensionUnit, entered: number): number {
-  return unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
 }
 
 /** The draft that changes the value of an existing dimension. */

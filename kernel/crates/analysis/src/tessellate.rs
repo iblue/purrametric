@@ -12,15 +12,18 @@
 //! 2. The chain of each loop in the parameter plane, run so that the face lies left, gives a polygon. A loop that
 //!    winds around a periodic surface (the circles of a cylinder mantle) is open in the plane; the meshes close the
 //!    strip between two such loops (or between one and a pole) by sides on the line u = a and u = a + P, where the
-//!    points occur twice. A face without a loop that bounds it (a sphere, a torus, a sphere with holes) gets the
-//!    rectangle of the domain as its outer polygon.
+//!    points occur twice. A loop that passes a pole (the apex of a cone, the pole of a sphere) leaves one lane there at
+//!    another value of the coordinate that contracts than it enters the next; the polygon follows it along the pole
+//!    with a side the refinement may split. A face without a loop that bounds it (a sphere, a torus, a sphere with
+//!    holes) gets the rectangle of the domain as its outer polygon, its sides along a period in quarters.
 //! 3. The constrained Delaunay triangulation of the polygons in the metric plane ([`Metric`]: the parameter plane
 //!    scaled per direction by the step the quality allows there), then refinement: a triangle whose image deviates from
 //!    the surface by more than `chord` (at its centre and at the middles of its splittable sides) or whose normals
-//!    differ by more than `angle` is split, the one with the longest side in space first, on equal length the one
-//!    with the smaller number, so that the mesh is deterministic. Of its sides that are no lane, the one that misses
-//!    the quality most is split at its middle (on a cylinder the side across the axis, not a longer one along it,
-//!    whose middle lies on the surface); a triangle whose sides meet the quality gets a point in its centre.
+//!    differ by more than `angle` (only if it is at least `chord` long in space) is split, the one with the longest
+//!    side in space first, on equal length the one with the smaller number, so that the mesh is deterministic. Of its
+//!    sides that are no lane, the one that misses the quality most is split at its middle (on a cylinder the side
+//!    across the axis, not a longer one along it, whose middle lies on the surface); a triangle whose sides meet the
+//!    quality gets a point in its centre.
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
@@ -52,6 +55,15 @@ use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 /// 10 MB per face. A face that fills a screen of 2·10⁶ pixels at a chord of half a pixel needs a few hundred
 /// thousand points at most. Depends on nothing else.
 const MESH_MAX_POINTS: usize = 1 << 18;
+
+/// The pieces into which a side of the rectangle of the domain (the outer polygon of a face without a bounding loop)
+/// is split where it spans a period: a quarter turn each, so that the chord of each piece in space stays within about
+/// 11 % of the length of its image. The refinement splits the triangles with the longest sides in space first; a side
+/// over the whole period has its ends at one point in space and a chord of length 0, however far its middle lies from
+/// it (on a torus with a hole, the circle on top of the tube), so that it came last, while the triangles beside it were
+/// split towards it without end. Depends on nothing else: four is the fewest pieces of a turn that keep the chord a
+/// measure of the arc (half a turn is a diameter, 57 % shorter than its arc).
+const PERIOD_PIECES: usize = 4;
 
 /// The finest chord at which a face samples its boundary so that the polygons of its loops do not cross: half the
 /// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
@@ -279,6 +291,10 @@ fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
 #[derive(Clone, Copy)]
 struct ChainPoint {
     uv: Vec2,
+    /// The side from this point to the next one lies on no lane but along a pole: the loop passes the pole from the
+    /// end of one lane to the start of the next at another value of the coordinate that contracts there. The
+    /// refinement may split it, as it splits the sides the polygon of a strip adds.
+    pole_side: bool,
 }
 
 /// The polygon of one loop in the parameter plane, with the places of the points of its lanes.
@@ -942,33 +958,59 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
 /// The chain of the loop: every lane contributes its points except the last, which is the first of the next lane;
 /// the last lane contributes its last point as well. For a closed loop that point coincides with the first and is
 /// dropped from the polygon later.
+///
+/// Where the loop passes a pole (the end of a lane and the start of the next lie apart in the parameter plane, on a
+/// pole of the surface within the linear resolution), the lane keeps its last point, and the side from it to the
+/// start of the next lane runs along the pole (see [`ChainPoint::pole_side`]). At the end of a closed loop that side
+/// leads back to the first point, which is then repeated at the end for the polygon to drop.
 fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
+    let first_uv = |lp: &LanePoints<'_>| lp.lane.pcurve().eval(lp.ts[0]);
+    let last_uv = |lp: &LanePoints<'_>| lp.lane.pcurve().eval(*lp.ts.last().expect("a polyline has points"));
+    let along_pole = |from: &LanePoints<'_>, to: &LanePoints<'_>| {
+        let (end, start) = (last_uv(from), first_uv(to));
+        !(same_parameter(end.x, start.x) && same_parameter(end.y, start.y))
+            && from.lane.face().surface().is_pole(end, LINEAR_RESOLUTION)
+    };
     let mut points = Vec::new();
     let mut starts = Vec::new();
-    for &i in indices {
+    let mut own_ends = Vec::new();
+    for (k, &i) in indices.iter().enumerate() {
         starts.push(points.len());
         let lp = &lanes[i];
         for &t in &lp.ts[..lp.ts.len() - 1] {
             points.push(ChainPoint {
                 uv: lp.lane.pcurve().eval(t),
+                pole_side: false,
+            });
+        }
+        let own = k + 1 < indices.len() && along_pole(lp, &lanes[indices[k + 1]]);
+        own_ends.push(own.then_some(points.len()));
+        if own {
+            points.push(ChainPoint {
+                uv: last_uv(lp),
+                pole_side: true,
             });
         }
     }
     let last = &lanes[indices[indices.len() - 1]];
-    let end_t = *last.ts.last().expect("a polyline has points");
+    let closing = winding == 0 && along_pole(last, &lanes[indices[0]]);
     points.push(ChainPoint {
-        uv: last.lane.pcurve().eval(end_t),
+        uv: last_uv(last),
+        pole_side: closing,
     });
     let final_index = points.len() - 1;
+    if closing {
+        points.push(points[0]);
+    }
     let places = indices
         .iter()
         .enumerate()
         .map(|(k, &i)| {
             let n = lanes[i].ts.len();
-            let end = if k + 1 < indices.len() {
-                starts[k + 1]
-            } else {
-                final_index
+            let end = match own_ends[k] {
+                Some(own) => own,
+                None if k + 1 < indices.len() => starts[k + 1],
+                None => final_index,
             };
             let list = (0..n)
                 .map(|j| if j + 1 < n { vec![starts[k] + j] } else { vec![end] })
@@ -1042,6 +1084,7 @@ fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f
         for q in &c.points[1..=r] {
             rotated.push(ChainPoint {
                 uv: q.uv.with_component(d, q.uv.component(d) + shift),
+                ..*q
             });
         }
         let map = |old: usize| {
@@ -1095,7 +1138,7 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
             *place = (polygon, if i == n { 0 } else { i });
         }
         polygons.push(Polygon {
-            splittable: vec![false; n],
+            splittable: c.points[..n].iter().map(|q| q.pole_side).collect(),
             points: pts,
         });
     }
@@ -1152,9 +1195,13 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
                 }
             };
             let virtual_low = lower.is_none();
+            let low_poles: Vec<bool> = match lower {
+                Some(k) => chains[k].points.iter().map(|q| q.pole_side).collect(),
+                None => vec![false; low_points.len()],
+            };
             for (i, &q) in low_points.iter().enumerate() {
                 pts.push(q);
-                splittable.push(virtual_low || i + 1 == low_points.len());
+                splittable.push(virtual_low || i + 1 == low_points.len() || low_poles[i]);
             }
             let end = low_points.last().expect("a chain has points").component(d);
             match upper {
@@ -1166,7 +1213,7 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
                     for (i, q) in chains[k].points.iter().enumerate() {
                         places[k][i] = (index, base + i);
                         pts.push(q.uv.with_component(d, q.uv.component(d) + shift));
-                        splittable.push(i + 1 == n);
+                        splittable.push(i + 1 == n || q.pole_side);
                     }
                 }
                 None => {
@@ -1202,14 +1249,20 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
         };
         let (u0, u1) = range(domain.min.x, domain.max.x, pu, holes.min.x, holes.max.x);
         let (v0, v1) = range(domain.min.y, domain.max.y, pv, holes.min.y, holes.max.y);
+        let pieces = |p: Option<f64>| if p.is_some() { PERIOD_PIECES } else { 1 };
+        let (nu, nv) = (pieces(pu), pieces(pv));
+        let mut points = Vec::with_capacity(2 * (nu + nv));
+        for (from, to, n) in [
+            (Vec2::new(u0, v0), Vec2::new(u1, v0), nu),
+            (Vec2::new(u1, v0), Vec2::new(u1, v1), nv),
+            (Vec2::new(u1, v1), Vec2::new(u0, v1), nu),
+            (Vec2::new(u0, v1), Vec2::new(u0, v0), nv),
+        ] {
+            points.extend((0..n).map(|k| from + (to - from) * (k as f64 / n as f64)));
+        }
         polygons.push(Polygon {
-            points: vec![
-                Vec2::new(u0, v0),
-                Vec2::new(u1, v0),
-                Vec2::new(u1, v1),
-                Vec2::new(u0, v1),
-            ],
-            splittable: vec![true; 4],
+            splittable: vec![true; points.len()],
+            points,
         });
     }
     (polygons, places)
@@ -1334,6 +1387,11 @@ fn refine<S: Meshed>(
 /// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at its
 /// centre or at the middle of a side that may be split, or the normals at its corners and its centre differ by more
 /// than the angle (between corners only across sides that may be split; a lane is already sampled to the quality).
+///
+/// The angle counts only for a triangle or a side at least as long in space as the chord. Where the normal jumps, at
+/// the apex of a cone (whose normal there depends on the direction from which it is approached), no triangle at the
+/// apex meets the angle however small it is, and the refinement would split towards the apex without end; a smaller
+/// triangle deviates from the surface by less than the chord anyway, so that a mesh of the quality needs no more.
 fn is_coarse<S: Meshed>(
     face: &S,
     quality: MeshQuality,
@@ -1351,7 +1409,10 @@ fn is_coarse<S: Meshed>(
         return true;
     }
     let n_centre = face.normal(uv_centre);
-    if c.iter().any(|&k| normals[k].angle(n_centre) > quality.angle()) {
+    let longest = (0..3)
+        .map(|i| points[c[i]].dist(points[c[(i + 1) % 3]]))
+        .fold(0.0, f64::max);
+    if longest >= quality.chord() && c.iter().any(|&k| normals[k].angle(n_centre) > quality.angle()) {
         return true;
     }
     (0..3).any(|i| tri.side(t, i) != Side::Fixed && side_error(face, quality, uvs, points, normals, corners, i) > 1.0)
@@ -1359,7 +1420,8 @@ fn is_coarse<S: Meshed>(
 
 /// How far the side `i` of the triangle with `corners` misses the quality, as a multiple of it: the larger of the
 /// deviation of the middle of its chord from the surface over the chord, and of the angle between the normals at its
-/// ends over the angle. Above 1 the side is too coarse.
+/// ends over the angle, the angle only for a side at least as long in space as the chord (see [`is_coarse`]). Above 1
+/// the side is too coarse.
 fn side_error<S: Meshed>(
     face: &S,
     quality: MeshQuality,
@@ -1373,6 +1435,9 @@ fn side_error<S: Meshed>(
     let (x, y) = (x as usize, y as usize);
     let mid = face.point((uvs[x] + uvs[y]) * 0.5);
     let deviation = mid.dist((points[x] + points[y]) * 0.5) / quality.chord();
+    if points[x].dist(points[y]) < quality.chord() {
+        return deviation;
+    }
     deviation.max(normals[x].angle(normals[y]) / quality.angle())
 }
 

@@ -1031,7 +1031,7 @@ mod tests {
                 Vec3::new(0.0, 0.0, 3.0),
                 name(Token::Body),
                 |w, cell| match cell {
-                    SweepCell::Side(e) => w.edge(e).name().cloned(),
+                    SweepCell::Side(e, _) => w.edge(e).name().cloned(),
                     SweepCell::Cap(_, SweepEnd::Start) => Some(name(Token::Start)),
                     SweepCell::Cap(_, SweepEnd::End) => Some(name(Token::End)),
                     _ => None,
@@ -1303,7 +1303,7 @@ mod tests {
                 Vec3::new(0.0, 0.0, 3.0),
                 name(Token::Body),
                 |w, cell| match cell {
-                    SweepCell::Side(e) => w.edge(e).name().cloned(),
+                    SweepCell::Side(e, _) => w.edge(e).name().cloned(),
                     SweepCell::Cap(_, SweepEnd::Start) => Some(name(Token::Start)),
                     SweepCell::Cap(_, SweepEnd::End) => Some(name(Token::End)),
                     _ => None,

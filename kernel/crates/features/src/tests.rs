@@ -15,15 +15,15 @@ use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::prelude::*;
 use crate::{
-    BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature,
-    ExtrudeOperation, Feature, FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError,
-    SketchFeature, SketchPlacement, State,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
+    FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError, SketchFeature, SketchPlacement,
+    State, ToolOperation,
 };
 use pm_analysis::prelude::*;
 
 /// Collects the reproduction files and numbers them from 1.
 #[derive(Default)]
-struct Collect(Mutex<Vec<BugFile>>);
+pub(crate) struct Collect(Mutex<Vec<BugFile>>);
 
 impl BugSink for Collect {
     fn write(&self, file: BugFile) -> BugId {
@@ -45,14 +45,14 @@ impl TraceSink for Records {
     }
 }
 
-fn created(edit: usize) -> SketchRef {
+pub(crate) fn created(edit: usize) -> SketchRef {
     SketchRef::Created { edit, index: 0 }
 }
 
 /// The edits of a rectangle with its lower left corner fixed at (x, y), its width and height dimensioned: four points
 /// (edits 0–3), four lines (4–7: bottom, right, top, left), horizontal and vertical (8–11), the fix (12), the width
 /// (13) and the height (14).
-fn rectangle(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
+pub(crate) fn rectangle(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
     let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
     let mut edits: Vec<SketchEdit> = corners
         .iter()
@@ -131,7 +131,7 @@ fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Feature {
         regions,
         ExtrudeExtent::OneSide(EndCondition::Blind(length)),
         false,
-        ExtrudeOperation::NewBody,
+        ToolOperation::NewBody,
     ))
 }
 
@@ -197,7 +197,7 @@ fn right(state: &State) -> f64 {
         .fold(f64::MIN, f64::max)
 }
 
-fn failure(part: &mut Part, from: usize) -> (usize, FeatureError) {
+pub(crate) fn failure(part: &mut Part, from: usize) -> (usize, FeatureError) {
     let failure = part.regenerate(from).expect_err("the regeneration fails");
     (failure.feature, failure.error)
 }
@@ -746,7 +746,7 @@ fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) 
 fn extrude_with(part: &mut Part, sketch: usize, extent: ExtrudeExtent, flip: bool) -> Result<usize, FeatureError> {
     let region = region_reference(part, sketch, 0);
     let name = part.new_feature_name(Token::Extrude);
-    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ExtrudeOperation::NewBody);
+    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ToolOperation::NewBody);
     let at = part.insert(Feature::Extrude(feature));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -1337,7 +1337,7 @@ fn extrude_into(
     regions: &[usize],
     extent: ExtrudeExtent,
     flip: bool,
-    operation: ExtrudeOperation,
+    operation: ToolOperation,
 ) -> Result<usize, FeatureError> {
     let regions = regions.iter().map(|&r| region_reference(part, sketch, r)).collect();
     let name = part.new_feature_name(Token::Extrude);
@@ -1381,15 +1381,8 @@ fn a_pocket_removes_material_and_names_its_wall_and_floor() {
     );
     let scope = vec![body_reference(&block.part, 1)];
     let blind = ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
-    let at = extrude_into(
-        &mut block.part,
-        sketch,
-        &[0],
-        blind,
-        true,
-        ExtrudeOperation::Remove(scope),
-    )
-    .expect("the pocket is cut");
+    let at = extrude_into(&mut block.part, sketch, &[0], blind, true, ToolOperation::Remove(scope))
+        .expect("the pocket is cut");
     let state = block.part.state_after(at).expect("computed");
     assert_eq!(state.bodies().len(), 1, "the block, with a pocket");
     let feature = block.part.features()[at].name().clone();
@@ -1405,7 +1398,7 @@ fn a_pocket_removes_material_and_names_its_wall_and_floor() {
 fn an_extrusion_without_effect_fails() {
     let blind = || ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
     // A circle on the top of the block, or on Top far from it, extruded with `operation` (up, or into the block).
-    let attempt = |on_top: bool, flip: bool, operation: fn(Vec<Reference>) -> ExtrudeOperation, scoped: bool| {
+    let attempt = |on_top: bool, flip: bool, operation: fn(Vec<Reference>) -> ToolOperation, scoped: bool| {
         let mut block = block();
         let sketch = if on_top {
             let top_face = face_reference(&block.part, 1, Token::End);
@@ -1428,22 +1421,22 @@ fn an_extrusion_without_effect_fails() {
         };
         extrude_into(&mut block.part, sketch, &[0], blind(), flip, operation(scope))
     };
-    let away = attempt(true, false, ExtrudeOperation::Remove, true);
+    let away = attempt(true, false, ToolOperation::Remove, true);
     assert!(
         matches!(away, Err(FeatureError::Parameter(ParameterError::NothingRemoved))),
         "{away:?}"
     );
-    let apart = attempt(false, false, ExtrudeOperation::Add, true);
+    let apart = attempt(false, false, ToolOperation::Add, true);
     assert!(
         matches!(apart, Err(FeatureError::Parameter(ParameterError::NoContact(ref r))) if r.len() == 1),
         "{apart:?}"
     );
-    let none = attempt(false, false, ExtrudeOperation::Intersect, true);
+    let none = attempt(false, false, ToolOperation::Intersect, true);
     assert!(
         matches!(none, Err(FeatureError::Parameter(ParameterError::NoOverlap(_)))),
         "{none:?}"
     );
-    let empty = attempt(false, false, ExtrudeOperation::Add, false);
+    let empty = attempt(false, false, ToolOperation::Add, false);
     assert!(
         matches!(empty, Err(FeatureError::Parameter(ParameterError::EmptyScope))),
         "{empty:?}"
@@ -1467,7 +1460,7 @@ fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
         &[0],
         blind(3.0),
         false,
-        ExtrudeOperation::Add(scope),
+        ToolOperation::Add(scope),
     )
     .expect("the boss is added");
     let state = block.part.state_after(at).expect("computed");
@@ -1500,7 +1493,7 @@ fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
         &[0, 1],
         blind(10.0),
         false,
-        ExtrudeOperation::Intersect(scope),
+        ToolOperation::Intersect(scope),
     )
     .expect("two cylinders of the block remain");
     let state = block.part.state_after(at).expect("computed");
@@ -1520,7 +1513,7 @@ fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
             &[0],
             ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
             false,
-            ExtrudeOperation::NewBody,
+            ToolOperation::NewBody,
         )
         .expect("the box extrudes");
         let state = part.state_after(at).expect("computed");

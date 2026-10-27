@@ -1,24 +1,18 @@
 //! The extrude feature: chosen regions of a planar sketch extruded perpendicular to its plane, one tool body per
 //! profile, which becomes a body of its own or is united with, subtracted from or intersected with the bodies of a
-//! scope.
-//!
-//! **One feature with a result kind instead of a cut of its own.** The kind of the feature is part of the name of
-//! every face it creates (`Extrude 3 · Side(…)`). Were a cut a feature of its own, every reference to its faces would
-//! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
-//! become Cut 1.
+//! scope ([`ToolOperation`]).
 
-use pm_geometry::{CurveEval, Frame, Plane};
+use pm_geometry::{Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
-use pm_sketch::{SketchLoop, SketchProfile};
-use pm_topology::{BodyId, BodyKind, Direction, World};
+use pm_sketch::SketchProfile;
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
-use crate::regeneration::{Regeneration, impossible};
+use crate::regeneration::Regeneration;
+use crate::tool::{Tool, ToolOperation, cell_name, resolve_regions, sheet, sweep_failure};
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,42 +39,6 @@ pub enum ExtrudeExtent {
     Symmetric(f64),
 }
 
-/// What happens to the tool bodies. The scope is explicit: which bodies are affected stands in it, and nothing is
-/// united by itself.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ExtrudeOperation {
-    /// Every tool becomes a body of its own.
-    NewBody,
-    /// The tools are united with the bodies of the scope.
-    Add(Vec<Reference>),
-    /// The tools are subtracted from the bodies of the scope.
-    Remove(Vec<Reference>),
-    /// Of the bodies of the scope remains what lies in a tool.
-    Intersect(Vec<Reference>),
-}
-
-impl ExtrudeOperation {
-    /// The references of the scope, empty for a new body.
-    pub fn scope(&self) -> &[Reference] {
-        match self {
-            ExtrudeOperation::NewBody => &[],
-            ExtrudeOperation::Add(scope) | ExtrudeOperation::Remove(scope) | ExtrudeOperation::Intersect(scope) => {
-                scope
-            }
-        }
-    }
-
-    /// The references of the scope, writable.
-    fn scope_mut(&mut self) -> &mut [Reference] {
-        match self {
-            ExtrudeOperation::NewBody => &mut [],
-            ExtrudeOperation::Add(scope) | ExtrudeOperation::Remove(scope) | ExtrudeOperation::Intersect(scope) => {
-                scope
-            }
-        }
-    }
-}
-
 /// Regions of a planar sketch extruded perpendicular to its plane.
 ///
 /// Lengths are finished numbers: expressions with variables of the part are evaluated by the application before it
@@ -93,7 +51,7 @@ pub struct ExtrudeFeature {
     regions: Vec<Reference>,
     extent: ExtrudeExtent,
     flip: bool,
-    operation: ExtrudeOperation,
+    operation: ToolOperation,
 }
 
 impl ExtrudeFeature {
@@ -108,7 +66,7 @@ impl ExtrudeFeature {
         regions: Vec<Reference>,
         extent: ExtrudeExtent,
         flip: bool,
-        operation: ExtrudeOperation,
+        operation: ToolOperation,
     ) -> ExtrudeFeature {
         assert!(!regions.is_empty(), "an extrusion extrudes at least one region");
         ExtrudeFeature {
@@ -146,7 +104,7 @@ impl ExtrudeFeature {
     }
 
     /// What happens to the tool bodies.
-    pub fn operation(&self) -> &ExtrudeOperation {
+    pub fn operation(&self) -> &ToolOperation {
         &self.operation
     }
 
@@ -245,8 +203,10 @@ impl ExtrudeFeature {
     /// sheet, and the extrusion: O(segments) objects. Then the booleans, and for `Remove` with k bodies k − 1 copies
     /// of every tool, for `Intersect` with m profiles m − 1 copies of every body of the scope.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let (sketch, regions) = self.resolve_regions(ctx)?;
-        let targets = self.resolve_scope(ctx)?;
+        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
+        let targets = self
+            .operation
+            .resolve_scope(ctx, self.references().len() - self.operation.scope().len())?;
         let entry = ctx.input().sketch_at(sketch);
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
@@ -256,65 +216,7 @@ impl ExtrudeFeature {
         for profile in &profiles {
             tools.push(tool(ctx, &frame, profile, normal * a, normal * (b - a))?);
         }
-        match &self.operation {
-            ExtrudeOperation::NewBody => Ok(()),
-            ExtrudeOperation::Add(_) => add(ctx, &targets, &tools, &profiles),
-            ExtrudeOperation::Remove(_) => remove(ctx, &targets, &tools),
-            ExtrudeOperation::Intersect(_) => intersect(ctx, &targets, &tools),
-        }
-    }
-
-    /// The bodies of the scope by the common rules: every reference resolved with [`Need::Many`] to bodies, double
-    /// hits removed, ordered by their names; empty for a new body.
-    ///
-    /// # Errors
-    /// [`ParameterError::EmptyScope`] for an operation with a scope without references; [`FeatureError::Reference`]
-    /// for a reference that does not resolve or names no body; [`ParameterError::NotSolid`] for a sheet.
-    fn resolve_scope(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<BodyId>, FeatureError> {
-        let scope = self.operation.scope();
-        if self.operation == ExtrudeOperation::NewBody {
-            return Ok(Vec::new());
-        }
-        if scope.is_empty() {
-            return Err(FeatureError::Parameter(ParameterError::EmptyScope));
-        }
-        let first = self.references().len() - scope.len();
-        let bodies = ctx.resolve_bodies(first..first + scope.len())?;
-        for (name, body) in &bodies {
-            if ctx.input().world().body(*body).kind() != BodyKind::Solid {
-                return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-            }
-        }
-        Ok(bodies.into_iter().map(|(_, b)| b).collect())
-    }
-
-    /// The index of the sketch of the regions and the names of the regions hit.
-    fn resolve_regions(&self, ctx: &mut Regeneration<'_>) -> Result<(u32, Vec<Name>), FeatureError> {
-        let mut sketches: Vec<u32> = Vec::new();
-        let mut names = Vec::new();
-        for index in 0..self.regions.len() {
-            let resolution = ctx.resolve(index, EntityKind::Region, Need::Many)?;
-            for hit in resolution.hits {
-                let Located::Region(sketch, _) = hit else {
-                    panic!("a reference to a region resolves to regions");
-                };
-                if !sketches.contains(&sketch) {
-                    sketches.push(sketch);
-                }
-                names.push(ctx.input().name_of(hit));
-            }
-        }
-        if let [sketch] = sketches[..] {
-            return Ok((sketch, names));
-        }
-        let mut sketches: Vec<Name> = sketches
-            .into_iter()
-            .map(|s| ctx.input().sketch_at(s).name.clone())
-            .collect();
-        sketches.sort();
-        Err(FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(
-            sketches,
-        )))
+        self.operation.apply(ctx, &targets, &tools)
     }
 
     /// The distances (a, b) of start and end along `normal`, a < b.
@@ -381,178 +283,34 @@ fn side_length(
     }
 }
 
-/// The loops of a profile carried from the sketch into space by `place`, segment by segment with the name of the
-/// entity at each.
-fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
-    loops
-        .iter()
-        .map(|l| ProfileLoop {
-            segments: l
-                .segments
-                .iter()
-                .map(|s| ProfileSegment {
-                    curve: s.curve.transformed(place),
-                    t0: s.t0,
-                    t1: s.t1,
-                    direction: if s.reversed {
-                        Direction::Against
-                    } else {
-                        Direction::Along
-                    },
-                    name: s.entity.clone(),
-                })
-                .collect(),
-            corners: l.corners.iter().map(|&c| place.apply_point(c)).collect(),
-        })
-        .collect()
-}
-
 /// The tool of one profile: the sheet at `start` (the offset of the start from the sketch), extruded by `vector` into
-/// a new body, which is returned; the sheet is removed afterwards.
+/// a new body, which is returned with its cap at the start as its marker; the sheet is removed afterwards.
+///
+/// # Errors
+/// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`].
 fn tool(
     ctx: &mut Regeneration<'_>,
     frame: &Frame,
     profile: &SketchProfile,
     start: Vec3,
     vector: Vec3,
-) -> Result<BodyId, FeatureError> {
+) -> Result<Tool, FeatureError> {
     let shift = Transform::from_translation(start);
-    let loops = profile_loops(&profile.loops, &frame.to_world().then(&shift));
     let plane = Plane::new(frame.transformed(&shift));
+    let sheet = sheet(ctx, profile, &frame.to_world().then(&shift), plane);
     let feature = ctx.feature().clone();
     let regions = profile.regions.clone();
-    let cap = ctx.created(Token::Start, regions.clone());
     let body = ctx.created(Token::Body, Vec::new());
-    let sheet = ctx
-        .operation(OperationKind::PlanarSheet, |world| {
-            world.planar_sheet(plane, &loops, cap, body.clone())
-        })
-        .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
     let extruded = ctx.operation(OperationKind::Extrude, |world| {
         world.extrude(sheet, vector, body, |world, cell| {
-            cell_name(&feature, &regions, world, cell)
+            cell_name(&feature, &regions, None, world, cell)
         })
     });
-    let solid = match extruded {
-        Ok(solid) => solid,
-        Err(SweepError::TooShort(height)) => {
-            return Err(FeatureError::Operation(OperationFailure {
-                operation: OperationKind::Extrude,
-                error: OperationError::Sweep(SweepError::TooShort(height)),
-                objects: Vec::new(),
-                position: None,
-            }));
-        }
-    };
+    let solid = extruded.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Extrude, e, None))?;
     ctx.state_mut().world_mut().remove_body(sheet);
-    Ok(solid)
-}
-
-/// `Add`: one union of the first body of the scope with the other bodies and the tools. A tool that stays a body of
-/// its own carries the name `Body()` of this feature after it, and the regions of its profile are named by its cap
-/// `Start(regions)`: a tool is connected, so its cap lies in exactly one separate body.
-///
-/// # Errors
-/// [`ParameterError::NoContact`] with the regions of the profiles whose tools stay separate; the errors of the
-/// boolean.
-fn add(
-    ctx: &mut Regeneration<'_>,
-    targets: &[BodyId],
-    tools: &[BodyId],
-    profiles: &[SketchProfile],
-) -> Result<(), FeatureError> {
-    let others: Vec<BodyId> = targets[1..].iter().chain(tools).copied().collect();
-    let result = ctx.boolean(targets[0], &others, BoolOp::Unite)?;
-    let new = ctx.created(Token::Body, Vec::new());
-    let world = ctx.state().world();
-    let mut regions: Vec<Name> = Vec::new();
-    for &b in result.bodies.iter().filter(|&&b| *world.body(b).name() == new) {
-        for profile in profiles {
-            let cap = ctx.created(Token::Start, profile.regions.clone());
-            if world.body(b).faces().any(|f| *f.name() == cap) {
-                regions.extend(profile.regions.iter().cloned());
-            }
-        }
-    }
-    if regions.is_empty() {
-        Ok(())
-    } else {
-        regions.sort();
-        regions.dedup();
-        Err(FeatureError::Parameter(ParameterError::NoContact(regions)))
-    }
-}
-
-/// `Remove`: per body of the scope one subtraction of all tools, with copies of the tools for every body but the
-/// last.
-///
-/// # Errors
-/// [`ParameterError::NothingRemoved`] if no tool shares volume with any body; the errors of the booleans.
-fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
-    let mut overlap = false;
-    for (i, &t) in targets.iter().enumerate() {
-        let ts: Vec<BodyId> = if i + 1 == targets.len() {
-            tools.to_vec()
-        } else {
-            tools
-                .iter()
-                .map(|&w| ctx.state_mut().world_mut().copy_body(w))
-                .collect()
-        };
-        overlap |= ctx.boolean(t, &ts, BoolOp::Subtract)?.overlaps.iter().any(|&o| o);
-    }
-    if overlap {
-        Ok(())
-    } else {
-        Err(FeatureError::Parameter(ParameterError::NothingRemoved))
-    }
-}
-
-/// `Intersect`: per body t of the scope, t intersected with every tool on its own, with a copy of t for every tool
-/// but the last and copies of the tools for every body but the last.
-///
-/// # Errors
-/// [`ParameterError::NoOverlap`] with the name of the first body of which nothing remains; the errors of the
-/// booleans.
-fn intersect(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
-    for (i, &t) in targets.iter().enumerate() {
-        let name = ctx.state().world().body(t).name().clone();
-        let mut left = 0;
-        for (j, &w) in tools.iter().enumerate() {
-            let target = if j + 1 == tools.len() {
-                t
-            } else {
-                ctx.state_mut().world_mut().copy_body(t)
-            };
-            let tool = if i + 1 == targets.len() {
-                w
-            } else {
-                ctx.state_mut().world_mut().copy_body(w)
-            };
-            left += ctx.boolean(target, &[tool], BoolOp::Intersect)?.bodies.len();
-        }
-        if left == 0 {
-            return Err(FeatureError::Parameter(ParameterError::NoOverlap(vec![name])));
-        }
-    }
-    Ok(())
-}
-
-/// The name of a cell of the extrusion of a profile with the regions `regions`: a side face after the entity of its
-/// edge (the edges of the sheet carry the names of their entities), the caps after the regions; edges and vertices
-/// stay implicit.
-fn cell_name(feature: &Name, regions: &[Name], world: &World, cell: SweepCell) -> Option<Name> {
-    let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
-    match cell {
-        SweepCell::Side(edge) => {
-            let entity = world
-                .edge(edge)
-                .name()
-                .expect("the edges of a sheet carry the names of their entities");
-            created(Token::Side, vec![entity.clone()])
-        }
-        SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, regions.to_vec()),
-        SweepCell::Cap(_, SweepEnd::End) => created(Token::End, regions.to_vec()),
-        SweepCell::Rail(_) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
-    }
+    Ok(Tool {
+        body: solid,
+        marker: ctx.created(Token::Start, profile.regions.clone()),
+        regions: profile.regions.clone(),
+    })
 }

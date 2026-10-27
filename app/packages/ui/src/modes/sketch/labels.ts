@@ -1,7 +1,8 @@
 // The labels the sketch painter writes, in a language: the symbols of constraints and alignments, and the values of
 // dimensions with their units.
+import { displayValue } from '../../features/expression';
 import { type Locale, type MessageKey, translate } from '../../i18n/i18n';
-import { displayValue, unitOf, type ValueConstraint } from './dimensions';
+import { unitOf, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
 

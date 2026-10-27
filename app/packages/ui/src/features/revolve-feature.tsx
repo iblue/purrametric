@@ -1,0 +1,208 @@
+// The revolve feature: regions of a sketch turned about an axis (a line of a sketch or a straight edge), with how far
+// (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what happens to the bodies (a
+// new body, added to, removed from or intersected with bodies of a scope).
+import type { NameId, Revived, RevolveExtent } from '@purrametric/protocol';
+import { type AppState, viewObjects } from '@purrametric/store';
+
+import { command, inModel } from '../commands/command';
+import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  openPage,
+  type SelectionField,
+  type SpecOf,
+} from './feature-module';
+import {
+  newOperation,
+  operationComplete,
+  OperationSection,
+  RegionsSection,
+  regionsField,
+  scopeField,
+  selectedRegions,
+} from './tool-body';
+
+type RevolveSpec = SpecOf<'revolve'>;
+type Extent = Revived<RevolveExtent>;
+
+/** How the extent is chosen on the page: as the parameters have it. */
+export type ExtentKind = Extent['type'];
+
+/** The angle of a new revolution in radians: a full turn, the revolution of a turned part. */
+export const DEFAULT_REVOLVE_ANGLE = 2 * Math.PI;
+
+const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
+  { value: 'oneSide', label: 'revolve.extent.oneSide' },
+  { value: 'symmetric', label: 'revolve.extent.symmetric' },
+  { value: 'twoSides', label: 'revolve.extent.twoSides' },
+];
+
+/** The total angle an extent turns through, in radians. */
+function totalAngle(extent: Extent): number {
+  return extent.type === 'twoSides' ? extent.first + extent.second : extent.angle;
+}
+
+/**
+ * The extent after the user chose another kind: it keeps the total angle, split into equal halves for two sides, so
+ * that a full turn stays a full turn.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
+  const angle = totalAngle(extent);
+  switch (kind) {
+    case 'oneSide':
+      return { type: 'oneSide', angle };
+    case 'symmetric':
+      return { type: 'symmetric', angle };
+    case 'twoSides':
+      return { type: 'twoSides', first: angle / 2, second: angle / 2 };
+  }
+}
+
+/** Whether an extent's angles are valid: each greater than 0. The kernel bounds them by a full turn. */
+function validExtent(extent: Extent): boolean {
+  return extent.type === 'twoSides' ? extent.first > 0 && extent.second > 0 : extent.angle > 0;
+}
+
+/**
+ * Whether an object of the main view can be the axis: a line of a sketch or a straight edge.
+ *
+ * # Preconditions
+ * None.
+ */
+export function isAxis(state: AppState, name: NameId): boolean {
+  const object = viewObjects(state.views.Main).get(name);
+  return object !== undefined && object.kind !== 'face' && object.kind !== 'vertex' && object.curve === 'line';
+}
+
+const REGIONS: SelectionField<'revolve'> = regionsField();
+
+const SCOPE: SelectionField<'revolve'> = scopeField();
+
+/** The field of the axis: one line, which a new pick replaces. */
+const AXIS: SelectionField<'revolve'> = {
+  id: 'axis',
+  label: 'revolve.axis',
+  hint: 'revolve.axisHint',
+  kinds: ['sketchCurve', 'edge'],
+  items: (spec) => (spec.axis === null ? [] : [{ kind: 'name', name: spec.axis }]),
+  pick(spec, hit, state) {
+    if (hit.kind === 'basePlane' || !isAxis(state, hit.name)) {
+      return null;
+    }
+    return { ...spec, axis: spec.axis === hit.name ? null : hit.name };
+  },
+  remove: (spec) => ({ ...spec, axis: null }),
+  renamed: (spec, rename) => ({ ...spec, axis: spec.axis === null ? null : rename(spec.axis) }),
+};
+
+/** Whether the parameters describe a revolution the kernel can build. */
+function complete(spec: RevolveSpec): boolean {
+  return spec.regions.length > 0 && spec.axis !== null && validExtent(spec.extent) && operationComplete(spec.operation);
+}
+
+/**
+ * The parameters of a new revolution: the selected regions, the first selected line as the axis (none if no line is
+ * selected), a full turn to one side, and a new body.
+ *
+ * # Preconditions
+ * None.
+ */
+export function newRevolve(state: AppState): RevolveSpec {
+  return {
+    type: 'revolve',
+    regions: selectedRegions(state),
+    axis: state.selection.find((name) => isAxis(state, name)) ?? null,
+    extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
+    flip: false,
+    operation: newOperation(state, 'newBody'),
+  };
+}
+
+function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
+  const { extent } = spec;
+  const props = { spec, awaiting, change };
+  // The button that reverses the turn stands in front of the first angle; a symmetric extent has no turn to reverse.
+  const direction = (
+    <ToggleButton icon="flip" label="revolve.flip" pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />
+  );
+  return (
+    <>
+      <RegionsSection {...props} field={REGIONS} />
+      <Section title="revolve.axisSection" icon="revolve">
+        <SelectionBox field={AXIS} spec={spec} change={change} />
+      </Section>
+      <Section title="revolve.extentSection" icon="revolve">
+        <ChoiceField
+          label="revolve.extent"
+          value={extent.type}
+          options={EXTENT_OPTIONS}
+          change={(kind) => change({ ...spec, extent: withExtentKind(extent, kind) })}
+        />
+        {extent.type === 'oneSide' && (
+          <MeasureField
+            label="revolve.angle"
+            unit="angle"
+            value={extent.angle}
+            leading={direction}
+            change={(angle) => change({ ...spec, extent: { type: 'oneSide', angle } })}
+          />
+        )}
+        {extent.type === 'symmetric' && (
+          <MeasureField
+            label="revolve.totalAngle"
+            unit="angle"
+            value={extent.angle}
+            change={(angle) => change({ ...spec, extent: { type: 'symmetric', angle } })}
+          />
+        )}
+        {extent.type === 'twoSides' && (
+          <>
+            <MeasureField
+              label="revolve.firstAngle"
+              unit="angle"
+              value={extent.first}
+              leading={direction}
+              change={(first) => change({ ...spec, extent: { ...extent, first } })}
+            />
+            <MeasureField
+              label="revolve.secondAngle"
+              unit="angle"
+              value={extent.second}
+              change={(second) => change({ ...spec, extent: { ...extent, second } })}
+            />
+          </>
+        )}
+      </Section>
+      <OperationSection {...props} scope={SCOPE} />
+    </>
+  );
+}
+
+/** The revolve feature in the registry. */
+export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
+  kind: 'revolve',
+  icon: 'revolve',
+  label: 'feature.revolve',
+  fields: () => [REGIONS, AXIS, SCOPE],
+  previewable: complete,
+  complete,
+  Page: RevolvePage,
+  commands: [
+    command({
+      id: 'revolve',
+      icon: 'revolve',
+      label: 'command.revolve',
+      tip: 'tip.revolve',
+      enabled: inModel,
+      run: ({ app, ui, state }) => openPage(app, ui, REVOLVE_FEATURE, newRevolve(state), null),
+    }),
+  ],
+  toolbar: ['revolve'],
+  treeMenu: [],
+  placement: null,
+  open: null,
+};

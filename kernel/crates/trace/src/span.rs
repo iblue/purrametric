@@ -16,6 +16,10 @@ pub enum Span {
     PlanarSheet,
     /// Operations: an extrusion.
     Extrude,
+    /// Operations: a revolution.
+    Revolve,
+    /// Operations: a sweep along a path.
+    Sweep,
     /// Operations: the import of solids from a boundary description.
     Import,
     /// Operations: a boolean.
@@ -69,6 +73,8 @@ impl Span {
             Span::Naming => "Naming",
             Span::PlanarSheet => "PlanarSheet",
             Span::Extrude => "Extrude",
+            Span::Revolve => "Revolve",
+            Span::Sweep => "Sweep",
             Span::Import => "Import",
             Span::Boolean => "Boolean",
             Span::BooleanPresort => "BooleanPresort",

@@ -125,6 +125,33 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L7.67 9.5L16.33 4.5M7.67 9.5L7.67 14.5L12 17L20.66 12M7.67 14.5L16.33 9.5M12 17L12 22"` +
     ` stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  revolve:
+    `<path d="M19.59 16.4C19.59 17.56 18.79 18.68 17.37 19.5L17.37 12C18.79 11.18 19.59 10.06 19.59 8.9Z"` +
+    ` fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M6.63 19.5C5.21 18.68 4.41 17.56 4.41 16.4L4.41 8.9C4.41 10.06 5.21 11.18 6.63 12Z"` +
+    ` fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M12 16.4L17.37 19.5L17.37 12L12 8.9Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M12 16.4L6.63 19.5L6.63 12L12 8.9Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 8.9L6.63 12C3.67 10.29 3.67 7.51 6.63 5.8C9.6 4.09 14.4 4.09 17.37 5.8` +
+    `C20.33 7.51 20.33 10.29 17.37 12Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M19.59 8.9L19.59 16.4C19.59 17.56 18.79 18.68 17.37 19.5L12 16.4L6.63 19.5` +
+    `C5.21 18.68 4.41 17.56 4.41 16.4L4.41 8.9" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.37 19.5L17.37 12L12 8.9L6.63 12L6.63 19.5M12 16.4L12 8.9M6.63 12C3.67 10.29 3.67 7.51 6.63 5.8` +
+    `C9.6 4.09 14.4 4.09 17.37 5.8C20.33 7.51 20.33 10.29 17.37 12" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 8L12 5.1" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>`,
+  sweep:
+    `<path d="M7.41 17.15C8.63 16.45 10.28 16.05 12 16.05L12 10.45C10.28 10.45 8.63 10.85 7.41 11.55Z"` +
+    ` fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 16.05C13.72 16.05 15.37 16.45 16.59 17.15L16.59 11.55C15.37 10.85 13.72 10.45 12 10.45Z"` +
+    ` fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M7.41 17.15L3.43 14.85L3.43 9.25L7.41 11.55Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M16.59 17.15L20.57 14.85L20.57 9.25L16.59 11.55Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M7.41 11.55C9.95 10.09 14.05 10.09 16.59 11.55L20.57 9.25C15.84 6.52 8.16 6.52 3.43 9.25Z"` +
+    ` fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.43 9.25L3.43 14.85L7.41 17.15C9.95 15.69 14.05 15.69 16.59 17.15L20.57 14.85L20.57 9.25` +
+    `C15.84 6.52 8.16 6.52 3.43 9.25" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.41 17.15L7.41 11.55C9.95 10.09 14.05 10.09 16.59 11.55L16.59 17.15M16.59 11.55L20.57 9.25"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   boolean:
     `<path d="M8.06 5.98L15.85 10.48L10.22 13.73L2.43 9.23Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M2.43 9.23L10.22 13.73L10.22 20.23L2.43 15.73Z" fill="${GREY_MID}" stroke="none"/>` +

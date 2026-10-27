@@ -20,8 +20,8 @@
 //! operation. Sources are names (e.g. the entity of a side face), never a running number in the order of an
 //! algorithm.
 //!
-//! Present are the features Sketch and Extrude, with every result kind (a new body, or added to, removed from or
-//! intersected with the bodies of a scope); the boolean feature and fillets come later.
+//! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
+//! removed from or intersected with the bodies of a scope), and the boolean feature; fillets come later.
 
 mod boolean_feature;
 mod derive;
@@ -33,23 +33,29 @@ mod namer;
 mod part;
 mod reference;
 mod regeneration;
+mod revolve;
 mod sketch_feature;
 mod state;
+mod sweep_feature;
+mod tool;
 
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, OperationError,
     OperationFailure, OperationKind, ParameterError,
 };
-pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation};
+pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use part::{Part, ReorderError};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
+pub use revolve::{RevolveExtent, RevolveFeature};
 pub use sketch_feature::{BasePlane, SketchFeature, SketchPlacement};
 pub use state::{SketchEntry, State};
+pub use sweep_feature::SweepFeature;
+pub use tool::ToolOperation;
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {
@@ -62,3 +68,5 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tests;

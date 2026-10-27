@@ -1,0 +1,320 @@
+//! Tests of the features Revolve and Sweep over the part: volumes and names of full and partial turns, the extents,
+//! a revolved cut, a sweep along a path of another sketch, and the failures a user can cause.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_naming::{Name, Reference, Token};
+use pm_numerics::{Vec3, sqrt};
+use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
+
+use crate::prelude::*;
+use crate::tests::{Collect, created, failure, rectangle};
+use crate::{
+    BasePlane, Feature, FeatureError, OperationError, ParameterError, Part, RevolveExtent, RevolveFeature,
+    SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
+};
+use pm_operations::SweepError;
+
+/// A sketch on `plane` from `edits`, inserted and regenerated; the names each edit created.
+fn sketch_on(part: &mut Part, plane: BasePlane, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
+    let name = part.new_feature_name(Token::Sketch);
+    let (sketch, names) = Sketch::new(name.clone(), plane.frame(false))
+        .edit(edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        SketchPlacement::Base(plane),
+        false,
+        sketch,
+    )));
+    part.regenerate(at).expect("the sketch regenerates");
+    names
+}
+
+/// A reference to the object named `name` in the state after the last feature.
+fn reference(part: &Part, name: &Name) -> Reference {
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    Reference::new(state, name.clone()).expect("the object exists")
+}
+
+/// The reference to region `region` of the last sketch.
+fn region(part: &Part, region: usize) -> Reference {
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    let name = state.sketches().last().expect("a sketch").regions[region].name.clone();
+    reference(part, &name)
+}
+
+/// The edits of a rectangle with its lower left corner at (x, y) (those of [`rectangle`], edits 0–14) and a
+/// construction line along the y axis of the sketch from (0, 0) to (0, 1) (edits 15–17, the line at 17).
+fn rectangle_and_axis(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
+    let mut edits = rectangle(x, y, width, height);
+    edits.push(SketchEdit::AddPoint { position: Vec3::ZERO });
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(0.0, 1.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(15),
+            end: created(16),
+        }),
+        construction: true,
+    });
+    edits
+}
+
+/// A part with the rectangle [x, x + width] × [y, y + height] and the axis on Top, revolved by `extent` with
+/// `operation`, regenerated; the names of the edits of the sketch.
+fn revolved(x: f64, width: f64, extent: RevolveExtent, flip: bool) -> (Part, Vec<Vec<Name>>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let names = sketch_on(&mut part, BasePlane::Top, &rectangle_and_axis(x, 0.0, width, 10.0));
+    let name = part.new_feature_name(Token::Revolve);
+    let feature = RevolveFeature::new(
+        name,
+        vec![region(&part, 0)],
+        reference(&part, &names[17][0]),
+        extent,
+        flip,
+        ToolOperation::NewBody,
+    );
+    part.insert(Feature::Revolve(feature));
+    (part, names)
+}
+
+/// The volume of the single body after the last feature.
+fn volume(part: &Part) -> f64 {
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    assert_eq!(state.bodies().len(), 1);
+    let body = state.world().body(state.bodies()[0]);
+    body.mass_properties(1e-10).expect("converges").volume
+}
+
+fn assert_close(value: f64, exact: f64) {
+    assert!((value - exact).abs() <= 1e-8 * exact, "{value} against {exact}");
+}
+
+#[test]
+fn a_rectangle_off_the_axis_revolves_into_a_named_tube() {
+    let (mut part, names) = revolved(5.0, 10.0, RevolveExtent::OneSide(TAU), false);
+    part.regenerate(1).expect("the revolution regenerates");
+    assert_close(volume(&part), PI * (225.0 - 25.0) * 10.0);
+    let state = part.state_after(1).expect("computed");
+    let revolve = Name::numbered(None, Token::Revolve, 1);
+    let mut faces: Vec<Name> = state.world().faces().iter().map(|(_, f)| f.name().clone()).collect();
+    faces.sort();
+    let mut expected: Vec<Name> = (4..8)
+        .map(|i| Name::created(revolve.clone(), Token::Side, vec![names[i][0].clone()]))
+        .collect();
+    expected.sort();
+    assert_eq!(faces, expected, "a full turn has no caps");
+}
+
+#[test]
+fn every_extent_turns_its_share_of_the_tube_either_way() {
+    let tube = PI * (225.0 - 25.0) * 10.0;
+    let cases = [
+        (RevolveExtent::OneSide(FRAC_PI_2), 0.25),
+        (
+            RevolveExtent::TwoSides {
+                first: 1.0,
+                second: 2.0,
+            },
+            3.0 / TAU,
+        ),
+        (RevolveExtent::Symmetric(PI), 0.5),
+        (RevolveExtent::Symmetric(TAU), 1.0),
+    ];
+    for (extent, share) in cases {
+        for flip in [false, true] {
+            let (mut part, _) = revolved(5.0, 10.0, extent.clone(), flip);
+            part.regenerate(1).expect("the revolution regenerates");
+            assert_close(volume(&part), tube * share);
+            let state = part.state_after(1).expect("computed");
+            let caps = if share < 1.0 { 2 } else { 0 };
+            assert_eq!(state.world().faces().live(), 4 + caps, "{extent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_revolved_cut_removes_a_groove() {
+    let (mut part, _) = revolved(5.0, 10.0, RevolveExtent::OneSide(TAU), false);
+    part.regenerate(1).expect("the tube regenerates");
+    let tube = reference(
+        &part,
+        &Name::created(Name::numbered(None, Token::Revolve, 1), Token::Body, vec![]),
+    );
+    let groove = sketch_on(&mut part, BasePlane::Top, &rectangle_and_axis(13.0, 4.0, 4.0, 2.0));
+    let name = part.new_feature_name(Token::Revolve);
+    let feature = RevolveFeature::new(
+        name,
+        vec![region(&part, 0)],
+        reference(&part, &groove[17][0]),
+        RevolveExtent::OneSide(TAU),
+        false,
+        ToolOperation::Remove(vec![tube]),
+    );
+    let at = part.insert(Feature::Revolve(feature));
+    part.regenerate(at).expect("the cut regenerates");
+    assert_close(volume(&part), PI * (225.0 - 25.0) * 10.0 - PI * (225.0 - 169.0) * 2.0);
+}
+
+#[test]
+fn failures_of_the_revolution() {
+    let (mut part, _) = revolved(5.0, 10.0, RevolveExtent::OneSide(-1.0), false);
+    let (_, error) = failure(&mut part, 1);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::AngleNotPositive { angle }) if angle == -1.0
+    ));
+    let (mut part, _) = revolved(
+        5.0,
+        10.0,
+        RevolveExtent::TwoSides {
+            first: 4.0,
+            second: 3.0,
+        },
+        false,
+    );
+    let (_, error) = failure(&mut part, 1);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::AngleAboveFullTurn { angle }) if angle == 7.0
+    ));
+    let (mut part, _) = revolved(-5.0, 10.0, RevolveExtent::OneSide(1.0), false);
+    let (_, error) = failure(&mut part, 1);
+    match error {
+        FeatureError::Operation(f) => assert_eq!(f.error, OperationError::Sweep(SweepError::CrossesAxis(0))),
+        other => panic!("{other:?}"),
+    }
+    // A circle as the axis.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = rectangle(5.0, 0.0, 10.0, 10.0);
+    edits.push(SketchEdit::AddPoint { position: Vec3::ZERO });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: created(15),
+            radius: 1.0,
+        }),
+        construction: true,
+    });
+    let names = sketch_on(&mut part, BasePlane::Top, &edits);
+    let feature = RevolveFeature::new(
+        part.new_feature_name(Token::Revolve),
+        vec![region(&part, 0)],
+        reference(&part, &names[16][0]),
+        RevolveExtent::OneSide(1.0),
+        false,
+        ToolOperation::NewBody,
+    );
+    part.insert(Feature::Revolve(feature));
+    let (_, error) = failure(&mut part, 1);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::AxisNotStraight { .. })
+    ));
+}
+
+/// The edits of a path on Top: a line from `start` along +y by 10, then a quarter arc of radius 5 to the right,
+/// tangent to it (edits 0–4 points, 5 the line, 6 the arc); without the arc if `bend` is false.
+fn path(start: Vec3, bend: bool) -> Vec<SketchEdit> {
+    let half = sqrt(0.5);
+    let mut edits: Vec<SketchEdit> = [
+        start,
+        start + Vec3::new(0.0, 10.0, 0.0),
+        start + Vec3::new(5.0, 10.0, 0.0),
+        start + Vec3::new(5.0 - 5.0 * half, 10.0 + 5.0 * half, 0.0),
+        start + Vec3::new(5.0, 15.0, 0.0),
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    if bend {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Arc(ArcEntity {
+                center: created(2),
+                start: created(1),
+                mid: created(3),
+                end: created(4),
+            }),
+            construction: false,
+        });
+    }
+    edits
+}
+
+/// A part with the square [−1, 1]² on Front (through the origin, normal −y) and a path on Top, swept along the
+/// entities its edits `entities` created.
+fn swept(path_edits: &[SketchEdit], entities: &[usize]) -> (Part, Vec<Vec<Name>>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(&part, 0);
+    let names = sketch_on(&mut part, BasePlane::Top, path_edits);
+    let entities = entities.iter().map(|&i| reference(&part, &names[i][0])).collect();
+    let feature = SweepFeature::new(
+        part.new_feature_name(Token::Sweep),
+        vec![profile],
+        entities,
+        ToolOperation::NewBody,
+    );
+    part.insert(Feature::Sweep(feature));
+    (part, names)
+}
+
+#[test]
+fn a_square_sweeps_along_a_line_and_a_bend_with_side_faces_per_segment() {
+    let (mut part, names) = swept(&path(Vec3::ZERO, true), &[5, 6]);
+    part.regenerate(0).expect("the sweep regenerates");
+    assert_close(volume(&part), 4.0 * (10.0 + 5.0 * FRAC_PI_2));
+    let state = part.state_after(2).expect("computed");
+    assert_eq!(state.world().faces().live(), 4 * 2 + 2);
+    let line = &names[5][0];
+    let sides = state
+        .world()
+        .faces()
+        .iter()
+        .filter(
+            |(_, f)| matches!(f.name().body(), pm_naming::NameBody::Created { sources, .. } if sources.contains(line)),
+        )
+        .count();
+    assert_eq!(sides, 4, "each side face along the line names it");
+}
+
+#[test]
+fn failures_of_the_sweep() {
+    let (mut part, _) = swept(&path(Vec3::new(0.0, 5.0, 0.0), false), &[5]);
+    let (_, error) = failure(&mut part, 0);
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::PathOffProfile { distance }) if distance == 5.0
+    ));
+    // A corner: the line on, then a line to the right.
+    let mut edits = path(Vec3::ZERO, false);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(5.0, 10.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(1),
+            end: created(6),
+        }),
+        construction: false,
+    });
+    let (mut part, _) = swept(&edits, &[5, 7]);
+    let (_, error) = failure(&mut part, 0);
+    match error {
+        FeatureError::Operation(f) => {
+            assert_eq!(f.error, OperationError::Sweep(SweepError::PathCorner(1)));
+            assert_eq!(f.objects.len(), 2, "the entities before and after the corner");
+        }
+        other => panic!("{other:?}"),
+    }
+}

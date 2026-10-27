@@ -32,8 +32,8 @@ use std::sync::Arc;
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, FeatureError,
-    FeatureFailure, Part, SketchFeature, SketchPlacement, State,
+    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure, Part,
+    SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{Vec2, Vec3, atan2, sin_cos};
@@ -353,13 +353,13 @@ impl Builder {
                 .collect()
         };
         let operation = match map.get("operationType") {
-            None => ExtrudeOperation::NewBody,
+            None => ToolOperation::NewBody,
             Some(Expr::Name(n)) => match n.rsplit('.').next() {
-                Some("NEW") => ExtrudeOperation::NewBody,
-                Some("ADD") if self.state().bodies().is_empty() => ExtrudeOperation::NewBody,
-                Some("ADD") => ExtrudeOperation::Add(bodies()?),
-                Some("REMOVE") => ExtrudeOperation::Remove(bodies()?),
-                Some("INTERSECT") => ExtrudeOperation::Intersect(bodies()?),
+                Some("NEW") => ToolOperation::NewBody,
+                Some("ADD") if self.state().bodies().is_empty() => ToolOperation::NewBody,
+                Some("ADD") => ToolOperation::Add(bodies()?),
+                Some("REMOVE") => ToolOperation::Remove(bodies()?),
+                Some("INTERSECT") => ToolOperation::Intersect(bodies()?),
                 _ => return Err(unsupported(&format!("extrude operationType {n}"))),
             },
             Some(other) => return Err(unsupported(&format!("extrude operationType {}", describe(other)))),

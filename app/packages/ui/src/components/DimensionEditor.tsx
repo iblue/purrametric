@@ -9,10 +9,10 @@ import type { Op } from '@purrametric/store';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslate, useUi, useUiContext } from '../context';
-import { evaluateExpression } from '../features/expression';
+import { displayValue, evaluateExpression, wireValue } from '../features/expression';
 import { formatNumber } from '../i18n/i18n';
 import { Icon } from '../icons';
-import { type DimensionDraft, dimensionOps, displayValue, isSigned, wireValue } from '../modes/sketch/dimensions';
+import { type DimensionDraft, dimensionOps, isSigned } from '../modes/sketch/dimensions';
 import type { DimensionEditing } from '../ui-store';
 
 /**

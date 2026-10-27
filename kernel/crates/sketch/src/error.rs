@@ -43,6 +43,9 @@ pub enum SketchError {
     Crowded(Vec<Name>),
     /// `profiles`: a piece of the boundary is shorter than the minimum size. The entities of the short pieces, sorted.
     BelowMinimumSize(Vec<Name>),
+    /// `path`: the chosen entities form no single chain: they branch at a point, fall apart, or a closed entity is
+    /// chosen together with others. The chosen entities, sorted.
+    NotAChain(Vec<Name>),
     /// The object belongs to a derivation and follows what it is derived from: it cannot be deleted, split, trimmed or
     /// extended on its own, and two of its points (or one and the origin) cannot be merged.
     Derived(Name),

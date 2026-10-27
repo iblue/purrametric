@@ -163,14 +163,19 @@ pub(crate) fn vertex_deviation(vertex: VertexRef<'_>) -> f64 {
 
 /// True if no lane of the loop jumps by half a period or more in a periodic direction from the one before it. The
 /// last lane is not compared with the first: a loop around the surface closes there by its winding, a whole period.
+/// A jump at a pole ([`Surface::is_pole`](pm_geometry::Surface::is_pole) within the tolerance of the vertex) is no
+/// break: there every value of the coordinate is the same point, and a loop through the pole of a sphere or the apex
+/// of a cone goes on at the longitude of the next lane.
 fn is_chained(world: &World, l: LoopId) -> bool {
     let lp = world.r#loop(l);
-    let (pu, pv) = lp.face().surface().periods();
+    let surface = lp.face().surface();
+    let (pu, pv) = surface.periods();
     let lanes: Vec<_> = lp.lanes().collect();
     lanes.windows(2).all(|w| {
         let (a, b) = (w[0], w[1]);
         let gap = b.start_uv() - a.end_uv();
         let jumps = |d: f64, p: Option<f64>| p.is_some_and(|p| 2.0 * d.abs() >= p);
-        !(jumps(gap.x, pu) || jumps(gap.y, pv))
+        let tol = a.end_vertex().map_or(LINEAR_RESOLUTION, |v| v.tolerance());
+        !(jumps(gap.x, pu) || jumps(gap.y, pv)) || surface.is_pole(a.end_uv(), tol)
     })
 }

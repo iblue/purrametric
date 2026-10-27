@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { evaluateExpression } from './expression';
+import { displayValue, evaluateExpression, RADIANS_PER_DEGREE, wireValue } from './expression';
 
 describe('evaluateExpression', () => {
   it('reads numbers with a decimal comma or point, and the operations in their order', () => {
@@ -29,5 +29,18 @@ describe('evaluateExpression', () => {
   it('has no value for what is no expression', () => {
     const texts = ['', '2+', '(3', 'foo(2)', '3 4', '1/0', 'abc', '2 $'];
     expect(texts.map((text) => evaluateExpression(text, 'length'))).toEqual(texts.map(() => null));
+  });
+});
+
+describe('the value on the wire', () => {
+  it('is an angle in radians, entered and shown in degrees', () => {
+    expect(wireValue('angle', 180)).toBeCloseTo(Math.PI);
+    expect(displayValue('angle', Math.PI / 2)).toBeCloseTo(90);
+    expect(wireValue('angle', 30)).toBe(30 * RADIANS_PER_DEGREE);
+  });
+
+  it('is a length in millimetres as entered', () => {
+    expect(wireValue('length', 12.5)).toBe(12.5);
+    expect(displayValue('length', 12.5)).toBe(12.5);
   });
 });

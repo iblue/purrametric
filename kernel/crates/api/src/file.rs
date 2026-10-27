@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation,
-    Feature, Part, SketchFeature, SketchPlacement,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part,
+    RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -206,6 +206,22 @@ enum FeatureFile {
         flip: bool,
         operation: OperationFile,
     },
+    Revolve {
+        name: NameIndex,
+        suppressed: bool,
+        regions: Vec<ReferenceFile>,
+        axis: ReferenceFile,
+        extent: RevolveExtentFile,
+        flip: bool,
+        operation: OperationFile,
+    },
+    Sweep {
+        name: NameIndex,
+        suppressed: bool,
+        regions: Vec<ReferenceFile>,
+        path: Vec<ReferenceFile>,
+        operation: OperationFile,
+    },
     Boolean {
         name: NameIndex,
         suppressed: bool,
@@ -291,6 +307,20 @@ enum ExtentFile {
     Symmetric { length: f64 },
 }
 
+/// How far a revolution turns, the angles in radians.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum RevolveExtentFile {
+    OneSide { angle: f64 },
+    TwoSides { first: f64, second: f64 },
+    Symmetric { angle: f64 },
+}
+
 /// Where one side of an extrusion ends.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -304,7 +334,8 @@ enum EndFile {
     UpToVertex { vertex: ReferenceFile },
 }
 
-/// What happens to the bodies of an extrusion; the others than a new body with the references of their scope.
+/// What happens to the tool bodies of an extrusion, a revolution or a sweep; the others than a new body with the
+/// references of their scope.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum OperationFile {
@@ -784,17 +815,29 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     ExtrudeExtent::Symmetric(length) => ExtentFile::Symmetric { length: *length },
                 },
                 flip: f.flip(),
-                operation: {
-                    let mut scope = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect();
-                    match f.operation() {
-                        ExtrudeOperation::NewBody => OperationFile::NewBody,
-                        ExtrudeOperation::Add(refs) => OperationFile::Add(scope(refs)),
-                        ExtrudeOperation::Remove(refs) => OperationFile::Remove(scope(refs)),
-                        ExtrudeOperation::Intersect(refs) => OperationFile::Intersect(scope(refs)),
-                    }
-                },
+                operation: operation_file(f.operation(), table),
             }
         }
+        Feature::Revolve(f) => FeatureFile::Revolve {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            regions: f.regions().iter().map(|r| reference(r, table)).collect(),
+            axis: reference(f.axis(), table),
+            extent: match *f.extent() {
+                RevolveExtent::OneSide(angle) => RevolveExtentFile::OneSide { angle },
+                RevolveExtent::TwoSides { first, second } => RevolveExtentFile::TwoSides { first, second },
+                RevolveExtent::Symmetric(angle) => RevolveExtentFile::Symmetric { angle },
+            },
+            flip: f.flip(),
+            operation: operation_file(f.operation(), table),
+        },
+        Feature::Sweep(f) => FeatureFile::Sweep {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            regions: f.regions().iter().map(|r| reference(r, table)).collect(),
+            path: f.path().iter().map(|r| reference(r, table)).collect(),
+            operation: operation_file(f.operation(), table),
+        },
         Feature::Boolean(f) => {
             let mut list = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect::<Vec<_>>();
             let spec = match f.spec() {
@@ -816,6 +859,17 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 spec,
             }
         }
+    }
+}
+
+/// The file form of the result kind of a feature with tools.
+fn operation_file(operation: &ToolOperation, table: &mut NameWriter) -> OperationFile {
+    let mut scope = |refs: &[Reference]| refs.iter().map(|r| reference_file(r, table)).collect();
+    match operation {
+        ToolOperation::NewBody => OperationFile::NewBody,
+        ToolOperation::Add(refs) => OperationFile::Add(scope(refs)),
+        ToolOperation::Remove(refs) => OperationFile::Remove(scope(refs)),
+        ToolOperation::Intersect(refs) => OperationFile::Intersect(scope(refs)),
     }
 }
 
@@ -1243,6 +1297,17 @@ impl NameReader<'_> {
         Ok(Reference::restore(kind, self.at(r.name)?))
     }
 
+    /// The result kind of a feature with tools.
+    fn operation(&self, operation: &OperationFile) -> Result<ToolOperation, Refusal> {
+        let scope = |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
+        Ok(match operation {
+            OperationFile::NewBody => ToolOperation::NewBody,
+            OperationFile::Add(refs) => ToolOperation::Add(scope(refs)?),
+            OperationFile::Remove(refs) => ToolOperation::Remove(scope(refs)?),
+            OperationFile::Intersect(refs) => ToolOperation::Intersect(scope(refs)?),
+        })
+    }
+
     /// An end condition.
     fn end(&self, end: &EndFile) -> Result<EndCondition, Refusal> {
         Ok(match end {
@@ -1296,15 +1361,51 @@ impl NameReader<'_> {
                     },
                     ExtentFile::Symmetric { length } => ExtrudeExtent::Symmetric(*length),
                 };
-                let scope =
-                    |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
-                let operation = match operation {
-                    OperationFile::NewBody => ExtrudeOperation::NewBody,
-                    OperationFile::Add(refs) => ExtrudeOperation::Add(scope(refs)?),
-                    OperationFile::Remove(refs) => ExtrudeOperation::Remove(scope(refs)?),
-                    OperationFile::Intersect(refs) => ExtrudeOperation::Intersect(scope(refs)?),
-                };
+                let operation = self.operation(operation)?;
                 Feature::Extrude(ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, operation))
+            }
+            FeatureFile::Revolve {
+                name,
+                regions,
+                axis,
+                extent,
+                flip,
+                operation,
+                ..
+            } => {
+                if regions.is_empty() {
+                    return Err(bad("a revolution without regions".to_string()));
+                }
+                let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let extent = match *extent {
+                    RevolveExtentFile::OneSide { angle } => RevolveExtent::OneSide(angle),
+                    RevolveExtentFile::TwoSides { first, second } => RevolveExtent::TwoSides { first, second },
+                    RevolveExtentFile::Symmetric { angle } => RevolveExtent::Symmetric(angle),
+                };
+                let (axis, operation) = (self.reference(axis)?, self.operation(operation)?);
+                Feature::Revolve(RevolveFeature::new(
+                    self.at(*name)?,
+                    regions,
+                    axis,
+                    extent,
+                    *flip,
+                    operation,
+                ))
+            }
+            FeatureFile::Sweep {
+                name,
+                regions,
+                path,
+                operation,
+                ..
+            } => {
+                if regions.is_empty() || path.is_empty() {
+                    return Err(bad("a sweep without regions or without a path".to_string()));
+                }
+                let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let path = path.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let operation = self.operation(operation)?;
+                Feature::Sweep(SweepFeature::new(self.at(*name)?, regions, path, operation))
             }
             FeatureFile::Boolean { name, spec, .. } => {
                 let list =
@@ -1327,6 +1428,8 @@ impl NameReader<'_> {
         };
         let (FeatureFile::Sketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
+        | FeatureFile::Revolve { suppressed, .. }
+        | FeatureFile::Sweep { suppressed, .. }
         | FeatureFile::Boolean { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

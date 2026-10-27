@@ -48,10 +48,10 @@ fn extruded_from(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop],
         .extrude(sheet, frame.z() * height, name(Token::Body, n), |w, cell| {
             let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
             match cell {
-                SweepCell::Side(e) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),
+                SweepCell::Side(e, _) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),
                 SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, vec![]),
                 SweepCell::Cap(_, SweepEnd::End) => created(Token::End, vec![]),
-                SweepCell::Rail(_) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+                SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
             }
         })
         .expect("a solid");

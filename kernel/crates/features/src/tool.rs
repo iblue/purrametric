@@ -1,0 +1,380 @@
+//! What the features that sweep regions of a sketch into tool bodies share (Extrude, Revolve, Sweep): resolving the
+//! regions and the scope, carrying a profile into space as a planar sheet, naming the cells of the sweep, translating
+//! its failures, and what happens to the tools by the result kind.
+//!
+//! **One feature with a result kind instead of a cut of its own.** The kind of the feature is part of the name of
+//! every face it creates (`Extrude 3 · Side(…)`). Were a cut a feature of its own, every reference to its faces would
+//! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
+//! become Cut 1. The same holds for a revolved cut.
+
+use pm_geometry::{CurveEval, Plane};
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::Transform;
+use pm_operations::prelude::*;
+use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
+use pm_sketch::{SketchLoop, SketchProfile};
+use pm_topology::{BodyId, BodyKind, Direction, World};
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::reference::{Located, Need};
+use crate::regeneration::{Regeneration, impossible};
+
+/// What happens to the tool bodies of a feature. The scope is explicit: which bodies are affected stands in it, and
+/// nothing is united by itself.
+///
+/// Deviation: one type for the result kind of Extrude, Revolve and Sweep, named after what it applies to instead of
+/// `ExtrudeOperation`, because the three features share it and its meaning.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToolOperation {
+    /// Every tool becomes a body of its own.
+    NewBody,
+    /// The tools are united with the bodies of the scope.
+    Add(Vec<Reference>),
+    /// The tools are subtracted from the bodies of the scope.
+    Remove(Vec<Reference>),
+    /// Of the bodies of the scope remains what lies in a tool.
+    Intersect(Vec<Reference>),
+}
+
+impl ToolOperation {
+    /// The references of the scope, empty for a new body.
+    pub fn scope(&self) -> &[Reference] {
+        match self {
+            ToolOperation::NewBody => &[],
+            ToolOperation::Add(scope) | ToolOperation::Remove(scope) | ToolOperation::Intersect(scope) => scope,
+        }
+    }
+
+    /// The references of the scope, writable.
+    pub(crate) fn scope_mut(&mut self) -> &mut [Reference] {
+        match self {
+            ToolOperation::NewBody => &mut [],
+            ToolOperation::Add(scope) | ToolOperation::Remove(scope) | ToolOperation::Intersect(scope) => scope,
+        }
+    }
+
+    /// The bodies of the scope by the common rules: every reference (the first at `first` in the order of the
+    /// references of the feature) resolved with [`Need::Many`] to bodies, double hits removed, ordered by their names
+    /// (not by the order of the references: the first is the target of a union and keeps its name, which must not
+    /// depend on the order the user clicked); empty for a new body.
+    ///
+    /// # Errors
+    /// [`ParameterError::EmptyScope`] for an operation with a scope without references; [`FeatureError::Reference`]
+    /// for a reference that does not resolve or names no body; [`ParameterError::NotSolid`] for a sheet.
+    pub(crate) fn resolve_scope(&self, ctx: &mut Regeneration<'_>, first: usize) -> Result<Vec<BodyId>, FeatureError> {
+        let scope = self.scope();
+        if *self == ToolOperation::NewBody {
+            return Ok(Vec::new());
+        }
+        if scope.is_empty() {
+            return Err(FeatureError::Parameter(ParameterError::EmptyScope));
+        }
+        let bodies = ctx.resolve_bodies(first..first + scope.len())?;
+        for (name, body) in &bodies {
+            if ctx.input().world().body(*body).kind() != BodyKind::Solid {
+                return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+            }
+        }
+        Ok(bodies.into_iter().map(|(_, b)| b).collect())
+    }
+
+    /// Applies the result kind to the tools (see the variants).
+    ///
+    /// - `NewBody`: every tool is a body of its own.
+    /// - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools. A
+    ///   tool that touches no body of the scope (or only in an edge or a point) stays a body of its own named `Body()`:
+    ///   the feature fails, since the user wanted to add material. Which tool stayed is told by its marker face.
+    /// - `Remove`: per body of the scope a subtraction of all tools (copies for every body but the last, because a
+    ///   boolean consumes its tools). It fails if no tool shares volume with any body.
+    /// - `Intersect`: per body t of the scope, t ∩ (the union of the tools): t is intersected with every tool on its
+    ///   own (with a copy of t for every tool but the last), because one intersection with all tools in turn would
+    ///   leave t ∩ T₁ ∩ T₂, nothing for two separate profiles. It fails if nothing remains of a body.
+    ///
+    /// # Errors
+    /// [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and [`ParameterError::NoOverlap`] for an
+    /// operation without effect; the errors of the booleans.
+    ///
+    /// # Cost
+    /// The booleans; for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m tools m − 1 copies
+    /// of every body of the scope.
+    pub(crate) fn apply(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        targets: &[BodyId],
+        tools: &[Tool],
+    ) -> Result<(), FeatureError> {
+        let bodies: Vec<BodyId> = tools.iter().map(|t| t.body).collect();
+        match self {
+            ToolOperation::NewBody => Ok(()),
+            ToolOperation::Add(_) => add(ctx, targets, tools),
+            ToolOperation::Remove(_) => remove(ctx, targets, &bodies),
+            ToolOperation::Intersect(_) => intersect(ctx, targets, &bodies),
+        }
+    }
+}
+
+/// A tool body of one profile, with what tells it apart after a union.
+#[derive(Clone, Debug)]
+pub(crate) struct Tool {
+    /// The body.
+    pub(crate) body: BodyId,
+    /// The name of a face the tool has, by which a body that stays separate after a union is recognised as this tool:
+    /// its cap at the start, or its first face. Two profiles of one sketch that share an entity share the names of its
+    /// side faces; a marker that is a side face may then name the other tool too, and the error names both.
+    pub(crate) marker: Name,
+    /// The regions of the profile.
+    pub(crate) regions: Vec<Name>,
+}
+
+/// The name of the first face of `body`, the marker of a tool that has no cap by which to tell it (see
+/// [`Tool::marker`]).
+pub(crate) fn first_face(world: &World, body: BodyId) -> Name {
+    world
+        .body(body)
+        .faces()
+        .next()
+        .expect("a tool has faces")
+        .name()
+        .clone()
+}
+
+/// The index of the sketch of the regions referenced at `indices` and the names of the regions hit.
+///
+/// # Errors
+/// [`FeatureError::Reference`] for a reference that does not resolve; [`ParameterError::RegionsFromDifferentSketches`]
+/// if the regions lie in more than one sketch.
+pub(crate) fn resolve_regions(
+    ctx: &mut Regeneration<'_>,
+    indices: std::ops::Range<usize>,
+) -> Result<(u32, Vec<Name>), FeatureError> {
+    let (sketches, names) = resolve_in_sketches(ctx, indices, EntityKind::Region)?;
+    match sketches[..] {
+        [sketch] => Ok((sketch, names)),
+        _ => Err(FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(
+            sketch_names(ctx, sketches),
+        ))),
+    }
+}
+
+/// The sketches (in the order they are first hit) and the names of the objects of kind `kind` (regions or entities)
+/// the references at `indices` resolve to, each with [`Need::Many`].
+///
+/// # Errors
+/// [`FeatureError::Reference`] for a reference that does not resolve.
+pub(crate) fn resolve_in_sketches(
+    ctx: &mut Regeneration<'_>,
+    indices: std::ops::Range<usize>,
+    kind: EntityKind,
+) -> Result<(Vec<u32>, Vec<Name>), FeatureError> {
+    let mut sketches: Vec<u32> = Vec::new();
+    let mut names = Vec::new();
+    for index in indices {
+        let resolution = ctx.resolve(index, kind, Need::Many)?;
+        for hit in resolution.hits {
+            let sketch = match hit {
+                Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
+                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
+            };
+            if !sketches.contains(&sketch) {
+                sketches.push(sketch);
+            }
+            names.push(ctx.input().name_of(hit));
+        }
+    }
+    Ok((sketches, names))
+}
+
+/// The names of the sketches with these indices, sorted.
+pub(crate) fn sketch_names(ctx: &Regeneration<'_>, sketches: Vec<u32>) -> Vec<Name> {
+    let mut names: Vec<Name> = sketches
+        .into_iter()
+        .map(|s| ctx.input().sketch_at(s).name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The loops of a profile carried from the sketch into space by `place`, segment by segment with the name of the
+/// entity at each.
+fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
+    loops
+        .iter()
+        .map(|l| ProfileLoop {
+            segments: l
+                .segments
+                .iter()
+                .map(|s| ProfileSegment {
+                    curve: s.curve.transformed(place),
+                    t0: s.t0,
+                    t1: s.t1,
+                    direction: if s.reversed {
+                        Direction::Against
+                    } else {
+                        Direction::Along
+                    },
+                    name: s.entity.clone(),
+                })
+                .collect(),
+            corners: l.corners.iter().map(|&c| place.apply_point(c)).collect(),
+        })
+        .collect()
+}
+
+/// The planar sheet of `profile` placed in space by `place` (from the coordinates of the sketch), on `plane`, named
+/// `Start(regions)` and `Body()` of the feature: an intermediate result the feature removes after sweeping it.
+pub(crate) fn sheet(ctx: &mut Regeneration<'_>, profile: &SketchProfile, place: &Transform, plane: Plane) -> BodyId {
+    let loops = profile_loops(&profile.loops, place);
+    let cap = ctx.created(Token::Start, profile.regions.clone());
+    let body = ctx.created(Token::Body, Vec::new());
+    ctx.operation(OperationKind::PlanarSheet, |world| {
+        world.planar_sheet(plane, &loops, cap, body)
+    })
+    .unwrap_or_else(|e| impossible(OperationError::Profile(e)))
+}
+
+/// The name of a cell of the sweep of a profile with the regions `regions`: a side face after the entity of its edge
+/// (the edges of the sheet carry the names of their entities) and, along a path of entities, the entity of its
+/// segment (`path`, by segment); the caps after the regions; edges and vertices stay implicit.
+pub(crate) fn cell_name(
+    feature: &Name,
+    regions: &[Name],
+    path: Option<&[Name]>,
+    world: &World,
+    cell: SweepCell,
+) -> Option<Name> {
+    let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
+    match cell {
+        SweepCell::Side(edge, segment) => {
+            let entity = world
+                .edge(edge)
+                .name()
+                .expect("the edges of a sheet carry the names of their entities");
+            let mut sources = vec![entity.clone()];
+            if let Some(path) = path {
+                sources.push(path[segment as usize].clone());
+            }
+            created(Token::Side, sources)
+        }
+        SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, regions.to_vec()),
+        SweepCell::Cap(_, SweepEnd::End) => created(Token::End, regions.to_vec()),
+        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+    }
+}
+
+/// The failure of a feature from a failed sweep `operation` of the sheet `sheet`: the objects the error names, as
+/// names (an edge of the sheet by the name of its entity, a segment of the path by `path`, the joint between two
+/// segments by both).
+pub(crate) fn sweep_failure(
+    world: &World,
+    operation: OperationKind,
+    error: SweepError,
+    path: Option<&[Name]>,
+) -> FeatureError {
+    let segment = |k: u32| path.map(|p| p[k as usize].clone());
+    let objects: Vec<Name> = match error {
+        SweepError::TooShort(_) | SweepError::AxisNotInPlane(_) | SweepError::CrossesAxis(_) => Vec::new(),
+        SweepError::Unsupported(edge, _) => world.edge(edge).name().cloned().into_iter().collect(),
+        SweepError::UnsupportedPath(k) | SweepError::Reverses(k) => segment(k).into_iter().collect(),
+        SweepError::PathCorner(joint) => match path {
+            Some(p) => {
+                let after = joint as usize;
+                let before = (after + p.len() - 1) % p.len();
+                vec![p[before].clone(), p[after].clone()]
+            }
+            None => Vec::new(),
+        },
+    };
+    FeatureError::Operation(OperationFailure {
+        operation,
+        error: OperationError::Sweep(error),
+        objects,
+        position: None,
+    })
+}
+
+/// `Add`: one union of the first body of the scope with the other bodies and the tools. A tool that stays a body of
+/// its own carries the name `Body()` of this feature after it, and is recognised by its marker.
+///
+/// # Errors
+/// [`ParameterError::NoContact`] with the regions of the profiles whose tools stay separate; the errors of the
+/// boolean.
+fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
+    let others: Vec<BodyId> = targets[1..]
+        .iter()
+        .copied()
+        .chain(tools.iter().map(|t| t.body))
+        .collect();
+    let result = ctx.boolean(targets[0], &others, BoolOp::Unite)?;
+    let new = ctx.created(Token::Body, Vec::new());
+    let world = ctx.state().world();
+    let mut regions: Vec<Name> = Vec::new();
+    for &b in result.bodies.iter().filter(|&&b| *world.body(b).name() == new) {
+        for tool in tools {
+            if world.body(b).faces().any(|f| *f.name() == tool.marker) {
+                regions.extend(tool.regions.iter().cloned());
+            }
+        }
+    }
+    if regions.is_empty() {
+        Ok(())
+    } else {
+        regions.sort();
+        regions.dedup();
+        Err(FeatureError::Parameter(ParameterError::NoContact(regions)))
+    }
+}
+
+/// `Remove`: per body of the scope one subtraction of all tools, with copies of the tools for every body but the
+/// last.
+///
+/// # Errors
+/// [`ParameterError::NothingRemoved`] if no tool shares volume with any body; the errors of the booleans.
+fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
+    let mut overlap = false;
+    for (i, &t) in targets.iter().enumerate() {
+        let ts: Vec<BodyId> = if i + 1 == targets.len() {
+            tools.to_vec()
+        } else {
+            tools
+                .iter()
+                .map(|&w| ctx.state_mut().world_mut().copy_body(w))
+                .collect()
+        };
+        overlap |= ctx.boolean(t, &ts, BoolOp::Subtract)?.overlaps.iter().any(|&o| o);
+    }
+    if overlap {
+        Ok(())
+    } else {
+        Err(FeatureError::Parameter(ParameterError::NothingRemoved))
+    }
+}
+
+/// `Intersect`: per body t of the scope, t intersected with every tool on its own, with a copy of t for every tool
+/// but the last and copies of the tools for every body but the last.
+///
+/// # Errors
+/// [`ParameterError::NoOverlap`] with the name of the first body of which nothing remains; the errors of the
+/// booleans.
+fn intersect(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
+    for (i, &t) in targets.iter().enumerate() {
+        let name = ctx.state().world().body(t).name().clone();
+        let mut left = 0;
+        for (j, &w) in tools.iter().enumerate() {
+            let target = if j + 1 == tools.len() {
+                t
+            } else {
+                ctx.state_mut().world_mut().copy_body(t)
+            };
+            let tool = if i + 1 == targets.len() {
+                w
+            } else {
+                ctx.state_mut().world_mut().copy_body(w)
+            };
+            left += ctx.boolean(target, &[tool], BoolOp::Intersect)?.bodies.len();
+        }
+        if left == 0 {
+            return Err(FeatureError::Parameter(ParameterError::NoOverlap(vec![name])));
+        }
+    }
+    Ok(())
+}

@@ -2,37 +2,34 @@
 // symmetric, or two sides), the direction, and what happens to the bodies (a new body, added to, removed from or
 // intersected with bodies of a scope). Cutting is an extrusion that removes; there is no feature of its own, so that
 // references to the extrusion's faces survive switching between adding and removing.
-import type { EndCondition, ExtrudeExtent, ExtrudeOperation, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametric/store';
+import type { EndCondition, ExtrudeExtent, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
 import { command, hasBody, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import {
-  ChoiceField,
-  type ChoiceOption,
-  IconChoiceField,
-  type IconChoiceOption,
-  LengthField,
-  Section,
-  SelectionBox,
-  ToggleButton,
-} from './fields';
+import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, ToggleButton } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
-  nameItems,
   openPage,
   type SelectionField,
   type SpecOf,
-  toggled,
 } from './feature-module';
+import {
+  newOperation,
+  operationComplete,
+  OperationSection,
+  RegionsSection,
+  regionsField,
+  scopeField,
+  selectedRegions,
+} from './tool-body';
 
 type ExtrudeSpec = SpecOf<'extrude'>;
 type Extent = Revived<ExtrudeExtent>;
 type End = Revived<EndCondition>;
-type Operation = Revived<ExtrudeOperation>;
 
 /**
  * The length of a new extrusion in millimetres: visible against a sketch of usual size (tens of millimetres) without
@@ -46,9 +43,6 @@ export type ExtentKind = 'blind' | 'upToVertex' | 'symmetric' | 'twoSides';
 /** How one end of a two-sided extent is chosen. */
 export type EndKind = 'blind' | 'upToVertex';
 
-/** The kind of operation. */
-export type OperationKind = Operation['type'];
-
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
   { value: 'blind', label: 'extrude.extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
@@ -59,13 +53,6 @@ const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
 const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
   { value: 'blind', label: 'extrude.extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
-];
-
-const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
-  { value: 'newBody', label: 'extrude.operation.newBody', icon: 'operationNew' },
-  { value: 'add', label: 'extrude.operation.add', icon: 'operationAdd' },
-  { value: 'remove', label: 'extrude.operation.remove', icon: 'operationRemove' },
-  { value: 'intersect', label: 'extrude.operation.intersect', icon: 'operationIntersect' },
 ];
 
 /** A length the extent has, to keep when its kind changes. */
@@ -157,70 +144,9 @@ function withEnd(extent: Extent, slot: EndSlot, end: End): Extent {
   return slot === 'first' ? { type: 'twoSides', first: end, second } : { type: 'twoSides', first, second: end };
 }
 
-/** The scope of an operation, empty for a new body. */
-function scopeOf(operation: Operation): readonly NameId[] {
-  return operation.type === 'newBody' ? [] : operation.scope;
-}
+const REGIONS: SelectionField<'extrude'> = regionsField();
 
-/** The operation of a kind on a scope. */
-function operationOf(kind: OperationKind, scope: readonly NameId[]): Operation {
-  return kind === 'newBody' ? { type: 'newBody' } : { type: kind, scope };
-}
-
-/**
- * The operation after the user chose another kind: it keeps its scope, and an empty scope (a new body has none) is
- * filled with `bodies`, every body of the part, so that the operation acts on all of them until the user narrows it.
- *
- * # Preconditions
- * None.
- */
-export function withOperationKind(operation: Operation, kind: OperationKind, bodies: readonly NameId[]): Operation {
-  const scope = scopeOf(operation);
-  return operationOf(kind, scope.length > 0 ? scope : bodies);
-}
-
-const REGIONS: SelectionField<'extrude'> = {
-  id: 'regions',
-  label: 'extrude.regions',
-  hint: 'extrude.regionsHint',
-  kinds: ['region'],
-  items: (spec) => nameItems(spec.regions),
-  pick: (spec, hit) => (hit.kind === 'region' ? { ...spec, regions: toggled(spec.regions, hit.name) } : null),
-  remove: (spec, item) =>
-    item.kind === 'name' ? { ...spec, regions: spec.regions.filter((r) => r !== item.name) } : spec,
-  renamed: (spec, rename) => ({ ...spec, regions: spec.regions.map(rename) }),
-};
-
-const SCOPE: SelectionField<'extrude'> = {
-  id: 'scope',
-  label: 'extrude.scope',
-  hint: 'extrude.scopeHint',
-  kinds: ['face'],
-  items: (spec) => nameItems(scopeOf(spec.operation)),
-  pick(spec, hit, state) {
-    const body = hit.kind === 'face' ? bodyOfFace(state.views.Main, hit.name) : null;
-    if (body === null || spec.operation.type === 'newBody') {
-      return null;
-    }
-    return { ...spec, operation: operationOf(spec.operation.type, toggled(spec.operation.scope, body)) };
-  },
-  remove(spec, item) {
-    if (item.kind !== 'name' || spec.operation.type === 'newBody') {
-      return spec;
-    }
-    return {
-      ...spec,
-      operation: operationOf(
-        spec.operation.type,
-        spec.operation.scope.filter((b) => b !== item.name),
-      ),
-    };
-  },
-  renamed: (spec, rename) =>
-    spec.operation.type === 'newBody'
-      ? spec
-      : { ...spec, operation: operationOf(spec.operation.type, spec.operation.scope.map(rename)) },
-};
+const SCOPE: SelectionField<'extrude'> = scopeField();
 
 /** The field of the vertex an end goes up to. */
 function vertexField(slot: EndSlot, label: MessageKey): SelectionField<'extrude'> {
@@ -273,30 +199,23 @@ function validExtent(extent: Extent): boolean {
 
 /** Whether the parameters describe an extrusion the kernel can build. */
 function complete(spec: ExtrudeSpec): boolean {
-  return (
-    spec.regions.length > 0 &&
-    validExtent(spec.extent) &&
-    (spec.operation.type === 'newBody' || spec.operation.scope.length > 0)
-  );
+  return spec.regions.length > 0 && validExtent(spec.extent) && operationComplete(spec.operation);
 }
 
 /**
  * The parameters of a new extrusion: the selected regions, one side blind by the default length, and either a new
- * body or (for a cut) removing from every body of the part. The scope is always an explicit list of bodies in the
- * parameters, never "all bodies" by convention: a new cut lists every body, as does a change to an operation with a
- * scope while the scope is empty (see `withOperationKind`), and the user narrows it.
+ * body or (for a cut) removing from every body of the part (see `newOperation`).
  *
  * # Preconditions
  * None.
  */
 export function newExtrude(state: AppState, operation: 'newBody' | 'remove'): ExtrudeSpec {
-  const regions = state.selection.filter((name) => sketchOfRegion(state.views.Main, name) !== null);
   return {
     type: 'extrude',
-    regions,
+    regions: selectedRegions(state),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
-    operation: operationOf(operation, bodyNames(state)),
+    operation: newOperation(state, operation),
   };
 }
 
@@ -338,8 +257,9 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
         />
       )}
       {kind === 'blind' && end?.type === 'blind' && (
-        <LengthField
+        <MeasureField
           label="extrude.length"
+          unit="length"
           value={end.length}
           leading={leading}
           change={(length) => change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) })}
@@ -377,9 +297,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   );
   return (
     <>
-      <Section title="extrude.regionsSection" icon="sketch">
-        <SelectionBox field={REGIONS} spec={spec} change={change} />
-      </Section>
+      <RegionsSection {...props} field={REGIONS} />
       <Section title="extrude.extentSection" icon="extrude">
         <ChoiceField
           label="extrude.extent"
@@ -398,8 +316,9 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           <EndEditor {...props} slot="end" choosable={false} leading={atLength ? direction : undefined} />
         )}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
-          <LengthField
+          <MeasureField
             label="extrude.totalLength"
+            unit="length"
             value={extent.length}
             change={(length) => change({ ...spec, extent: { type: 'symmetric', length } })}
           />
@@ -411,26 +330,8 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           </>
         )}
       </Section>
-      <OperationSection {...props} />
+      <OperationSection {...props} scope={SCOPE} />
     </>
-  );
-}
-
-function OperationSection({ spec, change }: FeaturePageProps<'extrude'>) {
-  const { app } = useUiContext();
-  const { operation } = spec;
-  return (
-    <Section title="extrude.operationSection" icon="part">
-      <IconChoiceField
-        label="extrude.operation"
-        value={operation.type}
-        options={OPERATION_OPTIONS}
-        change={(kind) =>
-          change({ ...spec, operation: withOperationKind(operation, kind, bodyNames(app.store.getState())) })
-        }
-      />
-      {operation.type !== 'newBody' && <SelectionBox field={SCOPE} spec={spec} change={change} />}
-    </Section>
   );
 }
 

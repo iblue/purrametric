@@ -89,6 +89,17 @@ impl Transform {
         }
     }
 
+    /// The rotation by `angle` (rad, counterclockwise looking against `axis`) about the axis through `point` with
+    /// direction `axis`: the rotation about the origin, conjugated by the translation to `point`.
+    ///
+    /// # Preconditions
+    /// `axis` is not zero.
+    pub fn from_rotation_about(point: Vec3, axis: Vec3, angle: f64) -> Transform {
+        Transform::from_translation(-point)
+            .then(&Transform::from_rotation(axis, angle))
+            .then(&Transform::from_translation(point))
+    }
+
     /// The uniform scaling by `factor` about the origin. A negative factor is a point reflection.
     ///
     /// # Preconditions
@@ -184,6 +195,15 @@ mod tests {
         assert!(close(r.apply_vector(Vec3::Y), -Vec3::X));
         assert!(!r.is_mirror());
         assert!((r.scale() - 1.0).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn rotation_about_an_axis_off_the_origin_keeps_the_axis() {
+        let point = Vec3::new(1.0, 2.0, 3.0);
+        let r = Transform::from_rotation_about(point, Vec3::Z, FRAC_PI_2);
+        assert!(close(r.apply_point(point + Vec3::Z * 5.0), point + Vec3::Z * 5.0));
+        assert!(close(r.apply_point(point + Vec3::X), point + Vec3::Y));
+        assert!(close(r.apply_vector(Vec3::X), Vec3::Y));
     }
 
     #[test]

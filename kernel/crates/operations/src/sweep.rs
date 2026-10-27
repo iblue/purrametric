@@ -1,17 +1,29 @@
-//! The sweep of a planar profile along a vector, built as a product of the profile with the path.
+//! The sweep of a planar profile along a path, built as a product of the profile with the path. The path is a chain of
+//! motions of the profile, each a translation or a turn about an axis: an extrusion is one translation, a revolution
+//! one turn, a sweep along a chain of lines and arcs one motion per piece.
 //!
-//! | Profile | × vertex `Start` or `End` of the path | × edge of the path |
+//! | Profile | × vertex (joint) of the path | × segment of the path |
 //! |---|---|---|
-//! | vertex | vertex (bottom or top) | edge (side edge, a line) |
-//! | edge | edge (bottom or top) | face (side face) |
-//! | face | face (cap) | the volume, no object of its own |
+//! | vertex | vertex (a copy of it) | edge (side edge: a line, or a circle about the axis of a turn) |
+//! | edge | edge (a copy of it) | face (side face) |
+//! | face | face (a cap at the start and the end of an open path) | the volume, no object of its own |
+//!
+//! **Degenerate cells.** An object of the profile on the axis of a turn does not move: a vertex there gives no side
+//! edge, and its copies at both ends of the turn are one vertex; an edge there gives no side face, and its copies are
+//! one edge. A full turn has no joints at all: no caps and no copies, the side edges are ring edges, and a vertex or
+//! an edge on the axis gives nothing.
+//!
+//! **Cost:** O(objects of the profile × segments of the path): per vertex and joint a vertex, per edge and joint an
+//! edge, per vertex and segment a side edge, per edge and segment a side face with a surface.
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Line, PCurve, Surface, SurfaceEval};
+use pm_geometric_algorithms::{Extruded, Revolved};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -31,27 +43,103 @@ pub enum SweepEnd {
 }
 
 /// What an object of the result arises from: an object of the profile times an object of the path. The IDs are those
-/// of the profile, which lies in the same world as the result.
+/// of the profile, which lies in the same world as the result; segments and joints are numbered along the path from
+/// 0, joint k at the start of segment k (an open path of n segments has the joints 0 to n, a closed one 0 to n − 1).
+///
+/// Deviation: the cells of edges and vertices carry the segment or the joint of the path instead of only the two ends,
+/// because a path of several segments has side faces per segment and copies at every joint between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SweepCell {
-    /// Edge × edge of the path: a side face.
-    Side(EdgeId),
-    /// Face × vertex of the path: a cap.
+    /// Edge × segment of the path: a side face.
+    Side(EdgeId, u32),
+    /// Face × end of the path: a cap.
     Cap(FaceId, SweepEnd),
-    /// Vertex × edge of the path: a side edge.
-    Rail(VertexId),
-    /// Edge × vertex of the path: the copy of the edge at the bottom or the top.
-    EdgeCopy(EdgeId, SweepEnd),
-    /// Vertex × vertex of the path: the copy of the vertex at the bottom or the top.
-    VertexCopy(VertexId, SweepEnd),
+    /// Vertex × segment of the path: a side edge.
+    Rail(VertexId, u32),
+    /// Edge × joint of the path: a copy of the edge; for copies that are one edge (an edge on the axis of a turn) the
+    /// first of their joints.
+    EdgeCopy(EdgeId, u32),
+    /// Vertex × joint of the path: a copy of the vertex; for copies that are one vertex the first of their joints.
+    VertexCopy(VertexId, u32),
 }
 
 /// Why a sweep fails. A profile that is not a planar sheet and a face the callback leaves unnamed are violated
 /// preconditions, bugs of the caller, not failures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SweepError {
-    /// The height of the vector over the plane lies below the minimum size; the measured height with sign.
+    /// A segment of the path moves the profile less than the minimum size: the height of a translation over the
+    /// plane of the profile, or the arc the point of the profile farthest from the axis describes in a turn. The
+    /// measured height or arc length, with the sign of the side for a translation.
     TooShort(f64),
+    /// The axis of the turn of this segment does not lie in the plane of the profile there: the profile would sweep
+    /// a surface of revolution of no analytic type, or not move out of its plane.
+    AxisNotInPlane(u32),
+    /// The profile lies on both sides of the axis of the turn of this segment: the result would intersect itself.
+    CrossesAxis(u32),
+    /// The surface this edge of the profile sweeps in the turn of this segment has no type of the geometry yet (e.g.
+    /// the revolution of an ellipse).
+    Unsupported(EdgeId, u32),
+    /// The curve of this segment of the path is neither a line nor a circle: it is no motion of the profile.
+    UnsupportedPath(u32),
+    /// The path has a corner at this joint: the segments before and after it do not join tangentially.
+    PathCorner(u32),
+    /// This segment sweeps the profile to the other side than the segments before it: the result would fold back on
+    /// itself.
+    Reverses(u32),
+}
+
+/// A piece of the path of a sweep: a range of a line or a circle, run in a direction.
+///
+/// Invariant: t0 < t1. Established by the caller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathSegment {
+    /// The curve: a line moves the profile along it, a circle turns it about its axis.
+    pub curve: Curve,
+    /// Start of the range of the curve.
+    pub t0: f64,
+    /// End of the range of the curve.
+    pub t1: f64,
+    /// `Along`: the path runs through the curve from t0 to t1; `Against`: the other way.
+    pub direction: Direction,
+}
+
+/// The path of a sweep: segments in the direction of travel, each beginning where the one before ends.
+///
+/// Invariant: at least one segment; consecutive segments meet within the linear resolution, and for a closed path
+/// the last ends where the first begins; a closed path of one segment is a full circle. Established by the caller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepPath {
+    /// The segments in the direction of travel.
+    pub segments: Vec<PathSegment>,
+    /// The path returns to its start: no caps.
+    pub closed: bool,
+}
+
+/// One segment of the path as the motion of the profile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Motion {
+    /// Moved by the vector.
+    Translation(Vec3),
+    /// Turned about the axis by the angle in (0, 2π] (counterclockwise looking against the direction of the axis).
+    Turn(Line, f64),
+}
+
+impl Motion {
+    /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.
+    fn transform(&self) -> Transform {
+        match *self {
+            Motion::Translation(v) => Transform::from_translation(v),
+            Motion::Turn(axis, angle) => Transform::from_rotation_about(axis.origin(), axis.direction(), angle),
+        }
+    }
+
+    /// The length of the side edges in their parameter: the length of the vector, or the angle of the turn.
+    fn rail_length(&self) -> f64 {
+        match *self {
+            Motion::Translation(v) => v.length(),
+            Motion::Turn(_, angle) => angle,
+        }
+    }
 }
 
 /// The profile of a sweep, gathered over the loops of its face.
@@ -59,6 +147,12 @@ struct Profile {
     face: FaceId,
     facing: Facing,
     plane: Surface,
+    /// The normal of the face (out of the material of the sheet), where the material of a sweep goes for `up`.
+    normal: Vec3,
+    /// A point of the plane.
+    origin: Vec3,
+    /// The diagonal of the box of the face: the length over which the angle of an axis to the plane counts.
+    size: f64,
     /// The lanes, loop by loop.
     loops: Vec<Vec<LaneId>>,
     /// The edges in the order they first occur.
@@ -67,18 +161,6 @@ struct Profile {
     vertices: Vec<VertexId>,
     /// Per vertex the lane that ends there and the lane that starts there, in the loop of their first occurrence.
     joins: BTreeMap<VertexId, (LaneId, LaneId)>,
-}
-
-/// The part of the sweep built so far, for the caps and the side faces: the translation, the vector and the maps from
-/// the profile to the copies and side edges.
-struct Sweep {
-    shell: ShellId,
-    vector: Vec3,
-    up: bool,
-    shift: Transform,
-    bottom_edge: BTreeMap<EdgeId, EdgeId>,
-    top_edge: BTreeMap<EdgeId, EdgeId>,
-    rail: BTreeMap<VertexId, EdgeId>,
 }
 
 /// The profile of `body` if it is a sheet of one face on a plane.
@@ -104,10 +186,17 @@ fn profile(world: &World, body: BodyId) -> Option<Profile> {
         }
         loops.push(lanes);
     }
+    let Surface::Plane(plane) = face.surface() else {
+        unreachable!("the surface of the face was matched as a plane");
+    };
+    let space = face.space_box();
     Some(Profile {
         face: face.id(),
         facing: face.facing(),
         plane: face.surface().clone(),
+        normal: face.normal(Vec2::ZERO),
+        origin: plane.frame().origin(),
+        size: (space.max - space.min).length(),
         loops,
         edges,
         vertices,
@@ -115,12 +204,11 @@ fn profile(world: &World, body: BodyId) -> Option<Profile> {
     })
 }
 
-/// The minimum size of the sweep: [`MIN_FEATURE_FACTOR`] times the largest tolerance of the profile, at least times
-/// the linear resolution.
-fn minimum_size(world: &World, p: &Profile) -> f64 {
+/// The largest tolerance of the profile, at least the linear resolution: the tolerance of the decisions about it.
+fn tolerance(world: &World, p: &Profile) -> f64 {
     let edges = p.edges.iter().map(|&e| world.edge(e).tolerance());
     let vertices = p.vertices.iter().map(|&v| world.vertex(v).tolerance());
-    MIN_FEATURE_FACTOR * edges.chain(vertices).fold(LINEAR_RESOLUTION, f64::max)
+    edges.chain(vertices).fold(LINEAR_RESOLUTION, f64::max)
 }
 
 /// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the lane
@@ -135,120 +223,511 @@ fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, Lan
     angle * shorter <= world.vertex(vertex).tolerance()
 }
 
+/// The surface an edge sweeps in one segment, with the curves of its rims and side edges in its parameter plane.
+enum Swept {
+    /// Along a translation.
+    Extruded(Extruded),
+    /// In a turn.
+    Revolved(Revolved),
+}
+
+impl Swept {
+    fn surface(&self) -> &Surface {
+        match self {
+            Swept::Extruded(e) => &e.surface,
+            Swept::Revolved(r) => &r.surface,
+        }
+    }
+
+    fn start(&self) -> &PCurve {
+        match self {
+            Swept::Extruded(e) => &e.start,
+            Swept::Revolved(r) => &r.start,
+        }
+    }
+
+    fn end(&self) -> &PCurve {
+        match self {
+            Swept::Extruded(e) => &e.end,
+            Swept::Revolved(r) => &r.end,
+        }
+    }
+
+    fn side(&self, t: f64) -> PCurve {
+        match self {
+            Swept::Extruded(e) => e.side(t),
+            Swept::Revolved(r) => r.side(t),
+        }
+    }
+
+    fn normal_reversed(&self) -> bool {
+        match self {
+            Swept::Extruded(e) => e.normal_reversed,
+            Swept::Revolved(r) => r.normal_reversed,
+        }
+    }
+}
+
+/// Everything decided about the sweep before anything is created: the motions, where the profile lies at every
+/// joint, which objects of the profile lie on the axis of a turn, and the surfaces of the side faces.
+struct Plan {
+    motions: Vec<Motion>,
+    closed: bool,
+    /// The profile at joint j is the profile moved by `places[j]`; `places[0]` is the identity. One more than the
+    /// segments, also for a closed path, whose last place maps back onto the first.
+    places: Vec<Transform>,
+    /// The material goes to the side of the normal of the profile.
+    up: bool,
+    /// Per segment the vertices of the profile on the axis of its turn.
+    vertices_on_axis: Vec<Vec<VertexId>>,
+    /// Per segment the edges of the profile on the axis of its turn.
+    edges_on_axis: Vec<Vec<EdgeId>>,
+    /// Per segment and edge off its axis the swept surface.
+    swept: Vec<BTreeMap<EdgeId, Swept>>,
+}
+
+impl Plan {
+    /// The number of joints: one more than the segments for an open path, as many for a closed one, none for a full
+    /// turn.
+    fn joints(&self) -> usize {
+        match (self.closed, self.motions.len()) {
+            (false, n) => n + 1,
+            (true, 1) => 0,
+            (true, n) => n,
+        }
+    }
+
+    /// The joint at the end of segment `k`.
+    fn end_joint(&self, k: usize) -> usize {
+        if self.closed {
+            (k + 1) % self.motions.len()
+        } else {
+            k + 1
+        }
+    }
+
+    /// True if the joint lies between two segments, not at an end of an open path.
+    fn is_interior(&self, joint: usize) -> bool {
+        self.closed || (joint > 0 && joint < self.motions.len())
+    }
+
+    /// The copies of objects that are one object, per joint the first joint of its class: joints across a segment on
+    /// whose axis the object lies are joined.
+    fn classes(&self, on_axis: impl Fn(usize) -> bool) -> Vec<usize> {
+        let joints = self.joints();
+        let mut sets = DisjointSets::new(joints);
+        if joints > 0 {
+            for k in 0..self.motions.len() {
+                if on_axis(k) {
+                    sets.union(k, self.end_joint(k));
+                }
+            }
+        }
+        let mut first = vec![usize::MAX; joints];
+        for j in 0..joints {
+            let root = sets.find(j);
+            first[root] = first[root].min(j);
+        }
+        (0..joints).map(|j| first[sets.find(j)]).collect()
+    }
+}
+
+/// The motions of a path: a line moves the profile from the start of its range to its end in the direction of
+/// travel, a circle turns it about its axis (against the axis for `Against`) by the angle of its range.
+///
+/// # Errors
+/// [`SweepError::UnsupportedPath`] for a curve that is neither; [`SweepError::PathCorner`] where two segments do not
+/// join tangentially: the angle between their tangents at the joint times the length of the shorter one above the
+/// linear resolution, the rule for directions the kernel decides with everywhere.
+fn motions(path: &SweepPath) -> Result<Vec<Motion>, SweepError> {
+    let mut motions = Vec::with_capacity(path.segments.len());
+    for (k, s) in path.segments.iter().enumerate() {
+        let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
+        let motion = match &s.curve {
+            Curve::Line(_) => {
+                let (from, to) = s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1));
+                Motion::Translation(to - from)
+            }
+            Curve::Circle(circle) => {
+                let z = circle.frame().z();
+                let direction = match s.direction {
+                    Direction::Along => z,
+                    Direction::Against => -z,
+                };
+                Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0)
+            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
+                return Err(SweepError::UnsupportedPath(index));
+            }
+        };
+        motions.push(motion);
+    }
+    let n = path.segments.len();
+    let joints = if path.closed { n } else { n - 1 };
+    for k in 0..joints {
+        let (a, b) = (&path.segments[k], &path.segments[(k + 1) % n]);
+        let tangent = |s: &PathSegment, at_end: bool| {
+            let t = if at_end == (s.direction == Direction::Along) {
+                s.t1
+            } else {
+                s.t0
+            };
+            match s.direction {
+                Direction::Along => s.curve.derivative(t),
+                Direction::Against => -s.curve.derivative(t),
+            }
+        };
+        let angle = tangent(a, true).angle(tangent(b, false));
+        let length = |s: &PathSegment| s.curve.length(s.t0, s.t1).unwrap_or(f64::INFINITY);
+        if angle * length(a).min(length(b)) > LINEAR_RESOLUTION {
+            let joint = u32::try_from((k + 1) % n).expect("a path has fewer than 2³² segments");
+            return Err(SweepError::PathCorner(joint));
+        }
+    }
+    Ok(motions)
+}
+
+/// Decides everything about the sweep of the profile `p` by `motions` before anything is created (see [`Plan`]).
+///
+/// Per segment, with N the normal of the profile there:
+/// - A translation by v: its height v · N must reach the minimum size; up is height > 0.
+/// - A turn about an axis: the axis must lie in the plane of the profile (its angle to the plane times the size of
+///   the profile, and the distance of its origin from the plane, at most the tolerance of the profile). The profile
+///   must lie on one side of the axis: its extent across the axis, from the exact boxes of its curves in the frame of
+///   the axis, may reach over it by the tolerance at most. The arc of its farthest point must reach the minimum size.
+///   up is (axis × x) · N > 0 with x the direction from the axis to the profile. A vertex within its tolerance of the
+///   axis lies on it, and so does a line between two such vertices.
+/// - Every segment must sweep to the same side as the first.
+fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Result<Plan, SweepError> {
+    let tol = tolerance(world, p);
+    let minimum = MIN_FEATURE_FACTOR * tol;
+    let mut places = vec![Transform::IDENTITY];
+    for m in &motions {
+        let last = *places.last().expect("the first place is the identity");
+        places.push(last.then(&m.transform()));
+    }
+    let mut up = None;
+    let mut vertices_on_axis = Vec::with_capacity(motions.len());
+    let mut edges_on_axis = Vec::with_capacity(motions.len());
+    let mut swept = Vec::with_capacity(motions.len());
+    for (k, motion) in motions.iter().enumerate() {
+        let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
+        let place = &places[k];
+        let normal = place.apply_vector(p.normal);
+        let mut on_axis_v = Vec::new();
+        let mut on_axis_e = Vec::new();
+        let mut surfaces = BTreeMap::new();
+        let segment_up = match *motion {
+            Motion::Translation(v) => {
+                let height = v.dot(normal);
+                if height.abs() < minimum {
+                    return Err(SweepError::TooShort(height));
+                }
+                for &e in &p.edges {
+                    let edge = world.edge(e);
+                    let curve = edge.curve().transformed(place);
+                    surfaces.insert(e, Swept::Extruded(curve.extrude(v, edge.tolerance())));
+                }
+                height > 0.0
+            }
+            Motion::Turn(axis, angle) => {
+                let a = axis.direction();
+                let origin = place.apply_point(p.origin);
+                let tilt = a.dot(normal).abs() * p.size;
+                let offset = (axis.origin() - origin).dot(normal).abs();
+                if tilt > tol || offset > tol {
+                    return Err(SweepError::AxisNotInPlane(index));
+                }
+                let across = normal.cross(a);
+                let frame = Frame::new(axis.origin(), a, across).expect("the axis lies in the plane of the profile");
+                let local = frame.to_world().inverse();
+                let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+                for &e in &p.edges {
+                    let edge = world.edge(e);
+                    let b = edge
+                        .curve()
+                        .transformed(place)
+                        .transformed(&local)
+                        .bounding_box(edge.t0(), edge.t1());
+                    lowest = lowest.min(b.min.x);
+                    highest = highest.max(b.max.x);
+                }
+                if highest > tol && lowest < -tol {
+                    return Err(SweepError::CrossesAxis(index));
+                }
+                let (side, reach) = if highest > tol {
+                    (frame.x(), highest)
+                } else {
+                    (-frame.x(), -lowest)
+                };
+                if reach * angle < minimum {
+                    return Err(SweepError::TooShort(reach * angle));
+                }
+                let distance = |q: Vec3| (q - axis.origin()).perpendicular_to(a).length();
+                for &v in &p.vertices {
+                    let vertex = world.vertex(v);
+                    if distance(place.apply_point(vertex.point())) <= vertex.tolerance() {
+                        on_axis_v.push(v);
+                    }
+                }
+                for &e in &p.edges {
+                    let edge = world.edge(e);
+                    let on_axis =
+                        matches!(edge.curve(), Curve::Line(_)) && edge.vertices().all(|v| on_axis_v.contains(&v.id()));
+                    if on_axis {
+                        on_axis_e.push(e);
+                        continue;
+                    }
+                    let curve = edge.curve().transformed(place);
+                    let Some(r) = curve.revolve(edge.t0(), edge.t1(), &axis, angle, edge.tolerance()) else {
+                        return Err(SweepError::Unsupported(e, index));
+                    };
+                    surfaces.insert(e, Swept::Revolved(r));
+                }
+                a.cross(side).dot(normal) > 0.0
+            }
+        };
+        match up {
+            None => up = Some(segment_up),
+            Some(first) if first != segment_up => return Err(SweepError::Reverses(index)),
+            Some(_) => {}
+        }
+        vertices_on_axis.push(on_axis_v);
+        edges_on_axis.push(on_axis_e);
+        swept.push(surfaces);
+    }
+    Ok(Plan {
+        motions,
+        closed,
+        places,
+        up: up.expect("a path has at least one segment"),
+        vertices_on_axis,
+        edges_on_axis,
+        swept,
+    })
+}
+
+/// The part of the sweep built so far, for the caps and the side faces: the plan and the maps from the profile to
+/// the copies and side edges.
+struct Sweep {
+    shell: ShellId,
+    plan: Plan,
+    /// Per edge and joint its copy.
+    edge_copy: BTreeMap<(EdgeId, usize), EdgeId>,
+    /// Per vertex and segment its side edge; none for a vertex on the axis of the turn.
+    rail: BTreeMap<(VertexId, usize), EdgeId>,
+}
+
 /// See [`crate::OperationsWorld::extrude`].
 pub(crate) fn extrude(
     world: &mut World,
     profile_body: BodyId,
     vector: Vec3,
     body: Name,
-    mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     Trace::span(Span::Extrude, Module::Operations, || {
-        let Some(p) = profile(world, profile_body) else {
-            panic!("the profile {profile_body:?} of an extrusion is a sheet of one face on a plane");
-        };
-        let normal = world.face(p.face).normal(Vec2::ZERO);
-        let height = vector.dot(normal);
-        if height.abs() < minimum_size(world, &p) {
-            return Err(SweepError::TooShort(height));
-        }
-        let mut face_name = |cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
-        let start_cap = face_name(SweepCell::Cap(p.face, SweepEnd::Start));
-        let end_cap = face_name(SweepCell::Cap(p.face, SweepEnd::End));
-        let mut sides = BTreeMap::new();
-        for &e in &p.edges {
-            sides.insert(e, face_name(SweepCell::Side(e)));
-        }
-        let up = height > 0.0;
-        let shift = Transform::from_translation(vector);
-        let result = world.add_body(BodyKind::Solid, body);
-        let shell = world.add_shell(result);
-        let mut bottom_vertex = BTreeMap::new();
-        let mut top_vertex = BTreeMap::new();
-        for &v in &p.vertices {
-            let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
-            let bottom = world.add_vertex(point, tol, name(world, SweepCell::VertexCopy(v, SweepEnd::Start)));
-            bottom_vertex.insert(v, bottom);
-            let top = world.add_vertex(
-                shift.apply_point(point),
-                tol,
-                name(world, SweepCell::VertexCopy(v, SweepEnd::End)),
-            );
-            top_vertex.insert(v, top);
-        }
-        let mut sweep = Sweep {
-            shell,
-            vector,
-            up,
-            shift,
-            bottom_edge: BTreeMap::new(),
-            top_edge: BTreeMap::new(),
-            rail: BTreeMap::new(),
-        };
-        for &e in &p.edges {
-            let data = world.edge(e).data().clone();
-            let at = |map: &BTreeMap<VertexId, VertexId>, v: Option<VertexId>| v.map(|v| map[&v]);
-            let bottom = world.add_edge(
-                data.curve().clone(),
-                data.t0(),
-                data.t1(),
-                at(&bottom_vertex, data.start()),
-                at(&bottom_vertex, data.end()),
-                data.tol(),
-                name(world, SweepCell::EdgeCopy(e, SweepEnd::Start)),
-            );
-            let top = world.add_edge(
-                data.curve().transformed(&shift),
-                data.t0(),
-                data.t1(),
-                at(&top_vertex, data.start()),
-                at(&top_vertex, data.end()),
-                data.tol(),
-                name(world, SweepCell::EdgeCopy(e, SweepEnd::End)),
-            );
-            sweep.bottom_edge.insert(e, bottom);
-            sweep.top_edge.insert(e, top);
-        }
-        let length = vector.length();
-        let direction = vector * (1.0 / length);
-        for &v in &p.vertices {
-            let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
-            let line = Curve::Line(Line::new(point, direction));
-            let rail = world.add_edge(
-                line,
-                0.0,
-                length,
-                Some(bottom_vertex[&v]),
-                Some(top_vertex[&v]),
-                tol,
-                name(world, SweepCell::Rail(v)),
-            );
-            let smooth = p.joins.get(&v).is_some_and(|&join| is_smooth(world, v, join));
-            if smooth {
-                world.edge_mut(rail).set_smooth(true);
-            }
-            sweep.rail.insert(v, rail);
-        }
-        sweep.add_cap(world, &p, SweepEnd::Start, up, start_cap);
-        sweep.add_cap(world, &p, SweepEnd::End, !up, end_cap);
-        for lanes in &p.loops {
-            for &lane in lanes {
-                let edge = world.lane(lane).edge().id();
-                sweep.add_side(world, lane, sides[&edge].clone());
-            }
-        }
-        Ok(result)
+        product(
+            world,
+            profile_body,
+            vec![Motion::Translation(vector)],
+            false,
+            body,
+            name,
+        )
     })
 }
 
+/// See [`crate::OperationsWorld::revolve`].
+pub(crate) fn revolve(
+    world: &mut World,
+    profile_body: BodyId,
+    axis: &Line,
+    angle: f64,
+    body: Name,
+    name: impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, SweepError> {
+    assert!(
+        angle > 0.0 && angle <= TAU,
+        "a profile is revolved by an angle in (0, 2π], got {angle}"
+    );
+    Trace::span(Span::Revolve, Module::Operations, || {
+        let full = angle == TAU;
+        product(world, profile_body, vec![Motion::Turn(*axis, angle)], full, body, name)
+    })
+}
+
+/// See [`crate::OperationsWorld::sweep`].
+pub(crate) fn sweep(
+    world: &mut World,
+    profile_body: BodyId,
+    path: &SweepPath,
+    body: Name,
+    name: impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, SweepError> {
+    assert!(!path.segments.is_empty(), "a path has at least one segment");
+    Trace::span(Span::Sweep, Module::Operations, || {
+        let motions = motions(path)?;
+        if let [Motion::Turn(_, angle)] = motions[..] {
+            assert!(
+                !path.closed || angle == TAU,
+                "a closed path of one segment is a full circle, got the angle {angle}"
+            );
+        }
+        product(world, profile_body, motions, path.closed, body, name)
+    })
+}
+
+/// The product of the profile of `profile_body` with the path of `motions`: plans, asks the names of all faces, then
+/// creates the vertices, edges, side edges, caps and side faces.
+fn product(
+    world: &mut World,
+    profile_body: BodyId,
+    motions: Vec<Motion>,
+    closed: bool,
+    body: Name,
+    mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, SweepError> {
+    let Some(p) = profile(world, profile_body) else {
+        panic!("the profile {profile_body:?} of a sweep is a sheet of one face on a plane");
+    };
+    let plan = plan(world, &p, motions, closed)?;
+    let segments = plan.motions.len();
+    let joints = plan.joints();
+    let cell_index = |i: usize| u32::try_from(i).expect("a path has fewer than 2³² segments");
+    let mut face_name = |cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
+    let caps = (!plan.closed).then(|| {
+        (
+            face_name(SweepCell::Cap(p.face, SweepEnd::Start)),
+            face_name(SweepCell::Cap(p.face, SweepEnd::End)),
+        )
+    });
+    let mut sides = BTreeMap::new();
+    for k in 0..segments {
+        for &e in &p.edges {
+            if plan.swept[k].contains_key(&e) {
+                sides.insert((e, k), face_name(SweepCell::Side(e, cell_index(k))));
+            }
+        }
+    }
+    let result = world.add_body(BodyKind::Solid, body);
+    let shell = world.add_shell(result);
+    let mut vertex_copy: BTreeMap<(VertexId, usize), VertexId> = BTreeMap::new();
+    for &v in &p.vertices {
+        let classes = plan.classes(|k| plan.vertices_on_axis[k].contains(&v));
+        let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
+        for (j, &first) in classes.iter().enumerate() {
+            let copy = if first == j {
+                let cell = SweepCell::VertexCopy(v, cell_index(j));
+                world.add_vertex(plan.places[j].apply_point(point), tol, name(world, cell))
+            } else {
+                vertex_copy[&(v, first)]
+            };
+            vertex_copy.insert((v, j), copy);
+        }
+    }
+    let mut sweep = Sweep {
+        shell,
+        plan,
+        edge_copy: BTreeMap::new(),
+        rail: BTreeMap::new(),
+    };
+    for &e in &p.edges {
+        let classes = sweep.plan.classes(|k| sweep.plan.edges_on_axis[k].contains(&e));
+        let data = world.edge(e).data().clone();
+        for (j, &first) in classes.iter().enumerate() {
+            if first != j {
+                let copy = sweep.edge_copy[&(e, first)];
+                sweep.edge_copy.insert((e, j), copy);
+                continue;
+            }
+            let at = |v: Option<VertexId>| v.map(|v| vertex_copy[&(v, j)]);
+            let curve = if j == 0 {
+                data.curve().clone()
+            } else {
+                data.curve().transformed(&sweep.plan.places[j])
+            };
+            let cell = SweepCell::EdgeCopy(e, cell_index(j));
+            let copy = world.add_edge(
+                curve,
+                data.t0(),
+                data.t1(),
+                at(data.start()),
+                at(data.end()),
+                data.tol(),
+                name(world, cell),
+            );
+            let alone = classes.iter().filter(|&&c| c == j).count() == 1;
+            if alone && sweep.plan.is_interior(j) {
+                world.edge_mut(copy).set_smooth(true);
+            }
+            sweep.edge_copy.insert((e, j), copy);
+        }
+    }
+    for &v in &p.vertices {
+        let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
+        let smooth = p.joins.get(&v).is_some_and(|&join| is_smooth(world, v, join));
+        for k in 0..segments {
+            if sweep.plan.vertices_on_axis[k].contains(&v) {
+                continue;
+            }
+            let at = sweep.plan.places[k].apply_point(point);
+            let curve = match sweep.plan.motions[k] {
+                Motion::Translation(vector) => Curve::Line(Line::new(
+                    at,
+                    vector.normalized().expect("a translation reaches the minimum size"),
+                )),
+                Motion::Turn(axis, _) => {
+                    let foot = axis.origin() + axis.direction() * (at - axis.origin()).dot(axis.direction());
+                    let frame = Frame::new(foot, axis.direction(), at - foot).expect("the vertex lies off the axis");
+                    Curve::Circle(Circle::new(frame, (at - foot).length()))
+                }
+            };
+            let ends = (joints > 0).then(|| (vertex_copy[&(v, k)], vertex_copy[&(v, sweep.plan.end_joint(k))]));
+            let cell = SweepCell::Rail(v, cell_index(k));
+            let rail = world.add_edge(
+                curve,
+                0.0,
+                sweep.plan.motions[k].rail_length(),
+                ends.map(|(a, _)| a),
+                ends.map(|(_, b)| b),
+                tol,
+                name(world, cell),
+            );
+            if smooth {
+                world.edge_mut(rail).set_smooth(true);
+            }
+            sweep.rail.insert((v, k), rail);
+        }
+    }
+    if let Some((start_cap, end_cap)) = caps {
+        let up = sweep.plan.up;
+        sweep.add_cap(world, &p, 0, up, start_cap);
+        sweep.add_cap(world, &p, segments, !up, end_cap);
+    }
+    for k in 0..segments {
+        for lanes in &p.loops {
+            for &lane in lanes {
+                let edge = world.lane(lane).edge().id();
+                if let Some(name) = sides.get(&(edge, k)) {
+                    sweep.add_side(world, lane, k, name.clone());
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 impl Sweep {
-    /// The copy of the profile face at the bottom (`Start`) or the top (`End`), named `name`: the plane of the profile
-    /// or the plane moved, loops of the copied edges with the curves of the lanes of the profile. `reversed` switches
-    /// the facing, reverses every loop and switches every direction, as reversing a shell does.
-    fn add_cap(&self, world: &mut World, p: &Profile, end: SweepEnd, reversed: bool, name: Name) {
-        let (surface, edges) = match end {
-            SweepEnd::Start => (p.plane.clone(), &self.bottom_edge),
-            SweepEnd::End => (p.plane.transformed(&self.shift), &self.top_edge),
+    /// The copy of the profile face at the joint `joint` (the start or the end of an open path), named `name`: the
+    /// plane of the profile moved there, loops of the copied edges with the curves of the lanes of the profile (a
+    /// rigid motion of a plane keeps its parametrization). `reversed` switches the facing, reverses every loop and
+    /// switches every direction, as reversing a shell does.
+    fn add_cap(&self, world: &mut World, p: &Profile, joint: usize, reversed: bool, name: Name) {
+        let surface = if joint == 0 {
+            p.plane.clone()
+        } else {
+            p.plane.transformed(&self.plan.places[joint])
         };
         let loops = p
             .loops
@@ -260,7 +739,7 @@ impl Sweep {
                         .map(|&l| {
                             let lane = world.lane(l);
                             LaneSpec {
-                                edge: edges[&lane.edge().id()],
+                                edge: self.edge_copy[&(lane.edge().id(), joint)],
                                 direction: lane.direction(),
                                 pcurve: lane.pcurve().clone(),
                             }
@@ -274,84 +753,93 @@ impl Sweep {
         world.add_face(self.shell, surface, facing, name, None, loops);
     }
 
-    /// The side face of the edge of `lane`, named `name`. The edge swept along the vector gives the surface and the
-    /// curves of its rims in the parameter plane, exact from the construction. With `bottom` the direction of the
-    /// bottom copy (the lane's direction if up, reversed otherwise) and a, b the vertices at its start and end, the
-    /// loop runs: bottom copy in `bottom`, side edge at b up, top copy reversed, side edge at a down. A ring edge gives
-    /// two loops, the bottom and the top copy. The curves of every loop are aligned on the swept surface (without
-    /// effect on a plane; on a cylinder from an arc it normalizes the start).
-    fn add_side(&self, world: &mut World, lane: LaneId, name: Name) {
+    /// The side face of the edge of `lane` in segment `k`, named `name`. The edge swept in the segment gives the
+    /// surface and the curves of its rims and side edges in the parameter plane, exact from the construction. With
+    /// `bottom` the direction of the copy at the start of the segment (the lane's direction if up, reversed otherwise)
+    /// and a, b the vertices at its start and end, the loop runs: the copy at the start in `bottom`, the side edge at b
+    /// forwards, the copy at the end reversed, the side edge at a backwards; a side edge is missing where its vertex
+    /// lies on the axis of a turn. A full turn has no copies, and every side edge (a ring edge) is a loop of its own;
+    /// a ring edge of the profile gives two loops, its copies at both ends, or none in a full turn.
+    ///
+    /// The curves of a loop on the surface of a translation are aligned (without effect on a plane; on a cylinder from
+    /// an arc it normalizes the start). Those of a turn are built in one chain from u = 0 and stay as they are: a loop
+    /// through a pole jumps there in u, where every u is the same point, and aligning would move the next curve by a
+    /// period.
+    fn add_side(&self, world: &mut World, lane: LaneId, k: usize, name: Name) {
         let l = world.lane(lane);
         let e = l.edge();
         let edge = e.id();
-        let extruded = e.curve().extrude(self.vector, e.tolerance());
-        let bottom = if self.up {
+        let swept = &self.plan.swept[k][&edge];
+        let joints = self.plan.joints() > 0;
+        let end = self.plan.end_joint(k);
+        let bottom = if self.plan.up {
             l.direction()
         } else {
             l.direction().reversed()
         };
         let top = bottom.reversed();
-        let length = self.vector.length();
+        let length = self.plan.motions[k].rail_length();
         let lane_spec = |edge, direction, pcurve: PCurve| LaneSpec {
             edge,
             direction,
             pcurve,
         };
-        let loops = match (e.start(), e.end()) {
-            (Some(start), Some(end)) => {
-                let ((a, b), (ta, tb)) = (bottom.ordered(start.id(), end.id()), bottom.ordered(e.t0(), e.t1()));
-                vec![vec![
-                    (
-                        lane_spec(self.bottom_edge[&edge], bottom, extruded.start.clone()),
-                        e.t0(),
-                        e.t1(),
-                    ),
-                    (
-                        lane_spec(self.rail[&b], Direction::Along, extruded.side(tb)),
-                        0.0,
-                        length,
-                    ),
-                    (
-                        lane_spec(self.top_edge[&edge], top, extruded.end.clone()),
-                        e.t0(),
-                        e.t1(),
-                    ),
-                    (
-                        lane_spec(self.rail[&a], Direction::Against, extruded.side(ta)),
-                        0.0,
-                        length,
-                    ),
-                ]]
-            }
-            _ => vec![
-                vec![(
-                    lane_spec(self.bottom_edge[&edge], bottom, extruded.start.clone()),
-                    e.t0(),
-                    e.t1(),
-                )],
-                vec![(
-                    lane_spec(self.top_edge[&edge], top, extruded.end.clone()),
-                    e.t0(),
-                    e.t1(),
-                )],
-            ],
+        let copy = |joint: usize, direction: Direction, pcurve: &PCurve| {
+            (
+                lane_spec(self.edge_copy[&(edge, joint)], direction, pcurve.clone()),
+                e.t0(),
+                e.t1(),
+            )
         };
+        let mut loops = Vec::new();
+        match (e.start(), e.end()) {
+            (Some(start), Some(end_vertex)) => {
+                let ((a, b), (ta, tb)) = (
+                    bottom.ordered(start.id(), end_vertex.id()),
+                    bottom.ordered(e.t0(), e.t1()),
+                );
+                let rail = |v: VertexId, direction: Direction, t: f64| {
+                    self.rail
+                        .get(&(v, k))
+                        .map(|&r| (lane_spec(r, direction, swept.side(t)), 0.0, length))
+                };
+                let forwards = rail(b, Direction::Along, tb);
+                let backwards = rail(a, Direction::Against, ta);
+                if joints {
+                    let mut lanes = vec![copy(k, bottom, swept.start())];
+                    lanes.extend(forwards);
+                    lanes.push(copy(end, top, swept.end()));
+                    lanes.extend(backwards);
+                    loops.push(lanes);
+                } else {
+                    loops.extend(forwards.into_iter().chain(backwards).map(|r| vec![r]));
+                }
+            }
+            _ if joints => {
+                loops.push(vec![copy(k, bottom, swept.start())]);
+                loops.push(vec![copy(end, top, swept.end())]);
+            }
+            _ => {}
+        }
         let along = l.direction() == Direction::Along;
-        let facing = if along == self.up {
+        let facing = if along == self.plan.up {
             Facing::Outward
         } else {
             Facing::Inward
         };
-        let facing = if extruded.normal_reversed {
+        let facing = if swept.normal_reversed() {
             facing.reversed()
         } else {
             facing
         };
-        let surface = extruded.surface;
+        let surface = swept.surface().clone();
         let loops = loops
             .into_iter()
             .map(|pieces| LoopSpec {
-                lanes: aligned(&surface, pieces, None),
+                lanes: match swept {
+                    Swept::Extruded(_) => aligned(&surface, pieces, None),
+                    Swept::Revolved(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
+                },
             })
             .collect();
         world.add_face(self.shell, surface, facing, name, None, loops);

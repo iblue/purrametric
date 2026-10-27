@@ -30,8 +30,12 @@ export type PickedItem =
 export type PickedObject =
   { readonly kind: ModelPickKind; readonly name: NameId } | { readonly kind: 'basePlane'; readonly plane: BasePlane };
 
-/** A field of a page that takes objects picked in the 3D view. */
-export interface SelectionField<K extends FeatureKind> {
+/**
+ * A field of a page that takes objects picked in the 3D view, on parameters of type `S`. Generic in the parameters
+ * rather than in the kind, so that a field shared by several kinds is written once for what they have in common (e.g.
+ * the regions of every feature with a tool body, see `regionsField`).
+ */
+export interface SpecField<S> {
   /** Unique on its page; the UI keeps the id of the active field. */
   readonly id: string;
   readonly label: MessageKey;
@@ -40,22 +44,25 @@ export interface SelectionField<K extends FeatureKind> {
   /** What the 3D view lets the user pick while the field is active. */
   readonly kinds: readonly PickKind[];
   /** The items in the field. */
-  items(spec: SpecOf<K>): readonly PickedItem[];
+  items(spec: S): readonly PickedItem[];
   /**
    * The parameters with a picked object added, or removed if it is in the field already; none if the object does not
    * fit the field.
    */
-  pick(spec: SpecOf<K>, hit: PickedObject, state: AppState): SpecOf<K> | null;
+  pick(spec: S, hit: PickedObject, state: AppState): S | null;
   /** The parameters without an item. */
-  remove(spec: SpecOf<K>, item: PickedItem): SpecOf<K>;
+  remove(spec: S, item: PickedItem): S;
   /**
    * The parameters with every name of the field replaced by `rename`, e.g. by the numbers of a new session.
    *
    * # Preconditions
    * `rename` knows every name of the field's items.
    */
-  renamed(spec: SpecOf<K>, rename: (name: NameId) => NameId): SpecOf<K>;
+  renamed(spec: S, rename: (name: NameId) => NameId): S;
 }
+
+/** A selection field of a page of features of kind `K`. */
+export type SelectionField<K extends FeatureKind> = SpecField<SpecOf<K>>;
 
 /** Properties of a feature's page. */
 export interface FeaturePageProps<K extends FeatureKind> {

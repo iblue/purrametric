@@ -18,12 +18,16 @@ import {
   type SpecOf,
 } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
+import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
+import { SWEEP_FEATURE } from './sweep-feature';
 
 /** The module of every kind. */
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sketch: SKETCH_FEATURE,
   extrude: EXTRUDE_FEATURE,
+  revolve: REVOLVE_FEATURE,
+  sweep: SWEEP_FEATURE,
   boolean: BOOLEAN_FEATURE,
   fillet: FILLET_FEATURE,
 };
@@ -43,6 +47,10 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.sketch, spec);
     case 'extrude':
       return apply(FEATURES.extrude, spec);
+    case 'revolve':
+      return apply(FEATURES.revolve, spec);
+    case 'sweep':
+      return apply(FEATURES.sweep, spec);
     case 'boolean':
       return apply(FEATURES.boolean, spec);
     case 'fillet':
@@ -75,7 +83,14 @@ export const SPEC_NAMES: SpecNames = {
 type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];
 
 /** The modules in the order the command toolbar and the menus list their commands. */
-const MODULES: readonly AnyFeatureModule[] = [FEATURES.sketch, FEATURES.extrude, FEATURES.boolean, FEATURES.fillet];
+const MODULES: readonly AnyFeatureModule[] = [
+  FEATURES.sketch,
+  FEATURES.extrude,
+  FEATURES.revolve,
+  FEATURES.sweep,
+  FEATURES.boolean,
+  FEATURES.fillet,
+];
 
 /** The commands of every feature. */
 export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);

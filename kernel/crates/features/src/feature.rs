@@ -6,7 +6,9 @@ use crate::boolean_feature::BooleanFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::regeneration::Regeneration;
+use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
+use crate::sweep_feature::SweepFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
 ///
@@ -65,6 +67,10 @@ pub enum Feature {
     Sketch(SketchFeature),
     /// Regions of a sketch extruded.
     Extrude(ExtrudeFeature),
+    /// Regions of a sketch turned about an axis.
+    Revolve(RevolveFeature),
+    /// Regions of a sketch swept along a path.
+    Sweep(SweepFeature),
     /// Bodies united, subtracted or intersected.
     Boolean(BooleanFeature),
 }
@@ -75,6 +81,8 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.header(),
             Feature::Extrude(f) => f.header(),
+            Feature::Revolve(f) => f.header(),
+            Feature::Sweep(f) => f.header(),
             Feature::Boolean(f) => f.header(),
         }
     }
@@ -89,6 +97,8 @@ impl Feature {
         match self {
             Feature::Sketch(_) => Token::Sketch,
             Feature::Extrude(_) => Token::Extrude,
+            Feature::Revolve(_) => Token::Revolve,
+            Feature::Sweep(_) => Token::Sweep,
             Feature::Boolean(_) => Token::Boolean,
         }
     }
@@ -103,6 +113,8 @@ impl Feature {
         let header = match self {
             Feature::Sketch(f) => f.header_mut(),
             Feature::Extrude(f) => f.header_mut(),
+            Feature::Revolve(f) => f.header_mut(),
+            Feature::Sweep(f) => f.header_mut(),
             Feature::Boolean(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
@@ -129,6 +141,8 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.references(),
             Feature::Extrude(f) => f.references(),
+            Feature::Revolve(f) => f.references(),
+            Feature::Sweep(f) => f.references(),
             Feature::Boolean(f) => f.references(),
         }
     }
@@ -142,6 +156,8 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.set_reference(index, reference),
             Feature::Extrude(f) => f.set_reference(index, reference),
+            Feature::Revolve(f) => f.set_reference(index, reference),
+            Feature::Sweep(f) => f.set_reference(index, reference),
             Feature::Boolean(f) => f.set_reference(index, reference),
         }
     }
@@ -167,6 +183,8 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.regenerate(ctx),
             Feature::Extrude(f) => f.regenerate(ctx),
+            Feature::Revolve(f) => f.regenerate(ctx),
+            Feature::Sweep(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
         }
     }

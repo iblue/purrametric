@@ -1,12 +1,14 @@
-//! Tests of the tessellation on planes, cylinders and spheres built by hand, of the incremental update, the boxes,
+//! Tests of the tessellation on planes, cylinders, spheres and tori built by hand, of the incremental update, the boxes,
 //! the polylines and the full check.
 
 use std::collections::BTreeSet;
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface};
+use pm_geometry::{
+    Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval, Torus,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
 use pm_topology::{BodyId, BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
@@ -401,6 +403,88 @@ fn a_whole_sphere_and_a_cap() {
             .any(|p| (p.z - 1.0).abs() < 1e-12),
         "up to the pole"
     );
+}
+
+/// A torus about z with the major radius `major` and the minor radius `minor` as a sheet, without the patch
+/// u ∈ [π, 2π], v ∈ [π, 2π] (the lower half of the tube on the side of −y), which its one loop bounds: two arcs of the
+/// tube at u = π and u = 2π and two arcs of the equators. The face has no loop that bounds it from outside; it winds
+/// around the surface in both directions.
+fn torus_with_a_hole(world: &mut World, major: f64, minor: f64) -> FaceId {
+    let shell = sheet(world, 6);
+    let torus = Torus::new(frame(0.0), major, minor);
+    let at = |u: f64, v: f64| torus.eval(u, v);
+    let corners = [(PI, PI), (TAU, PI), (TAU, TAU), (PI, TAU)];
+    let v: Vec<_> = corners
+        .iter()
+        .map(|&(u, w)| world.add_vertex(at(u, w), None, None))
+        .collect();
+    // The tube at u: a circle about the centre of the tube there, in the plane through the axis.
+    let tube = |u: f64| {
+        let radial = Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), 0.0);
+        let normal = radial.cross(Vec3::Z);
+        let around = Frame::new(radial * major, normal, radial).expect("not parallel");
+        Curve::Circle(Circle::new(around, minor))
+    };
+    // The equator at v: a circle about the axis in the plane z = 0.
+    let equator = |w: f64| Curve::Circle(Circle::new(frame(0.0), major + minor * pm_numerics::cos(w)));
+    let mut edge =
+        |curve, start: usize, end: usize| world.add_edge(curve, PI, TAU, Some(v[start]), Some(v[end]), None, None);
+    let (west, east) = (edge(tube(PI), 0, 3), edge(tube(TAU), 1, 2));
+    let (inner, outer) = (edge(equator(PI), 0, 1), edge(equator(TAU), 3, 2));
+    let along_v = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+    let along_u = |w: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, w), Vec2::new(1.0, 0.0)));
+    // Clockwise in (u, v), so that the face lies outside the patch.
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = vec![
+        lane(west, Direction::Along, along_v(PI)),
+        lane(outer, Direction::Along, along_u(TAU)),
+        lane(east, Direction::Against, along_v(TAU)),
+        lane(inner, Direction::Against, along_u(PI)),
+    ];
+    let face = world.add_face(
+        shell,
+        Surface::Torus(torus),
+        Facing::Outward,
+        name(15),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_torus_with_a_hole_meshes_completely_however_far_its_domain_wraps() {
+    // The radii of the torus of the report this test comes from: a circle turned into a torus and cut by a box below
+    // its equator.
+    let (major, minor) = (72.9, 28.25);
+    let mut world = World::new();
+    let face = torus_with_a_hole(&mut world, major, minor);
+    assert_eq!(world.deep_check(None), vec![]);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    assert!(mesh.complete, "the refinement converges");
+    check_orientation(&mesh);
+    let from_tube = |p: Vec3| {
+        let around = pm_numerics::sqrt(p.x * p.x + p.y * p.y) - major;
+        (pm_numerics::sqrt(around * around + p.z * p.z) - minor).abs()
+    };
+    assert!(worst_centre(&mesh, from_tube) <= quality().chord());
+    let area: f64 = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    // The torus has 4π²·R·r; the patch, a quarter of the turns in u and v, π²·R·r (the cosine of v cancels over
+    // half a turn).
+    let expected = 3.0 * PI * PI * major * minor;
+    assert!((area - expected).abs() < 1e-3 * expected, "{area} against {expected}");
 }
 
 /// A square of side 4 in the plane z = 0 as a sheet, with a circular hole of radius 1 in its middle.

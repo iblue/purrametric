@@ -1,0 +1,362 @@
+//! Tests of the revolution and the sweep along a path: every surface a turn sweeps, profiles that touch the axis
+//! in a vertex or an edge, full and partial turns, paths of lines and arcs, open and closed, and the failures; each
+//! result checked, tessellated and measured against its volume by the theorem of Pappus.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_analysis::prelude::*;
+use pm_analysis::{MeshQuality, Tessellation};
+use pm_geometry::{Circle, Curve, Frame, Line, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::Vec3;
+use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
+
+use crate::prelude::*;
+use crate::tests::{circle, entity, name, name_edges_and_vertices, segment, sheet};
+use crate::{PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+
+/// The axis of the revolutions: the y axis, in the ground plane of the profiles.
+fn y_axis() -> Line {
+    Line::new(Vec3::ZERO, Vec3::Y)
+}
+
+/// The closed polygon through `corners` in the ground plane, counterclockwise seen from +z.
+fn polygon(corners: &[Vec3]) -> ProfileLoop {
+    let n = corners.len();
+    let segments = (0..n)
+        .map(|i| segment(corners[i], corners[(i + 1) % n], i as u32 + 1))
+        .collect();
+    ProfileLoop {
+        segments,
+        corners: corners.to_vec(),
+    }
+}
+
+/// The half disc of radius `r` about the origin on the side x ≥ 0: the arc counterclockwise from (0, −r) to (0, r),
+/// then the diameter down the axis.
+fn half_disc(r: f64) -> ProfileLoop {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let (bottom, top) = (Vec3::new(0.0, -r, 0.0), Vec3::new(0.0, r, 0.0));
+    ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(frame, r)),
+                t0: -FRAC_PI_2,
+                t1: FRAC_PI_2,
+                direction: Direction::Along,
+                name: entity(1),
+            },
+            segment(top, bottom, 2),
+        ],
+        corners: vec![bottom, top],
+    }
+}
+
+/// Names the faces after their cell: a side face after the edge of the profile and the segment of the path, the caps
+/// by their end; edges and vertices implicit.
+fn by_cell(world: &World, cell: SweepCell) -> Option<Name> {
+    let feature = name(Token::Sweep, 1);
+    match cell {
+        SweepCell::Side(e, k) => {
+            let source = world.edge(e).name().cloned().expect("the edges of a profile are named");
+            let segment = name(Token::Arc, k + 1);
+            Some(Name::created(feature, Token::Side, vec![source, segment]))
+        }
+        SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature, Token::Start, vec![])),
+        SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
+        _ => None,
+    }
+}
+
+/// Removes the profile, checks the topology, names and deep-checks the result, tessellates it and returns its exact
+/// volume and the number of its faces. The mesh must meet the quality on every face and enclose the volume within a
+/// percent: a face turned the wrong way would subtract its share twice. Single triangles are not checked for their
+/// orientation: at the apex of a cone the refinement leaves slivers smaller than the chord, some of whose chords turn
+/// over where the surface bends round the apex.
+fn checked(world: &mut World, profile: BodyId, solid: BodyId) -> (f64, usize) {
+    world.remove_body(profile);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_edges_and_vertices(world);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+    let body = world.body(solid);
+    assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Closed);
+    let volume = body.mass_properties(1e-10).expect("converges").volume;
+    let tessellation = Tessellation::new(world, MeshQuality::new(0.002, 0.1));
+    let mut enclosed = 0.0;
+    for face in body.faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh per face");
+        assert!(!mesh.triangles.is_empty(), "{:?} has triangles", face.name());
+        assert!(mesh.complete, "{:?} meets the quality", face.name());
+        for t in mesh.triangles.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            enclosed += a.dot(b.cross(c)) / 6.0;
+        }
+    }
+    assert!(
+        (enclosed - volume).abs() < 0.01 * volume,
+        "the mesh encloses {enclosed}, the solid {volume}"
+    );
+    (volume, body.faces().count())
+}
+
+/// Revolves `profile` about the y axis by `angle` and returns the volume and the number of faces of the checked
+/// result.
+fn revolved(profile: &[ProfileLoop], angle: f64) -> (f64, usize) {
+    let mut world = World::new();
+    let sheet = sheet(&mut world, profile);
+    let solid = world
+        .revolve(sheet, &y_axis(), angle, name(Token::Body, 2), by_cell)
+        .expect("a solid of revolution");
+    checked(&mut world, sheet, solid)
+}
+
+fn assert_volume(volume: f64, exact: f64) {
+    assert!(
+        (volume - exact).abs() <= 1e-8 * exact,
+        "volume {volume} against {exact}"
+    );
+}
+
+#[test]
+fn a_rectangle_off_the_axis_becomes_a_tube_or_a_piece_of_it() {
+    let profile = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+        Vec3::new(3.0, 2.0, 0.0),
+        Vec3::new(1.0, 2.0, 0.0),
+    ]);
+    let tube = PI * (9.0 - 1.0) * 2.0;
+    let (volume, faces) = revolved(std::slice::from_ref(&profile), TAU);
+    assert_volume(volume, tube);
+    assert_eq!(faces, 4, "two cylinders and two rings, no caps");
+    for angle in [FRAC_PI_2, PI, 5.0] {
+        let (volume, faces) = revolved(std::slice::from_ref(&profile), angle);
+        assert_volume(volume, tube * angle / TAU);
+        assert_eq!(faces, 6);
+    }
+}
+
+#[test]
+fn a_rectangle_on_the_axis_becomes_a_cylinder_and_its_edge_on_the_axis_no_face() {
+    let profile = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ]);
+    let cylinder = PI * 4.0;
+    let (volume, faces) = revolved(std::slice::from_ref(&profile), TAU);
+    assert_volume(volume, cylinder);
+    assert_eq!(faces, 3);
+    let (volume, faces) = revolved(&[profile], 2.0);
+    assert_volume(volume, cylinder * 2.0 / TAU);
+    assert_eq!(faces, 5, "the caps share the edge on the axis");
+}
+
+#[test]
+fn a_half_disc_becomes_a_sphere_or_a_wedge_with_vertices_at_the_poles() {
+    let sphere = 4.0 / 3.0 * PI * 8.0;
+    for (angle, count) in [(TAU, 1), (2.0, 3), (4.0, 3)] {
+        let mut world = World::new();
+        let profile = sheet(&mut world, &[half_disc(2.0)]);
+        let solid = world
+            .revolve(profile, &y_axis(), angle, name(Token::Body, 2), by_cell)
+            .expect("a sphere");
+        let (volume, faces) = checked(&mut world, profile, solid);
+        assert_volume(volume, sphere * angle / TAU);
+        assert_eq!(faces, count);
+        let spheres = world
+            .body(solid)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .count();
+        assert_eq!(spheres, 1);
+        assert_eq!(world.vertices().live(), if angle == TAU { 0 } else { 2 });
+    }
+}
+
+#[test]
+fn a_triangle_on_the_axis_becomes_a_cone() {
+    let profile = polygon(&[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0)]);
+    let cone = PI * 4.0 * 3.0 / 3.0;
+    for (angle, count) in [(TAU, 2), (1.0, 4)] {
+        let (volume, faces) = revolved(std::slice::from_ref(&profile), angle);
+        assert_volume(volume, cone * angle / TAU);
+        assert_eq!(faces, count);
+    }
+}
+
+#[test]
+fn a_circle_becomes_a_torus_without_any_edge() {
+    let profile = circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along);
+    let torus = 2.0 * PI * PI * 3.0;
+    let mut world = World::new();
+    let sheet = sheet(&mut world, std::slice::from_ref(&profile));
+    let solid = world
+        .revolve(sheet, &y_axis(), TAU, name(Token::Body, 2), by_cell)
+        .expect("a torus");
+    let (volume, faces) = checked(&mut world, sheet, solid);
+    assert_volume(volume, torus);
+    assert_eq!((faces, world.edges().live()), (1, 0));
+    let (volume, faces) = revolved(&[profile], 3.0);
+    assert_volume(volume, torus * 3.0 / TAU);
+    assert_eq!(faces, 3);
+}
+
+#[test]
+fn turning_the_other_way_mirrors_the_result() {
+    let profile = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 0.0),
+    ]);
+    for axis in [y_axis(), Line::new(Vec3::ZERO, -Vec3::Y)] {
+        let mut world = World::new();
+        let sheet = sheet(&mut world, std::slice::from_ref(&profile));
+        let solid = world
+            .revolve(sheet, &axis, 1.5, name(Token::Body, 2), by_cell)
+            .expect("a wedge");
+        let (volume, faces) = checked(&mut world, sheet, solid);
+        // The centroid of the triangle lies at x = 5/3, its area is 1/2.
+        assert_volume(volume, 0.5 * 5.0 / 3.0 * 1.5);
+        assert_eq!(faces, 5);
+    }
+}
+
+#[test]
+fn failures_of_the_revolution() {
+    let mut world = World::new();
+    let across = sheet(
+        &mut world,
+        &[polygon(&[
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+        ])],
+    );
+    let crossing = world.revolve(across, &y_axis(), 1.0, name(Token::Body, 2), by_cell);
+    assert_eq!(crossing, Err(SweepError::CrossesAxis(0)));
+    let tilted = Line::new(Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8));
+    let off = world.revolve(across, &tilted, 1.0, name(Token::Body, 2), by_cell);
+    assert_eq!(off, Err(SweepError::AxisNotInPlane(0)));
+    let ring = sheet(&mut world, &[circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along)]);
+    let short = world.revolve(ring, &y_axis(), 1e-6, name(Token::Body, 2), by_cell);
+    assert!(matches!(short, Err(SweepError::TooShort(_))), "{short:?}");
+    assert_eq!(world.bodies().live(), 2, "a failure leaves nothing behind");
+}
+
+/// The unit square about the origin in the ground plane.
+fn square() -> ProfileLoop {
+    polygon(&[
+        Vec3::new(-0.5, -0.5, 0.0),
+        Vec3::new(0.5, -0.5, 0.0),
+        Vec3::new(0.5, 0.5, 0.0),
+        Vec3::new(-0.5, 0.5, 0.0),
+    ])
+}
+
+/// The segment of a line from `a` to `b`.
+fn straight(a: Vec3, b: Vec3) -> PathSegment {
+    let d = b - a;
+    PathSegment {
+        curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
+        t0: 0.0,
+        t1: d.length(),
+        direction: Direction::Along,
+    }
+}
+
+/// The arc about `centre` with the axis `axis` from `from` by `angle`, counterclockwise about the axis.
+fn arc(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> PathSegment {
+    let frame = Frame::new(centre, axis, from - centre).expect("not parallel");
+    PathSegment {
+        curve: Curve::Circle(Circle::new(frame, (from - centre).length())),
+        t0: 0.0,
+        t1: angle,
+        direction: Direction::Along,
+    }
+}
+
+/// Sweeps the unit square along `path` and returns the volume and the number of faces of the checked result.
+fn swept(path: &SweepPath) -> (f64, usize) {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[square()]);
+    let solid = world
+        .sweep(profile, path, name(Token::Body, 2), by_cell)
+        .expect("a swept solid");
+    let smooth = world.edges().iter().filter(|(_, e)| e.is_smooth()).count();
+    let joints = match (path.closed, path.segments.len()) {
+        (true, 1) => 0,
+        (true, n) => n,
+        (false, n) => n - 1,
+    };
+    assert_eq!(smooth, 4 * joints, "the copies between two segments are smooth");
+    checked(&mut world, profile, solid)
+}
+
+#[test]
+fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
+    // Up from the profile, a quarter turn about the axis through (3, 0, 2) along y towards +x, then along +x.
+    let path = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+        ],
+        closed: false,
+    };
+    let (volume, faces) = swept(&path);
+    assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
+    assert_eq!(faces, 4 * 3 + 2);
+}
+
+#[test]
+fn a_closed_path_has_no_caps() {
+    let ring = SweepPath {
+        segments: vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)],
+        closed: true,
+    };
+    let (volume, faces) = swept(&ring);
+    assert_volume(volume, TAU * 3.0);
+    assert_eq!(faces, 4);
+    // A stadium: up, a half turn over to x = 2, down, a half turn back.
+    let stadium = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(1.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), PI),
+            straight(Vec3::new(2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 0.0)),
+            arc(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::new(2.0, 0.0, 0.0), PI),
+        ],
+        closed: true,
+    };
+    let (volume, faces) = swept(&stadium);
+    assert_volume(volume, 4.0 + TAU);
+    assert_eq!(faces, 16);
+}
+
+#[test]
+fn failures_of_the_sweep_along_a_path() {
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[square()]);
+    let corner = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            straight(Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)),
+        ],
+        closed: false,
+    };
+    let result = world.sweep(profile, &corner, name(Token::Body, 2), by_cell);
+    assert_eq!(result, Err(SweepError::PathCorner(1)));
+    // A bend whose axis runs through the square.
+    let tight = SweepPath {
+        segments: vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(0.3, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+        ],
+        closed: false,
+    };
+    let result = world.sweep(profile, &tight, name(Token::Body, 2), by_cell);
+    assert_eq!(result, Err(SweepError::CrossesAxis(1)));
+    assert_eq!(world.bodies().live(), 1, "a failure leaves nothing behind");
+}

@@ -4,13 +4,15 @@
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, ExtrudeOperation as KernelOperation, Feature, FeatureFailure, Part, ReferenceError, SketchFeature,
-    SketchPlacement as KernelPlacement, State,
+    ExtrudeFeature, Feature, FeatureFailure, Part, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, SketchFeature, SketchPlacement as KernelPlacement, State, SweepFeature,
+    ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, RevolveExtent, SketchPlacement,
+    ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -122,15 +124,23 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelExtent::Symmetric(length) => ExtrudeExtent::Symmetric { length: *length },
             },
             flip: f.flip(),
-            operation: {
-                let mut scope = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
-                match f.operation() {
-                    KernelOperation::NewBody => ExtrudeOperation::NewBody,
-                    KernelOperation::Add(refs) => ExtrudeOperation::Add { scope: scope(refs) },
-                    KernelOperation::Remove(refs) => ExtrudeOperation::Remove { scope: scope(refs) },
-                    KernelOperation::Intersect(refs) => ExtrudeOperation::Intersect { scope: scope(refs) },
-                }
+            operation: operation_view(f.operation(), names),
+        },
+        Feature::Revolve(f) => FeatureSpec::Revolve {
+            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            axis: Some(names.id(f.axis().name())),
+            extent: match *f.extent() {
+                KernelRevolveExtent::OneSide(angle) => RevolveExtent::OneSide { angle },
+                KernelRevolveExtent::TwoSides { first, second } => RevolveExtent::TwoSides { first, second },
+                KernelRevolveExtent::Symmetric(angle) => RevolveExtent::Symmetric { angle },
             },
+            flip: f.flip(),
+            operation: operation_view(f.operation(), names),
+        },
+        Feature::Sweep(f) => FeatureSpec::Sweep {
+            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            path: f.path().iter().map(|r| names.id(r.name())).collect(),
+            operation: operation_view(f.operation(), names),
         },
         Feature::Boolean(f) => {
             let mut ids = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
@@ -153,6 +163,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
     }
 }
 
+/// The wire form of the result kind of a feature with tools.
+fn operation_view(operation: &KernelOperation, names: &mut NameTable) -> ToolOperation {
+    let mut scope = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
+    match operation {
+        KernelOperation::NewBody => ToolOperation::NewBody,
+        KernelOperation::Add(refs) => ToolOperation::Add { scope: scope(refs) },
+        KernelOperation::Remove(refs) => ToolOperation::Remove { scope: scope(refs) },
+        KernelOperation::Intersect(refs) => ToolOperation::Intersect { scope: scope(refs) },
+    }
+}
+
 /// The wire form of an end condition.
 fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
     match end {
@@ -171,6 +192,8 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
     match spec {
         FeatureSpec::Sketch { .. } => Ok(Token::Sketch),
         FeatureSpec::Extrude { .. } => Ok(Token::Extrude),
+        FeatureSpec::Revolve { .. } => Ok(Token::Revolve),
+        FeatureSpec::Sweep { .. } => Ok(Token::Sweep),
         FeatureSpec::Boolean { .. } => Ok(Token::Boolean),
         FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
     }
@@ -181,10 +204,10 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
 /// `previous` (applying the spec to an existing sketch feature changes only where it lies); a new sketch is empty.
 ///
 /// # Errors
-/// [`Refusal::Unsupported`] for fillets (`Feature.Fillet`); [`Refusal::BadRequest`] for an extrusion without regions
-/// or a name the session did not give; [`Refusal::NotInInput`] for an object that is not in `input`;
-/// [`Refusal::Reference`] for an object that cannot be found again reliably; [`Refusal::WrongState`] with
-/// `InputComputed` if `input` cannot be computed.
+/// [`Refusal::Unsupported`] for fillets (`Feature.Fillet`); [`Refusal::BadRequest`] for an extrusion, revolution or
+/// sweep without regions, a revolution without an axis, a sweep without a path, or a name the session did not give;
+/// [`Refusal::NotInInput`] for an object that is not in `input`; [`Refusal::Reference`] for an object that cannot be
+/// found again reliably; [`Refusal::WrongState`] with `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
     spec: &FeatureSpec,
     name: pm_naming::Name,
@@ -212,15 +235,7 @@ pub fn build_feature(
             flip,
             operation,
         } => {
-            if regions.is_empty() {
-                return Err(Refusal::BadRequest(
-                    "an extrusion extrudes at least one region".to_string(),
-                ));
-            }
-            let regions = regions
-                .iter()
-                .map(|&r| reference(r, input, names))
-                .collect::<Result<Vec<_>, _>>()?;
+            let regions = references(regions, "an extrusion extrudes at least one region", input, names)?;
             let mut end = |end: &EndCondition| -> Result<KernelEnd, Refusal> {
                 Ok(match end {
                     EndCondition::Blind { length } => KernelEnd::Blind(*length),
@@ -235,18 +250,40 @@ pub fn build_feature(
                 },
                 ExtrudeExtent::Symmetric { length } => KernelExtent::Symmetric(*length),
             };
-            let mut scope = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
-                ids.iter().map(|&id| reference(id, input, names)).collect()
-            };
-            let operation = match operation {
-                ExtrudeOperation::NewBody => KernelOperation::NewBody,
-                ExtrudeOperation::Add { scope: ids } => KernelOperation::Add(scope(ids)?),
-                ExtrudeOperation::Remove { scope: ids } => KernelOperation::Remove(scope(ids)?),
-                ExtrudeOperation::Intersect { scope: ids } => KernelOperation::Intersect(scope(ids)?),
-            };
+            let operation = kernel_operation(operation, input, names)?;
             Ok(Feature::Extrude(ExtrudeFeature::new(
                 name, regions, extent, *flip, operation,
             )))
+        }
+        FeatureSpec::Revolve {
+            regions,
+            axis,
+            extent,
+            flip,
+            operation,
+        } => {
+            let regions = references(regions, "a revolution turns at least one region", input, names)?;
+            let axis = axis.ok_or_else(|| Refusal::BadRequest("a revolution turns about an axis".to_string()))?;
+            let axis = reference(axis, input, names)?;
+            let extent = match *extent {
+                RevolveExtent::OneSide { angle } => KernelRevolveExtent::OneSide(angle),
+                RevolveExtent::TwoSides { first, second } => KernelRevolveExtent::TwoSides { first, second },
+                RevolveExtent::Symmetric { angle } => KernelRevolveExtent::Symmetric(angle),
+            };
+            let operation = kernel_operation(operation, input, names)?;
+            Ok(Feature::Revolve(RevolveFeature::new(
+                name, regions, axis, extent, *flip, operation,
+            )))
+        }
+        FeatureSpec::Sweep {
+            regions,
+            path,
+            operation,
+        } => {
+            let regions = references(regions, "a sweep sweeps at least one region", input, names)?;
+            let path = references(path, "a sweep follows a path of at least one entity", input, names)?;
+            let operation = kernel_operation(operation, input, names)?;
+            Ok(Feature::Sweep(SweepFeature::new(name, regions, path, operation)))
         }
         FeatureSpec::Boolean { operation } => {
             let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
@@ -269,6 +306,42 @@ pub fn build_feature(
         }
         FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
     }
+}
+
+/// The kernel's result kind with the references of its scope made in `input`.
+///
+/// # Errors
+/// Those of [`reference`].
+fn kernel_operation(
+    operation: &ToolOperation,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<KernelOperation, Refusal> {
+    let mut scope = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
+        ids.iter().map(|&id| reference(id, input, names)).collect()
+    };
+    Ok(match operation {
+        ToolOperation::NewBody => KernelOperation::NewBody,
+        ToolOperation::Add { scope: ids } => KernelOperation::Add(scope(ids)?),
+        ToolOperation::Remove { scope: ids } => KernelOperation::Remove(scope(ids)?),
+        ToolOperation::Intersect { scope: ids } => KernelOperation::Intersect(scope(ids)?),
+    })
+}
+
+/// The references to the objects named `ids` in `input`, at least one.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] with `empty` for no name; those of [`reference`].
+fn references(
+    ids: &[NameId],
+    empty: &str,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<Vec<Reference>, Refusal> {
+    if ids.is_empty() {
+        return Err(Refusal::BadRequest(empty.to_string()));
+    }
+    ids.iter().map(|&id| reference(id, input, names)).collect()
 }
 
 /// The reference to the object named `id` in `input`.
@@ -326,12 +399,26 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                     found.push(*vertex);
                 }
             }
-            match operation {
-                ExtrudeOperation::NewBody => {}
-                ExtrudeOperation::Add { scope }
-                | ExtrudeOperation::Remove { scope }
-                | ExtrudeOperation::Intersect { scope } => found.extend(scope),
-            }
+            found.extend(operation.scope());
+        }
+        Some(FeatureSpec::Revolve {
+            regions,
+            axis,
+            operation,
+            ..
+        }) => {
+            found.extend(regions);
+            found.extend(*axis);
+            found.extend(operation.scope());
+        }
+        Some(FeatureSpec::Sweep {
+            regions,
+            path,
+            operation,
+        }) => {
+            found.extend(regions);
+            found.extend(path);
+            found.extend(operation.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {
             BooleanOperation::Unite { bodies } | BooleanOperation::Intersect { bodies } => found.extend(bodies),

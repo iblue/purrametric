@@ -10,8 +10,9 @@
 //! object with what the object arises from. The operation does not know what a name means, and the feature not in
 //! which order the operation creates.
 //!
-//! Present are the operations the feature Extrude needs: [`OperationsWorld::planar_sheet`] builds a planar sheet from
-//! a profile, [`OperationsWorld::extrude`] sweeps it into a solid, and the boolean unites, subtracts and intersects
+//! Present are the operations the features Extrude, Revolve and Sweep need: [`OperationsWorld::planar_sheet`] builds a
+//! planar sheet from a profile, [`OperationsWorld::extrude`], [`OperationsWorld::revolve`] and
+//! [`OperationsWorld::sweep`] sweep it into a solid, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature.
@@ -28,12 +29,12 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
-pub use sweep::{SweepCell, SweepEnd, SweepError};
+pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::Plane;
+use pm_geometry::{Line, Plane};
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, EdgeId, FaceId, World};
@@ -127,6 +128,72 @@ pub trait OperationsWorld {
         &mut self,
         profile: BodyId,
         vector: Vec3,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError>;
+
+    /// A new solid in the same world, named `body`: the profile turned about `axis` by `angle` (counterclockwise
+    /// looking against the direction of the axis); a full turn for an angle of exactly 2π. The profile is a sheet of
+    /// one face on a plane through the axis, on one side of it, and stays unchanged; `name` as for
+    /// [`OperationsWorld::extrude`].
+    ///
+    /// The same product as the extrusion, with a turn as the path: the side edges are circles about the axis, the
+    /// side faces surfaces of revolution (planes, cylinders, cones, spheres and tori), the cap at the end lies in the
+    /// plane of the profile turned. Orientation and smooth side edges follow the same rules, with the velocity of the
+    /// turn, axis × x for the direction x from the axis to the profile, in place of the vector. An object of the
+    /// profile on the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at
+    /// both ends, a line there gives no side face and is one edge between the caps. A full turn has no caps and no
+    /// copies; its side edges are ring edges. A profile on one side of the axis turned by at most a full turn does not
+    /// intersect itself; the result is valid if the profile is.
+    ///
+    /// Deviation: a function of its own on the product of the extrusion, as the documentation leaves open; the cells
+    /// carry the segment of the path (always 0 here).
+    ///
+    /// # Preconditions
+    /// The profile is a sheet of one face on a plane; 0 < `angle` ≤ 2π; the callback names every face.
+    ///
+    /// # Errors
+    /// [`SweepError::AxisNotInPlane`] if the axis does not lie in the plane of the profile; [`SweepError::CrossesAxis`]
+    /// if the profile lies on both sides of it; [`SweepError::TooShort`] if the point of the profile farthest from the
+    /// axis moves less than the minimum size; [`SweepError::Unsupported`] for an edge whose surface of revolution has
+    /// no type of the geometry yet.
+    ///
+    /// # Cost
+    /// As [`OperationsWorld::extrude`]; a full turn creates no copies and no caps.
+    fn revolve(
+        &mut self,
+        profile: BodyId,
+        axis: &Line,
+        angle: f64,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError>;
+
+    /// A new solid in the same world, named `body`: the profile swept along `path`, a chain of lines and arcs. Each
+    /// segment is a motion of the profile, a line the translation from its start to its end, an arc the turn about its
+    /// axis; the profile keeps its place relative to the path (it is carried rigidly, not projected), so a path that
+    /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. The product has
+    /// side faces per segment and copies of the edges and vertices at every joint, smooth between two segments
+    /// because the path is tangent there, and caps only at the ends of an open path. Everything else as for
+    /// [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`], per segment.
+    ///
+    /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
+    /// itself); the result is then not valid.
+    ///
+    /// # Preconditions
+    /// The profile is a sheet of one face on a plane; the path as in [`SweepPath`]; the callback names every face.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment that is neither a line nor an arc; [`SweepError::PathCorner`]
+    /// where the path is not tangent; [`SweepError::Reverses`] for a segment that sweeps to the other side of the
+    /// profile; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    ///
+    /// # Cost
+    /// O(objects of the profile × segments of the path), see the extrusion per segment.
+    fn sweep(
+        &mut self,
+        profile: BodyId,
+        path: &SweepPath,
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
@@ -309,6 +376,27 @@ impl OperationsWorld for World {
         sweep::extrude(self, profile, vector, body, name)
     }
 
+    fn revolve(
+        &mut self,
+        profile: BodyId,
+        axis: &Line,
+        angle: f64,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError> {
+        sweep::revolve(self, profile, axis, angle, body, name)
+    }
+
+    fn sweep(
+        &mut self,
+        profile: BodyId,
+        path: &SweepPath,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError> {
+        sweep::sweep(self, profile, path, body, name)
+    }
+
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
         imprint::split_edges(self, splits)
     }
@@ -354,5 +442,7 @@ pub mod prelude {
 
 #[cfg(test)]
 mod boolean_tests;
+#[cfg(test)]
+mod sweep_tests;
 #[cfg(test)]
 mod tests;

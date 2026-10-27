@@ -15,16 +15,16 @@ use pm_trace::Module;
 use crate::prelude::*;
 use crate::{ProfileError, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
 
-fn entity(n: u32) -> Name {
+pub(crate) fn entity(n: u32) -> Name {
     Name::numbered(Some(Name::numbered(None, Token::Sketch, 1)), Token::Line, n)
 }
 
-fn ground() -> Plane {
+pub(crate) fn ground() -> Plane {
     Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"))
 }
 
 /// The segment of a line from `a` to `b`, run along it.
-fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
+pub(crate) fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
     let d = b - a;
     ProfileSegment {
         curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
@@ -50,7 +50,7 @@ fn rectangle(w: f64, h: f64) -> ProfileLoop {
 }
 
 /// A circle of radius `r` around `c` in the ground plane as a ring, run in `direction`.
-fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+pub(crate) fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
     let frame = Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
     ProfileLoop {
         segments: vec![ProfileSegment {
@@ -93,7 +93,7 @@ fn slot() -> ProfileLoop {
     }
 }
 
-fn name(token: Token, n: u32) -> Name {
+pub(crate) fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
 }
 
@@ -102,7 +102,7 @@ fn name(token: Token, n: u32) -> Name {
 fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
     let feature = name(Token::Extrude, 1);
     match cell {
-        SweepCell::Side(e) => {
+        SweepCell::Side(e, _) => {
             let source = world.edge(e).name().cloned().expect("the edges of a profile are named");
             Some(Name::created(feature, Token::Side, vec![source]))
         }
@@ -112,7 +112,7 @@ fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
     }
 }
 
-fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
+pub(crate) fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
     world
         .planar_sheet(ground(), loops, name(Token::Region, 1), name(Token::Body, 1))
         .expect("a valid profile")
@@ -246,9 +246,9 @@ fn the_callback_names_every_cell_once() {
         .expect("a box");
     assert!(asked.values().all(|&n| n == 1));
     let count = |f: fn(&SweepCell) -> bool| asked.keys().filter(|c| f(c)).count();
-    assert_eq!(count(|c| matches!(c, SweepCell::Side(_))), 4);
+    assert_eq!(count(|c| matches!(c, SweepCell::Side(..))), 4);
     assert_eq!(count(|c| matches!(c, SweepCell::Cap(..))), 2);
-    assert_eq!(count(|c| matches!(c, SweepCell::Rail(_))), 4);
+    assert_eq!(count(|c| matches!(c, SweepCell::Rail(..))), 4);
     assert_eq!(count(|c| matches!(c, SweepCell::EdgeCopy(..))), 8);
     assert_eq!(count(|c| matches!(c, SweepCell::VertexCopy(..))), 8);
 }
@@ -273,7 +273,7 @@ fn a_face_the_sweep_leaves_unnamed_is_a_bug_before_anything_is_created() {
             Vec3::new(0.0, 0.0, 1.0),
             name(Token::Body, 2),
             |w, cell| match cell {
-                SweepCell::Side(_) => None,
+                SweepCell::Side(..) => None,
                 other => faces_only(w, other),
             },
         );
@@ -327,7 +327,7 @@ fn a_circle_becomes_a_cylinder_with_two_rings() {
 
 /// Names every edge and vertex from the names of the faces around it, as the feature layer does at the end of a
 /// feature.
-fn name_edges_and_vertices(world: &mut World) {
+pub(crate) fn name_edges_and_vertices(world: &mut World) {
     let edges: Vec<pm_topology::EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
     for e in edges {
         let faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();

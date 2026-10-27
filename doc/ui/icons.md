@@ -20,13 +20,13 @@ Die Titelleiste ist dunkel, alles andere hell. Ein deaktivierter Button im Comma
 
 ## Regeln
 
-**Eine Farbregel für alle Icons:** Grau (bzw. die aktuelle Textfarbe) ist, was schon existiert; der Akzent ist, was der Befehl erzeugt oder ändert. Extrude zeigt also einen blauen Körper auf einer grauen Ebene, Cut einen grauen Block mit blauen Schnittflächen, Parallel eine graue Referenzlinie und eine blaue Linie, die parallel gemacht wird.
+**Eine Farbregel für alle Icons:** Grau (bzw. die aktuelle Textfarbe) ist, was schon existiert; der Akzent ist, was der Befehl erzeugt oder ändert. Extrude zeigt also einen blauen Körper auf einer grauen Ebene, Cut einen grauen Block mit blauen Schnittflächen, Revolve einen blauen Zylinder, dem ein Viertel fehlt, mit seiner grauen Achse, Sweep einen blauen gebogenen Stab, der am grauen Profil beginnt, Parallel eine graue Referenzlinie und eine blaue Linie, die parallel gemacht wird.
 
 Die Icons gehören zu fünf Familien:
 
 | Familie | Formensprache | Icons |
 |---|---|---|
-| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `plane`, `planes`, `normalTo`, `extrude`, `cut`, `boolean`, `fillet`, `xray`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `plane`, `planes`, `normalTo`, `extrude`, `cut`, `revolve`, `sweep`, `boolean`, `fillet`, `xray`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
 | Sketch und Constraints | flach; Referenz dünn und grau (`REFERENCE`), das Erzeugte bzw. Eingeschränkte breit (`ACTION`) im Akzent, Punkte als dunkle Scheiben mit weißem Rand | `line`, `rect`, `circle`, `arc`, `threePointArc`, `point`, `trim`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `concentric`, `fix` |
 | Operationen auf Körpern | flach wie ein Venn-Diagramm: die Körper als Kreise, die Referenz dünn in `REFERENCE`, das Ergebnis mit Rand `ACTION` im Akzent und gefüllt in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
 | Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |

@@ -129,6 +129,21 @@ impl Surface {
         }
     }
 
+    /// True if `uv` lies on a pole within `tol`: a parameter line through it in a periodic direction contracts to a
+    /// point, so that the point half a period further along it lies within `tol` of it (the apex of a cone, the poles
+    /// of a sphere and of a spindle torus). There every value of that coordinate is the same point, and a curve may
+    /// pass from one to another.
+    ///
+    /// # Cost
+    /// One evaluation per periodic direction, and one of `uv`.
+    pub fn is_pole(&self, uv: Vec2, tol: f64) -> bool {
+        let (pu, pv) = self.periods();
+        let p = self.eval(uv.x, uv.y);
+        let contracts = |half: Vec2| self.eval(uv.x + half.x, uv.y + half.y).dist(p) <= tol;
+        pu.is_some_and(|pu| contracts(Vec2::new(pu / 2.0, 0.0)))
+            || pv.is_some_and(|pv| contracts(Vec2::new(0.0, pv / 2.0)))
+    }
+
     /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
     /// directions unrolled to lie nearest to `near`. Empty for every other surface, which has no closed form.
     pub fn uv_of(&self, p: Vec3, near: Vec2) -> Option<Vec2> {
@@ -283,6 +298,27 @@ mod tests {
         assert_eq!(s.periods().0, Some(std::f64::consts::TAU));
         let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
         assert_eq!(s.domain(region).range, region);
+    }
+
+    #[test]
+    fn the_apex_of_a_cone_and_the_poles_of_a_sphere_are_poles_a_rim_is_none() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let tol = 1e-9;
+        assert!(sphere.is_pole(Vec2::new(0.3, std::f64::consts::FRAC_PI_2), tol));
+        assert!(sphere.is_pole(Vec2::new(4.0, -std::f64::consts::FRAC_PI_2), tol));
+        assert!(!sphere.is_pole(Vec2::new(0.3, 1.5), tol));
+        let cone = Cone::new(frame, 1.0, 0.5);
+        let apex = Vec2::new(1.0, cone.apex_v());
+        let cone = Surface::Cone(cone);
+        assert!(cone.is_pole(apex, tol));
+        assert!(!cone.is_pole(Vec2::new(1.0, 0.0), tol));
+        let torus = Surface::Torus(Torus::new(frame, 20.0, 2.0));
+        assert!(!torus.is_pole(Vec2::new(1.0, 2.0), tol), "a ring has no pole");
+        assert!(
+            !Surface::Plane(Plane::new(frame)).is_pole(Vec2::ZERO, tol),
+            "a plane has no period"
+        );
     }
 
     #[test]

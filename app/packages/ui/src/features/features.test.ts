@@ -18,11 +18,13 @@ import {
   extentKind,
   newExtrude,
   withExtentKind,
-  withOperationKind,
 } from './extrude-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
+import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
+import { isPathCurve, newSweep } from './sweep-feature';
+import { newOperation, operationComplete, operationOf, selectedRegions, withOperationKind } from './tool-body';
 
 /** The German texts. */
 function t(key: MessageKey, params?: MessageParams): string {
@@ -251,8 +253,8 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
 }
 
 /**
- * The state of an app whose main view has a planar face 1 with an edge 5 and a curved face 2, both of body 9, and a
- * sketch 20 with a region 6, with a selection.
+ * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of body 9,
+ * and a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, with a selection.
  */
 function stateWithFaces(selection: readonly number[]): AppState {
   const initial = createApp({
@@ -271,7 +273,18 @@ function stateWithFaces(selection: readonly number[]): AppState {
     bodies: [{ name: 9, solid: true, faces: [1, 2] }],
     faces: [{ ...face(1, true), edges: [edge] }, face(2, false)],
     removedFaces: [],
-    sketches: [{ feature: 20, frame, curves: [], regions: [region] }],
+    sketches: [
+      {
+        feature: 20,
+        frame,
+        curves: [
+          { entity: 7, curve: 'line', polyline: empty },
+          { entity: 8, curve: 'circle', polyline: empty },
+          { entity: 10, curve: 'ellipse', polyline: empty },
+        ],
+        regions: [region],
+      },
+    ],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
@@ -292,6 +305,109 @@ describe('newExtrude', () => {
   });
 });
 
+describe('the result of a feature with a tool body', () => {
+  it('is a new body without a scope, else an operation on the scope it is given', () => {
+    expect(operationOf('newBody', [3])).toEqual({ type: 'newBody' });
+    expect(operationOf('intersect', [3])).toEqual({ type: 'intersect', scope: [3] });
+  });
+
+  it('is complete as a new body, or with a scope', () => {
+    expect(operationComplete({ type: 'newBody' })).toBe(true);
+    expect(operationComplete({ type: 'add', scope: [] })).toBe(false);
+    expect(operationComplete({ type: 'add', scope: [9] })).toBe(true);
+  });
+
+  it('of a new feature acts on every body of the part, and its profile is the selected regions', () => {
+    const state = stateWithFaces([7, 6, 1]);
+    expect(newOperation(state, 'remove')).toEqual({ type: 'remove', scope: [9] });
+    expect(newOperation(state, 'newBody')).toEqual({ type: 'newBody' });
+    expect(selectedRegions(state)).toEqual([6]);
+  });
+});
+
+describe('newRevolve', () => {
+  it('turns the selected regions a full turn about the selected line into a new body', () => {
+    expect(newRevolve(stateWithFaces([6, 1, 7]))).toEqual({
+      type: 'revolve',
+      regions: [6],
+      axis: 7,
+      extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
+      flip: false,
+      operation: { type: 'newBody' },
+    });
+  });
+
+  it('awaits the axis if no line is selected', () => {
+    expect(newRevolve(stateWithFaces([6, 8])).axis).toBeNull();
+  });
+});
+
+describe('the axis of a revolution', () => {
+  it('is a line of a sketch or a straight edge, nothing else', () => {
+    const state = stateWithFaces([]);
+    expect(isAxis(state, 7)).toBe(true);
+    expect(isAxis(state, 5)).toBe(true);
+    for (const other of [8, 10, 1, 6, 99]) {
+      expect(isAxis(state, other)).toBe(false);
+    }
+  });
+
+  it('is replaced by a new pick, removed by picking it again, and refuses what is no line', () => {
+    const state = stateWithFaces([]);
+    const spec = newRevolve(stateWithFaces([6]));
+    const axis = FEATURES.revolve.fields(spec).find((field) => field.id === 'axis');
+    const picked = axis?.pick(spec, { kind: 'sketchCurve', name: 7 }, state);
+    expect(picked?.axis).toBe(7);
+    expect(picked && axis?.pick(picked, { kind: 'edge', name: 5 }, state)?.axis).toBe(5);
+    expect(picked && axis?.pick(picked, { kind: 'sketchCurve', name: 7 }, state)?.axis).toBeNull();
+    expect(axis?.pick(spec, { kind: 'sketchCurve', name: 8 }, state)).toBeNull();
+    expect(picked && axis?.remove(picked, { kind: 'name', name: 7 }).axis).toBeNull();
+  });
+
+  it('completes the revolution, with its regions and positive angles', () => {
+    const spec = newRevolve(stateWithFaces([6, 7]));
+    expect(FEATURES.revolve.complete(spec)).toBe(true);
+    expect(FEATURES.revolve.complete({ ...spec, axis: null })).toBe(false);
+    expect(FEATURES.revolve.complete({ ...spec, regions: [] })).toBe(false);
+    expect(FEATURES.revolve.complete({ ...spec, extent: { type: 'twoSides', first: 1, second: 0 } })).toBe(false);
+  });
+});
+
+describe('the extent of a revolution', () => {
+  it('keeps the total angle when its kind changes, split into halves for two directions', () => {
+    const oneSide = { type: 'oneSide' as const, angle: 2 };
+    expect(withRevolveExtentKind(oneSide, 'symmetric')).toEqual({ type: 'symmetric', angle: 2 });
+    expect(withRevolveExtentKind(oneSide, 'twoSides')).toEqual({ type: 'twoSides', first: 1, second: 1 });
+    expect(withRevolveExtentKind({ type: 'twoSides', first: 0.5, second: 1 }, 'oneSide')).toEqual({
+      type: 'oneSide',
+      angle: 1.5,
+    });
+  });
+});
+
+describe('newSweep', () => {
+  it('sweeps the selected regions along the selected lines and arcs into a new body', () => {
+    expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
+      type: 'sweep',
+      regions: [6],
+      path: [8, 7],
+      operation: { type: 'newBody' },
+    });
+  });
+
+  it('takes lines and arcs of sketches into the path, no edge and no ellipse', () => {
+    const state = stateWithFaces([]);
+    expect([7, 8, 5, 10, 1].map((name) => isPathCurve(state, name))).toEqual([true, true, false, false, false]);
+    const spec = newSweep(state);
+    const path = FEATURES.sweep.fields(spec).find((field) => field.id === 'path');
+    const picked = path?.pick(spec, { kind: 'sketchCurve', name: 8 }, state);
+    expect(picked?.path).toEqual([8]);
+    expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)).toBeNull();
+    expect(FEATURES.sweep.complete({ ...spec, regions: [6] })).toBe(false);
+    expect(picked && FEATURES.sweep.complete({ ...picked, regions: [6] })).toBe(true);
+  });
+});
+
 describe('newFillet', () => {
   it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
     expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
@@ -304,7 +420,20 @@ describe('newFillet', () => {
 
 describe('the registry of features', () => {
   it('lists the commands of the Features tab by feature, each group separated', () => {
-    expect(FEATURE_TOOLBAR).toEqual(['sketch', SEPARATOR, 'extrude', 'cut', SEPARATOR, 'boolean', SEPARATOR, 'fillet']);
+    expect(FEATURE_TOOLBAR).toEqual([
+      'sketch',
+      SEPARATOR,
+      'extrude',
+      'cut',
+      SEPARATOR,
+      'revolve',
+      SEPARATOR,
+      'sweep',
+      SEPARATOR,
+      'boolean',
+      SEPARATOR,
+      'fillet',
+    ]);
   });
 
   it('offers a sketch on a base plane and a planar face, nothing on a curved face or an edge', () => {
@@ -392,6 +521,27 @@ describe('SPEC_NAMES', () => {
       operation: { type: 'newBody' },
     } as const;
     expect(SPEC_NAMES.renamed(blind, plus)).toEqual({ ...blind, regions: [101, 102] });
+  });
+
+  it('reads and replaces the regions, the axis and the scope of a revolution, and the path of a sweep', () => {
+    const revolve = {
+      type: 'revolve',
+      regions: [1],
+      axis: 2,
+      extent: { type: 'symmetric', angle: 1 },
+      flip: false,
+      operation: { type: 'add', scope: [3] },
+    } as const;
+    expect(SPEC_NAMES.names(revolve)).toEqual([1, 2, 3]);
+    expect(SPEC_NAMES.renamed(revolve, plus)).toEqual({
+      ...revolve,
+      regions: [101],
+      axis: 102,
+      operation: { type: 'add', scope: [103] },
+    });
+    const sweep = { type: 'sweep', regions: [1], path: [4, 5], operation: { type: 'newBody' } } as const;
+    expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
+    expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, regions: [101], path: [104, 105] });
   });
 
   it('reads and replaces the targets of every set of a fillet, a name in two sets once', () => {

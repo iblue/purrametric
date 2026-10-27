@@ -30,7 +30,30 @@ pub enum FeatureSpec {
         /// Extrude against the sketch's normal instead of along it.
         flip: bool,
         /// What happens to the extruded bodies.
-        operation: ExtrudeOperation,
+        operation: ToolOperation,
+    },
+    /// Regions of a planar sketch turned about an axis in its plane.
+    Revolve {
+        /// The regions, all of one sketch.
+        regions: Vec<NameId>,
+        /// The axis: a line of a sketch or a straight edge. None while a draft awaits it, as the regions of a draft may be
+        /// empty; the kernel builds no revolution without one.
+        axis: Option<NameId>,
+        /// How far.
+        extent: RevolveExtent,
+        /// Turn the other way: clockwise instead of counterclockwise looking against the axis.
+        flip: bool,
+        /// What happens to the revolved bodies.
+        operation: ToolOperation,
+    },
+    /// Regions of a planar sketch swept along a path of lines and arcs.
+    Sweep {
+        /// The regions, all of one sketch.
+        regions: Vec<NameId>,
+        /// The entities of the path, all of one sketch, forming one chain.
+        path: Vec<NameId>,
+        /// What happens to the swept bodies.
+        operation: ToolOperation,
     },
     /// Bodies united, subtracted or intersected.
     Boolean {
@@ -99,6 +122,30 @@ pub enum ExtrudeExtent {
     },
 }
 
+/// How far a revolution turns.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum RevolveExtent {
+    /// From the sketch in the direction of the turn.
+    OneSide {
+        /// The angle in radians, greater than 0, at most 2π (a full turn).
+        angle: f64,
+    },
+    /// `first` in the direction of the turn, `second` against it.
+    TwoSides {
+        /// The angle in the direction of the turn, in radians, greater than 0.
+        first: f64,
+        /// The angle against it, in radians, greater than 0.
+        second: f64,
+    },
+    /// Half of `angle` on each side of the sketch.
+    Symmetric {
+        /// The total angle in radians, greater than 0, at most 2π.
+        angle: f64,
+    },
+}
+
 /// Where one side of an extrusion ends.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -116,11 +163,11 @@ pub enum EndCondition {
     },
 }
 
-/// What happens to the bodies an extrusion makes.
+/// What happens to the bodies an extrusion, a revolution or a sweep makes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum ExtrudeOperation {
+pub enum ToolOperation {
     /// Each becomes a body of its own.
     NewBody,
     /// They are united with the bodies of the scope.
@@ -138,6 +185,18 @@ pub enum ExtrudeOperation {
         /// The bodies.
         scope: Vec<NameId>,
     },
+}
+
+impl ToolOperation {
+    /// The bodies of the scope, empty for a new body.
+    pub fn scope(&self) -> &[NameId] {
+        match self {
+            ToolOperation::NewBody => &[],
+            ToolOperation::Add { scope } | ToolOperation::Remove { scope } | ToolOperation::Intersect { scope } => {
+                scope
+            }
+        }
+    }
 }
 
 /// What a boolean feature does with which bodies.
@@ -175,4 +234,37 @@ pub struct FilletSet {
     pub targets: Vec<NameId>,
     /// The radius in millimetres, greater than 0.
     pub radius: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scope_of_an_operation_is_its_bodies_and_empty_for_a_new_body() {
+        let bodies = vec![NameId(3), NameId(5)];
+        assert!(ToolOperation::NewBody.scope().is_empty());
+        for operation in [
+            ToolOperation::Add { scope: bodies.clone() },
+            ToolOperation::Remove { scope: bodies.clone() },
+            ToolOperation::Intersect { scope: bodies.clone() },
+        ] {
+            assert_eq!(operation.scope(), bodies.as_slice());
+        }
+    }
+
+    #[test]
+    fn a_revolution_without_its_axis_carries_none_on_the_wire() {
+        let spec = FeatureSpec::Revolve {
+            regions: vec![NameId(1)],
+            axis: None,
+            extent: RevolveExtent::Symmetric { angle: 1.0 },
+            flip: false,
+            operation: ToolOperation::NewBody,
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert!(json.contains(r#""axis":null"#), "{json}");
+        assert!(json.contains(r#""extent":{"type":"symmetric","angle":1.0}"#), "{json}");
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
 }

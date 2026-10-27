@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-27-234118: a circle on Right turned a full turn about a vertical line into a torus (R = 72.906, r = 28.254, centre 0.171 above Top), and a box from Top down to z = −59.4, 100 deep from Right, removed. The torus face keeps one loop around the cut and none that bounds it from outside; its mesh did not converge and showed flipped triangles."
+
+# Checked by hand: the torus has 2π²·R·r²; the box removes what lies at −100 < x < 0 below z = 0, integrated over z as
+# half the annulus of the tube there less the segment of its outer circle beyond x = −100: 284 883.094, leaving
+# 863 925.948. Five faces: the torus, the two half disks where x = 0 cuts the tube, the half annulus at z = 0 and the
+# sliver at x = −100, where the tube reaches out to 101.16; still a ring (genus 1).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 1
+volume = 863925.9483220828
+area = 76853.00644853487
+centroid = [15.871569696503968, -0.0000000000014410722702781107, 4.156651494283892]

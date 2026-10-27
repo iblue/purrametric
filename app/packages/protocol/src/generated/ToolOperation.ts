@@ -2,9 +2,9 @@
 import type { NameId } from "./NameId";
 
 /**
- * What happens to the bodies an extrusion makes.
+ * What happens to the bodies an extrusion, a revolution or a sweep makes.
  */
-export type ExtrudeOperation = { "type": "newBody" } | { "type": "add", 
+export type ToolOperation = { "type": "newBody" } | { "type": "add", 
 /**
  * The bodies.
  */

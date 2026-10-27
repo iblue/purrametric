@@ -69,6 +69,29 @@ pub enum ParameterError {
         /// The length.
         length: f64,
     },
+    /// Revolve: an angle of the extent not above 0.
+    AngleNotPositive {
+        /// The angle, in rad.
+        angle: f64,
+    },
+    /// Revolve: the angles of the extent add up to more than a full turn.
+    AngleAboveFullTurn {
+        /// Their sum, in rad.
+        angle: f64,
+    },
+    /// Revolve: the axis is no straight line (an arc or a circle of a sketch, an edge on a curve).
+    AxisNotStraight {
+        /// The axis.
+        axis: Name,
+    },
+    /// Sweep: the entities of the path lie in more than one sketch. The sketches, sorted by name.
+    PathFromDifferentSketches(Vec<Name>),
+    /// Sweep: the path does not start in the plane of the profile: no end of an open path, and no point between two
+    /// entities of a closed one, lies in it.
+    PathOffProfile {
+        /// The distance of the nearest of them from the plane, in mm.
+        distance: f64,
+    },
     /// Sketch on a face: the surface of the face is no plane.
     NotPlanarFace {
         /// The face.
@@ -147,6 +170,10 @@ pub enum OperationKind {
     PlanarSheet,
     /// The extrusion of a sheet.
     Extrude,
+    /// The revolution of a sheet.
+    Revolve,
+    /// The sweep of a sheet along a path.
+    Sweep,
     /// A boolean.
     Boolean,
     /// Merging the faces on one surface after a boolean.
