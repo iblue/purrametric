@@ -18,8 +18,8 @@ use crate::surface::Surface;
 
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
 /// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
-/// over [v0, v1]. Fills a gap: the maximum of |cos v|, not of cos v, because on the inside of a torus cos v is
-/// negative and the latitude circles turn as fast as on the outside.
+/// over [v0, v1], grown by the angular resolution. Fills a gap: the maximum of |cos v|, not of cos v, because on the
+/// inside of a torus cos v is negative and the latitude circles turn as fast as on the outside.
 pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
     let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
     let cos = conic_range(0.0, 1.0, 0.0, v0, v1);
@@ -30,7 +30,7 @@ pub(crate) fn latitude_cone(frame: &Frame, region: Box2) -> NormalCone {
     }
     let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
     let axis = frame.direction_at(um, vm) * frame.sigma();
-    NormalCone::new(axis, half)
+    NormalCone::rounded(axis, half)
 }
 
 /// The sphere around the origin of `frame` with the given radius. Periodic in u; v in [−π/2, π/2] with a pole at

@@ -16,7 +16,8 @@ const DIFFERENCE_TOLERANCE: f64 = 1e-6;
 /// Samples per direction when checking boxes and cones.
 const SAMPLES: usize = 24;
 
-/// Slack of boxes and cones against sampled values: rounding of the evaluation.
+/// Slack of boxes against sampled points: rounding of the evaluation. Cones have none: every type grows its cone by
+/// the angular resolution for the rounding.
 const SLACK: f64 = 1e-9;
 
 /// A rigid motion with a rotation about an oblique axis and a translation.
@@ -105,7 +106,7 @@ pub(crate) fn check_surface_box_is_tight(s: &impl SurfaceEval, region: Box2, tig
 
 fn check_in_cone(cone: &NormalCone, direction: Vec3) {
     assert!(
-        cone.axis().angle(direction) <= cone.half_angle() + SLACK,
+        cone.contains(direction),
         "the direction {direction:?} lies outside the cone {cone:?}"
     );
 }

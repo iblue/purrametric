@@ -102,13 +102,13 @@ impl SurfaceEval for Cylinder {
     }
 
     /// Axis σ·r(u_m) at the middle of [u0, u1], half angle (u1 − u0) / 2; from a width of π on, the axis z with the
-    /// half angle π/2, because every normal is perpendicular to z.
+    /// half angle π/2, because every normal is perpendicular to z. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
         if u1 - u0 >= PI {
-            return NormalCone::new(self.frame.z(), FRAC_PI_2);
+            return NormalCone::rounded(self.frame.z(), FRAC_PI_2);
         }
-        NormalCone::new(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)
+        NormalCone::rounded(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)
     }
 
     /// Quarters of the period in u, one span in v.

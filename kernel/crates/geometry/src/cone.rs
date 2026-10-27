@@ -154,14 +154,14 @@ impl SurfaceEval for Cone {
     }
 
     /// Axis the normal at the middle of [u0, u1], half angle the angle to the normals at the ends; from a width of π
-    /// on, the axis −σ·z with the half angle π/2 − α.
+    /// on, the axis −σ·z with the half angle π/2 − α. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
         if u1 - u0 >= PI {
-            return NormalCone::new(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
+            return NormalCone::rounded(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
         }
         let axis = self.normal((u0 + u1) / 2.0, 0.0);
-        NormalCone::new(axis, axis.angle(self.normal(u0, 0.0)))
+        NormalCone::rounded(axis, axis.angle(self.normal(u0, 0.0)))
     }
 
     /// Quarters of the period in u, one span in v.

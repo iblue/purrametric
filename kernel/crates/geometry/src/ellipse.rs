@@ -4,8 +4,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2,
-    cos_sin_derivative, sin_cos,
+    BitHash, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -23,7 +22,7 @@ use crate::periodic::{angle_span_at, angle_spans, representative_up_to};
 /// π on, the axis z with the half angle π/2, because every tangent lies in the plane. Grown by the angular resolution.
 pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64) -> NormalCone {
     if t1 - t0 >= PI {
-        return NormalCone::new(frame.z(), FRAC_PI_2 + ANGULAR_RESOLUTION);
+        return NormalCone::rounded(frame.z(), FRAC_PI_2);
     }
     let psi = |t: f64| {
         let (s, c) = sin_cos(t);
@@ -33,7 +32,7 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
     let turn = representative_up_to(psi(t1) - psi0, PI, TAU);
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
     let turn = turn.max(0.0);
-    NormalCone::new(frame.radial(psi0 + turn / 2.0), turn / 2.0 + ANGULAR_RESOLUTION)
+    NormalCone::rounded(frame.radial(psi0 + turn / 2.0), turn / 2.0)
 }
 
 /// The arc length of `curve` over [t0, t1] by the quadrature of |C′| per span, each with the target parameter

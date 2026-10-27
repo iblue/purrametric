@@ -2,7 +2,7 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
 
 use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
@@ -16,7 +16,7 @@ use crate::periodic::{WHOLE_SPAN, single_span};
 /// The whole line through `origin` along the unit vector `direction`. Its parameter is free, so it is the arc length;
 /// a curve in the parameter plane, whose parameter is that of its edge, has a direction of any length instead.
 ///
-/// Invariant: `direction` is a unit vector within [`ANGULAR_RESOLUTION`]. Established by [`Line::new`].
+/// Invariant: `direction` is a unit vector within [`ANGULAR_RESOLUTION`](pm_numerics::ANGULAR_RESOLUTION). Established by [`Line::new`].
 ///
 /// # Cost
 /// 48 bytes, `Copy`.
@@ -30,7 +30,7 @@ impl Line {
     /// The line through `origin` along `direction`.
     ///
     /// # Preconditions
-    /// `direction` is a unit vector within [`ANGULAR_RESOLUTION`].
+    /// `direction` is a unit vector within [`ANGULAR_RESOLUTION`](pm_numerics::ANGULAR_RESOLUTION).
     pub fn new(origin: Vec3, direction: Vec3) -> Line {
         assert!(
             direction.is_unit(),
@@ -71,7 +71,7 @@ impl CurveEval for Line {
 
     /// The direction, grown by the angular resolution.
     fn tangent_cone(&self, _t0: f64, _t1: f64) -> NormalCone {
-        NormalCone::new(self.direction, ANGULAR_RESOLUTION)
+        NormalCone::rounded(self.direction, 0.0)
     }
 
     /// Unbounded.

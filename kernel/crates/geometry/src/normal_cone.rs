@@ -1,5 +1,9 @@
 //! Cones of directions: mostly the normals of a surface over a region, for `tangent_cone` the tangents of a curve.
 //! The start points of the intersections rest on them: two pieces whose cones are separated have no closed branch.
+//!
+//! Every cone a type gives is grown by [`ANGULAR_RESOLUTION`] beyond the half angle its formula yields
+//! ([`NormalCone::rounded`]): the directions it must contain are evaluated with rounding, and so are its axis and
+//! half angle. [`NormalCone::contains`] and [`NormalCone::is_separated`] then decide without a tolerance of their own.
 
 use std::f64::consts::PI;
 
@@ -33,6 +37,15 @@ impl NormalCone {
             axis,
             half_angle: half_angle.min(PI),
         }
+    }
+
+    /// The cone around `axis` with `half_angle` grown by [`ANGULAR_RESOLUTION`]: the cone of a type, whose axis and
+    /// half angle are computed with rounding and must contain directions evaluated with rounding (see the module).
+    ///
+    /// # Preconditions
+    /// As for [`NormalCone::new`].
+    pub fn rounded(axis: Vec3, half_angle: f64) -> NormalCone {
+        NormalCone::new(axis, half_angle + ANGULAR_RESOLUTION)
     }
 
     /// The cone of every direction: no statement.
@@ -187,6 +200,19 @@ mod tests {
         assert!((oblique.half_angle() - expected).abs() < 1e-10);
         assert!(NormalCone::new(Vec3::Z, 0.1).projected(Vec3::Z).is_all());
         assert!(NormalCone::new(Vec3::X, FRAC_PI_2).projected(Vec3::Z).is_all());
+    }
+
+    #[test]
+    fn a_rounded_cone_is_grown_by_the_angular_resolution() {
+        let exact = NormalCone::new(Vec3::Z, 0.3);
+        let rounded = NormalCone::rounded(Vec3::Z, 0.3);
+        assert_eq!(rounded.axis(), exact.axis());
+        assert_eq!(rounded.half_angle(), 0.3 + ANGULAR_RESOLUTION);
+        // A direction a few units of rounding outside the exact cone lies in the rounded one.
+        let (s, c) = sin_cos(0.3 + 1e-14);
+        let beyond = Vec3::new(s, 0.0, c);
+        assert!(!exact.contains(beyond) && rounded.contains(beyond));
+        assert_eq!(NormalCone::rounded(Vec3::Z, PI).half_angle(), PI);
     }
 
     #[test]

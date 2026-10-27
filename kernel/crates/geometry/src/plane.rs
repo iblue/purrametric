@@ -76,9 +76,9 @@ impl SurfaceEval for Plane {
         box3(plus3(along_u, sweep3(self.frame.y(), region.min.y, region.max.y)))
     }
 
-    /// The normal with the opening 0.
+    /// The normal with the opening 0, grown by the angular resolution.
     fn normal_cone(&self, _region: Box2) -> NormalCone {
-        NormalCone::new(self.normal(0.0, 0.0), 0.0)
+        NormalCone::rounded(self.normal(0.0, 0.0), 0.0)
     }
 
     /// One span in each direction.

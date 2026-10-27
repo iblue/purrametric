@@ -1960,7 +1960,7 @@ impl CurveEval for IntersectionCurve {
             let points = piece.spline.influencing(piece.lo, piece.hi);
             for w in points.windows(2) {
                 if let Some(d) = self.placement.apply_vector(w[1].xyz - w[0].xyz).normalized() {
-                    let one = NormalCone::new(d, 0.0);
+                    let one = NormalCone::rounded(d, 0.0);
                     cone = Some(cone.map_or(one, |c| c.merged(&one)));
                 }
             }
