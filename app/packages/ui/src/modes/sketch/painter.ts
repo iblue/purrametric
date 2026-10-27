@@ -8,7 +8,7 @@ import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
-import type { ViewConstraint } from './sketch-model';
+import { constrainedNames, type ViewConstraint } from './sketch-model';
 import type {
   ScreenCurve,
   ScreenIndex,
@@ -338,13 +338,6 @@ function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly S
     const y = spots.reduce((sum, spot) => sum + spot.y, 0) / spots.length;
     return { x: x + LABEL_OFFSET, y: y - LABEL_OFFSET };
   };
-}
-
-/** The names a constraint refers to: every field except its kind and its value. */
-function constrainedNames(constraint: ViewConstraint): readonly NameId[] {
-  return Object.entries(constraint)
-    .filter(([key, value]) => key !== 'type' && key !== 'value' && typeof value === 'number')
-    .map(([, value]) => Number(value));
 }
 
 /** Draws a label centred on a screen point and returns its box. */

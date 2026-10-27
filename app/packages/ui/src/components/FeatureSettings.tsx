@@ -13,6 +13,7 @@ import { Icon, type IconName } from '../icons';
 import type { DimensionEditing } from '../ui-store';
 import { CONSTRAINT_KINDS } from '../modes/sketch/constraints';
 import { existingOffsetDraft, isDimension, OFFSET_PAGE } from '../modes/sketch/dimensions';
+import { constrainedNames } from '../modes/sketch/sketch-model';
 import { DRAWING_TOOLS } from '../modes/sketch/tool-registry';
 import { CheckField, Section } from '../features/fields';
 import { useValueEntry } from './DimensionEditor';
@@ -113,8 +114,7 @@ function SketchPage() {
   );
   const constraintsOfSelection = sketch.constraints.filter(
     (constraint) =>
-      selected.has(constraint.name) ||
-      Object.values(constraint.constraint).some((value) => typeof value === 'number' && selected.has(value)),
+      selected.has(constraint.name) || constrainedNames(constraint.constraint).some((name) => selected.has(name)),
   );
   const applicable = CONSTRAINT_KINDS.map((kind) => commandById(`constraint.${kind}`)).filter((command) =>
     command.enabled(context),
