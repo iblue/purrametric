@@ -619,7 +619,6 @@ export function createApp(dependencies: AppDependencies): App {
     beginFeature(spec, target, wanted, awaiting = []) {
       const draft: FeatureDraft = {
         target,
-        insertAt: store.getState().part?.rollback ?? 0,
         spec,
         awaiting,
         preview: { status: 'none' },
@@ -691,8 +690,9 @@ export function createApp(dependencies: AppDependencies): App {
         return false;
       }
       store.setState({ mode: MODEL_MODE, selection: [], hover: null });
-      const created = draft.target === null ? store.getState().part?.features[draft.insertAt] : undefined;
-      if (draft.spec.type === 'sketch' && created) {
+      const { part } = store.getState();
+      const created = draft.target === null && part !== null ? insertedFeature(part) : null;
+      if (draft.spec.type === 'sketch' && created !== null) {
         await openSketch(created.name);
       }
       return true;
@@ -796,11 +796,23 @@ function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
 
 /**
  * The previewed feature in the part of a preview: the feature with the draft's target name, or, for a new feature,
- * the one at the position it was inserted.
+ * the one inserted (see `insertedFeature`).
  */
 function previewedFeature(draft: FeatureDraft, part: Revived<PartView>): Revived<FeatureView> | null {
   if (draft.target !== null) {
     return part.features.find((feature) => feature.name === draft.target) ?? null;
   }
-  return part.features[draft.insertAt] ?? null;
+  return insertedFeature(part);
+}
+
+/**
+ * The feature an insert made, in the part the kernel answered the insert with (applied or previewed): the kernel
+ * inserts a new feature at the rollback marker and moves the marker behind it, so it is the feature just before the
+ * marker. The kernel decides this, not the UI: the position the marker had when the page opened does not count.
+ *
+ * # Preconditions
+ * `part` is the kernel's answer to an insert.
+ */
+function insertedFeature(part: Revived<PartView>): Revived<FeatureView> | null {
+  return part.features[part.rollback - 1] ?? null;
 }

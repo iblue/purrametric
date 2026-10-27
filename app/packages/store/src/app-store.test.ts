@@ -77,7 +77,9 @@ class FakeKernel {
         const names: NameNode[] = [
           { id: SKETCH_NAME, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
         ];
+        // As the kernel, at the rollback marker, which is at the end here.
         this.features = [
+          ...this.features,
           { name: SKETCH_NAME, spec: body.edit.spec, suppressed: false, hidden: false, status: { type: 'ok' } },
         ];
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
@@ -96,7 +98,11 @@ class FakeKernel {
         ];
         return {
           kind: 'ok',
-          body: { type: 'part', part: { ...this.part(), features }, views: [emptyView('Preview')] },
+          body: {
+            type: 'part',
+            part: { ...this.part(), features, rollback: features.length },
+            views: [emptyView('Preview')],
+          },
         };
       }
       case 'endPreview':
@@ -213,6 +219,15 @@ async function openNewSketch(app: App): Promise<void> {
 }
 
 describe('createApp', () => {
+  it('opens the sketch the kernel inserted, wherever the rollback marker was when the page opened', async () => {
+    const { app, kernel, transport } = await started();
+    app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
+    // A feature the store has not heard of yet comes before the marker, so the new sketch is inserted behind it.
+    kernel.features = [{ name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' } }];
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME }]);
+  });
+
   it('starts with a new part when nothing was autosaved', async () => {
     const { app, transport } = await started();
     expect(app.store.getState().connection.status).toBe('ready');

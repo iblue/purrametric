@@ -27,8 +27,6 @@ export type PreviewState =
 export interface FeatureDraft {
   /** The feature edited, or none for a new feature. */
   readonly target: NameId | null;
-  /** Where a new feature is inserted: the rollback marker when the page opened. */
-  readonly insertAt: number;
   /** The parameters as the page shows them. */
   readonly spec: Spec;
   /**

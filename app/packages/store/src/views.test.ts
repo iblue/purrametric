@@ -93,7 +93,6 @@ describe('viewObjects', () => {
 describe('activeView', () => {
   const draft: FeatureDraft = {
     target: null,
-    insertAt: 0,
     spec: { type: 'fillet', sets: [], propagate: true },
     awaiting: [],
     preview: { status: 'none' },
