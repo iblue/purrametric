@@ -5,6 +5,7 @@
 import type { EndCondition, ExtrudeExtent, ExtrudeOperation, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametric/store';
 
+import { command, hasBody, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { CheckField, ChoiceField, type ChoiceOption, LengthField, Section, SelectionBox } from './fields';
@@ -12,6 +13,7 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   nameItems,
+  openPage,
   type SelectionField,
   type SpecOf,
   toggled,
@@ -407,4 +409,27 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   previewable: complete,
   complete,
   Page: ExtrudePage,
+  commands: [
+    command({
+      id: 'extrude',
+      icon: 'extrude',
+      label: 'command.extrude',
+      tip: 'tip.extrude',
+      shortcut: key('e'),
+      enabled: inModel,
+      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state, 'newBody'), null),
+    }),
+    command({
+      id: 'cut',
+      icon: 'cut',
+      label: 'command.cut',
+      tip: 'tip.cut',
+      enabled: (context) => inModel(context) && hasBody(context.state),
+      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state, 'remove'), null),
+    }),
+  ],
+  toolbar: ['extrude', 'cut'],
+  treeMenu: [],
+  placement: null,
+  open: null,
 };

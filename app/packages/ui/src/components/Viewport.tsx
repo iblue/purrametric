@@ -14,21 +14,21 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { PLANE_MENU, STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { draftComplete } from '../features/pages';
-import { canSketchOn } from '../features/sketch-feature';
-import { createController } from '../modes/create-controller';
+import { fieldBasePlanes, placementCommands } from '../features/registry';
+import { MODES } from '../modes/registry';
 import type { ModeController, PointerInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
-import { sketchLabels } from '../modes/sketch/labels';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
+import { commandAction } from './PageHeader';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
@@ -121,10 +121,8 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setActiveView(activeView(mode));
   }, [viewer, mode]);
-  const placedOn = useMemo(() => {
-    const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
-    return spec?.type === 'sketch' && spec.placement.type === 'base' ? [spec.placement.plane] : [];
-  }, [mode]);
+  // The base planes in the fields of a draft, e.g. the plane a new sketch is placed on, show as selected.
+  const placedOn = useMemo(() => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : []), [mode]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
       { emphasis: 'selected', names: [...selection], basePlanes: placedOn },
@@ -190,11 +188,11 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
     if (!viewer) {
       return;
     }
-    const dependencies = { app, ui, viewer, labels: () => sketchLabels(ui.getState().locale) };
+    const dependencies = { app, ui, viewer };
     const created =
       reporting && bugReporter !== null
         ? bugReportController(dependencies, bugReporter)
-        : createController(modeKind, dependencies);
+        : MODES[modeKind].createController(dependencies);
     controller.current = created;
     const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
     // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
@@ -246,35 +244,27 @@ function useKeyboard(controller: RefObject<ModeController | null>) {
   }, [app, ui, environment, debug, partTests, bugReporter, controller]);
 }
 
-/** OK and Cancel of the open page or sketch, at the corner of the view. */
+/** OK and Cancel of the mode at the corner of the view: the commands that end it, as on its page. */
 function Confirm() {
-  const t = useTranslate();
-  const { app } = useUiContext();
-  const mode = useAppState((state) => state.mode);
-  if (mode.kind === 'model') {
+  const context = useCommandContext();
+  const { confirmation } = MODES[context.state.mode.kind];
+  if (confirmation === null) {
     return null;
   }
-  const sketching = mode.kind === 'sketch';
-  const complete = mode.kind !== 'editFeature' || draftComplete(mode.draft);
   return (
     <div className="confirm">
-      <button
-        className="cc-btn ok"
-        title={t(sketching ? 'command.finishSketch' : 'common.ok')}
-        aria-label={t(sketching ? 'command.finishSketch' : 'common.ok')}
-        disabled={!complete}
-        onClick={() => void (sketching ? app.actions.finishSketch() : app.actions.commitFeature())}
-      >
-        <Icon name={sketching ? 'exitSketch' : 'ok'} />
-      </button>
-      <button
-        className="cc-btn"
-        title={t(sketching ? 'command.cancelSketch' : 'common.cancel')}
-        aria-label={t(sketching ? 'command.cancelSketch' : 'common.cancel')}
-        onClick={() => void (sketching ? app.actions.cancelSketch() : app.actions.cancelFeature())}
-      >
-        <Icon name="cancel" />
-      </button>
+      {[commandAction(context, confirmation.ok), commandAction(context, confirmation.cancel)].map((action) => (
+        <button
+          key={action.label}
+          className="cc-btn"
+          title={action.label}
+          aria-label={action.label}
+          disabled={!action.enabled}
+          onClick={action.run}
+        >
+          <Icon name={action.icon} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -339,13 +329,14 @@ function useContextMenu(viewer: Viewer | null) {
       }
       const state = app.store.getState();
       const hit = state.mode.kind === 'model' ? (viewer?.pick(pointerInput(event).screen) ?? null) : null;
-      const target = hit !== null && canSketchOn(state, hit) ? hit : null;
-      if (target?.kind === 'face') {
+      const on = hit === null || hit.kind === 'debug' ? null : hit;
+      const offered = on === null ? [] : placementCommands(state, on);
+      const target = offered.length > 0 ? on : null;
+      if (target !== null && target.kind !== 'basePlane') {
         app.actions.select([target.name]);
       }
-      ui.setState({
-        menu: { at: { x: event.clientX, y: event.clientY }, commands: target ? PLANE_MENU : VIEW_MENU, target },
-      });
+      const at = { x: event.clientX, y: event.clientY };
+      ui.setState({ menu: { at, commands: target ? [...offered, SEPARATOR, ...VIEW_MENU] : VIEW_MENU, target } });
     },
   };
 }

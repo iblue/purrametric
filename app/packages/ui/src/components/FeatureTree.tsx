@@ -9,8 +9,8 @@ import { useMemo, useState } from 'react';
 
 import { FEATURE_MENU } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
-import { FEATURES } from '../features/registry';
-import { openFeaturePage, pickIntoDraft } from '../features/pages';
+import { FEATURES, openFeature, openPlacedOn } from '../features/registry';
+import { pickIntoDraft } from '../features/pages';
 import { errorText } from '../i18n/errors';
 import { Icon, type IconName } from '../icons';
 
@@ -186,7 +186,7 @@ export function FeatureTree() {
           onPointerLeave={() => ui.setState({ hoverPlane: null })}
           onDoubleClick={() => {
             if (modeKind === 'model') {
-              openFeaturePage(app, ui, { type: 'sketch', placement: { type: 'base', plane }, flip: false }, null);
+              openPlacedOn(app, ui, { kind: 'basePlane', plane });
             }
           }}
         />
@@ -212,14 +212,8 @@ export function FeatureTree() {
               error={failed}
               onClick={(toggle) => select(feature.name, toggle)}
               onDoubleClick={() => {
-                if (modeKind !== 'model') {
-                  return;
-                }
-                if (feature.spec.type === 'sketch') {
-                  ui.setState({ sketchTool: 'select' });
-                  void app.actions.openSketch(feature.name);
-                } else {
-                  openFeaturePage(app, ui, feature.spec, feature.name);
+                if (modeKind === 'model') {
+                  openFeature(app, ui, feature);
                 }
               }}
               onMenu={(at) => {

@@ -118,6 +118,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
     'z. B. die Seiten einer Welle zum Bemaßen.',
   'tip.deleteSelection': 'Die gewählten Elemente und Constraints löschen.',
+  'tip.commitFeature': 'Die Parameter übernehmen und die Seite schließen.',
+  'tip.cancelFeature': 'Die Seite schließen, ohne die Parameter zu übernehmen.',
   'tip.editFeature': 'Die Seite des Features öffnen und seine Parameter ändern.',
   'tip.editSketch': 'Die Skizze öffnen, um ihre Geometrie zu ändern.',
   'tip.suppress': 'Das Feature aus dem Bauteil herausnehmen, ohne es zu löschen.',

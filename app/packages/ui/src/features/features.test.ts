@@ -4,7 +4,8 @@ import { type AppState, createApp, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { matches, shortcutText } from '../commands/command';
-import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { COMMAND_TABS, COMMANDS, commandById } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -246,14 +247,12 @@ function stateWithFaces(selection: readonly number[]): AppState {
 }
 
 describe('newSketch', () => {
-  const point = [0, 0, 0] as const;
-
   it('places the sketch on the plane or face it is opened on, before the selection', () => {
-    expect(newSketch(stateWithFaces([1]), { kind: 'basePlane', plane: 'Front', point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([1]), { kind: 'basePlane', plane: 'Front' }).placement).toEqual({
       type: 'base',
       plane: 'Front',
     });
-    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2, point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2 }).placement).toEqual({
       type: 'onFace',
       face: 2,
     });
@@ -262,7 +261,7 @@ describe('newSketch', () => {
   it('places the sketch on the one selected face, else on the default plane', () => {
     expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'onFace', face: 1 });
     expect(newSketch(stateWithFaces([1, 2])).placement).toEqual({ type: 'base', plane: DEFAULT_SKETCH_PLANE });
-    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7, point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual({
       type: 'base',
       plane: DEFAULT_SKETCH_PLANE,
     });
@@ -270,11 +269,11 @@ describe('newSketch', () => {
 
   it('can be placed on base planes and the faces the kernel reports as planar', () => {
     const s = stateWithFaces([]);
-    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right', point })).toBe(true);
-    expect(canSketchOn(s, { kind: 'face', name: 1, point })).toBe(true);
-    expect(canSketchOn(s, { kind: 'face', name: 2, point })).toBe(false);
-    expect(canSketchOn(s, { kind: 'face', name: 3, point })).toBe(false);
-    expect(canSketchOn(s, { kind: 'edge', name: 7, point })).toBe(false);
+    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right' })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 1 })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 2 })).toBe(false);
+    expect(canSketchOn(s, { kind: 'face', name: 3 })).toBe(false);
+    expect(canSketchOn(s, { kind: 'edge', name: 7 })).toBe(false);
   });
 });
 

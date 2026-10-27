@@ -1,13 +1,17 @@
 // What a feature consists of in the UI: its definition (icon, label, the parameters of a new one), the page of the
-// feature settings, the selection fields that take picks from the 3D view, and when it can be previewed. The frame
-// knows no single feature, only the registry.
+// feature settings, the selection fields that take picks from the 3D view, when it can be previewed, its commands, how
+// it is placed on an object of the model and how an existing one opens. The frame knows no single feature, only the
+// registry.
 import type { BasePlane, NameId } from '@purrametric/protocol';
-import type { AppState, Spec } from '@purrametric/store';
+import type { App, AppState, Spec } from '@purrametric/store';
 import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
+import type { StoreApi } from 'zustand/vanilla';
 
+import type { Command } from '../commands/command';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
+import type { UiState } from '../ui-store';
 
 /** The kinds of features. */
 export type FeatureKind = Spec['type'];
@@ -81,6 +85,45 @@ export interface FeatureModule<K extends FeatureKind> {
    */
   complete(spec: SpecOf<K>): boolean;
   readonly Page: ComponentType<FeaturePageProps<K>>;
+  /** Its commands: those that create a feature of the kind, and those that act on one (e.g. hide a sketch). */
+  readonly commands: readonly Command[];
+  /** The ids of its commands on the Features tab of the command toolbar, in order. */
+  readonly toolbar: readonly string[];
+  /** The ids of its commands in the context menu of a feature in the tree; the menu shows the enabled ones. */
+  readonly treeMenu: readonly string[];
+  /** How a feature of the kind is placed on an object of the model, or none if it is not placed on one. */
+  readonly placement: FeaturePlacement<K> | null;
+  /**
+   * Opens an existing feature of the kind for editing, e.g. on a double click in the tree; none if it opens on its
+   * page (see `openPage`).
+   */
+  readonly open: ((app: App, ui: StoreApi<UiState>, feature: NameId) => void) | null;
+}
+
+/** How a feature is placed on an object of the model, e.g. a sketch on a plane or a planar face. */
+export interface FeaturePlacement<K extends FeatureKind> {
+  /** The command that starts the feature on the object the context menu of the 3D view was opened on. */
+  readonly command: string;
+  /** The parameters of a new feature placed on `on`, or none if it cannot be placed there (e.g. on a curved face). */
+  spec(state: AppState, on: PickedObject): SpecOf<K> | null;
+}
+
+/**
+ * Opens the page of a feature of `module`'s kind: a new one (`target` none) or an existing one, with the first
+ * selection field active, and previews the draft if the module can.
+ *
+ * # Preconditions
+ * No page or sketch is open.
+ */
+export function openPage<K extends FeatureKind>(
+  app: App,
+  ui: StoreApi<UiState>,
+  module: FeatureModule<K>,
+  spec: SpecOf<K>,
+  target: NameId | null,
+): void {
+  ui.setState({ activeField: module.fields(spec)[0]?.id ?? null });
+  app.actions.beginFeature(spec, target, module.previewable(spec));
 }
 
 /** The items for a list of names. */

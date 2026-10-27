@@ -115,6 +115,8 @@ export const en = {
     'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
     'a shaft to dimension to.',
   'tip.deleteSelection': 'Delete the selected entities and constraints.',
+  'tip.commitFeature': 'Apply the parameters and close the page.',
+  'tip.cancelFeature': 'Close the page without applying the parameters.',
   'tip.editFeature': 'Open the page of the feature and change its parameters.',
   'tip.editSketch': 'Open the sketch to change its geometry.',
   'tip.suppress': 'Leave the feature out of the part without deleting it.',

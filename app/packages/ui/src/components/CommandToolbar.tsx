@@ -2,7 +2,8 @@
 // debug tab is there where a debugger of the kernel is.
 import { useEffect, useRef } from 'react';
 
-import { COMMAND_TABS, SEPARATOR } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { COMMAND_TABS } from '../commands/registry';
 import { useAppState, useUi, useUiContext } from '../context';
 import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';

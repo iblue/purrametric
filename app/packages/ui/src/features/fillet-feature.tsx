@@ -3,6 +3,7 @@
 import type { FilletSet, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
+import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { CheckField, LengthField, Section, SelectionBox } from './fields';
@@ -10,6 +11,7 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   nameItems,
+  openPage,
   type SelectionField,
   type SpecOf,
   toggled,
@@ -146,4 +148,18 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   previewable: complete,
   complete,
   Page: FilletPage,
+  commands: [
+    command({
+      id: 'fillet',
+      icon: 'fillet',
+      label: 'command.fillet',
+      tip: 'tip.fillet',
+      enabled: (context) => inModel(context) && hasBody(context.state),
+      run: ({ app, ui, state }) => openPage(app, ui, FILLET_FEATURE, newFillet(state), null),
+    }),
+  ],
+  toolbar: ['fillet'],
+  treeMenu: [],
+  placement: null,
+  open: null,
 };

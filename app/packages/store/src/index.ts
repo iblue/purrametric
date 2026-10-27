@@ -81,7 +81,16 @@ export {
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';
-export { bodyNames, isReady, shownAnswer, type SketchStatus, sketchStatus, activeView } from './selectors';
+export {
+  activeView,
+  bodyNames,
+  isReady,
+  type PlacedFeature,
+  selectedFeature,
+  shownAnswer,
+  type SketchStatus,
+  sketchStatus,
+} from './selectors';
 export {
   named,
   type Op,

@@ -1,13 +1,14 @@
 // A command: something the user can do from the command toolbar, a context menu or a keyboard shortcut. Each command
 // says whether it is enabled in the current state and what it does; the frame only lists commands by id.
-import type {
-  App,
-  AppState,
-  BugReporter,
-  Debugger,
-  DebuggerState,
-  PartTests,
-  PartTestsState,
+import {
+  type App,
+  type AppState,
+  type BugReporter,
+  type Debugger,
+  type DebuggerState,
+  isReady,
+  type PartTests,
+  type PartTestsState,
 } from '@purrametric/store';
 import type { Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
@@ -86,6 +87,32 @@ export interface Command {
   /** Whether the command is on (a chosen tool, a shown option). */
   active(context: CommandContext): boolean;
   run(context: CommandContext): void;
+}
+
+/** A separator between groups of commands in a list of command ids (the command toolbar, a menu). */
+export const SEPARATOR = '|';
+
+/** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
+export function command(
+  definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
+    Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
+): Command {
+  return {
+    shortcut: definition.shortcut ?? null,
+    enabled: () => true,
+    active: () => false,
+    ...definition,
+  };
+}
+
+/** Whether the model is shown with no page or sketch open, and the kernel ready. */
+export function inModel({ state }: CommandContext): boolean {
+  return isReady(state) && state.mode.kind === 'model';
+}
+
+/** Whether the applied part has a body. */
+export function hasBody(state: AppState): boolean {
+  return state.views.Main.bodies.length > 0;
 }
 
 /** A key without modifiers. */

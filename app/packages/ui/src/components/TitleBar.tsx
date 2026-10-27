@@ -1,5 +1,6 @@
 // The title bar: the brand, the file and history commands, the language and the request log.
-import { SEPARATOR, TITLE_COMMANDS } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { TITLE_COMMANDS } from '../commands/registry';
 import { useUiContext } from '../context';
 import catUrl from '../assets/cat.svg';
 import wordmarkUrl from '../assets/wordmark.svg';

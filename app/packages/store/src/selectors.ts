@@ -1,5 +1,5 @@
 // Questions the UI asks of the state, answered from what the kernel reported, without any geometry.
-import type { NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
+import type { FeatureView, NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
@@ -67,6 +67,28 @@ export function sketchStatus(sketch: Revived<SketchView>): SketchStatus {
  */
 export function bodyNames(state: AppState): readonly NameId[] {
   return state.views.Main.bodies.map((body) => body.name);
+}
+
+/** A feature of the part with its position in the feature list. */
+export interface PlacedFeature {
+  readonly feature: Revived<FeatureView>;
+  readonly index: number;
+}
+
+/**
+ * The selected feature with its position, if exactly one object is selected and it is a feature of the part.
+ *
+ * # Cost
+ * O(features).
+ */
+export function selectedFeature(state: AppState): PlacedFeature | null {
+  const [name] = state.selection;
+  if (state.selection.length !== 1 || name === undefined || !state.part) {
+    return null;
+  }
+  const index = state.part.features.findIndex((feature) => feature.name === name);
+  const feature = state.part.features[index];
+  return feature ? { feature, index } : null;
 }
 
 /** Whether the kernel can take requests and the part is there. */

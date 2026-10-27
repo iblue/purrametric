@@ -1,6 +1,5 @@
 // Opening a feature's page and changing its draft, with the module of the feature's kind deciding about the preview
 // and the first active selection field.
-import type { NameId } from '@purrametric/protocol';
 import type { App, FeatureDraft, Spec } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
@@ -8,19 +7,6 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { UiState } from '../ui-store';
 import type { PickedObject } from './feature-module';
 import { withFeature } from './registry';
-
-/**
- * Opens the page of a feature: a new one (`target` none) or an existing one, with the first selection field active.
- *
- * # Preconditions
- * No page or sketch is open.
- */
-export function openFeaturePage(app: App, ui: StoreApi<UiState>, spec: Spec, target: NameId | null): void {
-  withFeature(spec, (module, typed) => {
-    ui.setState({ activeField: module.fields(typed)[0]?.id ?? null });
-    app.actions.beginFeature(typed, target, module.previewable(typed));
-  });
-}
 
 /**
  * Changes the draft of the open page, and the fields it awaits if `awaiting` is given, and previews it if the module

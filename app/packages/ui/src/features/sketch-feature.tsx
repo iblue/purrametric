@@ -1,10 +1,21 @@
-// The sketch feature: where a sketch lies (a base plane or a planar face) and from which side it looks at its plane.
-// Its content is edited in the sketcher, not on this page.
-import type { AppState } from '@purrametric/store';
-import type { PickHit } from '@purrametric/viewer/api';
+// The sketch feature: where a sketch lies (a base plane or a planar face) and from which side it looks at its plane,
+// its commands (a new sketch, edit the sketch of a feature, hide or show it), and how it opens: an existing sketch opens
+// in the sketcher, which edits its content; its page edits only where it lies.
+import type { NameId } from '@purrametric/protocol';
+import { type App, type AppState, selectedFeature } from '@purrametric/store';
+import type { StoreApi } from 'zustand/vanilla';
 
+import { command, type CommandContext, inModel, key } from '../commands/command';
+import type { UiState } from '../ui-store';
 import { CheckField, SelectionBox, Section } from './fields';
-import type { FeatureModule, FeaturePageProps, SelectionField, SpecOf } from './feature-module';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  openPage,
+  type PickedObject,
+  type SelectionField,
+  type SpecOf,
+} from './feature-module';
 
 type SketchSpec = SpecOf<'sketch'>;
 
@@ -43,8 +54,8 @@ const PLACEMENT: SelectionField<'sketch'> = {
  * # Cost
  * O(1).
  */
-export function canSketchOn(state: AppState, hit: PickHit): boolean {
-  return hit.kind === 'basePlane' || (hit.kind === 'face' && (state.views.Main.faces.get(hit.name)?.planar ?? false));
+export function canSketchOn(state: AppState, on: PickedObject): boolean {
+  return on.kind === 'basePlane' || (on.kind === 'face' && (state.views.Main.faces.get(on.name)?.planar ?? false));
 }
 
 /**
@@ -55,7 +66,7 @@ export function canSketchOn(state: AppState, hit: PickHit): boolean {
  * # Preconditions
  * None.
  */
-export function newSketch(state: AppState, on: PickHit | null = null): SketchSpec {
+export function newSketch(state: AppState, on: PickedObject | null = null): SketchSpec {
   if (on?.kind === 'basePlane') {
     return { type: 'sketch', placement: { type: 'base', plane: on.plane }, flip: false };
   }
@@ -78,6 +89,28 @@ function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
   );
 }
 
+/**
+ * Opens a sketch feature in the sketcher, with the select tool.
+ *
+ * # Preconditions
+ * `feature` is a sketch feature of the part; no page or sketch is open.
+ */
+export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): void {
+  ui.setState({ sketchTool: 'select' });
+  void app.actions.openSketch(feature);
+}
+
+/** The selected feature if it is a sketch. */
+function selectedSketch(state: AppState) {
+  const feature = selectedFeature(state)?.feature;
+  return feature?.spec.type === 'sketch' ? feature : null;
+}
+
+/** Whether the selected feature is a sketch, hidden as `hidden` says. */
+function selectedSketchHidden(context: CommandContext, hidden: boolean): boolean {
+  return inModel(context) && selectedSketch(context.state)?.hidden === hidden;
+}
+
 /** The sketch feature in the registry. */
 export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   kind: 'sketch',
@@ -88,4 +121,51 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   previewable: () => false,
   complete: () => true,
   Page: SketchPage,
+  commands: [
+    command({
+      id: 'sketch',
+      icon: 'sketch',
+      label: 'command.sketch',
+      tip: 'tip.sketch',
+      shortcut: key('s'),
+      enabled: inModel,
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, SKETCH_FEATURE, newSketch(state, uiState.menu?.target ?? null), null),
+    }),
+    command({
+      id: 'editSketch',
+      icon: 'sketch',
+      label: 'command.editSketch',
+      tip: 'tip.editSketch',
+      enabled: (context) => inModel(context) && selectedSketch(context.state) !== null,
+      run({ app, ui, state }) {
+        const sketch = selectedSketch(state);
+        if (sketch) {
+          openSketcher(app, ui, sketch.name);
+        }
+      },
+    }),
+    ...([true, false] as const).map((hidden) =>
+      command({
+        id: hidden ? 'hideSketch' : 'showSketch',
+        icon: hidden ? 'hide' : 'show',
+        label: hidden ? 'command.hideSketch' : 'command.showSketch',
+        tip: hidden ? 'tip.hideSketch' : 'tip.showSketch',
+        enabled: (context) => selectedSketchHidden(context, !hidden),
+        run({ app, state }) {
+          const sketch = selectedSketch(state);
+          if (sketch) {
+            void app.actions.edit({ type: 'hideSketch', feature: sketch.name, hidden });
+          }
+        },
+      }),
+    ),
+  ],
+  toolbar: ['sketch'],
+  treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
+  placement: {
+    command: 'sketch',
+    spec: (state, on) => (canSketchOn(state, on) ? newSketch(state, on) : null),
+  },
+  open: openSketcher,
 };

@@ -2,10 +2,11 @@
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
-import type { CameraState, DebugHit, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { CameraState, DebugHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
+import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { SketchToolId } from './modes/sketch/tools';
 
@@ -25,7 +26,8 @@ export interface DimensionEditing {
 export interface ContextMenu {
   readonly at: ScreenPoint;
   readonly commands: readonly string[];
-  readonly target: PickHit | null;
+  /** The object of the model the menu was opened on, for the commands that act on it, or none. */
+  readonly target: PickedObject | null;
 }
 
 /** A shape of a drawn debug value under the pointer, and where the pointer is, in CSS pixels of the viewport. */
