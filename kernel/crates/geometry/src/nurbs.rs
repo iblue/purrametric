@@ -33,7 +33,6 @@ use crate::bernstein::{Segment, coefficient_cone, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
-use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval};
 use crate::knots::{KnotVector, NurbsError};
 use crate::normal_cone::NormalCone;
@@ -584,7 +583,7 @@ impl CurveEval for NurbsCurve {
 
     /// The quadrature per span.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// Every control point moved, knots and weights unchanged.

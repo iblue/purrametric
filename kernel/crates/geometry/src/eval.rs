@@ -4,7 +4,7 @@
 //! The traits unify the methods that concern a single object. `box` of the documentation is called `bounding_box`
 //! here, because `box` is a reserved word of the language.
 
-use pm_numerics::{Box2, Box3, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
 
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
@@ -219,6 +219,32 @@ pub trait CurveEval {
     /// # Errors
     /// [`SolveError::NotConverged`] if the quadrature does not reach its target.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError>;
+
+    /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
+    /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
+    /// against which a closed form is tested.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature does not reach its target on a span.
+    ///
+    /// # Cost
+    /// One allocation for the spans, the evaluations of the derivative that the quadrature needs per span.
+    fn quadrature_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        let spans = self.spans(t0, t1);
+        let mut length = 0.0;
+        for w in spans.windows(2) {
+            let chord = self.eval(w[0]).dist(self.eval(w[1]));
+            if chord == 0.0 {
+                continue;
+            }
+            let speed = |t: f64| self.derivative(t).length();
+            length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
+        }
+        Ok(length)
+    }
 
     /// The image under `t` with the same parametrization.
     ///

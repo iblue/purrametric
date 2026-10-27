@@ -66,7 +66,6 @@ use pm_numerics::{
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
 use crate::domain::{CurveDomain, DomainLimit, SurfaceSide};
-use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
@@ -2038,7 +2037,7 @@ impl CurveEval for IntersectionCurve {
 
     /// By the quadrature of the speed of the pieces.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// The same branch, the placement followed by `t` and both surfaces transformed.

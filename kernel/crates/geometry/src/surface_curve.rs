@@ -14,7 +14,6 @@ use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec2, Vec3};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
-use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
@@ -162,7 +161,7 @@ impl CurveEval for SurfaceCurve {
     }
 
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// The same curve in the parameter plane on the transformed surface.

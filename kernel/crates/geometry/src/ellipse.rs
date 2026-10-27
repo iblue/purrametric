@@ -3,9 +3,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{
-    BitHash, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos,
-};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3, atan2, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
@@ -33,22 +31,6 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
     // The turn over less than half a period lies in [0, π); a negative value is rounding of a tiny range.
     let turn = turn.max(0.0);
     NormalCone::rounded(frame.radial(psi0 + turn / 2.0), turn / 2.0)
-}
-
-/// The arc length of `curve` over [t0, t1] by the quadrature of |C′| per span, each with the target parameter
-/// resolution times the length of its chord. Shared by the curves without a closed form of their length.
-pub(crate) fn quadrature_length(curve: &impl CurveEval, t0: f64, t1: f64) -> Result<f64, SolveError> {
-    let spans = curve.spans(t0, t1);
-    let mut length = 0.0;
-    for w in spans.windows(2) {
-        let chord = curve.eval(w[0]).dist(curve.eval(w[1]));
-        if chord == 0.0 {
-            continue;
-        }
-        let speed = |t: f64| curve.derivative(t).length();
-        length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
-    }
-    Ok(length)
 }
 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y. Periodic with
@@ -145,7 +127,7 @@ impl CurveEval for Ellipse {
     /// # Cost
     /// 15 evaluations per subinterval of the quadrature, a few subintervals per span.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     fn transformed(&self, t: &Transform) -> Curve {
