@@ -398,12 +398,7 @@ impl<'w> PlaneRegion<'w> {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
                     // boundary finer.
                     if chord <= FINEST_BOUNDARY_CHORD {
-                        Bug::raise(
-                            BugKind::Inconsistent,
-                            Module::Analysis,
-                            vec![face.name().clone()],
-                            format!("the loops of {:?} cross at a chord of {chord}", face.id()),
-                        );
+                        invalid_face(face, format!("its loops cross at a chord of {chord}"));
                     }
                     chord /= 2.0;
                 }
@@ -505,12 +500,10 @@ impl<'w> PlaneRegion<'w> {
             .iter()
             .find(|w| **w != (0, 0))
             .map(|w| if w.0 != 0 { 0 } else { 1 });
-        if let Some(d) = strip {
-            assert!(
-                windings.iter().all(|w| (if d == 0 { w.1 } else { w.0 }) == 0),
-                "the loops of {:?} wind in at most one direction",
-                face.name()
-            );
+        if let Some(d) = strip
+            && windings.iter().any(|w| (if d == 0 { w.1 } else { w.0 }) != 0)
+        {
+            invalid_face(face, "its loops wind in both directions".to_string());
         }
         let winding_loops = || {
             loops
@@ -738,6 +731,20 @@ impl<'w> PlaneRegion<'w> {
             complete,
         }
     }
+}
+
+/// Raises [`BugKind::Inconsistent`] for a face whose loops do not bound a region in the parameter plane of its
+/// surface, although a valid face has one (see the preconditions of [`PlaneRegion::new`]): the face is named as the
+/// object, `detail` says why.
+#[cold]
+#[track_caller]
+fn invalid_face(face: FaceRef<'_>, detail: String) -> ! {
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::Analysis,
+        vec![face.name().clone()],
+        format!("the face {:?} bounds no region: {detail}", face.id()),
+    )
 }
 
 /// The vertex of `tri` at the point `index` of chain `chain`, by the places of the chains in the polygons.
@@ -1067,7 +1074,9 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
         let mut bands: Vec<(Option<usize>, Option<usize>)> = Vec::new();
         for &k in &strips {
             if high_side(&chains[k]) {
-                assert!(pending.is_none(), "the strips of {:?} nest", face.name());
+                if pending.is_some() {
+                    invalid_face(face, "its strips nest".to_string());
+                }
                 pending = Some(Some(k));
             } else {
                 bands.push((pending.take().unwrap_or(None), Some(k)));
@@ -1088,11 +1097,9 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
                     chains[k].points.iter().map(|q| q.uv).collect()
                 }
                 None => {
-                    assert!(
-                        lo.is_finite(),
-                        "the face {:?} is bounded below in its strip",
-                        face.name()
-                    );
+                    if !lo.is_finite() {
+                        invalid_face(face, "it is unbounded below in its strip".to_string());
+                    }
                     let a = seam.map_or(0.0, |s| s.1);
                     let sign = if d == 0 { 1.0 } else { -1.0 };
                     vec![
@@ -1120,11 +1127,9 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
                     }
                 }
                 None => {
-                    assert!(
-                        hi.is_finite(),
-                        "the face {:?} is bounded above in its strip",
-                        face.name()
-                    );
+                    if !hi.is_finite() {
+                        invalid_face(face, "it is unbounded above in its strip".to_string());
+                    }
                     let begin = low_points[0].component(d);
                     pts.push(Vec2::ZERO.with_component(o, hi).with_component(d, end));
                     splittable.push(true);
@@ -1146,11 +1151,9 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
             }
             Some(p) => (0.0, p),
             None => {
-                assert!(
-                    lo.is_finite() && hi.is_finite(),
-                    "the face {:?} without a bounding loop is bounded",
-                    face.name()
-                );
+                if !(lo.is_finite() && hi.is_finite()) {
+                    invalid_face(face, "it has no bounding loop on an unbounded surface".to_string());
+                }
                 (lo, hi)
             }
         };

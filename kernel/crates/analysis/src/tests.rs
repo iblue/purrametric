@@ -1285,3 +1285,27 @@ fn a_sheet_has_no_mass_properties() {
     let body = world.face(face).body().id();
     let _ = world.body(body).mass_properties(1e-9);
 }
+
+#[test]
+fn a_solid_turned_inside_out_has_no_mass_properties_but_a_bug_naming_it() {
+    let mut world = World::new();
+    let (body, shell) = solid_box(&mut world, Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0));
+    world.reverse_shell(shell);
+    let payload = pm_errors::Bug::guard(|| world.body(body).mass_properties(1e-9)).expect_err("a bug");
+    assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+    assert_eq!(payload.objects, vec![world.body(body).name().clone()]);
+    assert!(payload.detail.contains("positive volume"), "{}", payload.detail);
+}
+
+#[test]
+fn a_face_that_bounds_no_region_is_a_bug_naming_it() {
+    // A whole cylinder without loops: unbounded along its axis.
+    let mut world = World::new();
+    let shell = sheet(&mut world, 5);
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), 1.0));
+    let face = world.add_face(shell, cylinder, Facing::Outward, name(50), None, vec![]);
+    let payload = pm_errors::Bug::guard(|| world.face(face).mesh(quality())).expect_err("a bug");
+    assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+    assert_eq!(payload.objects, vec![name(50)]);
+    assert!(payload.detail.contains("no bounding loop"), "{}", payload.detail);
+}

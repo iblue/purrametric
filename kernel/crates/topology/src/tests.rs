@@ -525,6 +525,56 @@ fn a_third_lane_is_a_bug() {
 }
 
 #[test]
+fn an_edge_joining_two_bodies_is_a_bug_naming_the_faces() {
+    // A circle bounding a disc in one sheet and, from the other side, a disc in another.
+    let mut world = World::new();
+    let circle = world.add_edge(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        )),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let disc = |direction| {
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(
+            pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            1.0,
+        ));
+        vec![LoopSpec {
+            lanes: vec![LaneSpec {
+                edge: circle,
+                direction,
+                pcurve,
+            }],
+        }]
+    };
+    let mut bodies = Vec::new();
+    for (n, (facing, direction)) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = world.add_body(BodyKind::Sheet, name(20 + n as u32));
+        let shell = world.add_shell(body);
+        world.add_face(shell, plane(), facing, name(30 + n as u32), None, disc(direction));
+        bodies.push(body);
+    }
+    let payload = Bug::guard(move || {
+        world.regroup_shells(bodies[0]);
+    })
+    .expect_err("an edge between two bodies");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    assert_eq!(payload.objects, vec![name(30), name(31)]);
+}
+
+#[test]
 fn a_sheet_gets_no_second_shell_by_adding_or_moving() {
     let mut world = World::new();
     let sheet = world.add_body(BodyKind::Sheet, name(1));

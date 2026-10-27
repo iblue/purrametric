@@ -33,6 +33,7 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use pm_errors::{Bug, BugKind};
 use pm_geometry::{PCurveEval, SurfaceEval};
 use pm_numerics::{Box2, Integrand, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -72,7 +73,7 @@ pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProp
     assert!(
         body.kind() == BodyKind::Solid,
         "mass properties are those of a solid, {:?} is a sheet",
-        body.name()
+        body.id()
     );
     assert!(
         target > 0.0 && target.is_finite(),
@@ -86,11 +87,17 @@ pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProp
             moments((p - centre) * unit, n * (unit * unit))
         })?;
         let volume = m[0];
-        assert!(
-            volume > 0.0,
-            "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
-            body.name()
-        );
+        if volume <= 0.0 {
+            Bug::raise(
+                BugKind::Inconsistent,
+                Module::Analysis,
+                vec![body.name().clone()],
+                format!(
+                    "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
+                    body.id()
+                ),
+            );
+        }
         let c = Vec3::new(m[1], m[2], m[3]) * (1.0 / volume);
         // The second moments about the centroid, in units of the box: S − V · c cᵀ.
         let central = |s: f64, a: f64, b: f64| s - volume * a * b;
@@ -161,7 +168,14 @@ fn surface_integral<T: Integrand + Send>(
     let world = body.world();
     let mut faces: Vec<FaceId> = body.faces().map(|f| f.id()).collect();
     faces.sort();
-    assert!(!faces.is_empty(), "the body {:?} has faces", body.name());
+    if faces.is_empty() {
+        Bug::raise(
+            BugKind::Inconsistent,
+            Module::Analysis,
+            vec![body.name().clone()],
+            format!("a valid body has faces, {:?} has none", body.id()),
+        );
+    }
     let quality = MeshQuality::new(chord, MASS_BOUNDARY_ANGLE);
     let share = target / faces.len() as f64;
     let parts = map_slots(Module::Analysis, &faces, |&f| {
