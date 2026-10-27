@@ -128,3 +128,49 @@ export function isElliptical(geometry: ViewGeometry): boolean {
 export function isRound(geometry: ViewGeometry): boolean {
   return geometry.type === 'circle' || geometry.type === 'arc';
 }
+
+/**
+ * The names of the objects a constraint refers to (points, entities, objects of the model before the sketch), in the
+ * order of its fields; never its value or its other settings.
+ *
+ * # Preconditions
+ * None.
+ */
+export function constrainedNames(constraint: ViewConstraint): readonly NameId[] {
+  switch (constraint.type) {
+    case 'horizontalLine':
+    case 'verticalLine':
+      return [constraint.line];
+    case 'horizontalPoints':
+    case 'verticalPoints':
+    case 'concentric':
+    case 'equalRadius':
+    case 'pointPointDistance':
+    case 'horizontalDistance':
+    case 'verticalDistance':
+      return [constraint.a, constraint.b];
+    case 'parallel':
+    case 'perpendicular':
+    case 'collinear':
+    case 'equalLength':
+    case 'lineLineDistance':
+    case 'angle':
+      return [constraint.lineA, constraint.lineB];
+    case 'tangent':
+      return [constraint.curveA, constraint.curveB];
+    case 'midpoint':
+    case 'pointLineDistance':
+      return [constraint.point, constraint.line];
+    case 'symmetric':
+      return [constraint.a, constraint.b, constraint.line];
+    case 'pointOnCurve':
+      return [constraint.point, constraint.curve];
+    case 'fix':
+      return [constraint.point];
+    case 'radius':
+    case 'diameter':
+      return [constraint.circle];
+    case 'arcAngle':
+      return [constraint.arc];
+  }
+}

@@ -8,9 +8,8 @@
 // Rejected: running the tests in the kernel of the page. The runner reads and writes the directory of the parts and
 // writes reproduction files, which the kernel as WebAssembly cannot, and the runner would become part of the product.
 import { spawn } from 'node:child_process';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readFile, realpath } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import type { ServerResponse } from 'node:http';
+import { join } from 'node:path';
 
 import {
   type ApproveRequest,
@@ -23,20 +22,22 @@ import {
 } from '@purrametric/kernel-client/debug-server';
 import type { Plugin, ViteDevServer } from 'vite';
 
+import {
+  answerError,
+  errorMessage,
+  fileInside,
+  isObject,
+  jsonBody,
+  serveFile,
+  STATUS_FAILED,
+  STATUS_REFUSED,
+} from './http';
+
 /** The extension of the part file of a test, as the runner names it. */
 const PART_EXTENSION = '.part.json';
 
 /** The exit status of `run` when every test ran; some may have failed (status 1), which the report says. */
 const RAN = new Set([0, 1]);
-
-/** HTTP status of a request the runner refuses, e.g. a name that is taken. */
-const STATUS_REFUSED = 400;
-
-/** HTTP status of a part that does not exist. */
-const STATUS_NOT_FOUND = 404;
-
-/** HTTP status of a run that could not take place, e.g. because the runner does not compile. */
-const STATUS_FAILED = 500;
 
 /** How a run of the runner ended. */
 interface Ended {
@@ -55,10 +56,8 @@ class Refused extends Error {}
  * # Errors
  * Rejects when the file does not exist.
  */
-export async function servedPart(parts: string, test: string): Promise<string | null> {
-  const real = await realpath(resolve(parts, `${test}${PART_EXTENSION}`));
-  const inside = relative(await realpath(parts), real);
-  return inside.startsWith('..') || inside.startsWith(sep) ? null : real;
+export function servedPart(parts: string, test: string): Promise<string | null> {
+  return fileInside(parts, `${test}${PART_EXTENSION}`);
 }
 
 /** Runs `pm-testing` of the kernel in `kernel` with `args`, `input` on its standard input. */
@@ -106,11 +105,6 @@ async function change(kernel: string, args: readonly string[], input: string): P
   }
 }
 
-/** Whether a value is an object with string keys. */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** The approval a page posted, or none if the body is no `ApproveRequest`. */
 export function approveRequest(body: unknown): ApproveRequest | null {
   if (!isObject(body) || !Array.isArray(body['tests'])) {
@@ -131,20 +125,10 @@ export function saveRequest(body: unknown): SaveRequest | null {
     : null;
 }
 
-/** The body of a request, parsed as JSON; none if it is no JSON. */
-async function jsonBody(request: IncomingMessage): Promise<unknown> {
-  let text = '';
-  for await (const chunk of request) {
-    text += String(chunk);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-/** Answers with a report, or with the reason why there is none. */
+/**
+ * Answers with a report, or with the reason why there is none: refused (e.g. a name that is taken), or failed (e.g. a
+ * runner that does not compile).
+ */
 function answer(reply: ServerResponse, report: Promise<string>): void {
   report
     .then((json) => {
@@ -152,8 +136,7 @@ function answer(reply: ServerResponse, report: Promise<string>): void {
       reply.end(json);
     })
     .catch((error: unknown) => {
-      reply.statusCode = error instanceof Refused ? STATUS_REFUSED : STATUS_FAILED;
-      reply.end(error instanceof Error ? error.message : String(error));
+      answerError(reply, error instanceof Refused ? STATUS_REFUSED : STATUS_FAILED, errorMessage(error));
     });
 }
 
@@ -214,21 +197,13 @@ export function partTests(options: PartTestsOptions): Plugin {
         });
         answer(reply, run);
       });
-      server.middlewares.use(PART_FILE_PATH, (request, reply) => {
-        const test = new URL(request.url ?? '', 'http://localhost').searchParams.get(PART_TEST_PARAMETER) ?? '';
-        servedPart(join(kernel, 'parts'), test)
-          .then(async (file) => {
-            if (file === null) {
-              throw new Error(`not a part test: ${test}`);
-            }
-            reply.setHeader('Content-Type', 'application/json; charset=utf-8');
-            reply.end(await readFile(file, 'utf8'));
-          })
-          .catch(() => {
-            reply.statusCode = STATUS_NOT_FOUND;
-            reply.end();
-          });
-      });
+      server.middlewares.use(PART_FILE_PATH, (request, reply) =>
+        serveFile(request, reply, {
+          parameter: PART_TEST_PARAMETER,
+          find: (test) => servedPart(join(kernel, 'parts'), test),
+          contentType: 'application/json; charset=utf-8',
+        }),
+      );
     },
   };
 }

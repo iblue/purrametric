@@ -1,8 +1,8 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { fullModelView, hoveredObjects, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
-import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
+import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
+import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -14,21 +14,21 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { PLANE_MENU, VIEW_MENU } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { withFeature } from '../features/registry';
-import { canSketchOn } from '../features/sketch-feature';
-import { createController } from '../modes/create-controller';
+import { fieldBasePlanes, placementCommands } from '../features/registry';
+import { MODES } from '../modes/registry';
 import type { ModeController, PointerInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
-import { sketchLabels } from '../modes/sketch/labels';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
+import { commandAction } from './PageHeader';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
@@ -51,7 +51,7 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
   };
 }
 
-/** Creates the viewer and keeps it fed with the model views; the UI's state holds it while it lives. */
+/** Creates the viewer with the model views of the moment; the UI's state holds it while it lives. */
 function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement | null): Viewer | null {
   const { app, ui, createViewer } = useUiContext();
   useEffect(() => {
@@ -64,11 +64,8 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
       return;
     }
     created.enableNavigation();
-    const views = app.store.getState().views;
-    for (const kind of VIEW_KINDS) {
-      created.applyModelView(fullModelView(kind, views[kind]));
-    }
-    const unsubscribe = app.onModelView((view) => created.applyModelView(view));
+    // The views first, so that the first standard view fits them; later views come with the state.
+    created.setModelViews(app.store.getState().views);
     // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
@@ -82,7 +79,6 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     }
     ui.setState({ viewer: created });
     return () => {
-      unsubscribe();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();
@@ -120,12 +116,13 @@ function useViewerState(viewer: Viewer | null) {
     return status?.type === 'failed' ? status.error.objects : [];
   }, [mode]);
   useEffect(() => {
-    viewer?.setVisibility(viewChoice(mode));
+    viewer?.setModelViews(views);
+  }, [viewer, views]);
+  useEffect(() => {
+    viewer?.setActiveView(activeView(mode));
   }, [viewer, mode]);
-  const placedOn = useMemo(() => {
-    const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
-    return spec?.type === 'sketch' && spec.placement.type === 'base' ? [spec.placement.plane] : [];
-  }, [mode]);
+  // The base planes in the fields of a draft, e.g. the plane a new sketch is placed on, show as selected.
+  const placedOn = useMemo(() => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : []), [mode]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
       { emphasis: 'selected', names: [...selection], basePlanes: placedOn },
@@ -191,11 +188,11 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
     if (!viewer) {
       return;
     }
-    const dependencies = { app, ui, viewer, labels: () => sketchLabels(ui.getState().locale) };
+    const dependencies = { app, ui, viewer };
     const created =
       reporting && bugReporter !== null
         ? bugReportController(dependencies, bugReporter)
-        : createController(modeKind, dependencies);
+        : MODES[modeKind].createController(dependencies);
     controller.current = created;
     const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
     // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
@@ -247,35 +244,27 @@ function useKeyboard(controller: RefObject<ModeController | null>) {
   }, [app, ui, environment, debug, partTests, bugReporter, controller]);
 }
 
-/** OK and Cancel of the open page or sketch, at the corner of the view. */
+/** OK and Cancel of the mode at the corner of the view: the commands that end it, as on its page. */
 function Confirm() {
-  const t = useTranslate();
-  const { app } = useUiContext();
-  const mode = useAppState((state) => state.mode);
-  if (mode.kind === 'model') {
+  const context = useCommandContext();
+  const { confirmation } = MODES[context.state.mode.kind];
+  if (confirmation === null) {
     return null;
   }
-  const sketching = mode.kind === 'sketch';
-  const complete = mode.kind !== 'editFeature' || withFeature(mode.draft.spec, (module, spec) => module.complete(spec));
   return (
     <div className="confirm">
-      <button
-        className="cc-btn ok"
-        title={t(sketching ? 'command.finishSketch' : 'common.ok')}
-        aria-label={t(sketching ? 'command.finishSketch' : 'common.ok')}
-        disabled={!complete}
-        onClick={() => void (sketching ? app.actions.finishSketch() : app.actions.commitFeature())}
-      >
-        <Icon name={sketching ? 'exitSketch' : 'ok'} />
-      </button>
-      <button
-        className="cc-btn"
-        title={t(sketching ? 'command.cancelSketch' : 'common.cancel')}
-        aria-label={t(sketching ? 'command.cancelSketch' : 'common.cancel')}
-        onClick={() => void (sketching ? app.actions.cancelSketch() : app.actions.cancelFeature())}
-      >
-        <Icon name="cancel" />
-      </button>
+      {[commandAction(context, confirmation.ok), commandAction(context, confirmation.cancel)].map((action) => (
+        <button
+          key={action.label}
+          className="cc-btn"
+          title={action.label}
+          aria-label={action.label}
+          disabled={!action.enabled}
+          onClick={action.run}
+        >
+          <Icon name={action.icon} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -299,7 +288,7 @@ function Hud() {
         <Icon name="views" />
       </button>
       {views &&
-        VIEW_MENU.filter((id) => id.startsWith('view.')).map((id) => (
+        STANDARD_VIEW_COMMANDS.map((id) => (
           <span key={id} onClick={() => setViews(false)}>
             <CommandButton id={id} context={context} look="hud" />
           </span>
@@ -309,12 +298,6 @@ function Hud() {
     </div>
   );
 }
-
-/**
- * How far in pixels the pointer may move between pressing and releasing the right button for the release to open the
- * context menu; farther, the right button pans the view. As far as a press on a point may shake before it drags.
- */
-export const MENU_CLICK_PX = 3;
 
 /** The right mouse button, which pans the view and opens the context menu. */
 const SECONDARY_BUTTON = 2;
@@ -340,18 +323,20 @@ function useContextMenu(viewer: Viewer | null) {
         return;
       }
       pressed.current = null;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > MENU_CLICK_PX) {
+      // Farther, the right button panned the view instead.
+      if (!staysClick(start, { x: event.clientX, y: event.clientY })) {
         return;
       }
       const state = app.store.getState();
       const hit = state.mode.kind === 'model' ? (viewer?.pick(pointerInput(event).screen) ?? null) : null;
-      const target = hit !== null && canSketchOn(state, hit) ? hit : null;
-      if (target?.kind === 'face') {
+      const on = hit === null || hit.kind === 'debug' ? null : hit;
+      const offered = on === null ? [] : placementCommands(state, on);
+      const target = offered.length > 0 ? on : null;
+      if (target !== null && target.kind !== 'basePlane') {
         app.actions.select([target.name]);
       }
-      ui.setState({
-        menu: { at: { x: event.clientX, y: event.clientY }, commands: target ? PLANE_MENU : VIEW_MENU, target },
-      });
+      const at = { x: event.clientX, y: event.clientY };
+      ui.setState({ menu: { at, commands: target ? [...offered, SEPARATOR, ...VIEW_MENU] : VIEW_MENU, target } });
     },
   };
 }

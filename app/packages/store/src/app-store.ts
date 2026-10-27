@@ -5,6 +5,7 @@
 import {
   type AutosaveStorage,
   type BusyState,
+  changedPart,
   type ClientEvent,
   KernelClient,
   type RequestLogEntry,
@@ -12,22 +13,25 @@ import {
   type RequestOutcome,
   type Transport,
 } from '@purrametric/kernel-client';
-import type {
-  BasePlaneView,
-  CapturedName,
-  CapturedObject,
-  DebugInspection,
-  DimensionCandidate,
-  FeatureEdit,
-  FeatureView,
-  ModelView,
-  NameId,
-  PartView,
-  ReplyBody,
-  RequestBody,
-  RequestError,
-  Revived,
-  SketchView,
+import {
+  type BasePlaneView,
+  type CapturedName,
+  type CapturedObject,
+  type DebugInspection,
+  type DimensionCandidate,
+  type FeatureEdit,
+  type FeatureView,
+  composeView,
+  EMPTY_VIEWS,
+  type ModelView,
+  type ModelViews,
+  type NameId,
+  type PartView,
+  type ReplyBody,
+  type RequestBody,
+  type RequestError,
+  type Revived,
+  type SketchView,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -37,7 +41,7 @@ import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNam
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition, SketchPreviewResult } from './sketch-batch';
-import { composeView, EMPTY_VIEWS, fullModelView, isTopologyOf, type ModelViews, VIEW_KINDS } from './views';
+import { isTopologyOf } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -135,9 +139,9 @@ export interface AppActions {
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
-   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray
-   * and the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a request. A
-   * later call replaces an answer still awaited.
+   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray and
+   * the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
+   * request. A later call replaces an answer still awaited.
    */
   inspect(object: NameId | null): Promise<void>;
   /** Replaces the selection. */
@@ -156,11 +160,22 @@ export interface AppActions {
    * The application has started and is in the model.
    */
   restore(held: Held): Promise<void>;
-  /** Opens the page of a feature with a draft; previews it if `preview` is set. */
-  beginFeature(spec: Spec, target: NameId | null, preview: boolean): void;
-  /** Changes the draft of the open page; previews it if `preview` is set, else ends the preview. */
-  updateDraft(spec: Spec, preview: boolean): void;
-  /** Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied. */
+  /**
+   * Opens the page of a feature with a draft that awaits the fields `awaiting` (none if not given); previews it if
+   * `preview` is set and it awaits no field.
+   */
+  beginFeature(spec: Spec, target: NameId | null, preview: boolean, awaiting?: readonly string[]): void;
+  /**
+   * Changes the draft of the open page, and the fields it awaits if `awaiting` is given; previews it if `preview` is
+   * set and it awaits no field, else ends the preview.
+   */
+  updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
+  /**
+   * Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied.
+   *
+   * # Errors
+   * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
+   */
   commitFeature(): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
@@ -199,22 +214,19 @@ export interface AppActions {
   finishSketch(): Promise<void>;
   /** Closes the open sketch and drops its changes. */
   cancelSketch(): Promise<void>;
+  /**
+   * Tells the user something the UI found out itself, e.g. that a file could not be read; the same message is told
+   * once while it is shown.
+   */
+  notify(level: Notice['level'], message: NoticeMessage): void;
   /** Removes a notice. */
   dismissNotice(id: number): void;
 }
-
-/** Receives every change of a model view, in the order the kernel sent them. */
-export type ModelViewListener = (view: Revived<ModelView>) => void;
 
 /** The store with its flows. */
 export interface App {
   readonly store: StoreApi<AppState>;
   readonly actions: AppActions;
-  /**
-   * Subscribes to the changes of the model views. A listener that starts late gets the whole views with
-   * `fullModelView` first.
-   */
-  onModelView(listener: ModelViewListener): () => void;
 }
 
 /** What the store needs from its environment. */
@@ -252,7 +264,6 @@ const INITIAL_STATE: AppState = {
  */
 export function createApp(dependencies: AppDependencies): App {
   const store = createStore<AppState>()(() => INITIAL_STATE);
-  const listeners = new Set<ModelViewListener>();
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
@@ -281,11 +292,6 @@ export function createApp(dependencies: AppDependencies): App {
       next[view.kind] = composeView(next[view.kind], view);
     }
     store.setState({ views: next });
-    for (const view of views) {
-      for (const listener of listeners) {
-        listener(view);
-      }
-    }
   };
 
   /** Drops everything of the dead session: names and views are invalid in the new one. */
@@ -300,18 +306,13 @@ export function createApp(dependencies: AppDependencies): App {
       part: null,
       inspection: null,
     });
-    for (const kind of VIEW_KINDS) {
-      const empty = fullModelView(kind, EMPTY_VIEWS[kind]);
-      for (const listener of listeners) {
-        listener(empty);
-      }
-    }
   };
 
-  /** Takes the applied part and the views of a reply. */
-  const applyPartBody = (body: Revived<ReplyBody>) => {
-    if (body.type === 'part' || (body.type === 'sketchClosed' && body.part)) {
-      store.setState({ part: body.part });
+  /** Takes the applied part of a reply to a request of the type `request`, if the request changed it. */
+  const applyPartBody = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
+    const part = changedPart(request, body);
+    if (part !== null) {
+      store.setState({ part });
       // The inspected object may have changed with the part, or be gone.
       const inspected = store.getState().inspection;
       if (inspected !== null) {
@@ -329,6 +330,7 @@ export function createApp(dependencies: AppDependencies): App {
             kind: 'editFeature',
             spec: mode.draft.spec,
             target: mode.draft.target,
+            awaiting: mode.draft.awaiting,
             preview: mode.draft.preview.status !== 'none',
           }
         : mode;
@@ -363,7 +365,7 @@ export function createApp(dependencies: AppDependencies): App {
         break;
       case 'restored': {
         applyViewsOf(event.body);
-        applyPartBody(event.body);
+        applyPartBody(event.request, event.body);
         store.setState({ unopened: event.unopened });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
@@ -436,7 +438,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind !== 'ok') {
       return false;
     }
-    applyPartBody(outcome.body);
+    applyPartBody(body.type, outcome.body);
     reportNewFailures(before, store.getState().part);
     return true;
   };
@@ -479,7 +481,7 @@ export function createApp(dependencies: AppDependencies): App {
     const before = store.getState().part;
     const outcome = await send(body);
     if (outcome.kind === 'ok' && outcome.body.type === 'sketchClosed') {
-      applyPartBody(outcome.body);
+      applyPartBody(body.type, outcome.body);
       reportNewFailures(before, store.getState().part);
       store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
     }
@@ -507,7 +509,7 @@ export function createApp(dependencies: AppDependencies): App {
   /** Requests the preview of the current draft, or ends the preview. */
   const preview = async (draft: FeatureDraft, wanted: boolean) => {
     const number = ++draftNumber;
-    if (!wanted) {
+    if (!wanted || draft.awaiting.length > 0) {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
         await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
@@ -619,11 +621,11 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    beginFeature(spec, target, wanted) {
+    beginFeature(spec, target, wanted, awaiting = []) {
       const draft: FeatureDraft = {
         target,
-        insertAt: store.getState().part?.rollback ?? 0,
         spec,
+        awaiting,
         preview: { status: 'none' },
       };
       setDraft(draft);
@@ -631,12 +633,12 @@ export function createApp(dependencies: AppDependencies): App {
       void preview(draft, wanted);
     },
 
-    updateDraft(spec, wanted) {
+    updateDraft(spec, wanted, awaiting) {
       const draft = currentDraft();
       if (!draft) {
         return;
       }
-      const next = { ...draft, spec };
+      const next = { ...draft, spec, awaiting: awaiting ?? draft.awaiting };
       setDraft(next);
       void preview(next, wanted);
     },
@@ -673,14 +675,14 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        actions.beginFeature(mode.spec, mode.target, mode.preview);
+        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting);
       }
       store.setState({ selection: renamed.selection });
     },
 
     async commitFeature() {
       const draft = currentDraft();
-      if (!draft) {
+      if (!draft || draft.awaiting.length > 0) {
         return false;
       }
       draftNumber++;
@@ -693,8 +695,9 @@ export function createApp(dependencies: AppDependencies): App {
         return false;
       }
       store.setState({ mode: MODEL_MODE, selection: [], hover: null });
-      const created = draft.target === null ? store.getState().part?.features[draft.insertAt] : undefined;
-      if (draft.spec.type === 'sketch' && created) {
+      const { part } = store.getState();
+      const created = draft.target === null && part !== null ? insertedFeature(part) : null;
+      if (draft.spec.type === 'sketch' && created !== null) {
         await openSketch(created.name);
       }
       return true;
@@ -781,21 +784,14 @@ export function createApp(dependencies: AppDependencies): App {
       return closeSketch({ type: 'cancelSketch' });
     },
 
+    notify,
+
     dismissNotice(id) {
       store.setState((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) }));
     },
   };
 
-  return {
-    store,
-    actions,
-    onModelView(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  return { store, actions };
 }
 
 /** The edit that applies a draft. */
@@ -807,11 +803,23 @@ function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
 
 /**
  * The previewed feature in the part of a preview: the feature with the draft's target name, or, for a new feature,
- * the one at the position it was inserted.
+ * the one inserted (see `insertedFeature`).
  */
 function previewedFeature(draft: FeatureDraft, part: Revived<PartView>): Revived<FeatureView> | null {
   if (draft.target !== null) {
     return part.features.find((feature) => feature.name === draft.target) ?? null;
   }
-  return part.features[draft.insertAt] ?? null;
+  return insertedFeature(part);
+}
+
+/**
+ * The feature an insert made, in the part the kernel answered the insert with (applied or previewed): the kernel
+ * inserts a new feature at the rollback marker and moves the marker behind it, so it is the feature just before the
+ * marker. The kernel decides this, not the UI: the position the marker had when the page opened does not count.
+ *
+ * # Preconditions
+ * `part` is the kernel's answer to an insert.
+ */
+function insertedFeature(part: Revived<PartView>): Revived<FeatureView> | null {
+  return part.features[part.rollback - 1] ?? null;
 }

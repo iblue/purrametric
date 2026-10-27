@@ -62,9 +62,9 @@ function kernel(capture: boolean) {
 
 /**
  * A started application on `kernel`, with the `autosave` in its storage, and its bug reports on a server that records
- * the reports or refuses them.
+ * the reports or fails on them with `failure`.
  */
-async function setup(capture = true, refuse = false, autosave: string | null = null) {
+async function setup(capture = true, failure: Error | null = null, autosave: string | null = null) {
   const app = createApp({
     transport: new ScriptedTransport(kernel(capture)),
     storage: { load: () => autosave, save: () => true },
@@ -78,7 +78,7 @@ async function setup(capture = true, refuse = false, autosave: string | null = n
     client: {
       report: (report) => {
         sent.push(report);
-        return refuse ? Promise.reject(new DebugServerError('disk full')) : Promise.resolve('bug-reports/r');
+        return failure ? Promise.reject(failure) : Promise.resolve('bug-reports/r');
       },
     },
   });
@@ -118,7 +118,7 @@ describe('createBugReporter', () => {
   });
 
   it('adds the autosaved part that did not open', async () => {
-    const { reporter, sent } = await setup(true, false, 'broken');
+    const { reporter, sent } = await setup(true, null, 'broken');
     await reporter.actions.report('the part is gone');
     expect(sent[0]).toMatchObject({ part: 'P', unopened: 'broken' });
   });
@@ -155,8 +155,17 @@ describe('createBugReporter', () => {
     await uncaptured.reporter.actions.report('x');
     expect(uncaptured.reporter.store.getState()).toMatchObject({ status: 'idle', error: { kind: 'uncaptured' } });
     expect(uncaptured.sent).toEqual([]);
-    const refused = await setup(true, true);
+    const refused = await setup(true, new DebugServerError('disk full'));
     await refused.reporter.actions.report('x');
     expect(refused.reporter.store.getState().error).toEqual({ kind: 'server', detail: 'disk full' });
+  });
+
+  it('ends the writing when a bug goes on, so that the next report is written', async () => {
+    const bug = new Error('a bug of the client');
+    const { reporter, sent } = await setup(true, bug);
+    await expect(reporter.actions.report('x')).rejects.toBe(bug);
+    expect(reporter.store.getState()).toMatchObject({ status: 'idle', error: null });
+    await expect(reporter.actions.report('y')).rejects.toBe(bug);
+    expect(sent.map((report) => report.note)).toEqual(['x', 'y']);
   });
 });

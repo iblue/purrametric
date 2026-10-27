@@ -1,13 +1,15 @@
-// The public interface of the viewer: what the UI may ask of the 3D view. The viewer draws the model views the kernel
-// sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it knows nothing of React,
-// the store or the kernel's requests.
+// The public interface of the viewer: what the UI may ask of the 3D view, and the helpers with which the UI draws on
+// the overlay in the marks and colours of the view (pure functions and constants, without WebGL). The viewer draws the
+// model views the kernel sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it
+// knows nothing of React, the store or the kernel's requests. The UI imports only this module; the implementation
+// (`createViewer`) is injected.
 import type {
   BasePlane,
   BasePlaneView,
   DebugObject,
   DebugValue,
   FrameView,
-  ModelView,
+  ModelViews,
   NameId,
   Revived,
   ViewKind,
@@ -20,6 +22,14 @@ export type Vec3 = readonly [number, number, number];
 export interface ScreenPoint {
   readonly x: number;
   readonly y: number;
+}
+
+/** The shape of an arrowhead on the screen, in CSS pixels. */
+export interface ArrowHeadShape {
+  /** How far its base lies back from the tip along the shaft. */
+  readonly length: number;
+  /** Half its width at the base. */
+  readonly halfWidth: number;
 }
 
 /** The kinds of named objects of the model the viewer can pick. */
@@ -50,9 +60,9 @@ export interface BasePlaneHit {
 
 /**
  * How a debug value is drawn. `free`: over everything, its triangles translucent also behind the model, for values in
- * the middle of a body or away from it (what a debugger draws). `onModel`: on the model's faces, as its edges are, hidden
- * where a face lies in front, its lines thin, its points as dots and its triangles not filled, for the mesh of an object
- * of the model itself, whose own faces show where it lies (what an inspector draws).
+ * the middle of a body or away from it (what a debugger draws). `onModel`: on the model's faces, as its edges are,
+ * hidden where a face lies in front, its lines thin, its points as dots and its triangles not filled, for the mesh of
+ * an object of the model itself, whose own faces show where it lies (what an inspector draws).
  */
 export type DebugPlacement = 'free' | 'onModel';
 
@@ -89,14 +99,6 @@ export interface EmphasisSet {
   readonly basePlanes?: readonly BasePlane[];
 }
 
-/** How the views of the different kinds are shown together. */
-export interface ViewVisibility {
-  /** The view drawn shaded and pickable. */
-  readonly active: ViewKind;
-  /** A view drawn as a translucent ghost behind the active one (e.g. the base of an open feature), or none. */
-  readonly ghost: ViewKind | null;
-}
-
 /** The labels of the axes x, y and z, in this order. */
 export type AxisLabels = readonly [string, string, string];
 
@@ -112,22 +114,28 @@ export interface OverlayContext {
    * `frame` if one is given (e.g. a sketch's own coordinates), else in world coordinates.
    */
   project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
-  /** The size of one CSS pixel in world units (and in those of a frame, which keeps lengths), for marks of a size on the screen. */
+  /**
+   * The size of one CSS pixel in world units (and in those of a frame, which keeps lengths), for marks of a size on the
+   * screen.
+   */
   readonly pixel: number;
 }
 
 /** The 3D view. One instance per canvas. */
 export interface Viewer {
-  /** Applies a change of the model view of one kind. */
-  applyModelView(view: Revived<ModelView>): void;
-  /** Chooses which views are shown. */
-  setVisibility(visibility: ViewVisibility): void;
+  /**
+   * Shows the model views as the store composed them from the kernel's changes. A face whose mesh is the one shown
+   * keeps what the viewer derived from it; the same views again change nothing.
+   */
+  setModelViews(views: ModelViews): void;
+  /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
+  setActiveView(kind: ViewKind): void;
   /** Shows or hides the origin of the world. Shown until hidden. */
   setOriginShown(shown: boolean): void;
   /** Labels the axes of the triad in the corner of the view, in the UI's language. Unlabelled until labelled. */
   setAxisLabels(labels: AxisLabels): void;
   /**
-   * Shows or hides the model (the active and the ghost view), e.g. so that the debug values are seen without the part;
+   * Shows or hides the model (the active view), e.g. so that the debug values are seen without the part;
    * base planes and debug values stay. Shown until hidden.
    */
   setModelShown(shown: boolean): void;
@@ -185,9 +193,9 @@ export interface Viewer {
 }
 
 /**
- * Where the camera looks from, as a plain value: e.g. to keep the view across a reload of the page. The orientation is a
- * unit quaternion (x, y, z, w) from world axes to the camera's right, up and back directions; `target` is the point in
- * the middle of the view; `height` the world height the view shows, in millimetres.
+ * Where the camera looks from, as a plain value: e.g. to keep the view across a reload of the page. The orientation is
+ * a unit quaternion (x, y, z, w) from world axes to the camera's right, up and back directions; `target` is the point
+ * in the middle of the view; `height` the world height the view shows, in millimetres.
  */
 export interface CameraState {
   readonly orientation: readonly [number, number, number, number];
@@ -205,3 +213,7 @@ export interface ViewerCanvases {
 
 /** Creates the viewer on its canvases. Implemented by the viewer package. */
 export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
+
+export { fillArrowHead, originAxisEnd, paintOriginMark } from './marks';
+export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
+export { debugCssColor, emphasisCssColor, ORIGIN_AXIS_PIXELS, ORIGIN_COLOR } from './render/palette';

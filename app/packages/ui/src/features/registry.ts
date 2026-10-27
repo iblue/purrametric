@@ -1,11 +1,22 @@
 // The registry of features: one module per kind. Everything that handles a feature of any kind goes through
-// `withFeature`, which pairs the parameters with the module of their kind.
-import type { NameId } from '@purrametric/protocol';
-import type { Spec, SpecNames } from '@purrametric/store';
+// `withFeature`, which pairs the parameters with the module of their kind, or through the lists and questions here,
+// which collect what the modules declare: their commands, where they are placed, how an existing one opens.
+import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
+import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
+import type { StoreApi } from 'zustand/vanilla';
 
+import { type Command, SEPARATOR } from '../commands/command';
+import type { UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
-import { type FeatureKind, type FeatureModule, itemName, type SpecOf } from './feature-module';
+import {
+  type FeatureKind,
+  type FeatureModule,
+  itemName,
+  openPage,
+  type PickedObject,
+  type SpecOf,
+} from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 
@@ -59,3 +70,93 @@ export const SPEC_NAMES: SpecNames = {
       module.fields(typed).reduce((renamed, field) => field.renamed(renamed, rename), typed),
     ),
 };
+
+/** A module of any kind. */
+type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];
+
+/** The modules in the order the command toolbar and the menus list their commands. */
+const MODULES: readonly AnyFeatureModule[] = [FEATURES.sketch, FEATURES.extrude, FEATURES.boolean, FEATURES.fillet];
+
+/** The commands of every feature. */
+export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);
+
+/** The commands of the Features tab of the command toolbar: each feature's group, separated. */
+export const FEATURE_TOOLBAR: readonly string[] = MODULES.flatMap((module, i) =>
+  i === 0 ? module.toolbar : [SEPARATOR, ...module.toolbar],
+);
+
+/** The commands the features add to the context menu of a feature in the tree. */
+export const FEATURE_TREE_MENU: readonly string[] = MODULES.flatMap((module) => module.treeMenu);
+
+/**
+ * The commands that start a feature placed on `on`, e.g. a sketch on a base plane or a planar face, in the order of
+ * the modules; none if no feature is placed on it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function placementCommands(state: AppState, on: PickedObject): readonly string[] {
+  return MODULES.flatMap((module) =>
+    module.placement !== null && module.placement.spec(state, on) !== null ? [module.placement.command] : [],
+  );
+}
+
+/**
+ * Opens the page of a feature of any kind: a new one (`target` none) or an existing one (see `openPage`).
+ *
+ * # Preconditions
+ * No page or sketch is open.
+ */
+export function openFeaturePage(app: App, ui: StoreApi<UiState>, spec: Spec, target: NameId | null): void {
+  withFeature(spec, (module, typed) => openPage(app, ui, module, typed, target));
+}
+
+/**
+ * Opens the page of the first feature placed on `on` (e.g. a new sketch on a base plane double-clicked in the tree);
+ * nothing if no feature is placed on it.
+ *
+ * # Preconditions
+ * No page or sketch is open.
+ */
+export function openPlacedOn(app: App, ui: StoreApi<UiState>, on: PickedObject): void {
+  const state = app.store.getState();
+  for (const module of MODULES) {
+    const spec = module.placement?.spec(state, on) ?? null;
+    if (spec !== null) {
+      openFeaturePage(app, ui, spec, null);
+      return;
+    }
+  }
+}
+
+/**
+ * Opens an existing feature for editing as its module says (e.g. a sketch in the sketcher), else on its page.
+ *
+ * # Preconditions
+ * No page or sketch is open.
+ */
+export function openFeature(app: App, ui: StoreApi<UiState>, feature: Revived<FeatureView>): void {
+  withFeature(feature.spec, (module, spec) => {
+    if (module.open === null) {
+      openPage(app, ui, module, spec, feature.name);
+    } else {
+      module.open(app, ui, feature.name);
+    }
+  });
+}
+
+/**
+ * The base planes among the objects of the fields of a draft, e.g. the plane a new sketch is placed on, so that the 3D
+ * view shows them as selected.
+ *
+ * # Preconditions
+ * None.
+ */
+export function fieldBasePlanes(spec: Spec): readonly BasePlane[] {
+  return withFeature(spec, (module, typed) =>
+    module
+      .fields(typed)
+      .flatMap((field) => field.items(typed))
+      .flatMap((item) => (item.kind === 'basePlane' ? [item.plane] : [])),
+  );
+}

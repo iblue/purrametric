@@ -1,16 +1,16 @@
 // The feature tree: the part, its bodies, the base planes and the features in the order of regeneration, with the
 // rollback bar between them. A feature shows its status (failed with the reason as tooltip, not computed, suppressed,
-// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The rollback bar
-// can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering an object
-// anywhere lights up the rows of the features that made it and of the body it belongs to.
+// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The
+// rollback bar can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering
+// an object anywhere lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { useMemo, useState } from 'react';
 
 import { FEATURE_MENU } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
-import { FEATURES } from '../features/registry';
-import { openFeaturePage, pickIntoDraft } from '../features/pages';
+import { FEATURES, openFeature, openPlacedOn } from '../features/registry';
+import { pickIntoDraft } from '../features/pages';
 import { errorText } from '../i18n/errors';
 import { Icon, type IconName } from '../icons';
 
@@ -111,7 +111,7 @@ export function FeatureTree() {
 
   const basePlane = (plane: BasePlane) => {
     if (modeKind === 'editFeature') {
-      pickIntoDraft(app, ui, { kind: 'basePlane', plane, point: [0, 0, 0] });
+      pickIntoDraft(app, ui, { kind: 'basePlane', plane });
     }
   };
 
@@ -186,7 +186,7 @@ export function FeatureTree() {
           onPointerLeave={() => ui.setState({ hoverPlane: null })}
           onDoubleClick={() => {
             if (modeKind === 'model') {
-              openFeaturePage(app, ui, { type: 'sketch', placement: { type: 'base', plane }, flip: false }, null);
+              openPlacedOn(app, ui, { kind: 'basePlane', plane });
             }
           }}
         />
@@ -212,14 +212,8 @@ export function FeatureTree() {
               error={failed}
               onClick={(toggle) => select(feature.name, toggle)}
               onDoubleClick={() => {
-                if (modeKind !== 'model') {
-                  return;
-                }
-                if (feature.spec.type === 'sketch') {
-                  ui.setState({ sketchTool: 'select' });
-                  void app.actions.openSketch(feature.name);
-                } else {
-                  openFeaturePage(app, ui, feature.spec, feature.name);
+                if (modeKind === 'model') {
+                  openFeature(app, ui, feature);
                 }
               }}
               onMenu={(at) => {

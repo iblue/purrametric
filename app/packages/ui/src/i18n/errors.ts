@@ -4,16 +4,16 @@
 import { PROTOCOL_VERSION, type NameId, type Revived, type ErrorView, type RequestError } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
-import { isMessageKey, type Locale, type MessageParams, translate } from './i18n';
+import { isMessageKey, listText, type Locale, type MessageParams, translate } from './i18n';
 
 /** The text of a name, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
 
 /** The parameters an error's data fill. */
-function errorParams(error: Revived<ErrorView>, nameOf: NameTextOf): MessageParams {
+function errorParams(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageParams {
   const params: Record<string, string | number> = {
     code: error.code,
-    objects: error.objects.map(nameOf).join(', '),
+    objects: listText(locale, error.objects.map(nameOf)),
   };
   error.objects.forEach((name, i) => {
     params[`o${i}`] = nameOf(name);
@@ -32,7 +32,7 @@ function errorParams(error: Revived<ErrorView>, nameOf: NameTextOf): MessagePara
  */
 export function errorText(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): string {
   const key = `error.${error.code}`;
-  const params = errorParams(error, nameOf);
+  const params = errorParams(locale, error, nameOf);
   return isMessageKey(key) ? translate(locale, key, params) : translate(locale, 'error.unknownCode', params);
 }
 
@@ -91,5 +91,7 @@ export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameT
       return translate(locale, 'notice.unavailable');
     case 'opened':
       return translate(locale, 'notice.opened');
+    case 'fileUnreadable':
+      return translate(locale, 'notice.fileUnreadable');
   }
 }

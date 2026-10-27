@@ -15,7 +15,7 @@ import {
   debugPolyline,
   debugQuad,
   debugValue,
-  modelView,
+  composedView,
   squareSketch,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
@@ -37,9 +37,9 @@ function screen(pose: CameraPose, p: Vec3): ScreenPoint {
   return new ScreenProjection(pose, VIEWPORT).point(p);
 }
 
-function geometryOf(change: Parameters<typeof modelView>[0]): ViewGeometry {
+function geometryOf(change: Parameters<typeof composedView>[0]): ViewGeometry {
   const view = new ViewState();
-  view.apply(modelView(change));
+  view.set(composedView(change));
   return assembleViewGeometry(view);
 }
 

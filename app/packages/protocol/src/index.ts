@@ -1,4 +1,5 @@
 // The messages between the UI and the kernel: the types and constants generated from the Rust crates pm-protocol and
 // pm-server (the functions that draw values for the debugger), and the envelope.
 export * from './generated';
-export { BUFFER_ALIGNMENT, decodeEnvelope, EnvelopeError, type Revived } from './envelope';
+export { BUFFER_ALIGNMENT, decodeEnvelope, encodeEnvelope, EnvelopeError, type Revived } from './envelope';
+export { type ComposedView, composeView, EMPTY_VIEW, EMPTY_VIEWS, type ModelViews, VIEW_KINDS } from './model-views';

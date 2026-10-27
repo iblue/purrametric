@@ -45,7 +45,12 @@ function addressOf(variable: NamedVariable): string {
   return pointee(variable.type).pointer ? variable.expression : `&${variable.expression}`;
 }
 
-/** Whether a type is an ID, whose object is drawn in a world (see `DEBUG_OBJECT_RENDERERS`). */
+/**
+ * Whether a type is an ID, whose object is drawn in a world (see `DEBUG_OBJECT_RENDERERS`).
+ *
+ * # Preconditions
+ * `type` is a type as the debugger names it; a pointer or a reference to an ID counts as the ID.
+ */
 export function isIdType(type: string): boolean {
   return DEBUG_OBJECT_RENDERERS[pointee(type).base] !== undefined;
 }
@@ -87,7 +92,12 @@ export function drawingKey(type: string, expression: string | null, value: strin
   return expression !== null && DEBUG_RENDERERS[pointee(type).base] !== undefined ? expression : null;
 }
 
-/** The first variable among `variables` that is a world or a pointer or reference to one, or none. */
+/**
+ * The first variable among `variables` that is a world or a pointer or reference to one, or none.
+ *
+ * # Preconditions
+ * The types are as the debugger names them.
+ */
 export function worldAmong(variables: readonly NamedVariable[]): NamedVariable | null {
   return variables.find((v) => pointee(v.type).base === WORLD_TYPE) ?? null;
 }

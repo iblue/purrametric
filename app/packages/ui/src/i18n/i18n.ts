@@ -57,6 +57,16 @@ export function formatNumber(locale: Locale, value: number): string {
 }
 
 /**
+ * A list of texts as the language writes it, e.g. `A, B and C`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function listText(locale: Locale, items: readonly string[]): string {
+  return new Intl.ListFormat(locale, { type: 'conjunction' }).format(items);
+}
+
+/**
  * The text of a key in a language, with its parameters replaced. A parameter without a value stays as written, so
  * that a missing value shows instead of vanishing.
  *

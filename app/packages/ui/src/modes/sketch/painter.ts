@@ -1,14 +1,20 @@
-// Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the labels
-// of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the screen, so the painter records the
-// projected sketch as the screen index that hit tests and snapping use.
+// Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the
+// labels of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the
+// screen, so the painter records the projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { ORIGIN_AXIS_PIXELS, ORIGIN_COLOR, originAxisEnd, paintOriginMark } from '@purrametric/viewer';
+import {
+  emphasisCssColor,
+  ORIGIN_AXIS_PIXELS,
+  ORIGIN_COLOR,
+  originAxisEnd,
+  paintOriginMark,
+} from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
-import type { ViewConstraint } from './sketch-model';
+import { constrainedNames, type ViewConstraint } from './sketch-model';
 import type {
   ScreenCurve,
   ScreenIndex,
@@ -23,14 +29,15 @@ import type { PreviewArc, ToolPreview } from './tools';
 /**
  * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
  * model (it follows the model and is defined by it). There is no colour of conflict: the kernel refuses contradicting
- * constraints, so a sketch never has any.
+ * constraints, so a sketch never has any. Hover and selection take the colours of emphasis of the 3D view, so that an
+ * object shows them alike in the sketch and in the model.
  */
 export const SKETCH_COLORS = {
   under: '#1d5fd1',
   full: '#111418',
   derived: '#8a3fd1',
-  hover: '#ff8a00',
-  selected: '#00a2ff',
+  hover: emphasisCssColor('hover'),
+  selected: emphasisCssColor('selected'),
   preview: '#1d5fd1',
   inference: '#e0a100',
   region: 'rgba(29, 95, 209, 0.08)',
@@ -330,13 +337,6 @@ function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly S
     const y = spots.reduce((sum, spot) => sum + spot.y, 0) / spots.length;
     return { x: x + LABEL_OFFSET, y: y - LABEL_OFFSET };
   };
-}
-
-/** The names a constraint refers to: every field except its kind and its value. */
-function constrainedNames(constraint: ViewConstraint): readonly NameId[] {
-  return Object.entries(constraint)
-    .filter(([key, value]) => key !== 'type' && key !== 'value' && typeof value === 'number')
-    .map(([, value]) => Number(value));
 }
 
 /** Draws a label centred on a screen point and returns its box. */

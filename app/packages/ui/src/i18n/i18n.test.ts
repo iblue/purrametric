@@ -2,7 +2,16 @@ import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { errorText, noticeText, requestErrorText } from './errors';
-import { DICTIONARIES, formatNumber, isMessageKey, LOCALES, parametersOf, preferredLocale, translate } from './i18n';
+import {
+  DICTIONARIES,
+  formatNumber,
+  isMessageKey,
+  listText,
+  LOCALES,
+  parametersOf,
+  preferredLocale,
+  translate,
+} from './i18n';
 import { nameVocabulary } from './vocabulary';
 
 const ENGLISH = Object.keys(DICTIONARIES.en).toSorted();
@@ -120,5 +129,14 @@ describe('nameVocabulary', () => {
     expect(words.token('Extrude')).toBe(DICTIONARIES.de['token.Extrude']);
     expect(words.token('Hyperloft')).toBe('Hyperloft');
     expect(words.number(1000)).toBe('1000');
+  });
+});
+
+describe('listText', () => {
+  it('writes a list as the language does', () => {
+    expect(listText('de', ['A', 'B', 'C'])).toBe('A, B und C');
+    expect(listText('en', ['A', 'B'])).toBe('A and B');
+    expect(listText('en', ['A'])).toBe('A');
+    expect(listText('en', [])).toBe('');
   });
 });

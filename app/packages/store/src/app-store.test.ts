@@ -1,5 +1,6 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
+  EMPTY_VIEWS,
   type FeatureView,
   type ModelView,
   type NameNode,
@@ -11,11 +12,10 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG } from './app-store';
-import { viewChoice } from './selectors';
+import { activeView } from './selectors';
 import { named, resolveRef, SketchBatch } from './sketch-batch';
 import type { Held } from './held';
 import { REGION_NAMES } from './held.fixture';
-import { EMPTY_VIEWS } from './views';
 
 const FRAME = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } satisfies SketchView['frame'];
 const SKETCH_NAME = 10;
@@ -77,7 +77,9 @@ class FakeKernel {
         const names: NameNode[] = [
           { id: SKETCH_NAME, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
         ];
+        // As the kernel, at the rollback marker, which is at the end here.
         this.features = [
+          ...this.features,
           { name: SKETCH_NAME, spec: body.edit.spec, suppressed: false, hidden: false, status: { type: 'ok' } },
         ];
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
@@ -96,7 +98,11 @@ class FakeKernel {
         ];
         return {
           kind: 'ok',
-          body: { type: 'part', part: { ...this.part(), features }, views: [emptyView('Preview')] },
+          body: {
+            type: 'part',
+            part: { ...this.part(), features, rollback: features.length },
+            views: [emptyView('Preview')],
+          },
         };
       }
       case 'endPreview':
@@ -212,6 +218,15 @@ async function openNewSketch(app: App): Promise<void> {
 }
 
 describe('createApp', () => {
+  it('opens the sketch the kernel inserted, wherever the rollback marker was when the page opened', async () => {
+    const { app, kernel, transport } = await started();
+    app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
+    // A feature the store has not heard of yet comes before the marker, so the new sketch is inserted behind it.
+    kernel.features = [{ name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' } }];
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME }]);
+  });
+
   it('starts with a new part when nothing was autosaved', async () => {
     const { app, transport } = await started();
     expect(app.store.getState().connection.status).toBe('ready');
@@ -226,7 +241,7 @@ describe('createApp', () => {
     expect(app.store.getState().notices).toEqual([]);
   });
 
-  it('starts with a new part, tells the user and keeps the autosave when the autosaved part does not open', async () => {
+  it('starts with a new part, tells the user and keeps the autosave when it does not open', async () => {
     const kernel = new FakeKernel();
     kernel.opensParts = false;
     const { app, transport } = await started(kernel, 'broken');
@@ -257,13 +272,13 @@ describe('createApp', () => {
     expect(app.store.getState().inspection).toBeNull();
   });
 
-  it('passes the views of every reply to its listeners', async () => {
+  it('composes the views of every reply', async () => {
     const transport = new ScriptedTransport(new FakeKernel().answer);
     const app = createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES });
-    const kinds: string[] = [];
-    app.onModelView((view) => kinds.push(view.kind));
     await app.actions.start();
-    expect(kinds).toEqual(['Main']);
+    const { views } = app.store.getState();
+    expect(views.Main).not.toBe(EMPTY_VIEWS.Main);
+    expect(views.Preview).toBe(EMPTY_VIEWS.Preview);
   });
 
   it('keeps the names the kernel sends', async () => {
@@ -330,7 +345,7 @@ describe('createApp', () => {
   it('shows the base view while a sketch is open', async () => {
     const { app } = await started();
     await openNewSketch(app);
-    expect(viewChoice(app.store.getState().mode).active).toBe('Base');
+    expect(activeView(app.store.getState().mode)).toBe('Base');
     expect(app.store.getState().views.Base).not.toBe(EMPTY_VIEWS.Base);
   });
 
@@ -412,10 +427,10 @@ describe('createApp', () => {
       status: 'pending',
       previous: { status: 'shown', feature: { status: { type: 'failed' } } },
     });
-    expect(viewChoice(mode).active).toBe('Preview');
+    expect(activeView(mode)).toBe('Preview');
     transport.release();
     await settle();
-    expect(viewChoice(app.store.getState().mode).active).toBe('Preview');
+    expect(activeView(app.store.getState().mode)).toBe('Preview');
   });
 
   it('forgets the previous preview once the preview ended', async () => {
@@ -424,11 +439,11 @@ describe('createApp', () => {
     await settle();
     app.actions.updateDraft(extrusion(2), false);
     await settle();
-    expect(viewChoice(app.store.getState().mode).active).toBe('Main');
+    expect(activeView(app.store.getState().mode)).toBe('Main');
     app.actions.updateDraft(extrusion(3), true);
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.preview).toEqual({ status: 'pending', previous: null });
-    expect(viewChoice(mode).active).toBe('Main');
+    expect(activeView(mode)).toBe('Main');
   });
 
   it('ends the preview when the page is cancelled', async () => {
@@ -443,6 +458,23 @@ describe('createApp', () => {
     await app.actions.cancelFeature();
     expect(transport.requestsOf('endPreview')).toHaveLength(1);
     expect(app.store.getState().mode.kind).toBe('model');
+  });
+
+  it('neither previews nor applies a draft while it awaits a field, and keeps them when not given', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, true, ['end']);
+    await settle();
+    expect(transport.requestsOf('preview')).toEqual([]);
+    app.actions.updateDraft(extrusion(2), true);
+    await settle();
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({ awaiting: ['end'], preview: { status: 'none' } });
+    expect(await app.actions.commitFeature()).toBe(false);
+    expect(transport.requestsOf('edit')).toEqual([]);
+    app.actions.updateDraft(extrusion(3), true, []);
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(await app.actions.commitFeature()).toBe(true);
   });
 
   it('keeps the page open when the kernel refuses the edit', async () => {
@@ -525,6 +557,7 @@ describe('restore', () => {
         operation: { type: 'newBody' },
       },
       target: null,
+      awaiting: [],
       preview: false,
     },
     selection: [8],

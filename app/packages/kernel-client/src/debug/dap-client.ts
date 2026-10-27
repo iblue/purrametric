@@ -1,6 +1,6 @@
-// The client side of a debugger of the native kernel: requests of the Debug Adapter Protocol (DAP) with their responses,
-// and the debugger's events, over a channel to the debug bridge of the development server, which runs the kernel's
-// debug server under gdb. The client knows no channel of its own; the composition hands it one.
+// The client side of a debugger of the native kernel: requests of the Debug Adapter Protocol (DAP) with their
+// responses, and the debugger's events, over a channel to the debug bridge of the development server, which runs the
+// kernel's debug server under gdb. The client knows no channel of its own; the composition hands it one.
 import type { DebugProtocol } from '@vscode/debugprotocol';
 
 import { isEvent, isResponse, SESSION_REQUEST, type SessionBody } from './bridge-protocol';
@@ -13,7 +13,10 @@ export interface DapChannel {
   listen(listener: (message: DebugProtocol.ProtocolMessage) => void): () => void;
 }
 
-/** The requests the client sends: per command its arguments and the body of its response. */
+/**
+ * The requests the client sends: per command its arguments and the body of its response; `undefined` for a response
+ * without a body, which the protocol's types leave as `any`.
+ */
 export interface DapRequests {
   readonly [SESSION_REQUEST]: readonly [Record<string, never>, SessionBody];
   readonly threads: readonly [Record<string, never>, DebugProtocol.ThreadsResponse['body']];
@@ -25,10 +28,10 @@ export interface DapRequests {
     DebugProtocol.SetBreakpointsResponse['body'],
   ];
   readonly continue: readonly [DebugProtocol.ContinueArguments, DebugProtocol.ContinueResponse['body']];
-  readonly pause: readonly [DebugProtocol.PauseArguments, DebugProtocol.PauseResponse['body']];
-  readonly next: readonly [DebugProtocol.NextArguments, DebugProtocol.NextResponse['body']];
-  readonly stepIn: readonly [DebugProtocol.StepInArguments, DebugProtocol.StepInResponse['body']];
-  readonly stepOut: readonly [DebugProtocol.StepOutArguments, DebugProtocol.StepOutResponse['body']];
+  readonly pause: readonly [DebugProtocol.PauseArguments, undefined];
+  readonly next: readonly [DebugProtocol.NextArguments, undefined];
+  readonly stepIn: readonly [DebugProtocol.StepInArguments, undefined];
+  readonly stepOut: readonly [DebugProtocol.StepOutArguments, undefined];
   readonly evaluate: readonly [DebugProtocol.EvaluateArguments, DebugProtocol.EvaluateResponse['body']];
   readonly readMemory: readonly [DebugProtocol.ReadMemoryArguments, DebugProtocol.ReadMemoryResponse['body']];
 }
@@ -102,9 +105,12 @@ export class DapClient {
       this.pending.set(seq, {
         command,
         resolve: (response) => {
-          // The bridge answers each request with the response of its command, whose body has the type of DapRequests.
-          const body: DapRequests[C][1] = response.body;
-          resolve(body);
+          const body: unknown = response.body;
+          // The trust boundary of the debug adapter protocol: the bridge answers each request with the response of
+          // its command, whose body has the type `DapRequests` names for it. Validating every body at runtime would
+          // repeat the protocol's types as a second schema.
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+          resolve(body as DapRequests[C][1]);
         },
         reject,
       });

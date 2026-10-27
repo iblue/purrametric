@@ -1,7 +1,7 @@
 // The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
 // scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
 // per animation frame.
-import type { BasePlaneView, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlaneView, FrameView, ModelViews, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
   AxisLabels,
@@ -17,7 +17,6 @@ import type {
   Vec3,
   Viewer,
   ViewerCanvases,
-  ViewVisibility,
 } from './api';
 import { CameraAnimation } from './camera/camera-animation';
 import type { CameraPose, Viewport } from './camera/camera';
@@ -35,7 +34,6 @@ import {
   standardOrientation,
   zoomAt,
 } from './camera/camera';
-import { EMPHASIS_NONE } from './emphasis';
 import { worldToFrame } from './math/frame';
 import { pointOnRay, rayPlane } from './math/ray';
 import { Navigation } from './navigation';
@@ -131,8 +129,8 @@ class ViewerImpl implements Viewer {
     this.resize();
   }
 
-  applyModelView(view: Revived<ModelView>): void {
-    this.scene.applyModelView(view);
+  setModelViews(views: ModelViews): void {
+    this.scene.setModelViews(views);
     this.requestRender();
   }
 
@@ -151,8 +149,8 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
-  setVisibility(visibility: ViewVisibility): void {
-    this.scene.setVisibility(visibility);
+  setActiveView(kind: ViewKind): void {
+    this.scene.setActiveView(kind);
     this.requestRender();
   }
 
@@ -334,15 +332,15 @@ class ViewerImpl implements Viewer {
   }
 
   /** The GPU copy of a view, brought up to date; `emphasized` for the active view. */
-  private prepare(geometry: ViewGeometry, key: ViewKind, emphasized: boolean): ViewBuffers {
+  private prepare(geometry: ViewGeometry, key: ViewKind): ViewBuffers {
     let entry = this.buffers.get(key);
     if (entry === undefined) {
       entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null } };
       this.buffers.set(key, entry);
     }
     const { buffers, uploaded } = entry;
-    const emphasis = emphasized ? this.scene.emphasisRevision : null;
-    const codeOf = emphasized ? (name: number): number => this.scene.codeOfName(name) : (): number => EMPHASIS_NONE;
+    const emphasis = this.scene.emphasisRevision;
+    const codeOf = (name: number): number => this.scene.codeOfName(name);
     if (uploaded.geometry !== geometry) {
       buffers.upload(geometry, codeOf);
     } else if (uploaded.emphasis !== emphasis) {
@@ -394,17 +392,14 @@ class ViewerImpl implements Viewer {
       }
     }
     const reach = depthReach(pose, this.scene.sceneBounds());
-    const { active, ghost } = this.scene.visibility;
     const activeGeometry = this.scene.activeGeometry();
-    const ghostGeometry = this.scene.ghostGeometry();
     this.renderer.draw({
       pose,
       viewport: this.viewport,
       width: this.canvases.model.width,
       height: this.canvases.model.height,
       reach,
-      active: { buffers: this.prepare(activeGeometry, active, true), faceBounds: activeGeometry.faceBounds },
-      ghost: ghost === null || ghostGeometry === null ? null : this.prepare(ghostGeometry, ghost, false),
+      active: { buffers: this.prepare(activeGeometry, this.scene.activeView), faceBounds: activeGeometry.faceBounds },
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
     });

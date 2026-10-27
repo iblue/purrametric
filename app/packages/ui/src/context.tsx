@@ -95,34 +95,31 @@ export function useUi<T>(selector: (state: UiState) => T): T {
   return useStore(useUiContext().ui, selector);
 }
 
+/**
+ * The state of a store the build may lack (the debugger, the part tests, the bug reports), or none without it; the
+ * component renders again when it changes.
+ */
+function useOptionalState<S>(store: StoreApi<S> | null): S | null {
+  const subscribe = useCallback(
+    (listener: () => void) => (store === null ? () => undefined : store.subscribe(listener)),
+    [store],
+  );
+  return useSyncExternalStore(subscribe, () => store?.getState() ?? null);
+}
+
 /** The state of the debugger, or none without one; the component renders again when it changes. */
 export function useDebugState(): DebuggerState | null {
-  const debug = useUiContext().debugger;
-  const subscribe = useCallback(
-    (listener: () => void) => (debug === null ? () => undefined : debug.store.subscribe(listener)),
-    [debug],
-  );
-  return useSyncExternalStore(subscribe, () => debug?.store.getState() ?? null);
+  return useOptionalState(useUiContext().debugger?.store ?? null);
 }
 
 /** The state of the part tests, or none without them; the component renders again when it changes. */
 export function usePartTestsState(): PartTestsState | null {
-  const tests = useUiContext().partTests;
-  const subscribe = useCallback(
-    (listener: () => void) => (tests === null ? () => undefined : tests.store.subscribe(listener)),
-    [tests],
-  );
-  return useSyncExternalStore(subscribe, () => tests?.store.getState() ?? null);
+  return useOptionalState(useUiContext().partTests?.store ?? null);
 }
 
 /** The state of the bug reports, or none without them; the component renders again when it changes. */
 export function useBugReporterState(): BugReporterState | null {
-  const reporter = useUiContext().bugReporter;
-  const subscribe = useCallback(
-    (listener: () => void) => (reporter === null ? () => undefined : reporter.store.subscribe(listener)),
-    [reporter],
-  );
-  return useSyncExternalStore(subscribe, () => reporter?.store.getState() ?? null);
+  return useOptionalState(useUiContext().bugReporter?.store ?? null);
 }
 
 /** The translation into the chosen language. */

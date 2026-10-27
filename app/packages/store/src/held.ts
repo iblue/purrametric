@@ -16,6 +16,8 @@ export type HeldMode =
       readonly kind: 'editFeature';
       readonly spec: Spec;
       readonly target: NameId | null;
+      /** The selection fields the draft awaits (see `FeatureDraft.awaiting`). */
+      readonly awaiting: readonly string[];
       /** Whether the draft was previewed. */
       readonly preview: boolean;
     };

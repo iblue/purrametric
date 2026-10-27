@@ -1,4 +1,4 @@
-// GLSL of lines: every line of the view (edges, borders of base planes, the ghost's edges, sketch curves) as screen
+// GLSL of lines: every line of the view (edges, borders of base planes, debug values, sketch curves) as screen
 // space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their coverage of each
 // pixel, as a 2D canvas strokes a path with round caps and joins.
 import { EMPHASIS_LEVELS } from '../../emphasis';
@@ -27,8 +27,8 @@ export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
  * `aPosition` to `aSegmentEnd`, in device pixels, and hands the fragment shader its position relative to the segment.
  *
  * The depth is the segment's own, pulled towards the viewer by `uPull` (a share of the depth range), so that lines on
- * faces are drawn over them; with `uLayered` it is instead the emphasis code, for lines over everything, emphasized ones
- * on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen.
+ * faces are drawn over them; with `uLayered` it is instead the emphasis code, for lines over everything, emphasized
+ * ones on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen.
  */
 export const LINE_VERTEX = `${HEADER}
 ${ATTRIBUTES}

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, encodeEnvelope, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
 import { createBugReporter, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import type { PartTestResult } from '@purrametric/protocol';
+import { encodeEnvelope, type PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import type { Preferences } from '../ui-store';
 import { keepView, recallView } from '../view-memory';
 import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
@@ -84,20 +85,19 @@ describe('Shell', () => {
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 
-  it('opens the X-Ray on the Evaluate tab, which inspects the selected object until it closes', async () => {
-    const { app, transport } = renderShell();
+  it('inspects the selected object on the Debug tab, until the tab closes', async () => {
+    const { debug } = scriptedDebugger();
+    const { app, transport } = renderShell({ debugger: debug });
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
-    const xray = await screen.findByRole('button', { name: t('command.xray') });
-    fireEvent.click(xray);
-    expect(await screen.findByText(t('xray.fields'))).toBeDefined();
-    expect(screen.getByText(t('xray.hint'))).toBeDefined();
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));
+    expect(await screen.findByText(t('debug.inspector'))).toBeDefined();
+    expect(screen.getByText(t('debug.inspectHint'))).toBeDefined();
     act(() => app.actions.select([13]));
     expect(await screen.findByText('plane')).toBeDefined();
     expect(transport.requestsOf('inspect')).toEqual([{ type: 'inspect', object: 13 }]);
     expect(app.store.getState().inspection?.value.drawing.description).toBe('the tessellation of a face');
-    fireEvent.click(xray);
-    await waitFor(() => expect(screen.queryByText(t('xray.fields'))).toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.features') }));
+    await waitFor(() => expect(screen.queryByText(t('debug.inspector'))).toBeNull());
     expect(app.store.getState().inspection).toBeNull();
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
@@ -117,6 +117,18 @@ describe('Shell', () => {
     expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
     fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
     await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
+  });
+
+  it('starts a sketch on a base plane double-clicked in the tree', async () => {
+    const { app } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.doubleClick(await row(t('plane.Front')));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'base', plane: 'Front' },
+      flip: false,
+    });
   });
 
   it('suppresses a feature from its context menu', async () => {
@@ -153,6 +165,19 @@ describe('Shell', () => {
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
   });
 
+  it('takes a length on a feature page as an expression with units, as a dimension', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const length = await screen.findByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
+    fireEvent.change(length, { target: { value: '1in + 2' } });
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
+      extent: { type: 'oneSide', end: { type: 'blind', length: 27.4 } },
+    });
+    fireEvent.change(length, { target: { value: '1 apple' } });
+    expect(length.classList).toContain('invalid');
+  });
+
   it('changes the language', async () => {
     renderShell();
     await row(feature('Sketch', 1));
@@ -170,6 +195,17 @@ describe('Shell', () => {
     );
   });
 
+  it('opens a chosen part file, and says so when the file cannot be read', async () => {
+    const { environment, transport } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['opened file']));
+    environment.opened = { kind: 'unreadable' };
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    expect(await screen.findByText(t('notice.fileUnreadable'))).toBeDefined();
+    expect(transport.requestsOf('openPart')).toHaveLength(1);
+  });
+
   it('shows that no 3D view is available without a viewer', () => {
     renderShell();
     expect(screen.getByText(t('viewport.missing'))).toBeDefined();
@@ -181,7 +217,7 @@ describe('Viewport', () => {
     const viewer = new ViewerDouble();
     renderShell({ viewer });
     await row(feature('Sketch', 1));
-    expect(viewer.views).toEqual(['Main reset', 'Preview reset', 'Base reset', 'Main reset']);
+    await waitFor(() => expect([...(viewer.views.at(-1)?.Main.faces.keys() ?? [])]).toEqual([13, 15]));
     expect(viewer.calls).toContain('enableNavigation');
     expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'basePlane']);
   });
@@ -771,7 +807,7 @@ function withTests(reports: { tests: PartTestResult[] }[]) {
 }
 
 describe('Shell with part tests', () => {
-  it('shows the tests by directory as soon as they are shown, with their details, and opens the part of one', async () => {
+  it('shows the tests by directory as soon as shown, with their details, and opens the part of one', async () => {
     const { asked, transport } = withTests([
       { tests: [partTest('extrude/blind/box', 'unchanged'), partTest('sketch/x', 'failed')] },
     ]);
@@ -827,11 +863,14 @@ describe('Shell with part tests', () => {
 });
 
 /** A storage of this tab in memory. */
-function tabStorage() {
+function tabStorage(): Preferences {
   const items = new Map<string, string>();
   return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
+    read: (key) => items.get(key) ?? null,
+    write: (key, value) => {
+      items.set(key, value);
+      return true;
+    },
   };
 }
 
@@ -848,7 +887,6 @@ describe('Shell after a reload', () => {
       originShown: false,
       commandTab: 'features',
       debugColumn: 'debugger',
-      xrayOpen: false,
       activeField: 'regions',
       held: {
         mode: {
@@ -861,6 +899,7 @@ describe('Shell after a reload', () => {
             operation: { type: 'newBody' },
           },
           target: null,
+          awaiting: [],
           preview: true,
         },
         selection: [],
@@ -902,7 +941,6 @@ describe('Shell after a reload', () => {
       originShown: true,
       commandTab: 'sketch',
       debugColumn: 'debugger',
-      xrayOpen: false,
       activeField: null,
       held: {
         mode: { kind: 'sketch', feature: 10 },
@@ -916,6 +954,73 @@ describe('Shell after a reload', () => {
     expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10 }]);
     expect(viewer.calls).not.toContain('lookAt');
     expect(viewer.cameraState).toEqual(camera);
+  });
+  it('brings back the Debug tab in the model', async () => {
+    const memory = tabStorage();
+    keepView(memory, {
+      camera: null,
+      basePlanesShown: true,
+      originShown: true,
+      commandTab: 'debug',
+      debugColumn: 'debugger',
+      activeField: null,
+      held: null,
+    });
+    const { debug } = scriptedDebugger();
+    const { app } = renderShell({ viewer: new ViewerDouble(), memory, debugger: debug });
+    await waitFor(() => expect(app.store.getState().part).not.toBeNull());
+    expect(screen.getByRole('tab', { name: t('tab.debug') }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('brings back the Debug tab with the sketch that was open, and follows a sketch that closes', async () => {
+    const memory = tabStorage();
+    keepView(memory, {
+      camera: null,
+      basePlanesShown: true,
+      originShown: true,
+      commandTab: 'debug',
+      debugColumn: 'debugger',
+      activeField: null,
+      held: {
+        mode: { kind: 'sketch', feature: 10 },
+        selection: [],
+        nodes: [{ id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } }],
+      },
+    });
+    const { debug } = scriptedDebugger();
+    const { app } = renderShell({ viewer: new ViewerDouble(), memory, debugger: debug });
+    await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
+    expect(screen.getByRole('tab', { name: t('tab.debug') }).getAttribute('aria-selected')).toBe('true');
+    await act(() => app.actions.finishSketch());
+    expect(screen.getByRole('tab', { name: t('tab.features') }).getAttribute('aria-selected')).toBe('true');
+  });
+  it('awaits the vertex of an extent up to a vertex: no OK, no preview, and the choice survives a reload', async () => {
+    const memory = tabStorage();
+    const first = renderShell({ viewer: new ViewerDouble(), memory });
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const extent = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    fireEvent.change(extent, { target: { value: 'upToVertex' } });
+    expect(await screen.findByText(t('extrude.vertexHint'))).toBeDefined();
+    const oks = screen.getAllByRole('button', { name: t('common.ok') });
+    expect(oks.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
+    const { mode } = first.app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      awaiting: ['end'],
+      spec: { extent: { type: 'oneSide', end: { type: 'blind' } } },
+      preview: { status: 'none' },
+    });
+    expect(await act(() => first.app.actions.commitFeature())).toBe(false);
+    expect(first.transport.requestsOf('edit')).toEqual([]);
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    cleanup();
+    const second = renderShell({ viewer: new ViewerDouble(), memory });
+    await waitFor(() => expect(second.app.store.getState().mode.kind).toBe('editFeature'));
+    const shown = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    expect(shown instanceof HTMLSelectElement && shown.value).toBe('upToVertex');
+    expect(second.transport.requestsOf('preview')).toEqual([]);
   });
 });
 

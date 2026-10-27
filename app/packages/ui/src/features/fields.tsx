@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import { evaluateExpression } from './expression';
 import type { FeatureKind, PickedItem, SelectionField, SpecOf } from './feature-module';
 
 /** Properties of a section. */
@@ -33,35 +34,25 @@ export function Section({ title, icon, children }: SectionProps) {
   );
 }
 
-/** The units a number field shows. */
-export type FieldUnit = 'mm' | 'degree';
-
-/** Properties of a number field. */
-export interface NumberFieldProps {
+/** Properties of a length field. */
+export interface LengthFieldProps {
   readonly label: MessageKey;
+  /** The length in millimetres. */
   readonly value: number;
-  readonly unit: FieldUnit;
-  /** Called with every valid value the user types: a finite number greater than 0. */
+  /** Called with every valid value the user types: a length greater than 0, in millimetres. */
   readonly change: (value: number) => void;
 }
 
-/**
- * Reads a number as the user typed it, with a point or a comma as the decimal separator.
- *
- * # Errors
- * Returns none for anything but a finite number.
- */
-export function parseNumber(text: string): number | null {
-  const normalized = text.trim().replace(',', '.');
-  if (normalized === '') {
-    return null;
-  }
-  const value = Number(normalized);
-  return Number.isFinite(value) ? value : null;
+/** The length the user typed, in millimetres: a number or an expression with units, as for a dimension. */
+function enteredLength(text: string): number | null {
+  return evaluateExpression(text, 'length');
 }
 
-/** A positive number with its unit; an invalid entry is marked and not passed on. */
-export function NumberField({ label, value, unit, change }: NumberFieldProps) {
+/**
+ * A positive length in millimetres. The user types a number or an expression with units, as for a dimension (see
+ * `evaluateExpression`); an invalid entry is marked and not passed on.
+ */
+export function LengthField({ label, value, change }: LengthFieldProps) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
   const [text, setText] = useState(() => formatNumber(locale, value));
@@ -69,11 +60,11 @@ export function NumberField({ label, value, unit, change }: NumberFieldProps) {
   if (shown !== value) {
     // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
     setShown(value);
-    if (parseNumber(text) !== value) {
+    if (enteredLength(text) !== value) {
       setText(formatNumber(locale, value));
     }
   }
-  const parsed = parseNumber(text);
+  const parsed = enteredLength(text);
   const valid = parsed !== null && parsed > 0;
   return (
     <label className="pm-row">
@@ -85,13 +76,13 @@ export function NumberField({ label, value, unit, change }: NumberFieldProps) {
           value={text}
           onChange={(event) => {
             setText(event.target.value);
-            const next = parseNumber(event.target.value);
+            const next = enteredLength(event.target.value);
             if (next !== null && next > 0) {
               change(next);
             }
           }}
         />
-        <span className="pm-unit">{t(unit === 'mm' ? 'unit.mm' : 'unit.degree')}</span>
+        <span className="pm-unit">{t('unit.mm')}</span>
       </span>
     </label>
   );

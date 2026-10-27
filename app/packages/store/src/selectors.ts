@@ -1,14 +1,8 @@
 // Questions the UI asks of the state, answered from what the kernel reported, without any geometry.
-import type { NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
+import type { FeatureView, NameId, Revived, SketchView, ViewKind } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
-
-/** Which views the 3D view shows: one active, and one as a ghost behind it, or none. */
-export interface ViewChoice {
-  readonly active: ViewKind;
-  readonly ghost: ViewKind | null;
-}
 
 /**
  * The answer to a draft's preview that the page shows: the current one, or while a new preview is pending, the
@@ -30,21 +24,21 @@ export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
 }
 
 /**
- * The views to show in a mode: the preview while the page shows one the kernel made of the draft (also while the
- * next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
+ * The view the 3D view shows in a mode: the preview while the page shows one the kernel made of the draft (also while
+ * the next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
  * sketch opens) while a sketch is open, the applied part otherwise.
  *
  * # Preconditions
  * None.
  */
-export function viewChoice(mode: Mode): ViewChoice {
+export function activeView(mode: Mode): ViewKind {
   if (mode.kind === 'editFeature' && shownAnswer(mode.draft.preview)?.status === 'shown') {
-    return { active: 'Preview', ghost: null };
+    return 'Preview';
   }
   if (mode.kind === 'sketch') {
-    return { active: 'Base', ghost: null };
+    return 'Base';
   }
-  return { active: 'Main', ghost: null };
+  return 'Main';
 }
 
 /** How far the constraints determine the open sketch. */
@@ -70,6 +64,28 @@ export function sketchStatus(sketch: Revived<SketchView>): SketchStatus {
  */
 export function bodyNames(state: AppState): readonly NameId[] {
   return state.views.Main.bodies.map((body) => body.name);
+}
+
+/** A feature of the part with its position in the feature list. */
+export interface PlacedFeature {
+  readonly feature: Revived<FeatureView>;
+  readonly index: number;
+}
+
+/**
+ * The selected feature with its position, if exactly one object is selected and it is a feature of the part.
+ *
+ * # Cost
+ * O(features).
+ */
+export function selectedFeature(state: AppState): PlacedFeature | null {
+  const [name] = state.selection;
+  if (state.selection.length !== 1 || name === undefined || !state.part) {
+    return null;
+  }
+  const index = state.part.features.findIndex((feature) => feature.name === name);
+  const feature = state.part.features[index];
+  return feature ? { feature, index } : null;
 }
 
 /** Whether the kernel can take requests and the part is there. */

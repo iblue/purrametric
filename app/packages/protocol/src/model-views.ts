@@ -1,0 +1,68 @@
+// The model views composed from the changes the kernel sends. The kernel sends each view as a change against the one
+// it sent last for the same kind; the composition here is the only one, so that the store holds the whole views and a
+// renderer that starts later (or restarts) takes them as they are.
+//
+// Ownership of the meshes: the composition copies every face mesh that arrives, so that the received envelope, which
+// holds the meshes of all faces of its change, is freed once the next change replaces its bodies and sketches (which
+// the kernel always sends complete, so that they hold only the newest envelope). Nothing else copies a mesh.
+import type { BodyView, FaceMesh, MeshEdge, ModelView, NameId, SketchDisplay, ViewKind } from './generated';
+import type { Revived } from './envelope';
+
+/** One view, composed from all changes so far. A view never changes: a change makes a new one. */
+export interface ComposedView {
+  readonly bodies: readonly Revived<BodyView>[];
+  /** The mesh of every face, by the face's name, in the order the faces first arrived. */
+  readonly faces: ReadonlyMap<NameId, Revived<FaceMesh>>;
+  readonly sketches: readonly Revived<SketchDisplay>[];
+}
+
+/** The views of all kinds. */
+export type ModelViews = Readonly<Record<ViewKind, ComposedView>>;
+
+/** The view kinds, in a fixed order. */
+export const VIEW_KINDS: readonly ViewKind[] = ['Main', 'Preview', 'Base'];
+
+/** A view with nothing in it. */
+export const EMPTY_VIEW: ComposedView = { bodies: [], faces: new Map(), sketches: [] };
+
+/** The views before the kernel sent any. */
+export const EMPTY_VIEWS: ModelViews = { Main: EMPTY_VIEW, Preview: EMPTY_VIEW, Base: EMPTY_VIEW };
+
+/**
+ * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds
+ * copies of the changed ones or replaces them by those (a replaced face keeps its place in the order), and takes
+ * bodies and sketches as they are (the kernel always sends them complete).
+ *
+ * # Preconditions
+ * `change` refers to the view the kernel sent last for its kind, which `view` is.
+ *
+ * # Cost
+ * O(faces of the view) for the copy of the map, plus O(size of the changed meshes) for their copies.
+ */
+export function composeView(view: ComposedView, change: Revived<ModelView>): ComposedView {
+  const faces = new Map(change.reset ? [] : view.faces);
+  for (const face of change.removedFaces) {
+    faces.delete(face);
+  }
+  for (const mesh of change.faces) {
+    faces.set(mesh.face, copiedMesh(mesh));
+  }
+  return { bodies: change.bodies, faces, sketches: change.sketches };
+}
+
+/** A face mesh whose arrays are copies, so that it holds nothing of the envelope it came in. */
+function copiedMesh(mesh: Revived<FaceMesh>): Revived<FaceMesh> {
+  return {
+    ...mesh,
+    positions: mesh.positions.slice(),
+    normals: mesh.normals.slice(),
+    sideNormals: mesh.sideNormals.slice(),
+    triangles: mesh.triangles.slice(),
+    edges: mesh.edges.map((edge): Revived<MeshEdge> => ({
+      ...edge,
+      indices: edge.indices.slice(),
+      tangents: edge.tangents.slice(),
+      curvatures: edge.curvatures.slice(),
+    })),
+  };
+}

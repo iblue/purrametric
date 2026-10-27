@@ -1,5 +1,6 @@
 // The title bar: the brand, the file and history commands, the language and the request log.
-import { SEPARATOR, TITLE_COMMANDS } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { TITLE_COMMANDS } from '../commands/registry';
 import { useUiContext } from '../context';
 import catUrl from '../assets/cat.svg';
 import wordmarkUrl from '../assets/wordmark.svg';
@@ -47,11 +48,8 @@ export function TitleBar({ preferences }: TitleBarProps) {
           const locale = LOCALES.find((candidate) => candidate === event.target.value);
           if (locale) {
             ui.setState({ locale });
-            try {
-              preferences?.setItem(LOCALE_KEY, locale);
-            } catch {
-              // A disabled storage keeps the language for this page only.
-            }
+            // A storage that refuses it keeps the language for this page only.
+            preferences?.write(LOCALE_KEY, locale);
           }
         }}
       >

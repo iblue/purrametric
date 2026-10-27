@@ -1,9 +1,10 @@
 // The client of the debug endpoints of the development server: runs and approves the part tests, keeps a part as a new
-// test, loads the part of a test and writes bug reports. The development server runs the kernel's test runner
-// natively, whatever transport the page uses for its kernel.
+// test, loads the part of a test, writes bug reports and loads the kernel's sources for the debugger. The development
+// server runs the kernel's test runner natively, whatever transport the page uses for its kernel.
 import type { PartTestReport } from '@purrametric/protocol';
 
 import type { Fetch } from '../http-transport';
+import { SOURCE_PARAMETER, SOURCE_PATH } from './bridge-protocol';
 import {
   type ApproveRequest,
   BUG_REPORT_PATH,
@@ -20,6 +21,12 @@ import {
 export class DebugServerError extends Error {
   readonly detail: string;
 
+  /**
+   * Creates the error with the server's answer, or why it gave none.
+   *
+   * # Preconditions
+   * None.
+   */
   constructor(detail: string) {
     super(detail);
     this.name = 'DebugServerError';
@@ -40,10 +47,19 @@ function report(text: string): PartTestReport {
   return JSON.parse(text) as PartTestReport;
 }
 
-/** Runs the part tests, approves them, keeps parts as tests, loads their parts and writes bug reports over HTTP. */
+/**
+ * Runs the part tests, approves them, keeps parts as tests, loads their parts, writes bug reports and loads sources
+ * over HTTP.
+ */
 export class DebugServerClient {
   readonly #fetch: Fetch;
 
+  /**
+   * Creates the client; it sends nothing before the first request.
+   *
+   * # Preconditions
+   * `fetch` reaches the development server, e.g. the browser's `fetch` on the page's origin.
+   */
   constructor(fetch: Fetch) {
     this.#fetch = fetch;
   }
@@ -100,6 +116,17 @@ export class DebugServerClient {
    */
   async report(request: BugReportRequest): Promise<string> {
     return this.#text(BUG_REPORT_PATH, post(request));
+  }
+
+  /**
+   * Loads a source file of the kernel by the path the debugger names it with.
+   *
+   * # Errors
+   * Rejects with a `DebugServerError` when the server is unreachable or does not serve the file.
+   */
+  async source(path: string): Promise<string> {
+    const query = new URLSearchParams({ [SOURCE_PARAMETER]: path }).toString();
+    return this.#text(`${SOURCE_PATH}?${query}`, { method: 'GET' });
   }
 
   /** The body of the answer to a request of `url`. */

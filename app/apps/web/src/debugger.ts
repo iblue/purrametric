@@ -6,9 +6,8 @@ import {
   DAP_EVENT,
   type DapChannel,
   DapClient,
+  type DebugProtocol,
   DebugServerClient,
-  SOURCE_PARAMETER,
-  SOURCE_PATH,
 } from '@purrametric/kernel-client';
 import {
   type App,
@@ -19,10 +18,16 @@ import {
   type Debugger,
   type PartTests,
 } from '@purrametric/store';
-import type { ViteHotContext } from 'vite/types/hot.d.ts';
+
+/** What the channel uses of Vite's hot reloading (`import.meta.hot`): sending events and listening to them. */
+export interface HotEvents {
+  send(event: string, message: DebugProtocol.ProtocolMessage): void;
+  on(event: string, listener: (message: DebugProtocol.ProtocolMessage) => void): void;
+  off(event: string, listener: (message: DebugProtocol.ProtocolMessage) => void): void;
+}
 
 /** The channel to the bridge over the WebSocket of Vite's hot reloading. */
-export function hotChannel(hot: ViteHotContext): DapChannel {
+export function hotChannel(hot: HotEvents): DapChannel {
   return {
     send: (message) => hot.send(DAP_EVENT, message),
     listen: (listener) => {
@@ -30,20 +35,6 @@ export function hotChannel(hot: ViteHotContext): DapChannel {
       return () => hot.off(DAP_EVENT, listener);
     },
   };
-}
-
-/**
- * Loads a source of the kernel from the bridge.
- *
- * # Errors
- * Rejects when the bridge does not serve the file.
- */
-export async function loadSource(path: string): Promise<string> {
-  const response = await fetch(`${SOURCE_PATH}?${new URLSearchParams({ [SOURCE_PARAMETER]: path }).toString()}`);
-  if (!response.ok) {
-    throw new Error(`the development server does not serve ${path}: ${response.status}`);
-  }
-  return response.text();
 }
 
 /**
@@ -57,7 +48,8 @@ export function createDevelopmentDebugger(): Debugger | null {
   if (!import.meta.env.DEV || hot === undefined) {
     return null;
   }
-  return createDebugger({ client: new DapClient(hotChannel(hot)), loadSource });
+  const server = debugServer();
+  return createDebugger({ client: new DapClient(hotChannel(hot)), loadSource: (path) => server.source(path) });
 }
 
 /**

@@ -2,6 +2,7 @@
 // the user oriented.
 import { lerp } from '../math/vec3';
 import { slerp } from '../math/quat';
+import { check } from '../bug';
 import type { CameraPose } from './camera';
 
 /** How long a transition of the view takes, in milliseconds: long enough to follow, short enough not to wait for. */
@@ -17,12 +18,24 @@ function ease(t: number): number {
  * and height move linearly, all on the same eased time.
  */
 export class CameraAnimation {
+  /**
+   * Creates the transition from `from` to `to`, starting at `start` (milliseconds of the caller's clock) and lasting
+   * `duration` milliseconds.
+   *
+   * # Preconditions
+   * `duration` is positive.
+   *
+   * # Errors
+   * Throws `ViewerBug` for a duration that is not positive.
+   */
   constructor(
     private readonly from: CameraPose,
     private readonly to: CameraPose,
     private readonly start: number,
     private readonly duration: number = TRANSITION_MILLISECONDS,
-  ) {}
+  ) {
+    check(duration > 0, `the duration of a camera animation is positive, not ${duration}`);
+  }
 
   /** The pose at time `now` (milliseconds, the clock of `start`): `from` before the start, `to` after the end. */
   poseAt(now: number): CameraPose {

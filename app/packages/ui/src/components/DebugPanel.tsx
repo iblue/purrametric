@@ -1,11 +1,13 @@
 // The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack, the
 // variables of the chosen frame with their types (sequences of bytes also as text), and the variables drawn in the 3D
 // view. While the kernel runs, the stop before stays, dimmed and inert, until the next one replaces it, so that the
-// column keeps its place through a step. Names, values, types and paths come from gdb and are shown as they are; they
-// are for developers (see the rules of the debug tools).
+// column keeps its place through a step. Names, values, types and paths come from gdb and are shown as they are: debug
+// tools are for developers and show what the kernel or the debugger delivers raw; only their frame (titles, buttons,
+// tooltips) comes from the i18n.
 import {
   type DebugProtocol,
   type DebuggerState,
+  type DrawFailure,
   drawingKey,
   holdsBytes,
   isOpen,
@@ -14,9 +16,10 @@ import {
   opensAtStop,
   type VariablePath,
 } from '@purrametric/store';
-import { debugCssColor } from '@purrametric/viewer';
+import { debugCssColor } from '@purrametric/viewer/api';
 
 import { useDebugState, useTranslate, useUiContext } from '../context';
+import type { Translate } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { Inspector } from './Inspector';
 import { nameKeys } from './name-keys';
@@ -255,6 +258,20 @@ function Variables({ state }: { readonly state: DebuggerState }) {
   );
 }
 
+/** Why a variable was not drawn: the frame's text from the i18n, or the debugger's own text raw. */
+function drawFailureText(t: Translate, failure: DrawFailure): string {
+  switch (failure.kind) {
+    case 'noWorld':
+      return t('debug.drawFailure.noWorld');
+    case 'noDrawingFunction':
+      return t('debug.drawFailure.noDrawingFunction', { type: failure.type });
+    case 'unreadableMemory':
+      return t('debug.drawFailure.unreadableMemory', { address: failure.address });
+    case 'debugger':
+      return failure.detail;
+  }
+}
+
 /** The variables drawn in the 3D view, each with its colour there and what was drawn or why not. */
 function Drawn({ state }: { readonly state: DebuggerState }) {
   const t = useTranslate();
@@ -269,8 +286,8 @@ function Drawn({ state }: { readonly state: DebuggerState }) {
           <li key={d.expression} className="debug-drawn-row">
             <span className="debug-swatch" style={{ background: debugCssColor(index) }} />
             <span className="debug-variable-name">{d.expression}</span>
-            <span className={d.error === null ? 'debug-drawn-text' : 'debug-error'}>
-              {d.error ?? d.value?.description}
+            <span className={d.failure === null ? 'debug-drawn-text' : 'debug-error'}>
+              {d.failure === null ? d.value?.description : drawFailureText(t, d.failure)}
             </span>
             <DrawToggle expression={d.expression} type={d.type} state={state} />
           </li>

@@ -6,6 +6,7 @@ import { transformPoint } from '../testing/transform';
 import { rotate } from '../math/quat';
 import { pointOnRay } from '../math/ray';
 import { addScaled, dot, length, sub, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
+import { ViewerBug } from '../bug';
 import { CameraAnimation, TRANSITION_MILLISECONDS } from './camera-animation';
 import type { CameraPose, Viewport } from './camera';
 import {
@@ -195,6 +196,10 @@ describe('camera animation', () => {
     expect(rotate(end.orientation, Z_AXIS)).toEqual(near(rotate(to.orientation, Z_AXIS), PRECISION));
     expect(animation.isDone(1000 + TRANSITION_MILLISECONDS - 1)).toBe(false);
     expect(animation.isDone(1000 + TRANSITION_MILLISECONDS)).toBe(true);
+  });
+
+  it('rejects a duration that is not positive', () => {
+    expect(() => new CameraAnimation(INITIAL_POSE, to, 1000, 0)).toThrow(ViewerBug);
   });
 
   it('moves monotonically and symmetrically in time', () => {

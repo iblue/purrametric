@@ -1,17 +1,32 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import type { FaceMesh, Revived } from '@purrametric/protocol';
-import { type AppState, composeView, createApp, EMPTY_VIEW, named } from '@purrametric/store';
+import { composeView, EMPTY_VIEW, type FaceMesh, type Revived } from '@purrametric/protocol';
+import { type AppState, createApp, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { matches, shortcutText } from '../commands/command';
-import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { COMMAND_TABS, COMMANDS, commandById } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
-import { translate } from '../i18n/i18n';
+import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 
-import { extentKind, withExtentKind } from './extrude-feature';
-import { FEATURES, SPEC_NAMES } from './registry';
+import {
+  awaitedEnds,
+  DEFAULT_EXTRUDE_LENGTH,
+  endKind,
+  extentKind,
+  newExtrude,
+  withExtentKind,
+  withOperationKind,
+} from './extrude-feature';
+import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
+import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
+
+/** The German texts. */
+function t(key: MessageKey, params?: MessageParams): string {
+  return translate('de', key, params);
+}
 
 describe('withExtentKind', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
@@ -31,7 +46,45 @@ describe('withExtentKind', () => {
 
   it('keeps the extent until a vertex is picked', () => {
     expect(withExtentKind(blind, 'upToVertex')).toBe(blind);
-    expect(extentKind({ type: 'oneSide', end: { type: 'upToVertex', vertex: 3 } })).toBe('upToVertex');
+  });
+});
+
+describe('withOperationKind', () => {
+  it('keeps the scope, and fills an empty one with every body', () => {
+    expect(withOperationKind({ type: 'remove', scope: [3] }, 'add', [3, 4])).toEqual({ type: 'add', scope: [3] });
+    expect(withOperationKind({ type: 'newBody' }, 'remove', [3, 4])).toEqual({ type: 'remove', scope: [3, 4] });
+    expect(withOperationKind({ type: 'intersect', scope: [] }, 'add', [5])).toEqual({ type: 'add', scope: [5] });
+  });
+
+  it('drops the scope for a new body', () => {
+    expect(withOperationKind({ type: 'remove', scope: [3] }, 'newBody', [3, 4])).toEqual({ type: 'newBody' });
+  });
+});
+
+describe('the extent kind of the extrude page', () => {
+  const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
+  const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3 } };
+  const twoSides = { type: 'twoSides' as const, first: blind.end, second: upToVertex.end };
+
+  it('is the kind of the parameters while no vertex is awaited', () => {
+    expect(extentKind(blind, [])).toBe('blind');
+    expect(extentKind(upToVertex, [])).toBe('upToVertex');
+    expect(extentKind({ type: 'symmetric', length: 4 }, [])).toBe('symmetric');
+    expect(extentKind(twoSides, [])).toBe('twoSides');
+    expect(endKind(twoSides, 'first', [])).toBe('blind');
+    expect(endKind(twoSides, 'second', [])).toBe('upToVertex');
+  });
+
+  it('is up to a vertex while the vertex is awaited, although the end is blind until it is picked', () => {
+    expect(extentKind(blind, ['end'])).toBe('upToVertex');
+    expect(endKind(twoSides, 'first', ['first'])).toBe('upToVertex');
+  });
+
+  it('awaits the vertex of a one-sided extent up to a vertex until it is picked', () => {
+    expect(awaitedEnds(blind, 'upToVertex')).toEqual(['end']);
+    expect(awaitedEnds(upToVertex, 'upToVertex')).toEqual([]);
+    expect(awaitedEnds(blind, 'blind')).toEqual([]);
+    expect(awaitedEnds({ type: 'symmetric', length: 4 }, 'symmetric')).toEqual([]);
   });
 });
 
@@ -54,7 +107,7 @@ describe('the feature modules', () => {
 
   it('toggle a picked region in the regions field', () => {
     const [regions] = FEATURES.extrude.fields(extrusion);
-    const hit = { kind: 'region' as const, name: 5, point: [0, 0, 0] as const };
+    const hit = { kind: 'region' as const, name: 5 };
     const state = createApp({
       transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
       storage: null,
@@ -64,7 +117,7 @@ describe('the feature modules', () => {
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.regions).toEqual([5]);
     expect(once && regions?.pick(once, hit, state)?.regions).toEqual([]);
-    expect(regions?.pick(extrusion, { kind: 'edge', name: 6, point: [0, 0, 0] }, state)).toBeNull();
+    expect(regions?.pick(extrusion, { kind: 'edge', name: 6 }, state)).toBeNull();
   });
 
   it('give a fillet one selection field per set', () => {
@@ -99,7 +152,11 @@ describe('the commands', () => {
     const press = { key: 'Z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
     expect(undo && matches(undo, press)).toBe(true);
     expect(undo && matches(undo, { ...press, ctrlKey: false })).toBe(false);
-    expect(undo && shortcutText(undo, (key) => translate('de', key))).toBe(`${translate('de', 'key.ctrl')}+Z`);
+    expect(undo && shortcutText(undo, t)).toBe(`${translate('de', 'key.ctrl')}+Z`);
+    expect(shortcutText({ key: 'f11', ctrl: false, shift: true }, t)).toBe(`${translate('de', 'key.shift')}+F11`);
+    expect(shortcutText({ key: 'delete', ctrl: true, shift: true }, t)).toBe(
+      `${translate('de', 'key.ctrl')}+${translate('de', 'key.shift')}+${translate('de', 'key.delete')}`,
+    );
   });
 });
 
@@ -179,7 +236,10 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
   };
 }
 
-/** The state of an app whose main view has a planar face 1 and a curved face 2, with a selection. */
+/**
+ * The state of an app whose main view has a planar face 1 with an edge 5 and a curved face 2, both of body 9, and a
+ * sketch 20 with a region 6, with a selection.
+ */
 function stateWithFaces(selection: readonly number[]): AppState {
   const initial = createApp({
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
@@ -187,26 +247,75 @@ function stateWithFaces(selection: readonly number[]): AppState {
     now: () => 0,
     specNames: SPEC_NAMES,
   }).store.getState();
+  const empty = new Float32Array(0);
+  const edge = { edge: 5, curve: 'line' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty };
+  const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+  const region = { name: 6, positions: empty, triangles: new Uint32Array(0) };
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
     reset: true,
     bodies: [{ name: 9, solid: true, faces: [1, 2] }],
-    faces: [face(1, true), face(2, false)],
+    faces: [{ ...face(1, true), edges: [edge] }, face(2, false)],
     removedFaces: [],
-    sketches: [],
+    sketches: [{ feature: 20, frame, curves: [], regions: [region] }],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
 
-describe('newSketch', () => {
-  const point = [0, 0, 0] as const;
+describe('newExtrude', () => {
+  it('extrudes the selected regions one side blind by the default length into a new body', () => {
+    expect(newExtrude(stateWithFaces([6, 1]), 'newBody')).toEqual({
+      type: 'extrude',
+      regions: [6],
+      extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
+      flip: false,
+      operation: { type: 'newBody' },
+    });
+  });
 
+  it('cuts from every body of the part', () => {
+    expect(newExtrude(stateWithFaces([]), 'remove').operation).toEqual({ type: 'remove', scope: [9] });
+  });
+});
+
+describe('newFillet', () => {
+  it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
+    expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
+      type: 'fillet',
+      sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
+      propagate: true,
+    });
+  });
+});
+
+describe('the registry of features', () => {
+  it('lists the commands of the Features tab by feature, each group separated', () => {
+    expect(FEATURE_TOOLBAR).toEqual(['sketch', SEPARATOR, 'extrude', 'cut', SEPARATOR, 'boolean', SEPARATOR, 'fillet']);
+  });
+
+  it('offers a sketch on a base plane and a planar face, nothing on a curved face or an edge', () => {
+    const state = stateWithFaces([]);
+    expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch']);
+    expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch']);
+    expect(placementCommands(state, { kind: 'face', name: 2 })).toEqual([]);
+    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual([]);
+  });
+
+  it('shows the base planes among the objects of a draft', () => {
+    expect(fieldBasePlanes({ type: 'sketch', placement: { type: 'base', plane: 'Right' }, flip: false })).toEqual([
+      'Right',
+    ]);
+    expect(fieldBasePlanes({ type: 'sketch', placement: { type: 'onFace', face: 1 }, flip: false })).toEqual([]);
+  });
+});
+
+describe('newSketch', () => {
   it('places the sketch on the plane or face it is opened on, before the selection', () => {
-    expect(newSketch(stateWithFaces([1]), { kind: 'basePlane', plane: 'Front', point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([1]), { kind: 'basePlane', plane: 'Front' }).placement).toEqual({
       type: 'base',
       plane: 'Front',
     });
-    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2, point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2 }).placement).toEqual({
       type: 'onFace',
       face: 2,
     });
@@ -215,7 +324,7 @@ describe('newSketch', () => {
   it('places the sketch on the one selected face, else on the default plane', () => {
     expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'onFace', face: 1 });
     expect(newSketch(stateWithFaces([1, 2])).placement).toEqual({ type: 'base', plane: DEFAULT_SKETCH_PLANE });
-    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7, point }).placement).toEqual({
+    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual({
       type: 'base',
       plane: DEFAULT_SKETCH_PLANE,
     });
@@ -223,11 +332,11 @@ describe('newSketch', () => {
 
   it('can be placed on base planes and the faces the kernel reports as planar', () => {
     const s = stateWithFaces([]);
-    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right', point })).toBe(true);
-    expect(canSketchOn(s, { kind: 'face', name: 1, point })).toBe(true);
-    expect(canSketchOn(s, { kind: 'face', name: 2, point })).toBe(false);
-    expect(canSketchOn(s, { kind: 'face', name: 3, point })).toBe(false);
-    expect(canSketchOn(s, { kind: 'edge', name: 7, point })).toBe(false);
+    expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right' })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 1 })).toBe(true);
+    expect(canSketchOn(s, { kind: 'face', name: 2 })).toBe(false);
+    expect(canSketchOn(s, { kind: 'face', name: 3 })).toBe(false);
+    expect(canSketchOn(s, { kind: 'edge', name: 7 })).toBe(false);
   });
 });
 

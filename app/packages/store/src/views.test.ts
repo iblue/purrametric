@@ -1,9 +1,20 @@
-import type { FaceMesh, ModelView, Revived, SketchView } from '@purrametric/protocol';
+import { ScriptedTransport } from '@purrametric/kernel-client/testing';
+import {
+  composeView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type FaceMesh,
+  type ModelView,
+  type Revived,
+  type SketchView,
+} from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
-import { shownAnswer, sketchStatus, viewChoice } from './selectors';
-import { bodyOfFace, composeView, EMPTY_VIEW, fullModelView, isTopologyOf, sketchOfRegion, viewObjects } from './views';
+import { type AppState, createApp } from './app-store';
+import { REGION_NAMES } from './held.fixture';
+import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchStatus } from './selectors';
+import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -25,29 +36,7 @@ function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
   return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], ...partial };
 }
 
-describe('composeView', () => {
-  it('adds, replaces and removes faces', () => {
-    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9), mesh(2, 9)] }));
-    const replacement = mesh(2, 9);
-    const second = composeView(first, change({ faces: [replacement], removedFaces: [1] }));
-    expect([...second.faces.keys()]).toEqual([2]);
-    expect(second.faces.get(2)).toBe(replacement);
-    expect(first.faces.size).toBe(2);
-  });
-
-  it('drops everything on a reset', () => {
-    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
-    expect([...composeView(first, change({ reset: true, faces: [mesh(3, 9)] })).faces.keys()]).toEqual([3]);
-  });
-
-  it('gives the whole view as one reset', () => {
-    const view = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
-    const full = fullModelView('Preview', view);
-    expect(full.reset).toBe(true);
-    expect(full.kind).toBe('Preview');
-    expect(full.faces.map((face) => face.face)).toEqual([1]);
-  });
-
+describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
     const empty = new Float32Array(0);
     const view = composeView(
@@ -97,19 +86,19 @@ describe('viewObjects', () => {
     const frame = { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
     const sketch = { feature: 5, frame, curves: [{ entity: 50, curve: null, polyline: empty }], regions: [] };
     const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
-    expect(objects.get(1)).toEqual({ kind: 'face' });
-    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle' });
-    expect(objects.get(40)).toEqual({ kind: 'vertex' });
+    expect(objects.get(1)).toEqual({ kind: 'face', bodies: new Set([9]) });
+    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
+    expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
     expect(objects.has(9)).toBe(false);
   });
 });
 
-describe('viewChoice', () => {
+describe('activeView', () => {
   const draft: FeatureDraft = {
     target: null,
-    insertAt: 0,
     spec: { type: 'fillet', sets: [], propagate: true },
+    awaiting: [],
     preview: { status: 'none' },
   };
   const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });
@@ -117,22 +106,22 @@ describe('viewChoice', () => {
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('shows the applied part in the model', () => {
-    expect(viewChoice(MODEL_MODE)).toEqual({ active: 'Main', ghost: null });
+    expect(activeView(MODEL_MODE)).toBe('Main');
   });
 
   it('shows the preview once the kernel previewed the draft', () => {
-    expect(viewChoice(editing({ status: 'pending', previous: null })).active).toBe('Main');
-    expect(viewChoice(editing(shown)).active).toBe('Preview');
+    expect(activeView(editing({ status: 'pending', previous: null }))).toBe('Main');
+    expect(activeView(editing(shown))).toBe('Preview');
   });
 
   it('keeps showing the previous preview while the next one is pending', () => {
-    expect(viewChoice(editing({ status: 'pending', previous: shown })).active).toBe('Preview');
+    expect(activeView(editing({ status: 'pending', previous: shown }))).toBe('Preview');
   });
 
   it('shows the applied part without a preview, or when the kernel refused it', () => {
-    expect(viewChoice(editing({ status: 'none' })).active).toBe('Main');
-    expect(viewChoice(editing(refused)).active).toBe('Main');
-    expect(viewChoice(editing({ status: 'pending', previous: refused })).active).toBe('Main');
+    expect(activeView(editing({ status: 'none' }))).toBe('Main');
+    expect(activeView(editing(refused))).toBe('Main');
+    expect(activeView(editing({ status: 'pending', previous: refused }))).toBe('Main');
   });
 });
 
@@ -179,5 +168,57 @@ describe('sketchStatus', () => {
     expect(
       sketchStatus({ ...sketch, points: [{ name: 2, position: [0, 0, 0], defined: false, derivation: null }] }),
     ).toBe('under');
+  });
+});
+
+/** The state of a store that has not started. */
+function initial(): AppState {
+  const transport = new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' }));
+  return createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES }).store.getState();
+}
+
+describe('bodyNames and isReady', () => {
+  it('lists the bodies of the applied part in its order', () => {
+    const bodies = [
+      { name: 9, solid: true, faces: [1] },
+      { name: 7, solid: false, faces: [] },
+    ];
+    const main = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
+    expect(bodyNames({ ...initial(), views: { ...EMPTY_VIEWS, Main: main } })).toEqual([9, 7]);
+    expect(bodyNames(initial())).toEqual([]);
+  });
+
+  it('is ready once the kernel answered and the part is there', () => {
+    const ready = { status: 'ready', build: 'test', basePlanes: [] } as const;
+    const part = { features: [], rollback: 0, canUndo: false, canRedo: false };
+    expect(isReady(initial())).toBe(false);
+    expect(isReady({ ...initial(), connection: ready })).toBe(false);
+    expect(isReady({ ...initial(), part })).toBe(false);
+    expect(isReady({ ...initial(), connection: ready, part })).toBe(true);
+  });
+});
+
+describe('selectedFeature', () => {
+  const sketch = {
+    name: 4,
+    spec: { type: 'sketch' as const, placement: { type: 'base' as const, plane: 'Top' as const }, flip: false },
+    suppressed: false,
+    hidden: false,
+    status: { type: 'ok' as const },
+  };
+  const part = { features: [sketch, { ...sketch, name: 5 }], rollback: 2, canUndo: false, canRedo: false };
+
+  it('is the one selected feature with its position', () => {
+    expect(selectedFeature({ ...initial(), part, selection: [5] })).toEqual({
+      feature: { ...sketch, name: 5 },
+      index: 1,
+    });
+  });
+
+  it('is none for no selection, several, an object that is no feature, or without a part', () => {
+    expect(selectedFeature({ ...initial(), part, selection: [] })).toBeNull();
+    expect(selectedFeature({ ...initial(), part, selection: [4, 5] })).toBeNull();
+    expect(selectedFeature({ ...initial(), part, selection: [99] })).toBeNull();
+    expect(selectedFeature({ ...initial(), selection: [4] })).toBeNull();
   });
 });

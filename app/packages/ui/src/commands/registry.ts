@@ -1,13 +1,10 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
-import type { DerivationKindSpec, FeatureView, Revived } from '@purrametric/protocol';
-import { type AppState, isReady, type Op, viewObjects } from '@purrametric/store';
+import type { DerivationKindSpec } from '@purrametric/protocol';
+import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 
-import { newExtrude } from '../features/extrude-feature';
-import { newBoolean } from '../features/boolean-feature';
-import { newFillet } from '../features/fillet-feature';
-import { openFeaturePage } from '../features/pages';
-import { newSketch } from '../features/sketch-feature';
+import { draftComplete } from '../features/pages';
+import { FEATURE_COMMANDS, FEATURE_TOOLBAR, FEATURE_TREE_MENU, openFeaturePage } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
@@ -16,7 +13,17 @@ import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/s
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import type { CommandTab } from '../ui-store';
-import { type Command, type CommandContext, ctrl, DELETE_KEY, key, type Shortcut } from './command';
+import {
+  type Command,
+  command,
+  type CommandContext,
+  ctrl,
+  DELETE_KEY,
+  inModel,
+  key,
+  SEPARATOR,
+  type Shortcut,
+} from './command';
 
 /** Step out: Shift with the key of step into, as in common debuggers. */
 const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
@@ -27,45 +34,15 @@ const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
  */
 export const PART_FILE_EXTENSION = '.purr';
 
-/** A command with defaults for what it leaves out. */
-function command(
-  definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
-    Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
-): Command {
-  return {
-    shortcut: definition.shortcut ?? null,
-    enabled: () => true,
-    active: () => false,
-    ...definition,
-  };
-}
+/** The standard views of the view menu and the HUD, in this order. */
+const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
 
-/** Whether the model is shown with no page or sketch open, and the kernel ready. */
-function inModel({ state }: CommandContext): boolean {
-  return isReady(state) && state.mode.kind === 'model';
-}
+/** The commands that turn the view to a standard view, in the order of `STANDARD_VIEWS`. */
+export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
 
 /** Whether a sketch is open. */
 function inSketch({ state }: CommandContext): boolean {
   return state.mode.kind === 'sketch' && state.sketch !== null;
-}
-
-/** Whether the applied part has a body. */
-function hasBody(state: AppState): boolean {
-  return state.views.Main.bodies.length > 0;
-}
-
-/** The selected feature with its position, if exactly one feature is selected. */
-export function selectedFeature(
-  state: AppState,
-): { readonly feature: Revived<FeatureView>; readonly index: number } | null {
-  const [name] = state.selection;
-  if (state.selection.length !== 1 || name === undefined || !state.part) {
-    return null;
-  }
-  const index = state.part.features.findIndex((feature) => feature.name === name);
-  const feature = state.part.features[index];
-  return feature ? { feature, index } : null;
 }
 
 const FILE_COMMANDS: readonly Command[] = [
@@ -89,7 +66,17 @@ const FILE_COMMANDS: readonly Command[] = [
     shortcut: ctrl('o'),
     enabled: inModel,
     run({ app, environment }) {
-      void environment.openFile().then((content) => (content === null ? undefined : app.actions.openPart(content)));
+      void environment.openFile().then((opened) => {
+        switch (opened.kind) {
+          case 'read':
+            return app.actions.openPart(opened.content);
+          case 'unreadable':
+            app.actions.notify('error', { kind: 'fileUnreadable' });
+            return undefined;
+          case 'cancelled':
+            return undefined;
+        }
+      });
     },
   }),
   command({
@@ -143,52 +130,6 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.requestLog',
     active: ({ uiState }) => uiState.logOpen,
     run: ({ ui, uiState }) => ui.setState({ logOpen: !uiState.logOpen }),
-  }),
-];
-
-const FEATURE_COMMANDS: readonly Command[] = [
-  command({
-    id: 'sketch',
-    icon: 'sketch',
-    label: 'command.sketch',
-    tip: 'tip.sketch',
-    shortcut: key('s'),
-    enabled: inModel,
-    run: ({ app, ui, state, uiState }) =>
-      openFeaturePage(app, ui, newSketch(state, uiState.menu?.target ?? null), null),
-  }),
-  command({
-    id: 'extrude',
-    icon: 'extrude',
-    label: 'command.extrude',
-    tip: 'tip.extrude',
-    shortcut: key('e'),
-    enabled: inModel,
-    run: ({ app, ui, state }) => openFeaturePage(app, ui, newExtrude(state, 'newBody'), null),
-  }),
-  command({
-    id: 'cut',
-    icon: 'cut',
-    label: 'command.cut',
-    tip: 'tip.cut',
-    enabled: (context) => inModel(context) && hasBody(context.state),
-    run: ({ app, ui, state }) => openFeaturePage(app, ui, newExtrude(state, 'remove'), null),
-  }),
-  command({
-    id: 'boolean',
-    icon: 'boolean',
-    label: 'command.boolean',
-    tip: 'tip.boolean',
-    enabled: (context) => inModel(context) && hasBody(context.state),
-    run: ({ app, ui, state }) => openFeaturePage(app, ui, newBoolean(state), null),
-  }),
-  command({
-    id: 'fillet',
-    icon: 'fillet',
-    label: 'command.fillet',
-    tip: 'tip.fillet',
-    enabled: (context) => inModel(context) && hasBody(context.state),
-    run: ({ app, ui, state }) => openFeaturePage(app, ui, newFillet(state), null),
   }),
 ];
 
@@ -348,6 +289,29 @@ const SKETCH_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/**
+ * The commands of an open feature page: apply the draft and close the page, or close it without applying. OK needs a
+ * complete draft (see `draftComplete`).
+ */
+const PAGE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'commitFeature',
+    icon: 'ok',
+    label: 'common.ok',
+    tip: 'tip.commitFeature',
+    enabled: ({ state }) => state.mode.kind === 'editFeature' && draftComplete(state.mode.draft),
+    run: ({ app }) => void app.actions.commitFeature(),
+  }),
+  command({
+    id: 'cancelFeature',
+    icon: 'cancel',
+    label: 'common.cancel',
+    tip: 'tip.cancelFeature',
+    enabled: ({ state }) => state.mode.kind === 'editFeature',
+    run: ({ app }) => void app.actions.cancelFeature(),
+  }),
+];
+
 const FEATURE_TREE_COMMANDS: readonly Command[] = [
   command({
     id: 'editFeature',
@@ -359,20 +323,6 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
       const selected = selectedFeature(state);
       if (selected) {
         openFeaturePage(app, ui, selected.feature.spec, selected.feature.name);
-      }
-    },
-  }),
-  command({
-    id: 'editSketch',
-    icon: 'sketch',
-    label: 'command.editSketch',
-    tip: 'tip.editSketch',
-    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.spec.type === 'sketch',
-    run({ app, ui, state }) {
-      const selected = selectedFeature(state);
-      if (selected) {
-        ui.setState({ sketchTool: 'select' });
-        void app.actions.openSketch(selected.feature.name);
       }
     },
   }),
@@ -402,24 +352,6 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
       }
     },
   }),
-  ...([true, false] as const).map((hidden) =>
-    command({
-      id: hidden ? 'hideSketch' : 'showSketch',
-      icon: hidden ? 'hide' : 'show',
-      label: hidden ? 'command.hideSketch' : 'command.showSketch',
-      tip: hidden ? 'tip.hideSketch' : 'tip.showSketch',
-      enabled(context) {
-        const feature = selectedFeature(context.state)?.feature;
-        return inModel(context) && feature?.spec.type === 'sketch' && feature.hidden !== hidden;
-      },
-      run({ app, state }) {
-        const selected = selectedFeature(state);
-        if (selected) {
-          void app.actions.edit({ type: 'hideSketch', feature: selected.feature.name, hidden });
-        }
-      },
-    }),
-  ),
   command({
     id: 'rollbackHere',
     icon: 'rollback',
@@ -501,7 +433,7 @@ const VIEW_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.originShown,
     run: ({ ui, uiState }) => ui.setState({ originShown: !uiState.originShown }),
   }),
-  ...(['front', 'top', 'right', 'isometric'] as const).map((view) =>
+  ...STANDARD_VIEWS.map((view) =>
     command({
       id: `view.${view}`,
       icon: 'views',
@@ -569,14 +501,6 @@ const DEBUG_COMMANDS: readonly Command[] = [
     run: ({ debug }) => void debug?.debugger.actions.stepOut(),
   }),
   command({
-    id: 'xray',
-    icon: 'xray',
-    label: 'command.xray',
-    tip: 'tip.xray',
-    active: ({ uiState }) => uiState.xrayOpen,
-    run: ({ ui, uiState }) => ui.setState({ xrayOpen: !uiState.xrayOpen }),
-  }),
-  command({
     id: 'debug.hideModel',
     icon: 'hide',
     label: 'command.debugHideModel',
@@ -636,6 +560,7 @@ const PART_TEST_COMMANDS: readonly Command[] = [
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
   ...FEATURE_COMMANDS,
+  ...PAGE_COMMANDS,
   ...SKETCH_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
   ...VIEW_COMMANDS,
@@ -659,9 +584,6 @@ export function commandById(id: string): Command {
   return found;
 }
 
-/** A separator between groups of commands in the command toolbar. */
-export const SEPARATOR = '|';
-
 /** The commands of each tab of the command toolbar, in order. */
 export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
   debug: [
@@ -678,8 +600,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tests.save',
     'tests.approve',
   ],
-  evaluate: ['xray'],
-  features: ['sketch', SEPARATOR, 'extrude', 'cut', 'boolean', 'fillet'],
+  features: FEATURE_TOOLBAR,
   sketch: [
     'finishSketch',
     SEPARATOR,
@@ -719,9 +640,7 @@ export const TITLE_COMMANDS: readonly string[] = [
 /** The commands of the context menu of a feature in the tree. */
 export const FEATURE_MENU: readonly string[] = [
   'editFeature',
-  'editSketch',
-  'hideSketch',
-  'showSketch',
+  ...FEATURE_TREE_MENU,
   'suppress',
   'unsuppress',
   'rollbackHere',
@@ -730,7 +649,4 @@ export const FEATURE_MENU: readonly string[] = [
 ];
 
 /** The commands of the context menu of the 3D view, by mode. */
-export const VIEW_MENU: readonly string[] = ['fit', 'view.front', 'view.top', 'view.right', 'view.isometric'];
-
-/** The commands of the context menu of the 3D view opened on a base plane or a planar face of the model. */
-export const PLANE_MENU: readonly string[] = ['sketch', SEPARATOR, ...VIEW_MENU];
+export const VIEW_MENU: readonly string[] = ['fit', ...STANDARD_VIEW_COMMANDS];

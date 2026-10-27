@@ -5,6 +5,7 @@ import {
   type FaceMesh,
   type FeatureView,
   type ModelView,
+  type ModelViews,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -23,7 +24,7 @@ import type {
 } from '@purrametric/viewer/api';
 import { render } from '@testing-library/react';
 
-import type { UiEnvironment } from '../commands/command';
+import type { OpenedFile, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { SPEC_NAMES } from '../features/registry';
 import type { Preferences } from '../ui-store';
@@ -214,7 +215,8 @@ function recordingContext(): CanvasRenderingContext2D {
 /** A viewer double: it records the calls, picks what the test sets, and draws its overlays on request. */
 export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
-  readonly views: string[] = [];
+  /** The model views set, in order. */
+  readonly views: ModelViews[] = [];
   hit: PickHit | null = null;
   /** Whether the model is shown, as the last call of `setModelShown` left it. */
   modelShown = true;
@@ -228,8 +230,8 @@ export class ViewerDouble implements Viewer {
     pixel: 1,
   };
 
-  applyModelView(view: Parameters<Viewer['applyModelView']>[0]): void {
-    this.views.push(`${view.kind}${view.reset ? ' reset' : ''}`);
+  setModelViews(views: ModelViews): void {
+    this.views.push(views);
   }
   setAxisLabels(): void {
     this.calls.push('setAxisLabels');
@@ -243,8 +245,8 @@ export class ViewerDouble implements Viewer {
     this.modelShown = shown;
   }
 
-  setVisibility(): void {
-    this.calls.push('setVisibility');
+  setActiveView(): void {
+    this.calls.push('setActiveView');
   }
   /** The emphasized objects, as the last call of `setEmphasis` left them. */
   emphasis: readonly EmphasisSet[] = [];
@@ -312,8 +314,10 @@ export class ViewerDouble implements Viewer {
 /** An environment that confirms everything and records saved files. */
 export class EnvironmentDouble implements UiEnvironment {
   readonly saved: { content: string; fileName: string }[] = [];
-  openFile(): Promise<string | null> {
-    return Promise.resolve('opened file');
+  /** What choosing a file brings. */
+  opened: OpenedFile = { kind: 'read', content: 'opened file' };
+  openFile(): Promise<OpenedFile> {
+    return Promise.resolve(this.opened);
   }
   saveFile(content: string, fileName: string): void {
     this.saved.push({ content, fileName });
@@ -330,7 +334,9 @@ class ResizeObserverDouble {
   unobserve(): void {}
 }
 
-/** Renders the frame on the scripted kernel, with a viewer double, a debugger, part tests and bug reports if asked for. */
+/**
+ * Renders the frame on the scripted kernel, with a viewer double, a debugger, part tests and bug reports if asked for.
+ */
 export function renderShell(
   options: {
     readonly viewer?: ViewerDouble | 'unavailable';

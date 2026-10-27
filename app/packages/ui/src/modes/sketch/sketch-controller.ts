@@ -1,12 +1,13 @@
 // The controller of the open sketch: it turns pointer and key events into events of the active tool (snapped and
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
-import { type ComposedView, type Op, viewObjects } from '@purrametric/store';
+import type { ComposedView, NameId, Revived, SketchView } from '@purrametric/protocol';
+import { type Op, viewObjects } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
+import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { lookupSketch, type SketchLookup } from './sketch-model';
@@ -27,7 +28,7 @@ export const SKETCH_PICKABLE: readonly PickKind[] = ['vertex', 'edge', 'sketchCu
  * The mode is `sketch` and the store holds the open sketch.
  */
 export function sketchController(dependencies: ControllerDependencies): ModeController {
-  const { app, ui, viewer, labels } = dependencies;
+  const { app, ui, viewer } = dependencies;
   let tool: ToolInstance = createTool(ui.getState().sketchTool);
   let index: ScreenIndex = EMPTY_INDEX;
   let cursor: Snap | null = null;
@@ -258,7 +259,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         selection: new Set(state.selection),
         hover: state.hover,
         preview: tool.preview(cursor),
-        labels: labels(),
+        labels: sketchLabels(ui.getState().locale),
         originShown: ui.getState().originShown,
       });
     },

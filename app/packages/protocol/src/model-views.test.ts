@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Revived } from './envelope';
+import type { FaceMesh, ModelView } from './generated';
+import { composeView, EMPTY_VIEW } from './model-views';
+
+/** A face mesh of one triangle with one edge. */
+function mesh(face: number, body: number): Revived<FaceMesh> {
+  return {
+    face,
+    body,
+    planar: true,
+    positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    sideNormals: new Float32Array(9),
+    triangles: Uint32Array.from([0, 1, 2]),
+    edges: [
+      {
+        edge: 100 + face,
+        curve: 'line',
+        indices: Uint32Array.from([0, 1]),
+        tangents: Float32Array.from([1, 0, 0, 1, 0, 0]),
+        curvatures: new Float32Array(2),
+      },
+    ],
+    vertices: [{ vertex: 200 + face, index: 0 }],
+  };
+}
+
+/** The buffers of the arrays of a mesh. */
+function buffersOf(m: Revived<FaceMesh> | undefined): readonly (ArrayBufferLike | undefined)[] {
+  return [
+    m?.positions.buffer,
+    m?.normals.buffer,
+    m?.sideNormals.buffer,
+    m?.triangles.buffer,
+    m?.edges[0]?.indices.buffer,
+    m?.edges[0]?.tangents.buffer,
+    m?.edges[0]?.curvatures.buffer,
+  ];
+}
+
+function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
+  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], ...partial };
+}
+
+describe('composeView', () => {
+  it('adds, replaces and removes faces, and keeps the order in which they first arrived', () => {
+    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9), mesh(2, 9), mesh(3, 9)] }));
+    const second = composeView(first, change({ faces: [mesh(2, 8)], removedFaces: [1] }));
+    expect([...second.faces.keys()]).toEqual([2, 3]);
+    expect(second.faces.get(2)?.body).toBe(8);
+    expect(second.faces.get(3)).toBe(first.faces.get(3));
+    expect(first.faces.size).toBe(3);
+  });
+
+  it('drops everything on a reset', () => {
+    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
+    expect([...composeView(first, change({ reset: true, faces: [mesh(3, 9)] })).faces.keys()]).toEqual([3]);
+  });
+
+  it('takes the bodies and the sketches of the change as they are', () => {
+    const bodies = [{ name: 9, solid: true, faces: [1] }];
+    const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
+    expect(view.bodies).toBe(bodies);
+    expect(composeView(view, change({})).bodies).toEqual([]);
+  });
+
+  it('copies the meshes, so that they hold nothing of the received envelope', () => {
+    const received = mesh(1, 9);
+    const kept = composeView(EMPTY_VIEW, change({ faces: [received] })).faces.get(1);
+    expect(kept).toEqual(received);
+    const before = buffersOf(received);
+    buffersOf(kept).forEach((buffer, i) => expect(buffer).not.toBe(before[i]));
+  });
+});

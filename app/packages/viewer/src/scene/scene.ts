@@ -1,8 +1,8 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
 // objects, the base planes, the debug values, and the extents derived from them for the camera.
-import type { BasePlane, BasePlaneView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlane, BasePlaneView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
-import type { EmphasisSet, ShownDebugValue, Vec3, ViewVisibility } from '../api';
+import type { EmphasisSet, ShownDebugValue, Vec3 } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
@@ -13,22 +13,20 @@ import type { DebugGeometry } from './debug-geometry';
 import { assembleDebugGeometry } from './debug-geometry';
 import type { ViewGeometry } from './view-geometry';
 import { assembleViewGeometry } from './view-geometry';
-import { ModelViews, ViewState } from './view-state';
+import { ViewState, ViewStates } from './view-state';
 
 /** What a hidden model shows: an empty view, assembled once. */
 const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
-
-/** The visibility before the UI chooses one: the main view alone. */
-const INITIAL_VISIBILITY: ViewVisibility = { active: 'Main', ghost: null };
 
 /**
  * The scene. Invariant: the cached geometry of a view is that of its current revision; `revision` grows with every
  * change of what is shown, so that the GPU copies can tell whether they are current.
  */
 export class Scene {
-  private readonly views = new ModelViews();
+  private readonly views = new ViewStates();
   private readonly cache = new Map<ViewKind, { readonly revision: number; readonly geometry: ViewGeometry }>();
-  private shownViews: ViewVisibility = INITIAL_VISIBILITY;
+  /** The view drawn shaded and picked: the main view until the UI chooses another. */
+  private active: ViewKind = 'Main';
   private modelShown = true;
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
@@ -36,23 +34,28 @@ export class Scene {
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
 
-  /** Applies a change of a model view; see `ViewState.apply`. */
-  applyModelView(view: Revived<ModelView>): void {
-    this.views.apply(view);
+  /**
+   * Shows the composed model views; see `ViewState.set`.
+   *
+   * # Errors
+   * Throws `ViewerBug` for an inconsistent face mesh.
+   */
+  setModelViews(views: ModelViews): void {
+    this.views.set(views);
   }
 
-  /** Which views are shown. */
-  get visibility(): ViewVisibility {
-    return this.shownViews;
+  /** The view drawn shaded and picked. */
+  get activeView(): ViewKind {
+    return this.active;
   }
 
-  /** Chooses which views are shown. */
-  setVisibility(visibility: ViewVisibility): void {
-    this.shownViews = visibility;
+  /** Chooses the view drawn shaded and picked. */
+  setActiveView(kind: ViewKind): void {
+    this.active = kind;
   }
 
   /**
-   * Shows or hides the model: hidden, the active view is empty and no view is ghosted, so that nothing of the model
+   * Shows or hides the model: hidden, the active view is empty, so that nothing of the model
    * is drawn, picked or fitted; base planes and debug values stay.
    */
   setModelShown(shown: boolean): void {
@@ -113,13 +116,7 @@ export class Scene {
 
   /** The geometry of the active view. */
   activeGeometry(): ViewGeometry {
-    return this.modelShown ? this.geometry(this.shownViews.active) : HIDDEN_MODEL;
-  }
-
-  /** The geometry of the ghost view, or none if no view is ghosted. */
-  ghostGeometry(): ViewGeometry | null {
-    const { ghost } = this.shownViews;
-    return ghost === null || !this.modelShown ? null : this.geometry(ghost);
+    return this.modelShown ? this.geometry(this.active) : HIDDEN_MODEL;
   }
 
   /** The emphasis code of a name in the active view. */
@@ -143,11 +140,10 @@ export class Scene {
     return this.planes.map((view) => ({ view, halfSize }));
   }
 
-  /** The box around what the active and the ghost view and the debug values show, or none if all are empty. */
+  /** The box around what the active view and the debug values show, or none if both are empty. */
   private modelBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.activeGeometry().bounds);
-    builder.addBounds(this.ghostGeometry()?.bounds ?? null);
     builder.addBounds(this.debugGeometry?.bounds ?? null);
     return builder.build();
   }

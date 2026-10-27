@@ -1,14 +1,14 @@
-import { DapClient, isRecord } from '@purrametric/kernel-client';
+import { DapClient, DebugServerError, isRecord } from '@purrametric/kernel-client';
 import {
   base64,
   type DebugHandler,
-  encodeEnvelope,
   Refusal,
   ScriptedDebugBridge as FakeBridge,
 } from '@purrametric/kernel-client/testing';
+import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { createDebugger, type Debugger, isOpen, memberPath, STACK_DEPTH } from './debugger';
+import { createDebugger, type Debugger, drawnValues, isOpen, memberPath, opensAtStop, STACK_DEPTH } from './debugger';
 
 /** The lines of the breakpoints of a setBreakpoints request. */
 function lines(breakpoints: unknown): number[] {
@@ -54,17 +54,20 @@ function stoppedHandlers(session: Record<string, unknown>): Record<string, Debug
   };
 }
 
-function debuggerOn(bridge: FakeBridge, sources: string[] = []): Debugger {
+/** A debugger on `bridge` whose server serves every source, or fails on each with `failure`; it records the paths. */
+function debuggerOn(bridge: FakeBridge, sources: string[] = [], failure: Error | null = null): Debugger {
   return createDebugger({
     client: new DapClient(bridge),
     loadSource: (path) => {
       sources.push(path);
-      return Promise.resolve(`// ${path}`);
+      return failure === null ? Promise.resolve(`// ${path}`) : Promise.reject(failure);
     },
   });
 }
 
-/** A bridge stopped in `handle` whose gdb evaluates `body` (and its member `len`) and runs the commands of the tools. */
+/**
+ * A bridge stopped in `handle` whose gdb evaluates `body` (and its member `len`) and runs the commands of the tools.
+ */
 function inspectingBridge(): FakeBridge {
   return new FakeBridge({
     ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
@@ -111,7 +114,7 @@ describe('createDebugger', () => {
     expect(debug.store.getState().status).toBe('unavailable');
   });
 
-  it('on a stop loads the stack, chooses the innermost frame with a source, shows it and loads its cheap scopes', async () => {
+  it('on a stop loads the stack, shows the innermost frame with a source and loads its cheap scopes', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -180,6 +183,18 @@ describe('createDebugger', () => {
     expect(sources).toEqual([SOURCE]);
   });
 
+  it('shows a source the server does not serve as missing, and lets other failures of the loader go on', async () => {
+    const bridge = new FakeBridge(
+      stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+    );
+    const missing = debuggerOn(bridge, [], new DebugServerError('HTTP 404: not found'));
+    await missing.actions.showSource('/kernel/missing.rs');
+    expect(missing.store.getState().source).toEqual({ path: '/kernel/missing.rs', text: null, line: null });
+    const bug = new Error('a bug of the loader');
+    const failing = debuggerOn(bridge, [], bug);
+    await expect(failing.actions.showSource('/kernel/other.rs')).rejects.toBe(bug);
+  });
+
   it('loads the children of a variable once', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
@@ -193,7 +208,7 @@ describe('createDebugger', () => {
     expect(bridge.commands().filter((c) => c === 'variables')).toHaveLength(2);
   });
 
-  it('steps the stopped thread, keeps its stop shown but not askable while it runs, and does not step then', async () => {
+  it('steps the stopped thread, keeps its stop shown but not askable while it runs, and not again', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -284,7 +299,7 @@ describe('createDebugger', () => {
     expect(isOpen(debug.store.getState().toggled, p, false)).toBe(false);
   });
 
-  it('pauses a running kernel in its main thread, without asking for the threads gdb does not list while it runs', async () => {
+  it('pauses a running kernel in its main thread, without asking for the threads gdb hides then', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -388,7 +403,7 @@ describe('createDebugger', () => {
     await without.actions.start();
     await settle();
     await without.actions.toggleDrawing('EdgeId(16)', 'pm_topology::ids::EdgeId');
-    expect(without.store.getState().drawn[0]?.error).toBe('no World among the variables of this frame');
+    expect(without.store.getState().drawn[0]?.failure).toEqual({ kind: 'noWorld' });
   });
 
   it('keeps a variable it cannot draw in a frame with the reason', async () => {
@@ -405,8 +420,28 @@ describe('createDebugger', () => {
         expression: 'curve',
         type: '&pm_geometry::curve::Curve',
         value: null,
-        error: 'No symbol "curve" in current context.',
+        failure: { kind: 'debugger', detail: 'No symbol "curve" in current context.' },
       },
+    ]);
+  });
+
+  it('says which type no function draws, and which memory it cannot read', async () => {
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+      evaluate: (args) =>
+        String(args['expression']).endsWith('pm_debug_len()')
+          ? { result: '64', variablesReference: 0 }
+          : { result: '(*mut u8) 0x2000', variablesReference: 0 },
+      readMemory: () => ({ address: '0x2000' }),
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.toggleDrawing('count', 'usize');
+    await debug.actions.toggleDrawing('curve', 'pm_geometry::curve::Curve');
+    expect(debug.store.getState().drawn.map((d) => d.failure)).toEqual([
+      { kind: 'noDrawingFunction', type: 'usize' },
+      { kind: 'unreadableMemory', address: '0x2000' },
     ]);
   });
 
@@ -444,7 +479,7 @@ describe('createDebugger', () => {
     expect(debug.store.getState().error).toBeNull();
   });
 
-  it('drops an inspection that ended or was replaced before the debugger answered, and ends it at the next run', async () => {
+  it('drops an inspection that ended or was replaced before the debugger answered; the next run ends it', async () => {
     const bridge = inspectingBridge();
     const debug = debuggerOn(bridge);
     await debug.actions.start();
@@ -498,5 +533,27 @@ describe('createDebugger', () => {
     expect(debug.store.getState()).toMatchObject({ status: 'stopped', thread: 1, frame: 10 });
     bridge.emit('exited', { exitCode: 0 });
     expect(debug.store.getState()).toMatchObject({ status: 'exited', frames: [] });
+  });
+});
+
+describe('drawnValues', () => {
+  const value = { description: 'curve 1', shapes: [], names: [] };
+
+  it('gives one value per variable, in their order, and a variable not drawn as a value without shapes', () => {
+    expect(
+      drawnValues([
+        { expression: 'curve', type: 'Curve', value, failure: null },
+        { expression: 'count', type: 'usize', value: null, failure: { kind: 'noDrawingFunction', type: 'usize' } },
+      ]),
+    ).toEqual([value, { description: 'count', shapes: [], names: [] }]);
+  });
+});
+
+describe('opensAtStop', () => {
+  it('opens the cheap scopes except the registers', () => {
+    const scope = { name: 'Locals', variablesReference: 1, expensive: false };
+    expect(opensAtStop(scope)).toBe(true);
+    expect(opensAtStop({ ...scope, expensive: true })).toBe(false);
+    expect(opensAtStop({ ...scope, presentationHint: 'registers' })).toBe(false);
   });
 });

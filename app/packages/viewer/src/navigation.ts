@@ -18,10 +18,22 @@ export const WHEEL_ZOOM_FACTOR = 1.15;
 export const DRAG_ZOOM_RATE = 0.01;
 
 /**
- * How far the pointer must move with the right button down before the view pans, in CSS pixels: a click without
- * moving stays a click (e.g. for a context menu of the UI).
+ * How far in CSS pixels the pointer may move between pressing and releasing a button for the press to stay a click;
+ * farther, it drags. Large enough that a slightly shaky click stays one, small enough that a deliberate drag starts at
+ * once. The view pans with the right button only beyond it, so that a right click opens the UI's context menu, and the
+ * UI tells clicks from drags by it as well (see `staysClick`).
  */
-export const RIGHT_DRAG_THRESHOLD = 4;
+export const CLICK_TOLERANCE_PX = 3;
+
+/**
+ * Whether a pointer that moved from `from` to `to` with a button held still makes a click (see `CLICK_TOLERANCE_PX`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function staysClick(from: ScreenPoint, to: ScreenPoint): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) <= CLICK_TOLERANCE_PX;
+}
 
 /** The modifier keys held at the start of a drag. */
 export interface Modifiers {
@@ -79,6 +91,12 @@ export class Navigation {
   private drag: Drag | null = null;
   private readonly abort = new AbortController();
 
+  /**
+   * Attaches the listeners to `element`; the gestures on it move the view of `target`.
+   *
+   * # Preconditions
+   * No other navigation is attached to the element.
+   */
   constructor(
     private readonly element: HTMLElement,
     private readonly target: NavigationTarget,
@@ -119,7 +137,7 @@ export class Navigation {
     }
     const at = this.position(e);
     if (!drag.moving) {
-      if (Math.hypot(at.x - drag.start.x, at.y - drag.start.y) < RIGHT_DRAG_THRESHOLD) {
+      if (staysClick(drag.start, at)) {
         return;
       }
       drag.moving = true;

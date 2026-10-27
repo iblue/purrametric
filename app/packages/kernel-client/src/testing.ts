@@ -2,13 +2,7 @@
 // the packages above it.
 // Only test files import this module (the lint rules forbid it elsewhere): the application never runs without a real
 // kernel.
-import {
-  BUFFER_ALIGNMENT,
-  type NameNode,
-  type ReplyBody,
-  type Request,
-  type RequestError,
-} from '@purrametric/protocol';
+import { encodeEnvelope, type NameNode, type ReplyBody, type Request, type RequestError } from '@purrametric/protocol';
 
 import type { DebugProtocol } from '@vscode/debugprotocol';
 
@@ -16,26 +10,6 @@ import { isRecord, isRequest } from './debug/bridge-protocol';
 import type { DapChannel } from './debug/dap-client';
 import { deferred, type Deferred } from './deferred';
 import { type CancellableTransport, TransportError, type TransportFailure } from './transport';
-
-/** Size in bytes of the length that precedes the header of an envelope. */
-const HEADER_LENGTH_SIZE = 4;
-
-/**
- * Encodes a header and its buffers as the kernel does: header length, JSON header, padding, buffers.
- *
- * # Preconditions
- * Buffer references in `header` have offsets relative to the start of `buffers`, each a multiple of
- * `BUFFER_ALIGNMENT`.
- */
-export function encodeEnvelope(header: object, buffers: Uint8Array = new Uint8Array(0)): ArrayBuffer {
-  const json = new TextEncoder().encode(JSON.stringify(header));
-  const base = Math.ceil((HEADER_LENGTH_SIZE + json.length) / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
-  const bytes = new Uint8Array(base + buffers.length);
-  new DataView(bytes.buffer).setUint32(0, json.length, true);
-  bytes.set(json, HEADER_LENGTH_SIZE);
-  bytes.set(buffers, base);
-  return bytes.buffer;
-}
 
 /** What the scripted kernel answers to a request. */
 export type ScriptedAnswer =

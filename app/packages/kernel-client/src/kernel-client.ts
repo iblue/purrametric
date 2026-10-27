@@ -15,6 +15,7 @@ import {
   decodeEnvelope,
   EnvelopeError,
   type NameNode,
+  type PartView,
   PROTOCOL_VERSION,
   type Reply,
   type ReplyBody,
@@ -79,26 +80,36 @@ export type ClientEvent =
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
   /**
-   * The session holds the kept part: the reply of opening it, or of a new part if nothing was kept or the kept part
-   * did not open. `unopened` is the kept part that did not open (the kernel refused it or died on it), or none.
+   * The session holds the kept part: the reply of opening it (`openPart`), or of a new part (`newPart`) if nothing was
+   * kept or the kept part did not open. `unopened` is the kept part that did not open (the kernel refused it or died
+   * on it), or none.
    */
-  | { readonly type: 'restored'; readonly body: Revived<ReplyBody>; readonly unopened: string | null }
+  | {
+      readonly type: 'restored';
+      readonly request: 'openPart' | 'newPart';
+      readonly body: Revived<ReplyBody>;
+      readonly unopened: string | null;
+    }
   /** The request log changed. */
   | { readonly type: 'log'; readonly entries: readonly RequestLogEntry[] };
 
 /** Receives the client's events. */
 export type ClientListener = (event: ClientEvent) => void;
 
-/** A request in the queue or running. */
+/** A request in the queue or running. Invariant: `settled` is set exactly when `done` was resolved or rejected. */
 interface Job {
   readonly id: number;
   readonly body: Revived<RequestBody>;
   readonly tag: string | null;
   readonly purpose: RequestPurpose;
   readonly done: Deferred<RequestOutcome>;
+  settled: boolean;
 }
 
-/** The requests whose successful reply means the part changed, so that it is autosaved afterwards. */
+/**
+ * The requests whose successful reply carries the changed part. A preview's reply carries a part as well, which shows
+ * the draft and is not applied.
+ */
 const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
   'newPart',
   'openPart',
@@ -106,7 +117,23 @@ const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
   'undo',
   'redo',
   'finishSketch',
+  'cancelSketch',
 ]);
+
+/**
+ * The part a successful reply carries when its request changed the part: the part to apply and to autosave. None for
+ * a request that changes no part (e.g. a preview, whose part shows the draft) and for a reply without a part (a sketch
+ * closed without a change).
+ *
+ * # Preconditions
+ * `reply` answers a request of the type `request`.
+ */
+export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBody>): Revived<PartView> | null {
+  if (!PART_CHANGES.has(request)) {
+    return null;
+  }
+  return reply.type === 'part' || reply.type === 'sketchClosed' ? reply.part : null;
+}
 
 /** Options of a request. */
 export interface RequestOptions {
@@ -204,7 +231,8 @@ export class KernelClient {
    * `sessionLost` since they were received).
    *
    * # Errors
-   * Never rejects; every way a request can end is a `RequestOutcome`.
+   * Every way a request can end is a `RequestOutcome`. Rejects only with an exception thrown while its reply was
+   * handled, i.e. by the listener: a bug above the client, which must not pass for an unavailable kernel.
    */
   request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
     if (this.#incompatible) {
@@ -235,7 +263,7 @@ export class KernelClient {
     purpose: RequestPurpose,
     where: 'front' | 'back',
   ): Promise<RequestOutcome> {
-    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>() };
+    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>(), settled: false };
     this.#log.add({
       id: job.id,
       type: body.type,
@@ -276,13 +304,37 @@ export class KernelClient {
     const bytes = new TextEncoder().encode(JSON.stringify({ id: job.id, body: job.body }));
     this.#log.update(job.id, { status: 'running', sentAt: since, requestBytes: bytes.length });
     this.#emitLog();
+    // Only the exchange and the decoding are guarded: a transport that brings no reply and a reply that breaks the
+    // protocol are outcomes of the request. An exception thrown while the reply is handled (by the listener, which
+    // runs synchronously) is a bug above the client and must not pass for an unavailable kernel: it rejects the
+    // request, or, if the request was settled already, this pump.
+    let answer: { readonly reply: Revived<Reply> } | { readonly error: unknown };
     try {
       const envelope = await this.#transport.exchange(bytes);
       this.#log.update(job.id, { replyBytes: envelope.byteLength });
-      this.#receive(job, decodeEnvelope<Reply>(envelope));
+      answer = { reply: decodeEnvelope<Reply>(envelope) };
     } catch (error) {
-      this.#fail(job, error);
+      answer = { error };
     }
+    try {
+      if ('reply' in answer) {
+        this.#receive(job, answer.reply);
+      } else {
+        this.#fail(job, answer.error);
+      }
+    } catch (bug) {
+      if (job.settled) {
+        throw bug;
+      }
+      job.settled = true;
+      job.done.reject(bug instanceof Error ? bug : new Error(String(bug)));
+    } finally {
+      this.#next();
+    }
+  }
+
+  /** Ends the running job and starts the next one, so that the queue keeps running after a bug of the listener. */
+  #next(): void {
     this.#running = null;
     if (this.#queue.length === 0) {
       this.#listener({ type: 'busy', busy: null });
@@ -330,17 +382,16 @@ export class KernelClient {
     }
     // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
     // open must not overwrite it.
-    if (
-      job.purpose !== 'restore' &&
-      PART_CHANGES.has(job.body.type) &&
-      (body.type === 'part' || (body.type === 'sketchClosed' && body.part))
-    ) {
+    if (job.purpose !== 'restore' && changedPart(job.body.type, body) !== null) {
       void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
     }
     if (job.purpose === 'restore') {
+      if (job.body.type !== 'openPart' && job.body.type !== 'newPart') {
+        throw new Error('the client restores by opening the kept part or a new one');
+      }
       const unopened = this.#restoring === 'empty' ? this.#autosave : null;
       this.#endRestore();
-      this.#listener({ type: 'restored', body, unopened });
+      this.#listener({ type: 'restored', request: job.body.type, body, unopened });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
   }
@@ -367,7 +418,12 @@ export class KernelClient {
     this.#endRestore();
   }
 
-  /** Handles an exchange that brought no reply. */
+  /**
+   * Handles an exchange that brought no reply, or a reply that is no valid envelope.
+   *
+   * # Errors
+   * Rethrows an error that is neither a `TransportError` nor an `EnvelopeError`: a bug of the transport.
+   */
   #fail(job: Job, error: unknown): void {
     if (error instanceof TransportError && error.failure !== 'unreachable') {
       this.#lose(job, error.failure === 'cancelled' ? 'cancelled' : 'crashed', error.detail);
@@ -382,11 +438,17 @@ export class KernelClient {
       }
       return;
     }
-    // A reply that is no valid envelope (EnvelopeError) breaks the protocol: a bug on one of the two sides.
-    this.#unavailable(job, error instanceof EnvelopeError ? error.message : String(error));
-    if (job.purpose === 'restore') {
-      this.#endRestore();
+    if (error instanceof EnvelopeError) {
+      // A reply that is no valid envelope breaks the protocol: a bug on one of the two sides, which no request of
+      // this client can repair.
+      this.#unavailable(job, error.message);
+      if (job.purpose === 'restore') {
+        this.#endRestore();
+      }
+      return;
     }
+    // A transport rejects only with a `TransportError`: anything else is a bug of the transport.
+    throw error;
   }
 
   /** The session died with the running job: everything queued belonged to it. */
@@ -447,6 +509,7 @@ export class KernelClient {
   #settle(job: Job, outcome: RequestOutcome, status: RequestStatus, detail: string | null): void {
     this.#log.update(job.id, { status, doneAt: this.#now(), detail });
     this.#emitLog();
+    job.settled = true;
     job.done.resolve(outcome);
   }
 

@@ -1,12 +1,12 @@
 // What the object under the pointer stands for, wherever it is hovered: in the 3D view a feature or a body stands for
 // the objects it consists of, in the tree an object of the model stands for the features that made it and the body it
 // belongs to. Answered from the names and the views the kernel sent, without any geometry.
-import type { NameId } from '@purrametric/protocol';
+import type { ComposedView, NameId } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
 import type { NameTable } from './names';
-import { viewChoice } from './selectors';
-import type { ComposedView } from './views';
+import { activeView } from './selectors';
+import { viewObjects } from './views';
 
 /** The part of the state the hover is resolved in. */
 export type HoverSource = Pick<AppState, 'hover' | 'views' | 'part' | 'mode' | 'names'>;
@@ -71,24 +71,18 @@ export function makersOf(table: NameTable, name: NameId): ReadonlySet<NameId> {
  * vertex bounds (two for an edge where two bodies touch). None for anything else.
  *
  * # Cost
- * O(bodies) for a body, O(1) for a face, else O(edges and vertices of the meshes of the view).
+ * O(bodies), plus that of [`viewObjects`]: O(1) once the view is indexed.
  */
 export function bodiesOf(view: ComposedView, name: NameId): ReadonlySet<NameId> {
   if (view.bodies.some((body) => body.name === name)) {
     return new Set([name]);
   }
-  const face = view.faces.get(name);
-  if (face) {
-    return new Set([face.body]);
-  }
-  const bodies = new Set<NameId>();
-  for (const mesh of view.faces.values()) {
-    if (mesh.edges.some((e) => e.edge === name) || mesh.vertices.some((v) => v.vertex === name)) {
-      bodies.add(mesh.body);
-    }
-  }
-  return bodies;
+  const object = viewObjects(view).get(name);
+  return object === undefined || object.kind === 'sketchCurve' ? NO_BODIES : object.bodies;
 }
+
+/** The bodies of an object that belongs to none. */
+const NO_BODIES: ReadonlySet<NameId> = new Set();
 
 /**
  * The objects of the shown view the 3D view emphasizes for the hover: the faces of a hovered body; the faces a hovered
@@ -106,7 +100,7 @@ export function hoveredObjects(source: HoverSource): readonly NameId[] {
   if (hover === null) {
     return [];
   }
-  const view = source.views[viewChoice(source.mode).active];
+  const view = source.views[activeView(source.mode)];
   const body = view.bodies.find((candidate) => candidate.name === hover);
   if (body) {
     return body.faces;

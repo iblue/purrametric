@@ -9,9 +9,10 @@ function storage(): Preferences & { readonly items: Map<string, string> } {
   const items = new Map<string, string>();
   return {
     items,
-    getItem: (key) => items.get(key) ?? null,
-    setItem: (key, value) => {
+    read: (key) => items.get(key) ?? null,
+    write: (key, value) => {
       items.set(key, value);
+      return true;
     },
   };
 }
@@ -22,7 +23,6 @@ const VIEW: ViewMemory = {
   originShown: true,
   commandTab: 'debug',
   debugColumn: 'tests',
-  xrayOpen: true,
   activeField: 'regions',
   held: {
     mode: { kind: 'sketch', feature: 4 },
@@ -61,16 +61,9 @@ describe('view memory', () => {
     }
   });
 
-  it('keeps nothing and recalls nothing from a storage that throws', () => {
-    const failing: Preferences = {
-      getItem: () => {
-        throw new Error('disabled');
-      },
-      setItem: () => {
-        throw new Error('disabled');
-      },
-    };
-    expect(() => keepView(failing, VIEW)).not.toThrow();
-    expect(recallView(failing)).toBeNull();
+  it('keeps nothing and recalls nothing from a storage that refuses', () => {
+    const refusing: Preferences = { read: () => null, write: () => false };
+    keepView(refusing, VIEW);
+    expect(recallView(refusing)).toBeNull();
   });
 });

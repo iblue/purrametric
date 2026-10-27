@@ -16,6 +16,8 @@ import {
   DECLARATION_COMMAND,
   declarationIn,
   type DebugProtocol,
+  DebugServerError,
+  isRecord,
   SESSION_REQUEST,
   type SourceBreakpoints,
   TEXT_COMMAND,
@@ -52,9 +54,22 @@ export interface DrawnVariable {
   readonly type: string;
   /** What the kernel drew for it in the chosen frame, or none if it could not be drawn there. */
   readonly value: Revived<DebugValue> | null;
-  /** Why it could not be drawn in the chosen frame, for developers, or none. */
-  readonly error: string | null;
+  /** Why it could not be drawn in the chosen frame, or none. */
+  readonly failure: DrawFailure | null;
 }
+
+/** Why a variable could not be drawn in a frame. */
+export type DrawFailure =
+  /**
+   * The variable is an ID, which is drawn with the World it indexes, and the frame has no World among its variables.
+   */
+  | { readonly kind: 'noWorld' }
+  /** No drawing function of the kernel takes the variable's type. */
+  | { readonly kind: 'noDrawingFunction'; readonly type: string }
+  /** The debugger could not read the drawn envelope at the address the drawing call returned. */
+  | { readonly kind: 'unreadableMemory'; readonly address: string }
+  /** The debugger refused a request or answered with something else than an address; its own text, shown raw. */
+  | { readonly kind: 'debugger'; readonly detail: string };
 
 /** A variable of the chosen frame under the pointer in the source, as the debugger evaluated it. */
 export interface Inspection {
@@ -168,7 +183,9 @@ export interface DebuggerActions {
   toggleOpen(path: VariablePath, reference: number, byDefault: boolean): Promise<void>;
   /** Sets a breakpoint on a line of a source, or removes the one there. */
   toggleBreakpoint(path: string, line: number): Promise<void>;
-  /** Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel. */
+  /**
+   * Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel.
+   */
   showSource(path: string): Promise<void>;
   /**
    * Draws a variable of the chosen frame in the 3D view, or stops drawing it if it is drawn. Only a variable whose type
@@ -200,7 +217,13 @@ export interface Debugger {
 /** What the debugger needs from its environment. */
 export interface DebuggerDependencies {
   readonly client: DapClient;
-  /** Loads a source file of the kernel by the path gdb names it with. */
+  /**
+   * Loads a source file of the kernel by the path gdb names it with (the development server's
+   * `DebugServerClient.source`).
+   *
+   * # Errors
+   * Rejects with a `DebugServerError` when the development server does not serve the file.
+   */
   readonly loadSource: (path: string) => Promise<string>;
 }
 
@@ -293,7 +316,11 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
     let text: string | null;
     try {
       text = await loadSource(path);
-    } catch {
+    } catch (error) {
+      // Only a file the server does not serve is shown as missing; anything else is a bug and goes on.
+      if (!(error instanceof DebugServerError)) {
+        throw error;
+      }
       text = null;
     }
     const current = store.getState().source;
@@ -363,30 +390,30 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   const draw = async (variable: DrawnVariable, frame: number): Promise<DrawnVariable> => {
     const world = isIdType(variable.type) ? frameWorld() : null;
     if (isIdType(variable.type) && world === null) {
-      return { ...variable, value: null, error: 'no World among the variables of this frame' };
+      return { ...variable, value: null, failure: { kind: 'noWorld' } };
     }
     const call = drawingCall(variable.type, variable.expression, world);
     if (call === null) {
-      return { ...variable, value: null, error: `no function draws ${variable.type}` };
+      return { ...variable, value: null, failure: { kind: 'noDrawingFunction', type: variable.type } };
     }
     try {
       const drawn = await client.request('evaluate', { expression: call.draw, frameId: frame, context: 'watch' });
       const address = drawn.memoryReference ?? addressIn(drawn.result);
       if (address === null) {
-        return { ...variable, value: null, error: drawn.result };
+        return { ...variable, value: null, failure: { kind: 'debugger', detail: drawn.result } };
       }
       const length = await client.request('evaluate', { expression: call.length, frameId: frame, context: 'watch' });
       const memory = await client.request('readMemory', { memoryReference: address, count: Number(length.result) });
       if (memory?.data === undefined) {
-        return { ...variable, value: null, error: `the memory at ${address} cannot be read` };
+        return { ...variable, value: null, failure: { kind: 'unreadableMemory', address } };
       }
       const [value] = decodeDrawing(memory.data).values;
-      return { ...variable, value: value ?? null, error: null };
+      return { ...variable, value: value ?? null, failure: null };
     } catch (error) {
       if (!(error instanceof DapError)) {
         throw error;
       }
-      return { ...variable, value: null, error: error.detail };
+      return { ...variable, value: null, failure: { kind: 'debugger', detail: error.detail } };
     }
   };
 
@@ -499,10 +526,10 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   const onEvent = (event: DebugProtocol.Event): void => {
     switch (event.event) {
       case 'stopped': {
-        // The body of a stopped event, as the protocol defines it.
-        const body: DebugProtocol.StoppedEvent['body'] = event.body;
-        if (body.threadId !== undefined) {
-          void stopped(body.threadId);
+        // The body of an event is untyped in the protocol's types; the thread is read with a guard.
+        const body: unknown = event.body;
+        if (isRecord(body) && typeof body['threadId'] === 'number') {
+          void stopped(body['threadId']);
         }
         break;
       }
@@ -520,9 +547,9 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   };
 
   /**
-   * Lets the stopped thread run with a request (continue or a step); while running it does nothing. The kernel counts as
-   * running from the request on: gdb sends no `continued` event for a request that lets it run, as the protocol says.
-   * A refusal leaves the thread stopped where it was, so its stop is loaded again.
+   * Lets the stopped thread run with a request (continue or a step); while running it does nothing. The kernel counts
+   * as running from the request on: gdb sends no `continued` event for a request that lets it run, as the protocol
+   * says. A refusal leaves the thread stopped where it was, so its stop is loaded again.
    */
   const resume = (run: (thread: number) => Promise<unknown>): Promise<void> => {
     const { thread } = store.getState();
@@ -608,7 +635,7 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
         store.setState({ drawn: drawn.filter((d) => d.expression !== expression) });
         return;
       }
-      const added: DrawnVariable = { expression, type, value: null, error: null };
+      const added: DrawnVariable = { expression, type, value: null, failure: null };
       const at = stop;
       const entry = frame === null || thread === null ? added : await draw(added, frame);
       if (at === stop) {
@@ -700,10 +727,13 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
 /**
  * What the 3D view shows of the drawn variables: one value per variable, in their order, so that the colour the view
  * gives a value by its index is the colour of the variable; a variable not drawn in the chosen frame is a value without
- * shapes that says why.
+ * shapes, described by its expression (the Debug tab tells why it was not drawn).
+ *
+ * # Preconditions
+ * None.
  */
 export function drawnValues(drawn: readonly DrawnVariable[]): readonly Revived<DebugValue>[] {
-  return drawn.map((d) => d.value ?? { description: d.error ?? d.expression, shapes: [], names: [] });
+  return drawn.map((d) => d.value ?? { description: d.expression, shapes: [], names: [] });
 }
 
 /** The breakpoints of the bridge by path. */

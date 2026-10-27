@@ -1,4 +1,5 @@
-import { base64, encodeEnvelope } from '@purrametric/kernel-client/testing';
+import { base64 } from '@purrametric/kernel-client/testing';
+import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -48,7 +49,7 @@ describe('drawingCall', () => {
 });
 
 describe('drawingKey', () => {
-  it('keys an ID by the ID its printer writes, also without an expression, and any other value by its expression', () => {
+  it('keys an ID by the ID its printer writes, also without an expression, other values by their expression', () => {
     expect(drawingKey('pm_topology::ids::EdgeId', null, 'EdgeId(16)')).toBe('EdgeId(16)');
     expect(drawingKey('pm_topology::ids::EdgeId', 'id', 'EdgeId(16)')).toBe('EdgeId(16)');
     expect(drawingKey('pm_geometry::curve::Curve', 'curve', 'Line(…)')).toBe('curve');

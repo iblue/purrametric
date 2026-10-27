@@ -7,6 +7,8 @@ import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import { RADIANS_PER_DEGREE } from '../../features/expression';
+import { inSector, scale, sub } from './planar';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
 /** How a dimension's value is entered: millimetres, or degrees (radians on the wire). */
@@ -66,12 +68,12 @@ export function unitOf(type: ValueConstraint['type']): DimensionUnit {
 
 /** A value on the wire in the unit it is entered in: degrees for angles, millimetres otherwise. */
 export function displayValue(unit: DimensionUnit, value: number): number {
-  return unit === 'angle' ? (value * 180) / Math.PI : value;
+  return unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
 }
 
 /** The value on the wire of an entered value: radians for angles, millimetres otherwise. */
 export function wireValue(unit: DimensionUnit, entered: number): number {
-  return unit === 'angle' ? (entered * Math.PI) / 180 : entered;
+  return unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
 }
 
 /** The draft that changes the value of an existing dimension. */
@@ -138,13 +140,6 @@ function between(p: number, q: number, at: number): boolean {
   return Math.min(p, q) < at && at < Math.max(p, q);
 }
 
-/** Whether `w` lies in the sector from the unit direction `from` turning by `sweep` (counterclockwise if positive). */
-function inSector(w: readonly [number, number], from: readonly number[], sweep: number): boolean {
-  const [fx = 0, fy = 0] = from;
-  const turned = Math.atan2(fx * w[1] - fy * w[0], fx * w[0] + fy * w[1]);
-  return sweep >= 0 ? turned >= 0 && turned <= sweep : turned <= 0 && turned >= sweep;
-}
-
 /**
  * The candidate the pointer at `cursor` points at, as a smart dimension chooses it; the first one without a cursor:
  *
@@ -174,8 +169,8 @@ export function chooseCandidate(candidates: readonly Candidate[], cursor: Sketch
   const supplement = candidates.find((c) => c.constraint.type === 'angle' && c.constraint.supplementary);
   const sector = angle?.dimension.geometry;
   if (angle !== undefined && supplement !== undefined && sector?.type === 'angular') {
-    const w = [cursor[0] - sector.vertex[0], cursor[1] - sector.vertex[1]] as const;
-    const opposite = [-sector.from[0], -sector.from[1]];
+    const w = sub([cursor[0], cursor[1]], sector.vertex);
+    const opposite = scale(sector.from, -1);
     return inSector(w, sector.from, sector.sweep) || inSector(w, opposite, sector.sweep) ? angle : supplement;
   }
   return first;

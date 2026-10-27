@@ -68,7 +68,7 @@ function isHeld(value: unknown): value is Held {
 export function recallView(storage: Preferences | null): ViewMemory | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(storage?.getItem(VIEW_MEMORY_KEY) ?? 'null');
+    parsed = JSON.parse(storage?.read(VIEW_MEMORY_KEY) ?? 'null');
   } catch {
     return null;
   }
@@ -85,21 +85,20 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
   const view = parsed.view;
   if (
     !('camera' in view && 'basePlanesShown' in view && 'originShown' in view && 'commandTab' in view) ||
-    !('debugColumn' in view && 'xrayOpen' in view && 'activeField' in view && 'held' in view)
+    !('debugColumn' in view && 'activeField' in view && 'held' in view)
   ) {
     return null;
   }
-  const { camera, basePlanesShown, originShown, commandTab, debugColumn, xrayOpen, activeField, held } = view;
+  const { camera, basePlanesShown, originShown, commandTab, debugColumn, activeField, held } = view;
   const valid =
     (camera === null || isCamera(camera)) &&
     typeof basePlanesShown === 'boolean' &&
     typeof originShown === 'boolean' &&
-    (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
+    (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'debug') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
-    typeof xrayOpen === 'boolean' &&
     (activeField === null || typeof activeField === 'string') &&
     (held === null || isHeld(held));
-  return valid ? { camera, basePlanesShown, originShown, commandTab, debugColumn, xrayOpen, activeField, held } : null;
+  return valid ? { camera, basePlanesShown, originShown, commandTab, debugColumn, activeField, held } : null;
 }
 
 /** Where the user is now. */
@@ -110,25 +109,21 @@ export function currentView(ui: UiState, app: App): ViewMemory {
     originShown: ui.originShown,
     commandTab: ui.commandTab,
     debugColumn: ui.debugColumn,
-    xrayOpen: ui.xrayOpen,
     activeField: ui.activeField,
     held: app.actions.held(),
   };
 }
 
 /**
- * Keeps the view for this tab.
+ * Keeps the view for this tab; a storage that refuses it keeps nothing, and the next start begins with the default
+ * view.
  *
  * # Preconditions
- * None; a storage that throws (e.g. disabled or full) keeps nothing.
+ * None.
  */
 export function keepView(storage: Preferences | null, view: ViewMemory): void {
   const kept: KeptView = { protocol: PROTOCOL_VERSION, view };
-  try {
-    storage?.setItem(VIEW_MEMORY_KEY, JSON.stringify(kept));
-  } catch {
-    // Without a storage the next start begins with the default view.
-  }
+  storage?.write(VIEW_MEMORY_KEY, JSON.stringify(kept));
 }
 
 /**

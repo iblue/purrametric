@@ -69,7 +69,7 @@ function start(recording: Recording): ScreenPoint | undefined {
 }
 
 describe('paintDimension', () => {
-  it('draws a distance with extension lines past the dimension line, arrows at its ends and the text at the label', () => {
+  it('draws a distance: extension lines past the dimension line, arrows at its ends, the text at the label', () => {
     const dimension = {
       value: 10,
       geometry: { type: 'linear' as const, a: [0, 0] as const, b: [10, 0] as const, axis: null },

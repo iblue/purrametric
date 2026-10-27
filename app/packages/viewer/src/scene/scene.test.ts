@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import type { FaceMesh, Revived } from '@purrametric/protocol';
+import { composeView, type FaceMesh, type Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
 import { ViewerBug } from '../bug';
 import { EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from '../emphasis';
 import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
-import { BASE_PLANES, basePlaneView, body, cube, modelView, quadFace, squareSketch } from '../testing/fixtures';
+import {
+  BASE_PLANES,
+  basePlaneView,
+  body,
+  composedView,
+  cube,
+  modelView,
+  modelViews,
+  quadFace,
+  squareSketch,
+} from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import {
   basePlaneCorners,
@@ -97,36 +107,43 @@ describe('expandFaceCorners', () => {
 describe('ViewState', () => {
   const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
 
-  it('adds, replaces and removes faces', () => {
+  it('keeps the entries of the faces whose meshes stay, and derives new ones for new meshes', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box], faces }));
+    const first = composedView({ bodies: [box], faces });
+    view.set(first);
     expect(view.faces.size).toBe(6);
     expect(view.revision).toBe(1);
+    const kept = view.faces.get(12);
     const moved = quadFace({ face: 10, body: 1, edges: [20, 21, 22, 23], vertices: [40, 42, 43, 41] }, [
       [0, 0, -1],
       [0, 10, -1],
       [10, 10, -1],
       [10, 0, -1],
     ]);
-    view.apply(modelView({ bodies: [box], faces: [moved], removedFaces: [11] }));
+    view.set(composeView(first, modelView({ bodies: [box], faces: [moved], removedFaces: [11] })));
     expect(view.faces.size).toBe(5);
     expect(view.faces.get(10)?.bounds?.min[2]).toBe(-1);
     expect(view.faces.has(11)).toBe(false);
+    expect(view.faces.get(12)).toBe(kept);
+    expect(view.revision).toBe(2);
   });
 
-  it('drops everything on reset before applying the change', () => {
+  it('changes nothing when it gets the view it shows', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box], faces }));
-    view.apply(modelView({ reset: true, bodies: [box], faces: faces.slice(0, 1) }));
-    expect([...view.faces.keys()]).toEqual([10]);
+    const shown = composedView({ bodies: [box], faces });
+    view.set(shown);
+    const faceEntries = view.faces;
+    view.set(shown);
+    expect(view.revision).toBe(1);
+    expect(view.faces).toBe(faceEntries);
   });
 
-  it('stays unchanged when a face of the change is inconsistent', () => {
+  it('stays unchanged when a face of the view is inconsistent', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box], faces }));
+    view.set(composedView({ bodies: [box], faces }));
     const broken = { ...curvedTriangle(), face: 99, sideNormals: new Float32Array(1) };
     expect(() => {
-      view.apply(modelView({ reset: true, faces: [broken] }));
+      view.set(composedView({ faces: [broken] }));
     }).toThrow(ViewerBug);
     expect(view.faces.size).toBe(6);
     expect(view.revision).toBe(1);
@@ -138,7 +155,7 @@ describe('assembleViewGeometry', () => {
 
   it('numbers faces, then edges, then regions, then sketch curves, and writes the slots into the vertex data', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box], faces, sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)] }));
+    view.set(composedView({ bodies: [box], faces, sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)] }));
     const geometry = assembleViewGeometry(view);
     expect(geometry.cornerCount).toBe(6 * 2 * 3);
     expect(geometry.faces.map((f) => f.name)).toEqual([10, 11, 12, 13, 14, 15]);
@@ -161,7 +178,7 @@ describe('assembleViewGeometry', () => {
 
   it('takes each edge and vertex once, though both faces at it send it', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box], faces }));
+    view.set(composedView({ bodies: [box], faces }));
     const geometry = assembleViewGeometry(view);
     expect(geometry.edges).toHaveLength(12);
     expect(new Set(geometry.edges.map((e) => e.name)).size).toBe(12);
@@ -180,7 +197,7 @@ describe('assembleViewGeometry', () => {
       [0, 1, 0],
     ]);
     const view = new ViewState();
-    view.apply(modelView({ bodies: [box, body(5, [50], false)], faces: [...faces, sheet] }));
+    view.set(composedView({ bodies: [box, body(5, [50], false)], faces: [...faces, sheet] }));
     const geometry = assembleViewGeometry(view);
     const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
     geometry.slots.writeStates(states, (name) =>
@@ -197,7 +214,7 @@ describe('assembleViewGeometry', () => {
 
   it('rejects a face of a body the view does not list', () => {
     const view = new ViewState();
-    view.apply(modelView({ bodies: [], faces }));
+    view.set(composedView({ bodies: [], faces }));
     expect(() => assembleViewGeometry(view)).toThrow(ViewerBug);
   });
 
@@ -229,37 +246,40 @@ describe('Scene', () => {
 
   it('assembles a view only when it changed', () => {
     const scene = new Scene();
-    scene.applyModelView(modelView({ bodies: [box], faces }));
+    const main = composedView({ bodies: [box], faces });
+    scene.setModelViews(modelViews({ Main: main }));
     const first = scene.activeGeometry();
     expect(scene.activeGeometry()).toBe(first);
-    scene.applyModelView(modelView({ bodies: [box], removedFaces: [10] }));
+    scene.setModelViews(modelViews({ Main: main }));
+    expect(scene.activeGeometry()).toBe(first);
+    scene.setModelViews(modelViews({ Main: composeView(main, modelView({ bodies: [box], removedFaces: [10] })) }));
     expect(scene.activeGeometry()).not.toBe(first);
     expect(scene.activeGeometry().faces).toHaveLength(5);
   });
 
-  it('keeps one set of meshes per kind and shows the chosen ones', () => {
+  it('keeps one view per kind and shows the active one', () => {
     const scene = new Scene();
-    scene.applyModelView(modelView({ bodies: [box], faces }));
-    scene.applyModelView(modelView({ kind: 'Preview', bodies: [box], faces: faces.slice(0, 2) }));
-    expect(scene.ghostGeometry()).toBeNull();
-    scene.setVisibility({ active: 'Preview', ghost: 'Main' });
+    scene.setModelViews(
+      modelViews({
+        Main: composedView({ bodies: [box], faces }),
+        Preview: composedView({ bodies: [box], faces: faces.slice(0, 2) }),
+      }),
+    );
+    expect(scene.activeGeometry().faces).toHaveLength(6);
+    scene.setActiveView('Preview');
+    expect(scene.activeView).toBe('Preview');
     expect(scene.activeGeometry().faces).toHaveLength(2);
-    expect(scene.ghostGeometry()?.faces).toHaveLength(6);
   });
 
-  it('hides the model: an empty active view, no ghost, nothing to fit; shown again as it was', () => {
+  it('hides the model: an empty active view, nothing to fit; shown again as it was', () => {
     const scene = new Scene();
-    scene.applyModelView(modelView({ bodies: [box], faces }));
-    scene.applyModelView(modelView({ kind: 'Preview', bodies: [box], faces: faces.slice(0, 2) }));
-    scene.setVisibility({ active: 'Preview', ghost: 'Main' });
+    scene.setModelViews(modelViews({ Main: composedView({ bodies: [box], faces }) }));
     const shown = scene.activeGeometry();
     scene.setModelShown(false);
     expect(scene.activeGeometry().faces).toHaveLength(0);
-    expect(scene.ghostGeometry()).toBeNull();
     expect(scene.pivot()).toBeNull();
     scene.setModelShown(true);
     expect(scene.activeGeometry()).toBe(shown);
-    expect(scene.ghostGeometry()?.faces).toHaveLength(6);
   });
 
   it('fits and orbits about the model, or fits the base planes without one', () => {
@@ -267,7 +287,7 @@ describe('Scene', () => {
     scene.setBasePlanes(BASE_PLANES);
     expect(scene.pivot()).toBeNull();
     expect(scene.fitPoints()).toHaveLength(12);
-    scene.applyModelView(modelView({ bodies: [box], faces }));
+    scene.setModelViews(modelViews({ Main: composedView({ bodies: [box], faces }) }));
     expect(scene.pivot()).toEqual([5, 5, 5]);
     expect(scene.fitPoints()).toHaveLength(8);
     expect(scene.sceneBounds()?.max).toEqual([

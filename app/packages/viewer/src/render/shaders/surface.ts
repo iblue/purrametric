@@ -205,7 +205,8 @@ void main() {
   // Ambient occlusion darkens the indirect light only; the key light has its shadow.
   float ao = texture(uOcclusion, gl_FragCoord.xy / uViewport).r;
   ao = pow(ao, OCCLUSION_EXPONENT);
-  float specularOcclusion = clamp(pow(NoV + ao, exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+  float occlusionExponent = exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0);
+  float specularOcclusion = clamp(pow(NoV + ao, occlusionExponent) - 1.0 + ao, 0.0, 1.0);
   vec3 irradiance = texture(uIrradiance, n).rgb * ao;
   vec3 reflection = textureLod(uSpecular, R, prefilterRoughness * uSpecularLevels).rgb;
   vec3 specular = FssEss * reflection * horizon * horizon * specularOcclusion + Fms * (1.0 - Ess) * irradiance;
@@ -239,8 +240,8 @@ export const DEPTH_FRAGMENT = `${HEADER}
 void main() {}
 `;
 
-/** The vertex shader of the plainly lit faces of the ghost: normal data in view space. */
-export const GHOST_VERTEX = `${HEADER}
+/** The vertex shader of plainly lit translucent triangles (those of debug values): normal data in view space. */
+export const TRANSLUCENT_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
@@ -262,10 +263,10 @@ void main() {
 `;
 
 /**
- * The fragment shader of the ghost: a flat colour lit by two lights fixed to the view and a little from above, with a
- * soft highlight, at the given opacity.
+ * The fragment shader of plainly lit translucent triangles: a flat colour lit by two lights fixed to the view and a
+ * little from above, with a soft highlight, at the given opacity.
  */
-export const GHOST_FRAGMENT = `${HEADER}
+export const TRANSLUCENT_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
 in vec3 vNormal;
 in vec3 vBarycentric;

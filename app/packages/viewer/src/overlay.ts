@@ -11,6 +11,7 @@ import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
 import { originAxisEnd, paintOriginMark } from './marks';
+import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
   cssColor,
@@ -43,11 +44,7 @@ export interface OverlayScene {
 }
 
 /** The axes of the world, along which the origin mark points. */
-const WORLD_AXES: readonly Vec3[] = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-];
+const WORLD_AXES: readonly Vec3[] = [X_AXIS, Y_AXIS, Z_AXIS];
 
 /** What drawing the triad needs of a 2D context. */
 export type TriadContext = Pick<
@@ -181,9 +178,12 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 
 /**
  * Clears the overlay and draws a frame of it: dots on the emphasized vertices, the triad of the axes, the origin of the
- * world, the markers of the debug values, then
- * the painters in the order they were added, each with its own state of the 2D context, all in CSS pixels
- * (`pixelRatio` device pixels each).
+ * world if shown, the markers of the debug values, then the painters in the order they were added, each with its own
+ * state of the 2D context. Everything is drawn in CSS pixels, each `pixelRatio` device pixels of the canvas.
+ *
+ * # Preconditions
+ * `overlay` draws on the overlay's canvas with `projection`, the projection of the frame; `scene.pixel` is the world
+ * size of one CSS pixel in it.
  *
  * # Cost
  * O(v) for v vertices, plus the markers of the debug values and the painters.

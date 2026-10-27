@@ -7,6 +7,7 @@ export type {
   DebugProtocol,
   RequestLogEntry,
   RequestStatus,
+  SafeStorage,
   Transport,
 } from '@purrametric/kernel-client';
 export {
@@ -19,7 +20,6 @@ export {
   createApp,
   DRAG_TAG,
   type Inspected,
-  type ModelViewListener,
   PREVIEW_TAG,
 } from './app-store';
 export {
@@ -29,6 +29,7 @@ export {
   type DebuggerDependencies,
   type DebuggerState,
   type DebugStatus,
+  type DrawFailure,
   type DrawnVariable,
   drawnValues,
   type Inspection,
@@ -81,13 +82,14 @@ export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type Prev
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';
 export {
+  activeView,
   bodyNames,
   isReady,
+  type PlacedFeature,
+  selectedFeature,
   shownAnswer,
   type SketchStatus,
   sketchStatus,
-  type ViewChoice,
-  viewChoice,
 } from './selectors';
 export {
   named,
@@ -99,17 +101,4 @@ export {
   type SketchPreviewResult,
   type SketchPosition,
 } from './sketch-batch';
-export {
-  bodyOfFace,
-  type ComposedView,
-  composeView,
-  EMPTY_VIEW,
-  EMPTY_VIEWS,
-  fullModelView,
-  isTopologyOf,
-  type ModelViews,
-  sketchOfRegion,
-  VIEW_KINDS,
-  type ViewObject,
-  viewObjects,
-} from './views';
+export { bodyOfFace, isTopologyOf, sketchOfRegion, type ViewObject, viewObjects } from './views';

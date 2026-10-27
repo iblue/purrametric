@@ -13,7 +13,9 @@ import type { BasePlaneShape } from '../scene/base-planes';
 import type { DebugGeometry } from '../scene/debug-geometry';
 import type { MeshShape, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
-/** How near the pointer a vertex is taken, in CSS pixels: a little more than an edge, so that corners are easy to hit. */
+/**
+ * How near the pointer a vertex is taken, in CSS pixels: a little more than an edge, so that corners are easy to hit.
+ */
 export const VERTEX_PICK_RADIUS = 7;
 
 /** How near the pointer a sketch curve is taken, in CSS pixels. */

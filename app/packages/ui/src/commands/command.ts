@@ -1,13 +1,14 @@
 // A command: something the user can do from the command toolbar, a context menu or a keyboard shortcut. Each command
 // says whether it is enabled in the current state and what it does; the frame only lists commands by id.
-import type {
-  App,
-  AppState,
-  BugReporter,
-  Debugger,
-  DebuggerState,
-  PartTests,
-  PartTestsState,
+import {
+  type App,
+  type AppState,
+  type BugReporter,
+  type Debugger,
+  type DebuggerState,
+  isReady,
+  type PartTests,
+  type PartTestsState,
 } from '@purrametric/store';
 import type { Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
@@ -18,13 +19,23 @@ import type { UiState } from '../ui-store';
 
 /** What the browser provides for files and questions; replaced in tests. */
 export interface UiEnvironment {
-  /** Lets the user choose a part file and resolves with its content, or none if the user cancelled. */
-  openFile(): Promise<string | null>;
+  /**
+   * Lets the user choose a part file and resolves with its content, or with why there is none: the user cancelled, or
+   * the file could not be read.
+   */
+  openFile(): Promise<OpenedFile>;
   /** Offers content as a file to download. */
   saveFile(content: string, fileName: string): void;
   /** Asks the user to confirm something that cannot be undone. */
   confirm(question: string): boolean;
 }
+
+/** What came of letting the user choose a file. */
+export type OpenedFile =
+  | { readonly kind: 'read'; readonly content: string }
+  | { readonly kind: 'cancelled' }
+  /** The browser could not read the chosen file, e.g. because it was removed or is not readable. */
+  | { readonly kind: 'unreadable' };
 
 /** What a command reads and works with. */
 export interface CommandContext {
@@ -78,6 +89,32 @@ export interface Command {
   run(context: CommandContext): void;
 }
 
+/** A separator between groups of commands in a list of command ids (the command toolbar, a menu). */
+export const SEPARATOR = '|';
+
+/** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
+export function command(
+  definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
+    Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
+): Command {
+  return {
+    shortcut: definition.shortcut ?? null,
+    enabled: () => true,
+    active: () => false,
+    ...definition,
+  };
+}
+
+/** Whether the model is shown with no page or sketch open, and the kernel ready. */
+export function inModel({ state }: CommandContext): boolean {
+  return isReady(state) && state.mode.kind === 'model';
+}
+
+/** Whether the applied part has a body. */
+export function hasBody(state: AppState): boolean {
+  return state.views.Main.bodies.length > 0;
+}
+
 /** A key without modifiers. */
 export function key(name: string): Shortcut {
   return { key: name, ctrl: false, shift: false };
@@ -115,9 +152,9 @@ export function matches(shortcut: Shortcut, press: KeyPress): boolean {
 /** The key that deletes, the one shortcut that is no letter. */
 export const DELETE_KEY = 'delete';
 
-/** The text of a shortcut, e.g. `Ctrl+Z`. */
+/** The text of a shortcut in the language of `t`, e.g. `Ctrl+Z`: each modifier combined with the rest. */
 export function shortcutText(shortcut: Shortcut, t: Translate): string {
-  const parts = [shortcut.ctrl ? t('key.ctrl') : null, shortcut.shift ? t('key.shift') : null];
   const name = shortcut.key === DELETE_KEY ? t('key.delete') : shortcut.key.toUpperCase();
-  return [...parts.filter((part) => part !== null), name].join('+');
+  const shifted = shortcut.shift ? t('key.combination', { modifier: t('key.shift'), key: name }) : name;
+  return shortcut.ctrl ? t('key.combination', { modifier: t('key.ctrl'), key: shifted }) : shifted;
 }

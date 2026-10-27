@@ -1,20 +1,25 @@
 // Draws a dimension of the sketch as the kernel measured it: extension lines, the dimension line with an arrow at each
 // end and its text in a box at the label, a radius or diameter with its leader, an angle as an arc between its rays.
-// The layout is made in the sketch's coordinates from the points the kernel sent, with gaps and offsets of a size on the
-// screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in pixels.
+// The layout is made in the sketch's coordinates from the points the kernel sent, with gaps and offsets of a size on
+// the screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in
+// pixels.
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { fillArrowHead } from '@purrametric/viewer';
+import { emphasisCssColor, fillArrowHead } from '@purrametric/viewer/api';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import { add, dot, inSector, inSketch, norm, type Planar, rotate, scale, sub, unit, X_DIRECTION } from './planar';
 import type { ScreenBox } from './screen-index';
 
-/** The colours of dimensions: as the geometry when hovered or selected, blue while placed. */
+/**
+ * The colours of dimensions: dark when plain, blue while placed, and when hovered or selected the colours of emphasis
+ * of the 3D view, as the geometry.
+ */
 export const DIMENSION_COLORS = {
   normal: '#1a1a1a',
   preview: '#1d5fd1',
-  hover: '#ff8a00',
-  selected: '#00a2ff',
+  hover: emphasisCssColor('hover'),
+  selected: emphasisCssColor('selected'),
 } as const;
 
 /** The width of the lines of a dimension, in CSS pixels: thinner than the geometry, which they must not hide. */
@@ -69,21 +74,6 @@ export interface DimensionPaint {
 }
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
-type Planar = readonly [number, number];
-
-const add = (a: Planar, b: Planar): Planar => [a[0] + b[0], a[1] + b[1]];
-const sub = (a: Planar, b: Planar): Planar => [a[0] - b[0], a[1] - b[1]];
-const scale = (a: Planar, s: number): Planar => [a[0] * s, a[1] * s];
-const dot = (a: Planar, b: Planar) => a[0] * b[0] + a[1] * b[1];
-const cross = (a: Planar, b: Planar) => a[0] * b[1] - a[1] * b[0];
-const norm = (a: Planar) => Math.hypot(a[0], a[1]);
-const unit = (a: Planar, fallback: Planar): Planar => (norm(a) === 0 ? fallback : scale(a, 1 / norm(a)));
-const rotate = (a: Planar, angle: number): Planar => [
-  a[0] * Math.cos(angle) - a[1] * Math.sin(angle),
-  a[0] * Math.sin(angle) + a[1] * Math.cos(angle),
-];
-const at = (p: Planar): SketchPosition => [p[0], p[1], 0];
-const X: Planar = [1, 0];
 
 /**
  * Draws a dimension and returns the box of its text, for hit tests; none if its label lies behind the camera.
@@ -105,7 +95,7 @@ export function paintDimension(
   context.lineJoin = 'round';
   const label = layout(context, project, pixel, paint);
   context.restore();
-  const screen = project(at(label));
+  const screen = project(inSketch(label));
   return screen && drawText(context, screen, paint);
 }
 
@@ -115,7 +105,7 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
   const given: Planar | null = paint.label && [paint.label[0], paint.label[1]];
   const line = (from: Planar, to: Planar) => strokeLine(context, project, from, to);
   const arrow = (from: Planar, tip: Planar) => {
-    const [f, t] = [project(at(from)), project(at(tip))];
+    const [f, t] = [project(inSketch(from)), project(inSketch(tip))];
     if (f && t) {
       fillArrowHead(context, f, t);
     }
@@ -123,7 +113,7 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
   switch (geometry.type) {
     case 'linear': {
       const [a, b] = [geometry.a, geometry.b];
-      const u = geometry.axis ?? unit(sub(b, a), X);
+      const u = geometry.axis ?? unit(sub(b, a), X_DIRECTION);
       const n: Planar = [-u[1], u[0]];
       const label = given ?? add(scale(add(a, b), 0.5), scale(n, DEFAULT_LABEL_PX * pixel));
       const da = add(a, scale(n, dot(sub(label, a), n)));
@@ -149,8 +139,8 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
     }
     case 'radial': {
       const { center, radius, diameter } = geometry;
-      const label = given ?? add(center, scale(rotate(X, Math.PI / 4), radius + DEFAULT_LABEL_PX * pixel));
-      const d = unit(sub(label, center), X);
+      const label = given ?? add(center, scale(rotate(X_DIRECTION, Math.PI / 4), radius + DEFAULT_LABEL_PX * pixel));
+      const d = unit(sub(label, center), X_DIRECTION);
       const rim = add(center, scale(d, radius));
       const outside = norm(sub(label, center)) > radius;
       if (diameter) {
@@ -169,8 +159,7 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
       const middle = rotate(geometry.from, sweep / 2);
       const label = given ?? add(vertex, scale(middle, 2 * DEFAULT_LABEL_PX * pixel));
       const w = sub(label, vertex);
-      const turned = Math.atan2(cross(geometry.from, w), dot(geometry.from, w));
-      const inMeasured = sweep >= 0 ? turned >= 0 && turned <= sweep : turned <= 0 && turned >= sweep;
+      const inMeasured = inSector(w, geometry.from, sweep);
       const from = paint.opposite && !inMeasured ? scale(geometry.from, -1) : geometry.from;
       const radius = Math.max(norm(w), DEFAULT_LABEL_PX * pixel);
       const steps = Math.max(2, Math.ceil((Math.abs(sweep) / (2 * Math.PI)) * ANGLE_ARC_STEPS_PER_TURN));
@@ -196,7 +185,7 @@ function strokeLine(context: CanvasRenderingContext2D, project: Project, from: P
 }
 
 function strokePolyline(context: CanvasRenderingContext2D, project: Project, points: readonly Planar[]): void {
-  const screen = points.map((p) => project(at(p))).filter((s): s is ScreenPoint => s !== null);
+  const screen = points.map((p) => project(inSketch(p))).filter((s): s is ScreenPoint => s !== null);
   const [first, ...rest] = screen;
   if (!first) {
     return;

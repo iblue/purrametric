@@ -9,15 +9,21 @@ import type { FaceMesh, Revived } from '@purrametric/protocol';
 
 import { check, element } from '../bug';
 
-/**
- * The layout of a corner record, in floats: position, the face's normal at the corner, the three side corrections (see
- * [`expandFaceCorners`]) and the slot of the face in its view.
- */
+// The layout of a corner record, in floats: position, the face's normal at the corner, the three side corrections (see
+// [`expandFaceCorners`]) and the slot of the face in its view. Each vector takes three floats, so every offset is the
+// one before plus three.
+
+/** Offset of the corner's position, `x, y, z`, in its record. */
 export const CORNER_POSITION = 0;
+/** Offset of the face's unit normal at the corner, `x, y, z`. */
 export const CORNER_NORMAL = 3;
+/** Offset of the correction of the side from corner 0 to corner 1, `x, y, z`. */
 export const CORNER_SIDE_0 = 6;
+/** Offset of the correction of the side from corner 1 to corner 2, `x, y, z`. */
 export const CORNER_SIDE_1 = 9;
+/** Offset of the correction of the side from corner 2 to corner 0, `x, y, z`. */
 export const CORNER_SIDE_2 = 12;
+/** Offset of the slot of the face in its view, one float that holds an integer. */
 export const CORNER_SLOT = 15;
 
 /** Floats per corner record. */
@@ -43,7 +49,7 @@ export const TRIANGLE_CORNERS = 3;
  * Throws `ViewerBug` when the mesh is inconsistent.
  *
  * # Cost
- * O(t) for t triangles; one allocation of 192 bytes per triangle.
+ * O(t) for t triangles; a single allocation of 192·t bytes (three records of `CORNER_STRIDE` floats per triangle).
  */
 export function expandFaceCorners(mesh: Revived<FaceMesh>): Float32Array<ArrayBuffer> {
   return expandCorners(mesh, `face ${mesh.face}`);
@@ -74,7 +80,7 @@ export interface CornerSource {
  * Throws `ViewerBug` when the mesh is inconsistent.
  *
  * # Cost
- * O(t) for t triangles; one allocation of 192 bytes per triangle.
+ * O(t) for t triangles; a single allocation of 192·t bytes (three records of `CORNER_STRIDE` floats per triangle).
  */
 export function expandCorners(mesh: CornerSource, label: string): Float32Array<ArrayBuffer> {
   const { positions, normals, sideNormals, triangles } = mesh;

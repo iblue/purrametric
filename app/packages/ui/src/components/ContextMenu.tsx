@@ -1,6 +1,7 @@
 // The context menu: commands at the pointer in groups, disabled where they do not apply. A click outside closes it.
 import { shortcutText } from '../commands/command';
-import { commandById, SEPARATOR } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { commandById } from '../commands/registry';
 import { useUiContext } from '../context';
 import { Icon } from '../icons';
 import { useCommandContext } from './use-commands';

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Fetch } from '../http-transport';
+import { SOURCE_PATH } from './bridge-protocol';
 import { DebugServerClient, DebugServerError } from './debug-server-client';
 import {
   BUG_REPORT_PATH,
@@ -36,6 +37,14 @@ describe('DebugServerClient', () => {
     const url = `${PART_FILE_PATH}?test=extrude%2Fblind%2Fbox`;
     const { fetch } = server({ [url]: [200, '{"format":"purrametric-part"}'] });
     await expect(new DebugServerClient(fetch).part('extrude/blind/box')).resolves.toBe('{"format":"purrametric-part"}');
+  });
+
+  it('loads a source of the kernel, and rejects one the server does not serve', async () => {
+    const url = `${SOURCE_PATH}?path=%2Fkernel%2Fa.rs`;
+    const { fetch } = server({ [url]: [200, 'fn a() {}'] });
+    const client = new DebugServerClient(fetch);
+    await expect(client.source('/kernel/a.rs')).resolves.toBe('fn a() {}');
+    await expect(client.source('/kernel/b.rs')).rejects.toBeInstanceOf(DebugServerError);
   });
 
   it('posts the tests to approve and a part to keep, and reads the report of the new run', async () => {

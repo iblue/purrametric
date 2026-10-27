@@ -2,7 +2,7 @@
 // which viewer draws the model.
 import '@purrametric/ui/styles.css';
 
-import { keyValueAutosave } from '@purrametric/kernel-client';
+import { keyValueAutosave, safeStorage } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
 import { browserEnvironment, PART_FILE_EXTENSION, Shell, SPEC_NAMES } from '@purrametric/ui';
 import { StrictMode } from 'react';
@@ -13,32 +13,16 @@ import { createDevelopmentBugReporter, createDevelopmentDebugger, createDevelopm
 import { createTransport, defaultKind } from './transport';
 import { createWebViewer } from './viewer';
 
-/** The browser's local storage, or none where it is disabled (accessing it throws then). */
-function localStorageOrNone(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/** The browser's storage of this tab, which outlives a reload of the page, or none where it is disabled. */
-function sessionStorageOrNone(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
 const root = document.getElementById('app');
 if (!root) {
   throw new Error('index.html has no element #app');
 }
-const storage = localStorageOrNone();
+// The browser's local storage, and its storage of this tab, which outlives a reload of the page.
+const storage = safeStorage(() => window.localStorage);
+const tabStorage = safeStorage(() => window.sessionStorage);
 const app = createApp({
   transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
-  storage: storage && keyValueAutosave(storage),
+  storage: keyValueAutosave(storage),
   now: () => performance.now(),
   specNames: SPEC_NAMES,
 });
@@ -54,7 +38,7 @@ createRoot(root).render(
       debugger={createDevelopmentDebugger()}
       partTests={createDevelopmentPartTests(app)}
       bugReporter={createDevelopmentBugReporter(app)}
-      memory={sessionStorageOrNone()}
+      memory={tabStorage}
     />
   </StrictMode>,
 );

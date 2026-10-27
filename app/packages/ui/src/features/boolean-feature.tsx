@@ -3,11 +3,13 @@
 import type { BooleanOperation, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyOfFace } from '@purrametric/store';
 
+import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, ChoiceField, type ChoiceOption, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
   nameItems,
+  openPage,
   type SelectionField,
   type SpecOf,
   toggled,
@@ -152,4 +154,18 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   previewable: complete,
   complete,
   Page: BooleanPage,
+  commands: [
+    command({
+      id: 'boolean',
+      icon: 'boolean',
+      label: 'command.boolean',
+      tip: 'tip.boolean',
+      enabled: (context) => inModel(context) && hasBody(context.state),
+      run: ({ app, ui, state }) => openPage(app, ui, BOOLEAN_FEATURE, newBoolean(state), null),
+    }),
+  ],
+  toolbar: ['boolean'],
+  treeMenu: [],
+  placement: null,
+  open: null,
 };

@@ -5,7 +5,6 @@ import type { OverlayContext, PickHit, PickKind, ScreenPoint, Viewer } from '@pu
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiState } from '../ui-store';
-import type { SketchLabels } from './sketch/painter';
 
 /** The left mouse button, the one that selects and draws. */
 export const PRIMARY_BUTTON = 0;
@@ -45,8 +44,6 @@ export interface ControllerDependencies {
   readonly app: App;
   readonly ui: StoreApi<UiState>;
   readonly viewer: Viewer;
-  /** The labels of the sketch in the current language. */
-  readonly labels: () => SketchLabels;
 }
 
 /** The name of a hit for hover and selection, or none for a base plane or a debug shape, which have no names. */

@@ -91,7 +91,8 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
         return;
       }
       const hit = viewer.pick(input.screen);
-      if (hit) {
+      // The page lets the viewer pick only the kinds of its active field, never a debug value.
+      if (hit !== null && hit.kind !== 'debug') {
         pickIntoDraft(app, ui, hit);
       }
     },

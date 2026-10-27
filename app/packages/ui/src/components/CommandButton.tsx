@@ -21,13 +21,16 @@ export function CommandButton({ id, context, look }: CommandButtonProps) {
   const command = commandById(id);
   const { t } = context;
   const label = t(command.label);
-  const shortcut = command.shortcut ? ` (${shortcutText(command.shortcut, t)})` : '';
+  const tip = t(command.tip);
+  const title = command.shortcut
+    ? t('command.tooltipWithShortcut', { label, shortcut: shortcutText(command.shortcut, t), tip })
+    : t('command.tooltip', { label, tip });
   return (
     <button
       className={`${CLASS[look]}${command.active(context) ? ' active' : ''}`}
       data-command={id}
       disabled={!command.enabled(context)}
-      title={`${label}${shortcut}\n${t(command.tip)}`}
+      title={title}
       aria-label={label}
       aria-pressed={command.active(context)}
       onClick={() => command.run(context)}

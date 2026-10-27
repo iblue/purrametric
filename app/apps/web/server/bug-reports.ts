@@ -13,12 +13,13 @@
 //
 // The directory is ignored by git: a report is working material until it became a regression test.
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
-import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
 import { BUG_REPORT_PATH, type BugReportRequest, type ReportedObject } from '@purrametric/kernel-client/debug-server';
 import type { Plugin, ViteDevServer } from 'vite';
+
+import { answerError, errorMessage, isObject, jsonBody, STATUS_FAILED, STATUS_REFUSED } from './http';
 
 /**
  * The directory the native kernel's debug server writes its reproduction files to unless told otherwise: its default,
@@ -29,12 +30,6 @@ const KERNEL_BUG_DIRECTORY = join(tmpdir(), 'purrametric-bugs');
 /** The indentation of `report.json`, in spaces: so that a developer can read it. */
 const REPORT_INDENT = 2;
 
-/** HTTP status of a body that is no bug report. */
-const STATUS_REFUSED = 400;
-
-/** HTTP status of a report that could not be written. */
-const STATUS_FAILED = 500;
-
 /** Two digits of a part of a date. */
 function twoDigits(value: number): string {
   return String(value).padStart(2, '0');
@@ -44,11 +39,6 @@ function twoDigits(value: number): string {
 export function reportName(date: Date): string {
   const day = [date.getFullYear(), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join('-');
   return `${day}-${twoDigits(date.getHours())}${twoDigits(date.getMinutes())}${twoDigits(date.getSeconds())}`;
-}
-
-/** Whether a value is an object with string keys. */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Whether a value is an object a report marked. */
@@ -145,19 +135,6 @@ export async function writeReport(reports: string, report: BugReportRequest, dat
   return directory;
 }
 
-/** The body of a request, parsed as JSON; none if it is no JSON. */
-async function jsonBody(request: IncomingMessage): Promise<unknown> {
-  let text = '';
-  for await (const chunk of request) {
-    text += String(chunk);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 /** What the plugin needs: where the repository lies. */
 export interface BugReportsOptions {
   /** The directory of the repository; the reports go to `bug-reports` in it. */
@@ -180,8 +157,7 @@ export function bugReports(options: BugReportsOptions): Plugin {
           .then(async (body) => {
             const report = bugReportRequest(body);
             if (report === null) {
-              reply.statusCode = STATUS_REFUSED;
-              reply.end('the body is no bug report');
+              answerError(reply, STATUS_REFUSED, 'the body is no bug report');
               return;
             }
             const directory = await writeReport(join(options.repository, 'bug-reports'), report, new Date());
@@ -190,8 +166,7 @@ export function bugReports(options: BugReportsOptions): Plugin {
             reply.end(relative(options.repository, directory));
           })
           .catch((error: unknown) => {
-            reply.statusCode = STATUS_FAILED;
-            reply.end(error instanceof Error ? error.message : String(error));
+            answerError(reply, STATUS_FAILED, errorMessage(error));
           });
       });
     },
