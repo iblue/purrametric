@@ -4,7 +4,7 @@ import type { BooleanOperation, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyOfFace } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import { CheckField, ChoiceField, type ChoiceOption, Section, SelectionBox } from './fields';
+import { CheckField, IconChoiceField, type IconChoiceOption, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -21,10 +21,10 @@ type Operation = Revived<BooleanOperation>;
 /** The kind of operation. */
 export type BooleanKind = Operation['type'];
 
-const KIND_OPTIONS: readonly ChoiceOption<BooleanKind>[] = [
-  { value: 'unite', label: 'boolean.operation.unite' },
-  { value: 'subtract', label: 'boolean.operation.subtract' },
-  { value: 'intersect', label: 'boolean.operation.intersect' },
+const KIND_OPTIONS: readonly IconChoiceOption<BooleanKind>[] = [
+  { value: 'unite', label: 'boolean.operation.unite', icon: 'operationAdd' },
+  { value: 'subtract', label: 'boolean.operation.subtract', icon: 'operationRemove' },
+  { value: 'intersect', label: 'boolean.operation.intersect', icon: 'operationIntersect' },
 ];
 
 /** The lists of bodies an operation has: the bodies, or the targets and the tools. */
@@ -122,7 +122,7 @@ function BooleanPage({ spec, change }: FeaturePageProps<'boolean'>) {
   const keepTools = operation.type === 'subtract' && operation.keepTools;
   return (
     <Section title="boolean.section" icon="boolean">
-      <ChoiceField
+      <IconChoiceField
         label="boolean.operation"
         value={operation.type}
         options={KIND_OPTIONS}

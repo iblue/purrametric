@@ -1,6 +1,8 @@
-// The table of names of the session and the readable text of a name. The kernel sends every name node once, with
-// the first reply that refers to it; the table keeps them for the lifetime of the session. The text is built from the
-// nodes with words the caller supplies, so that the UI can translate the tokens.
+// The table of names of the session, and two readable forms of a name: the full text, which tells every object apart
+// (for the debug tools and bug reports), and the short label the user reads where an object is selected or listed.
+// The kernel sends every name node once, with the first reply that refers to it; the table keeps them for the lifetime
+// of the session. Both forms are built from the nodes with words the caller supplies, so that the UI can translate
+// the tokens.
 import type { NameBody, NameId, NameNode, Revived } from '@purrametric/protocol';
 
 /** The name nodes of the session, by their id. */
@@ -38,6 +40,12 @@ export interface NameVocabulary {
   unknown(id: NameId): string;
   /** A number of the name, e.g. the 4 of `Line 4`. */
   number(value: number): string;
+  /** The noun of an object by its role in the feature that created it, e.g. `Side face` for `Side`. */
+  role(role: string): string;
+  /** An object of a whole, e.g. `Side face of Extrude 2` for the part `Side face` and the whole `Extrude 2`. */
+  owned(part: string, whole: string): string;
+  /** A list of words, e.g. `Extrude 1 and Cut 1`. */
+  list(items: readonly string[]): string;
 }
 
 /**
@@ -108,4 +116,90 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
       );
     }
   }
+}
+
+/**
+ * The short label of a name, for the user where an object is selected or listed: the object's kind and the features
+ * it comes from, without the sources and links that tell it apart from its neighbours. `Extrude 1`,
+ * `Line 4 of Sketch 1`, `Side face of Extrude 2` (a face by the noun of its role), `Body of Extrude 1`,
+ * `Edge of Extrude 1 and Cut 1` (an edge or a vertex by the features of the faces around it), a merged object by the
+ * distinct labels of its parts, and a linked object as its base. Two objects can have the same label; where they must
+ * be told apart, `nameText` does it.
+ *
+ * The faces of an extrusion keep the kernel's roles (start and end face) rather than top and bottom, which would be
+ * wrong for an extrusion downwards or a cut. Rejected: numbering objects of the same label in a list (`Edge of
+ * Extrude 1 (2)`), since the number would not belong to the object and change with the list; the hover in the view
+ * tells them apart.
+ *
+ * # Preconditions
+ * None; names missing from the table are shown with `vocabulary.unknown`.
+ *
+ * # Cost
+ * O(nodes of the name up to `NAME_TEXT_DEPTH`); shared nodes are visited once per occurrence.
+ */
+export function nameLabel(table: NameTable, id: NameId, vocabulary: NameVocabulary): string {
+  return label(table, id, vocabulary, 0);
+}
+
+function label(table: NameTable, id: NameId, words: NameVocabulary, depth: number): string {
+  if (depth > NAME_TEXT_DEPTH) {
+    return words.ellipsis;
+  }
+  const body = table.get(id);
+  if (!body) {
+    return words.unknown(id);
+  }
+  const inner = (name: NameId) => label(table, name, words, depth + 1);
+  const ofFeatures = (part: string, names: readonly NameId[]) => {
+    const features = distinct(names.flatMap((name) => featuresOf(table, name, depth + 1)));
+    return words.owned(part, words.list(distinct(features.map(inner))));
+  };
+  switch (body.type) {
+    case 'numbered': {
+      const own = `${words.token(body.kind)} ${words.number(body.number)}`;
+      return body.owner === null ? own : words.owned(own, inner(body.owner));
+    }
+    case 'created':
+      return words.owned(words.role(body.role), inner(body.creator));
+    case 'edge':
+      return ofFeatures(words.edge, body.faces);
+    case 'vertex':
+      return ofFeatures(words.vertex, body.around);
+    case 'merged':
+      return words.list(distinct(body.parts.map(inner)));
+    case 'linked':
+      return inner(body.base);
+  }
+}
+
+/**
+ * The features a name comes from, without repetition: a feature itself, the feature of the owner of a numbered name
+ * or the creator of a created one, and those of the parts of an edge, a vertex or a merged object. A name missing
+ * from the table, or nested deeper than `NAME_TEXT_DEPTH`, stands for itself.
+ */
+function featuresOf(table: NameTable, id: NameId, depth: number): readonly NameId[] {
+  const body = table.get(id);
+  if (!body || depth > NAME_TEXT_DEPTH) {
+    return [id];
+  }
+  const of = (names: readonly NameId[]) => distinct(names.flatMap((name) => featuresOf(table, name, depth + 1)));
+  switch (body.type) {
+    case 'numbered':
+      return body.owner === null ? [id] : of([body.owner]);
+    case 'created':
+      return of([body.creator]);
+    case 'edge':
+      return of(body.faces);
+    case 'vertex':
+      return of(body.around);
+    case 'merged':
+      return of(body.parts);
+    case 'linked':
+      return of([body.base]);
+  }
+}
+
+/** The items without repetition, in the order they first occur. */
+function distinct<T>(items: readonly T[]): T[] {
+  return [...new Set(items)];
 }

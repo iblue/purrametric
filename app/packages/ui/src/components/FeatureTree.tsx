@@ -1,15 +1,17 @@
-// The feature tree: the part, its bodies, the base planes and the features in the order of regeneration, with the
-// rollback bar between them. A feature shows its status (failed with the reason as tooltip, not computed, suppressed,
-// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The
-// rollback bar can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering
+// The feature tree: the part, its bodies (a folder that opens with its chevron), the base planes and the features in
+// the order of regeneration, with the rollback bar between them. A feature shows its status (failed with the reason as
+// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch); a double click edits it, the context
+// menu offers the feature commands. The context menu of a base plane offers the features placed on it (a sketch) and
+// to look at it. The rollback bar can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering
 // an object anywhere lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { useMemo, useState } from 'react';
 
-import { FEATURE_MENU } from '../commands/registry';
-import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
-import { FEATURES, openFeature, openPlacedOn } from '../features/registry';
+import { SEPARATOR } from '../commands/command';
+import { BASE_PLANE_MENU, FEATURE_MENU } from '../commands/registry';
+import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
+import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
 import { errorText } from '../i18n/errors';
 import { Icon, type IconName } from '../icons';
@@ -32,6 +34,8 @@ interface RowProps {
   /** Whether the row stands for what is hovered, here or in the 3D view. */
   readonly hovered?: boolean;
   readonly error?: string | null;
+  /** Whether the row's children are shown, for a row that has children; none for a row without. */
+  readonly expanded?: boolean;
   readonly onClick?: (toggle: boolean) => void;
   readonly onDoubleClick?: () => void;
   readonly onMenu?: (at: { x: number; y: number }) => void;
@@ -40,13 +44,15 @@ interface RowProps {
 }
 
 function Row(props: RowProps) {
-  const { icon, text, depth, className, selected, hovered, error, onClick, onDoubleClick, onMenu, ...hover } = props;
+  const { icon, text, depth, className, selected, hovered, error, expanded, onClick, onDoubleClick, onMenu, ...hover } =
+    props;
   return (
     <div
       className={`tree-row ${className ?? ''}${selected ? ' selected' : ''}${hovered ? ' hovered' : ''}`}
       style={{ paddingLeft: ROOT_INDENT + depth * INDENT }}
       role="treeitem"
       aria-selected={selected ?? false}
+      aria-expanded={expanded}
       title={error ?? text}
       onClick={(event) => onClick?.(event.ctrlKey || event.metaKey || event.shiftKey)}
       onDoubleClick={onDoubleClick}
@@ -58,7 +64,9 @@ function Row(props: RowProps) {
       }}
       {...hover}
     >
-      <span className="tree-toggle" />
+      <span className={`tree-toggle${expanded ? ' open' : ''}`}>
+        {expanded !== undefined && <Icon name="chevron" />}
+      </span>
       <span className="tree-icon">
         <Icon name={icon} />
       </span>
@@ -76,6 +84,7 @@ function Row(props: RowProps) {
 export function FeatureTree() {
   const t = useTranslate();
   const nameText = useNameText();
+  const nameLabel = useNameLabel();
   const { app, ui } = useUiContext();
   const part = useAppState((state) => state.part);
   const bodies = useAppState((state) => state.views.Main.bodies);
@@ -158,6 +167,7 @@ export function FeatureTree() {
             text={t('tree.bodies', { count: bodies.length })}
             depth={1}
             className="tree-folder"
+            expanded={bodiesOpen}
             hovered={bodies.some((body) => lit.has(body.name))}
             onClick={() => setBodiesOpen(!bodiesOpen)}
           />
@@ -166,7 +176,7 @@ export function FeatureTree() {
               <Row
                 key={body.name}
                 icon={body.solid ? 'solidBody' : 'sheetBody'}
-                text={nameText(body.name)}
+                text={nameLabel(body.name)}
                 depth={2}
                 selected={selection.includes(body.name)}
                 {...hoverRow(body.name)}
@@ -187,6 +197,14 @@ export function FeatureTree() {
           onDoubleClick={() => {
             if (modeKind === 'model') {
               openPlacedOn(app, ui, { kind: 'basePlane', plane });
+            }
+          }}
+          onMenu={(at) => {
+            if (modeKind === 'model') {
+              const target = { kind: 'basePlane', plane } as const;
+              const placed = placementCommands(app.store.getState(), target);
+              const commands = placed.length > 0 ? [...placed, SEPARATOR, ...BASE_PLANE_MENU] : BASE_PLANE_MENU;
+              ui.setState({ menu: { at, commands, target } });
             }
           }}
         />

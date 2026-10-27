@@ -1,8 +1,9 @@
-// The reusable fields the pages of the feature settings are built from: sections, numbers with a unit, check boxes,
-// choices, and selection boxes that take objects picked in the 3D view.
-import { type ReactNode, useState } from 'react';
+// The reusable fields the pages of the feature settings are built from: sections, lengths with their unit in the
+// field, toggle buttons, check boxes, choices as a list or as icons, and selection boxes that take objects picked in
+// the 3D view.
+import { type ReactNode, useId, useState } from 'react';
 
-import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
+import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import { evaluateExpression } from './expression';
@@ -41,6 +42,8 @@ export interface LengthFieldProps {
   readonly value: number;
   /** Called with every valid value the user types: a length greater than 0, in millimetres. */
   readonly change: (value: number) => void;
+  /** A control in front of the input that belongs to the length, e.g. the button that reverses its direction. */
+  readonly leading?: ReactNode;
 }
 
 /** The length the user typed, in millimetres: a number or an expression with units, as for a dimension. */
@@ -49,10 +52,10 @@ function enteredLength(text: string): number | null {
 }
 
 /**
- * A positive length in millimetres. The user types a number or an expression with units, as for a dimension (see
- * `evaluateExpression`); an invalid entry is marked and not passed on.
+ * A positive length in millimetres, its unit inside the field. The user types a number or an expression with units,
+ * as for a dimension (see `evaluateExpression`); an invalid entry is marked and not passed on.
  */
-export function LengthField({ label, value, change }: LengthFieldProps) {
+export function LengthField({ label, value, change, leading }: LengthFieldProps) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
   const [text, setText] = useState(() => formatNumber(locale, value));
@@ -66,25 +69,59 @@ export function LengthField({ label, value, change }: LengthFieldProps) {
   }
   const parsed = enteredLength(text);
   const valid = parsed !== null && parsed > 0;
+  // Not a wrapping label: a click on the label would also press a button in front of the input.
+  const id = useId();
   return (
-    <label className="pm-row">
-      <span className="pm-label">{t(label)}</span>
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
       <span className="pm-field">
-        <input
-          className={`pm-input${valid ? '' : ' invalid'}`}
-          inputMode="decimal"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            const next = enteredLength(event.target.value);
-            if (next !== null && next > 0) {
-              change(next);
-            }
-          }}
-        />
-        <span className="pm-unit">{t('unit.mm')}</span>
+        {leading}
+        <span className="pm-unit-input">
+          <input
+            id={id}
+            className={`pm-input${valid ? '' : ' invalid'}`}
+            inputMode="decimal"
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+              const next = enteredLength(event.target.value);
+              if (next !== null && next > 0) {
+                change(next);
+              }
+            }}
+          />
+          <span className="pm-unit">{t('unit.mm')}</span>
+        </span>
       </span>
-    </label>
+    </div>
+  );
+}
+
+/** Properties of a toggle button. */
+export interface ToggleButtonProps {
+  readonly icon: IconName;
+  /** What the button switches on, as its tooltip and accessible name. */
+  readonly label: MessageKey;
+  readonly pressed: boolean;
+  readonly change: (pressed: boolean) => void;
+}
+
+/** A small button with an icon that is either pressed or not, e.g. to reverse a direction. */
+export function ToggleButton({ icon, label, pressed, change }: ToggleButtonProps) {
+  const t = useTranslate();
+  return (
+    <button
+      type="button"
+      className={`pm-toggle${pressed ? ' active' : ''}`}
+      title={t(label)}
+      aria-label={t(label)}
+      aria-pressed={pressed}
+      onClick={() => change(!pressed)}
+    >
+      <Icon name={icon} />
+    </button>
   );
 }
 
@@ -118,16 +155,24 @@ export interface ChoiceFieldProps<T extends string> {
   readonly value: T;
   readonly options: readonly ChoiceOption<T>[];
   readonly change: (value: T) => void;
+  /** A control in front of the list that belongs to the choice, e.g. the button that reverses a direction. */
+  readonly leading?: ReactNode;
 }
 
 /** One of several options. */
-export function ChoiceField<T extends string>({ label, value, options, change }: ChoiceFieldProps<T>) {
+export function ChoiceField<T extends string>({ label, value, options, change, leading }: ChoiceFieldProps<T>) {
   const t = useTranslate();
+  // Not a wrapping label: a click on the label would also press a button in front of the list.
+  const id = useId();
   return (
-    <label className="pm-row">
-      <span className="pm-label">{t(label)}</span>
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
       <span className="pm-field">
+        {leading}
         <select
+          id={id}
           className="pm-input"
           value={value}
           onChange={(event) => {
@@ -144,7 +189,46 @@ export function ChoiceField<T extends string>({ label, value, options, change }:
           ))}
         </select>
       </span>
-    </label>
+    </div>
+  );
+}
+
+/** An option of a choice shown as an icon. */
+export interface IconChoiceOption<T extends string> extends ChoiceOption<T> {
+  readonly icon: IconName;
+}
+
+/** Properties of a choice shown as icons. */
+export interface IconChoiceFieldProps<T extends string> {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly IconChoiceOption<T>[];
+  readonly change: (value: T) => void;
+}
+
+/** One of a few options, as a row of icon buttons with the option's name as tooltip; the chosen one is pressed. */
+export function IconChoiceField<T extends string>({ label, value, options, change }: IconChoiceFieldProps<T>) {
+  const t = useTranslate();
+  return (
+    <div className="pm-row">
+      <span className="pm-label">{t(label)}</span>
+      <span className="pm-field pm-segments" role="radiogroup" aria-label={t(label)}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={`pm-segment${option.value === value ? ' active' : ''}`}
+            role="radio"
+            aria-checked={option.value === value}
+            title={t(option.label)}
+            aria-label={t(option.label)}
+            onClick={() => change(option.value)}
+          >
+            <Icon name={option.icon} />
+          </button>
+        ))}
+      </span>
+    </div>
   );
 }
 
@@ -155,11 +239,11 @@ export interface SelectionBoxProps<K extends FeatureKind> {
   readonly change: (spec: SpecOf<K>) => void;
 }
 
-/** The text of an item. */
+/** The text of an item: the short label of an object, the name of a base plane. */
 function useItemText(): (item: PickedItem) => string {
   const t = useTranslate();
-  const nameText = useNameText();
-  return (item) => (item.kind === 'name' ? nameText(item.name) : t(`plane.${item.plane}`));
+  const nameLabel = useNameLabel();
+  return (item) => (item.kind === 'name' ? nameLabel(item.name) : t(`plane.${item.plane}`));
 }
 
 /**

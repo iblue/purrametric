@@ -166,6 +166,51 @@ describe('Shell', () => {
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
   });
 
+  it('opens the bodies by their chevron and lists each body by its short label', async () => {
+    renderShell();
+    const folder = await row(t('tree.bodies', { count: 1 }));
+    expect(folder.getAttribute('aria-expanded')).toBe('false');
+    expect(folder.querySelector('.tree-toggle svg')).not.toBeNull();
+    fireEvent.click(folder);
+    expect(folder.getAttribute('aria-expanded')).toBe('true');
+    expect(await row(t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) }))).toBeDefined();
+  });
+
+  it('lists the objects of a selection field by their short labels', async () => {
+    renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const regions = await screen.findByRole('listbox', { name: t('extrude.regions') });
+    expect(within(regions).getByRole('option').textContent).toContain(
+      t('name.owned', { part: t('token.Region'), whole: feature('Sketch', 1) }),
+    );
+  });
+
+  it('reverses the direction of an extrusion by the button in front of its length', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const reverse = await screen.findByRole('button', { name: t('extrude.flip') });
+    expect(reverse.getAttribute('aria-pressed')).toBe('false');
+    expect(reverse.nextElementSibling?.querySelector('input')).not.toBeNull();
+    fireEvent.click(reverse);
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ flip: true });
+    expect(screen.getByRole('button', { name: t('extrude.flip') }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('chooses the operation of an extrusion by its icon', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const operations = await screen.findByRole('radiogroup', { name: t('extrude.operation') });
+    expect(within(operations).getByRole('radio', { checked: true }).getAttribute('aria-label')).toBe(
+      t('extrude.operation.newBody'),
+    );
+    fireEvent.click(within(operations).getByRole('radio', { name: t('extrude.operation.remove') }));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
+      operation: { type: 'remove', scope: [14] },
+    });
+  });
+
   it('takes a length on a feature page as an expression with units, as a dimension', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
@@ -476,6 +521,26 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     viewer.hit = { kind: 'basePlane', plane: 'Right', point: [0, 0, 0] };
     rightClick(overlayOf(container));
+    fireEvent.click(menuItem('command.sketch'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'base', plane: 'Right' },
+      flip: false,
+    });
+  });
+
+  it('offers a sketch on a base plane and to look at it from the context menu of its row in the tree', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    fireEvent.contextMenu(await row(t('plane.Front')));
+    // The kernel of the test reports the frame of the Right plane only.
+    expect(menuItem('command.lookAtPlane').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.contextMenu(await row(t('plane.Right')));
+    fireEvent.click(menuItem('command.lookAtPlane'));
+    expect(viewer.calls).toContain('lookAt');
+    fireEvent.contextMenu(await row(t('plane.Right')));
     fireEvent.click(menuItem('command.sketch'));
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({

@@ -1,7 +1,7 @@
 // The words of names in a language: the translated tokens of the kernel and the words of the name's structure.
 import type { NameVocabulary } from '@purrametric/store';
 
-import { isMessageKey, type Locale, translate } from './i18n';
+import { isMessageKey, listText, type Locale, translate } from './i18n';
 
 /**
  * The text of an identifier of the kernel (a token, a link or evidence kind) under a key prefix. An identifier
@@ -32,5 +32,12 @@ export function nameVocabulary(locale: Locale): NameVocabulary {
     unknown: (id) => translate(locale, 'name.unknown', { id: String(id) }),
     // Numbers of names are counters, written without grouping (Line 1000, not Line 1.000).
     number: (value) => String(value),
+    // A role without a noun of its own (e.g. `Region`, `Body`) is named by its token.
+    role: (role) => {
+      const key = `role.${role}`;
+      return isMessageKey(key) ? translate(locale, key) : identifier(locale, 'token', role);
+    },
+    owned: (part, whole) => translate(locale, 'name.owned', { part, whole }),
+    list: (items) => listText(locale, items),
   };
 }

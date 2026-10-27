@@ -8,6 +8,7 @@ import {
   type BugReporterState,
   type Debugger,
   type DebuggerState,
+  nameLabel,
   nameText,
   type NameVocabulary,
   type PartTests,
@@ -134,7 +135,17 @@ export function useVocabulary(): NameVocabulary {
   return useMemo(() => nameVocabulary(locale), [locale]);
 }
 
-/** The text of names in the chosen language, from the session's name table. */
+/**
+ * The short labels of names in the chosen language, from the session's name table: what the user reads wherever an
+ * object is selected or listed (see `nameLabel`).
+ */
+export function useNameLabel(): (name: NameId) => string {
+  const names = useAppState((state) => state.names);
+  const vocabulary = useVocabulary();
+  return useMemo(() => (name: NameId) => nameLabel(names, name, vocabulary), [names, vocabulary]);
+}
+
+/** The full text of names in the chosen language, from the session's name table. */
 export function useNameText(): (name: NameId) => string {
   const names = useAppState((state) => state.names);
   const vocabulary = useVocabulary();

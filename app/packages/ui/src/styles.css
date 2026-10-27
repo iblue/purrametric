@@ -309,10 +309,19 @@ button {
 }
 .tree-toggle {
   width: 12px;
-  font-size: 10px;
+  height: 12px;
+  flex-shrink: 0;
   color: var(--text-2);
   cursor: pointer;
-  text-align: center;
+}
+.tree-toggle svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+  transition: transform 0.12s;
+}
+.tree-toggle.open svg {
+  transform: rotate(90deg);
 }
 .tree-icon svg {
   width: 17px;
@@ -514,10 +523,66 @@ button {
   border-color: var(--err);
   background: #fff5f5;
 }
+.pm-unit-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.pm-unit-input .pm-input {
+  padding-right: 30px;
+}
 .pm-unit {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--text-2);
   font-size: 12px;
-  min-width: 20px;
+  pointer-events: none;
+}
+.pm-toggle,
+.pm-segment {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  background: #fff;
+  border: 1px solid #c6ccd5;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pm-toggle svg,
+.pm-segment svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.pm-toggle:hover,
+.pm-segment:hover {
+  background: var(--accent-soft);
+}
+.pm-toggle.active,
+.pm-segment.active {
+  background: #cfe2fb;
+  border-color: #9cc1f2;
+}
+.pm-segments {
+  gap: 0;
+}
+.pm-segment {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.pm-segment:first-child {
+  border-radius: 4px 0 0 4px;
+  margin-left: 0;
+}
+.pm-segment:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.pm-segment.active {
+  position: relative;
 }
 .pm-check {
   display: flex;

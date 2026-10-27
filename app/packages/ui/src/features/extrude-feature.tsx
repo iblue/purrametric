@@ -4,11 +4,21 @@
 // references to the extrusion's faces survive switching between adding and removing.
 import type { EndCondition, ExtrudeExtent, ExtrudeOperation, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametric/store';
+import type { ReactNode } from 'react';
 
 import { command, hasBody, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { CheckField, ChoiceField, type ChoiceOption, LengthField, Section, SelectionBox } from './fields';
+import {
+  ChoiceField,
+  type ChoiceOption,
+  IconChoiceField,
+  type IconChoiceOption,
+  LengthField,
+  Section,
+  SelectionBox,
+  ToggleButton,
+} from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -51,11 +61,11 @@ const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
 ];
 
-const OPERATION_OPTIONS: readonly ChoiceOption<OperationKind>[] = [
-  { value: 'newBody', label: 'extrude.operation.newBody' },
-  { value: 'add', label: 'extrude.operation.add' },
-  { value: 'remove', label: 'extrude.operation.remove' },
-  { value: 'intersect', label: 'extrude.operation.intersect' },
+const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
+  { value: 'newBody', label: 'extrude.operation.newBody', icon: 'operationNew' },
+  { value: 'add', label: 'extrude.operation.add', icon: 'operationAdd' },
+  { value: 'remove', label: 'extrude.operation.remove', icon: 'operationRemove' },
+  { value: 'intersect', label: 'extrude.operation.intersect', icon: 'operationIntersect' },
 ];
 
 /** A length the extent has, to keep when its kind changes. */
@@ -290,17 +300,20 @@ export function newExtrude(state: AppState, operation: 'newBody' | 'remove'): Ex
   };
 }
 
+/** Properties of the editor of one end. */
+interface EndEditorProps extends FeaturePageProps<'extrude'> {
+  readonly slot: EndSlot;
+  /** Whether the user chooses how the end is given; else the extent's kind decides it. */
+  readonly choosable: boolean;
+  /** The control in front of the end's length, if it has one (see `directionShownAtLength`). */
+  readonly leading?: ReactNode;
+}
+
 /**
  * The editor of one end: blind with its length, or up to a vertex. Choosing a vertex, and removing the picked one,
  * makes the draft await the vertex's field; picking one ends that.
  */
-function EndEditor({
-  spec,
-  awaiting,
-  change,
-  slot,
-  choosable,
-}: FeaturePageProps<'extrude'> & { readonly slot: EndSlot; readonly choosable: boolean }) {
+function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEditorProps) {
   const { ui } = useUiContext();
   const end = endAt(spec.extent, slot);
   const kind = endKind(spec.extent, slot, awaiting);
@@ -328,6 +341,7 @@ function EndEditor({
         <LengthField
           label="extrude.length"
           value={end.length}
+          leading={leading}
           change={(length) => change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) })}
         />
       )}
@@ -338,11 +352,29 @@ function EndEditor({
   );
 }
 
+/**
+ * Whether the button that reverses the direction stands in front of a length: that of the end in the direction (the
+ * one end of a one-sided extent, the first of two sides) if the end is blind; else it stands in front of the extent's
+ * choice. A symmetric extent has no direction to reverse and shows no button.
+ */
+export function directionShownAtLength(extent: Extent, awaiting: readonly string[]): boolean {
+  const kind = extentKind(extent, awaiting);
+  if (kind === 'symmetric') {
+    return false;
+  }
+  const slot: EndSlot = kind === 'twoSides' ? 'first' : 'end';
+  return endKind(extent, slot, awaiting) === 'blind' && endAt(extent, slot)?.type === 'blind';
+}
+
 function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const { ui } = useUiContext();
   const { extent } = spec;
   const kind = extentKind(extent, awaiting);
   const props = { spec, awaiting, change };
+  const atLength = directionShownAtLength(extent, awaiting);
+  const direction = (
+    <ToggleButton icon="flip" label="extrude.flip" pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />
+  );
   return (
     <>
       <Section title="extrude.regionsSection" icon="sketch">
@@ -353,6 +385,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           label="extrude.extent"
           value={kind}
           options={EXTENT_OPTIONS}
+          leading={kind !== 'symmetric' && !atLength ? direction : undefined}
           change={(next) => {
             if (next === 'upToVertex') {
               ui.setState({ activeField: 'end' });
@@ -361,7 +394,9 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
             change({ ...spec, extent: nextExtent }, withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
           }}
         />
-        {(kind === 'blind' || kind === 'upToVertex') && <EndEditor {...props} slot="end" choosable={false} />}
+        {(kind === 'blind' || kind === 'upToVertex') && (
+          <EndEditor {...props} slot="end" choosable={false} leading={atLength ? direction : undefined} />
+        )}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
           <LengthField
             label="extrude.totalLength"
@@ -371,11 +406,10 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
         )}
         {kind === 'twoSides' && (
           <>
-            <EndEditor {...props} slot="first" choosable />
+            <EndEditor {...props} slot="first" choosable leading={atLength ? direction : undefined} />
             <EndEditor {...props} slot="second" choosable />
           </>
         )}
-        <CheckField label="extrude.flip" checked={spec.flip} change={(flip) => change({ ...spec, flip })} />
       </Section>
       <OperationSection {...props} />
     </>
@@ -387,7 +421,7 @@ function OperationSection({ spec, change }: FeaturePageProps<'extrude'>) {
   const { operation } = spec;
   return (
     <Section title="extrude.operationSection" icon="part">
-      <ChoiceField
+      <IconChoiceField
         label="extrude.operation"
         value={operation.type}
         options={OPERATION_OPTIONS}

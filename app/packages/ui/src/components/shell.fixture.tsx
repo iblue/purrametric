@@ -2,6 +2,7 @@
 // viewer that records what it is asked, and an environment without dialogs.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
+  type BasePlaneView,
   type FaceMesh,
   type FeatureView,
   type ModelView,
@@ -58,6 +59,11 @@ function face(name: number, planar: boolean): FaceMesh {
     vertices: [],
   };
 }
+
+/** The base planes the kernel reports: the Right plane, the y z plane of the world. */
+const BASE_PLANES: BasePlaneView[] = [
+  { plane: 'Right', frame: { origin: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] } },
+];
 
 /** The main view of the test part: one body of a planar and a curved face. */
 const MAIN_VIEW: ModelView = {
@@ -119,7 +125,7 @@ export function answer(request: Request): ScriptedAnswer {
   const body = request.body;
   switch (body.type) {
     case 'hello':
-      return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] } };
+      return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: BASE_PLANES } };
     case 'newPart':
     case 'openPart':
       return {

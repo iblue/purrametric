@@ -13,6 +13,7 @@ import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import {
   awaitedEnds,
   DEFAULT_EXTRUDE_LENGTH,
+  directionShownAtLength,
   endKind,
   extentKind,
   newExtrude,
@@ -85,6 +86,19 @@ describe('the extent kind of the extrude page', () => {
     expect(awaitedEnds(upToVertex, 'upToVertex')).toEqual([]);
     expect(awaitedEnds(blind, 'blind')).toEqual([]);
     expect(awaitedEnds({ type: 'symmetric', length: 4 }, 'symmetric')).toEqual([]);
+  });
+
+  it('puts the button that reverses the direction in front of the length of the end in the direction', () => {
+    expect(directionShownAtLength(blind, [])).toBe(true);
+    expect(directionShownAtLength(twoSides, [])).toBe(true);
+  });
+
+  it('puts it in front of the choice of the extent where that end has no length, and leaves it out if symmetric', () => {
+    expect(directionShownAtLength(upToVertex, [])).toBe(false);
+    expect(directionShownAtLength(blind, ['end'])).toBe(false);
+    expect(directionShownAtLength(twoSides, ['first'])).toBe(false);
+    expect(directionShownAtLength({ type: 'twoSides', first: upToVertex.end, second: blind.end }, [])).toBe(false);
+    expect(directionShownAtLength({ type: 'symmetric', length: 4 }, [])).toBe(false);
   });
 });
 

@@ -79,7 +79,15 @@ export {
   worldAmong,
 } from './debug-drawing';
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
-export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
+export {
+  addNames,
+  EMPTY_NAMES,
+  NAME_TEXT_DEPTH,
+  nameLabel,
+  type NameTable,
+  nameText,
+  type NameVocabulary,
+} from './names';
 export type { Notice, NoticeMessage } from './notices';
 export {
   activeView,

@@ -22,16 +22,19 @@ Die Titelleiste ist dunkel, alles andere hell. Ein deaktivierter Button im Comma
 
 **Eine Farbregel für alle Icons:** Grau (bzw. die aktuelle Textfarbe) ist, was schon existiert; der Akzent ist, was der Befehl erzeugt oder ändert. Extrude zeigt also einen blauen Körper auf einer grauen Ebene, Cut einen grauen Block mit blauen Schnittflächen, Parallel eine graue Referenzlinie und eine blaue Linie, die parallel gemacht wird.
 
-Die Icons gehören zu vier Familien:
+Die Icons gehören zu fünf Familien:
 
 | Familie | Formensprache | Icons |
 |---|---|---|
-| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `plane`, `planes`, `normalTo`, `extrude`, `cut`, `boolean`, `fillet`, `xray`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `plane`, `planes`, `normalTo`, `extrude`, `cut`, `boolean`, `fillet`, `xray`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
 | Sketch und Constraints | flach; Referenz dünn und grau (`REFERENCE`), das Erzeugte bzw. Eingeschränkte breit (`ACTION`) im Akzent, Punkte als dunkle Scheiben mit weißem Rand | `line`, `rect`, `circle`, `arc`, `threePointArc`, `point`, `trim`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `concentric`, `fix` |
+| Operationen auf Körpern | flach wie ein Venn-Diagramm: die Körper als Kreise, die Referenz dünn in `REFERENCE`, das Ergebnis mit Rand `ACTION` im Akzent und gefüllt in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
 | Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
 | Zustände | feste Signalfarben, unabhängig vom Theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
-`origin` ist eine Ausnahme der Farbregel: Es hat die Farbe des Ursprungs in der 3D-Ansicht (`ORIGIN_COLOR` aus `@purrametric/viewer/api`), damit Button und Ansicht zusammenpassen.
+`origin` folgt der Farbregel wie die anderen Schalter der Ansicht (`planes`): Die Achsen, die der Befehl zeigt, sind im Akzent, der Ursprung ist ein Punkt in `INK`. Der Ursprung in der 3D-Ansicht behält seine eigene Farbe.
+
+`flip` (Richtung umkehren) zeigt eine Ebene von der Seite, den bisherigen Pfeil in `REFERENCE` und den umgekehrten im Akzent.
 
 ### Volumen und Ebenen
 
@@ -47,7 +50,9 @@ Die Icons gehören zu vier Familien:
 - **Kontur:** Silhouette und sichtbare Kanten in `INK` mit der Breite `OUTLINE`; verdeckte Kanten nur, wo sie die Aussage tragen (X-Ray), gestrichelt im Akzent.
 - **Kreise:** Ein waagrechter Kreis mit Radius r wird zur achsparallelen Ellipse mit den Halbachsen √(3/2) · r · k und √(1/2) · r · k. Ein Kreis in einer anderen Ebene wird als Folge kubischer Béziers gezeichnet: den Bogen in 3D in Stücke von höchstens 90° teilen, die Kontrollpunkte jedes Stücks im Abstand 4/3 · tan(Δ/4) · r entlang der Tangenten setzen und die vier Punkte projizieren. Die Projektion ist affin, die Kurve bleibt also exakt.
 - **Zylinder** mit senkrechter Achse: Die Silhouettenlinien liegen bei den Winkeln −45° und 135° des Kreises (dort ist die Tangente auf dem Bildschirm senkrecht).
-- **Ebenen** (Basisebenen, Sketch-Ebenen) sind Rauten der Projektion: eine Ebene, die der Befehl erzeugt oder zeigt, in `ACCENT_LIGHT` mit Rand im Akzent; die Ebene, auf der ein Sketch liegt, in `GREY_LIGHT` mit Rand in `REFERENCE`.
+- **Ebenen** (Basisebenen, Sketch-Ebenen) sind Rauten der Projektion: eine Ebene, die der Befehl erzeugt oder zeigt, in `ACCENT_LIGHT` mit Rand im Akzent; die Ebene, auf der ein Sketch liegt, in `GREY_LIGHT` mit Rand in `REFERENCE`. Mehrere Ebenen (`planes`) liegen übereinander, die untere in `ACCENT_MID`, damit sich beide trennen.
+- **Standardansichten** zeigen den Würfel von `part`; die Fläche, auf die die Ansicht blickt, ist in `ACCENT_MID`, unabhängig von ihrer Beleuchtung (die obere Fläche in `ACCENT_LIGHT` wäre neben `GREY_LIGHT` zu blass). Die isometrische Ansicht hat alle drei Flächen im Akzent, das Menü der Ansichten (`views`) einen grauen Würfel mit einem Pfeil im Akzent, der um ihn herumführt.
+- **X-Ray** ist ein grauer Würfel unter einer Lupe, in der die verdeckten Kanten gestrichelt im Akzent erscheinen.
 
 ### Sketch und Constraints
 

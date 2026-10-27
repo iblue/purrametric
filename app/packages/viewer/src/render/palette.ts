@@ -70,6 +70,33 @@ export const EDGE_COLORS: EmphasisTable<Rgba> = opaque([EDGE, HOVER, SELECTED, E
  */
 export const EDGE_WIDTHS: EmphasisTable<number> = [1.25, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
 
+/**
+ * The size of the model on screen from which its edges have the full widths of `EDGE_WIDTHS`, as the share of the
+ * view's height its box's diagonal spans: a little below that of a part fitted to the view (about 0.85 for a cube seen
+ * isometrically with the fit's margin), for which the widths are chosen.
+ */
+export const EDGE_FULL_WIDTH_SHARE = 0.6;
+
+/**
+ * The smallest factor on the widths of the edges, for a model far smaller than the view: half the widths, so that a
+ * plain edge (about 0.6 px, drawn fainter at the narrowest line) still draws the shape but no longer covers small
+ * faces.
+ */
+export const EDGE_MIN_WIDTH_SCALE = 0.5;
+
+/**
+ * The factor on the widths of the model's edges for its size on screen: 1 from `EDGE_FULL_WIDTH_SHARE` of the view's
+ * height on, then in proportion to the size down to `EDGE_MIN_WIDTH_SCALE`, so that the lines of a model zoomed far
+ * out do not fill it. Emphasized widths scale alike and stay wider than plain ones. Rejected: widths in world units,
+ * which vanish for a small model and swell when zooming in; the full width is kept above the share for that reason.
+ *
+ * # Preconditions
+ * `viewHeight` > 0; `modelSize` ≥ 0, both in the same unit (the box's diagonal and the world height of the view).
+ */
+export function edgeWidthScale(modelSize: number, viewHeight: number): number {
+  return Math.min(1, Math.max(EDGE_MIN_WIDTH_SCALE, modelSize / viewHeight / EDGE_FULL_WIDTH_SHARE));
+}
+
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];
 

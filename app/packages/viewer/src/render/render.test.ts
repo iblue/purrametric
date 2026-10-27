@@ -8,7 +8,15 @@ import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
 import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
-import { cssColor, DEBUG_COLORS, debugColor, opaque } from './palette';
+import {
+  cssColor,
+  DEBUG_COLORS,
+  debugColor,
+  EDGE_FULL_WIDTH_SHARE,
+  EDGE_MIN_WIDTH_SCALE,
+  edgeWidthScale,
+  opaque,
+} from './palette';
 import { OCCLUSION_SAMPLES } from './shaders/occlusion';
 
 const PRECISION = 6;
@@ -113,5 +121,23 @@ describe('occlusionKernel', () => {
       last = l;
     }
     expect(Array.from(occlusionKernel())).toEqual(Array.from(kernel));
+  });
+});
+
+describe('edgeWidthScale', () => {
+  const HEIGHT = 100;
+
+  it('keeps the full widths for a model that fills the view, and for one zoomed in further', () => {
+    expect(edgeWidthScale(EDGE_FULL_WIDTH_SHARE * HEIGHT, HEIGHT)).toBe(1);
+    expect(edgeWidthScale(3 * HEIGHT, HEIGHT)).toBe(1);
+  });
+
+  it('thins the edges in proportion to the size of a smaller model', () => {
+    expect(edgeWidthScale(0.75 * EDGE_FULL_WIDTH_SHARE * HEIGHT, HEIGHT)).toBeCloseTo(0.75, PRECISION);
+  });
+
+  it('thins them no further than the smallest factor, also for a model of no size', () => {
+    expect(edgeWidthScale(0.01 * HEIGHT, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
+    expect(edgeWidthScale(0, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
   });
 });

@@ -1,6 +1,6 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
-import type { DerivationKindSpec } from '@purrametric/protocol';
+import type { BasePlaneView, DerivationKindSpec, Revived } from '@purrametric/protocol';
 import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 
 import { draftComplete } from '../features/pages';
@@ -36,6 +36,14 @@ export const PART_FILE_EXTENSION = '.purr';
 
 /** The standard views of the view menu and the HUD, in this order. */
 const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
+
+/** The icon of each standard view: the cube with the face the view looks at in the accent. */
+const STANDARD_VIEW_ICONS: Readonly<Record<(typeof STANDARD_VIEWS)[number], IconName>> = {
+  front: 'viewFront',
+  top: 'viewTop',
+  right: 'viewRight',
+  isometric: 'viewIsometric',
+};
 
 /** The commands that turn the view to a standard view, in the order of `STANDARD_VIEWS`. */
 export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
@@ -394,6 +402,15 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** The base plane a context menu was opened on, with its frame, or none. */
+function menuBasePlane({ state, uiState }: CommandContext): Revived<BasePlaneView> | null {
+  const target = uiState.menu?.target;
+  if (target?.kind !== 'basePlane' || state.connection.status !== 'ready') {
+    return null;
+  }
+  return state.connection.basePlanes.find((view) => view.plane === target.plane) ?? null;
+}
+
 const VIEW_COMMANDS: readonly Command[] = [
   command({
     id: 'fit',
@@ -418,6 +435,19 @@ const VIEW_COMMANDS: readonly Command[] = [
     },
   }),
   command({
+    id: 'lookAtPlane',
+    icon: 'normalTo',
+    label: 'command.lookAtPlane',
+    tip: 'tip.lookAtPlane',
+    enabled: (context) => context.viewer !== null && menuBasePlane(context) !== null,
+    run(context) {
+      const plane = menuBasePlane(context);
+      if (context.viewer && plane) {
+        context.viewer.lookAt(plane.frame);
+      }
+    },
+  }),
+  command({
     id: 'basePlanes',
     icon: 'planes',
     label: 'command.basePlanes',
@@ -436,7 +466,7 @@ const VIEW_COMMANDS: readonly Command[] = [
   ...STANDARD_VIEWS.map((view) =>
     command({
       id: `view.${view}`,
-      icon: 'views',
+      icon: STANDARD_VIEW_ICONS[view],
       label: `view.${view}`,
       tip: 'tip.standardView',
       enabled: ({ viewer }) => viewer !== null,
@@ -656,6 +686,9 @@ export const FEATURE_MENU: readonly string[] = [
   'rollbackToEnd',
   'deleteFeature',
 ];
+
+/** The commands that act on a base plane in the context menu of the tree, after those that place a feature on it. */
+export const BASE_PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
 /** The commands of the context menu of the 3D view, by mode. */
 export const VIEW_MENU: readonly string[] = ['fit', ...STANDARD_VIEW_COMMANDS];

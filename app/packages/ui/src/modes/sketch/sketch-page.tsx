@@ -7,7 +7,7 @@ import { commandById } from '../../commands/registry';
 import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
-import { useNameText, useTranslate, useUi, useUiContext } from '../../context';
+import { useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../../context';
 import { CheckField, Section } from '../../features/fields';
 import { requestErrorText } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
@@ -21,7 +21,7 @@ import { DRAWING_TOOLS } from './tool-registry';
 
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
-  const nameText = useNameText();
+  const nameLabel = useNameLabel();
   const context = useCommandContext();
   const { app, ui } = useUiContext();
   const locale = useUi((state) => state.locale);
@@ -50,7 +50,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
     <>
       <PageHeader
         icon="sketch"
-        title={nameText(sketch.feature)}
+        title={nameLabel(sketch.feature)}
         ok={commandAction(context, confirmation.ok)}
         cancel={commandAction(context, confirmation.cancel)}
       />
@@ -71,7 +71,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
         <Section title="sketch.selection" icon="select">
           <ul className="pm-list">
             {state.selection.map((name) => (
-              <li key={name}>{nameText(name)}</li>
+              <li key={name}>{nameLabel(name)}</li>
             ))}
           </ul>
           {applicable.length > 0 && (
@@ -94,7 +94,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
               return (
                 <li key={derivation.name}>
                   <span>
-                    {nameText(derivation.name)}
+                    {nameLabel(derivation.name)}
                     {derivation.kind.type === 'offset' && (
                       <span className="pm-li-value">
                         {t('sketch.offsetDistance', { distance: formatNumber(locale, derivation.kind.distance) })}
@@ -124,7 +124,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
               <li key={constraint.name}>
                 <span>
                   {t(isDimension(constraint.constraint) ? 'sketch.dimensionNamed' : 'sketch.relationNamed', {
-                    name: nameText(constraint.name),
+                    name: nameLabel(constraint.name),
                   })}
                 </span>
                 <button

@@ -43,6 +43,7 @@ import {
   DEBUG_STROKE_WIDTH,
   EDGE_COLORS,
   EDGE_WIDTHS,
+  edgeWidthScale,
   FACE_TINT,
   FACE_TINT_GRAZING,
   FACE_TINT_WEIGHT,
@@ -224,6 +225,7 @@ export class Renderer {
   private readonly translucent: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
   private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
   private readonly line: Program<LineUniforms>;
+  /** The edges' style; its widths are those of `EDGE_WIDTHS` scaled for the model's size on screen in every frame. */
   private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
@@ -307,6 +309,11 @@ export class Renderer {
     }
     if (active !== null) {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
+      const scale =
+        active.faceBounds === null ? 1 : edgeWidthScale(boundsDiagonal(active.faceBounds), frame.pose.height);
+      for (const [code, width] of EDGE_WIDTHS.entries()) {
+        this.edgeStyle.widths[code] = width * scale;
+      }
       this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
     }
     if (frame.debug !== null) {
