@@ -118,10 +118,19 @@ fn name_all(world: &mut World) {
     }
 }
 
-/// Runs the boolean and checks the result: valid topology and geometry, and the volumes of the bodies.
+/// Asserts that no body of the result has a slit, an edge with both lanes in one loop.
+fn assert_no_slits(world: &World, result: &BooleanResult) {
+    for &b in &result.bodies {
+        let slits: Vec<_> = world.body(b).edges().filter(|e| e.is_slit()).map(|e| e.id()).collect();
+        assert_eq!(slits, vec![], "the slits of {b:?}");
+    }
+}
+
+/// Runs the boolean and checks the result: valid topology and geometry without slits, and the volumes of the bodies.
 fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
     let result = world.boolean(target, tools, op).expect("the boolean succeeds");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_no_slits(world, &result);
     name_all(world);
     for &b in &result.bodies {
         assert_eq!(world.deep_check(Some(b)), vec![], "the full check of {b:?}");
@@ -662,6 +671,44 @@ fn an_end_short_of_the_tangent_plane_touches_the_column_within_the_tolerance() {
 }
 
 #[test]
+fn the_end_of_an_equal_cylinder_touching_a_column_leaves_no_slit() {
+    // A column of radius 10 about z from z = 0 to 30 and a cylinder of radius 10 about the x axis from x = −10 to
+    // 10, added. Each flat end of the crossing cylinder touches the column along a line from its rim to its middle,
+    // where the bottom ring of the column touches it; imprinting leaves that line as a slit in the end, and the
+    // boolean removes it with the vertex in the middle. What remains of an end is bounded by its rim and the arcs of
+    // the intersection only: every edge between two faces, and no vertex inside an end. The common part is the half
+    // of the Steinmetz solid above z = 0, 8/3 · 10³.
+    let mut world = World::new();
+    let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+    let axis = Frame::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let across = column_on(&mut world, 2, axis, 10.0, 20.0);
+    let result = run(
+        &mut world,
+        upright,
+        &[across],
+        BoolOp::Unite,
+        &[PI * 100.0 * 30.0 + PI * 100.0 * 20.0 - 8000.0 / 3.0],
+    );
+    let body = world.body(result.bodies[0]);
+    for e in body.edges() {
+        let faces: Vec<_> = e.lanes().map(|l| l.face().id()).collect();
+        assert!(
+            faces.len() == 2 && faces[0] != faces[1],
+            "{:?} lies between two faces",
+            e.id()
+        );
+    }
+    let middle = |x: f64| Vec3::new(x, 0.0, 0.0);
+    for v in body.vertices() {
+        assert!(
+            v.point().dist(middle(-10.0)) > 1.0 && v.point().dist(middle(10.0)) > 1.0,
+            "no vertex is left in the middle of an end: {:?}",
+            v.point()
+        );
+    }
+}
+
+#[test]
 fn a_tee_of_equal_cylinders_flush_with_the_top() {
     // A cylinder of radius 10 about z from z = 0 to 30, and one of radius 10 about the x-parallel axis at z = 20 from
     // x = −30 to 30, added: the axes cross, the radii are equal, and the top of the second touches the top face of the
@@ -728,10 +775,11 @@ fn square_sheet(world: &mut World, n: u32, z: f64, size: f64, down: bool) -> Bod
         .expect("a valid profile")
 }
 
-/// The checks of [`run`] for a result of sheets: valid topology and geometry, and their areas.
+/// The checks of [`run`] for a result of sheets: valid topology and geometry without slits, and their areas.
 fn run_sheets(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, areas: &[f64]) -> BooleanResult {
     let result = world.boolean(target, tools, op).expect("the boolean succeeds");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_no_slits(world, &result);
     name_all(world);
     let mut got: Vec<f64> = result
         .bodies

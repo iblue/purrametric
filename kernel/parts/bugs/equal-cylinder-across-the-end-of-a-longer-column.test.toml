@@ -5,13 +5,16 @@ description = "Bug report 2026-10-27-194425: the column of radius 11.5 about z w
 # the axis at z = −35 from x = −11.500000004591204 to x_e = 11.499999995408796, minus their common part above z = −35,
 # ∫ (√(r_c² − y²) + min(√(r_c² − y²), x_e)) · √(r_x² − y²) dy = 4055.6666711 (8 r³ / 3 = 4055.6667 for r = 11.5);
 # 36170.566804. The centroid in z from the moments of the same pieces: −4.2904786.
+# Edges and vertices by hand: the two slits in the flat ends of the crossing cylinder, each a line from the rim to
+# the middle of its end, are removed from the result with the vertex at their tip inside the end; 2 edges and 2
+# vertices fewer than with the slits, the shape unchanged.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 13
-edges = 28
-vertices = 18
+edges = 26
+vertices = 16
 genus = 0
 volume = 36170.56680383481
 area = 7411.342317384568

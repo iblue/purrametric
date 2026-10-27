@@ -5,13 +5,16 @@ description = "Bug report 2026-10-27-185516: a column of radius 11.5 about z (z 
 # z₀ = −25.000000170258875, minus their common part, the half of the Steinmetz solid above z = −25: ∫ 2√(r_c² − y²) ·
 # (√(r_x² − y²) + z₀ + 25) dy = 4055.6666 (8 r³ / 3 = 4055.6667 for r = 11.5); 27861.0543. The centroid in z from the
 # moments of the same pieces: −4.1655393.
+# Edges and vertices by hand: the two slits in the flat ends of the crossing cylinder, each a line from the rim to
+# the middle of its end, are removed from the result with the vertex at their tip inside the end; 2 edges and 2
+# vertices fewer than with the slits, the shape unchanged.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 13
-edges = 28
-vertices = 18
+edges = 26
+vertices = 16
 genus = 0
 volume = 27861.05422987754
 area = 5966.20969636213

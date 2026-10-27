@@ -184,6 +184,13 @@ impl TestRunner {
             for error in state.world().deep_check(Some(b)) {
                 failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
             }
+            for edge in body.edges().filter(|e| e.is_slit()) {
+                failures.push(failure(format!(
+                    "{}: the slit {:?} remains in the result",
+                    body.name().to_text(),
+                    edge.id()
+                )));
+            }
             match figures(body) {
                 Ok(figures) => bodies.push(figures),
                 Err(f) => failures.push(f),
