@@ -14,6 +14,8 @@
 pub enum Module {
     /// The part, its features and their regeneration.
     Features,
+    /// Reading and writing bodies in the formats of other systems, e.g. STEP.
+    Exchange,
     /// Operations on the world: sweeps, booleans, blends.
     Operations,
     /// Evaluation of finished bodies: tessellation, mass properties, checks.
@@ -52,6 +54,7 @@ impl Module {
     pub fn name(self) -> &'static str {
         match self {
             Module::Features => "Features",
+            Module::Exchange => "Exchange",
             Module::Operations => "Operations",
             Module::Analysis => "Analysis",
             Module::FaceAlgorithms => "FaceAlgorithms",
@@ -97,6 +100,7 @@ mod tests {
     fn names_are_the_identifiers() {
         assert_eq!(Module::FaceAlgorithms.name(), "FaceAlgorithms");
         assert_eq!(Module::Trace.name(), "Trace");
+        assert_eq!(Module::Exchange.name(), "Exchange");
         assert_eq!(
             format!("{:?}", Module::GeometricAlgorithms),
             Module::GeometricAlgorithms.name()
@@ -105,7 +109,7 @@ mod tests {
 
     #[test]
     fn modules_are_ordered_top_to_bottom() {
-        assert!(Module::Features < Module::Operations);
+        assert!(Module::Features < Module::Exchange && Module::Exchange < Module::Operations);
         assert!(Module::Geometry < Module::Numerics);
         assert!(Module::Numerics < Module::Trace);
     }
