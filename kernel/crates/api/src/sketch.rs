@@ -23,8 +23,8 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity,
-    EllipticalArcEntity, EntityGeometry, EntityId, GeometricConstraint as G, LineEntity, MeasuredDimension,
-    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
+    EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
+    MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -290,7 +290,10 @@ impl<'a> Translation<'a> {
             .iter()
             .position(|(n, _)| *n == name)
             .expect("every name outside the sketch has its reference geometry or an implicit derivation");
-        Ok(SketchRef::Created { edit, index: 1 })
+        Ok(SketchRef::Created {
+            edit,
+            index: FIRST_YIELDED,
+        })
     }
 }
 
@@ -454,7 +457,7 @@ pub fn dimension_candidates(
             .implicit
             .iter()
             .zip(&created)
-            .map(|((pick, _), names)| (names[1].clone(), pick.clone()))
+            .map(|((pick, _), names)| (names[FIRST_YIELDED].clone(), pick.clone()))
             .collect();
         let objects = picked
             .iter()

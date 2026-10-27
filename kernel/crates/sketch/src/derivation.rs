@@ -592,7 +592,11 @@ mod tests {
         let (s, created) = build(&[convert(diagonal())]);
         let names: Vec<String> = created[0].iter().map(|n| n.to_text()).collect();
         assert_eq!(names[0], "Sketch 1 / Convert 1");
-        assert_eq!(names[1], "Sketch 1 / Convert 1 · Projected(Import 3)");
+        assert_eq!(
+            names[crate::FIRST_YIELDED],
+            "Sketch 1 / Convert 1 · Projected(Import 3)",
+            "the first object the derivation yields"
+        );
         assert_eq!(names[2], "Sketch 1 / Convert 1 · Projected(Import 1)");
         assert_eq!(names.len(), 4);
         let (id, derivation) = s.derivations().next().expect("a derivation");
