@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 pm-analysis = { path = "../analysis" }
 pm-api = { path = "../api" }
-pm-arena = { path = "../arena" }
 pm-exchange = { path = "../exchange" }
 pm-features = { path = "../features" }
 pm-naming = { path = "../naming" }

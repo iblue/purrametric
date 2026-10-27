@@ -248,6 +248,7 @@ name = "pm-arena"
 version = "0.1.0"
 dependencies = [
  "pm-errors",
+ "pm-numerics",
  "pm-trace",
 ]
 
@@ -409,7 +410,6 @@ version = "0.1.0"
 dependencies = [
  "pm-analysis",
  "pm-api",
- "pm-arena",
  "pm-exchange",
  "pm-features",
  "pm-naming",

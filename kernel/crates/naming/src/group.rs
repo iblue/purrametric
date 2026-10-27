@@ -13,10 +13,9 @@
 //!   fails. A visible error is better than a silent swap.
 
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use pm_cache::Cache;
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, StableHasher, Vec3};
 
 use crate::link::{Element, Evidence, Key, jaccard};
 use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
@@ -46,7 +45,7 @@ struct GroupIndex {
     /// Per hash of an element (its first part): the members whose evidence holds an element with it, ascending. A
     /// hash shared by different elements only adds candidates, whose similarity is computed exactly.
     by_element: BTreeMap<u64, Vec<u32>>,
-    /// The members by the hash of their keys ([`key_hash`]); equal hashes are told apart by `==`, which is fast for
+    /// The members by the hash of their keys ([`StableHasher`]); equal hashes are told apart by `==`, which is fast for
     /// names, unlike their structural order.
     by_key: BTreeMap<u64, Vec<u32>>,
     /// The origin and the scale that normalize the boxes: the minimum of their hull and its diagonal, at least the
@@ -184,7 +183,7 @@ impl SplitGroup {
             }
             let mut by_key: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
             for (i, k) in self.keys.iter().enumerate() {
-                by_key.entry(key_hash(k)).or_default().push(index(i));
+                by_key.entry(StableHasher::hash_one(k)).or_default().push(index(i));
             }
             let hull = self.boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
             GroupIndex {
@@ -210,7 +209,7 @@ impl SplitGroup {
 
     /// The member with this key, if one has it.
     fn find(&self, key: &Key) -> Option<u32> {
-        let bucket = self.index().by_key.get(&key_hash(key))?;
+        let bucket = self.index().by_key.get(&StableHasher::hash_one(key))?;
         bucket.iter().copied().find(|&i| self.keys[i as usize] == *key)
     }
 
@@ -336,13 +335,6 @@ impl SplitGroup {
         ];
         pairs.iter().fold(0.0, |m: f64, (p, q)| m.max((*p - *q).max_norm()))
     }
-}
-
-/// A hash of a key for the index of a group: equal keys have equal hashes. Only for finding, never for an order.
-fn key_hash(key: &Key) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// An index of a member as `u32`; groups have far fewer members.

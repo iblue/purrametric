@@ -22,7 +22,6 @@
 //! ([`Name::cmp`]) is std's [`Ordering`], re-exported here.
 
 mod group;
-mod hash;
 mod link;
 mod name;
 mod order;
@@ -45,11 +44,6 @@ pub const FIRST_NUMBER: u32 = 1;
 
 /// `Key::rank` when the neighbourhood distinguishes the group. Smaller than every rank.
 pub const NO_RANK: u32 = 0;
-
-/// Width of the hash of a name node. With 10⁶ roots in an index, 64 bits give an expected 10¹² / 2⁶⁵ ≈ 3·10⁻⁸ pairs
-/// with equal hashes, so practically no needless structural comparisons; 32 bits would give about a hundred. More
-/// than 64 bits bring nothing and cost memory in every node.
-pub const NAME_HASH_BITS: u32 = u64::BITS;
 
 /// Most names in an `Evidence::Around`. A face borders about 5 others on average (5 edges per face), so most keys are
 /// complete; the limit bounds keys of faces with many holes and of bodies. Depends on the typical number of

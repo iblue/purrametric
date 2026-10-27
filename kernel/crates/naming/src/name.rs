@@ -12,9 +12,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use pm_cache::Cache;
-use pm_numerics::BitHash;
+use pm_numerics::{BitHash, StableHasher};
 
-use crate::hash::NodeHasher;
 use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
@@ -36,6 +35,9 @@ pub struct Name(Arc<NameNode>);
 /// names, in declaration order, without split groups), and every set in `body` is normalized as its constructor
 /// states. Established by the constructors of [`Name`]; nodes are immutable.
 pub struct NameNode {
+    /// The hash of the node. 64 bits ([`StableHasher`]): among 10⁶ roots in an index, an expected 3·10⁻⁸ pairs share
+    /// a hash, so that practically no comparison of structures is needless; more bits would cost memory in every node
+    /// and bring nothing.
     hash: u64,
     /// The root if it is another node; empty if the name is its own root (storing itself would be a cycle).
     root: Cache<Option<Name>>,
@@ -509,9 +511,15 @@ fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
     result
 }
 
+/// The hash of a node with this body ([`StableHasher`]): the variant, then the attributes in the order of their
+/// declaration, embedded names by their hashes, sets by their length first; the split group of a link does not count.
+///
+/// # Cost
+/// O(attributes), from the hashes of the embedded names already computed.
 fn hash_body(body: &NameBody) -> u64 {
-    let mut h = NodeHasher::new(body.tag());
-    let names = |h: &mut NodeHasher, names: &[Name]| {
+    let mut h = StableHasher::new();
+    h.add(u64::from(body.tag()));
+    let names = |h: &mut StableHasher, names: &[Name]| {
         h.add(names.len() as u64);
         for n in names {
             h.add(n.hash());

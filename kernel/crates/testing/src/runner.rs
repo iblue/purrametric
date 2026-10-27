@@ -17,9 +17,8 @@ use pm_api::errors::error_view;
 use pm_api::file::{read_part, write_bug};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
-use pm_arena::MapHasher;
 use pm_features::{FeatureError, FeatureFailure, Part, State};
-use pm_numerics::{BitHash, MAX_LOCAL_TOL, Transform, Vec3};
+use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3};
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     Verdict,
@@ -376,7 +375,7 @@ fn outcome(result: &Result<(), FeatureFailure>) -> TestOutcome {
 /// The hash of the bits of the world of `state` after compacting a clone of it, as 16 hexadecimal digits.
 fn hash(state: &State) -> String {
     let world = state.world().clone().compact();
-    let mut hasher = MapHasher::default();
+    let mut hasher = StableHasher::new();
     world.bit_hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }

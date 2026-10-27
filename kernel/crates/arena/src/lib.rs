@@ -27,7 +27,7 @@ mod map;
 
 pub use arena::{Arena, ArenaChange, BRANCH_BITS, BRANCH_WIDTH, ID_REBUILD_THRESHOLD, LEAF_BITS, LEAF_WIDTH};
 pub use id::Id;
-pub use map::{MAP_BITS, MapHasher, PersistentMap};
+pub use map::{MAP_BITS, PersistentMap};
 
 #[cfg(test)]
 mod arena_tests;

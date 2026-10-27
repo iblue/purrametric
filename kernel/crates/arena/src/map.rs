@@ -1,20 +1,23 @@
 //! The persistent map: a hash array mapped trie (HAMT) on the same principles as the arena.
 //!
 //! Nodes live in `Arc`, writing copies the path (shared copy-on-write with the arena), cloning is O(1). The hash of a
-//! key is cut into groups of [`MAP_BITS`] bits that choose the path through the tree. The leaves hold the keys
-//! themselves, and an entry is found only if its key is equal by `==`; two different keys with the same hash share a
-//! leaf. Unlike the arena, a node stores only its occupied children, with a bitmap saying which of its positions are
-//! occupied (the usual form of a HAMT): IDs lie densely, hashes randomly, and fixed nodes of 32 children would be
-//! nearly empty in the lower levels. A version that sets or removes k keys copies O(k log n) nodes, about 15 KB for
-//! the 100 objects of a typical feature in an index of names; without the bitmap about 50 KB.
+//! key ([`StableHasher`], the same on every platform) is cut into groups of [`MAP_BITS`] bits that choose the path
+//! through the tree. The leaves hold the keys themselves, and an entry is found only if its key is equal by `==`; two
+//! different keys with the same hash share a leaf. Unlike the arena, a node stores only its occupied children, with a
+//! bitmap saying which of its positions are occupied (the usual form of a HAMT): IDs lie densely, hashes randomly, and
+//! fixed nodes of 32 children would be nearly empty in the lower levels. A version that sets or removes k keys copies
+//! O(k log n) nodes, about 15 KB for the 100 objects of a typical feature in an index of names; without the bitmap
+//! about 50 KB.
 //!
 //! The map offers no iteration: the order of a HAMT is the order of the hashes, and nothing in the kernel may depend
 //! on it. The hash therefore decides no result, only the layout.
 
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::mem;
 use std::sync::Arc;
+
+use pm_numerics::StableHasher;
 
 use crate::cow::{write_leaf, write_node};
 
@@ -30,45 +33,6 @@ const _: () = assert!(MAP_WIDTH == u32::BITS, "the bitmap of a node has one bit 
 
 /// Cuts the position on one level from a shifted hash.
 const MAP_MASK: u64 = (MAP_WIDTH - 1) as u64;
-
-/// Offset basis of the 64-bit FNV-1a hash.
-const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
-
-/// Prime of the 64-bit FNV-1a hash.
-const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
-
-/// Shift that folds the upper half of the FNV state onto the lower half in [`MapHasher::finish`]. Multiplication
-/// carries entropy only upwards, and the first levels of the trie use the lowest bits.
-const FOLD_SHIFT: u32 = u64::BITS / 2;
-
-/// A deterministic hasher for the keys of a [`PersistentMap`] (64-bit FNV-1a, folded), the same on every platform
-/// and in every run, unlike the randomly seeded hasher of the standard library.
-#[derive(Clone, Copy, Debug)]
-pub struct MapHasher(u64);
-
-impl Default for MapHasher {
-    fn default() -> MapHasher {
-        MapHasher(FNV_OFFSET)
-    }
-}
-
-impl Hasher for MapHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(FNV_PRIME);
-        }
-    }
-
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> FOLD_SHIFT)
-    }
-}
-
-fn hash_of<K: Hash>(key: &K) -> u64 {
-    let mut hasher = MapHasher::default();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
 
 /// The position of `hash` on `level`.
 fn position(hash: u64, level: u32) -> u32 {
@@ -260,7 +224,7 @@ impl<K: Hash + Eq, V> PersistentMap<K, V> {
     /// # Cost
     /// One hash of the key and one step per level, no allocation and no atomic operation.
     pub fn get(&self, key: &K) -> Option<&V> {
-        let hash = hash_of(key);
+        let hash = StableHasher::hash_one(key);
         let mut node = self.root.as_ref()?;
         let mut level = 0;
         loop {
@@ -290,7 +254,7 @@ impl<K: Hash + Eq + Clone, V: Clone> PersistentMap<K, V> {
     /// # Cost
     /// O(log n) copied nodes if shared, one new leaf for a new key.
     pub fn set(&mut self, key: K, value: V) -> Option<V> {
-        let hash = hash_of(&key);
+        let hash = StableHasher::hash_one(&key);
         let root = self.root.get_or_insert_with(|| {
             Arc::new(Node {
                 bitmap: 0,
@@ -311,7 +275,7 @@ impl<K: Hash + Eq + Clone, V: Clone> PersistentMap<K, V> {
     /// As [`PersistentMap::set`].
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.get(key)?;
-        let hash = hash_of(key);
+        let hash = StableHasher::hash_one(key);
         let root = self.root.as_mut().expect("a map with the key has a root");
         let value = remove_in(root, 0, hash, key);
         if root.children.is_empty() {
@@ -370,6 +334,7 @@ fn remove_in<K: Eq + Clone, V: Clone>(node: &mut Arc<Node<K, V>>, level: u32, ha
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::hash::Hasher;
 
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
@@ -505,12 +470,5 @@ mod tests {
             b.set(7, 71);
         });
         assert_eq!(record.expect("recorded").counters.get(Counter::LeafCopies), 1);
-    }
-
-    #[test]
-    fn the_hasher_is_deterministic() {
-        assert_eq!(hash_of(&42u32), hash_of(&42u32));
-        assert_ne!(hash_of(&42u32), hash_of(&43u32));
-        assert_eq!(MapHasher::default().finish(), FNV_OFFSET ^ (FNV_OFFSET >> FOLD_SHIFT));
     }
 }
