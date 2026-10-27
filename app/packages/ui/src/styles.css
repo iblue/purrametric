@@ -461,10 +461,6 @@ button {
   color: #1d5fd1;
   font-weight: 600;
 }
-.pm-note.status-over {
-  color: var(--err);
-  font-weight: 600;
-}
 .pm-error {
   display: flex;
   gap: 6px;
@@ -987,9 +983,6 @@ button {
 }
 .st-sketch.status-under {
   color: #1d5fd1;
-}
-.st-sketch.status-over {
-  color: var(--err);
 }
 .st-units {
   font-weight: 600;

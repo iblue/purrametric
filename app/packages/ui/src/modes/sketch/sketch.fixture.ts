@@ -76,7 +76,6 @@ export const TEST_SKETCH: Revived<SketchView> = {
   ],
   regions: [],
   created: [],
-  conflicting: [],
   derivations: [],
   canUndo: false,
   canRedo: false,

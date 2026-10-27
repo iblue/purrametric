@@ -46,7 +46,10 @@ function kernel(capture: boolean) {
               type: 'bugCapture',
               part: 'P',
               attempted: null,
-              refused: { type: 'wrongState', code: 'Reference.NotInInput' },
+              refused: {
+                type: 'refused',
+                error: { code: 'Reference.NotInInput', objects: [4], numbers: [], position: null },
+              },
               names: [{ id: 4, text: 'Vertex(…)' }],
               objects,
             },
@@ -107,7 +110,7 @@ describe('createBugReporter', () => {
     });
     expect(sent[0]?.context).toMatchObject({
       mode: { kind: 'model' },
-      refused: { type: 'wrongState', code: 'Reference.NotInInput' },
+      refused: { type: 'refused', error: { code: 'Reference.NotInInput', objects: [4], numbers: [], position: null } },
       names: [{ id: 4, text: 'Vertex(…)' }],
     });
     reporter.actions.close();

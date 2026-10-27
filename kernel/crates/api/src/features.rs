@@ -271,21 +271,16 @@ pub fn build_feature(
     }
 }
 
-/// The code of the refusal of a reference to an object the session knows but the input of the feature does not: one
-/// the feature itself creates (e.g. a vertex of its own preview) or a later feature. A choice of the user, not an
-/// error of the application, so a code of its own instead of a bad request.
-pub const NOT_IN_INPUT: &str = "Reference.NotInInput";
-
 /// The reference to the object named `id` in `input`.
 ///
 /// # Errors
-/// [`Refusal::WrongState`] with [`NOT_IN_INPUT`] if the object is not in the input of the feature;
+/// [`Refusal::NotInInput`] if the object is not in the input of the feature;
 /// [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a number the session never
 /// gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
     Reference::new(input.state()?, name.clone()).map_err(|error| match error {
-        ReferenceError::Lost => Refusal::WrongState(NOT_IN_INPUT),
+        ReferenceError::Lost => Refusal::NotInInput(name.clone()),
         other => Refusal::Reference(other),
     })
 }

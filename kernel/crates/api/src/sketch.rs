@@ -845,8 +845,7 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
 }
 
-/// The open sketch as the UI draws it, in the sketch's coordinates. `conflicting` is always empty: the kernel refuses
-/// an operation whose constraints contradict each other, so a sketch of the session never has such constraints.
+/// The open sketch as the UI draws it, in the sketch's coordinates.
 ///
 /// # Preconditions
 /// The protocol can express every constraint of the sketch ([`inexpressible`] is empty); the session refuses to open
@@ -904,7 +903,6 @@ pub fn sketch_view(
         constraints,
         regions,
         created: parts.created.iter().map(|c| names.ids(c)).collect(),
-        conflicting: Vec::new(),
         derivations: sketch
             .derivations()
             .map(|(_, d)| SketchDerivationView {

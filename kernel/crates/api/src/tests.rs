@@ -132,8 +132,7 @@ impl Ui {
 
 /// The reply and the header of an envelope.
 fn decode(envelope: &[u8]) -> (Reply, serde_json::Value) {
-    let n = u32::from_le_bytes(envelope[..4].try_into().expect("a length")) as usize;
-    let header = &envelope[4..4 + n];
+    let header = pm_protocol::split_envelope(envelope).expect("an envelope").header;
     (
         serde_json::from_slice(header).expect("a reply"),
         serde_json::from_slice(header).expect("JSON"),
@@ -277,6 +276,19 @@ fn the_handshake_tells_the_version_and_the_base_planes() {
     assert_eq!(base_planes.len(), 3);
     assert_eq!(base_planes[0].plane, BasePlane::Top);
     assert_eq!(base_planes[0].frame.z, [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn the_handshake_of_another_protocol_version_is_refused() {
+    let mut ui = Ui::new();
+    for version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        assert_eq!(
+            ui.refused(RequestBody::Hello { version }),
+            RequestError::ProtocolVersion {
+                kernel: PROTOCOL_VERSION
+            }
+        );
+    }
 }
 
 #[test]
@@ -1132,12 +1144,11 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
         spec: two_sides(region, vertex),
     };
     let error = ui.refused(RequestBody::Preview { edit: edit.clone() });
-    assert_eq!(
-        error,
-        RequestError::WrongState {
-            code: "Reference.NotInInput".to_string()
-        }
-    );
+    let RequestError::Refused { error: view } = &error else {
+        panic!("a refused choice, got {error:?}")
+    };
+    assert_eq!(view.code, "Reference.NotInInput");
+    assert_eq!(view.objects, [vertex], "the chosen object");
     let ReplyBody::BugCapture {
         part,
         attempted,

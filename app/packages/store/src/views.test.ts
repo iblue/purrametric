@@ -166,7 +166,6 @@ describe('sketchStatus', () => {
     constraints: [],
     regions: [],
     created: [],
-    conflicting: [],
     derivations: [],
     canUndo: false,
     canRedo: false,
@@ -180,9 +179,5 @@ describe('sketchStatus', () => {
     expect(
       sketchStatus({ ...sketch, points: [{ name: 2, position: [0, 0, 0], defined: false, derivation: null }] }),
     ).toBe('under');
-  });
-
-  it('is over-constrained when constraints contradict', () => {
-    expect(sketchStatus({ ...sketch, conflicting: [3] })).toBe('over');
   });
 });

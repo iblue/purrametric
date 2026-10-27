@@ -11,5 +11,8 @@ publish.workspace = true
 pm-api = { path = "../api" }
 tiny_http.workspace = true
 
+[dev-dependencies]
+pm-protocol = { path = "../protocol" }
+
 [lints]
 workspace = true

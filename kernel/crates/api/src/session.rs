@@ -334,6 +334,7 @@ impl SessionState {
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         match body {
+            RequestBody::Hello { version } if *version != PROTOCOL_VERSION => Err(Refusal::ProtocolVersion),
             RequestBody::Hello { .. } => Ok(ReplyBody::Hello {
                 version: PROTOCOL_VERSION,
                 build: config.build.clone(),

@@ -299,6 +299,10 @@ export class KernelClient {
     if (reply.names.length > 0) {
       this.#listener({ type: 'names', nodes: reply.names });
     }
+    if (reply.result.type === 'failed' && reply.result.error.type === 'protocolVersion') {
+      this.#refuseVersion(job, reply.result.error.kernel);
+      return;
+    }
     if (reply.result.type === 'failed' && reply.result.error.type === 'sessionLost') {
       this.#transport.renewSession();
       this.#lose(job, 'expired', 'the kernel does not know the session');
@@ -344,15 +348,23 @@ export class KernelClient {
   /** Compares the versions of the handshake. */
   #handshake(job: Job, version: number, build: string, basePlanes: readonly Revived<BasePlaneView>[]): void {
     if (version !== PROTOCOL_VERSION) {
-      this.#incompatible = true;
-      this.#listener({ type: 'incompatible', kernelVersion: version });
-      this.#settle(job, { kind: 'unavailable' }, 'unavailable', `kernel speaks version ${version}`);
-      this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
-      this.#endRestore();
+      this.#refuseVersion(job, version);
       return;
     }
     this.#listener({ type: 'connected', build, basePlanes });
     this.#settle(job, { kind: 'ok', body: { type: 'hello', version, build, basePlanes } }, 'ok', null);
+  }
+
+  /**
+   * Stops talking to a kernel of protocol version `version`: it answered the handshake with that version, or refused
+   * the handshake because it speaks it.
+   */
+  #refuseVersion(job: Job, version: number): void {
+    this.#incompatible = true;
+    this.#listener({ type: 'incompatible', kernelVersion: version });
+    this.#settle(job, { kind: 'unavailable' }, 'unavailable', `kernel speaks version ${version}`);
+    this.#dropQueue({ kind: 'unavailable' }, 'unavailable');
+    this.#endRestore();
   }
 
   /** Handles an exchange that brought no reply. */

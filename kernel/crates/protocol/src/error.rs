@@ -49,6 +49,20 @@ pub enum RequestError {
         /// The code of the state the request needs, e.g. `"SketchOpen"`.
         code: String,
     },
+    /// The handshake ([`crate::RequestBody::Hello`]) names another protocol version than the kernel's: the kernel
+    /// does not talk to that UI, since either side could misread the other.
+    ProtocolVersion {
+        /// The kernel's [`crate::PROTOCOL_VERSION`].
+        kernel: u32,
+    },
+    /// A change of the model was refused for a reason of the model, e.g. a feature that cannot move before one it
+    /// depends on (`Reorder.DependsOn`), an object chosen for a reference that cannot be found again reliably
+    /// (`Reference.<variant>`) or an object chosen for a sketch that does not fit it (`Parameter.<variant>`). The
+    /// session is unchanged.
+    Refused {
+        /// Why, with the objects involved.
+        error: ErrorView,
+    },
     /// A sketch operation failed; the sketch is unchanged.
     Sketch {
         /// The sketch's error.

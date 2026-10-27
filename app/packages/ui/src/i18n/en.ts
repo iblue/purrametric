@@ -192,8 +192,6 @@ export const en = {
   'sketch.status': 'Status',
   'sketch.status.under': 'Under defined',
   'sketch.status.full': 'Fully defined',
-  'sketch.status.over': 'Over constrained',
-  'sketch.conflicting': 'Contradicting: {constraints}',
   'sketch.selection': 'Selection',
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',

@@ -439,8 +439,6 @@ pub struct SketchView {
     /// The names the last request created, per operation of its batch and in the order of creation within each
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
-    /// The constraints that contradict each other, if the last structural operation found any.
-    pub conflicting: Vec<NameId>,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,
     /// Whether the open sketch has a state to go back to.

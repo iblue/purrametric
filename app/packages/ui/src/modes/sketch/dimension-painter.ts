@@ -9,13 +9,12 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ScreenBox } from './screen-index';
 
-/** The colours of dimensions: as the geometry when hovered or selected, blue while placed, red in conflict. */
+/** The colours of dimensions: as the geometry when hovered or selected, blue while placed. */
 export const DIMENSION_COLORS = {
   normal: '#1a1a1a',
   preview: '#1d5fd1',
   hover: '#ff8a00',
   selected: '#00a2ff',
-  conflict: '#d1242f',
 } as const;
 
 /** The width of the lines of a dimension, in CSS pixels: thinner than the geometry, which they must not hide. */
