@@ -1,7 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
-import { fullModelView, hoveredObjects, shownAnswer, VIEW_KINDS, viewChoice } from '@purrametric/store';
+import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
 import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -51,7 +51,7 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
   };
 }
 
-/** Creates the viewer and keeps it fed with the model views; the UI's state holds it while it lives. */
+/** Creates the viewer with the model views of the moment; the UI's state holds it while it lives. */
 function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement | null): Viewer | null {
   const { app, ui, createViewer } = useUiContext();
   useEffect(() => {
@@ -64,11 +64,8 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
       return;
     }
     created.enableNavigation();
-    const views = app.store.getState().views;
-    for (const kind of VIEW_KINDS) {
-      created.applyModelView(fullModelView(kind, views[kind]));
-    }
-    const unsubscribe = app.onModelView((view) => created.applyModelView(view));
+    // The views first, so that the first standard view fits them; later views come with the state.
+    created.setModelViews(app.store.getState().views);
     // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
@@ -82,7 +79,6 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     }
     ui.setState({ viewer: created });
     return () => {
-      unsubscribe();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();
@@ -120,7 +116,10 @@ function useViewerState(viewer: Viewer | null) {
     return status?.type === 'failed' ? status.error.objects : [];
   }, [mode]);
   useEffect(() => {
-    viewer?.setVisibility(viewChoice(mode));
+    viewer?.setModelViews(views);
+  }, [viewer, views]);
+  useEffect(() => {
+    viewer?.setActiveView(activeView(mode));
   }, [viewer, mode]);
   const placedOn = useMemo(() => {
     const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;

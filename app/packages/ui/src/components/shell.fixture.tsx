@@ -5,6 +5,7 @@ import {
   type FaceMesh,
   type FeatureView,
   type ModelView,
+  type ModelViews,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -215,7 +216,8 @@ function recordingContext(): CanvasRenderingContext2D {
 /** A viewer double: it records the calls, picks what the test sets, and draws its overlays on request. */
 export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
-  readonly views: string[] = [];
+  /** The model views set, in order. */
+  readonly views: ModelViews[] = [];
   hit: PickHit | null = null;
   /** Whether the model is shown, as the last call of `setModelShown` left it. */
   modelShown = true;
@@ -229,8 +231,8 @@ export class ViewerDouble implements Viewer {
     pixel: 1,
   };
 
-  applyModelView(view: Parameters<Viewer['applyModelView']>[0]): void {
-    this.views.push(`${view.kind}${view.reset ? ' reset' : ''}`);
+  setModelViews(views: ModelViews): void {
+    this.views.push(views);
   }
   setAxisLabels(): void {
     this.calls.push('setAxisLabels');
@@ -244,8 +246,8 @@ export class ViewerDouble implements Viewer {
     this.modelShown = shown;
   }
 
-  setVisibility(): void {
-    this.calls.push('setVisibility');
+  setActiveView(): void {
+    this.calls.push('setActiveView');
   }
   /** The emphasized objects, as the last call of `setEmphasis` left them. */
   emphasis: readonly EmphasisSet[] = [];

@@ -1,6 +1,6 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import type { FaceMesh, Revived } from '@purrametric/protocol';
-import { type AppState, composeView, createApp, EMPTY_VIEW, named } from '@purrametric/store';
+import { composeView, EMPTY_VIEW, type FaceMesh, type Revived } from '@purrametric/protocol';
+import { type AppState, createApp, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { matches, shortcutText } from '../commands/command';

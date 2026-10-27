@@ -19,7 +19,6 @@ export {
   createApp,
   DRAG_TAG,
   type Inspected,
-  type ModelViewListener,
   PREVIEW_TAG,
 } from './app-store';
 export {
@@ -80,15 +79,7 @@ export {
 export { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState, type Spec } from './mode';
 export { addNames, EMPTY_NAMES, NAME_TEXT_DEPTH, type NameTable, nameText, type NameVocabulary } from './names';
 export type { Notice, NoticeMessage } from './notices';
-export {
-  bodyNames,
-  isReady,
-  shownAnswer,
-  type SketchStatus,
-  sketchStatus,
-  type ViewChoice,
-  viewChoice,
-} from './selectors';
+export { bodyNames, isReady, shownAnswer, type SketchStatus, sketchStatus, activeView } from './selectors';
 export {
   named,
   type Op,
@@ -99,17 +90,4 @@ export {
   type SketchPreviewResult,
   type SketchPosition,
 } from './sketch-batch';
-export {
-  bodyOfFace,
-  type ComposedView,
-  composeView,
-  EMPTY_VIEW,
-  EMPTY_VIEWS,
-  fullModelView,
-  isTopologyOf,
-  type ModelViews,
-  sketchOfRegion,
-  VIEW_KINDS,
-  type ViewObject,
-  viewObjects,
-} from './views';
+export { bodyOfFace, isTopologyOf, sketchOfRegion, type ViewObject, viewObjects } from './views';

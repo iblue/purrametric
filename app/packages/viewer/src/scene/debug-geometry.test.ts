@@ -8,7 +8,8 @@ import {
   debugPolyline,
   debugQuad,
   debugValue,
-  modelView,
+  composedView,
+  modelViews,
 } from '../testing/fixtures';
 import { assembleDebugGeometry } from './debug-geometry';
 import { CORNER_NORMAL, CORNER_POSITION, CORNER_SIDE_0, CORNER_SLOT, CORNER_STRIDE } from './face-corners';
@@ -188,7 +189,7 @@ describe('Scene with debug values', () => {
   it('fits and orbits about the model and the debug values, until they are hidden', () => {
     const scene = new Scene();
     const { body, faces } = cube([0, 0, 0], [10, 10, 10]);
-    scene.applyModelView(modelView({ bodies: [body], faces }));
+    scene.setModelViews(modelViews({ Main: composedView({ bodies: [body], faces }) }));
     scene.setDebug([debugValue('a point', [debugPoints([[30, 10, 10]])])]);
     expect(scene.debug?.points).toHaveLength(1);
     expect(scene.pivot()).toEqual([15, 5, 5]);

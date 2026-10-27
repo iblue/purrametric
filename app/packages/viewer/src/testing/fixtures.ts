@@ -1,19 +1,24 @@
 // Model views for the tests, built as the kernel sends them: planar quadrilateral faces with their edges and vertices,
 // bodies, sketches with regions and curves, base planes, and debug values.
-import type {
-  BasePlane,
-  BasePlaneView,
-  BodyView,
-  DebugObject,
-  DebugShape,
-  DebugValue,
-  FaceMesh,
-  FrameView,
-  ModelView,
-  NameId,
-  Revived,
-  SketchDisplay,
-  ViewKind,
+import {
+  type BasePlane,
+  type BasePlaneView,
+  type BodyView,
+  type ComposedView,
+  composeView,
+  type DebugObject,
+  type DebugShape,
+  type DebugValue,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type FaceMesh,
+  type FrameView,
+  type ModelView,
+  type ModelViews,
+  type NameId,
+  type Revived,
+  type SketchDisplay,
+  type ViewKind,
 } from '@purrametric/protocol';
 
 import type { DebugPlacement, ShownDebugValue, Vec3 } from '../api';
@@ -81,6 +86,16 @@ export function modelView(change: {
     removedFaces: change.removedFaces ?? [],
     sketches: change.sketches ?? [],
   };
+}
+
+/** A view composed of one change; see `modelView`. */
+export function composedView(change: Parameters<typeof modelView>[0]): ComposedView {
+  return composeView(EMPTY_VIEW, modelView(change));
+}
+
+/** The views of all kinds: those given, the others empty. */
+export function modelViews(views: Partial<Record<ViewKind, ComposedView>>): ModelViews {
+  return { ...EMPTY_VIEWS, ...views };
 }
 
 /** The frame of the world: origin and axes. */

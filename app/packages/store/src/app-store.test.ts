@@ -1,5 +1,6 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
+  EMPTY_VIEWS,
   type FeatureView,
   type ModelView,
   type NameNode,
@@ -11,11 +12,10 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG } from './app-store';
-import { viewChoice } from './selectors';
+import { activeView } from './selectors';
 import { named, resolveRef, SketchBatch } from './sketch-batch';
 import type { Held } from './held';
 import { REGION_NAMES } from './held.fixture';
-import { EMPTY_VIEWS } from './views';
 
 const FRAME = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } satisfies SketchView['frame'];
 const SKETCH_NAME = 10;
@@ -258,13 +258,13 @@ describe('createApp', () => {
     expect(app.store.getState().inspection).toBeNull();
   });
 
-  it('passes the views of every reply to its listeners', async () => {
+  it('composes the views of every reply', async () => {
     const transport = new ScriptedTransport(new FakeKernel().answer);
     const app = createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES });
-    const kinds: string[] = [];
-    app.onModelView((view) => kinds.push(view.kind));
     await app.actions.start();
-    expect(kinds).toEqual(['Main']);
+    const { views } = app.store.getState();
+    expect(views.Main).not.toBe(EMPTY_VIEWS.Main);
+    expect(views.Preview).toBe(EMPTY_VIEWS.Preview);
   });
 
   it('keeps the names the kernel sends', async () => {
@@ -331,7 +331,7 @@ describe('createApp', () => {
   it('shows the base view while a sketch is open', async () => {
     const { app } = await started();
     await openNewSketch(app);
-    expect(viewChoice(app.store.getState().mode).active).toBe('Base');
+    expect(activeView(app.store.getState().mode)).toBe('Base');
     expect(app.store.getState().views.Base).not.toBe(EMPTY_VIEWS.Base);
   });
 
@@ -413,10 +413,10 @@ describe('createApp', () => {
       status: 'pending',
       previous: { status: 'shown', feature: { status: { type: 'failed' } } },
     });
-    expect(viewChoice(mode).active).toBe('Preview');
+    expect(activeView(mode)).toBe('Preview');
     transport.release();
     await settle();
-    expect(viewChoice(app.store.getState().mode).active).toBe('Preview');
+    expect(activeView(app.store.getState().mode)).toBe('Preview');
   });
 
   it('forgets the previous preview once the preview ended', async () => {
@@ -425,11 +425,11 @@ describe('createApp', () => {
     await settle();
     app.actions.updateDraft(extrusion(2), false);
     await settle();
-    expect(viewChoice(app.store.getState().mode).active).toBe('Main');
+    expect(activeView(app.store.getState().mode)).toBe('Main');
     app.actions.updateDraft(extrusion(3), true);
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.preview).toEqual({ status: 'pending', previous: null });
-    expect(viewChoice(mode).active).toBe('Main');
+    expect(activeView(mode)).toBe('Main');
   });
 
   it('ends the preview when the page is cancelled', async () => {

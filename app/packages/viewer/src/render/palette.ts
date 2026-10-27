@@ -1,4 +1,4 @@
-// The colours of the view (background, edges, ghost, base planes, regions, sketches, the tints of emphasis) and the
+// The colours of the view (background, edges, base planes, regions, sketches, the tints of emphasis) and the
 // widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
 // Widths are in CSS pixels.
 import type { Vec3 } from '../api';
@@ -55,21 +55,6 @@ export const EDGE_COLORS: EmphasisTable<Rgba> = [
  * solid and not as grey, and a little under a plain sketch curve, which is drawn over the model.
  */
 export const EDGE_WIDTHS: EmphasisTable<number> = [1.25, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
-
-/** The faces of the ghost view: an amber that reads as "not the model" on the grey solids. */
-export const GHOST_FACE: Vec3 = [0.98, 0.72, 0.2];
-
-/** The edges of the ghost view: a darker amber. */
-export const GHOST_EDGE: Rgba = [0.78, 0.46, 0, OPAQUE];
-
-/** The width of the ghost's edges: those of the plain edges of the model. */
-export const GHOST_EDGE_WIDTH = EDGE_WIDTHS[0];
-
-/** The opacity of the ghost's faces where nothing of the active view hides them. */
-export const GHOST_OPACITY_FRONT = 0.45;
-
-/** The opacity of the ghost's faces seen through the active view: faint, but its shape still shows. */
-export const GHOST_OPACITY_BEHIND = 0.14;
 
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];
@@ -155,14 +140,15 @@ export function debugCssColor(value: number): string {
 }
 
 /**
- * The opacity of the triangles of debug values where no face of the model lies in front: as the ghost's, low enough to
- * see the model and other debug shapes through a surface, high enough that its shading shows the shape.
+ * The opacity of the triangles of debug values where no face of the model lies in front: low enough to see the model
+ * and other debug shapes through a surface, high enough that its shading shows the shape.
  */
 export const DEBUG_OPACITY_FRONT = 0.45;
 
 /**
- * The opacity of the triangles of debug values where a face of the model lies in front: higher than the ghost's, since
- * a debug surface is often inside a body (an intersection, a face being built) and must stay readable there.
+ * The opacity of the triangles of debug values where a face of the model lies in front: lower than where none does,
+ * so that the face in front reads as in front, but not much, since a debug surface is often inside a body (an
+ * intersection, a face being built) and must stay readable there.
  */
 export const DEBUG_OPACITY_BEHIND = 0.25;
 

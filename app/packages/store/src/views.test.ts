@@ -1,9 +1,16 @@
-import type { FaceMesh, ModelView, Revived, SketchView } from '@purrametric/protocol';
+import {
+  composeView,
+  EMPTY_VIEW,
+  type FaceMesh,
+  type ModelView,
+  type Revived,
+  type SketchView,
+} from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
-import { shownAnswer, sketchStatus, viewChoice } from './selectors';
-import { bodyOfFace, composeView, EMPTY_VIEW, fullModelView, isTopologyOf, sketchOfRegion, viewObjects } from './views';
+import { activeView, shownAnswer, sketchStatus } from './selectors';
+import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -25,29 +32,7 @@ function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
   return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], ...partial };
 }
 
-describe('composeView', () => {
-  it('adds, replaces and removes faces', () => {
-    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9), mesh(2, 9)] }));
-    const replacement = mesh(2, 9);
-    const second = composeView(first, change({ faces: [replacement], removedFaces: [1] }));
-    expect([...second.faces.keys()]).toEqual([2]);
-    expect(second.faces.get(2)).toBe(replacement);
-    expect(first.faces.size).toBe(2);
-  });
-
-  it('drops everything on a reset', () => {
-    const first = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
-    expect([...composeView(first, change({ reset: true, faces: [mesh(3, 9)] })).faces.keys()]).toEqual([3]);
-  });
-
-  it('gives the whole view as one reset', () => {
-    const view = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
-    const full = fullModelView('Preview', view);
-    expect(full.reset).toBe(true);
-    expect(full.kind).toBe('Preview');
-    expect(full.faces.map((face) => face.face)).toEqual([1]);
-  });
-
+describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
     const empty = new Float32Array(0);
     const view = composeView(
@@ -105,7 +90,7 @@ describe('viewObjects', () => {
   });
 });
 
-describe('viewChoice', () => {
+describe('activeView', () => {
   const draft: FeatureDraft = {
     target: null,
     insertAt: 0,
@@ -118,22 +103,22 @@ describe('viewChoice', () => {
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('shows the applied part in the model', () => {
-    expect(viewChoice(MODEL_MODE)).toEqual({ active: 'Main', ghost: null });
+    expect(activeView(MODEL_MODE)).toBe('Main');
   });
 
   it('shows the preview once the kernel previewed the draft', () => {
-    expect(viewChoice(editing({ status: 'pending', previous: null })).active).toBe('Main');
-    expect(viewChoice(editing(shown)).active).toBe('Preview');
+    expect(activeView(editing({ status: 'pending', previous: null }))).toBe('Main');
+    expect(activeView(editing(shown))).toBe('Preview');
   });
 
   it('keeps showing the previous preview while the next one is pending', () => {
-    expect(viewChoice(editing({ status: 'pending', previous: shown })).active).toBe('Preview');
+    expect(activeView(editing({ status: 'pending', previous: shown }))).toBe('Preview');
   });
 
   it('shows the applied part without a preview, or when the kernel refused it', () => {
-    expect(viewChoice(editing({ status: 'none' })).active).toBe('Main');
-    expect(viewChoice(editing(refused)).active).toBe('Main');
-    expect(viewChoice(editing({ status: 'pending', previous: refused })).active).toBe('Main');
+    expect(activeView(editing({ status: 'none' }))).toBe('Main');
+    expect(activeView(editing(refused))).toBe('Main');
+    expect(activeView(editing({ status: 'pending', previous: refused }))).toBe('Main');
   });
 });
 

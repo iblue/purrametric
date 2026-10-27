@@ -1,10 +1,18 @@
-import type { FaceMesh, FeatureView, NameNode, PartView, Revived } from '@purrametric/protocol';
+import {
+  composeView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type FaceMesh,
+  type FeatureView,
+  type NameNode,
+  type PartView,
+  type Revived,
+} from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
 import { MODEL_MODE } from './mode';
 import { addNames, EMPTY_NAMES } from './names';
-import { composeView, EMPTY_VIEW, EMPTY_VIEWS } from './views';
 
 const SKETCH = 1;
 const LINE = 2;

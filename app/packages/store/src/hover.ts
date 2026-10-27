@@ -1,12 +1,11 @@
 // What the object under the pointer stands for, wherever it is hovered: in the 3D view a feature or a body stands for
 // the objects it consists of, in the tree an object of the model stands for the features that made it and the body it
 // belongs to. Answered from the names and the views the kernel sent, without any geometry.
-import type { NameId } from '@purrametric/protocol';
+import type { ComposedView, NameId } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
 import type { NameTable } from './names';
-import { viewChoice } from './selectors';
-import type { ComposedView } from './views';
+import { activeView } from './selectors';
 
 /** The part of the state the hover is resolved in. */
 export type HoverSource = Pick<AppState, 'hover' | 'views' | 'part' | 'mode' | 'names'>;
@@ -106,7 +105,7 @@ export function hoveredObjects(source: HoverSource): readonly NameId[] {
   if (hover === null) {
     return [];
   }
-  const view = source.views[viewChoice(source.mode).active];
+  const view = source.views[activeView(source.mode)];
   const body = view.bodies.find((candidate) => candidate.name === hover);
   if (body) {
     return body.faces;

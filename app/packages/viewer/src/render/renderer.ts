@@ -1,9 +1,10 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, the base planes, its regions, its edges, the ghost view over all of it, the debug
-// values, and the sketch curves on top.
+// view's faces, its shaded faces, the base planes, its regions, its edges, the debug values, and the sketch curves on
+// top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
-// borders of base planes are hidden by faces in front of them, the ghost's edges and the sketch curves are not. Lines
+// borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
+// curves are not. Lines
 // write no depth, so that their antialiased fringes hide nothing; the sketch curves, drawn last over a cleared depth
 // buffer, write their emphasis as depth instead, so that emphasized curves lie on top without sorting them on every
 // hover.
@@ -45,11 +46,6 @@ import {
   FACE_TINT,
   FACE_TINT_GRAZING,
   FACE_TINT_WEIGHT,
-  GHOST_EDGE,
-  GHOST_EDGE_WIDTH,
-  GHOST_FACE,
-  GHOST_OPACITY_BEHIND,
-  GHOST_OPACITY_FRONT,
   opaque,
   REGION_FILL,
   SKETCH_STROKE,
@@ -59,7 +55,13 @@ import { ShadowMap } from './shadow-map';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
 import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
-import { GHOST_FRAGMENT, GHOST_VERTEX, SHADOW_MAP_SIZE, SURFACE_FRAGMENT, SURFACE_VERTEX } from './shaders/surface';
+import {
+  SHADOW_MAP_SIZE,
+  SURFACE_FRAGMENT,
+  SURFACE_VERTEX,
+  TRANSLUCENT_FRAGMENT,
+  TRANSLUCENT_VERTEX,
+} from './shaders/surface';
 import type { PlaneBuffers, ViewBuffers } from './view-buffers';
 
 /**
@@ -102,8 +104,6 @@ export interface FrameInput {
   readonly reach: number;
   /** The active view, shaded, and the box around its faces. */
   readonly active: { readonly buffers: ViewBuffers; readonly faceBounds: Bounds | null } | null;
-  /** The ghost view, translucent. */
-  readonly ghost: ViewBuffers | null;
   /** The base planes. */
   readonly planes: PlaneBuffers | null;
   /** The debug values, or none. */
@@ -221,11 +221,10 @@ export class Renderer {
   private readonly shadowMap: ShadowMap;
   private readonly background: Program<'uTop' | 'uBottom' | 'uHeight'>;
   private readonly surface: Program<SurfaceUniforms>;
-  private readonly ghostProgram: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
+  private readonly translucent: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
   private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
   private readonly line: Program<LineUniforms>;
   private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
-  private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
@@ -249,7 +248,7 @@ export class Renderer {
     this.shadowMap = new ShadowMap(gl);
     this.background = createProgram(gl, FULLSCREEN_VERTEX, BACKGROUND_FRAGMENT, ['uTop', 'uBottom', 'uHeight']);
     this.surface = createProgram(gl, SURFACE_VERTEX, SURFACE_FRAGMENT, SURFACE_UNIFORMS);
-    this.ghostProgram = createProgram(gl, GHOST_VERTEX, GHOST_FRAGMENT, [
+    this.translucent = createProgram(gl, TRANSLUCENT_VERTEX, TRANSLUCENT_FRAGMENT, [
       'uViewProjection',
       'uView',
       'uColor',
@@ -264,7 +263,7 @@ export class Renderer {
    *
    * # Cost
    * Three draws of the active view's faces (shadow, occlusion, shading), one of its edges, regions and sketch curves,
-   * two of the ghost's faces and one of its edges, a few fullscreen passes. A line costs one instance of four vertices
+   * those of the debug values (see `drawDebug`), a few fullscreen passes. A line costs one instance of four vertices
    * per segment.
    */
   draw(frame: FrameInput): void {
@@ -309,9 +308,6 @@ export class Renderer {
     if (active !== null) {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
       this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
-    }
-    if (frame.ghost !== null) {
-      this.drawGhost(frame.ghost, view, lines);
     }
     if (frame.debug !== null) {
       this.drawDebug(frame.debug, view, lines);
@@ -461,15 +457,9 @@ export class Renderer {
     this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
   }
 
-  /** The ghost: its faces where in front of the active view and, fainter, behind it; its edges over everything. */
-  private drawGhost(ghost: ViewBuffers, view: Mat4, lines: LineFrame): void {
-    this.drawTranslucent(ghost.faces, GHOST_FACE, GHOST_OPACITY_FRONT, GHOST_OPACITY_BEHIND, view, lines);
-    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'over');
-  }
-
   /**
-   * The debug values, each in its colour as its placement says: placed freely, its triangles as the ghost's faces and
-   * its lines over everything; on the model, its lines and dots thin and hidden where faces lie in front, as the edges.
+   * The debug values, each in its colour as its placement says: placed freely, its triangles translucent (see
+   * `drawTranslucent`) and its lines over everything; on the model, its lines and dots thin and hidden where faces lie in front, as the edges.
    *
    * # Cost
    * Per value two draws of the triangles and one of the lines, or one of the lines and one of the dots.
@@ -505,7 +495,7 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
-    const g = this.ghostProgram;
+    const g = this.translucent;
     gl.useProgram(g.handle);
     gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(g.uniforms.uView, false, view);
@@ -539,7 +529,7 @@ export class Renderer {
     this.studio.dispose();
     this.occlusion.dispose();
     this.shadowMap.dispose();
-    for (const program of [this.background, this.surface, this.ghostProgram, this.flat, this.line]) {
+    for (const program of [this.background, this.surface, this.translucent, this.flat, this.line]) {
       this.gl.deleteProgram(program.handle);
     }
   }

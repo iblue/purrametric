@@ -239,8 +239,8 @@ export const DEPTH_FRAGMENT = `${HEADER}
 void main() {}
 `;
 
-/** The vertex shader of the plainly lit faces of the ghost: normal data in view space. */
-export const GHOST_VERTEX = `${HEADER}
+/** The vertex shader of plainly lit translucent triangles (those of debug values): normal data in view space. */
+export const TRANSLUCENT_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
@@ -262,10 +262,10 @@ void main() {
 `;
 
 /**
- * The fragment shader of the ghost: a flat colour lit by two lights fixed to the view and a little from above, with a
- * soft highlight, at the given opacity.
+ * The fragment shader of plainly lit translucent triangles: a flat colour lit by two lights fixed to the view and a
+ * little from above, with a soft highlight, at the given opacity.
  */
-export const GHOST_FRAGMENT = `${HEADER}
+export const TRANSLUCENT_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
 in vec3 vNormal;
 in vec3 vBarycentric;

@@ -13,22 +13,25 @@ import {
   type RequestOutcome,
   type Transport,
 } from '@purrametric/kernel-client';
-import type {
-  BasePlaneView,
-  CapturedName,
-  CapturedObject,
-  DebugInspection,
-  DimensionCandidate,
-  FeatureEdit,
-  FeatureView,
-  ModelView,
-  NameId,
-  PartView,
-  ReplyBody,
-  RequestBody,
-  RequestError,
-  Revived,
-  SketchView,
+import {
+  type BasePlaneView,
+  type CapturedName,
+  type CapturedObject,
+  type DebugInspection,
+  type DimensionCandidate,
+  type FeatureEdit,
+  type FeatureView,
+  composeView,
+  EMPTY_VIEWS,
+  type ModelView,
+  type ModelViews,
+  type NameId,
+  type PartView,
+  type ReplyBody,
+  type RequestBody,
+  type RequestError,
+  type Revived,
+  type SketchView,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -38,7 +41,7 @@ import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNam
 import type { Notice, NoticeMessage } from './notices';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition, SketchPreviewResult } from './sketch-batch';
-import { composeView, EMPTY_VIEWS, fullModelView, isTopologyOf, type ModelViews, VIEW_KINDS } from './views';
+import { isTopologyOf } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -215,18 +218,10 @@ export interface AppActions {
   dismissNotice(id: number): void;
 }
 
-/** Receives every change of a model view, in the order the kernel sent them. */
-export type ModelViewListener = (view: Revived<ModelView>) => void;
-
 /** The store with its flows. */
 export interface App {
   readonly store: StoreApi<AppState>;
   readonly actions: AppActions;
-  /**
-   * Subscribes to the changes of the model views. A listener that starts late gets the whole views with
-   * `fullModelView` first.
-   */
-  onModelView(listener: ModelViewListener): () => void;
 }
 
 /** What the store needs from its environment. */
@@ -264,7 +259,6 @@ const INITIAL_STATE: AppState = {
  */
 export function createApp(dependencies: AppDependencies): App {
   const store = createStore<AppState>()(() => INITIAL_STATE);
-  const listeners = new Set<ModelViewListener>();
   let nextNotice = 1;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
@@ -293,11 +287,6 @@ export function createApp(dependencies: AppDependencies): App {
       next[view.kind] = composeView(next[view.kind], view);
     }
     store.setState({ views: next });
-    for (const view of views) {
-      for (const listener of listeners) {
-        listener(view);
-      }
-    }
   };
 
   /** Drops everything of the dead session: names and views are invalid in the new one. */
@@ -312,12 +301,6 @@ export function createApp(dependencies: AppDependencies): App {
       part: null,
       inspection: null,
     });
-    for (const kind of VIEW_KINDS) {
-      const empty = fullModelView(kind, EMPTY_VIEWS[kind]);
-      for (const listener of listeners) {
-        listener(empty);
-      }
-    }
   };
 
   /** Takes the applied part of a reply to a request of the type `request`, if the request changed it. */
@@ -801,16 +784,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
   };
 
-  return {
-    store,
-    actions,
-    onModelView(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  return { store, actions };
 }
 
 /** The edit that applies a draft. */

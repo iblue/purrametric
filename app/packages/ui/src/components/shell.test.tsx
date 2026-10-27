@@ -181,7 +181,7 @@ describe('Viewport', () => {
     const viewer = new ViewerDouble();
     renderShell({ viewer });
     await row(feature('Sketch', 1));
-    expect(viewer.views).toEqual(['Main reset', 'Preview reset', 'Base reset', 'Main reset']);
+    await waitFor(() => expect([...(viewer.views.at(-1)?.Main.faces.keys() ?? [])]).toEqual([13, 15]));
     expect(viewer.calls).toContain('enableNavigation');
     expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'basePlane']);
   });

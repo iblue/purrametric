@@ -7,7 +7,7 @@ import type {
   DebugObject,
   DebugValue,
   FrameView,
-  ModelView,
+  ModelViews,
   NameId,
   Revived,
   ViewKind,
@@ -89,14 +89,6 @@ export interface EmphasisSet {
   readonly basePlanes?: readonly BasePlane[];
 }
 
-/** How the views of the different kinds are shown together. */
-export interface ViewVisibility {
-  /** The view drawn shaded and pickable. */
-  readonly active: ViewKind;
-  /** A view drawn as a translucent ghost behind the active one (e.g. the base of an open feature), or none. */
-  readonly ghost: ViewKind | null;
-}
-
 /** The labels of the axes x, y and z, in this order. */
 export type AxisLabels = readonly [string, string, string];
 
@@ -118,16 +110,19 @@ export interface OverlayContext {
 
 /** The 3D view. One instance per canvas. */
 export interface Viewer {
-  /** Applies a change of the model view of one kind. */
-  applyModelView(view: Revived<ModelView>): void;
-  /** Chooses which views are shown. */
-  setVisibility(visibility: ViewVisibility): void;
+  /**
+   * Shows the model views as the store composed them from the kernel's changes. A face whose mesh is the one shown
+   * keeps what the viewer derived from it; the same views again change nothing.
+   */
+  setModelViews(views: ModelViews): void;
+  /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
+  setActiveView(kind: ViewKind): void;
   /** Shows or hides the origin of the world. Shown until hidden. */
   setOriginShown(shown: boolean): void;
   /** Labels the axes of the triad in the corner of the view, in the UI's language. Unlabelled until labelled. */
   setAxisLabels(labels: AxisLabels): void;
   /**
-   * Shows or hides the model (the active and the ghost view), e.g. so that the debug values are seen without the part;
+   * Shows or hides the model (the active view), e.g. so that the debug values are seen without the part;
    * base planes and debug values stay. Shown until hidden.
    */
   setModelShown(shown: boolean): void;

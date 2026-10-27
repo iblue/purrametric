@@ -1,8 +1,8 @@
 // The controller of the open sketch: it turns pointer and key events into events of the active tool (snapped and
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
-import { type ComposedView, type Op, viewObjects } from '@purrametric/store';
+import type { ComposedView, NameId, Revived, SketchView } from '@purrametric/protocol';
+import { type Op, viewObjects } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
