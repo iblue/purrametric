@@ -2,7 +2,8 @@
 // points 1 and 2, a line 4 from (0, 5) to (10, 5) on points 3 and 5, a circle 6 of radius 3 around point 7 at (20, 0),
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
-// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204.
+// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204, all
+// of body 205.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
@@ -91,13 +92,16 @@ export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);
 /** The objects of the model before the test sketch. */
 export const MODEL = { vertex: 200, line: 201, circle: 202, face: 203, ellipse: 204 } as const;
 
+/** The body of the model before the test sketch, which every object of it belongs to. */
+const MODEL_BODIES: ReadonlySet<NameId> = new Set([205]);
+
 /** The objects of the model before the test sketch, as the view of the model offers them. */
 export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, ViewObject>([
-  [MODEL.vertex, { kind: 'vertex' }],
-  [MODEL.line, { kind: 'edge', curve: 'line' }],
-  [MODEL.circle, { kind: 'edge', curve: 'circle' }],
-  [MODEL.face, { kind: 'face' }],
-  [MODEL.ellipse, { kind: 'edge', curve: 'ellipse' }],
+  [MODEL.vertex, { kind: 'vertex', bodies: MODEL_BODIES }],
+  [MODEL.line, { kind: 'edge', curve: 'line', bodies: MODEL_BODIES }],
+  [MODEL.circle, { kind: 'edge', curve: 'circle', bodies: MODEL_BODIES }],
+  [MODEL.face, { kind: 'face', bodies: MODEL_BODIES }],
+  [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', bodies: MODEL_BODIES }],
 ]);
 
 /** The lookup of the test sketch with the model before it. */

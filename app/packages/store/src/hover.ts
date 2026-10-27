@@ -6,6 +6,7 @@ import type { ComposedView, NameId } from '@purrametric/protocol';
 import type { AppState } from './app-store';
 import type { NameTable } from './names';
 import { activeView } from './selectors';
+import { viewObjects } from './views';
 
 /** The part of the state the hover is resolved in. */
 export type HoverSource = Pick<AppState, 'hover' | 'views' | 'part' | 'mode' | 'names'>;
@@ -70,24 +71,18 @@ export function makersOf(table: NameTable, name: NameId): ReadonlySet<NameId> {
  * vertex bounds (two for an edge where two bodies touch). None for anything else.
  *
  * # Cost
- * O(bodies) for a body, O(1) for a face, else O(edges and vertices of the meshes of the view).
+ * O(bodies), plus that of [`viewObjects`]: O(1) once the view is indexed.
  */
 export function bodiesOf(view: ComposedView, name: NameId): ReadonlySet<NameId> {
   if (view.bodies.some((body) => body.name === name)) {
     return new Set([name]);
   }
-  const face = view.faces.get(name);
-  if (face) {
-    return new Set([face.body]);
-  }
-  const bodies = new Set<NameId>();
-  for (const mesh of view.faces.values()) {
-    if (mesh.edges.some((e) => e.edge === name) || mesh.vertices.some((v) => v.vertex === name)) {
-      bodies.add(mesh.body);
-    }
-  }
-  return bodies;
+  const object = viewObjects(view).get(name);
+  return object === undefined || object.kind === 'sketchCurve' ? NO_BODIES : object.bodies;
 }
+
+/** The bodies of an object that belongs to none. */
+const NO_BODIES: ReadonlySet<NameId> = new Set();
 
 /**
  * The objects of the shown view the 3D view emphasizes for the hover: the faces of a hovered body; the faces a hovered

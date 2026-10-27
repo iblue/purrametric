@@ -46,21 +46,23 @@ describe('entityPoints', () => {
 });
 
 describe('outsideKind', () => {
+  const BODIES = new Set([1]);
+
   it('takes a vertex as a point and a face as nothing', () => {
-    expect(outsideKind({ kind: 'vertex' })).toBe('point');
-    expect(outsideKind({ kind: 'face' })).toBeNull();
+    expect(outsideKind({ kind: 'vertex', bodies: BODIES })).toBe('point');
+    expect(outsideKind({ kind: 'face', bodies: BODIES })).toBeNull();
   });
 
   it('takes an edge or a curve of an earlier sketch by its curve', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'line' })).toBe('line');
-    expect(outsideKind({ kind: 'edge', curve: 'circle' })).toBe('round');
+    expect(outsideKind({ kind: 'edge', curve: 'line', bodies: BODIES })).toBe('line');
+    expect(outsideKind({ kind: 'edge', curve: 'circle', bodies: BODIES })).toBe('round');
     expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse' })).toBe('ellipse');
   });
 
   it('takes curves the sketch has no entity for, and curves of no known kind, as nothing', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'nurbs' })).toBeNull();
-    expect(outsideKind({ kind: 'edge', curve: 'intersection' })).toBeNull();
-    expect(outsideKind({ kind: 'edge', curve: 'onSurface' })).toBeNull();
+    expect(outsideKind({ kind: 'edge', curve: 'nurbs', bodies: BODIES })).toBeNull();
+    expect(outsideKind({ kind: 'edge', curve: 'intersection', bodies: BODIES })).toBeNull();
+    expect(outsideKind({ kind: 'edge', curve: 'onSurface', bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'sketchCurve', curve: null })).toBeNull();
   });
 });

@@ -82,9 +82,9 @@ describe('viewObjects', () => {
     const frame = { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
     const sketch = { feature: 5, frame, curves: [{ entity: 50, curve: null, polyline: empty }], regions: [] };
     const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
-    expect(objects.get(1)).toEqual({ kind: 'face' });
-    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle' });
-    expect(objects.get(40)).toEqual({ kind: 'vertex' });
+    expect(objects.get(1)).toEqual({ kind: 'face', bodies: new Set([9]) });
+    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
+    expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
     expect(objects.has(9)).toBe(false);
   });

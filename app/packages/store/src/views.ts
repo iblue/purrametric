@@ -17,18 +17,11 @@ export function bodyOfFace(view: ComposedView, face: NameId): NameId | null {
  * about.
  *
  * # Cost
- * O(1) for a face, else O(edges and vertices of the meshes of the view).
+ * That of [`viewObjects`]: O(1) once the view is indexed.
  */
 export function isTopologyOf(view: ComposedView, name: NameId): boolean {
-  if (view.faces.has(name)) {
-    return true;
-  }
-  for (const mesh of view.faces.values()) {
-    if (mesh.edges.some((e) => e.edge === name) || mesh.vertices.some((v) => v.vertex === name)) {
-      return true;
-    }
-  }
-  return false;
+  const kind = viewObjects(view).get(name)?.kind;
+  return kind === 'face' || kind === 'edge' || kind === 'vertex';
 }
 
 /**
@@ -46,19 +39,22 @@ export function sketchOfRegion(view: ComposedView, region: NameId): NameId | nul
   return null;
 }
 
-/** What an object of a view is: a face, a vertex, or an edge or a curve of a sketch with the kind of its curve. */
+/**
+ * What an object of a view is: a face, a vertex, or an edge or a curve of a sketch with the kind of its curve. A face,
+ * an edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
+ */
 export type ViewObject =
-  | { readonly kind: 'face' }
-  | { readonly kind: 'vertex' }
-  | { readonly kind: 'edge'; readonly curve: CurveKind }
+  | { readonly kind: 'face'; readonly bodies: ReadonlySet<NameId> }
+  | { readonly kind: 'vertex'; readonly bodies: ReadonlySet<NameId> }
+  | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null };
 
 /** The objects of every view asked for so far; a view never changes (a change makes a new one), so they stay valid. */
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 
 /**
- * The faces, edges, vertices and sketch curves of a view by name, e.g. for what an open sketch can take from the
- * model before it.
+ * The faces, edges, vertices and sketch curves of a view by name, with the bodies of the faces, edges and vertices,
+ * e.g. for what an open sketch can take from the model before it, or the body a hovered edge belongs to.
  *
  * # Cost
  * O(faces + edges and vertices of their meshes + sketch curves) the first time for a view, O(1) after.
@@ -69,13 +65,21 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
     return known;
   }
   const objects = new Map<NameId, ViewObject>();
+  // Every face sends the edges and vertices of its boundary, so an edge or a vertex comes once per face at it.
+  const bodiesOf = new Map<NameId, Set<NameId>>();
+  const bodiesAt = (name: NameId, body: NameId): ReadonlySet<NameId> => {
+    const bodies = bodiesOf.get(name) ?? new Set<NameId>();
+    bodies.add(body);
+    bodiesOf.set(name, bodies);
+    return bodies;
+  };
   for (const mesh of view.faces.values()) {
-    objects.set(mesh.face, { kind: 'face' });
+    objects.set(mesh.face, { kind: 'face', bodies: bodiesAt(mesh.face, mesh.body) });
     for (const edge of mesh.edges) {
-      objects.set(edge.edge, { kind: 'edge', curve: edge.curve });
+      objects.set(edge.edge, { kind: 'edge', curve: edge.curve, bodies: bodiesAt(edge.edge, mesh.body) });
     }
     for (const vertex of mesh.vertices) {
-      objects.set(vertex.vertex, { kind: 'vertex' });
+      objects.set(vertex.vertex, { kind: 'vertex', bodies: bodiesAt(vertex.vertex, mesh.body) });
     }
   }
   for (const sketch of view.sketches) {
