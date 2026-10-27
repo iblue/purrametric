@@ -1034,6 +1034,88 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
     assert_eq!(shell.genus(), Ok(0));
 }
 
+/// The top of a cube and an edge without lanes from its corner 4 to the vertex at `end` on it.
+fn chain_into_top(world: &mut World, body: BodyId, end: VertexId) -> (FaceId, EdgeId) {
+    let top = face_at_height(world, body, 1.0);
+    let rim = world
+        .body(body)
+        .vertices()
+        .find(|v| v.point() == corner(4))
+        .expect("a corner")
+        .id();
+    let to = world.vertex(end).point();
+    let line = Curve::Line(Line::new(corner(4), (to - corner(4)).normalized().expect("not zero")));
+    let edge = world.add_edge(line, 0.0, corner(4).dist(to), Some(rim), Some(end), None, None);
+    (top, edge)
+}
+
+#[test]
+fn a_chain_ending_inside_the_face_becomes_a_slit_in_its_loop() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let inside = world.add_vertex(Vec3::new(0.5, 0.5, 1.0), None, None);
+    let (top, slit) = chain_into_top(&mut world, body, inside);
+    let at_start = lane_from(&world, top, corner(4));
+    let sides_before: Vec<(EdgeId, Direction)> = world
+        .face(top)
+        .lanes()
+        .map(|l| (l.edge().id(), l.direction()))
+        .collect();
+    world.insert_slit(
+        top,
+        at_start,
+        vec![LaneSpec {
+            edge: slit,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }],
+    );
+    assert_eq!(world.face(top).loops().count(), 1);
+    let mut lanes: Vec<(EdgeId, Direction)> = world
+        .face(top)
+        .lanes()
+        .map(|l| (l.edge().id(), l.direction()))
+        .collect();
+    let first = world
+        .face(top)
+        .lanes()
+        .position(|l| l.id() == at_start)
+        .expect("the lane at the start stays");
+    lanes.rotate_left(first);
+    let start = sides_before.iter().position(|&(e, _)| e == lanes[0].0).expect("a side");
+    let mut sides = sides_before.clone();
+    sides.rotate_left(start);
+    sides.extend([(slit, Direction::Along), (slit, Direction::Against)]);
+    assert_eq!(
+        lanes, sides,
+        "the loop from the lane at the start round, then the slit out and back"
+    );
+    let faces: Vec<FaceId> = world.edge(slit).lanes().map(|l| l.face().id()).collect();
+    assert_eq!(faces, vec![top, top]);
+    assert_valid(&world, body, 0);
+}
+
+#[test]
+fn a_slit_that_ends_on_its_loop_is_a_bug() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let corner_7 = world
+        .body(body)
+        .vertices()
+        .find(|v| v.point() == corner(7))
+        .expect("a corner")
+        .id();
+    let (top, diagonal) = chain_into_top(&mut world, body, corner_7);
+    let at_start = lane_from(&world, top, corner(4));
+    let path = vec![LaneSpec {
+        edge: diagonal,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let payload = Bug::guard(move || world.insert_slit(top, at_start, path)).expect_err("a split, not a slit");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
 #[test]
 fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
     let mut world = World::new();

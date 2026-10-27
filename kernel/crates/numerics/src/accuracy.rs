@@ -8,6 +8,8 @@
 //! Every threshold in the kernel is derived from these constants or from a local tolerance, never written as an
 //! absolute number, so that it is clear what it depends on.
 
+use crate::math::sqrt;
+
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
 ///
 /// Enough for objects up to a few hundred metres. Together with [`LINEAR_RESOLUTION`] it keeps a margin of about 10⁵
@@ -78,9 +80,48 @@ pub fn same_parameter(a: f64, b: f64) -> bool {
     (a - b).abs() <= PARAMETER_RESOLUTION * (1.0 + a.abs().max(b.abs()))
 }
 
+/// True if two curves that leave a common point at the angle `angle` to each other, with curvatures (in the plane
+/// they lie in, signed alike) that differ by `curvature_difference`, leave along the same tangent within the tolerance
+/// `tol`. Two directions are equal in the tolerance model if they part by at most the tolerance over the length that
+/// matters; at a common point that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them by the
+/// tolerance. Tangent if |angle| · d ≤ tol, i.e. |angle| ≤ √(|Δκ| · tol / 2), at least the [`ANGULAR_RESOLUTION`].
+///
+/// Within it, which side of the other a curve takes near the point is decided by the curvatures, not by the angle:
+/// curves that cross there cross back within d and lie within a quarter of the tolerance of each other in between
+/// (e.g. a straight path leaving a sharply bent curve almost along it), and the angle of a fitted curve at its end is
+/// good to a fraction of what this leaves open.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `angle` and `curvature_difference` finite.
+///
+/// # Cost
+/// O(1).
+pub fn is_tangent_within(angle: f64, curvature_difference: f64, tol: f64) -> bool {
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    let open = sqrt(curvature_difference.abs() * tol / 2.0);
+    angle.abs() <= open.max(ANGULAR_RESOLUTION)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curves_are_tangent_within_the_angle_their_curvatures_leave_open() {
+        // Straight lines part at once: only the angular resolution is open.
+        assert!(is_tangent_within(ANGULAR_RESOLUTION, 0.0, LINEAR_RESOLUTION));
+        assert!(!is_tangent_within(2.0 * ANGULAR_RESOLUTION, 0.0, LINEAR_RESOLUTION));
+        // A curvature difference of 20 parts them by the tolerance 10⁻⁵ after 10⁻³, where 0.01 rad parts them by as
+        // much.
+        let (dk, tol) = (20.0, 1e-5);
+        let open = 1e-2;
+        assert!(is_tangent_within(0.99 * open, dk, tol));
+        assert!(is_tangent_within(-0.99 * open, -dk, tol), "the signs do not matter");
+        assert!(!is_tangent_within(1.01 * open, dk, tol));
+        // The distance at which the curvatures part them by tol, times the open angle, is tol.
+        let d = sqrt(2.0 * tol / dk);
+        assert!((d * open - tol).abs() <= tol * 1e-12);
+    }
 
     #[test]
     fn derived_constants_follow_the_linear_resolution() {

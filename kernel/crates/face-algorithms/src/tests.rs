@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Contact, Orientation};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, Plane, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -242,6 +242,42 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     assert_eq!(world.face(top).classify(inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
+}
+
+#[test]
+fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
+    // A thin ellipse cut into the top of the unit cube: semi-axes 0.4 and 0.004 about (0.5, 0.5), so its tips bend
+    // with the curvature 0.4 / 0.004² = 25000, like the tip of the intersection of two cylinders of nearly equal radii
+    // in the parameter plane. The middle of its ring edge, the start of the path, is the tip at (0.1, 0.5).
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 0.4, 0.004));
+    let ring = world.add_edge(ellipse, 0.0, TAU, None, None, None, None);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let pcurve = world.edge(ring).curve().on_plane(&plane);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve,
+        }],
+    };
+    let sliver = world.cut_ring(top, spec, &[]).expect("a ring in a plane separates");
+    let face = world.face(sliver);
+    let tip = world.edge(ring).curve().eval(std::f64::consts::PI);
+    assert!(tip.dist(Vec3::new(0.1, 0.5, 1.0)) < 1e-12);
+    // Far below the sliver, the path from the tip leaves it at 3 · 10⁻⁴ rad from its tangent, towards the inside: by
+    // that angle alone it would enter, while the tip bends away within a few 10⁻⁸.
+    let below = Vec3::new(0.1 + 1e-4, 0.2, 1.0);
+    assert_eq!(face.classify(uv_of(&world, sliver, below)), Containment::Outside);
+    assert_eq!(
+        face.classify(uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
+        Containment::Inside
+    );
 }
 
 #[test]
