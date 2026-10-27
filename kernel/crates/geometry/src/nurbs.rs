@@ -148,16 +148,16 @@ impl<P: InnerProductSpace> Extension<P> {
 }
 
 /// A rational B-spline curve with control points of type P: [`NurbsCurve`] in space, [`NurbsCurve2`] in the
-/// parameter plane, and the joint points of the fits.
+/// parameter plane.
 ///
 /// Invariants: those of [`KnotVector`]; as many control points as the knots count; no weights or one positive weight
 /// per control point; regular (the derivative vanishes nowhere in the range of the knots); a winding only in a
 /// periodic direction; open curves carry the extension at both ends. Established by [`Nurbs::new`] and
-/// [`Nurbs::wound`], kept by the maps.
+/// [`Nurbs::wound`], kept by the rigid motions and shifts, which map every control point affinely.
 ///
 /// # Cost
 /// The shared knots, 8 bytes per weight and the control points on the heap, plus two extensions; about 0.7 KB for a
-/// piece of a fit with 20 control points in space.
+/// fit with 20 control points in space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nurbs<P> {
     knots: Arc<KnotVector>,
@@ -372,22 +372,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.derivatives_at(t, 0)[0]
     }
 
-    /// The same curve with every control point mapped by `f`, the same knots and weights; the extensions follow.
-    ///
-    /// # Preconditions
-    /// `f` is linear and its image of the curve regular, e.g. one group of coordinates of a joint fit.
-    pub fn map<Q: InnerProductSpace>(&self, f: impl Fn(P) -> Q) -> Nurbs<Q> {
-        let mut out = Nurbs {
-            knots: Arc::clone(&self.knots),
-            points: self.points.iter().map(|&p| f(p)).collect(),
-            weights: self.weights.clone(),
-            winding: f(self.winding),
-            ends: [None, None],
-        };
-        out.ends = out.extensions();
-        out
-    }
-
     /// The same curve under an affine map: points by `point`, the winding and the derivatives in the extensions by
     /// its linear part `vector`. Rational B-splines are invariant under affine maps, and a rigid motion keeps every
     /// invariant, so nothing is checked again and the reach of the extensions is kept.
@@ -399,21 +383,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
         }
-    }
-
-    /// The control points that influence [t0, t1] within the range of an open curve: by the convex hull property the
-    /// curve there lies in their hull. For the pieces of fits, which are evaluated only in their range.
-    ///
-    /// # Preconditions
-    /// Open and not rational.
-    pub fn influencing(&self, t0: f64, t1: f64) -> &[P] {
-        assert!(
-            !self.knots.is_periodic() && self.weights.is_empty(),
-            "the influencing control points of an open curve without weights"
-        );
-        let (lo, hi) = self.knots.range();
-        let (a, b) = (self.knots.span(t0.clamp(lo, hi)), self.knots.span(t1.clamp(lo, hi)));
-        &self.points[a - self.knots.degree()..=b]
     }
 
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
@@ -951,7 +920,8 @@ mod tests {
         // The general case (a curve in space) against its image (the curve of the images of its points): a linear
         // map of the control points maps the curve.
         let c = curve();
-        let flat: NurbsCurve2 = c.map(|p| Vec2::new(p.x, p.y));
+        let points = c.points().iter().map(|p| p.xy()).collect();
+        let flat = NurbsCurve2::new(Arc::clone(c.knots()), points, Vec::new()).expect("a regular image");
         for t in [0.0, 0.7, 2.5, 3.9, 4.0] {
             let (d3, d2) = (c.curve_derivatives(t, 2), PCurveEval::derivatives(&flat, t, 2));
             for k in 0..=2 {
