@@ -272,25 +272,23 @@ impl<L: Locator> Relater<'_, L> {
         let b = other.links();
         let mut features: Vec<&Name> = Vec::new();
         for link in a.iter().chain(&b) {
-            if !features.iter().any(|f| **f == link.feature) {
-                features.push(&link.feature);
+            if !features.iter().any(|f| *f == link.feature()) {
+                features.push(link.feature());
             }
         }
         let mut r = Relation::Same;
         for feature in features {
-            let la: Vec<&Link> = a.iter().copied().filter(|l| l.feature == *feature).collect();
-            let lb: Vec<&Link> = b.iter().copied().filter(|l| l.feature == *feature).collect();
+            let la: Vec<&Link> = a.iter().copied().filter(|l| l.feature() == feature).collect();
+            let lb: Vec<&Link> = b.iter().copied().filter(|l| l.feature() == feature).collect();
             for k in 0..la.len().max(lb.len()) {
                 let next = match (la.get(k), lb.get(k)) {
                     (Some(x), Some(y)) => self.link_pair(x, y),
-                    (Some(x), None) if x.kind == LinkKind::Piece => Relation::Contains,
-                    (Some(x), None) => match &x.group {
+                    (Some(x), None) if x.kind() == LinkKind::Piece => Relation::Contains,
+                    (Some(x), None) => match x.member() {
                         None => Relation::Disjoint,
-                        Some(group) => match self.locator.bounding_box(other, &other.stem()) {
+                        Some((group, i)) => match self.locator.bounding_box(other, &other.stem()) {
                             None => Relation::Unclear,
-                            Some(bounds) => {
-                                self.correspond(group, group.member(&x.key), &SplitGroup::single(bounds), 0)
-                            }
+                            Some(bounds) => self.correspond(group, i, &SplitGroup::single(bounds), 0),
                         },
                     },
                     (None, _) => Relation::Inside,
@@ -302,10 +300,10 @@ impl<L: Locator> Relater<'_, L> {
     }
 
     fn link_pair(&mut self, a: &Link, b: &Link) -> Relation {
-        match (&a.group, &b.group) {
-            (Some(ga), Some(gb)) => self.correspond(ga, ga.member(&a.key), gb, gb.member(&b.key)),
+        match (a.member(), b.member()) {
+            (Some((ga, i)), Some((gb, j))) => self.correspond(ga, i, gb, j),
             _ => {
-                if a.key == b.key {
+                if a.key() == b.key() {
                     Relation::Same
                 } else {
                     Relation::Disjoint
@@ -387,12 +385,7 @@ mod tests {
         };
         Name::linked(
             base.clone(),
-            Link {
-                kind: LinkKind::Piece,
-                feature: feature(by),
-                key,
-                group: Some(group.clone()),
-            },
+            Link::new(LinkKind::Piece, feature(by), key, Some(group.clone())),
         )
     }
 
@@ -404,12 +397,7 @@ mod tests {
         };
         Name::linked(
             base.clone(),
-            Link {
-                kind: LinkKind::Twin,
-                feature: feature(by),
-                key,
-                group: Some(group.clone()),
-            },
+            Link::new(LinkKind::Twin, feature(by), key, Some(group.clone())),
         )
     }
 
@@ -462,12 +450,7 @@ mod tests {
             vec![around(&x), around(&y)],
             vec![Box3::from_point(Vec3::ZERO); 2],
         ));
-        let link = |n: &Name| Link {
-            kind: LinkKind::Piece,
-            feature: feature(5),
-            key: around(n),
-            group: Some(g.clone()),
-        };
+        let link = |n: &Name| Link::new(LinkKind::Piece, feature(5), around(n), Some(g.clone()));
         let ax = Name::linked(a.clone(), link(&x));
         let ay = Name::linked(a.clone(), link(&y));
         assert_eq!(
@@ -591,15 +574,7 @@ mod tests {
             rank: NO_RANK,
             ambiguous: false,
         };
-        let instance = Name::linked(
-            base.clone(),
-            Link {
-                kind: LinkKind::Twin,
-                feature: feature(4),
-                key,
-                group: None,
-            },
-        );
+        let instance = Name::linked(base.clone(), Link::new(LinkKind::Twin, feature(4), key, None));
         assert_eq!(rel(&instance, &base), Relation::Disjoint);
         assert_eq!(rel(&instance, &instance.clone()), Relation::Same);
         assert_eq!(rel(&base, &instance), Relation::Inside);

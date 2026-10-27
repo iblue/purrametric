@@ -527,8 +527,8 @@ fn two_profiles_give_two_bodies_told_apart() {
         assert_eq!(b.stem(), body);
         let links = b.links();
         assert_eq!(links.len(), 1);
-        assert_eq!(links[0].kind, LinkKind::Twin);
-        assert_eq!(links[0].feature, name);
+        assert_eq!(links[0].kind(), LinkKind::Twin);
+        assert_eq!(*links[0].feature(), name);
     }
     for b in &bodies {
         let reference = Reference::new(state, b.clone()).expect("the body exists");

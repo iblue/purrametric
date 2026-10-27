@@ -113,15 +113,15 @@ impl Memo {
     }
 
     fn links(&mut self, a: &Link, b: &Link) -> Ordering {
-        let order = (a.kind as u8).cmp(&(b.kind as u8));
+        let order = (a.kind() as u8).cmp(&(b.kind() as u8));
         if order != Ordering::Equal {
             return order;
         }
-        let order = self.names(&a.feature, &b.feature);
+        let order = self.names(a.feature(), b.feature());
         if order != Ordering::Equal {
             return order;
         }
-        self.keys(&a.key, &b.key)
+        self.keys(a.key(), b.key())
     }
 
     fn keys(&mut self, a: &Key, b: &Key) -> Ordering {

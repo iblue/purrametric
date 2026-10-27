@@ -207,8 +207,11 @@ impl SplitGroup {
             .unwrap_or_else(|| panic!("the key {key:?} is not in the group"))
     }
 
-    /// The member with this key, if one has it.
-    fn find(&self, key: &Key) -> Option<u32> {
+    /// The index of the member with this key, if one has it.
+    ///
+    /// # Cost
+    /// O(log members) comparisons of keys once the index is built.
+    pub fn find(&self, key: &Key) -> Option<u32> {
         let bucket = self.index().by_key.get(&StableHasher::hash_one(key))?;
         bucket.iter().copied().find(|&i| self.keys[i as usize] == *key)
     }

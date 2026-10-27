@@ -118,16 +118,16 @@ impl Derivation {
         };
         Name::linked(
             stem,
-            Link {
-                kind: LinkKind::Twin,
-                feature: sketch.clone(),
-                key: Key {
+            Link::new(
+                LinkKind::Twin,
+                sketch.clone(),
+                Key {
                     evidence: Evidence::Stored(vec![key.rank]),
                     rank: key.rank,
                     ambiguous: false,
                 },
-                group: None,
-            },
+                None,
+            ),
         )
     }
 }

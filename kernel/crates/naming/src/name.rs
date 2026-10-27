@@ -274,7 +274,7 @@ impl Name {
         let mut ambiguous = false;
         self.walk(|n| {
             if let NameBody::Linked { link, .. } = &n.0.body {
-                ambiguous |= link.key.ambiguous;
+                ambiguous |= link.key().ambiguous;
             }
         });
         ambiguous
@@ -332,8 +332,8 @@ impl Name {
                 | NameBody::Merged { parts: names } => stack.extend(names.iter().cloned()),
                 NameBody::Linked { base, link } => {
                     stack.push(base.clone());
-                    stack.push(link.feature.clone());
-                    match &link.key.evidence {
+                    stack.push(link.feature().clone());
+                    match &link.key().evidence {
                         Evidence::Stored(_) => {}
                         Evidence::Bounded(bounds) => stack.extend(bounds.iter().map(|b| b.entity.clone())),
                         Evidence::Around(names) => stack.extend(names.iter().cloned()),
@@ -371,8 +371,8 @@ impl Name {
             NameBody::Vertex { around } => format!("Vertex({})", list(around)),
             NameBody::Merged { parts } => format!("Merged({})", list(parts)),
             NameBody::Linked { base, link } => {
-                let mut parts = vec![format!("{:?}", link.kind)];
-                match &link.key.evidence {
+                let mut parts = vec![format!("{:?}", link.kind())];
+                match &link.key().evidence {
                     Evidence::Stored(numbers) => {
                         let numbers: Vec<String> = numbers.iter().map(u32::to_string).collect();
                         parts.push(format!("Stored {}", numbers.join(", ")));
@@ -387,13 +387,18 @@ impl Name {
                     Evidence::Around(names) if names.is_empty() => {}
                     Evidence::Around(names) => parts.push(format!("Around({})", list(names))),
                 }
-                if link.key.rank != NO_RANK {
-                    parts.push(format!("Rank {}", link.key.rank));
+                if link.key().rank != NO_RANK {
+                    parts.push(format!("Rank {}", link.key().rank));
                 }
-                if link.key.ambiguous {
+                if link.key().ambiguous {
                     parts.push("Ambiguous".to_string());
                 }
-                format!("{} ‹{}: {}›", base.to_text(), link.feature.to_text(), parts.join(", "))
+                format!(
+                    "{} ‹{}: {}›",
+                    base.to_text(),
+                    link.feature().to_text(),
+                    parts.join(", ")
+                )
             }
         }
     }
@@ -547,10 +552,10 @@ fn hash_body(body: &NameBody) -> u64 {
         }
         NameBody::Linked { base, link } => {
             h.add(base.hash());
-            h.add(link.kind as u64);
-            h.add(link.feature.hash());
-            h.add(u64::from(link.key.evidence.tag()));
-            match &link.key.evidence {
+            h.add(link.kind() as u64);
+            h.add(link.feature().hash());
+            h.add(u64::from(link.key().evidence.tag()));
+            match &link.key().evidence {
                 Evidence::Stored(numbers) => {
                     h.add(numbers.len() as u64);
                     for &n in numbers {
@@ -566,8 +571,8 @@ fn hash_body(body: &NameBody) -> u64 {
                 }
                 Evidence::Around(list) => names(&mut h, list),
             }
-            h.add(u64::from(link.key.rank));
-            h.add(u64::from(link.key.ambiguous));
+            h.add(u64::from(link.key().rank));
+            h.add(u64::from(link.key().ambiguous));
         }
     }
     h.finish()
@@ -652,16 +657,8 @@ mod tests {
             rank,
             ambiguous,
         };
-        let group = Arc::new(SplitGroup::single(Box3::empty()));
-        Name::linked(
-            base.clone(),
-            Link {
-                kind: LinkKind::Piece,
-                feature: by,
-                key,
-                group: Some(group),
-            },
-        )
+        let group = Arc::new(SplitGroup::new(vec![key.clone()], vec![Box3::empty()]));
+        Name::linked(base.clone(), Link::new(LinkKind::Piece, by, key, Some(group)))
     }
 
     #[test]
@@ -769,7 +766,7 @@ mod tests {
         let once = piece(&base, feature(Token::Extrude, 2), 1, false);
         let twice = piece(&once, feature(Token::Extrude, 3), 2, false);
         assert!(twice.stem().same_node(&base));
-        let features: Vec<Name> = twice.links().iter().map(|l| l.feature.clone()).collect();
+        let features: Vec<Name> = twice.links().iter().map(|l| l.feature().clone()).collect();
         assert_eq!(features, vec![feature(Token::Extrude, 2), feature(Token::Extrude, 3)]);
         assert!(base.links().is_empty());
     }
@@ -893,12 +890,7 @@ mod tests {
             rank: NO_RANK,
             ambiguous: true,
         };
-        let link = Link {
-            kind: LinkKind::Twin,
-            feature: feature(Token::Sketch, 1),
-            key,
-            group: None,
-        };
+        let link = Link::new(LinkKind::Twin, feature(Token::Sketch, 1), key, None);
         let region = Name::linked(Name::created(feature(Token::Sketch, 1), Token::Region, vec![]), link);
         let text = "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left), Ambiguous›";
         assert_eq!(region.to_text(), text);

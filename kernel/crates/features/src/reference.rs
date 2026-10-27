@@ -226,7 +226,7 @@ impl FeaturesReference for Reference {
             && old
                 .iter()
                 .zip(&new)
-                .all(|(a, b)| a.kind == b.kind && a.feature == b.feature);
+                .all(|(a, b)| a.kind() == b.kind() && a.feature() == b.feature());
         same_links.then(|| Reference::restore(self.kind(), current))
     }
 }

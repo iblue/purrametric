@@ -152,12 +152,7 @@ impl Namer {
                 } else {
                     Name::linked(
                         base.clone(),
-                        Link {
-                            kind,
-                            feature: ctx.feature().clone(),
-                            key,
-                            group: Some(group.clone()),
-                        },
+                        Link::new(kind, ctx.feature().clone(), key, Some(group.clone())),
                     )
                 }
             })
