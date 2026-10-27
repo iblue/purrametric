@@ -127,7 +127,7 @@ impl World {
             self.new_lane(k2, i, spec.clone());
         }
         self.loops.get_mut(k).lanes = SmallList::from_slice(&first);
-        for spec in reversed(&path) {
+        for spec in LaneSpec::backwards(&path) {
             let at = self.loops.get(k).lanes.len();
             self.new_lane(k, at, spec);
         }
@@ -168,7 +168,7 @@ impl World {
                 local_invariant([&name], "a ring that does not separate moves no loop".to_string());
             }
             let backwards = LoopSpec {
-                lanes: reversed(&ring.lanes).collect(),
+                lanes: LaneSpec::backwards(&ring.lanes).collect(),
             };
             self.add_loop(face, ring);
             self.add_loop(face, backwards);
@@ -176,7 +176,7 @@ impl World {
         }
         let new = self.new_face_like(face);
         let backwards = LoopSpec {
-            lanes: reversed(&ring.lanes).collect(),
+            lanes: LaneSpec::backwards(&ring.lanes).collect(),
         };
         self.add_loop(new, ring);
         self.add_loop(face, backwards);
@@ -218,7 +218,7 @@ impl World {
         for (i, spec) in path.iter().enumerate() {
             self.new_lane(k1, after_first + i, spec.clone());
         }
-        for spec in reversed(&path) {
+        for spec in LaneSpec::backwards(&path) {
             let at = self.loops.get(k1).lanes.len();
             self.new_lane(k1, at, spec);
         }
@@ -281,15 +281,15 @@ impl World {
                 fail("the edges of a chain have no lanes yet");
             }
             if let Some(next) = path.get(i + 1)
-                && self.spec_end_vertex(lane) != self.spec_start_vertex(next)
+                && lane.end_vertex(self) != next.start_vertex(self)
             {
                 fail("in a chain each edge ends at the vertex at which the next begins");
             }
         }
-        if self.lane_start(at_start) != self.spec_start_vertex(first) {
+        if self.lane_start(at_start) != first.start_vertex(self) {
             fail("a chain begins where the lane at its start begins");
         }
-        if self.lane_start(at_end) != self.spec_end_vertex(last) {
+        if self.lane_start(at_end) != last.end_vertex(self) {
             fail("a chain ends where the lane at its end begins");
         }
     }
@@ -361,14 +361,4 @@ impl World {
             self.loops.get_mut(r#loop).face = to;
         }
     }
-}
-
-/// The lanes of a path backwards: in reverse order with the direction switched and the same curve in the parameter
-/// plane, the other side of the same chain.
-fn reversed(path: &[LaneSpec]) -> impl Iterator<Item = LaneSpec> + '_ {
-    path.iter().rev().map(|l| LaneSpec {
-        edge: l.edge,
-        direction: l.direction.reversed(),
-        pcurve: l.pcurve.clone(),
-    })
 }

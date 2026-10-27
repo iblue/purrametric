@@ -5,7 +5,7 @@
 use pm_geometry::{PCurve, Surface};
 use pm_numerics::{Box2, Vec2};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeRef, FaceRef, LanePos, LaneRef, LoopSpec};
+use pm_topology::{EdgeRef, FaceRef, LanePos, LoopSpec};
 
 /// What the face algorithms read from a face: the surface and the facing of a created face, and lanes by their place.
 pub(crate) trait FaceSource<'w>: Copy {
@@ -45,13 +45,6 @@ pub(crate) trait FaceSource<'w>: Copy {
     }
 }
 
-/// The lane of a created face at a place.
-pub(crate) fn lane_at<'w>(face: FaceRef<'w>, lane: LanePos) -> LaneRef<'w> {
-    let world = face.world();
-    let r#loop = face.data().loops()[lane.r#loop];
-    world.lane(world.r#loop(r#loop).data().lanes()[lane.index])
-}
-
 impl<'w> FaceSource<'w> for FaceRef<'w> {
     fn face(self) -> FaceRef<'w> {
         self
@@ -66,15 +59,15 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
     }
 
     fn lane_edge(self, lane: LanePos) -> EdgeRef<'w> {
-        lane_at(self, lane).edge()
+        self.lane_at(lane).edge()
     }
 
     fn lane_pcurve(self, lane: LanePos) -> &'w PCurve {
-        lane_at(self, lane).pcurve()
+        self.lane_at(lane).pcurve()
     }
 
     fn uv_tangent(self, lane: LanePos, t: f64) -> Vec2 {
-        lane_at(self, lane).uv_tangent(t)
+        self.lane_at(lane).uv_tangent(t)
     }
 
     fn loop_uv_box(self, r#loop: usize) -> Box2 {
@@ -87,7 +80,8 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
 }
 
 /// The loops planned for a created face: the region they would bound on its surface with its facing, read without
-/// copying the loops.
+/// copying the loops. The one representation of a planned face so far: every operation plans loops on the surface of
+/// a created face.
 #[derive(Clone, Copy)]
 pub(crate) struct Against<'w> {
     face: FaceRef<'w>,

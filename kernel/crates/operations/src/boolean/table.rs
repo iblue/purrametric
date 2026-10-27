@@ -249,7 +249,7 @@ impl Table {
                     match s.along {
                         Some(lane) => {
                             if side == 0 {
-                                let partner = lane_edge(face, lane);
+                                let partner = face.lane_at(lane).edge().id();
                                 self.attach_partner_curve(e, partner, f, s.t0, s.t1, &s.pcurve);
                             }
                         }
@@ -624,13 +624,6 @@ fn on_edge(edge: EdgeRef<'_>, t: f64, p: Vec3) -> Carrier {
     edge.vertices()
         .find(|v| v.point().dist(p) <= v.tolerance() + LINEAR_RESOLUTION)
         .map_or(Carrier::OnEdge(edge.id(), t), |v| Carrier::OnVertex(v.id()))
-}
-
-/// The edge of the lane of a face at a place.
-fn lane_edge(face: FaceRef<'_>, lane: pm_topology::LanePos) -> EdgeId {
-    let world = face.world();
-    let r#loop = face.data().loops()[lane.r#loop];
-    world.lane(world.r#loop(r#loop).data().lanes()[lane.index]).edge().id()
 }
 
 /// The curve in the parameter plane of the lane of `edge` in `face`.

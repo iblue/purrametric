@@ -10,13 +10,12 @@ use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_trace::Module;
 
 use crate::handles::{
-    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FaceSpecRef, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
-    VertexRef,
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut, VertexRef,
 };
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
 use crate::small::SmallList;
-use crate::spec::{FaceSpec, LaneSpec, LoopSpec};
+use crate::spec::{LaneSpec, LoopSpec};
 
 /// All topology of a state: the arenas of all objects, one family of IDs. The value operations work on and every
 /// feature leaves a version of.
@@ -168,11 +167,6 @@ impl World {
             }
         }
         (edges, vertices)
-    }
-
-    /// The reading handle of a planned face, so that face algorithms treat it like a created one.
-    pub fn face_spec<'w>(&'w self, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
-        FaceSpecRef::new(self, spec)
     }
 
     /// The writing handle of a body. Exclusive: while it lives there is no other handle on the world.
@@ -364,20 +358,10 @@ impl World {
                 continue;
             }
             let next = &spec.lanes[(i + 1) % spec.lanes.len()];
-            if self.spec_end_vertex(lane) != self.spec_start_vertex(next) {
+            if lane.end_vertex(self) != next.start_vertex(self) {
                 fail("in a loop each lane ends at the vertex at which the next begins");
             }
         }
-    }
-
-    /// The vertex at the start of a lane that is to be created, in its direction of travel.
-    pub(crate) fn spec_start_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        self.edges.get(lane.edge).vertices_along(lane.direction).0
-    }
-
-    /// The vertex at the end of a lane that is to be created, in its direction of travel.
-    pub(crate) fn spec_end_vertex(&self, lane: &LaneSpec) -> Option<VertexId> {
-        self.edges.get(lane.edge).vertices_along(lane.direction).1
     }
 
     /// Creates a lane in `loop` at position `at` and enters it into the lanes of its edge.

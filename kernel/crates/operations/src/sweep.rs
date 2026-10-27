@@ -256,25 +256,20 @@ impl Sweep {
             .loops
             .iter()
             .map(|lanes| {
-                let mut specs: Vec<LaneSpec> = lanes
-                    .iter()
-                    .map(|&l| {
-                        let lane = world.lane(l);
-                        LaneSpec {
-                            edge: edges[&lane.edge().id()],
-                            direction: if reversed {
-                                lane.direction().reversed()
-                            } else {
-                                lane.direction()
-                            },
-                            pcurve: lane.pcurve().clone(),
-                        }
-                    })
-                    .collect();
-                if reversed {
-                    specs.reverse();
-                }
-                LoopSpec { lanes: specs }
+                let copy = LoopSpec {
+                    lanes: lanes
+                        .iter()
+                        .map(|&l| {
+                            let lane = world.lane(l);
+                            LaneSpec {
+                                edge: edges[&lane.edge().id()],
+                                direction: lane.direction(),
+                                pcurve: lane.pcurve().clone(),
+                            }
+                        })
+                        .collect(),
+                };
+                if reversed { copy.reversed() } else { copy }
             })
             .collect();
         let facing = if reversed { p.facing.reversed() } else { p.facing };

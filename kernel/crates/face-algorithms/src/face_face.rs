@@ -10,20 +10,13 @@ use std::cell::Cell;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
 use crate::classify::{classify, classify_in};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
-
-/// The largest tolerance of the edges of the face, at least the linear resolution.
-fn tolerance(face: FaceRef<'_>) -> f64 {
-    face.lanes()
-        .map(|l| l.edge().tolerance())
-        .fold(LINEAR_RESOLUTION, f64::max)
-}
 
 /// The box of the face in space: the box of its surface over its range in the parameter plane.
 fn space_box(face: FaceRef<'_>) -> Box3 {
@@ -37,7 +30,7 @@ pub(crate) fn intersect(
     through: &[Vec3],
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
+    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
     let space = space_box(a).intersection(&space_box(b));
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
@@ -102,7 +95,7 @@ pub(crate) fn coincidence(
     b: FaceRef<'_>,
     indices: [Option<&LaneIndex>; 2],
 ) -> Result<Option<Orientation>, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
+    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
         ((b, indices[1]), (a, indices[0]))

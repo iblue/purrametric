@@ -24,7 +24,7 @@ use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
@@ -147,7 +147,7 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
                 let lies_on = both[1 - side].iter().any(|&q| {
                     let other = world.face(q);
                     let (uv, distance) = other.surface().project(x, other.uv_box());
-                    distance <= LINEAR_RESOLUTION.max(tolerance(other)) && other.classify(uv) == Containment::Inside
+                    distance <= other.largest_edge_tolerance() && other.classify(uv) == Containment::Inside
                 });
                 if lies_on {
                     on.insert(p, pair.orientation);
@@ -156,13 +156,6 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
         }
     }
     on
-}
-
-/// The largest tolerance of the edges of a face, at least the linear resolution.
-fn tolerance(face: pm_topology::FaceRef<'_>) -> f64 {
-    face.lanes()
-        .map(|l| l.edge().tolerance())
-        .fold(LINEAR_RESOLUTION, f64::max)
 }
 
 /// The class of a region from its pieces lying on the other operand or from its seams; empty if neither decides.

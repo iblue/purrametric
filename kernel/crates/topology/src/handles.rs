@@ -19,7 +19,7 @@ use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3};
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
-use crate::spec::{FaceSpec, LoopSpec};
+use crate::spec::{LanePos, LaneSpec, LoopSpec};
 use crate::world::{World, local_tol};
 
 /// Reading handle of a body.
@@ -256,6 +256,29 @@ impl<'w> FaceRef<'w> {
     pub fn blend(self) -> Option<&'w BlendKind> {
         self.data().blend.as_ref()
     }
+
+    /// The lane at the place `lane`: `loops[lane.loop].lanes[lane.index]` in the order of the stored loops.
+    ///
+    /// # Preconditions
+    /// The place lies in the face (the loop and the index exist).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn lane_at(self, lane: LanePos) -> LaneRef<'w> {
+        let r#loop = self.data().loops()[lane.r#loop];
+        LaneRef::new(self.world, self.world.loops.get(r#loop).lanes()[lane.index])
+    }
+
+    /// The largest tolerance of the edges of the face, at least the linear resolution: how far the boundary of the
+    /// face may lie from its exact place, e.g. the tolerance of a question about the whole face.
+    ///
+    /// # Cost
+    /// O(lanes of the face).
+    pub fn largest_edge_tolerance(self) -> f64 {
+        self.lanes()
+            .map(|l| l.edge().tolerance())
+            .fold(LINEAR_RESOLUTION, f64::max)
+    }
 }
 
 /// Reading handle of a loop.
@@ -310,7 +333,7 @@ impl<'w> LoopRef<'w> {
     }
 }
 
-impl crate::spec::LaneSpec {
+impl LaneSpec {
     /// The parameters at the start and the end of the planned lane in its direction of travel, as [`LaneRef::range`]
     /// gives them for a created one.
     ///
@@ -319,6 +342,41 @@ impl crate::spec::LaneSpec {
     pub fn range(&self, world: &World) -> (f64, f64) {
         let e = world.edge(self.edge).data();
         self.direction.ordered(e.t0, e.t1)
+    }
+
+    /// The planned lane run the other way: the same edge and curve in the parameter plane, the direction switched.
+    pub fn reversed(&self) -> LaneSpec {
+        LaneSpec {
+            edge: self.edge,
+            direction: self.direction.reversed(),
+            pcurve: self.pcurve.clone(),
+        }
+    }
+
+    /// The lanes of a path of planned lanes run backwards: in reverse order, each reversed, the other side of the
+    /// same chain.
+    ///
+    /// # Cost
+    /// A clone of the curve of every lane.
+    pub fn backwards(path: &[LaneSpec]) -> impl Iterator<Item = LaneSpec> + '_ {
+        path.iter().rev().map(LaneSpec::reversed)
+    }
+
+    /// The vertex at the start of the planned lane in its direction of travel, as [`LaneRef::start_vertex`] gives it
+    /// for a created one; empty on a ring edge.
+    ///
+    /// # Preconditions
+    /// The edge exists in `world`.
+    pub fn start_vertex(&self, world: &World) -> Option<VertexId> {
+        world.edges.get(self.edge).vertices_along(self.direction).0
+    }
+
+    /// The vertex at the end of the planned lane in its direction of travel; empty on a ring edge.
+    ///
+    /// # Preconditions
+    /// The edge exists in `world`.
+    pub fn end_vertex(&self, world: &World) -> Option<VertexId> {
+        world.edges.get(self.edge).vertices_along(self.direction).1
     }
 }
 
@@ -340,6 +398,13 @@ impl LoopSpec {
             sum + (lane.pcurve.eval(b) - lane.pcurve.eval(a))
         });
         winding(surface, Vec2::ZERO, moved)
+    }
+
+    /// The planned loop run the other way ([`LaneSpec::backwards`]), as reversing a shell reverses its loops.
+    pub fn reversed(&self) -> LoopSpec {
+        LoopSpec {
+            lanes: LaneSpec::backwards(&self.lanes).collect(),
+        }
     }
 }
 
@@ -647,45 +712,6 @@ impl<'w> VertexRef<'w> {
             }
         }
         (0..incoming.len()).filter(|&i| sets.find(i) == i).count()
-    }
-}
-
-/// Reading handle of a planned face: the world and a reference to the [`FaceSpec`], so that face algorithms treat a
-/// planned face like a created one (the edges its lanes refer to lie in the world).
-#[derive(Clone, Copy, Debug)]
-pub struct FaceSpecRef<'w> {
-    world: &'w World,
-    spec: &'w FaceSpec,
-}
-
-impl<'w> FaceSpecRef<'w> {
-    pub(crate) fn new(world: &'w World, spec: &'w FaceSpec) -> FaceSpecRef<'w> {
-        FaceSpecRef { world, spec }
-    }
-
-    /// The world.
-    pub fn world(self) -> &'w World {
-        self.world
-    }
-
-    /// The planned face.
-    pub fn spec(self) -> &'w FaceSpec {
-        self.spec
-    }
-
-    /// The surface.
-    pub fn surface(self) -> &'w Surface {
-        &self.spec.surface
-    }
-
-    /// Whether the normal of the surface points out of the material.
-    pub fn facing(self) -> Facing {
-        self.spec.facing
-    }
-
-    /// The loops.
-    pub fn loops(self) -> &'w [LoopSpec] {
-        &self.spec.loops
     }
 }
 

@@ -13,7 +13,6 @@ use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef, ShellRef, World};
 use pm_trace::Module;
 
 use crate::classify::{classify as classify_in_face, inner_point};
-use crate::source::lane_at;
 use crate::{Containment, Containment3};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
@@ -179,7 +178,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         for point in &x.points {
             let (boundary, tol) = match classify_in_face(face, point.uv) {
                 Containment::Inside => (false, LINEAR_RESOLUTION),
-                Containment::Boundary(lane, _) => (true, lane_at(face, lane).edge().tolerance()),
+                Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
                 Containment::Outside => continue,
             };
             let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential

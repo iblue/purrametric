@@ -357,6 +357,78 @@ fn a_planned_loop_has_the_range_and_winding_of_the_created_one() {
 }
 
 #[test]
+fn a_planned_lane_has_the_vertices_of_the_created_one_and_runs_backwards_on_the_other_side() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    let spec = LoopSpec {
+        lanes: face
+            .lanes()
+            .map(|lane| LaneSpec {
+                edge: lane.edge().id(),
+                direction: lane.direction(),
+                pcurve: lane.pcurve().clone(),
+            })
+            .collect(),
+    };
+    for (lane, planned) in face.lanes().zip(&spec.lanes) {
+        assert_eq!(planned.start_vertex(&world), lane.start_vertex().map(|v| v.id()));
+        assert_eq!(planned.end_vertex(&world), lane.end_vertex().map(|v| v.id()));
+        let back = planned.reversed();
+        assert_eq!((back.edge, &back.pcurve), (planned.edge, &planned.pcurve));
+        assert_eq!(back.direction, planned.direction.reversed());
+        assert_eq!(back.start_vertex(&world), planned.end_vertex(&world));
+        assert_eq!(back.reversed(), *planned);
+    }
+    // The loop backwards is a chain again: the reversed lanes in reverse order, each ending where the next begins.
+    let back = spec.reversed();
+    assert_eq!(back.lanes.len(), spec.lanes.len());
+    for (b, s) in back.lanes.iter().zip(spec.lanes.iter().rev()) {
+        assert_eq!(*b, s.reversed());
+    }
+    for (i, lane) in back.lanes.iter().enumerate() {
+        let next = &back.lanes[(i + 1) % back.lanes.len()];
+        assert_eq!(lane.end_vertex(&world), next.start_vertex(&world));
+    }
+    assert_eq!(back.reversed(), spec);
+    let path: Vec<LaneSpec> = LaneSpec::backwards(&spec.lanes[..2]).collect();
+    assert_eq!(path, vec![spec.lanes[1].reversed(), spec.lanes[0].reversed()]);
+    assert_eq!(LaneSpec::backwards(&[]).count(), 0);
+    // A ring edge has no vertices.
+    let ring = cylinder(&mut world);
+    let ring = world
+        .body(ring)
+        .faces()
+        .next()
+        .expect("the mantle")
+        .lanes()
+        .next()
+        .expect("a lane");
+    let planned = LaneSpec {
+        edge: ring.edge().id(),
+        direction: ring.direction(),
+        pcurve: ring.pcurve().clone(),
+    };
+    assert_eq!((planned.start_vertex(&world), planned.end_vertex(&world)), (None, None));
+}
+
+#[test]
+fn a_face_finds_a_lane_by_its_place_and_its_largest_edge_tolerance() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    for (r#loop, l) in face.loops().enumerate() {
+        for (index, lane) in l.lanes().enumerate() {
+            assert_eq!(face.lane_at(LanePos { r#loop, index }).id(), lane.id());
+        }
+    }
+    assert_eq!(face.largest_edge_tolerance(), LINEAR_RESOLUTION);
+    let (face, edge) = (face.id(), face.lanes().nth(2).expect("a lane").edge().id());
+    world.edge_mut(edge).set_tol(3.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.face(face).largest_edge_tolerance(), 3.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
 fn a_torus_without_loops_has_genus_one() {
     let mut world = World::new();
     let body = world.add_body(BodyKind::Solid, name(1));
@@ -746,20 +818,6 @@ fn a_sheet_with_a_boundary_satisfies_the_formula() {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!(world.shell(shell).closedness(), Closedness::Open);
     assert_eq!(world.shell(shell).genus(), Ok(0));
-}
-
-#[test]
-fn a_planned_face_is_read_through_its_handle() {
-    let world = World::new();
-    let spec = FaceSpec {
-        surface: plane(),
-        facing: Facing::Inward,
-        loops: vec![],
-    };
-    let handle = world.face_spec(&spec);
-    assert_eq!(handle.facing(), Facing::Inward);
-    assert_eq!(handle.surface(), &plane());
-    assert!(handle.loops().is_empty());
 }
 
 #[test]

@@ -16,8 +16,8 @@
 //!
 //! Deviation: the algorithms read a face through an interface ([`FaceSource`] inside the crate) so that each exists
 //! once, but are offered for created faces only, and for the loops planned for a created face
-//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face (`FaceSpecRef`) join with the
-//! blend, the first operation that classifies faces before it creates them.
+//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face of its own surface join with
+//! the blend, the first operation that classifies faces before it creates them, as another source.
 
 mod body;
 mod classify;

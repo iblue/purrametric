@@ -79,7 +79,7 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
         for place in &places {
             interior(at, place.t0, &mut sections);
             for span in place.lanes.iter().filter(|span| span.lane_t1 != span.lane_t0) {
-                let lane = crate::source::lane_at(face, span.lane);
+                let lane = face.lane_at(span.lane);
                 let ends =
                     [span.lane_t0, span.lane_t1].map(|t| curve.project(lane.edge().curve().eval(t), s.t0, s.t1).0);
                 let (t0, t1) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
