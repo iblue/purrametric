@@ -611,6 +611,42 @@ fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
 }
 
 #[test]
+fn a_plane_cutting_a_cylinder_less_deeply_than_an_edge_question_touches_it_as_the_edge_does() {
+    let mut world = World::new();
+    let cyl = cylinder(&mut world);
+    // The side x = c of a box cuts the mantle of radius 1 one and a half resolutions deep: deeper than the linear
+    // resolution, but within the sum of the tolerances of an edge and a face, with which the top ring of the cylinder
+    // is cut against it.
+    let c = 1.0 - 1.5 * LINEAR_RESOLUTION;
+    let b = cuboid(&mut world, 2, Vec3::new(c, -0.5, 1.0), Vec3::new(c + 1.0, 0.5, 3.0));
+    let side = box_face(&world, b, 4);
+    let mantle = world
+        .body(cyl)
+        .faces()
+        .map(|f| f.id())
+        .min()
+        .expect("the mantle comes first");
+    let top_ring = world
+        .face(mantle)
+        .lanes()
+        .map(|l| l.edge().id())
+        .find(|&e| world.edge(e).curve().eval(0.0).z == 2.0)
+        .expect("the top ring");
+    let ring = world
+        .edge(top_ring)
+        .intersect_face(world.face(side))
+        .expect("a circle and a plane");
+    assert_eq!(ring.points.len(), 1, "the ring touches the side once");
+    let touch = ring.points[0].position;
+    let x = world
+        .face(mantle)
+        .intersect(world.face(side), &[touch], &[])
+        .expect("a cylinder and a plane");
+    assert_eq!(x.pieces.len(), 1, "one line where the side touches the mantle, not two");
+    assert_eq!(x.pieces[0].contact, Contact::Tangential);
+}
+
+#[test]
 fn stacked_boxes_lie_on_each_other_oppositely() {
     let mut world = World::new();
     let a = unit(&mut world);

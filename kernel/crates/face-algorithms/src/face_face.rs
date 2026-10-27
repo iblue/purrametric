@@ -19,10 +19,25 @@ use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
 
 /// The largest tolerance of the edges of the face, at least the linear resolution.
-fn tolerance(face: FaceRef<'_>) -> f64 {
+fn edge_tolerance(face: FaceRef<'_>) -> f64 {
     face.lanes()
         .map(|l| l.edge().tolerance())
         .fold(LINEAR_RESOLUTION, f64::max)
+}
+
+/// The tolerance with which two faces are intersected and measured lying on each other: the largest tolerance of the
+/// edges of both plus the linear resolution, the sum with which an edge of either is cut against the other face (a
+/// face counts with the linear resolution).
+///
+/// Decision (the largest tolerance of the edges alone was the rule before): the closed forms decide by depth, a
+/// surface that cuts another less deeply than the tolerance touches it along one curve, deeper it crosses it in two.
+/// The edges of a face answer the same question at its boundary first, and only equal tolerances give equal answers
+/// there: a plane cutting a cylinder 1.00001 resolutions deep crossed it in two lines while the circle of an end of
+/// the cylinder touched the plane once, and the lines ended on the boundary of the end where no event was. Rejected:
+/// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
+/// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
+fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
+    edge_tolerance(a).max(edge_tolerance(b)) + LINEAR_RESOLUTION
 }
 
 /// The box of the face in space: the box of its surface over its range in the parameter plane.
@@ -37,7 +52,7 @@ pub(crate) fn intersect(
     through: &[Vec3],
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
+    let tol = tolerance(a, b);
     let space = space_box(a).intersection(&space_box(b));
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
@@ -102,7 +117,7 @@ pub(crate) fn coincidence(
     b: FaceRef<'_>,
     indices: [Option<&LaneIndex>; 2],
 ) -> Result<Option<Orientation>, IntersectionError> {
-    let tol = tolerance(a).max(tolerance(b));
+    let tol = tolerance(a, b);
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
         ((b, indices[1]), (a, indices[0]))

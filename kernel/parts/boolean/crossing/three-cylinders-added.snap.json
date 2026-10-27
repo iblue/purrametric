@@ -76,7 +76,7 @@
         "Projections": 793,
         "QuadratureIntervals": 40,
         "RootSteps": 1119,
-        "SurfaceEvaluations": 7012
+        "SurfaceEvaluations": 7016
       }
     },
     {
@@ -88,7 +88,7 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 42302,
+        "CurveEvaluations": 42310,
         "LeafCopies": 17,
         "NewtonSolves": 945,
         "NewtonSteps": 865,
@@ -96,7 +96,7 @@
         "Projections": 5716,
         "QuadratureIntervals": 72,
         "RootSteps": 7708,
-        "SurfaceEvaluations": 31941
+        "SurfaceEvaluations": 31949
       }
     }
   ]

@@ -35,6 +35,7 @@ use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, 
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, Vec2, Vec3, atan2};
 
 use crate::create::{lies_in_plane, on_plane};
+use crate::curve_distance::project;
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, IntersectionPoint, PointKind, SearchRegion};
@@ -339,7 +340,23 @@ pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -
     let x = pa.curve.intersect_curve(&pb.curve, pa.t0, pa.t1, pb.t0, pb.t1, tol)?;
     let mut geometry = Geometry::default();
     for p in &x.points {
-        let (rho, h) = ((p.position - axis.origin).dot(axis.x), axis.height(p.position));
+        // Against a plane the circle lies in it exactly: at the point of the profile of the plane, which keeps its
+        // height, and on the other profile at the foot of that point. A touch of the profiles within the tolerance
+        // (e.g. over a range of the other profile shorter than the tolerance, where every direction counts as
+        // parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear resolution
+        // has no exact curve in it.
+        let (at, ta, sb) = match (a, b) {
+            (Surface::Plane(_), _) => {
+                let at = pa.curve.eval(p.t);
+                (at, p.t, project(&pb.curve, at, pb.t0, pb.t1).0)
+            }
+            (_, Surface::Plane(_)) => {
+                let at = pb.curve.eval(p.s);
+                (at, project(&pa.curve, at, pa.t0, pa.t1).0, p.s)
+            }
+            _ => (p.position, p.t, p.s),
+        };
+        let (rho, h) = ((at - axis.origin).dot(axis.x), axis.height(at));
         if rho < -tol {
             continue;
         }
@@ -357,7 +374,7 @@ pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -
         let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.y, axis.z);
         let c = Circle::new(frame, rho);
         let circle = Curve::Circle(c);
-        let (la, lb) = (lift(a, &axis, &circle, p.t)?, lift(b, &axis, &circle, p.s)?);
+        let (la, lb) = (lift(a, &axis, &circle, ta)?, lift(b, &axis, &circle, sb)?);
         if !circle.bounding_box(0.0, TAU).intersects(&region.space) {
             continue;
         }
@@ -501,6 +518,35 @@ mod tests {
         assert!(matches!(br.ends, BranchEnds::Open(..)));
         assert!((br.t1 - br.t0 - 1.5).abs() < 1e-9, "the arc of 1.5 radians: {br:?}");
         on_both(&cap, &cylinder, &x);
+    }
+
+    #[test]
+    fn a_plane_at_the_end_of_a_short_profile_cuts_its_circle_exactly_in_the_plane() {
+        // The cap z = 1 at the end of the range of v of the cylinder, in a space that reaches the tolerance beyond
+        // it (as two faces meeting at an edge give it): the profile of the cylinder is only one tolerance long, every
+        // direction is parallel over it, and the profiles touch somewhere along it. The circle still lies in the
+        // plane, exactly, and on the cylinder at v = 1. The tolerance of three resolutions puts the middle of the
+        // profile more than the linear resolution off the plane.
+        let tol = 3.0 * TOL;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let cap = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z)));
+        let mut r = region(&cylinder, &cap);
+        r.uv_a = Box2::new(Vec2::new(0.0, -5.0), Vec2::new(TAU, 1.0));
+        r.space = pm_numerics::Box3::new(Vec3::new(-3.0, -3.0, 1.0 - tol), Vec3::new(3.0, 3.0, 1.0 + tol));
+        let x = axial(&cylinder, &cap, &r, tol)
+            .expect("a closed form")
+            .expect("a common axis");
+        assert_eq!(x.branches.len(), 1);
+        let br = &x.branches[0];
+        let Curve::Circle(c) = &br.curve else {
+            panic!("a circle");
+        };
+        assert_eq!(c.frame().origin().z, 1.0, "the circle lies in the plane");
+        assert!((c.radius() - 2.0).abs() <= tol);
+        let PCurve::Line2(on_cylinder) = &br.pcurve_a else {
+            panic!("a line of constant v");
+        };
+        assert!((on_cylinder.origin().y - 1.0).abs() < 1e-12, "{on_cylinder:?}");
     }
 
     #[test]

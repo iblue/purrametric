@@ -6,7 +6,7 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use pm_geometry::{Circle, Curve, Frame, Line, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{Quadrature, Vec3, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec3, sin_cos, sqrt};
 use pm_topology::{BodyId, CheckScope, Direction, World};
 
 use crate::prelude::*;
@@ -637,6 +637,28 @@ fn a_slanted_cut_touching_the_end_of_a_cylinder() {
         &[(-30.0, -40.0), (30.0, -10.0), (30.0, 40.0), (-30.0, 40.0)],
     );
     run(&mut world, cylinder, &[tool], BoolOp::Subtract, &[500.0 * PI]);
+}
+
+#[test]
+fn an_end_short_of_the_tangent_plane_touches_the_column_within_the_tolerance() {
+    // A column of radius 10 about z from z = 0 to 30, and a cylinder of radius 10 about the x axis from x = −10 to
+    // 10 − δ, added, with δ one and a half resolutions: its end x = 10 − δ cuts the column deeper than the linear
+    // resolution but within the sum of the tolerances of an edge and a face, so the end touches the column along
+    // the line x = 10, y = 0, where the bottom ring of the column touches the end. The vertex there lies δ off the end
+    // and needs a tolerance that holds both. The common part is the half of the Steinmetz solid above z = 0, 8/3 ·
+    // 10³, less what the short end leaves out, r · 4/3 · δ · √(2 r δ) ≈ 3.5 · 10⁻⁶, below the accuracy checked.
+    let delta = 1.5 * LINEAR_RESOLUTION;
+    let mut world = World::new();
+    let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+    let axis = Frame::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let across = column_on(&mut world, 2, axis, 10.0, 20.0 - delta);
+    run(
+        &mut world,
+        upright,
+        &[across],
+        BoolOp::Unite,
+        &[PI * 100.0 * 30.0 + PI * 100.0 * (20.0 - delta) - 8000.0 / 3.0],
+    );
 }
 
 #[test]

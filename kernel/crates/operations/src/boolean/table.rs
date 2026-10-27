@@ -35,11 +35,27 @@ pub(crate) enum Carrier {
     OnFace(FaceId, Vec2),
 }
 
+impl Carrier {
+    /// Where the carrier puts the point in space: on the curve of the edge at t or on the surface of the face at
+    /// (u, v); empty for a vertex, whose point is a member of the group itself.
+    ///
+    /// # Cost
+    /// One evaluation of a curve or a surface.
+    pub(crate) fn point(self, world: &World) -> Option<Vec3> {
+        match self {
+            Carrier::OnVertex(_) => None,
+            Carrier::OnEdge(e, t) => Some(world.edge(e).curve().eval(t)),
+            Carrier::OnFace(f, uv) => Some(world.face(f).surface().eval(uv.x, uv.y)),
+        }
+    }
+}
+
 /// A point where the operands meet, with where it lies on both (index 0 the target, 1 the tool).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Event {
     pub(crate) position: Vec3,
-    /// The largest tolerance of the carriers, at least the linear resolution.
+    /// The largest tolerance of the carriers, at least the linear resolution and the distance of `position` from the
+    /// point of each carrier.
     pub(crate) tol: f64,
     pub(crate) on: [Carrier; 2],
 }
@@ -169,11 +185,19 @@ impl Table {
         self.groups.group_of[event]
     }
 
-    /// Adds an event; its index.
-    fn event(&mut self, position: Vec3, tol: f64, on: [Carrier; 2]) -> usize {
+    /// Adds an event at `position` with the largest tolerance `tol` of its carriers; its index. The tolerance of the
+    /// event is at least the linear resolution and at least the distance of `position` from where the event lies on
+    /// each carrier ([`Carrier::point`]): the vertex of its group must lie within its tolerance of both, and the
+    /// questions answer with the sum of the tolerances, so a point where an edge touches a face lies up to that sum
+    /// off the face. A vertex carrier needs no such distance, because it joins the group as a member of its own.
+    fn event(&mut self, world: &World, position: Vec3, tol: f64, on: [Carrier; 2]) -> usize {
+        let off = on
+            .iter()
+            .map(|c| c.point(world).map_or(0.0, |p| p.dist(position)))
+            .fold(LINEAR_RESOLUTION, f64::max);
         self.events.push(Event {
             position,
-            tol: tol.max(LINEAR_RESOLUTION),
+            tol: tol.max(off),
             on,
         });
         self.events.len() - 1
@@ -186,7 +210,7 @@ impl Table {
                 let (va, vb) = (world.vertex(a), world.vertex(b));
                 if va.point().dist(vb.point()) <= va.tolerance() + vb.tolerance() {
                     let tol = va.tolerance().max(vb.tolerance());
-                    self.event(va.point(), tol, [Carrier::OnVertex(a), Carrier::OnVertex(b)]);
+                    self.event(world, va.point(), tol, [Carrier::OnVertex(a), Carrier::OnVertex(b)]);
                 }
             }
             CandidatePair::VertexEdge(v, e) => {
@@ -194,7 +218,7 @@ impl Table {
                 if let Some(t) = vertex.on_edge(edge) {
                     let side = side(ops.side_of_vertex(v));
                     let on = sided(side, Carrier::OnVertex(v), Carrier::OnEdge(e, t));
-                    self.event(vertex.point(), vertex.tolerance().max(edge.tolerance()), on);
+                    self.event(world, vertex.point(), vertex.tolerance().max(edge.tolerance()), on);
                 }
             }
             CandidatePair::EdgeEdge(a, b) => {
@@ -202,7 +226,12 @@ impl Table {
                 let x = ea.intersect_edge(eb)?;
                 let tol = ea.tolerance().max(eb.tolerance());
                 for p in &x.points {
-                    self.event(p.position, tol, [Carrier::OnEdge(a, p.t), Carrier::OnEdge(b, p.s)]);
+                    self.event(
+                        world,
+                        p.position,
+                        tol,
+                        [Carrier::OnEdge(a, p.t), Carrier::OnEdge(b, p.s)],
+                    );
                 }
                 for o in &x.overlaps {
                     let whole = ea.is_ring() && eb.is_ring() && same_parameter(o.t1 - o.t0, ea.t1() - ea.t0());
@@ -211,8 +240,8 @@ impl Table {
                             let p = ea.curve().eval(t);
                             [on_edge(ea, t, p), on_edge(eb, s, p)]
                         };
-                        let start = self.event(ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
-                        let end = self.event(ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
+                        let start = self.event(world, ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
+                        let end = self.event(world, ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
                         (start, end)
                     });
                     self.sections.push(Section {
@@ -234,7 +263,7 @@ impl Table {
                 if let Some(uv) = vertex.on_face(world.face(f)) {
                     let side = side(ops.side_of_vertex(v));
                     let on = sided(side, Carrier::OnVertex(v), Carrier::OnFace(f, uv));
-                    self.event(vertex.point(), vertex.tolerance(), on);
+                    self.event(world, vertex.point(), vertex.tolerance(), on);
                 }
             }
             CandidatePair::EdgeFace(e, f) => {
@@ -243,7 +272,7 @@ impl Table {
                 let x = edge.intersect_face(face)?;
                 for p in &x.points {
                     let on = sided(side, Carrier::OnEdge(e, p.t), Carrier::OnFace(f, p.uv));
-                    self.event(p.position, edge.tolerance(), on);
+                    self.event(world, p.position, edge.tolerance(), on);
                 }
                 for s in &x.sections {
                     match s.along {
@@ -261,8 +290,8 @@ impl Table {
                                     sided(side, on_edge(edge, t, p), Carrier::OnFace(f, s.pcurve.eval(t)))
                                 };
                                 let tol = edge.tolerance();
-                                let start = self.event(edge.curve().eval(s.t0), tol, at(s.t0));
-                                let end = self.event(edge.curve().eval(s.t1), tol, at(s.t1));
+                                let start = self.event(world, edge.curve().eval(s.t0), tol, at(s.t0));
+                                let end = self.event(world, edge.curve().eval(s.t1), tol, at(s.t1));
                                 (start, end)
                             });
                             self.sections.push(Section {
@@ -478,7 +507,7 @@ impl Table {
                         None => {
                             let p = &x.points[k];
                             let on = [Carrier::OnFace(a, p.uv_a), Carrier::OnFace(b, p.uv_b)];
-                            let ev = self.event(p.position, piece.deviation, on);
+                            let ev = self.event(world, p.position, piece.deviation, on);
                             event_of_point.insert(k, ev);
                             ev
                         }
