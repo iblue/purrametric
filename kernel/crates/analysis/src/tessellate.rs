@@ -767,7 +767,7 @@ fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
     // The coordinates in periods from the line a, snapped onto a line within the parameter resolution, and without
     // repeated points (the shared ends of lanes).
     let snapped = |x: f64| {
-        let k = ((x - a) / p).round();
+        let k = periods_between(a, x, p);
         if same_parameter(x, a + k * p) { k } else { (x - a) / p }
     };
     let mut ts: Vec<f64> = Vec::with_capacity(points.len());
@@ -907,12 +907,11 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
         let ts = &lanes[i].ts;
         for j in 0..ts.len() - 1 {
             let (ca, cb) = (pcurve.eval(ts[j]).component(d), pcurve.eval(ts[j + 1]).component(d));
-            let (fa, fb) = ((ca - a) / p, (cb - a) / p);
-            let n = fa.min(fb).ceil();
-            if n > fa.max(fb) {
+            // The first line of the seam at or after the lower end of the chord, if it is not beyond the upper.
+            let target = representative_from(a, ca.min(cb), p);
+            if target > ca.max(cb) {
                 continue;
             }
-            let target = a + n * p;
             let (lo, hi) = (ts[j].min(ts[j + 1]), ts[j].max(ts[j + 1]));
             let f = |t: f64| {
                 let dv = pcurve.derivatives(t, 1);

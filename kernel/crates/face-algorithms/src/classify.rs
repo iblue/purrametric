@@ -9,7 +9,7 @@
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::Contact;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, SurfaceEval, periods_from, periods_up_to};
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec2};
 use pm_topology::LanePos;
 use pm_trace::Module;
@@ -258,8 +258,8 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
 fn shifts(period: Option<f64>, (from, to): (f64, f64), (lo, hi): (f64, f64)) -> std::ops::Range<i64> {
     match period {
         Some(p) => {
-            let first = ((from - hi) / p).ceil() as i64;
-            let last = ((to - lo) / p).floor() as i64;
+            let first = periods_from(hi, from, p) as i64;
+            let last = periods_up_to(lo, to, p) as i64;
             first..last + 1
         }
         None if lo <= to && from <= hi => 0..1,
