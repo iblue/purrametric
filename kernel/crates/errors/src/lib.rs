@@ -55,7 +55,8 @@ pub enum BugKind {
     ImpossibleFailure,
     /// Two answers of the kernel contradict each other, e.g. the crossings of a test whether a point lies in a face
     /// sum to neither 0 nor −1 (the face overlaps itself or a loop is not closed), or no reference point of the test
-    /// is free of degenerate crossings. Raised by the face algorithms and the operations, with the faces concerned.
+    /// is free of degenerate crossings, or the loops of a face that cross at the finest sampling of its boundary.
+    /// Raised by the face algorithms, the analysis and the operations, with the faces concerned.
     ///
     /// A kind of its own, because such a contradiction is neither a broken invariant of the topology nor a failed
     /// check.

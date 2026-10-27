@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_4, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
-use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
 use pm_topology::{BodyId, BodyKind, CheckError, Direction, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World};
@@ -809,6 +809,199 @@ fn the_samples_of_an_edge_are_the_points_of_its_faces_meshes_on_it() {
     }
 }
 
+/// Asserts that every face at every edge meets the others there: the boundary of its mesh along the edge passes the
+/// points of the curve at the samples the tessellation gives for the edge, all of them and no others, in one
+/// direction or the other (the two copies of a point on the seam of a periodic face count once; along a ring the
+/// boundary may begin at any of them).
+fn assert_meshes_meet(world: &World, t: &Tessellation) {
+    let same = |p: Vec3, q: Vec3| p.dist(q) < 1e-9;
+    for (f, _) in world.faces().iter() {
+        let mesh = t.face(f).expect("a mesh per face");
+        for boundary in &mesh.edges {
+            let edge = world.edge(boundary.edge);
+            let samples = t.samples(boundary.edge).expect("the samples of an edge of a face");
+            let mut expected: Vec<Vec3> = samples.iter().map(|&s| edge.curve().eval(s)).collect();
+            let mut points: Vec<Vec3> = Vec::new();
+            for &i in &boundary.indices {
+                let p = mesh.points[i as usize];
+                if points.last().is_none_or(|&q| !same(p, q)) {
+                    points.push(p);
+                }
+            }
+            if edge.is_ring() {
+                // A cycle: without its closing point, beginning where the curve does.
+                expected.pop();
+                points.pop();
+                let k = points.iter().position(|&p| same(p, expected[0]));
+                points.rotate_left(k.unwrap_or(0));
+            }
+            if points.first().is_some_and(|&p| !same(p, expected[0]))
+                || points.get(1).is_some_and(|&p| !same(p, expected[1]))
+            {
+                points.reverse();
+                if edge.is_ring() {
+                    points.rotate_right(1);
+                }
+            }
+            assert_eq!(points.len(), expected.len(), "{f:?} along {:?}", boundary.edge);
+            for (p, q) in points.iter().zip(&expected) {
+                assert!(same(*p, *q), "{f:?} along {:?}: {p:?} instead of {q:?}", boundary.edge);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_faces_of_an_edge_share_the_point_one_of_them_puts_on_its_seam() {
+    let mut world = World::new();
+    let offset = 1.0;
+    turned_solid_cylinder(&mut world, 2.0, 3.0, offset);
+    name_all(&mut world);
+    let t = Tessellation::new(&world, quality());
+    assert_meshes_meet(&world, &t);
+    // The mantle closes at u = 0, which the top circle crosses at its parameter 2π − 1: a sample there, shared
+    // with the top face, although sampling the circle alone does not put one there.
+    let top = world
+        .edges()
+        .iter()
+        .map(|(e, _)| world.edge(e))
+        .find(|e| e.curve().eval(0.0).z > 1.0)
+        .expect("the top circle");
+    let seam = TAU - offset;
+    let samples = t.samples(top.id()).expect("samples");
+    assert!(samples.iter().any(|&s| (s - seam).abs() < 1e-9), "{samples:?}");
+    let alone = crate::tessellate::edge_samples(top, quality().chord(), quality().angle());
+    assert!(alone.iter().all(|&s| (s - seam).abs() > 1e-3));
+    assert_eq!(samples.len(), alone.len() + 1);
+}
+
+/// The step at which the sampling of a circle of radius about 1 at [`quality`] places its points: the turn of the
+/// tangent of the quality, halved until it divides the circle. The samples of such circles lie at multiples of it.
+const RING_STEP: f64 = TAU / 32.0;
+
+/// The radius of the hole of [`ring_on_tube`]: so close to the outer circle that the outer chords of [`RING_STEP`]
+/// reach it (cos(RING_STEP / 2) < 0.998), yet farther from it than the minimum size.
+const HOLE_RADIUS: f64 = 0.998;
+
+/// A sheet of two faces: a ring in the plane z = 0 between the circles of radius 1 and [`HOLE_RADIUS`], both starting
+/// at the angle RING_STEP / 2, so that the polygons of the ring sampled alone are similar and do not cross; and a
+/// tube of the radius of the hole below it, from z = −1 to 0, whose mesh closes at the angle 0. The tube puts a
+/// sample on the hole at the angle 0, half way between two samples of the ring, where the outer chord of the ring
+/// passes inside the hole: with the samples they share the polygons of the ring cross, until the ring samples finer.
+/// Returns the ring and the circle of the hole.
+fn ring_on_tube(world: &mut World) -> (FaceId, pm_topology::EdgeId) {
+    let shell = sheet(world, 5);
+    let start = RING_STEP / 2.0;
+    let circle = |world: &mut World, z: f64, angle: f64, r: f64| {
+        world.add_edge(
+            Curve::Circle(Circle::new(turned_frame(z, angle), r)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let outer = circle(world, 0.0, start, 1.0);
+    let hole = circle(world, 0.0, start, HOLE_RADIUS);
+    let low = circle(world, -1.0, 0.0, HOLE_RADIUS);
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let loops = vec![
+        one(outer, Direction::Along, turned_disk(1.0, start)),
+        one(hole, Direction::Against, turned_disk(HOLE_RADIUS, start)),
+    ];
+    let ring = world.add_face(shell, plane, Facing::Outward, name(40), None, loops);
+    let rim = |u: f64, v: f64| PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::new(1.0, 0.0)));
+    let tube = Surface::Cylinder(Cylinder::new(frame(-1.0), HOLE_RADIUS));
+    let loops = vec![
+        one(low, Direction::Along, rim(0.0, 0.0)),
+        one(hole, Direction::Against, rim(start, 1.0)),
+    ];
+    world.add_face(shell, tube, Facing::Outward, name(41), None, loops);
+    (ring, hole)
+}
+
+#[test]
+fn a_face_whose_loops_cross_with_the_samples_of_a_neighbour_samples_finer_and_the_neighbour_with_it() {
+    let mut world = World::new();
+    let (ring, hole) = ring_on_tube(&mut world);
+    name_all(&mut world);
+    let alone = crate::tessellate::PlaneRegion::new(world.face(ring), quality());
+    assert_eq!(
+        alone.request().chord(),
+        quality().chord(),
+        "alone the ring needs no finer chord"
+    );
+    let t = Tessellation::new(&world, quality());
+    assert_meshes_meet(&world, &t);
+    let base = crate::tessellate::edge_samples(world.edge(hole), quality().chord(), quality().angle());
+    assert!(
+        t.samples(hole).expect("samples").len() > base.len() + 1,
+        "the hole is sampled finer"
+    );
+    assert_eq!(
+        &world.face(ring).mesh(quality()),
+        t.face(ring).expect("a mesh").as_ref()
+    );
+    assert_eq!(world.edge(hole).samples(quality()), t.samples(hole).expect("samples"));
+}
+
+#[test]
+fn an_update_meshes_as_a_tessellation_from_scratch() {
+    let mut world = World::new();
+    ring_on_tube(&mut world);
+    let cylinder = turned_solid_cylinder(&mut world, 2.0, 3.0, 1.0);
+    name_all(&mut world);
+    let first = Tessellation::new(&world, quality());
+    // A changed edge of each body: its faces ask anew, also the ring whose chord was lowered.
+    let mut next = world.clone();
+    let ring_edge = next.edges().iter().next().expect("an edge").0;
+    let cylinder_edge = next.body(cylinder).edges().next().expect("an edge").id();
+    for e in [ring_edge, cylinder_edge] {
+        next.edge_mut(e).set_name(name(88));
+    }
+    let updated = first.updated(&world, &next, quality());
+    let fresh = Tessellation::new(&next, quality());
+    assert_meshes_meet(&next, &updated);
+    for (f, _) in next.faces().iter() {
+        assert_eq!(updated.face(f), fresh.face(f), "{f:?}");
+    }
+    for (e, _) in next.edges().iter() {
+        assert_eq!(updated.samples(e), fresh.samples(e), "{e:?}");
+    }
+}
+
+#[test]
+fn a_region_alone_is_the_region_from_its_own_samples_shared() {
+    let mut world = World::new();
+    turned_solid_cylinder(&mut world, 2.0, 3.0, 1.0);
+    name_all(&mut world);
+    for (f, _) in world.faces().iter() {
+        let face = world.face(f);
+        let alone = crate::tessellate::PlaneRegion::new(face, quality());
+        let mut samples = pm_arena::PersistentMap::new();
+        for lane in face.lanes() {
+            let edge = lane.edge();
+            let mut ts = crate::tessellate::edge_samples(edge, alone.request().chord(), quality().angle());
+            for t in alone.request().seam_samples(&world, edge.id()) {
+                let i = ts.partition_point(|&s| s < t);
+                if ts[i] != t {
+                    ts.insert(i, t);
+                }
+            }
+            let ts: Arc<[f64]> = ts.into();
+            samples.set(edge.id(), ts);
+        }
+        assert!(alone.uses(&samples), "{f:?}");
+        let shared = crate::tessellate::PlaneRegion::shared(face, quality(), &samples, alone.request())
+            .expect("the samples of the face alone do not cross");
+        assert_eq!(shared.mesh(quality()), alone.mesh(quality()), "{f:?}");
+    }
+    let face = world.faces().iter().next().expect("a face").0;
+    assert!(!crate::tessellate::PlaneRegion::new(world.face(face), quality()).uses(&pm_arena::PersistentMap::new()));
+}
+
 #[test]
 fn some_faces_of_a_world_draw_with_their_edges_and_vertices() {
     let mut world = World::new();
@@ -897,11 +1090,43 @@ fn solid_box(world: &mut World, min: Vec3, size: Vec3) -> (BodyId, ShellId) {
 /// A solid cylinder of radius `r` from z = 0 to z = `h` about the z axis: a mantle with two rings, the bottom an
 /// `Inward` face on the plane z = 0 (whose normal points up), the top an `Outward` one.
 fn solid_cylinder(world: &mut World, r: f64, h: f64) -> BodyId {
+    turned_solid_cylinder(world, r, h, 0.0)
+}
+
+/// The frame at height `z` with its x axis turned by `angle` about the z axis.
+fn turned_frame(z: f64, angle: f64) -> Frame {
+    let x = Vec3::new(pm_numerics::cos(angle), pm_numerics::sin(angle), 0.0);
+    Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, x).expect("not parallel")
+}
+
+/// The circle of radius `r` in the plane frame(0) as a curve of its parameter plane, starting at the angle `angle`.
+fn turned_disk(r: f64, angle: f64) -> PCurve {
+    let (c, s) = (pm_numerics::cos(angle), pm_numerics::sin(angle));
+    PCurve::Circle2(pm_geometry::Circle2::new(
+        pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(c, s), Vec2::new(-s, c)),
+        r,
+    ))
+}
+
+/// A one-lane loop.
+fn one(edge: pm_topology::EdgeId, direction: Direction, pcurve: PCurve) -> LoopSpec {
+    LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    }
+}
+
+/// A solid cylinder as [`solid_cylinder`] whose top circle starts at the angle `offset`, off the line where the mesh
+/// of the mantle closes (u = 0, where the bottom circle starts).
+fn turned_solid_cylinder(world: &mut World, r: f64, h: f64, offset: f64) -> BodyId {
     let body = world.add_body(BodyKind::Solid, name(7));
     let shell = world.add_shell(body);
-    let ring = |world: &mut World, z: f64| {
+    let ring = |world: &mut World, z: f64, angle: f64| {
         world.add_edge(
-            Curve::Circle(Circle::new(frame(z), r)),
+            Curve::Circle(Circle::new(turned_frame(z, angle), r)),
             0.0,
             TAU,
             None,
@@ -910,31 +1135,19 @@ fn solid_cylinder(world: &mut World, r: f64, h: f64) -> BodyId {
             None,
         )
     };
-    let (bottom, top) = (ring(world, 0.0), ring(world, h));
-    let one = |edge, direction, pcurve| LoopSpec {
-        lanes: vec![LaneSpec {
-            edge,
-            direction,
-            pcurve,
-        }],
-    };
-    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
-    let disk = || {
-        PCurve::Circle2(pm_geometry::Circle2::new(
-            pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
-            r,
-        ))
-    };
+    let (bottom, top) = (ring(world, 0.0, 0.0), ring(world, h, offset));
+    let rim = |u: f64, v: f64| PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::new(1.0, 0.0)));
+    let disk = |angle: f64| turned_disk(r, angle);
     let mantle = Surface::Cylinder(Cylinder::new(frame(0.0), r));
     let loops = vec![
-        one(bottom, Direction::Along, rim(0.0)),
-        one(top, Direction::Against, rim(h)),
+        one(bottom, Direction::Along, rim(0.0, 0.0)),
+        one(top, Direction::Against, rim(offset, h)),
     ];
     world.add_face(shell, mantle, Facing::Outward, name(30), None, loops);
     let plane = |z: f64| Surface::Plane(Plane::new(frame(z)));
-    let loops = vec![one(bottom, Direction::Against, disk())];
+    let loops = vec![one(bottom, Direction::Against, disk(0.0))];
     world.add_face(shell, plane(0.0), Facing::Inward, name(31), None, loops);
-    let loops = vec![one(top, Direction::Along, disk())];
+    let loops = vec![one(top, Direction::Along, disk(offset))];
     world.add_face(shell, plane(h), Facing::Outward, name(32), None, loops);
     body
 }

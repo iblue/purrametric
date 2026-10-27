@@ -213,6 +213,7 @@ name = "pm-analysis"
 version = "0.1.0"
 dependencies = [
  "pm-arena",
+ "pm-errors",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",
