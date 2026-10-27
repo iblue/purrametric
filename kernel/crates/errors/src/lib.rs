@@ -46,7 +46,8 @@ pub enum BugKind {
     LocalInvariant,
     /// A check of topology or geometry at the end of a feature found a violation; the check error is in the detail.
     Check,
-    /// A face, an edge or a vertex without a name at the end of a feature. Raised by the features.
+    /// A face, an edge or a vertex without a name at the end of a feature, raised by the features; or a new face or
+    /// body that the naming callback of a feature leaves without a name, raised by the operations.
     Unnamed,
     /// Two objects of a state carry the same name; the name is in the objects. Raised by the features.
     DuplicateName,

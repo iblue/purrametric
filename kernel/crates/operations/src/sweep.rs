@@ -19,6 +19,7 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::align::aligned;
+use crate::unnamed;
 
 /// An end of the path of a sweep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,18 +46,12 @@ pub enum SweepCell {
     VertexCopy(VertexId, SweepEnd),
 }
 
-/// Why a sweep fails.
-///
-/// Only `TooShort` can arise from a valid feature; the others are violations of the contract by the caller, which a
-/// feature treats as a bug.
+/// Why a sweep fails. A profile that is not a planar sheet and a face the callback leaves unnamed are violated
+/// preconditions, bugs of the caller, not failures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SweepError {
-    /// The profile is not a sheet of exactly one face on a plane.
-    NotPlanarSheet,
     /// The height of the vector over the plane lies below the minimum size; the measured height with sign.
     TooShort(f64),
-    /// The callback gave no name for a face.
-    Unnamed(SweepCell),
 }
 
 /// The profile of a sweep, gathered over the loops of its face.
@@ -149,18 +144,20 @@ pub(crate) fn extrude(
     mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     Trace::span(Span::Extrude, Module::Operations, || {
-        let p = profile(world, profile_body).ok_or(SweepError::NotPlanarSheet)?;
+        let Some(p) = profile(world, profile_body) else {
+            panic!("the profile {profile_body:?} of an extrusion is a sheet of one face on a plane");
+        };
         let normal = world.face(p.face).normal(Vec2::ZERO);
         let height = vector.dot(normal);
         if height.abs() < minimum_size(world, &p) {
             return Err(SweepError::TooShort(height));
         }
-        let mut face_name = |cell: SweepCell| name(world, cell).ok_or(SweepError::Unnamed(cell));
-        let start_cap = face_name(SweepCell::Cap(p.face, SweepEnd::Start))?;
-        let end_cap = face_name(SweepCell::Cap(p.face, SweepEnd::End))?;
+        let mut face_name = |cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
+        let start_cap = face_name(SweepCell::Cap(p.face, SweepEnd::Start));
+        let end_cap = face_name(SweepCell::Cap(p.face, SweepEnd::End));
         let mut sides = BTreeMap::new();
         for &e in &p.edges {
-            sides.insert(e, face_name(SweepCell::Side(e))?);
+            sides.insert(e, face_name(SweepCell::Side(e)));
         }
         let up = height > 0.0;
         let shift = Transform::from_translation(vector);

@@ -28,10 +28,14 @@ pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, P
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sweep::{SweepCell, SweepEnd, SweepError};
 
+use std::fmt::Debug;
+
+use pm_errors::{Bug, BugKind};
 use pm_geometry::Plane;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, FaceId, World};
+use pm_trace::Module;
 
 /// The operations of this layer as methods of the world.
 pub trait OperationsWorld {
@@ -106,10 +110,12 @@ pub trait OperationsWorld {
     /// without leaving a half-built body; the callback is asked once per cell, for vertices and edges in the order of
     /// creation.
     ///
+    /// # Preconditions
+    /// The profile is a sheet of one face on a plane; the callback names every face (the caps and the side faces),
+    /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is created.
+    ///
     /// # Errors
-    /// [`SweepError::NotPlanarSheet`] if the profile is not a sheet of one face on a plane; [`SweepError::TooShort`]
-    /// if the height of `vector` over the plane lies below the minimum size; [`SweepError::Unnamed`] if the callback
-    /// gives no name for a face.
+    /// [`SweepError::TooShort`] if the height of `vector` over the plane lies below the minimum size.
     ///
     /// # Cost
     /// O(objects of the profile) plus O(faces of the world) for finding the face of the profile; per edge of the
@@ -209,8 +215,7 @@ pub trait OperationsWorld {
 
     /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
     /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
-    /// [`ImportCell`]): it must name every body and every face; for edges and vertices an empty name leaves them
-    /// unnamed.
+    /// [`ImportCell`]): every body and every face; for edges and vertices an empty name leaves them unnamed.
     ///
     /// 1. **Ranges.** Every vertex at an edge is projected onto its curve; its parameter bounds the edge. On a
     ///    periodic curve the end is the first parameter after the start, a whole period for an edge that starts and
@@ -278,6 +283,19 @@ impl OperationsWorld for World {
     ) -> Result<Vec<BodyId>, ImportError> {
         import::import_solids(self, spec, name)
     }
+}
+
+/// Raises [`BugKind::Unnamed`] for the object `cell` of an operation that the naming callback of the feature left
+/// without a name, although the contract of the operation requires one (a new face or body).
+#[cold]
+#[track_caller]
+pub(crate) fn unnamed(cell: impl Debug) -> ! {
+    Bug::raise(
+        BugKind::Unnamed,
+        Module::Operations,
+        Vec::new(),
+        format!("the feature gives no name for {cell:?}"),
+    )
 }
 
 /// The extensions of this layer, to import with `use pm_operations::prelude::*`.

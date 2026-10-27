@@ -443,7 +443,6 @@ fn tool(
                 position: None,
             }));
         }
-        Err(other) => impossible(OperationError::Sweep(other)),
     };
     ctx.state_mut().world_mut().remove_body(sheet);
     Ok(solid)

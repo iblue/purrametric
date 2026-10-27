@@ -1,6 +1,6 @@
 [package]
 name = "pm-operations"
-description = "Operations that create and change bodies in a world: the planar sheet of a profile, its extrusion, imprinting and the boolean"
+description = "Operations that create and change bodies in a world: the planar sheet of a profile, its extrusion, imprinting, the boolean and the import of a boundary description"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
