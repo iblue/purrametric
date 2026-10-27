@@ -107,6 +107,14 @@ pub trait GeometricAlgorithmsCurve {
     /// The curve lies in the plane within the linear resolution.
     fn on_plane(&self, plane: &Plane) -> PCurve;
 
+    /// The curve in the parameter plane of `plane` with the same parameter, exact as [`Self::on_plane`], if it lies
+    /// in the plane within the resolutions the exact conversion needs (a line or conic with its origin on the plane
+    /// within the linear resolution and its direction or axis within the angular resolution, a NURBS curve with every
+    /// control point on the plane); empty otherwise, e.g. for an intersection curve or a curve read from a file whose
+    /// axis is tilted by more than the angular resolution. Whoever needs a curve in the parameter plane in any case
+    /// fits one with [`Self::pcurve_on`] where this is empty.
+    fn in_plane(&self, plane: &Plane) -> Option<PCurve>;
+
     /// The curve in the parameter plane of the analytic `surface` on which the curve lies, over [t0, t1], with the same
     /// parameter, where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at the
     /// points of the curve, unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
@@ -411,6 +419,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn on_plane(&self, plane: &Plane) -> PCurve {
         create::on_plane(self, plane)
+    }
+
+    fn in_plane(&self, plane: &Plane) -> Option<PCurve> {
+        create::in_plane(self, plane)
     }
 
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {

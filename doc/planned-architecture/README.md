@@ -8,6 +8,7 @@ Diese Dokumentation beschreibt die Architektur von purrametric, einem B-Rep-basi
 - [Referenz aller Klassen und Methoden](referenz.md)
 - [Features](features.md)
 - [Historie und Topological Naming](naming.md)
+- [Austausch](austausch.md)
 - [Operationen](operationen.md)
 - [Boolean](boolean.md)
 - [Blend](blend.md)

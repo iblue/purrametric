@@ -34,6 +34,8 @@ Folgerung: Callbacks nach oben sind kein Leistungsproblem. Wo es auf Leistung an
 ```
 Features                          Bauteil, Feature-Historie, Referenzen
       ↓
+Austausch                         Dateien anderer Systeme lesen (STEP)
+      ↓
 Operationen  →  Auswertung
       ↓              ↓
 Face-Algorithmen                  Schnitte von Faces, Klassifikation (innen/außen)
@@ -56,6 +58,7 @@ Operationen und Auswertung liegen nebeneinander, ebenso Topologie und geometrisc
 | Schicht | Inhalt | Kennt |
 |---|---|---|
 | [Features](features.md) | Bauteil mit Feature-Historie, Features (z. B. Extrude mit End Conditions, Planes aus Referenzen), Referenzen auf Bodies, Faces, Edges, Vertices und Regions, Regenerierung, Benennen am Ende jedes Features, Index der Namen | alles darunter, auch den Sketch |
+| [Austausch](austausch.md) | Lesen der Dateien anderer Systeme (STEP) als Beschreibung des Randes, gebaut von der Operation `import_solids!` | Operationen und alles darunter |
 | [Operationen](operationen.md) | Erzeugen und Verändern von Bodies in der World | Auswertung und alles darunter |
 | [Auswertung](auswertung.md) | Lesende Auswertungen von Bodies, verändert nichts | Face-Algorithmen und alles darunter |
 | [Face-Algorithmen](face-algorithmen.md) | Schnitte von Faces, Klassifikation von Punkten bezüglich Faces und Bodies | Orientierte Geometrie und alles darunter |
@@ -74,6 +77,10 @@ Namen im Code: `GeometricAlgorithms` und `FaceAlgorithms`.
 Ein Feature übersetzt seine Parameter in Aufrufe von Operationen. Dafür löst es Referenzen auf das Modell auf, z. B. bei einer End Condition „up to vertex“ den Vertex, aus dem die Länge der Extrusion berechnet wird, oder bei einer Plane aus drei Vertices die drei Vertices. Dem Sketch gibt es seine Ebene als fertiges Koordinatensystem.
 
 Die einzelnen Features: siehe [Features](features.md). Bauteil, Feature-Historie, Regenerierung und Referenzen, die Änderungen überdauern (Topological Naming): siehe [Historie und Topological Naming](naming.md).
+
+## Austausch
+
+Name im Code: `Exchange`. Siehe [Austausch](austausch.md).
 
 ## Operationen
 
@@ -198,5 +205,5 @@ Jede Schicht zeichnet auf, was sie tut: Spans für Phasen mit ihrer Dauer, Zähl
 
 - Soll die Topologie einen allgemeinen Platz für abgeleitete Daten pro Face bereitstellen (z. B. zwischengespeicherte Integrale der Massenberechnung oder ein Netz der Tessellierung), der bei Änderungen ungültig wird? Die Topologie müsste dafür nicht wissen, was darin liegt.
 - Reparatur: Sie verändert Bodies und gehört vermutlich zu den Operationen.
-- Persistenz und Austausch: Wo liegen das eigene Dateiformat und Import und Export (z. B. STEP, STL)?
+- Persistenz und Austausch: Der Import von STEP liegt im [Austausch](austausch.md) zwischen Features und Operationen, das Bauen der Bodies in der Operation `import_solids!`. Offen ist, wo das eigene Dateiformat und der Export liegen.
 - Neben dem Prüfen braucht man das Messen: Operationen müssen die tatsächliche Abweichung kennen, um `tol` an Vertex und Edge zu setzen. Teilweise entschieden: Wer Geometrie erzeugt oder vergleicht, liefert die Abweichung mit (`IntersectionBranch.deviation` und `max_distance` der [geometrischen Algorithmen](geometrische-algorithmen.md#abstande)). Offen ist, ob `check_geometry` sie zusätzlich liefert.

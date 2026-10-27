@@ -7,7 +7,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, LoopId, VertexId, World};
+use pm_topology::{BodyId, CheckError, CheckScope, EdgeId, EdgeRef, LoopId, VertexId, VertexRef, World};
 
 /// A violation the full check finds.
 ///
@@ -112,13 +112,7 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     if length < MIN_FEATURE_FACTOR * largest {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
-    let deviation = edge
-        .lanes()
-        .map(|l| {
-            edge.curve()
-                .deviation_on_surface(l.face().surface(), l.pcurve(), edge.t0(), edge.t1())
-        })
-        .fold(0.0, f64::max);
+    let deviation = edge_deviation(edge);
     if deviation > edge.tolerance() {
         errors.push(DeepCheckError::EdgeOffTolerance {
             edge: e,
@@ -131,7 +125,30 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
 /// The distance of a vertex from the ends of the curves of its edges and lanes.
 fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
     let vertex = world.vertex(v);
+    let deviation = vertex_deviation(vertex);
+    if deviation > vertex.tolerance() {
+        errors.push(DeepCheckError::VertexOffTolerance {
+            vertex: v,
+            deviation,
+            tol: vertex.tolerance(),
+        });
+    }
+}
+
+/// See [`crate::AnalysisEdgeRef::deviation`].
+pub(crate) fn edge_deviation(edge: EdgeRef<'_>) -> f64 {
+    edge.lanes()
+        .map(|l| {
+            edge.curve()
+                .deviation_on_surface(l.face().surface(), l.pcurve(), edge.t0(), edge.t1())
+        })
+        .fold(0.0, f64::max)
+}
+
+/// See [`crate::AnalysisVertexRef::deviation`].
+pub(crate) fn vertex_deviation(vertex: VertexRef<'_>) -> f64 {
     let p = vertex.point();
+    let v = vertex.id();
     let mut deviation: f64 = 0.0;
     for edge in vertex.edges() {
         for (end, t) in [(edge.start(), edge.t0()), (edge.end(), edge.t1())] {
@@ -144,13 +161,7 @@ fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
             }
         }
     }
-    if deviation > vertex.tolerance() {
-        errors.push(DeepCheckError::VertexOffTolerance {
-            vertex: v,
-            deviation,
-            tol: vertex.tolerance(),
-        });
-    }
+    deviation
 }
 
 /// True if no lane of the loop jumps by half a period or more in a periodic direction from the one before it. The

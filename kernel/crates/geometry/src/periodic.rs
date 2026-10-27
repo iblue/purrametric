@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_numerics::is_finite_range;
+use pm_numerics::{is_finite_range, same_parameter};
 
 /// The representative of `value` modulo `period` that lies nearest to `near`: `value + k · period` with the integer
 /// k that minimizes the distance (ties rounded away from zero).
@@ -129,7 +129,9 @@ pub(crate) fn angle_span_at(t: f64) -> (f64, f64) {
 pub(crate) const WHOLE_SPAN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
 /// The spans of an angle parameter over [t0, t1]: the multiples of a quarter period strictly inside, with t0 and t1,
-/// ascending.
+/// ascending. A multiple equal to an end within the parameter resolution is left out: an end computed a few units of
+/// rounding beside a quarter (e.g. a projection onto the circle) would otherwise give a span without length, on which
+/// a fit or a quadrature cannot converge.
 ///
 /// # Preconditions
 /// t0 ≤ t1, both finite.
@@ -148,7 +150,7 @@ pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
         if boundary >= t1 {
             break;
         }
-        if boundary > t0 {
+        if boundary > t0 && !same_parameter(boundary, t0) && !same_parameter(boundary, t1) {
             spans.push(boundary);
         }
         k += 1.0;
@@ -265,6 +267,15 @@ mod tests {
         assert_eq!(spans[1], 0.0);
         assert_eq!(*spans.last().expect("the end is a boundary"), TAU);
         assert_eq!(angle_spans(1.0, 1.0), vec![1.0]);
+    }
+
+    #[test]
+    fn a_quarter_within_rounding_of_an_end_is_no_span() {
+        let (below, above) = (FRAC_PI_2 * (1.0 - 1e-14), FRAC_PI_2 * (1.0 + 1e-14));
+        assert_eq!(angle_spans(0.5, above), vec![0.5, above]);
+        assert_eq!(angle_spans(below, 2.0), vec![below, 2.0]);
+        assert_eq!(angle_spans(below, PI), vec![below, PI]);
+        assert_eq!(angle_spans(0.5, 2.0), vec![0.5, FRAC_PI_2, 2.0]);
     }
 
     #[test]

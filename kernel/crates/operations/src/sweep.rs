@@ -360,8 +360,9 @@ impl Sweep {
     }
 }
 
-/// The loop with the curves of its lanes aligned on `surface` so that they form a chain.
-fn aligned(surface: &Surface, pieces: Vec<(LaneSpec, f64, f64)>) -> LoopSpec {
+/// The loop with the curves of its lanes aligned on `surface` so that they form a chain; each lane with the range
+/// [t0, t1] of its edge.
+pub(crate) fn aligned(surface: &Surface, pieces: Vec<(LaneSpec, f64, f64)>) -> LoopSpec {
     let loop_pieces: Vec<LoopPiece> = pieces
         .iter()
         .map(|(spec, t0, t1)| LoopPiece {

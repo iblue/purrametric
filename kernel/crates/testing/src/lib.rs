@@ -1,22 +1,35 @@
-//! The part tests: parts of the directory `kernel/parts` with expectations, built by the kernel, checked and compared
-//! with their approved snapshots. A module above the kernel that uses its public interface (the file format, the
-//! features, the analysis) and, for reproduction files and counters, the trace and the sink of bugs.
+//! The part tests and the library. The part tests: parts of the directory `kernel/parts` with expectations, built by
+//! the kernel, checked and compared with their approved snapshots. The library: real parts, translated from their
+//! programs and compared with the shape another kernel built. A module above the kernel that uses its public interface
+//! (the file format, the features, the sketch, the analysis, the exchange) and, for reproduction files and counters,
+//! the trace and the sink of bugs.
 //!
 //! - [`PartTest`] and its [`Expectation`]s: one test per file of expectations, its part beside it.
 //! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
+//! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
+//! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
 //!   tools of the UI; the integration test of this crate runs every test with `cargo test`.
 //!
 //! The verdicts follow the levels of the comparison with a snapshot: `Unchanged` (hash and counters the same),
 //! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
 
+mod featurescript;
+mod library;
 mod runner;
 mod test;
+mod translator;
 
 use std::path::PathBuf;
 
+pub use featurescript::{Call, Expr, ProgramError, read_program};
+pub use library::{
+    FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult, MANIFEST_FILE,
+    build, chunk, operations, panic_text, report, repository_library,
+};
 pub use runner::{AREA_TOLERANCE, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, TestRunner};
 pub use test::{DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION};
+pub use translator::{FeatureScriptTranslator, Translation, TranslationError};
 
 /// The directory of the parts of the repository, `kernel/parts`, as this crate was compiled from it.
 pub fn repository_parts() -> PathBuf {

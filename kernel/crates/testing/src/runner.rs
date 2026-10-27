@@ -71,10 +71,21 @@ impl TraceSink for Records {
 }
 
 /// Writes the reproduction file of a bug of a test into the directory of reproduction files, named after the test.
-struct BugFiles {
+pub(crate) struct BugFiles {
     directory: PathBuf,
     test: String,
     written: Mutex<Vec<PathBuf>>,
+}
+
+impl BugFiles {
+    /// The sink of the bugs of the test (or part of the library) `test`, writing into `directory`.
+    pub(crate) fn new(directory: PathBuf, test: String) -> BugFiles {
+        BugFiles {
+            directory,
+            test,
+            written: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl BugSink for BugFiles {
@@ -321,11 +332,7 @@ impl TestRunner {
     /// A text for the developer if the file is refused.
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
         let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        let sink = Arc::new(BugFiles {
-            directory: self.bugs.clone(),
-            test: test.name.clone(),
-            written: Mutex::new(Vec::new()),
-        });
+        let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
         let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
         let records = Arc::new(Mutex::new(Records::default()));
         part.set_trace(level, Some(records.clone()), monotonic_clock);
@@ -378,7 +385,7 @@ fn hash(state: &State) -> String {
 ///
 /// # Errors
 /// A failure if its mass properties or its area do not converge.
-fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
+pub(crate) fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
     let name = body.name().to_text();
     let bounds = body.bounding_box(&Transform::IDENTITY);
     let size = bounds.diagonal();
@@ -489,7 +496,7 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
 /// another, its volume changes by at most A · d, with A its area, and ∫ x dV by at most A · d · D, with D the diagonal
 /// of its box. So |V₁ − V₂| ≤ A · `SHAPE_DISTANCE` + 2 · the target of the quadrature, and the centroid moves by at
 /// most 2 · A · `SHAPE_DISTANCE` · D / V.
-fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
+pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
     match expectation {
         Expectation::Fails { .. } => None,

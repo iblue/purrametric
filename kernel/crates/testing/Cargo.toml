@@ -1,6 +1,6 @@
 [package]
 name = "pm-testing"
-description = "The part tests: parts with expectations, their snapshots, the runner and its command line"
+description = "The part tests (parts with expectations, their snapshots, the runner) and the library of real parts, with their command line"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,14 +11,19 @@ publish.workspace = true
 pm-analysis = { path = "../analysis" }
 pm-api = { path = "../api" }
 pm-arena = { path = "../arena" }
+pm-exchange = { path = "../exchange" }
 pm-features = { path = "../features" }
+pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }
 pm-protocol = { path = "../protocol" }
+pm-sketch = { path = "../sketch" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 toml.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

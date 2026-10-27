@@ -239,6 +239,11 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
     }
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::in_plane`].
+pub(crate) fn in_plane(curve: &Curve, plane: &Plane) -> Option<PCurve> {
+    lies_in_plane(curve, plane).then(|| on_plane(curve, plane))
+}
+
 /// The longitude of a point at a pole of `surface` as the limit along a curve leaving the pole in `direction`: the
 /// azimuth of the direction about the axis of the surface. Empty where the point lies off the axis by more than the
 /// linear resolution, or on a surface without poles: there the inverse decides.
@@ -572,6 +577,27 @@ mod tests {
             1.0,
         ));
         on_plane(&circle, &plane);
+    }
+
+    #[test]
+    fn in_plane_is_on_plane_where_the_curve_lies_in_the_plane() {
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let circle = Curve::Circle(Circle::new(Frame::from_axes(f.origin(), f.x(), f.y(), f.z()), 1.5));
+        assert_eq!(circle.in_plane(&plane), Some(on_plane(&circle, &plane)));
+    }
+
+    #[test]
+    fn in_plane_is_empty_for_a_tilted_or_lifted_curve() {
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let tilted = Frame::new(f.origin(), f.z() + f.x() * 1e-9, f.x()).expect("not parallel");
+        let lifted = Frame::from_axes(f.origin() + f.z() * 1e-3, f.x(), f.y(), f.z());
+        for frame in [tilted, lifted] {
+            assert_eq!(Curve::Circle(Circle::new(frame, 1.5)).in_plane(&plane), None);
+        }
+        let side = Curve::Line(Line::new(f.origin(), f.z()));
+        assert_eq!(side.in_plane(&plane), None);
     }
 
     #[test]

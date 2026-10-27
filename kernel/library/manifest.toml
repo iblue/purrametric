@@ -1,0 +1,18 @@
+# The library of real parts (see the module `library` of pm-testing): the data set, its fixed revision, and the files
+# the library reads with their SHA-256. The files are not in the repository; `pm-testing library fetch --data
+# <directory>` downloads them, and <directory> goes to every command of `pm-testing library`. Changing the revision
+# is a change of its own with its own approval.
+dataset = "VladPyatov/CADFS"
+revision = "dd76a9b891a6921815fd13c0452afb2d61e5f833"
+
+[programs]
+path = "cadfs/dataset/featurescript_fp.zip"
+sha256 = "f6c644f37e385f08f5eefd46af0416aea5aafeb92584aa9862821bf7adb560b4"
+
+[references]
+path = "cadfs/dataset/step.zip"
+sha256 = "42c79eae931641fc888dd9355d353c7fea8f725a4c23316fe644b06aa24984f1"
+
+[unique]
+path = "cadfs/misc/unique_models.json"
+sha256 = "c5cb578e67678288073611130dda9f188353b6ea8647947faaebc5e7ea6a2b27"

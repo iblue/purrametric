@@ -16,11 +16,13 @@
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]). Blends join with their feature.
 
 mod boolean;
+mod import;
 mod imprint;
 mod profile;
 mod sweep;
 
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
+pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sweep::{SweepCell, SweepEnd, SweepError};
@@ -203,6 +205,36 @@ pub trait OperationsWorld {
     /// candidate pair, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
     /// plus O(faces of the world) for regrouping the shells.
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
+
+    /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
+    /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
+    /// [`ImportCell`]): it must name every body and every face; for edges and vertices an empty name leaves them
+    /// unnamed.
+    ///
+    /// 1. **Ranges.** Every vertex at an edge is projected onto its curve; its parameter bounds the edge. On a
+    ///    periodic curve the end is the first parameter after the start, a whole period for an edge that starts and
+    ///    ends at the same vertex.
+    /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the resolutions, otherwise
+    ///    fitted on the analytic surface, and per loop aligned so that they form a chain in the parameter plane.
+    /// 3. **Orientation.** The facing and the loops are taken as given; a shell whose faces then point the wrong way
+    ///    (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as a whole.
+    /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
+    ///    (from the ends of the curves at it) is measured and becomes its tolerance where it exceeds the linear
+    ///    resolution: the file decides how exact its geometry is, the import only measures it.
+    ///
+    /// The description is not checked for validity beyond that; the caller runs the full check on the result.
+    ///
+    /// # Errors
+    /// See [`ImportError`]; the world may then hold the objects created before the failure.
+    ///
+    /// # Cost
+    /// Per edge a projection of its two vertices, per lane on a plane O(1) and otherwise a fit, per shell the test of
+    /// its orientation, per edge and vertex the measurement of its deviation.
+    fn import_solids(
+        &mut self,
+        spec: &BoundarySpec,
+        name: impl FnMut(ImportCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, ImportError>;
 }
 
 impl OperationsWorld for World {
@@ -236,6 +268,14 @@ impl OperationsWorld for World {
 
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError> {
         boolean::boolean(self, target, tools, op)
+    }
+
+    fn import_solids(
+        &mut self,
+        spec: &BoundarySpec,
+        name: impl FnMut(ImportCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, ImportError> {
+        import::import_solids(self, spec, name)
     }
 }
 

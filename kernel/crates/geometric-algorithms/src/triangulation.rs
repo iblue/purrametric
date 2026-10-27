@@ -49,6 +49,32 @@ pub struct Polygon {
     pub splittable: Vec<bool>,
 }
 
+impl Polygon {
+    /// The winding number of the polygon around `p`: how often it turns counterclockwise around the point, negative
+    /// for clockwise turns, 0 outside. Counted by the crossings of the sides with the ray from `p` towards +x, a side
+    /// that starts on the ray's height counting as above it, so that a corner on the ray counts once. A point on a
+    /// side gets the count of one of its two neighbourhoods.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    pub fn winding(&self, p: Vec2) -> i32 {
+        let n = self.points.len();
+        let mut winding = 0;
+        for i in 0..n {
+            let (a, b) = (self.points[i], self.points[(i + 1) % n]);
+            let side = (b - a).cross(p - a);
+            if a.y <= p.y {
+                if b.y > p.y && side > 0.0 {
+                    winding += 1;
+                }
+            } else if b.y <= p.y && side < 0.0 {
+                winding -= 1;
+            }
+        }
+        winding
+    }
+}
+
 /// Why a region cannot be triangulated. A failure of the input, not a bug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TriangulationError {
@@ -713,6 +739,24 @@ enum Start {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_winding_of_a_polygon_counts_its_turns_around_a_point() {
+        let square = |points: [(f64, f64); 4]| Polygon {
+            points: points.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+            splittable: vec![false; 4],
+        };
+        let ccw = square([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]);
+        let cw = square([(0.0, 0.0), (0.0, 2.0), (2.0, 2.0), (2.0, 0.0)]);
+        assert_eq!(ccw.winding(Vec2::new(1.0, 1.0)), 1);
+        assert_eq!(cw.winding(Vec2::new(1.0, 1.0)), -1);
+        assert_eq!(ccw.winding(Vec2::new(3.0, 1.0)), 0);
+        assert_eq!(ccw.winding(Vec2::new(-1.0, 1.0)), 0);
+        // The ray from inside a diamond passes its right corner once, from outside its left and right corner never.
+        let diamond = square([(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]);
+        assert_eq!(diamond.winding(Vec2::new(-0.5, 0.0)), 1);
+        assert_eq!(diamond.winding(Vec2::new(-2.0, 0.0)), 0);
+    }
 
     #[test]
     fn side_i_lies_opposite_corner_i() {

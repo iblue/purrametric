@@ -58,7 +58,7 @@ Der Abstand zweier Formen ist der Hausdorff-Abstand ihrer Oberflächen, geschät
 |---|---|---|
 | Body | ein freigegebenes früheres Ergebnis oder ein Teil, das anders gebaut wurde (z. B. derselbe Quader aus einem Extrude und aus einem Boolean) | `SHAPE_DISTANCE` |
 | Analytisch | Volumen, Fläche und Schwerpunkt, die sich ausrechnen lassen, z. B. bei Quader, Zylinder, Kugel und Torus | über das Volumen wie oben |
-| Netz | das Netz des Originals eines Teils der [Library](#library) | `MESH_VERTEX_DISTANCE` und `MESH_SURFACE_DISTANCE`, siehe unten |
+| B-Rep eines anderen Kernels | das STEP eines Teils der [Library](#library), importiert | über Volumen, Fläche und Schwerpunkt wie oben, siehe [Vergleich mit der Referenzform](#vergleich-mit-der-referenzform) |
 
 Neben dem Abstand werden Kennzahlen verglichen, die nicht von der Zerlegung abhängen: Anzahl der Bodies, Shells und Löcher (Genus), Solid oder Sheet, Volumen, Oberfläche, Schwerpunkt und Bounding Box.
 
@@ -211,22 +211,28 @@ Regeln:
 
 ## Library
 
-Die Library besteht aus echten Teilen mit ihrer Feature-Historie, nicht aus importierten Bodies: Jedes Teil wird vom Kernel aus seinen Features gebaut. Die Teile liegen nicht im Repository. Im Repository liegt ein [Manifest](#manifest) mit der Quelle; die Suite lädt die Teile herunter, baut sie und schreibt die Ergebnisse als Snapshots ins Repository.
+Die Library besteht aus echten Teilen mit ihrer Feature-Historie, nicht aus importierten Bodies: Jedes Teil wird vom Kernel aus seinen Features gebaut und mit der Form verglichen, die ein anderer Kernel aus denselben Features gebaut hat. Die Teile liegen nicht im Repository. Im Repository liegen ein [Manifest](#manifest) mit der Quelle und die Ergebnisse; die Suite liest die Teile aus den Archiven des Datensatzes in einem Verzeichnis des Entwicklers.
 
 ### Quelle: CADFS
 
-Die Teile stammen aus CADFS (CVPR 2026): etwa 450.000 Teile aus der öffentlichen Bibliothek von Onshape, nach Entfernen von Duplikaten 382.609, jedes als ausführbares FeatureScript-Programm. Die Programme wurden in Onshape neu ausgeführt und mit dem Original verglichen; Programme, die das Original nicht nachbauen, sind verworfen. Jedes Teil der Library ist also eines, das ein Kernel aus genau diesen Features nachweislich baut.
+Die Teile stammen aus CADFS (CVPR 2026): etwa 450.000 Teile aus der öffentlichen Bibliothek von Onshape, nach Entfernen von Duplikaten 382.609, jedes als ausführbares FeatureScript-Programm. Zu jedem Programm gibt es das STEP, das Onshape nach dem Ausführen genau dieses Programms exportiert hat. Ein Kernel hat also aus genau diesen Features nachweislich diese Form gebaut.
 
 | | |
 |---|---|
 | Ort | Hugging Face, Datensatz `VladPyatov/CADFS`, Code unter `github.com/VladPyatov/CADFS` |
 | Operationen | Sketch, Extrude, Revolve, Sweep, Loft, Construction Plane, Fillet, Chamfer, Shell, Hole, Boolean (Union, Subtract, Intersect), Delete Body, Circular Pattern, Mirror, Transform |
-| Was wir verwenden | das FeatureScript in voller Genauigkeit (nicht die auf zwei Stellen gerundete Fassung), die Liste ohne Duplikate (`unique_models.json`) und das STL des Originals aus `raw/` als Referenzform. STEP wird nicht verwendet. |
+| Was wir verwenden | das FeatureScript in voller Genauigkeit (`dataset/featurescript_fp.zip`, nicht die auf zwei Stellen gerundete Fassung), die Liste ohne Duplikate (`misc/unique_models.json`) und das STEP aus `dataset/step.zip` als Referenzform |
+| Was wir nicht verwenden | das STL und das STEP des Originals aus `raw/`: Sie zeigen das Teil, aus dem das Programm gewonnen wurde, nicht das, was das Programm baut. Bei 19 % der eindeutigen Teile (8 % der heute baubaren) unterscheiden sich beide in der Anzahl der Bodies, Faces, Edges oder Vertices, oft grob (z. B. 52 gegen 4 Bodies). Ebenso wenig die Frames der Sketches aus `raw/sketch_raw.zip`, siehe [Übersetzung](#ubersetzung). |
 | Testsätze im Datensatz | CADFS 9.347 Teile, DeepCAD 7.278, CADParser 6.764 |
-| Größe | 90,5 GB, in Chunks im Layout des ABC-Datensatzes (`{modality}/{chunk_id}/{model_id}.{ext}`) |
+| Größe | 90,5 GB für den ganzen Datensatz, davon liest die Library 8,2 GB (Programme 0,8 GB, STEP 7,4 GB). Eine Datei pro Art von Daten, darin die Chunks im Layout des ABC-Datensatzes (`{modality}/{chunk_id}/{model_id}.{ext}`). |
+| Einheiten | Die Programme sind in mm, die STEP-Dateien in m; der [Import](austausch.md) rechnet um. |
 | Lizenz | CC BY 4.0, auch kommerziell nutzbar mit Namensnennung. Das Urheberrecht an den einzelnen Modellen liegt bei ihren Erstellern (Nutzungsbedingungen von Onshape, Abschnitt 1.g.ii, wie beim ABC-Datensatz, aus dem CADFS stammt). Die Teile werden nur für Tests verwendet und nicht weitergegeben; ins Repository kommen nur unsere Ergebnisse. |
 
 Zu zitieren ist das Paper „CADFS: A Big CAD Program Dataset and Framework for Computer-Aided Design with Large Language Models“ (Pyatov et al., CVPR 2026).
+
+Das STEP gehört zum Programm in voller Genauigkeit, wo Onshape es ausführen konnte, sonst zur gerundeten Fassung (README des Datensatzes). An den Koordinaten der Vertices gemessen kam es bei 181 von 181 entscheidbaren Teilen einer Stichprobe aus dem Programm in voller Genauigkeit; der Rückfall ist also selten. Weicht ein Teil um mehr als die Rundung ab, unterscheidet ein Vergleich mit der gerundeten Fassung die beiden Fälle.
+
+Abdeckung, gemessen über alle eindeutigen Programme: Mit Sketch und Extrude (Blind, Symmetric, Two Sides, Up To Vertex), die der Kernel hat, sind 41 % der Teile baubar. Die Operation, die als nächste die meisten Teile hinzunimmt, ist der Reihe nach Fillet (49,5 %), Revolve (54,8 %), Chamfer (59,7 %), Extrude Through All (64,9 %), Hole (69,0 %), Fit Spline, Text, Shell, Construction Plane (81,7 %). Der [Bericht](#bericht) führt diese Reihenfolge bei jedem Lauf fort.
 
 ### Manifest
 
@@ -234,18 +240,20 @@ Zu zitieren ist das Paper „CADFS: A Big CAD Program Dataset and Framework for 
 class LibraryManifest
   String dataset               # z. B. "VladPyatov/CADFS"
   String revision              # Commit des Datensatzes auf Hugging Face. Fest, damit jeder Lauf dieselben Teile baut.
-  LibraryChunk chunks[]
+  LibraryFile programs         # Archiv der Programme in voller Genauigkeit
+  LibraryFile references       # Archiv der STEP, die Onshape aus den Programmen exportiert hat
+  LibraryFile unique           # Liste der Teile ohne Duplikate
 end
 
-class LibraryChunk
-  String id                    # chunk_id des Datensatzes
-  String programs              # Pfad des Archivs mit dem FeatureScript im Datensatz
-  String meshes                # Pfad des Archivs mit den STL des Originals
-  String checksum              # Prüfsumme beider Archive, nach dem Herunterladen geprüft
+class LibraryFile
+  String path                  # Pfad im Datensatz
+  String sha256                # Prüfsumme, mit `pm-testing library verify` geprüft
 end
 ```
 
-Die Archive werden in ein lokales Verzeichnis außerhalb des Repositorys geladen und dort behalten. Ein Wechsel der `revision` ist eine eigene Änderung mit eigener Freigabe, weil er die Teile ändert.
+Das Manifest liegt in `kernel/library/manifest.toml`. Die Archive werden einmal heruntergeladen (`pm-testing library fetch` ruft `hf download` mit Revision und Dateien des Manifests auf und prüft danach die Prüfsummen; zusammen 8,2 GB, der ganze Datensatz hat 90,5 GB) und dort behalten; gelesen wird direkt aus den ZIP-Archiven, ohne sie zu entpacken. Ein Wechsel der `revision` ist eine eigene Änderung mit eigener Freigabe, weil er die Teile ändert.
+
+Warum Dateien statt Chunks: Der Datensatz hat ein Archiv pro Art von Daten, nicht eines pro Chunk. Die Chunks sind Verzeichnisse in den Archiven; die Ergebnisse werden weiterhin pro Chunk geschrieben.
 
 ### Übersetzung
 
@@ -253,65 +261,98 @@ FeatureScript ist die Sprache von Onshape, nicht unsere. Ein Übersetzer im Modu
 
 ```
 class FeatureScriptTranslator
-  def translate(String program) -> Result<Part, TranslationError>
-    # Liest das Programm, legt für jede Operation das entsprechende Feature an und übersetzt die Abfragen (makeQuery)
-    # in Referenzen. Einheiten sind in CADFS auf mm vereinheitlicht und passen zum Kernel (siehe Globale Genauigkeit).
+  def translate(String program, Shared<BugSink> sink) -> Result<Translation, TranslationError>
+    # Liest das Programm (die Operationen im Rumpf der Feature-Funktion, Variablen durch ihren Wert ersetzt), legt für
+    # jede Operation das entsprechende Feature an, löst seine Abfragen im Zustand davor auf und regeneriert es.
+    # Hört beim ersten Feature auf, das scheitert.
   end
 end
 
+class Translation
+  Part part
+  Result<(), FeatureFailure> result    # Wie die letzte Regenerierung endete
+end
+
 enum TranslationError
-  Unsupported(String operation)    # Operation oder Option, die der Kernel noch nicht hat, z. B. "loft"
+  Unsupported(String what)         # Operation, Option oder Entity, die der Kernel noch nicht hat, z. B. "fillet"
   Query(String detail)             # Eine Abfrage lässt sich nicht auf eine Referenz abbilden
   Syntax(String detail)            # Das Programm ist nicht lesbar
 end
 ```
 
-Der schwierige Teil sind die Abfragen. Eine Abfrage in CADFS nennt ein Objekt über die ID der Operation, die es erzeugt hat, die Art der Abfrage, die Art des Objekts und Daten zur Unterscheidung. Der Übersetzer bildet sie auf [Referenzen](naming.md#referenzen) mit unseren Namen ab, indem er das Teil Feature für Feature baut und die Abfrage im Zustand vor dem Feature auflöst: Er sucht mit `State.candidates` die Objekte, die das genannte Feature erzeugt hat, und wählt mit den Daten zur Unterscheidung (z. B. einer Lage oder einer Nachbarschaft) das passende aus.
+Die Programme sind einfach gebaut: Sketches bestehen aus Entities mit expliziten Koordinaten, ohne Constraints (Line, Arc über Start, einen Punkt darauf und Ende, Circle, Ellipse, Point). Der Übersetzer legt gemeinsame Endpunkte als einen Punkt an und rechnet beim Arc den Mittelpunkt und die Mitte des Bogens aus, die der Sketch des Kernels erwartet.
 
-Ein Teil, das eine Operation braucht, die der Kernel noch nicht hat, zählt als **nicht unterstützt**, nicht als gescheitert. So wächst die Library mit dem Kernel: Mit jedem neuen Feature werden Teile unterstützt, die vorher übersprungen wurden.
+**Abfragen werden strukturell übersetzt, nicht über die Lage.** Eine Abfrage in CADFS nennt ein Objekt über die Operation, die es erzeugt hat, die Art der Abfrage und die Entities, aus denen es entstand; das ist dieselbe Information, die unsere [Namen](naming.md#namen) tragen:
+
+| Abfrage im Programm | Objekt im Kernel | Anteil der baubaren Teile |
+|---|---|---|
+| `qCreatedBy(makeId("Top.planeOp"))`, ebenso Front, Right | die Basisebene | |
+| `IMPRINT` Face mit begrenzenden Edges von Entities und einem Vorzeichen ±1 | die Region, die von diesen Entities auf der Seite begrenzt wird (+1: links in Richtung der Entity) | 65 % |
+| `CAP_FACE` eines Extrude mit `isStart` | `Start` oder `End` des Extrude, dessen Regions von den Entities begrenzt sind | 23 % |
+| `SWEPT_FACE` eines Extrude aus einer Entity | `Side` des Extrude aus der Entity | 12 % |
+| `qSketchRegion(sketch, filterInnerLoops)` | alle Regions des Sketches; mit dem Filter ohne die, die in einem Loch einer anderen liegen | 11 % |
+| `COPY`, `MERGE`, `SPLIT` eines Boolean | als Ebene eines Sketches: das Face, aus dem es hervorgeht (es liegt in derselben Ebene) | 1–3 % |
+
+Nennt eine Abfrage ein Stück einer Entity über den Schnittpunkt mit einer anderen (`INTERSECT`), muss die Region auch an diese andere Entity grenzen; an einem Kreuzungspunkt liegt jede Region an beiden.
+
+Weitere Semantik von Onshape, die der Übersetzer nachbildet: Ein Extrude mit `ADD`, `REMOVE` oder `INTERSECT` ohne Angabe wirkt auf alle Bodies (`ADD` ohne Bodies legt einen neuen an). `offsetDistance` wirkt nur mit `hasOffset`. Eine negative Tiefe kehrt die Richtung um; die zweite Richtung ist der ersten entgegengesetzt, außer `secondDirectionOppositeDirection` ist falsch.
+
+**Frame eines Sketches auf einem Face.** Der Übersetzer übernimmt die Koordinaten des Programms unverändert und den Frame, den der Kernel aus dem Face bildet. Gemessen an den Frames, die der Datensatz zu den Sketches speichert (`sketch_raw`), stimmt die Regel des Kernels bei 309.290 von 309.901 Sketches der baubaren Teile (99,8 %); die übrigen liegen auf geneigten Ebenen. Deren Teile zeigt der Vergleich mit der Referenz als falsch. Verworfen: die gespeicherten Frames zu lesen. Der Datensatz speichert sie unter den ursprünglichen Namen der Features, die die Programme nicht mehr tragen, und eine Zuordnung über die Koordinaten ist bei 8 % der Sketches mehrdeutig.
+
+Ein Teil, das eine Operation, Option oder Entity braucht, die der Kernel noch nicht hat, zählt als **nicht unterstützt**, nicht als gescheitert. So wächst die Library mit dem Kernel: Mit jedem neuen Feature werden Teile unterstützt, die vorher übersprungen wurden. Ebenso nicht unterstützt ist eine Region, die Onshape mit den Edges des Face schließt, auf dem ein Sketch liegt: Die Regions unseres Sketches werden nur von seinen eigenen Entities begrenzt.
 
 ### Ergebnis eines Teils
 
 | Ergebnis | Bedeutung |
 |---|---|
-| `Unsupported` | Der Übersetzer kennt eine Operation nicht. Zählt nicht in die Quote der gebauten Teile. |
+| `Unsupported` | Der Übersetzer kennt eine Operation, Option oder Entity nicht. Zählt nicht in die Quote der gebauten Teile. |
 | `TranslationFailed` | Der Übersetzer kennt alle Operationen, scheitert aber an einer Abfrage oder am Programm. Ein Fehler des Übersetzers oder des Naming. |
 | `FeatureFailed` | Ein Feature schlägt fehl. Weil das Teil in Onshape baut, ist das bei einem gültigen Teil ein Fehler des Kernels, außer der Kernel lehnt bewusst etwas ab, was der andere Kernel zulässt. |
 | `Bug` | Ein Bug im Kernel, mit Reproduktionsdatei |
-| `Timeout` | Ein Feature braucht länger als `FEATURE_TIMEOUT` |
-| `Crash` | Der Prozess endet ohne Ergebnis, z. B. durch einen Stack Overflow |
+| `Invalid` | Gebaut, aber ein Body besteht die volle Prüfung nicht oder lässt sich nicht messen |
+| `ReferenceFailed` | Gebaut und gültig, aber das STEP lässt sich nicht lesen oder messen; das Teil kann nicht beurteilt werden |
+| `Timeout` | Das Teil braucht länger als `FEATURE_TIMEOUT` pro Operation |
+| `Crash` | Der Prozess endet ohne Ergebnis, z. B. durch einen Stack Overflow, oder der Bau gerät außerhalb der Grenze eines Features in eine Panic |
 | `Built` | gebaut und gültig, aber zu weit von der Referenzform entfernt |
-| `Correct` | gebaut, gültig und innerhalb der Abstände zur Referenzform |
+| `Correct` | gebaut, gültig und innerhalb der Toleranzen der Referenzform |
 
-Jedes Teil läuft in einem eigenen Prozess, damit ein Absturz oder ein Teil, das hängt, nur dieses Teil betrifft. Ein Prozess wird nach `FEATURE_TIMEOUT` pro Feature beendet.
+Die Teile laufen in Worker-Prozessen: Der Elternprozess gibt einem Worker ein Teil nach dem anderen und wartet auf das Ergebnis. Antwortet ein Worker nicht innerhalb von `FEATURE_TIMEOUT` mal der Anzahl der Operationen (plus einmal für die Referenz), wird er beendet und das Teil zählt als `Timeout`; endet er ohne Ergebnis, als `Crash`. Das nächste Teil bekommt einen neuen Worker. Warum Worker statt eines Prozesses pro Teil: Das Öffnen der Archive kostet mehr als die meisten Teile. Warum ein Budget pro Teil statt pro Feature: Nur der Worker weiß, wann ein Feature beginnt. Beides erhält, wofür die Regel da ist: Ein Teil kann keine anderen mitreißen, und ein hängendes Teil wird beendet.
 
-### Vergleich mit dem Netz des Originals
+### Vergleich mit der Referenzform
 
-Das STL des Originals ist eine Tessellierung mit unbekannter Sehnenabweichung, in 32-Bit-Gleitkommazahlen gespeichert. Seine Punkte liegen auf der wahren Oberfläche (bis auf die Rundung auf 32 Bit), seine Dreiecke nur bis auf die Sehnenabweichung. Deshalb wird in beide Richtungen mit verschiedenen Schranken geprüft:
+Die Referenz ist das STEP, das Onshape aus demselben Programm gebaut hat. Der [Import](austausch.md) liest es als Bodies in eine eigene World; sie müssen die volle Prüfung bestehen. Verglichen wird mit den Werkzeugen der Part-Tests:
 
-- **Punkte des Netzes auf unserem Body:** Jeder Punkt des Netzes wird auf unseren Body projiziert, der Abstand ist höchstens `MESH_VERTEX_DISTANCE`. Das findet Geometrie, die bei uns fehlt oder falsch liegt.
-- **Unsere Stichproben auf dem Netz:** Jede Stichprobe unseres Bodys liegt höchstens `MESH_SURFACE_DISTANCE` vom nächsten Dreieck des Netzes entfernt. Das findet Geometrie, die bei uns zu viel ist.
-- **Volumen,** falls das Netz geschlossen ist: |V − V_Netz| ≤ A · `MESH_SURFACE_DISTANCE`.
+1. **Anzahl:** gleich viele Solids, und keine Sheets.
+2. **Pro Solid der Referenz,** gepaart mit unserem Solid mit dem nächsten Schwerpunkt: Volumen, Fläche und Schwerpunkt der Referenz als Erwartungen an unser Solid, mit den Toleranzen der [Part-Tests](#part-tests) (|V − V_ref| ≤ A · `SHAPE_DISTANCE` + 2 · Ziel der Quadratur, die Fläche relativ mit `AREA_TOLERANCE`, der Schwerpunkt mit 2 · A · `SHAPE_DISTANCE` · D / V).
 
-Hat ein Teil mehrere Bodies, wird die Vereinigung ihrer Oberflächen mit dem ganzen Netz verglichen.
+Der Abstand der Oberflächen ([Vergleich mit einer Referenzform](#vergleich-mit-einer-referenzform)) kommt hinzu, sobald die [Auswertung](auswertung.md#abstande) den Abstand eines Punkts von einem Body hat. Bis dahin entgeht dem Vergleich eine Abweichung, die Volumen, Fläche und Schwerpunkt erhält, z. B. eine gespiegelte Bohrung in einem symmetrischen Teil.
+
+Warum das STEP und nicht das Netz des Originals: Das STL des Originals zeigt bei 8 % der baubaren Teile ein anderes Teil als das Programm (siehe [Quelle](#quelle-cadfs)), es ist nur bis auf eine unbekannte Sehnenabweichung genau, und es braucht eigene Toleranzen. Das STEP ist exakt, gehört zum Programm, und der Vergleich verwendet dieselben Prüfungen wie die Part-Tests. Der Import testet sich dabei an jedem Teil mit.
 
 ### Bericht
 
-Nach jedem Lauf entsteht ein Bericht. Er wird mit den Snapshots ins Repository geschrieben, eine Zeile pro Lauf in einer fortlaufenden Übersicht, damit der Verlauf sichtbar bleibt:
+Nach jedem Lauf entstehen die Ergebnisse pro Chunk (`kernel/library/results/<chunk>.json`, eine Zeile pro Teil, sortiert nach der ID) und der Bericht (`kernel/library/report.md`). Sie werden mit dem Code ins Repository geschrieben; der Verlauf ist die Historie des Repositorys. Der Bericht enthält:
 
 - Anzahl der Teile je Ergebnis und die Quote `Correct` unter den unterstützten Teilen,
-- **Regressionen:** Teile, die im letzten Snapshot `Correct` waren und es nicht mehr sind; **Verbesserungen:** umgekehrt,
-- die häufigsten Gründe für `Unsupported`, nach Anzahl der Teile. Das ist die Reihenfolge, in der neue Features den meisten Teilen helfen.
-- die häufigsten `FeatureError` und `BugKind`, nach Anzahl der Teile,
-- die Teile mit dem größten Zuwachs an Zeit und an Zählern.
+- **Regressionen:** Teile, die in den Ergebnissen vorher `Correct` waren und es nicht mehr sind; **Verbesserungen:** umgekehrt,
+- die häufigsten Gründe je Ergebnis, nach Anzahl der Teile, mit einem Beispiel. Die Gründe für `Unsupported` sind die Reihenfolge, in der neue Features den meisten Teilen helfen; die für `FeatureFailed` und `Bug` nennen Feature und Code des Fehlers.
+- die langsamsten Teile.
 
-Regressionen verhindern keinen Merge, weil die Library nachts läuft. Jede Regression wird untersucht und als Part-Test übernommen.
+Regressionen verhindern keinen Merge, weil die Library nachts läuft. Jede Regression wird untersucht und als Part-Test übernommen. Die Ergebnisse der Library sind keine Snapshots mit Freigabe: Jeder Lauf schreibt sie, und der Diff im Repository zeigt, was sich geändert hat.
+
+```
+pm-testing library fetch --data <Verzeichnis>                      # Archive herunterladen und prüfen
+pm-testing library verify --data <Verzeichnis>                     # Prüfsummen der Archive
+pm-testing library run --data <Verzeichnis> [--limit <n> | --unlimited] [--jobs <n>] [--out <Verzeichnis>] [<id>…]
+```
+
+Ohne Angabe baut `run` höchstens `DEFAULT_LIMIT` Teile (5000), gleichmäßig über die sortierten IDs verteilt: Sie zeigen jedes häufige Ergebnis in etwa 20 Sekunden auf 16 Kernen. Alle Teile brauchen weit über eine Stunde und nur mit `--unlimited`, das davor warnt. Verworfen: alle Teile als Vorgabe, weil ein versehentlicher Aufruf den Rechner über eine Stunde belegt.
 
 ## Snapshot
 
 ```
 class Snapshot
-  String test                  # PartTest.name, bzw. die ID des Teils in der Library
+  String test                  # PartTest.name
   TestOutcome outcome
   u64 hash                     # Über den Zustand nach compact im eigenen Dateiformat, siehe Snapshot und Freigabe
   BodySnapshot bodies[]        # In der Reihenfolge des Zustands
@@ -340,21 +381,16 @@ enum TestOutcome
   Bug(usize feature, BugKind kind)
   Timeout(usize feature)
   Crash
-  Unsupported(String operation)
-  TranslationFailed(String reason)
-  Correct                                # Nur Library: Built und innerhalb der Abstände zur Referenzform
 end
 
 enum Verdict
   Unchanged                    # Hash gleich
   Changed                      # Hash anders, alle Prüfungen bestanden
-  Improved                     # Nur Library: vorher nicht Correct, jetzt Correct
-  Regressed                    # Nur Library: vorher Correct, jetzt nicht
   Failed(TestFailure failures[])
 end
 ```
 
-Snapshots werden als Text gespeichert, eine Datei pro Part-Test und eine pro Chunk der Library mit einer Zeile pro Teil, sortiert nach der ID des Teils. So zeigt der Diff eines Commits genau die Teile, die sich geändert haben. Zahlen werden mit allen Stellen geschrieben, die eine `f64` braucht, um bitgenau zurückgelesen zu werden.
+Snapshots werden als Text gespeichert, eine Datei pro Part-Test. So zeigt der Diff eines Commits genau die Tests, die sich geändert haben. Die Library hat keine Snapshots, sondern ihre Ergebnisse (siehe [Bericht](#bericht)). Zahlen werden mit allen Stellen geschrieben, die eine `f64` braucht, um bitgenau zurückgelesen zu werden.
 
 ```
 class TestRunner
@@ -367,8 +403,8 @@ class TestRunner
     # wenn alle Prüfungen bestanden sind, damit der erste Snapshot über die Freigabe entsteht.
   end
 
-  def approve!(TestResult results[], bool regressions)
-    # Schreibt die Snapshots aller Ergebnisse mit Verdict Changed oder Improved, mit regressions auch Regressed.
+  def approve!(TestResult results[])
+    # Schreibt die Snapshots aller Ergebnisse mit Verdict Changed.
     # Failed wird nie freigegeben: Ist eine harte Erwartung falsch, wird der Test geändert, nicht der Snapshot.
   end
 end
@@ -381,8 +417,6 @@ class TestResult
   TraceRecord traces[]         # Trace pro Feature auf der Stufe Spans, bei Failed auf der Stufe Full (siehe Trace)
 end
 ```
-
-Ein Teil der Library mit `Regressed` wird nur mit `regressions` freigegeben, wenn der Entwickler entschieden hat, dass das neue Ergebnis bis auf Weiteres hingenommen wird (z. B. weil ein Feature bewusst strenger prüft als der andere Kernel). Ohne Freigabe bleibt es im Bericht.
 
 ## Performance
 
@@ -417,13 +451,12 @@ Modul: `Testing`. Die Werte sind vorläufig und werden an den ersten Läufen der
 | `UNIT_SUITE_BUDGET` | 60 s | Höchste Laufzeit aller Unit Tests vor einem Commit, auf der Referenzmaschine. Länger wartet niemand vor jedem Commit, ohne die Tests zu überspringen. |
 | `UNIT_TEST_MAX_TIME` | 100 ms | Höchste Laufzeit eines einzelnen Unit Tests. Bei einigen hundert Tests pro Schicht bleibt so die Summe im Budget; was länger braucht, ist ein ganzes Teil und gehört in die Part-Tests. |
 | `PART_SUITE_BUDGET` | 15 min | Höchste Laufzeit der Part-Tests in der CI, damit die Rückmeldung zu einem Push kommt, solange der Entwickler noch an derselben Sache sitzt |
-| `FEATURE_TIMEOUT` | 120 s | Zeit, nach der ein Feature als hängend gilt (`Timeout`). Ein Feature eines echten Teils braucht in einem Kernel Bruchteile einer Sekunde bis wenige Sekunden; das Hundertfache davon ist kein langsamer Fall mehr, sondern eine Schleife, die nicht endet. |
+| `FEATURE_TIMEOUT` | 120 s | Zeit, nach der ein Feature als hängend gilt (`Timeout`); die Library gibt einem Teil diese Zeit pro Operation und einmal für die Referenz. Ein Feature eines echten Teils braucht in einem Kernel Bruchteile einer Sekunde bis wenige Sekunden; das Hundertfache davon ist kein langsamer Fall mehr, sondern eine Schleife, die nicht endet. |
+| `DEFAULT_LIMIT` | 5000 | Höchste Zahl der Teile, die ein Lauf der Library ohne `--unlimited` baut, gleichmäßig verteilt. Zeigt jedes häufige Ergebnis in etwa 20 Sekunden auf 16 Kernen; alle Teile brauchen weit über eine Stunde. |
 | `SHAPE_DISTANCE` | 2 · `MAX_LOCAL_TOL` = 2 · 10⁻³ mm | Höchster Abstand zweier Formen, die gleich sein sollen. Jede der beiden darf bis zur Obergrenze der lokalen Toleranzen von der idealen Form abweichen, in entgegengesetzte Richtungen also zusammen das Doppelte (siehe [Obergrenze](toleranzen.md#obergrenze)) |
 | `SHAPE_SAMPLE_QUALITY` | `chord` = `SHAPE_DISTANCE`, `angle` wie in der Anzeige | Qualität der Tessellierung für die Stichproben des Formvergleichs. Eine Abweichung, die schmaler ist als der Abstand der Stichproben, wird nicht gefunden; mit `chord` in der Größe des erlaubten Abstands verfälscht das Netz selbst den Vergleich nicht. |
 | `MASS_TARGET` | 10⁻⁹ · Volumen der Bounding Box | Genauigkeit, mit der Tests `mass_properties` und `area` aufrufen. Klein gegen A · `SHAPE_DISTANCE`, damit die Quadratur die Toleranz des Volumens nicht merklich verbraucht. |
 | `AREA_TOLERANCE` | offen, relativ | Erlaubte relative Abweichung der Oberfläche. Verschiebt sich eine Surface um d, ändert sich ihre Fläche um etwa 2 · H · d pro Flächeneinheit, mit H der mittleren Krümmung; kleine Radien (z. B. Blends) machen das groß. Der Wert hängt deshalb von `SHAPE_DISTANCE` und den kleinsten Radien typischer Teile ab und wird an den Part-Tests festgelegt. Untergrenze ist ein Vielfaches von `MASS_TARGET` relativ, damit die Quadratur nicht zählt. |
-| `MESH_VERTEX_DISTANCE` | 10⁻⁶ · Diagonale der Bounding Box, mindestens `SHAPE_DISTANCE` | Höchster Abstand eines Punkts des Netzes der Library von unserem Body. Die Punkte liegen auf der wahren Oberfläche bis auf die Rundung auf 32 Bit (relativ etwa 6 · 10⁻⁸) und die Toleranzen des anderen Kernels. |
-| `MESH_SURFACE_DISTANCE` | 10⁻³ · Diagonale der Bounding Box | Höchster Abstand einer Stichprobe unseres Bodys vom Netz der Library. Muss über der Sehnenabweichung des Netzes liegen, die der Datensatz nicht angibt; der Wert wird an den ersten Läufen gemessen. |
 | `SWEEP_STEPS` | 20 | Anzahl der Werte eines Parameter Sweeps ohne eigene Angabe. Genug, um Flackern zwischen zwei Werten zu sehen, und wenige genug für die Part-Tests. |
 | `SWEEP_JUMP_FACTOR` | 10 | Ein Schritt im Volumen, der so viel größer ist als der Median der Schritte, gilt als Sprung. Bei einer glatten Funktion und gleichen Schritten im Parameter ändern sich benachbarte Schritte im Volumen wenig; der Faktor lässt starke Krümmung zu, aber keine Unstetigkeit. |
 | `PERF_RUNS` | 5 | Anzahl der Messungen pro Teil auf der Referenzmaschine. Ungerade für einen eindeutigen Median; der Median von 5 ist unempfindlich gegen zwei Ausreißer. |
@@ -442,7 +475,8 @@ Modul: `Testing`. Die Werte sind vorläufig und werden an den ersten Läufen der
 | Jede Änderung des Hashes wird gemeldet; was alle Prüfungen besteht, wird gesammelt freigegeben. `Failed` wird nie freigegeben. | Part, Library |
 | Toleranzen für Volumen und Fläche werden aus dem erlaubten Abstand der Formen abgeleitet, nicht frei gewählt | alle Vergleiche |
 | Jeder behobene Bug wird über seine Reproduktionsdatei zum Part-Test, ebenso jede untersuchte Regression der Library | Part |
-| Die Library ist CADFS: echte Teile mit Feature-Historie, gebaut aus FeatureScript, verglichen mit dem STL des Originals. Die Teile liegen nicht im Repository, die Ergebnisse schon. | Library |
+| Die Library ist CADFS: echte Teile mit Feature-Historie, gebaut aus FeatureScript, verglichen mit dem STEP, das Onshape aus demselben Programm gebaut hat. Die Teile liegen nicht im Repository, die Ergebnisse schon. | Library |
+| Abfragen werden strukturell in Referenzen übersetzt, nicht über die Lage; Sketches auf Faces übernehmen den Frame des Kernels | Library |
 | Teile mit Operationen, die der Kernel noch nicht hat, sind nicht unterstützt, nicht gescheitert | Library |
 | Die Zeit auf der Referenzmaschine urteilt, andere Maschinen warnen über den Umrechnungsfaktor. Zähler laufen überall mit und erklären. | Performance |
 
@@ -450,7 +484,9 @@ Modul: `Testing`. Die Werte sind vorläufig und werden an den ersten Läufen der
 
 - Welche Maschine die Referenzmaschine wird, und ob die Library darauf jede Nacht vollständig läuft oder nachts ein fester Teil und am Wochenende alles.
 - Wie viel Zeit die Library braucht. Bei etwa einer Sekunde pro Teil sind es für 382.609 Teile rund 100 Stunden auf einem Kern, also einige Stunden auf einer Maschine mit vielen Kernen.
-- Wie weit der Übersetzer die Abfragen von CADFS abbilden kann, ohne die Semantik von Onshape nachzubauen. Das zeigt sich erst am Code.
-- In welcher Einheit die STL des Datensatzes vorliegen (sie stammen aus den STEP des ABC-Datensatzes); vor dem Vergleich muss die Einheit zum FeatureScript passen.
+- Wie viel Zeit die Library braucht: Ein Lauf über 5.000 Teile zeigt die Zeit pro Teil (siehe Bericht); hochgerechnet auf alle Teile.
+- Das Vorzeichen der Edges einer `IMPRINT`-Abfrage: Bei etwa 2 % der Abfragen nennt +1 die rechte statt der linken Seite der Entity, ohne dass das Programm einen Unterschied zeigt. Diese Abfragen scheitern bis auf Weiteres.
+- Mehrdeutige Regions: Nennt eine `IMPRINT`-Abfrage ein Stück einer Entity über einen von mehreren Schnittpunkten (`OD`), passen bei etwa 2 % mehrere Regions. Die Reihenfolge der Schnittpunkte von Onshape müsste nachgebildet werden.
+- Regions, die Onshape mit den Edges des Face schließt, auf dem ein Sketch liegt: Ob der Sketch des Kernels das auch können soll (Derivation der Edges des Face) oder der Übersetzer die Edges als Entities ergänzt.
 - Ob das eigene Dateiformat (offen, siehe [Offene Fragen im Schichtenmodell](schichtenmodell.md#offene-fragen)) auch für die Referenzen der Part-Tests (`Expectation.Shape`) taugt oder ob dafür ein eigenes, kleineres Format gebraucht wird.
 - Die Abstände zwischen Bodies sind in der [Auswertung](auswertung.md#abstande) erst skizziert; `ShapeCheck.distance` braucht den Abstand eines Punkts von einem Body.

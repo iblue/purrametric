@@ -33,7 +33,7 @@ use pm_numerics::{
     Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, atan2, is_finite_range, sqrt,
 };
 
-use crate::create::{lies_in_plane, on_plane};
+use crate::create::in_plane;
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
@@ -587,12 +587,6 @@ fn conic_frame(curve: &Curve) -> Option<&Frame> {
         Curve::Circle(c) => Some(c.frame()),
         Curve::Ellipse(e) => Some(e.frame()),
     }
-}
-
-/// The curve in the parameter plane of `plane` if it lies in the plane within the resolutions the exact conversion
-/// needs; empty otherwise.
-fn in_plane(curve: &Curve, plane: &Plane) -> Option<PCurve> {
-    lies_in_plane(curve, plane).then(|| on_plane(curve, plane))
 }
 
 #[cfg(test)]

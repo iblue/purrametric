@@ -9,7 +9,7 @@
 
 [crates]
 testing = [
-  "api", "protocol", "features", "analysis", "topology", "numerics", "trace", "arena",
+  "api", "protocol", "features", "exchange", "analysis", "topology", "sketch", "numerics", "naming", "trace", "arena",
 ]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
@@ -22,6 +22,7 @@ features = [
   "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "geometric-algorithms",
   "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
+exchange = ["operations", "analysis", "topology", "geometry", "numerics", "naming"]
 operations = [
   "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics",
   "naming", "errors", "trace", "cache", "arena",

@@ -594,6 +594,58 @@ fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
     );
 }
 
+#[test]
+fn the_deviation_of_an_edge_is_the_largest_of_its_lanes_and_that_of_a_vertex_of_its_curve_ends() {
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, 2.0, 3.0);
+    let edges: Vec<_> = world.body(body).edges().map(|e| e.id()).collect();
+    for &e in &edges {
+        assert!(world.edge(e).deviation() < 1e-12, "the exact cylinder has no deviation");
+    }
+    let mut lifted = World::new();
+    let shell = sheet(&mut lifted, 6);
+    let ring = lifted.add_edge(
+        Curve::Circle(Circle::new(frame(0.0), 1.0)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, 1e-3), Vec2::new(1.0, 0.0))),
+    }];
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), 1.0));
+    lifted.add_face(
+        shell,
+        cylinder,
+        Facing::Outward,
+        name(15),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    assert!((lifted.edge(ring).deviation() - 1e-3).abs() < 1e-12);
+    let mut moved = World::new();
+    let start = moved.add_vertex(Vec3::new(2e-4, 0.0, 0.0), None, None);
+    let end = moved.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None);
+    moved.add_edge(
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+        0.0,
+        1.0,
+        Some(start),
+        Some(end),
+        None,
+        None,
+    );
+    assert!((moved.vertex(start).deviation() - 2e-4).abs() < 1e-15);
+    assert_eq!(moved.vertex(end).deviation(), 0.0);
+    let lonely = moved.add_vertex(Vec3::new(5.0, 0.0, 0.0), None, None);
+    assert_eq!(moved.vertex(lonely).deviation(), 0.0);
+}
+
 /// The shapes a value draws at the quality of the tests.
 fn drawn(value: &dyn TraceValue) -> Vec<DrawnShape> {
     RenderedValue::of(value, quality().chord(), quality().angle()).shapes

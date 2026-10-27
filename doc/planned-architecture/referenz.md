@@ -54,7 +54,7 @@ Die Größen gelten für 64 Bit mit einem Layout wie in Rust: Felder auf ihre Au
 
 Modul `Testing`: Test-Werkzeug über dem Kernel, verwendet alles darunter.
 
-[BodySnapshot](#bodysnapshot) · [Expectation](#expectation) · [FeatureScriptTranslator](#featurescripttranslator) · [LibraryChunk](#librarychunk) · [LibraryManifest](#librarymanifest) · [ParameterSweep](#parametersweep) · [PartSource](#partsource) · [PartTest](#parttest) · [ShapeCheck](#shapecheck) · [Snapshot](#snapshot) · [SweepResult](#sweepresult) · [TestFailure](#testfailure) · [TestOutcome](#testoutcome) · [TestResult](#testresult) · [TestRunner](#testrunner) · [TranslationError](#translationerror) · [Verdict](#verdict)
+[BodySnapshot](#bodysnapshot) · [Expectation](#expectation) · [FeatureScriptTranslator](#featurescripttranslator) · [LibraryFile](#libraryfile) · [LibraryManifest](#librarymanifest) · [ParameterSweep](#parametersweep) · [PartSource](#partsource) · [PartTest](#parttest) · [ShapeCheck](#shapecheck) · [Snapshot](#snapshot) · [SweepResult](#sweepresult) · [TestFailure](#testfailure) · [TestOutcome](#testoutcome) · [TestResult](#testresult) · [TestRunner](#testrunner) · [Translation](#translation) · [TranslationError](#translationerror) · [Verdict](#verdict)
 
 ## BodySnapshot
 
@@ -112,49 +112,50 @@ Keine Attribute.
 ### FeatureScriptTranslator::translate
 
 ```
-def translate(String program) -> Result<Part, TranslationError>
+def translate(String program, Shared<BugSink> sink) -> Result<Translation, TranslationError>
 ```
 
 **Eingabe:**
 
 - `program` (String): Das FeatureScript-Programm in voller Genauigkeit, Einheiten in mm.
+- `sink` (Shared&lt;BugSink&gt;): Wohin das Bauteil seine Bugs meldet.
 
-**Ausgabe:** Result&lt;[Part](#part), [TranslationError](#translationerror)&gt;: Das Bauteil mit den übersetzten Features, oder warum es nicht übersetzbar ist.
+**Ausgabe:** Result&lt;[Translation](#translation), [TranslationError](#translationerror)&gt;: Das Bauteil mit den übersetzten Features und wie seine letzte Regenerierung endete, oder warum das Programm nicht übersetzbar ist.
 
-Liest das Programm und legt für jede Operation das entsprechende Feature an. Die Abfragen (`makeQuery`) nennen ein Objekt über die ID der erzeugenden Operation, die Art der Abfrage, die Art des Objekts und Daten zur Unterscheidung; sie werden auf Referenzen mit unseren Namen abgebildet, indem das Teil Feature für Feature gebaut und die Abfrage im Zustand vor dem Feature aufgelöst wird: [`State::candidates`](#statecandidates) liefert die Objekte, die das genannte Feature erzeugt hat, und die Daten zur Unterscheidung (z. B. Lage oder Nachbarschaft) wählen das passende aus.
+Liest das Programm (die Operationen im Rumpf der Feature-Funktion, Variablen durch ihren Wert ersetzt) und legt für jede Operation das entsprechende Feature an. Die Abfragen werden strukturell auf Referenzen mit unseren Namen abgebildet, im Zustand vor dem Feature: über die erzeugende Operation, die Art der Abfrage und die Entities, aus denen das Objekt entstand. Danach wird das Feature regeneriert, damit das nächste seine Abfragen auflösen kann. Hört beim ersten Feature auf, das scheitert.
 
-Scheitert mit `Unsupported`, wenn eine Operation oder Option fehlt, mit `Query`, wenn eine Abfrage keine Referenz ergibt, und mit `Syntax`, wenn das Programm nicht lesbar ist. Einheiten sind in CADFS auf mm vereinheitlicht und passen zur globalen Genauigkeit des Kernels.
+Scheitert mit `Unsupported`, wenn eine Operation, Option oder Entity fehlt, mit `Query`, wenn eine Abfrage keine Referenz ergibt, und mit `Syntax`, wenn das Programm nicht lesbar ist.
 
-**Ruft auf:** [Part::insert!](#partinsert), [Part::regenerate!](#partregenerate), [State::candidates](#statecandidates), [Reference::new](#referencenew)
+**Ruft auf:** [Part::insert!](#partinsert), [Part::regenerate!](#partregenerate), [Reference::new](#referencenew)
 
-## LibraryChunk
+## LibraryFile
 
-*class* `LibraryChunk` · Modul `Testing` · Quelle: testen.md
+*class* `LibraryFile` · Modul `Testing` · Quelle: testen.md
 
-Ein Chunk des Datensatzes der Library im Layout des ABC-Datensatzes: die Archive mit den FeatureScript-Programmen und mit den STL der Originale. Invariante: Nach dem Herunterladen stimmt die Prüfsumme beider Archive mit `checksum` überein, das prüft die Library-Suite; die Archive bleiben in einem lokalen Verzeichnis außerhalb des Repositorys.
+Eine Datei des Datensatzes der Library. Invariante: Nach dem Herunterladen stimmt die SHA-256 der Datei mit `sha256` überein, das prüft `pm-testing library verify`; die Dateien bleiben in einem lokalen Verzeichnis außerhalb des Repositorys.
 
-**Größe:** 96 B + Text (Heap)
+**Größe:** 48 B + Text (Heap)
 
 | Attribut | Typ | Größe | Wozu |
 |---|---|---|---|
-| `id` | String | 24 B + 1 B pro Byte Text (Heap) | `chunk_id` des Datensatzes, Schlüssel der Snapshot-Datei des Chunks. |
-| `programs` | String | 24 B + 1 B pro Byte Text (Heap) | Pfad des Archivs mit dem FeatureScript im Datensatz. |
-| `meshes` | String | 24 B + 1 B pro Byte Text (Heap) | Pfad des Archivs mit den STL des Originals, der Referenzform. |
-| `checksum` | String | 24 B + 1 B pro Byte Text (Heap) | Prüfsumme beider Archive, nach dem Herunterladen geprüft. |
+| `path` | String | 24 B + 1 B pro Byte Text (Heap) | Pfad im Datensatz. |
+| `sha256` | String | 24 B + 1 B pro Byte Text (Heap) | Prüfsumme der Datei, 64 Hexadezimalziffern. |
 
 ## LibraryManifest
 
 *class* `LibraryManifest` · Modul `Testing` · Quelle: testen.md
 
-Das Manifest der Library im Repository: welcher Datensatz in welcher festen Revision und welche Chunks die Library-Suite herunterlädt und baut. Die Teile selbst liegen nicht im Repository, nur das Manifest und die Ergebnisse. Invariante: `revision` ist fest, damit jeder Lauf dieselben Teile baut; ein Wechsel ist eine eigene Änderung mit eigener Freigabe.
+Das Manifest der Library im Repository: welcher Datensatz in welcher festen Revision und welche Dateien die Library-Suite liest. Die Teile selbst liegen nicht im Repository, nur das Manifest und die Ergebnisse. Invariante: `revision` ist fest, damit jeder Lauf dieselben Teile baut; ein Wechsel ist eine eigene Änderung.
 
-**Größe:** 72 B + Heap: Texte, 96 B pro Chunk; Länge unbegrenzt
+**Größe:** 192 B + Text (Heap)
 
 | Attribut | Typ | Größe | Wozu |
 |---|---|---|---|
 | `dataset` | String | 24 B + 1 B pro Byte Text (Heap) | Name des Datensatzes, z. B. VladPyatov/CADFS. |
 | `revision` | String | 24 B + 1 B pro Byte Text (Heap) | Commit des Datensatzes auf Hugging Face, fest, damit jeder Lauf dieselben Teile baut. |
-| `chunks` | [LibraryChunk](#librarychunk)[] | 24 B + 96 B pro Element (Heap); Länge unbegrenzt | Die Chunks des Datensatzes, die gebaut werden. |
+| `programs` | [LibraryFile](#libraryfile) | 48 B + Text (Heap) | Archiv der Programme in voller Genauigkeit. |
+| `references` | [LibraryFile](#libraryfile) | 48 B + Text (Heap) | Archiv der STEP, die Onshape aus den Programmen exportiert hat, die Referenzformen. |
+| `unique` | [LibraryFile](#libraryfile) | 48 B + Text (Heap) | Liste der Teile ohne Duplikate. |
 
 ## ParameterSweep
 
@@ -363,20 +364,17 @@ Eine verletzte Prüfung eines Tests, für den Entwickler: welcher Test, welche P
 
 *enum* `TestOutcome` · Modul `Testing` · Quelle: testen.md
 
-Wie der Bau eines Teils ausgegangen ist, im [`Snapshot`](#snapshot) und im [`TestResult`](#testresult). Für die Library entsprechen die Varianten den Ergebnissen eines Teils im Bericht; `Correct` gibt es nur dort. Die Fehler stehen als Text bzw. als [`BugKind`](#bugkind), damit der Diff im Repository lesbar bleibt.
+Wie der Bau eines Part-Tests ausgegangen ist, im [`Snapshot`](#snapshot) und im [`TestResult`](#testresult). Die Library hat eigene Ergebnisse eines Teils, ohne Snapshot. Die Fehler stehen als Text bzw. als [`BugKind`](#bugkind), damit der Diff im Repository lesbar bleibt.
 
 **Größe:** max(32 B, 8 B + Größe von [`BugKind`](#bugkind)) + 8 B Tag, also mindestens 40 B
 
 | Variante | Daten | Größe | Bedeutung |
 |---|---|---|---|
-| `Built` | – | 0 B | Gebaut und gültig; in der Library zugleich: zu weit von der Referenzform entfernt. |
+| `Built` | – | 0 B | Gebaut und gültig. |
 | `FeatureFailed` | usize feature, String error | 32 B + Text (Heap) | Ein Feature schlug fehl, der [`FeatureError`](#featureerror) als Text für den Diff im Repository. |
 | `Bug` | usize feature, [BugKind](#bugkind) kind | 8 B + Größe von [`BugKind`](#bugkind) | Ein Bug im Kernel an dem Feature, mit Reproduktionsdatei. |
 | `Timeout` | usize feature | 8 B | Das Feature brauchte länger als `FEATURE_TIMEOUT`. |
 | `Crash` | – | 0 B | Der Prozess endete ohne Ergebnis, z. B. durch einen Stack Overflow. |
-| `Unsupported` | String operation | 24 B + Text (Heap) | Der Übersetzer kennt eine Operation nicht; zählt nicht in die Quote. |
-| `TranslationFailed` | String reason | 24 B + Text (Heap) | Der Übersetzer scheiterte an einer Abfrage oder am Programm. |
-| `Correct` | – | 0 B | Nur Library: gebaut, gültig und innerhalb der Abstände zur Referenzform. |
 
 ## TestResult
 
@@ -409,17 +407,16 @@ Keine Attribute.
 ### TestRunner::approve!
 
 ```
-def approve!(TestResult results[], bool regressions)
+def approve!(TestResult results[])
 ```
 
 **Eingabe:**
 
 - `results` ([TestResult](#testresult)[]): Die Ergebnisse eines Laufs.
-- `regressions` (bool): Ob auch Teile der Library mit `Regressed` freigegeben werden.
 
 **Ausgabe:** nichts: Keine Rückgabe; die Snapshots im Repository sind geschrieben.
 
-Schreibt die Snapshots aller Ergebnisse mit dem Urteil `Changed` oder `Improved`, mit `regressions` auch die mit `Regressed`, wenn der Entwickler das neue Ergebnis bis auf Weiteres hinnimmt. Die Freigabe wird mit der Änderung am Kernel committet, sodass der Diff zeigt, was sich an welchen Teilen geändert hat. Das `!` steht für das Schreiben der Snapshot-Dateien.
+Schreibt die Snapshots aller Ergebnisse mit dem Urteil `Changed`. Die Freigabe wird mit der Änderung am Kernel committet, sodass der Diff zeigt, was sich an welchen Teilen geändert hat. Das `!` steht für das Schreiben der Snapshot-Dateien.
 
 `Failed` wird nie freigegeben: Ist eine harte Erwartung falsch, wird der Test geändert, nicht der Snapshot.
 
@@ -438,7 +435,7 @@ def compare(TestResult result, Snapshot? snapshot) -> Verdict
 
 **Ausgabe:** [Verdict](#verdict): Das Urteil nach den Stufen von Snapshot und Freigabe.
 
-Vergleicht das Ergebnis mit dem Snapshot in drei Stufen: Hash gleich ergibt `Unchanged`; Hash anders bei bestandenen Prüfungen ergibt `Changed`; eine verletzte Prüfung (Gültigkeit, Eigenschaft, Referenzform, harte Erwartung, Determinismus, eine Zeit über `PERF_TOLERANCE` oder ein Zähler über `COUNTER_TOLERANCE` über dem Snapshot) ergibt `Failed`. In der Library zusätzlich `Improved` bzw. `Regressed`, wenn ein Teil `Correct` wird bzw. nicht mehr ist.
+Vergleicht das Ergebnis mit dem Snapshot in drei Stufen: Hash gleich ergibt `Unchanged`; Hash anders bei bestandenen Prüfungen ergibt `Changed`; eine verletzte Prüfung (Gültigkeit, Eigenschaft, Referenzform, harte Erwartung, Determinismus, eine Zeit über `PERF_TOLERANCE` oder ein Zähler über `COUNTER_TOLERANCE` über dem Snapshot) ergibt `Failed`.
 
 Ohne Snapshot (neuer Test) ist das Urteil `Changed`, wenn alle Prüfungen bestanden sind, damit der erste Snapshot über die Freigabe entsteht.
 
@@ -462,6 +459,19 @@ Scheitert nicht, sondern sammelt jede verletzte Prüfung als [`TestFailure`](#te
 
 **Ruft auf:** [Part::regenerate!](#partregenerate), [World::deep\_check](#worlddeep_check), [World::compact](#worldcompact), [Shell::genus](#shellgenus), [BodyRef::mass\_properties](#bodyrefmass_properties), [BodyRef::area](#bodyrefarea), [ShapeCheck::distance](#shapecheckdistance)
 
+## Translation
+
+*class* `Translation` · Modul `Testing` · Quelle: testen.md
+
+Ein Bauteil, übersetzt aus einem Programm: die Features bis zum ersten, das scheiterte, und wie die letzte Regenerierung endete. Hergestellt von [`FeatureScriptTranslator::translate`](#featurescripttranslatortranslate).
+
+**Größe:** Größe von [`Part`](#part) + Größe von [`FeatureFailure`](#featurefailure) + 8 B Tag
+
+| Attribut | Typ | Größe | Wozu |
+|---|---|---|---|
+| `part` | [Part](#part) | Größe von [`Part`](#part) | Das Bauteil. |
+| `result` | Result&lt;(), [FeatureFailure](#featurefailure)&gt; | Größe von [`FeatureFailure`](#featurefailure) + 8 B Tag | Wie die letzte Regenerierung endete. |
+
 ## TranslationError
 
 *enum* `TranslationError` · Modul `Testing` · Quelle: testen.md
@@ -472,7 +482,7 @@ Warum [`FeatureScriptTranslator::translate`](#featurescripttranslatortranslate) 
 
 | Variante | Daten | Größe | Bedeutung |
 |---|---|---|---|
-| `Unsupported` | String operation | 24 B + Text (Heap) | Operation oder Option, die der Kernel noch nicht hat, z. B. loft; für die Rangliste der fehlenden Features im Bericht. |
+| `Unsupported` | String what | 24 B + Text (Heap) | Operation, Option oder Entity, die der Kernel noch nicht hat, z. B. fillet; für die Rangliste der fehlenden Features im Bericht. |
 | `Query` | String detail | 24 B + Text (Heap) | Eine Abfrage lässt sich nicht auf eine Referenz abbilden. |
 | `Syntax` | String detail | 24 B + Text (Heap) | Das Programm ist nicht lesbar. |
 
@@ -480,7 +490,7 @@ Warum [`FeatureScriptTranslator::translate`](#featurescripttranslatortranslate) 
 
 *enum* `Verdict` · Modul `Testing` · Quelle: testen.md
 
-Das Urteil des Vergleichs eines Laufs mit seinem Snapshot. Der Hash zeigt jede Änderung an, entscheidet aber nicht über Bestanden: `Changed` ist bestanden und wird gesammelt freigegeben, `Failed` wird nie freigegeben. `Improved` und `Regressed` gibt es nur in der Library.
+Das Urteil des Vergleichs eines Laufs mit seinem Snapshot. Der Hash zeigt jede Änderung an, entscheidet aber nicht über Bestanden: `Changed` ist bestanden und wird gesammelt freigegeben, `Failed` wird nie freigegeben.
 
 **Größe:** 32 B (`Failed` mit 24 B + 8 B Tag) + 80 B pro [`TestFailure`](#testfailure) (Heap)
 
@@ -488,8 +498,6 @@ Das Urteil des Vergleichs eines Laufs mit seinem Snapshot. Der Hash zeigt jede �
 |---|---|---|---|
 | `Unchanged` | – | 0 B | Hash gleich: bestanden, still. |
 | `Changed` | – | 0 B | Hash anders, alle Prüfungen bestanden: wird gemeldet und mit einem Befehl freigegeben. |
-| `Improved` | – | 0 B | Nur Library: vorher nicht `Correct`, jetzt `Correct`. |
-| `Regressed` | – | 0 B | Nur Library: vorher `Correct`, jetzt nicht; wird untersucht und als Part-Test übernommen. |
 | `Failed` | [TestFailure](#testfailure) failures[] | 24 B + 80 B pro Element (Heap) | Gültigkeit, Eigenschaft, Referenzvergleich, harte Erwartung, Determinismus oder Performance verletzt, mit allen Verletzungen. |
 
 # Features
@@ -1696,11 +1704,55 @@ Sucht in `sketches` den Eintrag mit dem Namen `name` und gibt eine Reference dar
 
 **Ruft auf:** [Name::==](#name_2)
 
+# Austausch
+
+Lesen der Dateien anderer Systeme als Beschreibung des Randes, gebaut von [`World::import_solids!`](#worldimport_solids). Bisher STEP.
+
+[read\_step](#read_step) · [StepError](#steperror)
+
+## read\_step
+
+*function* `read_step` · Modul `Exchange` · Quelle: austausch.md
+
+```
+def read_step(u8 text[], World world) -> Result<BodyId[], StepError>
+```
+
+**Eingabe:**
+
+- `text` (u8[]): Der Inhalt einer STEP-Datei (Part 21).
+- `world` ([World](#world_2)): Die World, in die die Solids gebaut werden.
+
+**Ausgabe:** Result&lt;[BodyId](#bodyid)[], [StepError](#steperror)&gt;: Die Solids in der Reihenfolge der Datei, oder das Scheitern; die World kann dann Objekte enthalten, die vor dem Scheitern angelegt wurden.
+
+Liest Struktur, Einheiten, Solids (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`), analytische Surfaces und Curves samt B-Spline-Kurven, rechnet in mm und rad um und baut die Solids über [`World::import_solids!`](#worldimport_solids). Kosten: linear in der Größe der Datei, dazu der Import.
+
+**Ruft auf:** [World::import\_solids!](#worldimport_solids)
+
+## StepError
+
+*enum* `StepError` · Modul `Exchange` · Quelle: austausch.md
+
+Warum [`read_step`](#read_step) eine Datei nicht lesen kann.
+
+**Größe:** Größe von [`ImportError`](#importerror) + 8 B Tag
+
+| Variante | Daten | Größe | Bedeutung |
+|---|---|---|---|
+| `Syntax` | SyntaxError | 16 B + Text | Die Datei folgt nicht der Syntax von Part 21. |
+| `Missing` | u64 | 8 B | Ein Verweis auf eine Instanz, die es nicht gibt. |
+| `Malformed` | u64 number, String expected | 24 B | Eine Instanz hat nicht die Entity oder die Parameter, die ihr Platz braucht. |
+| `Unsupported` | u64 number, String entity | 32 B + Text (Heap) | Eine Entity, die der Leser nicht kennt, z. B. eine B-Spline-Fläche. |
+| `Units` | String expected | 16 B | Die Einheiten sind keine bekannte Länge und kein bekannter Winkel. |
+| `NoSolid` | – | 0 B | Die Datei enthält kein Solid. |
+| `Nurbs` | u64 number, [NurbsError](#nurbserror) error | 8 B + Größe von [`NurbsError`](#nurbserror) | Eine B-Spline-Kurve verletzt die Regeln des Kernels für Knoten und Gewichte. |
+| `Import` | [ImportError](#importerror) | Größe von [`ImportError`](#importerror) | Der Import der Solids scheitert. |
+
 # Operationen
 
 Erzeugen und Verändern von Bodies in der World (`!`-Methoden der World), dazu das Modul `Imprint` mit Bausteinen, die mehrere Operationen teilen.
 
-[BlendCell](#blendcell) · [BlendChainSpec](#blendchainspec) · [BlendError](#blenderror) · [BlendOptions](#blendoptions) · [BlendResult](#blendresult) · [BooleanError](#booleanerror) · [BooleanResult](#booleanresult) · [BoolEvent](#boolevent) · [BoolOp](#boolop) · [CandidatePair](#candidatepair) · [Carrier](#carrier) · [CoincidentFaces](#coincidentfaces) · [CoincidentSection](#coincidentsection) · [CornerOn](#corneron) · [CornerStyle](#cornerstyle) · [CutPiece](#cutpiece) · [EdgePieces](#edgepieces) · [EdgeSplit](#edgesplit) · [ExtendTarget](#extendtarget) · [FaceSpec](#facespec) · [GroupError](#grouperror) · [GroupMember](#groupmember) · [ImprintEdge](#imprintedge) · [ImprintTarget](#imprinttarget) · [IntersectionTable](#intersectiontable) · [MixedOrder](#mixedorder) · [OperationError](#operationerror) · [OperationKind](#operationkind) · [OverflowPolicy](#overflowpolicy) · [PieceEnds](#pieceends) · [PointGroup](#pointgroup) · [PointGroups](#pointgroups) · [ProfileError](#profileerror) · [ProfileLoop](#profileloop) · [ProfileSegment](#profilesegment) · [SectionPartner](#sectionpartner) · [Setback](#setback) · [SewCarrier](#sewcarrier) · [SewCut](#sewcut) · [SewOther](#sewother) · [SewPartner](#sewpartner) · [SewPoint](#sewpoint) · [SewTable](#sewtable) · [Sheet](#sheet) · [SheetCorner](#sheetcorner) · [SheetCurve](#sheetcurve) · [SheetCurveKind](#sheetcurvekind) · [SheetLoop](#sheetloop) · [SheetPiece](#sheetpiece) · [SheetUse](#sheetuse) · [SweepCell](#sweepcell) · [SweepEnd](#sweepend) · [SweepError](#sweeperror) · [World](#world)
+[BlendCell](#blendcell) · [BlendChainSpec](#blendchainspec) · [BlendError](#blenderror) · [BlendOptions](#blendoptions) · [BlendResult](#blendresult) · [BooleanError](#booleanerror) · [BooleanResult](#booleanresult) · [BoolEvent](#boolevent) · [BoolOp](#boolop) · [BoundaryEdge](#boundaryedge) · [BoundaryFace](#boundaryface) · [BoundarySolid](#boundarysolid) · [BoundarySpec](#boundaryspec) · [CandidatePair](#candidatepair) · [Carrier](#carrier) · [CoincidentFaces](#coincidentfaces) · [CoincidentSection](#coincidentsection) · [CornerOn](#corneron) · [CornerStyle](#cornerstyle) · [CutPiece](#cutpiece) · [EdgePieces](#edgepieces) · [EdgeSplit](#edgesplit) · [ExtendTarget](#extendtarget) · [FaceSpec](#facespec) · [GroupError](#grouperror) · [GroupMember](#groupmember) · [ImportCell](#importcell) · [ImportError](#importerror) · [ImprintEdge](#imprintedge) · [ImprintTarget](#imprinttarget) · [IntersectionTable](#intersectiontable) · [MixedOrder](#mixedorder) · [OperationError](#operationerror) · [OperationKind](#operationkind) · [OverflowPolicy](#overflowpolicy) · [PieceEnds](#pieceends) · [PointGroup](#pointgroup) · [PointGroups](#pointgroups) · [ProfileError](#profileerror) · [ProfileLoop](#profileloop) · [ProfileSegment](#profilesegment) · [SectionPartner](#sectionpartner) · [Setback](#setback) · [SewCarrier](#sewcarrier) · [SewCut](#sewcut) · [SewOther](#sewother) · [SewPartner](#sewpartner) · [SewPoint](#sewpoint) · [SewTable](#sewtable) · [Sheet](#sheet) · [SheetCorner](#sheetcorner) · [SheetCurve](#sheetcurve) · [SheetCurveKind](#sheetcurvekind) · [SheetLoop](#sheetloop) · [SheetPiece](#sheetpiece) · [SheetUse](#sheetuse) · [SweepCell](#sweepcell) · [SweepEnd](#sweepend) · [SweepError](#sweeperror) · [World](#world)
 
 ## BlendCell
 
@@ -1848,6 +1900,60 @@ Die Art des Booleans, den [`World::boolean!`](#worldboolean) ausführt. Bestimmt
 | `Unite` | – | 0 B | Vereinigung: Ziel ∪ Werkzeuge, behalten werden die äußeren Stücke beider. |
 | `Subtract` | – | 0 B | Differenz: Ziel ∖ Werkzeuge, behalten werden die äußeren Stücke des Ziels und die inneren des Werkzeugs, umgedreht. |
 | `Intersect` | – | 0 B | Schnitt: Ziel ∩ Werkzeuge, behalten werden die inneren Stücke beider. |
+
+## BoundaryEdge
+
+*class* `BoundaryEdge` · Modul `Operations` · Quelle: austausch.md
+
+Eine Edge in der Beschreibung des Randes, die [`World::import_solids!`](#worldimport_solids) baut: eine Curve und die Indizes ihrer Vertices. Invariante: Die Edge läuft auf der Curve mit steigendem Parameter von `start` nach `end`; `start` gleich `end` nur auf einer periodischen Curve (eine ganze Periode). Hergestellt vom Leser des Formats.
+
+**Größe:** Größe von [`Curve`](#curve) + 16 B
+
+| Attribut | Typ | Größe | Wozu |
+|---|---|---|---|
+| `curve` | [Curve](#curve) | Größe von [`Curve`](#curve) | Die Curve der Edge. |
+| `start` | usize | 8 B | Index des Start-Vertex in `BoundarySpec.vertices`. |
+| `end` | usize | 8 B | Index des End-Vertex. |
+
+## BoundaryFace
+
+*class* `BoundaryFace` · Modul `Operations` · Quelle: austausch.md
+
+Ein Face in der Beschreibung des Randes: Surface, Seite und Loops aus orientierten Edges. Invariante: Jeder Loop ist geschlossen, keine Edge kommt in den Loops eines Face zweimal vor (sonst `Seam`). Hergestellt vom Leser des Formats.
+
+**Größe:** Größe von [`Surface`](#surface) + 32 B + Heap: 24 B pro Loop, 16 B pro Edge eines Loops
+
+| Attribut | Typ | Größe | Wozu |
+|---|---|---|---|
+| `surface` | [Surface](#surface) | Größe von [`Surface`](#surface) | Die Surface des Face. |
+| `facing` | [Facing](#facing) | 1 B, auf 8 B gepolstert | Ob das Face mit der Normale der Surface nach außen zeigt. |
+| `loops` | (usize, [Direction](#direction))[][] | 24 B + Heap | Pro Loop die Indizes der Edges mit der Richtung, in der der Loop sie durchläuft. |
+
+## BoundarySolid
+
+*class* `BoundarySolid` · Modul `Operations` · Quelle: austausch.md
+
+Ein Solid in der Beschreibung des Randes. Invariante: Die erste Shell ist die äußere, die weiteren sind Hohlräume; jede ist geschlossen. Hergestellt vom Leser des Formats.
+
+**Größe:** 24 B + Heap: 24 B pro Shell, Größe von [`BoundaryFace`](#boundaryface) pro Face
+
+| Attribut | Typ | Größe | Wozu |
+|---|---|---|---|
+| `shells` | [BoundaryFace](#boundaryface)[][] | 24 B + Heap | Die Shells mit ihren Faces. |
+
+## BoundarySpec
+
+*class* `BoundarySpec` · Modul `Operations` · Quelle: austausch.md
+
+Solids, wie eine Datei sie beschreibt: Vertices als Punkte, Edges auf Curves, Faces auf Surfaces, über Indizes geteilt. Die Eingabe von [`World::import_solids!`](#worldimport_solids). Invariante: Jeder Index zeigt in seine Liste. Hergestellt vom Leser des Formats, z. B. [`read_step`](#read_step).
+
+**Größe:** 72 B + Heap: 24 B pro Vertex, Größe von [`BoundaryEdge`](#boundaryedge) pro Edge, 24 B pro Solid
+
+| Attribut | Typ | Größe | Wozu |
+|---|---|---|---|
+| `vertices` | [Vec3](#vec3)[] | 24 B + 24 B pro Element (Heap) | Die Punkte der Vertices. |
+| `edges` | [BoundaryEdge](#boundaryedge)[] | 24 B + Heap | Die Edges. |
+| `solids` | [BoundarySolid](#boundarysolid)[] | 24 B + Heap | Die Solids. |
 
 ## CandidatePair
 
@@ -2056,6 +2162,39 @@ Ein Punkt als Eingabe für [`PointGroups::new`](#pointgroupsnew): Lage, Toleranz
 | `tol` | f64 | 8 B | Die Toleranz des Punkts, mindestens die lineare Auflösung; zwei Mitglieder gehören zusammen, wenn ihr Abstand höchstens die Summe ihrer Toleranzen ist. |
 | `vertex` | [VertexId](#vertexid)? | 4 B (gepolstert auf 8 B) | Der vorhandene Vertex, der das Mitglied ist oder auf dem es liegt; leer bei einem neuen Punkt. |
 | `owner` | usize? | 16 B | Zu welchem Body `vertex` gehört, als Nummer des Aufrufers (z. B. 0 für das Ziel, 1 für das Werkzeug); leer heißt, der Vertex darf mit jedem anderen zusammenfallen. |
+
+## ImportCell
+
+*enum* `ImportCell` · Modul `Operations` · Quelle: austausch.md
+
+Welches Objekt der Beschreibung des Randes ein Objekt des Imports ist: Schlüssel für den Namens-Callback von [`World::import_solids!`](#worldimport_solids) und Stelle in `ImportError`. Invariante: Der Index zeigt in die Beschreibung; Faces werden über alle Solids und Shells in ihrer Reihenfolge gezählt.
+
+**Größe:** 16 B
+
+| Variante | Daten | Größe | Bedeutung |
+|---|---|---|---|
+| `Body` | usize | 8 B | Das Solid mit diesem Index. |
+| `Face` | usize | 8 B | Das Face mit diesem Index. |
+| `Edge` | usize | 8 B | Die Edge mit diesem Index. |
+| `Vertex` | usize | 8 B | Der Vertex mit diesem Index. |
+
+## ImportError
+
+*enum* `ImportError` · Modul `Operations` · Quelle: austausch.md
+
+Warum [`World::import_solids!`](#worldimport_solids) scheitert. Jeder Fall ist eine Eigenschaft der Datei, kein Bug des Kernels.
+
+**Größe:** Größe von [`IntersectionError`](#intersectionerror) + 16 B
+
+| Variante | Daten | Größe | Bedeutung |
+|---|---|---|---|
+| `VertexOffCurve` | usize edge, f64 distance | 16 B | Ein Vertex liegt weiter als `MAX_LOCAL_TOL` von der Curve einer Edge an ihm. |
+| `EmptyEdge` | usize | 8 B | Eine Edge hat auf ihrer Curve keine Länge. |
+| `UnsupportedCurve` | usize | 8 B | Die Curve einer Edge hat eine Art, die eine Datei nicht liefert (Schnittkurve, Curve auf einer Surface). |
+| `UnsupportedSurface` | usize | 8 B | Die Surface eines Face ist nicht analytisch; ihre PCurves lassen sich noch nicht anpassen. |
+| `Seam` | usize | 8 B | Ein Face läuft zweimal durch dieselbe Edge. |
+| `Fit` | usize face, [IntersectionError](#intersectionerror) error | 8 B + Größe von [`IntersectionError`](#intersectionerror) | Eine PCurve lässt sich nicht anpassen. |
+| `OutOfTolerance` | [ImportCell](#importcell) cell, f64 deviation | 24 B | Eine Edge oder ein Vertex weicht weiter als `MAX_LOCAL_TOL` von seinen Faces ab. |
 
 ## ImprintEdge
 
@@ -2614,7 +2753,7 @@ Scheitern von [`World::extrude!`](#worldextrude) und seinen Hilfsmethoden [`Worl
 
 ## World
 
-*extension* `World` · Modul `Blend`, `Imprint`, `Operations` · Quelle: operationen.md, boolean.md, einpraegen.md, blend.md
+*extension* `World` · Modul `Blend`, `Imprint`, `Operations` · Quelle: operationen.md, boolean.md, einpraegen.md, blend.md, austausch.md
 
 Extension von [World](#world_2) in der Schicht Operationen.
 
@@ -2626,7 +2765,7 @@ Die Bausteine des Einprägens als Methoden der [`World`](#world_2), gemeinsam f�
 
 Extension der [`World`](#world_2) aus der Topologie um die Operation Blend, Verrundung und Fase von Kanten in einem Aufruf. Liegt im Modul Blend der Operationen, damit die Topologie nichts von Blends weiß.
 
-**Methoden:** [add\_cap!](#worldadd_cap) · [add\_side!](#worldadd_side) · [blend!](#worldblend) · [boolean!](#worldboolean) · [extrude!](#worldextrude) · [imprint\_face!](#worldimprint_face) · [imprint\_spec](#worldimprint_spec) · [planar\_sheet!](#worldplanar_sheet) · [split\_edges!](#worldsplit_edges)
+**Methoden:** [add\_cap!](#worldadd_cap) · [add\_side!](#worldadd_side) · [blend!](#worldblend) · [boolean!](#worldboolean) · [extrude!](#worldextrude) · [import\_solids!](#worldimport_solids) · [imprint\_face!](#worldimprint_face) · [imprint\_spec](#worldimprint_spec) · [planar\_sheet!](#worldplanar_sheet) · [split\_edges!](#worldsplit_edges)
 
 ### World::add\_cap!
 
@@ -2737,6 +2876,23 @@ Entscheidungen mit Toleranz gibt es nur zwei: auf welcher Seite des Profils `vec
 Scheitern: `NotPlanarSheet` und `Unnamed` sind Verletzungen des Vertrags durch den Aufrufer, `TooShort` kann ein gültiges Feature auslösen. Kosten proportional zur Größe des Profils.
 
 **Ruft auf:** [World::face](#worldface), [FaceRef::normal](#facerefnormal), [Vec3::dot](#vec3dot), [World::add\_body!](#worldadd_body), [World::add\_shell!](#worldadd_shell), [World::add\_vertex!](#worldadd_vertex), [Transform::apply\_point](#transformapply_point), [World::add\_edge!](#worldadd_edge), [CurveEval::transformed](#curveevaltransformed), [Vec3::length](#vec3length), [World::edge\_mut!](#worldedge_mut), [EdgeMut::set\_smooth!](#edgemutset_smooth), [World::add\_cap!](#worldadd_cap), [World::add\_side!](#worldadd_side)
+
+### World::import\_solids!
+
+```
+def import_solids!(BoundarySpec spec, Fn(ImportCell) -> Name? name) -> Result<BodyId[], ImportError>
+```
+
+**Eingabe:**
+
+- `spec` ([BoundarySpec](#boundaryspec)): Die Solids, wie eine Datei sie beschreibt.
+- `name` (Fn([ImportCell](#importcell)) -&gt; [Name](#name)?): Callback, der zu jedem Objekt der Beschreibung den Namen liefert; für Bodies und Faces muss er einen liefern.
+
+**Ausgabe:** Result&lt;[BodyId](#bodyid)[], [ImportError](#importerror)&gt;: Die neuen Solids in der Reihenfolge der Beschreibung, oder das Scheitern.
+
+Baut die Solids und ergänzt, was eine Datei nicht mitbringt: die Bereiche der Edges aus der Projektion ihrer Vertices auf die Curve, die PCurves (exakt in einer Plane, sonst angepasst), die Orientierung der Shells (eine Shell, die falsch herum zeigt, wird als Ganzes umgedreht) und die Toleranzen von Edges und Vertices aus ihrer gemessenen Abweichung. Über `MAX_LOCAL_TOL` scheitert der Import. Kosten: eine Projektion pro Vertex einer Edge und eine Anpassung pro Lane auf einer gekrümmten Surface.
+
+**Ruft auf:** [World::add\_body!](#worldadd_body), [World::add\_shell!](#worldadd_shell), [World::add\_vertex!](#worldadd_vertex), [World::add\_edge!](#worldadd_edge), ShellRef::points\_outward
 
 ### World::imprint\_face!
 

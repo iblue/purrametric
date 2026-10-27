@@ -1,0 +1,733 @@
+//! The library: real parts with their history of features, built by the kernel from their programs and compared
+//! with the shape the other kernel built from the same program.
+//!
+//! The parts come from CADFS (Pyatov et al., "CADFS: A Big CAD Program Dataset and Framework for Computer-Aided
+//! Design with Large Language Models", CVPR 2026; CC BY 4.0): FeatureScript programs of parts of the public library
+//! of Onshape, and per program the STEP file Onshape exported after running it. The archives stay outside the
+//! repository, in a directory of the developer; the repository holds the manifest ([`LibraryManifest`]) with the
+//! revision of the data set and the checksums of the archives, and the results.
+//!
+//! A part is built in four steps ([`build`]): the program is translated feature by feature
+//! ([`crate::FeatureScriptTranslator`]), every body checked in full, the STEP read as the reference, and the bodies
+//! compared with the reference by count, volume, area and centroid, with the tolerances of the part tests. The
+//! outcome is one of [`LibraryOutcome`].
+
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Instant;
+
+use pm_analysis::prelude::*;
+use pm_api::errors::error_view;
+use pm_api::names::NameTable;
+use pm_exchange::read_step;
+use pm_features::{FeatureError, FeatureFailure};
+use pm_numerics::Vec3;
+use pm_protocol::testing::BodySnapshot;
+use pm_topology::World;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zip::ZipArchive;
+
+use crate::runner::{BugFiles, figures, violation};
+use crate::test::Expectation;
+use crate::translator::{FeatureScriptTranslator, TranslationError};
+
+/// The time after which a feature counts as hanging (`Timeout`).
+pub const FEATURE_TIMEOUT_SECONDS: u64 = 120;
+
+/// Bytes read at once while computing the checksum of an archive: large enough that the calls do not count, small
+/// enough to stay in the caches.
+const CHECKSUM_BUFFER: usize = 1 << 20;
+
+/// The command line tool of Hugging Face that downloads the files of the data set, from the Python package
+/// `huggingface_hub`.
+const DOWNLOADER: &str = "hf";
+
+/// The name of the file of the manifest in the directory of the library of the repository.
+pub const MANIFEST_FILE: &str = "manifest.toml";
+
+/// The directory of the library of the repository, `kernel/library`, as this crate was compiled from it.
+pub fn repository_library() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("library")
+}
+
+/// The manifest of the library in the repository: which data set in which fixed revision, and which of its files
+/// the library reads, each with its checksum.
+///
+/// Invariant: `revision` is fixed, so that every run builds the same parts; changing it is a change of its own with
+/// its own approval. Established by the author of the manifest.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryManifest {
+    /// The data set, e.g. `VladPyatov/CADFS` on Hugging Face.
+    pub dataset: String,
+    /// The commit of the data set.
+    pub revision: String,
+    /// The archive of the programs in full precision.
+    pub programs: LibraryFile,
+    /// The archive of the STEP files Onshape exported from the programs.
+    pub references: LibraryFile,
+    /// The list of the parts without duplicates, as a JSON array of ids.
+    pub unique: LibraryFile,
+}
+
+/// A file of the data set: its path in the data set and the SHA-256 of its content in hexadecimal.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryFile {
+    /// The path below the directory of the data set.
+    pub path: String,
+    /// The SHA-256 of the file, 64 hexadecimal digits in lower case.
+    pub sha256: String,
+}
+
+impl LibraryManifest {
+    /// Reads the manifest from `path`.
+    ///
+    /// # Errors
+    /// A text for the developer if the file cannot be read or is not a manifest.
+    pub fn read(path: &Path) -> Result<LibraryManifest, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        toml::from_str(&text).map_err(|e| format!("{} is no manifest of the library: {e}", path.display()))
+    }
+
+    /// The command that downloads the files of the manifest at its revision into `data`, as the data set lays them
+    /// out; files already there are kept. Its success does not check the content: [`LibraryManifest::verify`] does.
+    pub fn download(&self, data: &Path) -> Command {
+        let mut command = Command::new(DOWNLOADER);
+        command
+            .args(["download", &self.dataset])
+            .args([&self.programs, &self.references, &self.unique].map(|f| &f.path))
+            .args(["--repo-type", "dataset", "--revision", &self.revision, "--local-dir"])
+            .arg(data);
+        command
+    }
+
+    /// Checks the files of the manifest in `data` against their checksums.
+    ///
+    /// # Errors
+    /// A text for the developer naming the first file that is missing or differs.
+    ///
+    /// # Cost
+    /// Reads every file once: about a minute for the archives of the library.
+    pub fn verify(&self, data: &Path) -> Result<(), String> {
+        for file in [&self.programs, &self.references, &self.unique] {
+            let path = data.join(&file.path);
+            let mut reader = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+            let mut hasher = Sha256::new();
+            let mut buffer = vec![0; CHECKSUM_BUFFER];
+            loop {
+                let n = reader
+                    .read(&mut buffer)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..n]);
+            }
+            let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if digest != file.sha256 {
+                return Err(format!(
+                    "{} has the checksum {digest} instead of {}",
+                    path.display(),
+                    file.sha256
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The archives of the library opened for reading the parts.
+pub struct Library {
+    programs: ZipArchive<BufReader<File>>,
+    references: ZipArchive<BufReader<File>>,
+    ids: Vec<String>,
+}
+
+impl Library {
+    /// Opens the files of `manifest` in the directory `data`.
+    ///
+    /// # Errors
+    /// A text for the developer if a file cannot be opened or read.
+    ///
+    /// # Cost
+    /// Reads the directories of the two archives and the list of parts: a few hundred milliseconds.
+    pub fn open(manifest: &LibraryManifest, data: &Path) -> Result<Library, String> {
+        let archive = |file: &LibraryFile| {
+            let path = data.join(&file.path);
+            let reader = File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+            ZipArchive::new(BufReader::new(reader)).map_err(|e| format!("cannot read {}: {e}", path.display()))
+        };
+        let unique = data.join(&manifest.unique.path);
+        let text = fs::read_to_string(&unique).map_err(|e| format!("cannot read {}: {e}", unique.display()))?;
+        let mut ids: Vec<String> =
+            serde_json::from_str(&text).map_err(|e| format!("{} is no list of ids: {e}", unique.display()))?;
+        ids.sort();
+        Ok(Library {
+            programs: archive(&manifest.programs)?,
+            references: archive(&manifest.references)?,
+            ids,
+        })
+    }
+
+    /// The ids of the parts without duplicates, sorted.
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    /// The program of the part `id`.
+    ///
+    /// # Errors
+    /// A text for the developer if the archive has no such program or it is no text.
+    pub fn program(&mut self, id: &str) -> Result<String, String> {
+        let mut text = String::new();
+        self.programs
+            .by_name(&format!("featurescript_fp/{}/{id}.txt", chunk(id)))
+            .map_err(|e| format!("no program {id}: {e}"))?
+            .read_to_string(&mut text)
+            .map_err(|e| format!("cannot read the program {id}: {e}"))?;
+        Ok(text)
+    }
+
+    /// The STEP file of the part `id`.
+    ///
+    /// # Errors
+    /// A text for the developer if the archive has no such file.
+    pub fn reference(&mut self, id: &str) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        self.references
+            .by_name(&format!("step/{}/{id}.step", chunk(id)))
+            .map_err(|e| format!("no reference {id}: {e}"))?
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("cannot read the reference {id}: {e}"))?;
+        Ok(bytes)
+    }
+}
+
+/// The chunk of a part: the first four digits of its id, as the archives group the parts.
+pub fn chunk(id: &str) -> &str {
+    id.get(..4).unwrap_or(id)
+}
+
+/// How the build of a part of the library ended.
+///
+/// Additions to the documented outcomes: `Invalid` (built, but a body fails the full check, which the documentation
+/// counts under the validity every built part must have) and `ReferenceFailed` (built and valid, but the reference
+/// cannot be read or measured, so the part cannot be judged).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome")]
+pub enum LibraryOutcome {
+    /// The translator does not know an operation, an option or an entity; does not count into the quota.
+    Unsupported {
+        /// What is missing, e.g. `fillet`.
+        reason: String,
+    },
+    /// The translator knows every operation but fails at a query or at the program: an error of the translator or
+    /// of the naming.
+    TranslationFailed {
+        /// Why.
+        reason: String,
+    },
+    /// A feature fails. Because the part builds in Onshape, an error of the kernel, unless the kernel rejects on
+    /// purpose what the other kernel allows.
+    FeatureFailed {
+        /// The index of the feature.
+        feature: u32,
+        /// The text of its name.
+        name: String,
+        /// The code of the error.
+        error: String,
+    },
+    /// A bug of the kernel, with a reproduction file.
+    Bug {
+        /// The index of the feature.
+        feature: u32,
+        /// The text of its name.
+        name: String,
+        /// The code of the bug.
+        kind: String,
+    },
+    /// Built, but a body fails the full check or cannot be measured.
+    Invalid {
+        /// The first violation.
+        reason: String,
+    },
+    /// Built and valid, but the reference cannot be read or measured.
+    ReferenceFailed {
+        /// Why.
+        reason: String,
+    },
+    /// Built and valid, but too far from the reference.
+    Built {
+        /// The first difference.
+        reason: String,
+    },
+    /// Built, valid and within the tolerances of the reference.
+    Correct,
+    /// A feature took longer than [`FEATURE_TIMEOUT_SECONDS`].
+    Timeout,
+    /// The process ended without a result, or the build panicked outside the boundary of a feature.
+    Crash {
+        /// What is known.
+        reason: String,
+    },
+}
+
+impl LibraryOutcome {
+    /// The name of the variant, for counting.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            LibraryOutcome::Unsupported { .. } => "Unsupported",
+            LibraryOutcome::TranslationFailed { .. } => "TranslationFailed",
+            LibraryOutcome::FeatureFailed { .. } => "FeatureFailed",
+            LibraryOutcome::Bug { .. } => "Bug",
+            LibraryOutcome::Invalid { .. } => "Invalid",
+            LibraryOutcome::ReferenceFailed { .. } => "ReferenceFailed",
+            LibraryOutcome::Built { .. } => "Built",
+            LibraryOutcome::Correct => "Correct",
+            LibraryOutcome::Timeout => "Timeout",
+            LibraryOutcome::Crash { .. } => "Crash",
+        }
+    }
+}
+
+/// The result of one part.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibraryResult {
+    /// The id of the part in the data set.
+    pub id: String,
+    /// How it ended.
+    #[serde(flatten)]
+    pub outcome: LibraryOutcome,
+    /// The time of the translation with its regenerations and of the comparison, in milliseconds. Not part of the
+    /// judgement: it is measured on whatever machine runs the library.
+    pub time: f64,
+}
+
+/// The number of operations of a program: the calls that take the context first. The budget of time of a part is
+/// this many times [`FEATURE_TIMEOUT_SECONDS`].
+pub fn operations(program: &str) -> usize {
+    crate::featurescript::read_program(program)
+        .map(|calls| {
+            calls
+                .iter()
+                .filter(|c| matches!(c.args.first(), Some(crate::featurescript::Expr::Name(n)) if n == "context"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// Builds the part `id` from `program`, checks it and compares it with the STEP `reference`; the reproduction files
+/// of bugs go to the directory `bugs`. Panics outside the boundary of a feature (in the translator, the reading of
+/// the reference or the measuring) are caught and become the outcome.
+///
+/// # Cost
+/// The translation with one regeneration per feature, the full check and the mass properties of every body of the
+/// part and of the reference.
+pub fn build(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryResult {
+    let start = Instant::now();
+    let outcome = match catch_unwind(AssertUnwindSafe(|| outcome(id, program, reference, bugs))) {
+        Ok(outcome) => outcome,
+        Err(panic) => LibraryOutcome::Crash {
+            reason: format!("panic: {}", panic_text(panic.as_ref())),
+        },
+    };
+    LibraryResult {
+        id: id.to_string(),
+        outcome,
+        time: start.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+    }
+}
+
+/// Milliseconds per second. A unit conversion.
+const MILLIS_PER_SECOND: f64 = 1e3;
+
+/// The text of a panic, if it carries one.
+pub fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+        (Some(s), _) => s.to_string(),
+        (_, Some(s)) => s.clone(),
+        _ => "without a message".to_string(),
+    }
+}
+
+fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOutcome {
+    let sink = Arc::new(BugFiles::new(bugs.to_path_buf(), id.to_string()));
+    let translation = match FeatureScriptTranslator.translate(program, sink) {
+        Ok(translation) => translation,
+        Err(TranslationError::Unsupported(reason)) => return LibraryOutcome::Unsupported { reason },
+        Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
+            return LibraryOutcome::TranslationFailed { reason };
+        }
+    };
+    if let Err(failure) = &translation.result {
+        return failed(failure);
+    }
+    let state = translation.part.current();
+    let mut ours = Vec::new();
+    for &b in state.bodies() {
+        let body = state.world().body(b);
+        if let Some(error) = state.world().deep_check(Some(b)).first() {
+            return LibraryOutcome::Invalid {
+                reason: format!("{}: {error:?}", body.name().to_text()),
+            };
+        }
+        match figures(body) {
+            Ok(figures) => ours.push(figures),
+            Err(f) => return LibraryOutcome::Invalid { reason: f.reason },
+        }
+    }
+    let theirs = match catch_unwind(AssertUnwindSafe(|| reference_figures(reference))) {
+        Ok(Ok(theirs)) => theirs,
+        Ok(Err(reason)) => return LibraryOutcome::ReferenceFailed { reason },
+        Err(panic) => {
+            return LibraryOutcome::ReferenceFailed {
+                reason: format!("panic: {}", panic_text(panic.as_ref())),
+            };
+        }
+    };
+    match difference(&ours, &theirs) {
+        Some(reason) => LibraryOutcome::Built { reason },
+        None => LibraryOutcome::Correct,
+    }
+}
+
+/// The outcome of a feature that failed.
+fn failed(failure: &FeatureFailure) -> LibraryOutcome {
+    let code = error_view(&failure.error, &mut NameTable::new()).code;
+    let (feature, name) = (failure.feature as u32, failure.feature_name.to_text());
+    match failure.error {
+        FeatureError::Internal(_) => LibraryOutcome::Bug {
+            feature,
+            name,
+            kind: code,
+        },
+        _ => LibraryOutcome::FeatureFailed {
+            feature,
+            name,
+            error: code,
+        },
+    }
+}
+
+/// The figures of the solids of the STEP file.
+///
+/// # Errors
+/// A text for the developer if the file cannot be read, a solid fails the full check or cannot be measured.
+fn reference_figures(reference: &[u8]) -> Result<Vec<BodySnapshot>, String> {
+    let mut world = World::new();
+    let bodies = read_step(reference, &mut world).map_err(|e| format!("{e:?}"))?;
+    if let Some(error) = world.deep_check(None).first() {
+        return Err(format!("invalid: {error:?}"));
+    }
+    bodies
+        .into_iter()
+        .map(|b| figures(world.body(b)).map_err(|f| f.reason))
+        .collect()
+}
+
+/// The first difference between our solids and those of the reference: their number, then per solid of the
+/// reference, paired with the nearest of ours by centroid, its volume, area and centroid as expectations on ours,
+/// with the tolerances of the part tests. Empty if there is none.
+fn difference(ours: &[BodySnapshot], theirs: &[BodySnapshot]) -> Option<String> {
+    let solids: Vec<&BodySnapshot> = ours.iter().filter(|b| b.solid).collect();
+    if solids.len() != theirs.len() || solids.len() != ours.len() {
+        return Some(format!(
+            "{} bodies ({} solids) instead of {} solids",
+            ours.len(),
+            solids.len(),
+            theirs.len()
+        ));
+    }
+    let mut free: Vec<&BodySnapshot> = solids;
+    for reference in theirs {
+        let at = Vec3::from(reference.centroid);
+        let (index, _) = free
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, Vec3::from(b.centroid).dist(at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let body = free.remove(index);
+        let expectations = [
+            Expectation::Volume {
+                body: body.name.clone(),
+                volume: reference.volume,
+            },
+            Expectation::Area {
+                body: body.name.clone(),
+                area: reference.area,
+            },
+            Expectation::Centroid {
+                body: body.name.clone(),
+                centroid: reference.centroid,
+            },
+        ];
+        for e in &expectations {
+            if let Some(reason) = violation(e, body) {
+                return Some(reason);
+            }
+        }
+    }
+    None
+}
+
+/// The number of entries in each list of the report: the most frequent reasons, the slowest parts.
+const REPORT_TOP: usize = 15;
+
+/// The report of a run as Markdown: the number of parts per outcome, the quota of `Correct` among the supported
+/// parts, the regressions (`Correct` in `previous`, not any more) and improvements, the most frequent reasons per
+/// outcome (the reasons of `Unsupported` in the order in which new features help most parts), and the slowest parts.
+/// Reasons are grouped by their text up to the first colon or digit, so that names and numbers do not split a group.
+///
+/// # Cost
+/// O(results · log results).
+pub fn report(results: &[LibraryResult], previous: &[LibraryResult]) -> String {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in results {
+        *counts.entry(r.outcome.kind()).or_default() += 1;
+    }
+    let count = |kind: &str| counts.get(kind).copied().unwrap_or(0);
+    let supported = results.len() - count("Unsupported");
+    let _ = writeln!(out, "# Library\n\n{} parts, {supported} supported.\n", results.len());
+    let _ = writeln!(out, "| Outcome | Parts |\n|---|---|");
+    for (kind, n) in &counts {
+        let _ = writeln!(out, "| {kind} | {n} |");
+    }
+    if supported > 0 {
+        let quota = 100.0 * count("Correct") as f64 / supported as f64;
+        let _ = writeln!(out, "\nCorrect among the supported parts: {quota:.1} %.");
+    }
+    let before: BTreeMap<&str, &LibraryOutcome> = previous.iter().map(|r| (r.id.as_str(), &r.outcome)).collect();
+    let mut regressions = Vec::new();
+    let mut improvements = Vec::new();
+    for r in results {
+        match before.get(r.id.as_str()) {
+            Some(LibraryOutcome::Correct) if r.outcome != LibraryOutcome::Correct => regressions.push(r),
+            Some(old) if **old != LibraryOutcome::Correct && r.outcome == LibraryOutcome::Correct => {
+                improvements.push(r)
+            }
+            _ => {}
+        }
+    }
+    let _ = writeln!(out, "\n## Regressions\n");
+    for r in &regressions {
+        let _ = writeln!(out, "- {}: {}", r.id, describe(&r.outcome));
+    }
+    let _ = writeln!(
+        out,
+        "\n{} regressions, {} improvements.",
+        regressions.len(),
+        improvements.len()
+    );
+    for kind in [
+        "Unsupported",
+        "TranslationFailed",
+        "FeatureFailed",
+        "Bug",
+        "Invalid",
+        "ReferenceFailed",
+        "Built",
+        "Crash",
+    ] {
+        let mut reasons: BTreeMap<String, (usize, &str)> = BTreeMap::new();
+        for r in results.iter().filter(|r| r.outcome.kind() == kind) {
+            let entry = reasons.entry(group(&describe(&r.outcome))).or_insert((0, &r.id));
+            entry.0 += 1;
+        }
+        if reasons.is_empty() {
+            continue;
+        }
+        let mut sorted: Vec<(String, (usize, &str))> = reasons.into_iter().collect();
+        sorted.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+        let _ = writeln!(out, "\n## {kind}\n\n| Parts | Reason | Example |\n|---|---|---|");
+        for (reason, (n, example)) in sorted.iter().take(REPORT_TOP) {
+            let _ = writeln!(out, "| {n} | {} | {example} |", reason.replace('|', "\\|"));
+        }
+    }
+    let mut slowest: Vec<&LibraryResult> = results.iter().collect();
+    slowest.sort_by(|a, b| b.time.total_cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
+    let _ = writeln!(
+        out,
+        "\n## Slowest parts\n\n| Part | Time (ms) | Outcome |\n|---|---|---|"
+    );
+    for r in slowest.iter().take(REPORT_TOP) {
+        let _ = writeln!(out, "| {} | {:.0} | {} |", r.id, r.time, r.outcome.kind());
+    }
+    out
+}
+
+/// The reason of an outcome as one line.
+fn describe(outcome: &LibraryOutcome) -> String {
+    match outcome {
+        LibraryOutcome::Unsupported { reason }
+        | LibraryOutcome::TranslationFailed { reason }
+        | LibraryOutcome::Invalid { reason }
+        | LibraryOutcome::ReferenceFailed { reason }
+        | LibraryOutcome::Built { reason }
+        | LibraryOutcome::Crash { reason } => reason.clone(),
+        LibraryOutcome::FeatureFailed { name, error, .. } => format!("{} {error}", feature_kind(name)),
+        LibraryOutcome::Bug { name, kind, .. } => format!("{} {kind}", feature_kind(name)),
+        LibraryOutcome::Correct | LibraryOutcome::Timeout => outcome.kind().to_string(),
+    }
+}
+
+/// The kind of a feature from the text of its name, e.g. `Extrude` from `Extrude 3`.
+fn feature_kind(name: &str) -> &str {
+    name.split(' ').next().unwrap_or(name)
+}
+
+/// A reason up to its first colon or digit, trimmed: the group it is counted in.
+fn group(reason: &str) -> String {
+    let end = reason
+        .find(|c: char| c == ':' || c.is_ascii_digit())
+        .unwrap_or(reason.len());
+    let head = reason[..end].trim();
+    if head.is_empty() {
+        reason.to_string()
+    } else {
+        head.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(name: &str, volume: f64, area: f64, centroid: [f64; 3]) -> BodySnapshot {
+        BodySnapshot {
+            name: name.to_string(),
+            solid: true,
+            shells: 1,
+            faces: 6,
+            edges: 12,
+            vertices: 8,
+            genus: 0,
+            volume,
+            area,
+            centroid,
+            min: [0.0; 3],
+            max: [10.0; 3],
+            face_names: vec![],
+        }
+    }
+
+    #[test]
+    fn equal_figures_make_no_difference_and_the_bodies_pair_by_centroid() {
+        let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
+        let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
+        assert_eq!(difference(&[a.clone(), b.clone()], &[b, a]), None);
+    }
+
+    #[test]
+    fn a_volume_or_a_count_out_of_tolerance_is_a_difference() {
+        let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
+        let mut bigger = a.clone();
+        bigger.volume = 1010.0;
+        let reason = difference(std::slice::from_ref(&a), &[bigger]).expect("differs");
+        assert!(reason.starts_with("volume 1000"), "{reason}");
+        let reason = difference(std::slice::from_ref(&a), &[a.clone(), a.clone()]).expect("differs");
+        assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
+    }
+
+    #[test]
+    fn the_report_counts_outcomes_groups_reasons_and_finds_regressions() {
+        let result = |id: &str, outcome: LibraryOutcome| LibraryResult {
+            id: id.to_string(),
+            outcome,
+            time: 1.0,
+        };
+        let unsupported = |reason: &str| LibraryOutcome::Unsupported {
+            reason: reason.to_string(),
+        };
+        let results = [
+            result("1", LibraryOutcome::Correct),
+            result("2", unsupported("fillet")),
+            result("3", unsupported("fillet")),
+            result("4", unsupported("revolve")),
+            result(
+                "5",
+                LibraryOutcome::Built {
+                    reason: "volume 12 instead of 13".to_string(),
+                },
+            ),
+        ];
+        let previous = [
+            result("1", LibraryOutcome::Timeout),
+            result("5", LibraryOutcome::Correct),
+        ];
+        let text = report(&results, &previous);
+        assert!(text.contains("5 parts, 2 supported."), "{text}");
+        assert!(text.contains("| Unsupported | 3 |"), "{text}");
+        assert!(text.contains("Correct among the supported parts: 50.0 %."), "{text}");
+        assert!(text.contains("- 5: volume 12 instead of 13"), "{text}");
+        assert!(text.contains("1 regressions, 1 improvements."), "{text}");
+        assert!(text.contains("| 2 | fillet | 2 |\n| 1 | revolve | 4 |"), "{text}");
+        assert!(text.contains("| 1 | volume | 5 |"), "{text}");
+    }
+
+    #[test]
+    fn chunks_are_the_first_four_digits() {
+        assert_eq!(chunk("00850215"), "0085");
+        assert_eq!(chunk("12"), "12");
+    }
+
+    #[test]
+    fn the_operations_of_a_program_are_its_calls_with_the_context() {
+        let program = "precondition{}\n{\n var sketch = newSketch(context, id + \"F0\", {});\n skSolve(sketch);\n \
+                       extrude(context, id + \"F1\", {});\n fillet(context, id + \"F2\", {});\n}";
+        assert_eq!(operations(program), 3);
+        assert_eq!(operations("no program"), 0);
+    }
+
+    #[test]
+    fn the_manifest_of_the_repository_reads() {
+        let manifest = LibraryManifest::read(&repository_library().join(MANIFEST_FILE)).expect("reads");
+        assert_eq!(manifest.dataset, "VladPyatov/CADFS");
+        assert_eq!(manifest.programs.sha256.len(), 64);
+    }
+
+    #[test]
+    fn the_download_names_the_files_of_the_manifest_at_its_revision() {
+        let file = |path: &str| LibraryFile {
+            path: path.to_string(),
+            sha256: String::new(),
+        };
+        let manifest = LibraryManifest {
+            dataset: "owner/set".to_string(),
+            revision: "abc".to_string(),
+            programs: file("p.zip"),
+            references: file("r.zip"),
+            unique: file("u.json"),
+        };
+        let command = manifest.download(Path::new("/data"));
+        assert_eq!(command.get_program(), DOWNLOADER);
+        let args: Vec<&str> = command.get_args().filter_map(|a| a.to_str()).collect();
+        assert_eq!(
+            args,
+            [
+                "download",
+                "owner/set",
+                "p.zip",
+                "r.zip",
+                "u.json",
+                "--repo-type",
+                "dataset",
+                "--revision",
+                "abc",
+                "--local-dir",
+                "/data"
+            ]
+        );
+    }
+}

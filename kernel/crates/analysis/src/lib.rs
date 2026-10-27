@@ -78,12 +78,27 @@ pub trait AnalysisEdgeRef {
     /// O(samples) evaluations, and per vertex and other edge there a projection per sample up to the first one off
     /// it.
     fn samples(self, quality: MeshQuality) -> Vec<f64>;
+
+    /// The largest distance of the curve of a lane, on its surface, from the curve of the edge at the same parameter
+    /// over [t0, t1]: what the tolerance of the edge must cover (the full check compares the two). 0 for an edge
+    /// without lanes.
+    ///
+    /// # Cost
+    /// Per lane a few evaluations per span of the edge.
+    fn deviation(self) -> f64;
 }
 
 /// The extension of [`VertexRef`].
 pub trait AnalysisVertexRef {
     /// The transformed point as a box without extent.
     fn bounding_box(self, frame: &Transform) -> Box3;
+
+    /// The largest distance of the vertex from the ends of the curves of its edges and of their lanes that lie at it:
+    /// what the tolerance of the vertex must cover (the full check compares the two). 0 for a vertex without edges.
+    ///
+    /// # Cost
+    /// Two evaluations per edge and lane at the vertex.
+    fn deviation(self) -> f64;
 }
 
 /// The extension of [`BodyRef`].
@@ -170,11 +185,19 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
     fn samples(self, quality: MeshQuality) -> Vec<f64> {
         tessellate::edge_samples(self, quality.chord(), quality.angle())
     }
+
+    fn deviation(self) -> f64 {
+        check::edge_deviation(self)
+    }
 }
 
 impl AnalysisVertexRef for VertexRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
         Box3::from_point(frame.apply_point(self.point()))
+    }
+
+    fn deviation(self) -> f64 {
+        check::vertex_deviation(self)
     }
 }
 

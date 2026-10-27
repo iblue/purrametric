@@ -219,6 +219,7 @@ enum Span
   # Operationen
   PlanarSheet
   Extrude
+  Import                       # import_solids!: Solids aus einer Beschreibung des Randes
   Boolean
   BooleanPresort               # Phasen 1 bis 8 des Booleans
   BooleanEvents

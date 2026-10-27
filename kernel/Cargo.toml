@@ -23,6 +23,10 @@ ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
 # Reads layers.toml and the manifests in the test of the layers; only parsing is needed.
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 tiny_http = "=0.12.0"
+# The library of the tests reads its parts from zip archives without unpacking them; only reading and deflate.
+zip = { version = "=9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Checks the archives of the library against the checksums of its manifest.
+sha2 = "=0.11.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

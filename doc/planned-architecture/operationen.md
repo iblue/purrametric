@@ -2,7 +2,7 @@
 
 Name im Code: `Operations`. Operationen erzeugen und verändern Bodies in einer [World](topologie.md#world). Sie bekommen alles als fertige Parameter und kennen weder Feature-Historie noch Referenzen (siehe [Schichtenmodell](schichtenmodell.md#operationen)). Sie sind `!`-Methoden der World (als [Extensions](pseudocode.md#extensions)): Sie bekommen IDs, schreiben in die World und geben die IDs der neuen Objekte zurück. Die World, auf der sie laufen, ist die Arbeitskopie des Features; der Eingangszustand bleibt unverändert (siehe [Zugriff](topologie.md#zugriff)).
 
-Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Der [Boolean](boolean.md) und der [Blend](blend.md) (Verrundung und Fase) haben eigene Dokumente, ebenso die Bausteine, die beide verwenden ([Einprägen](einpraegen.md)).
+Bisher beschrieben sind die Operationen, die das Feature [Extrude](features.md#extrude) braucht: `planar_sheet!` baut aus einem Profil ein ebenes Sheet, `extrude!` macht daraus einen Solid. Dazu kommt `import_solids!`, der [Import](#import) aus einer Beschreibung des Randes. Der [Boolean](boolean.md) und der [Blend](blend.md) (Verrundung und Fase) haben eigene Dokumente, ebenso die Bausteine, die beide verwenden ([Einprägen](einpraegen.md)).
 
 ## Namen
 
@@ -193,6 +193,10 @@ Für jedes Objekt ruft `extrude!` den Callback mit seiner Zelle auf. Beim Quader
 | `Rail`, `EdgeCopy`, `VertexCopy` | leer: implizit aus den Faces, z. B. Edge(Side(Line 1), End(R)) |
 
 Bei einem offenen Profil würde das Feature auch Rand-Edges benennen (siehe [Vergabe durch die Features](naming.md#vergabe-durch-die-features)). Offene Profile kann `extrude!` bisher nicht verarbeiten (siehe [Offene Fragen](#offene-fragen)).
+
+## Import
+
+`import_solids!` baut Solids aus einer Beschreibung des Randes, wie eine Datei sie liefert: Vertices, Edges auf Curves, Faces auf Surfaces mit Loops aus orientierten Edges. Sie ergänzt, was eine Datei nicht mitbringt: die Bereiche der Edges auf ihren Curves, die PCurves, die Orientierung der Shells und die Toleranzen, die die Geometrie der Datei wirklich braucht. Die Namen kommen über einen Callback aus dem Index des Objekts in der Beschreibung. Beschrieben im [Austausch](austausch.md#die-operation-import_solids), der sie aufruft.
 
 ## Bedarf an die Schichten darunter
 

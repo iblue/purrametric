@@ -47,7 +47,7 @@ doc/planned-architecture Architektur-Doku (Deutsch)
 tools/serve.py          rendert die Markdown-Doku als HTML
 ```
 
-Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Part-Tests `testing`.
+Die Schichten des Kernels von oben nach unten: `features`, `exchange` (STEP lesen), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Tests `testing` (Part-Tests und Library).
 
 Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter einem lokalen HTTP-Server (`pm-server`). Die UI spricht mit beiden dasselbe Protokoll.
 
@@ -57,6 +57,7 @@ Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter
 - **Node** 26.12.1 (`.tool-versions`) mit **npm** 12.2.1 (`packageManager` in `app/package.json`).
 - **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), für den Debug-Tab und für den Test der Pretty Printer des Kernels (`cargo test --workspace`).
 - **Python 3** mit dem Paket `markdown`, nur für `tools/serve.py`.
+- **hf** 2.3.0, das Kommandozeilenwerkzeug von Hugging Face aus dem Python-Paket `huggingface_hub` (`pip install huggingface_hub==2.3.0`), nur zum Herunterladen der Library (`pm-testing library fetch`).
 
 Einmal die Abhängigkeiten der UI installieren:
 
@@ -137,6 +138,19 @@ Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist di
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
 
 Aus einem Bug-Report wird ein Regressionstest, sobald der Bug behoben ist: `cargo run -p pm-testing -- new bugs/<name> --description "…" < ../bug-reports/<Zeitpunkt>/attempted.part.json` (oder `part.part.json`, wenn nichts versucht wurde), die vorgeschlagenen Erwartungen prüfen, freigeben. Ein Teil, das noch mit einem Bug abbricht, lehnt `new` ab: Ein Bug ist nie das erwartete Ergebnis.
+
+Die Library baut die Teile des Datensatzes CADFS und vergleicht sie mit den STEP, die Onshape aus denselben Programmen gebaut hat. Einmal herunterladen (die drei Dateien aus `kernel/library/manifest.toml`, 8,2 GB; braucht `hf`), dann im Verzeichnis `kernel/`:
+
+```sh
+cargo run --release -p pm-testing -- library fetch --data <daten>           # herunterladen und Prüfsummen prüfen
+cargo run --release -p pm-testing -- library verify --data <daten>          # nur die Prüfsummen
+cargo run --release -p pm-testing -- library run --data <daten>             # 5000 Teile gleichmäßig verteilt, etwa 20 s
+cargo run --release -p pm-testing -- library run --data <daten> --limit 500 # weniger Teile
+cargo run --release -p pm-testing -- library run --data <daten> --unlimited # alle 382.609 Teile, weit über eine Stunde
+cargo run --release -p pm-testing -- library run --data <daten> <id>…       # einzelne Teile
+```
+
+Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet.
 
 `cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
 

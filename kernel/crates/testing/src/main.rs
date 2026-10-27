@@ -5,6 +5,11 @@
 //! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>]                         the names of the tests
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
+//!
+//! pm-testing library fetch --data <directory>                    download the archives of the library and check them
+//! pm-testing library verify --data <directory>                   check the archives of the library
+//! pm-testing library run --data <directory> [--limit <n> | --unlimited] [--jobs <n>] [--out <directory>] [<id>…]
+//!                                                                 build parts of the library and write the results
 //! ```
 //!
 //! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
@@ -13,13 +18,22 @@
 //! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what failed and what changed; with
 //! `--json` it writes the report as JSON instead, for the development server of the UI. It ends with status 1 if a
 //! test failed. Without `--parts` the tests are those of the repository.
+//!
+//! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
+//! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
+//! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts, or at most `--limit` of them spread
+//! evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all, which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the files of their chunks
+//! in `--out` (by default the library of the repository) and writes and prints the report. The worker is the hidden
+//! command `library worker`.
 
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, Verdict};
-use pm_testing::{PartTest, TestRunner, repository_parts};
+use pm_testing::{Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner, repository_library, repository_parts};
+
+mod library_run;
 
 /// What the command line asks for.
 enum Command {
@@ -115,7 +129,82 @@ fn text(report: &PartTestReport) -> String {
     out
 }
 
+/// The commands of the library, after `library`.
+fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let usage = "usage: pm-testing library fetch|verify|run --data <directory> [--limit <n> | --unlimited] \
+                 [--jobs <n>] [--out <directory>] [<id>…]";
+    let command = args.next().ok_or(usage)?;
+    let (mut data, mut limit, mut unlimited, mut jobs) = (None, None, false, None);
+    let (mut out, mut ids) = (repository_library(), Vec::new());
+    while let Some(arg) = args.next() {
+        let mut value = |what: &str| args.next().ok_or(format!("{arg} needs {what}"));
+        match arg.as_str() {
+            "--data" => data = Some(PathBuf::from(value("a directory")?)),
+            "--out" => out = PathBuf::from(value("a directory")?),
+            "--limit" => limit = Some(value("a number")?.parse().map_err(|_| "--limit needs a number")?),
+            "--unlimited" => unlimited = true,
+            "--jobs" => jobs = Some(value("a number")?.parse().map_err(|_| "--jobs needs a number")?),
+            other if other.starts_with("--") => return Err(format!("unknown option {other}; {usage}")),
+            _ => ids.push(arg),
+        }
+    }
+    let data = data.ok_or(usage)?;
+    let manifest = LibraryManifest::read(&repository_library().join(MANIFEST_FILE))?;
+    match command.as_str() {
+        "fetch" => {
+            let status = manifest
+                .download(&data)
+                .status()
+                .map_err(|e| format!("cannot start hf, the downloader of Hugging Face: {e}"))?;
+            if !status.success() {
+                return Err(format!("the download ended with {status}"));
+            }
+            manifest.verify(&data)?;
+            eprintln!("the archives in {} match the manifest", data.display());
+            Ok(())
+        }
+        "verify" => {
+            manifest.verify(&data)?;
+            eprintln!("the archives in {} match the manifest", data.display());
+            Ok(())
+        }
+        "worker" => library_run::worker(&manifest, &data),
+        "run" => {
+            let all = Library::open(&manifest, &data)?.ids().to_vec();
+            if unlimited && limit.is_some() {
+                return Err(format!("--limit and --unlimited exclude each other; {usage}"));
+            }
+            let limit = (!unlimited).then(|| limit.unwrap_or(library_run::DEFAULT_LIMIT));
+            if limit.is_none() && ids.is_empty() {
+                eprintln!(
+                    "WARNING: --unlimited builds all {} parts of the library. This takes very, very long: well over \
+                     an hour even on many cores. Stop it with Ctrl+C; the results are written only at the end.",
+                    all.len()
+                );
+            }
+            let selected = library_run::select(&all, &ids, limit);
+            let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+            let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+            let results = library_run::run(&exe, &data, selected, jobs);
+            print!("{}", library_run::write(&out, &results)?);
+            Ok(())
+        }
+        _ => Err(usage.to_string()),
+    }
+}
+
 fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("library") {
+        args.next();
+        return match library(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let options = match options() {
         Ok(options) => options,
         Err(message) => {
