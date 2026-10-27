@@ -209,12 +209,7 @@ impl World {
         for &lane in &round2 {
             self.lanes.get_mut(lane).r#loop = k1;
         }
-        let loops = &mut self.faces.get_mut(face).loops;
-        let i = loops
-            .position(k2)
-            .expect("a loop is listed at its face, kept by every method");
-        loops.remove(i);
-        self.loops.remove(k2);
+        self.drop_loop(k2);
         for (i, spec) in path.iter().enumerate() {
             self.new_lane(k1, after_first + i, spec.clone());
         }
@@ -285,7 +280,7 @@ impl World {
 
     /// The two arcs of the loop, cyclic: the lanes from `a` to before `b` and from `b` to before `a`. With a = b the
     /// first is empty and the second the whole loop starting at `a`.
-    fn arcs(&self, r#loop: LoopId, a: LaneId, b: LaneId) -> (Vec<LaneId>, Vec<LaneId>) {
+    pub(crate) fn arcs(&self, r#loop: LoopId, a: LaneId, b: LaneId) -> (Vec<LaneId>, Vec<LaneId>) {
         let lanes = self.loops.get(r#loop).lanes.as_slice();
         let n = lanes.len();
         let i = self.position(r#loop, a);
@@ -404,7 +399,7 @@ impl World {
     ///
     /// # Preconditions
     /// Every loop belongs to `from`, otherwise [`pm_errors::BugKind::LocalInvariant`].
-    fn move_loops(&mut self, from: FaceId, to: FaceId, loops: &[LoopId]) {
+    pub(crate) fn move_loops(&mut self, from: FaceId, to: FaceId, loops: &[LoopId]) {
         for &r#loop in loops {
             let list = &mut self.faces.get_mut(from).loops;
             let Some(i) = list.position(r#loop) else {

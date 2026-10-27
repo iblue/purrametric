@@ -1,10 +1,21 @@
-//! Merging: two vertices that are one point, and two edges that describe the same curve, e.g. a cut edge of the
-//! target of a boolean with its counterpart in the tool. Combinatorial: which object survives and its tolerance, and
-//! the curves in the parameter plane of the lanes that move, come from the caller.
+//! Merging: two vertices that are one point, two edges that describe the same curve (e.g. a cut edge of the target
+//! of a boolean with its counterpart in the tool), two faces on the same surface across the edges between them, two
+//! edges that continue each other on the same curve at a vertex between them alone, and the two ends of a closed edge
+//! alone at its vertex into a ring edge. Combinatorial: which object
+//! survives and its tolerance, and the curves in the parameter plane of the lanes that move or grow, come from the
+//! caller; whether two faces lie on the same surface and two edges on the same curve is the caller's geometric
+//! decision.
+//!
+//! Names: a merged face or edge gets [`Name::merged_or_single`] from the names of both, so that a reference to either
+//! finds it; an edge new in the feature has no name yet and contributes none. The topology forms no other name.
 
 use pm_geometry::PCurve;
+use pm_naming::Name;
+use pm_numerics::same_parameter;
 
-use crate::ids::{EdgeId, VertexId};
+use crate::LOOP_LANES_INLINE;
+use crate::ids::{EdgeId, FaceId, LaneId, VertexId};
+use crate::small::SmallList;
 use crate::world::{World, local_invariant, local_tol};
 
 impl World {
@@ -101,5 +112,257 @@ impl World {
         }
         self.edges.remove(remove);
         self.edges.get_mut(keep).tol = tol;
+    }
+
+    /// Merges `remove` into `keep`, two faces on the same surface that share at least one edge, and returns the
+    /// vertices of the shared edges that remain, ascending: where two edges may now continue each other alone.
+    ///
+    /// The lanes of `remove` get `pcurves`, its loops move to `keep`, and `remove` goes. Then every shared edge goes,
+    /// in the order of their IDs, with its vertices that have no other edges left:
+    ///
+    /// - **Lanes in two loops:** the loops are joined where the edge was. With p and q the two lanes, the loop of p
+    ///   runs p X and the loop of q runs q Y; the loop of p becomes X Y, and the loop of q goes. Both lanes run
+    ///   against each other, so X ends where Y begins and the other way round. A loop left empty goes as well (two
+    ///   loops of a single closed or ring edge each, e.g. the meridians at which two halves of a torus meet). The
+    ///   first shared edge always has its lanes in both faces; the inverse of [`World::split_face`] and of
+    ///   [`World::cut_ring`].
+    /// - **Lanes in one loop:** the edge has become a slit and goes with [`World::remove_slit`], e.g. the second of
+    ///   two edges between two halves of an annulus, which leaves the outer and the inner circle as two loops (the
+    ///   merge creates a hole), or the rest of a chain of shared edges, which goes edge by edge from its tip.
+    ///
+    /// `keep` keeps its ID, surface, facing and blend, and gets [`Name::merged_or_single`] of both names: the name of
+    /// either part, or the name itself where both are pieces of one face. The edges and vertices that remain keep
+    /// their names.
+    ///
+    /// Euler–Poincaré stays balanced, V − E + Σ_f (2 − L_f − 2 g_f) does not change: the first join takes a face and
+    /// a loop and gives back the edge; a later join takes a loop and gives back the edge, or two loops and a ring
+    /// edge on a surface periodic in both directions whose face is left without winding loops (g_f grows by one);
+    /// [`World::remove_slit`] is balanced.
+    ///
+    /// # Preconditions
+    /// `keep` ≠ `remove`, both in the same shell; at least one edge has one lane in each, and every such edge has
+    /// its lanes running against each other (one `Along`, one `Against`); `pcurves` is empty or has one curve per
+    /// lane of `remove`, in the order of its loops and their lanes, each in the parameter plane of the surface of
+    /// `keep`; empty only if both faces have the same surface and facing. A violation is
+    /// [`pm_errors::BugKind::LocalInvariant`]. That `remove` lies on the surface of `keep` with its normal pointing
+    /// the same way is the caller's geometric decision, which the geometric check verifies; the loops must be aligned
+    /// by the caller afterwards on a periodic surface, since the topology evaluates no curves.
+    ///
+    /// # Cost
+    /// O(lanes of both faces) for finding the shared edges, plus O(length of the loops) per shared edge; no
+    /// allocation besides the lists of lanes and loops that change.
+    pub fn merge_faces(&mut self, keep: FaceId, remove: FaceId, pcurves: Vec<PCurve>) -> Vec<VertexId> {
+        let (k, r) = (self.faces.get(keep), self.faces.get(remove));
+        let names = [k.name.clone(), r.name.clone()];
+        let fail = |detail: &str| -> ! { local_invariant(&names, detail.to_string()) };
+        if keep == remove {
+            fail("a face is merged with another one");
+        }
+        if k.shell != r.shell {
+            fail("merged faces lie in the same shell");
+        }
+        if pcurves.is_empty() && (k.surface != r.surface || k.facing != r.facing) {
+            fail("faces merged without new curves in the parameter plane have the same surface and facing");
+        }
+        let lanes: Vec<LaneId> = self.face(remove).lanes().map(|l| l.id()).collect();
+        if !pcurves.is_empty() && pcurves.len() != lanes.len() {
+            fail("a merge gives one curve in the parameter plane per lane of the removed face, or none");
+        }
+        let mut shared: Vec<(EdgeId, LaneId, LaneId)> = Vec::new();
+        for &q in &lanes {
+            let Some(p) = self.lane(q).partner().filter(|p| p.face().id() == keep) else {
+                continue;
+            };
+            if p.direction() == self.lanes.get(q).direction {
+                fail("the lanes of an edge between merged faces run against each other");
+            }
+            shared.push((self.lanes.get(q).edge, p.id(), q));
+        }
+        shared.sort_unstable();
+        let Some(&(_, p, q)) = shared.first() else {
+            fail("merged faces share an edge");
+        };
+        for (&lane, pcurve) in lanes.iter().zip(pcurves) {
+            self.lanes.get_mut(lane).pcurve = pcurve;
+        }
+        let mut ends: Vec<VertexId> = shared
+            .iter()
+            .flat_map(|&(e, _, _)| self.edges.get(e).vertices())
+            .collect();
+        self.join_at(p, q);
+        let rest = self.faces.get(remove).loops.clone();
+        self.move_loops(remove, keep, rest.as_slice());
+        self.faces.remove(remove);
+        for &(edge, p, q) in &shared[1..] {
+            if self.edge(edge).is_slit() {
+                self.remove_slit(edge);
+            } else {
+                self.join_at(p, q);
+            }
+        }
+        self.faces.get_mut(keep).name = Name::merged_or_single(names.to_vec());
+        ends.sort_unstable();
+        ends.dedup();
+        ends.retain(|&v| self.vertices.try_get(v).is_some());
+        ends
+    }
+
+    /// Merges the two edges at `vertex`, which has no other edge, into `keep`, the inverse of [`World::split_edge`]:
+    /// `keep` grows over the other edge to its far vertex, which it reaches at the parameter `t` of its own curve
+    /// (t > t1 if `keep` ends at `vertex`, t < t0 if it starts there); the other edge, its lanes and `vertex` go. The
+    /// lanes of `keep` stay in their loops, where the lanes of the other edge followed or preceded them; with
+    /// `pcurves` not empty they get these curves in the parameter plane, one per lane of `keep` in its order, over
+    /// the grown range. Empty if the curves of the lanes of `keep` hold over the grown range as they are, e.g. for
+    /// the two pieces of a split edge, which share their curves. If the far vertex is the other end of `keep`, `keep`
+    /// becomes a closed edge there.
+    ///
+    /// `keep` gets the tolerance `tol`, which the caller computes, `smooth` only if both were smooth, and
+    /// [`Name::merged_or_single`] of the names of both, without the name of an edge new in the feature; the name of
+    /// `vertex` goes with it.
+    ///
+    /// Euler–Poincaré stays balanced: one vertex and one edge fewer.
+    ///
+    /// # Preconditions
+    /// `vertex` has exactly two edges, `keep` and another, each with `vertex` at one of its ends only (no closed
+    /// edge); `t` lies beyond the range of `keep` at `vertex`, also beyond the parameter resolution; both edges have
+    /// as many lanes, and every lane of the other edge follows or precedes a lane of `keep` in its loop; `pcurves` is
+    /// empty or has one curve per lane of `keep`; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`]. That both edges lie on the curve of `keep` is the caller's geometric
+    /// decision, which the geometric check verifies.
+    ///
+    /// # Cost
+    /// O(length of the loops of the lanes + edges of the far vertex).
+    pub fn merge_edges_at(&mut self, vertex: VertexId, keep: EdgeId, t: f64, pcurves: Vec<PCurve>, tol: f64) {
+        let v = self.vertices.get(vertex);
+        let names: Vec<Name> = v.name.iter().cloned().collect();
+        let fail = |detail: &str| -> ! { local_invariant(&names, detail.to_string()) };
+        if v.edges.len() != 2 || !v.edges.contains(keep) {
+            fail("a vertex where edges are merged has exactly two, the kept one among them");
+        }
+        let other = v.edges.iter().find(|&e| e != keep).unwrap_or_else(|| {
+            fail("a vertex where edges are merged has two different edges");
+        });
+        let (k, o) = (self.edges.get(keep).clone(), self.edges.get(other).clone());
+        if k.start == k.end || o.start == o.end {
+            fail("edges merged at a vertex reach it at one of their ends only");
+        }
+        let at_end = k.end == Some(vertex);
+        let beyond = if at_end { t > k.t1 } else { t < k.t0 };
+        let at = if at_end { k.t1 } else { k.t0 };
+        if !beyond || same_parameter(t, at) {
+            fail("a merged edge grows beyond its range at the vertex");
+        }
+        let far = if o.start == Some(vertex) { o.end } else { o.start };
+        if k.lane_count() != o.lane_count() {
+            fail("edges merged at a vertex have as many lanes");
+        }
+        for lane in o.lanes() {
+            let l = self.lanes.get(lane).r#loop;
+            let list = self.loops.get(l).lanes.as_slice();
+            let i = self.position(l, lane);
+            let n = list.len();
+            let (before, after) = (list[(i + n - 1) % n], list[(i + 1) % n]);
+            if !k.lanes().any(|x| x == before || x == after) {
+                fail("every lane of an edge merged away lies next to a lane of the kept edge in its loop");
+            }
+        }
+        if !pcurves.is_empty() && pcurves.len() != k.lane_count() {
+            fail("a merge gives one curve in the parameter plane per lane of the kept edge, or none");
+        }
+        let names: Vec<Name> = k.name.iter().chain(&o.name).cloned().collect();
+        let tol = local_tol(Some(tol), k.name.as_ref());
+        for lane in o.lanes() {
+            let l = self.lanes.get(lane).r#loop;
+            let i = self.position(l, lane);
+            self.loops.get_mut(l).lanes.remove(i);
+            self.unlink_lane(lane);
+            self.lanes.remove(lane);
+        }
+        for (lane, pcurve) in k.lanes().zip(pcurves) {
+            self.lanes.get_mut(lane).pcurve = pcurve;
+        }
+        if let Some(far) = far {
+            let listed = &mut self.vertices.get_mut(far).edges;
+            if let Some(i) = listed.position(other) {
+                listed.remove(i);
+            }
+            if !listed.contains(keep) {
+                listed.push(keep);
+            }
+        }
+        self.vertices.remove(vertex);
+        self.edges.remove(other);
+        let e = self.edges.get_mut(keep);
+        if at_end {
+            e.t1 = t;
+            e.end = far;
+        } else {
+            e.t0 = t;
+            e.start = far;
+        }
+        e.tol = tol;
+        e.smooth = k.smooth && o.smooth;
+        e.name = (!names.is_empty()).then(|| Name::merged_or_single(names));
+    }
+
+    /// Turns a closed edge alone at its vertex into a ring edge: the vertex goes, the edge keeps its range, lanes,
+    /// tolerance and name. The last step of merging edges at a vertex, when the two edges there are the two ends of
+    /// one edge, e.g. a circle split at two vertices whose arcs were merged at one of them; the inverse of splitting a
+    /// ring edge with [`World::split_edge`]. A loop of the ring stays its only lane, as a closed edge alone at its
+    /// vertex is the only lane of its loops. That the range of the edge is one period of its curve is the caller's
+    /// geometric decision.
+    ///
+    /// Euler–Poincaré stays balanced: a vertex and an edge with vertices fewer, and a ring edge does not count.
+    ///
+    /// # Preconditions
+    /// The edge is closed and its vertex has no other edge. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn make_ring(&mut self, edge: EdgeId) {
+        let e = self.edges.get(edge);
+        let Some(vertex) = e.start.filter(|&v| e.end == Some(v)) else {
+            local_invariant(&e.name, "only a closed edge becomes a ring edge".to_string());
+        };
+        if self.vertices.get(vertex).edges.len() != 1 {
+            local_invariant(
+                &e.name,
+                "a closed edge becomes a ring edge alone at its vertex".to_string(),
+            );
+        }
+        self.vertices.remove(vertex);
+        let e = self.edges.get_mut(edge);
+        e.start = None;
+        e.end = None;
+    }
+
+    /// Joins the loops of the lanes `p` and `q` of one edge, which run against each other in two different loops,
+    /// where the edge was: the loop of p, running p X, becomes X Y with Y the loop of q after q; the loop of q goes,
+    /// and so does the loop of p if it is left empty. Then the edge goes with its vertices that have no other edges.
+    /// The faces of both loops are the caller's: the loop of q may lie in another face, which it leaves.
+    ///
+    /// # Cost
+    /// O(length of both loops).
+    fn join_at(&mut self, p: LaneId, q: LaneId) {
+        let (lp, lq) = (self.lanes.get(p).r#loop, self.lanes.get(q).r#loop);
+        let edge = self.lanes.get(p).edge;
+        let (_, round_p) = self.arcs(lp, p, p);
+        let (_, round_q) = self.arcs(lq, q, q);
+        let mut lanes: SmallList<LaneId, LOOP_LANES_INLINE> = SmallList::from_slice(&round_p[1..]);
+        for &lane in &round_q[1..] {
+            lanes.push(lane);
+            self.lanes.get_mut(lane).r#loop = lp;
+        }
+        self.drop_loop(lq);
+        for lane in [p, q] {
+            self.unlink_lane(lane);
+            self.lanes.remove(lane);
+        }
+        if lanes.is_empty() {
+            self.drop_loop(lp);
+        } else {
+            self.loops.get_mut(lp).lanes = lanes;
+        }
+        self.remove_edge(edge);
     }
 }

@@ -2,7 +2,7 @@
 //! that no object of the world reaches a removed one.
 
 use crate::LOOP_LANES_INLINE;
-use crate::ids::{BodyId, EdgeId, FaceId, LaneId, VertexId};
+use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, VertexId};
 use crate::small::SmallList;
 use crate::world::{World, local_invariant};
 
@@ -125,14 +125,7 @@ impl World {
             self.lanes.remove(lane);
         }
         match (a.is_empty(), b.is_empty()) {
-            (true, true) => {
-                let loops = &mut self.faces.get_mut(face).loops;
-                let k = loops
-                    .position(r#loop)
-                    .expect("a loop is listed at its face, kept by every method");
-                loops.remove(k);
-                self.loops.remove(r#loop);
-            }
+            (true, true) => self.drop_loop(r#loop),
             (false, true) => self.loops.get_mut(r#loop).lanes = a,
             (true, false) => self.loops.get_mut(r#loop).lanes = b,
             (false, false) => {
@@ -159,8 +152,19 @@ impl World {
         }
     }
 
+    /// Removes the loop from the loops of its face and from the world; its lanes are the caller's.
+    pub(crate) fn drop_loop(&mut self, r#loop: LoopId) {
+        let face = self.loops.get(r#loop).face;
+        let loops = &mut self.faces.get_mut(face).loops;
+        let i = loops
+            .position(r#loop)
+            .expect("a loop is listed at its face, kept by every method");
+        loops.remove(i);
+        self.loops.remove(r#loop);
+    }
+
     /// Removes the lane from the lanes of its edge, keeping the first slot filled; the loop is left to the caller.
-    fn unlink_lane(&mut self, lane: LaneId) {
+    pub(crate) fn unlink_lane(&mut self, lane: LaneId) {
         let edge = self.lanes.get(lane).edge;
         let e = self.edges.get_mut(edge);
         match e.lanes {

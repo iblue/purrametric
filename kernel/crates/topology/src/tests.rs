@@ -1327,11 +1327,12 @@ fn removing_an_edge_that_is_no_slit_is_a_bug() {
     assert_eq!(payload.kind, BugKind::LocalInvariant);
 }
 
-#[test]
-fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
-    let mut world = World::new();
-    let a = cube(&mut world, 1);
-    let b = cube_at(&mut world, 2, Vec3::X);
+/// Two unit cubes, the second moved along x by 1, joined along their common face into one body: the faces at x = 1
+/// removed, the vertices and edges there merged, the faces of the second moved into the shell of the first. Returns
+/// the first, which holds both.
+fn joined_cubes(world: &mut World) -> BodyId {
+    let a = cube(world, 1);
+    let b = cube_at(world, 2, Vec3::X);
     let face_at = |world: &World, body: BodyId, x: f64| {
         world
             .body(body)
@@ -1340,7 +1341,7 @@ fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
             .expect("a face at that x")
             .id()
     };
-    let (fa, fb) = (face_at(&world, a, 1.0), face_at(&world, b, 1.0));
+    let (fa, fb) = (face_at(world, a, 1.0), face_at(world, b, 1.0));
     world.remove_face(fa);
     world.remove_face(fb);
     let vertices_at = |world: &World, body: BodyId| -> Vec<VertexId> {
@@ -1353,7 +1354,7 @@ fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
         v.sort_by(|p, q| p.0.total_cmp(&q.0));
         v.into_iter().map(|(_, id)| id).collect()
     };
-    let (va, vb) = (vertices_at(&world, a), vertices_at(&world, b));
+    let (va, vb) = (vertices_at(world, a), vertices_at(world, b));
     let edges_at = |world: &World, body: BodyId| -> Vec<EdgeId> {
         let mut e: Vec<(Vec3, Vec3, EdgeId)> = world
             .body(body)
@@ -1364,7 +1365,7 @@ fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
         e.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
         e.into_iter().map(|(_, _, id)| id).collect()
     };
-    let (ea, eb) = (edges_at(&world, a), edges_at(&world, b));
+    let (ea, eb) = (edges_at(world, a), edges_at(world, b));
     assert_eq!((va.len(), ea.len()), (4, 4));
     for (&keep, &remove) in va.iter().zip(&vb) {
         world.merge_vertices(keep, remove, LINEAR_RESOLUTION);
@@ -1379,6 +1380,13 @@ fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
     }
     world.remove_body(b);
     assert_eq!(world.regroup_shells(a), vec![shell]);
+    a
+}
+
+#[test]
+fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
+    let mut world = World::new();
+    let a = joined_cubes(&mut world);
     assert_valid(&world, a, 0);
     assert_eq!(
         (world.faces().live(), world.edges().live(), world.vertices().live()),
@@ -1451,4 +1459,467 @@ fn faces_around_a_vertex_form_one_fan_on_a_solid_and_two_where_cubes_touch_at_a_
         .id();
     world.remove_face(face);
     assert_eq!(world.vertex(corner).fans(), 1);
+}
+
+/// The vertex of the body at `p`.
+fn vertex_at(world: &World, body: BodyId, p: Vec3) -> VertexId {
+    world
+        .body(body)
+        .vertices()
+        .find(|v| v.point() == p)
+        .expect("a vertex there")
+        .id()
+}
+
+/// The top of a cube split along its diagonal from corner 4 to corner 7: returns the body, the top and the new face.
+fn split_top(world: &mut World) -> (BodyId, FaceId, FaceId) {
+    let body = cube(world, 1);
+    let top = face_at_height(world, body, 1.0);
+    let (edge, _, _) = diagonal(world, body);
+    let at_start = lane_from(world, top, corner(4));
+    let at_end = lane_from(world, top, corner(7));
+    let path = vec![LaneSpec {
+        edge,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let new = world.split_face(top, at_start, at_end, path, &[]);
+    (body, top, new)
+}
+
+#[test]
+fn merging_the_two_pieces_of_a_split_face_restores_it() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let before = cycles(&world, face_at_height(&world, body, 1.0));
+    let mut world = World::new();
+    let (body, top, new) = split_top(&mut world);
+    let name = world.face(top).name().clone();
+    let ends = world.merge_faces(top, new, Vec::new());
+    assert_valid(&world, body, 0);
+    assert!(world.faces().try_get(new).is_none());
+    assert_eq!(
+        (
+            world.faces().live(),
+            world.edges().live(),
+            world.vertices().live(),
+            world.lanes().live()
+        ),
+        (6, 12, 8, 24)
+    );
+    assert_eq!(cycles(&world, top).len(), 1);
+    assert_eq!(cycles(&world, top)[0].len(), before[0].len());
+    assert_eq!(world.face(top).name(), &name, "the pieces of one face keep its name");
+    let mut corners = vec![vertex_at(&world, body, corner(4)), vertex_at(&world, body, corner(7))];
+    corners.sort_unstable();
+    assert_eq!(ends, corners, "the ends of the diagonal remain");
+}
+
+#[test]
+fn merged_faces_get_the_merged_name_and_their_edges_keep_theirs() {
+    let mut world = World::new();
+    let (_, top, new) = split_top(&mut world);
+    name_all(&mut world);
+    world.face_mut(new).set_name(name(7));
+    let rim: Vec<(EdgeId, Name)> = world
+        .face(new)
+        .lanes()
+        .filter(|l| l.partner().is_some_and(|p| p.face().id() != top))
+        .map(|l| (l.edge().id(), l.edge().name().expect("named").clone()))
+        .collect();
+    let merged = Name::merged(vec![world.face(top).name().clone(), name(7)]);
+    world.merge_faces(top, new, Vec::new());
+    assert_eq!(world.face(top).name(), &merged);
+    for (edge, name) in rim {
+        assert_eq!(world.edge(edge).name(), Some(&name));
+    }
+}
+
+#[test]
+fn merging_with_the_same_curves_given_equals_merging_without() {
+    // The special case without curves in the parameter plane against the general case that gives every lane of the
+    // removed face its own curve again.
+    let mut special = World::new();
+    let (body, top, new) = split_top(&mut special);
+    let mut general = special.clone();
+    let pcurves: Vec<PCurve> = general.face(new).lanes().map(|l| l.pcurve().clone()).collect();
+    special.merge_faces(top, new, Vec::new());
+    general.merge_faces(top, new, pcurves);
+    assert_valid(&general, body, 0);
+    assert_eq!(cycles(&special, top), cycles(&general, top));
+    let curves = |world: &World| -> Vec<PCurve> { world.face(top).lanes().map(|l| l.pcurve().clone()).collect() };
+    assert_eq!(curves(&special), curves(&general));
+}
+
+#[test]
+fn merging_across_a_chain_of_two_edges_removes_the_vertex_between_them() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let middle = world.add_vertex(Vec3::new(0.6, 0.4, 1.0), None, None);
+    let (_, first) = chain_into_top(&mut world, body, middle);
+    let seven = vertex_at(&world, body, corner(7));
+    let line = Curve::Line(Line::new(
+        Vec3::new(0.6, 0.4, 1.0),
+        (corner(7) - Vec3::new(0.6, 0.4, 1.0)).normalized().expect("not zero"),
+    ));
+    let second = world.add_edge(
+        line,
+        0.0,
+        corner(7).dist(Vec3::new(0.6, 0.4, 1.0)),
+        Some(middle),
+        Some(seven),
+        None,
+        None,
+    );
+    let at_start = lane_from(&world, top, corner(4));
+    let at_end = lane_from(&world, top, corner(7));
+    let path = [first, second]
+        .into_iter()
+        .map(|edge| LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        })
+        .collect();
+    let new = world.split_face(top, at_start, at_end, path, &[]);
+    assert_valid(&world, body, 0);
+    let ends = world.merge_faces(top, new, Vec::new());
+    assert_valid(&world, body, 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 12, 8)
+    );
+    assert!(world.vertices().try_get(middle).is_none(), "the tip of the slit goes");
+    let mut corners = vec![vertex_at(&world, body, corner(4)), seven];
+    corners.sort_unstable();
+    assert_eq!(ends, corners);
+}
+
+#[test]
+fn merging_two_halves_of_an_annulus_creates_the_hole() {
+    // The top of the cube with a hole: a bridge from corner 4 to the hole joins the loops, a second from corner 7 to
+    // the hole splits the top into two halves that share both bridges. Merging them joins the loops at the first
+    // bridge and leaves the second as a slit from the rim to the hole, whose removal gives the rim and the hole back.
+    let mut world = World::new();
+    let (body, top, ring, bridge) = rim_and_hole(&mut world);
+    let before = cycles(&world, top);
+    join_rim_and_hole(&mut world, top, ring, bridge);
+    let hole = world.edge(bridge).end().expect("a vertex").id();
+    let seven = vertex_at(&world, body, corner(7));
+    let to = world.vertex(hole).point();
+    let line = Curve::Line(Line::new(corner(7), (to - corner(7)).normalized().expect("not zero")));
+    let second = world.add_edge(line, 0.0, corner(7).dist(to), Some(seven), Some(hole), None, None);
+    let at_start = lane_from(&world, top, corner(7));
+    let at_end = world
+        .face(top)
+        .lanes()
+        .find(|l| l.edge().id() == ring)
+        .expect("the hole")
+        .id();
+    let path = vec![LaneSpec {
+        edge: second,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let half = world.split_face(top, at_start, at_end, path, &[]);
+    assert_valid(&world, body, 0);
+    assert_eq!(world.face(top).loops().count() + world.face(half).loops().count(), 2);
+    world.merge_faces(top, half, Vec::new());
+    assert_valid(&world, body, 0);
+    assert_eq!(cycles(&world, top), before, "the rim and the hole");
+    assert!(world.edges().try_get(bridge).is_none() && world.edges().try_get(second).is_none());
+    assert!(world.vertices().try_get(hole).is_some(), "the hole keeps its vertex");
+}
+
+#[test]
+fn merging_two_bands_of_a_cylinder_across_a_ring_leaves_the_mantle() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a mantle")
+        .id();
+    let before = cycles(&world, mantle);
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::Z, Vec3::X).expect("not parallel");
+    let ring = world.add_edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None, None, None, None);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::new(1.0, 0.0))),
+        }],
+    };
+    let bottom = world
+        .face(mantle)
+        .loops()
+        .find(|l| l.lanes().any(|lane| lane.direction() == Direction::Along))
+        .expect("the bottom ring")
+        .id();
+    let band = world
+        .cut_ring(mantle, spec, &[bottom])
+        .expect("a ring separates a cylinder");
+    assert_valid(&world, body, 0);
+    assert_eq!(world.merge_faces(mantle, band, Vec::new()), Vec::<VertexId>::new());
+    assert_valid(&world, body, 0);
+    assert_eq!(cycles(&world, mantle), before);
+    assert_eq!((world.faces().live(), world.edges().live()), (3, 2));
+}
+
+#[test]
+fn merging_two_halves_of_a_mantle_bridges_its_rims_and_their_arcs_merge_into_closed_edges() {
+    // The mantle of the cylinder cut along two lines at u = 0 and u = π into two halves, its rings split there into
+    // arcs. Merging joins the halves at the first line and removes the second as a bridge between the rims; at u = π
+    // each rim is left with two arcs of one circle, which merge into a closed edge at u = 0.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a mantle")
+        .id();
+    let rings: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    let at = |world: &mut World, ring: EdgeId, z: f64| {
+        let zero = world.add_vertex(Vec3::new(1.0, 0.0, z), None, None);
+        let half = world.add_vertex(Vec3::new(-1.0, 0.0, z), None, None);
+        assert_eq!(world.split_edge(ring, 0.0, zero), None);
+        let arc = world
+            .split_edge(ring, std::f64::consts::PI, half)
+            .expect("a closed edge");
+        (zero, half, arc)
+    };
+    let (b0, bh, bottom_arc) = at(&mut world, rings[0], 0.0);
+    let (t0, th, _) = at(&mut world, rings[1], 1.0);
+    let line = |world: &mut World, from: VertexId, to: VertexId| {
+        let (a, b) = (world.vertex(from).point(), world.vertex(to).point());
+        world.add_edge(
+            Curve::Line(Line::new(a, Vec3::Z)),
+            0.0,
+            a.dist(b),
+            Some(from),
+            Some(to),
+            None,
+            None,
+        )
+    };
+    let starting = |world: &World, v: VertexId| {
+        world
+            .face(mantle)
+            .lanes()
+            .find(|l| l.start_vertex().map(|x| x.id()) == Some(v) && l.edge().curve().period().is_some())
+            .expect("an arc starts there")
+            .id()
+    };
+    let first = line(&mut world, b0, t0);
+    let (from, to) = (starting(&world, b0), starting(&world, t0));
+    let spec = |edge| {
+        vec![LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }]
+    };
+    world.join_loops(mantle, from, to, spec(first));
+    let second = line(&mut world, bh, th);
+    let (from, to) = (starting(&world, bh), starting(&world, th));
+    let half = world.split_face(mantle, from, to, spec(second), &[]);
+    assert_valid(&world, body, 0);
+    let ends = world.merge_faces(mantle, half, Vec::new());
+    assert_valid(&world, body, 0);
+    assert_eq!(world.face(mantle).loops().count(), 2, "both rims");
+    let mut corners = vec![b0, bh, t0, th];
+    corners.sort_unstable();
+    assert_eq!(ends, corners);
+    assert_eq!((world.edges().live(), world.vertices().live()), (4, 4));
+    for v in [bh, th] {
+        let keep = world
+            .vertex(v)
+            .edges()
+            .find(|e| e.end().map(|x| x.id()) == Some(v))
+            .expect("the arc ending there")
+            .id();
+        world.merge_edges_at(v, keep, TAU, Vec::new(), LINEAR_RESOLUTION);
+    }
+    assert_valid(&world, body, 0);
+    assert_eq!((world.edges().live(), world.vertices().live()), (2, 2));
+    let rim = world.edge(rings[0]);
+    assert_eq!((rim.t0(), rim.t1()), (0.0, TAU));
+    assert_eq!(rim.start().map(|v| v.id()), Some(b0));
+    assert_eq!(rim.end().map(|v| v.id()), Some(b0), "a closed edge at u = 0");
+    assert!(world.edges().try_get(bottom_arc).is_none());
+    for ring in rings {
+        world.make_ring(ring);
+        assert!(world.edge(ring).is_ring());
+    }
+    assert_valid(&world, body, 0);
+    assert_eq!((world.edges().live(), world.vertices().live()), (2, 0));
+    assert!(world.vertices().try_get(b0).is_none() && world.vertices().try_get(t0).is_none());
+}
+
+#[test]
+fn only_a_closed_edge_alone_at_its_vertex_becomes_a_ring() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let mut open = world.clone();
+    let payload = Bug::guard(move || open.make_ring(edge)).expect_err("an edge between two vertices");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    let mut joined = World::new();
+    let (_, top, ring, bridge) = rim_and_hole(&mut joined);
+    join_rim_and_hole(&mut joined, top, ring, bridge);
+    let payload = Bug::guard(move || joined.make_ring(ring)).expect_err("a closed edge with a bridge at its vertex");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
+#[test]
+fn merging_two_tubes_of_a_torus_across_both_meridians_leaves_a_torus_without_loops() {
+    let mut world = World::new();
+    let (body, face, _) = torus_with_meridian(&mut world);
+    let frame = Frame::new(Vec3::new(-3.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let meridian = world.add_edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None, None, None, None);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: meridian,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::new(std::f64::consts::PI, 0.0), Vec2::new(0.0, 1.0))),
+        }],
+    };
+    let one = world.face(face).loops().next().expect("a loop").id();
+    let tube = world
+        .cut_ring(face, spec, &[one])
+        .expect("the second meridian separates");
+    assert_valid(&world, body, 1);
+    world.merge_faces(face, tube, Vec::new());
+    assert_valid(&world, body, 1);
+    assert_eq!(world.face(face).loops().count(), 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.loops().live()),
+        (1, 0, 0)
+    );
+}
+
+#[test]
+fn two_joined_cubes_merge_into_a_box_of_six_faces() {
+    // The general case of merging faces of different operands: after the cubes are joined, the top, bottom, front and
+    // back of both lie next to each other across the edges at x = 1; merged, the vertices there keep two edges along
+    // x each, which merge into the edges of the box.
+    let mut world = World::new();
+    let a = joined_cubes(&mut world);
+    name_all(&mut world);
+    let seam: Vec<EdgeId> = world
+        .body(a)
+        .edges()
+        .filter(|e| e.vertices().all(|v| v.point().x == 1.0))
+        .map(|e| e.id())
+        .collect();
+    let mut ends = Vec::new();
+    for e in seam {
+        let faces: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        ends.extend(world.merge_faces(faces[0].min(faces[1]), faces[0].max(faces[1]), Vec::new()));
+    }
+    assert_valid(&world, a, 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 16, 12)
+    );
+    ends.sort_unstable();
+    ends.dedup();
+    assert_eq!(ends.len(), 4);
+    for v in ends {
+        assert_eq!(world.vertex(v).edges().count(), 2);
+        let keep = world
+            .vertex(v)
+            .edges()
+            .find(|e| e.end().map(|x| x.id()) == Some(v))
+            .expect("the edge of the first cube ends at x = 1")
+            .id();
+        let names: Vec<Name> = world
+            .vertex(v)
+            .edges()
+            .map(|e| e.name().expect("named").clone())
+            .collect();
+        world.merge_edges_at(v, keep, 2.0, Vec::new(), LINEAR_RESOLUTION);
+        assert_eq!(world.edge(keep).name(), Some(&Name::merged(names)));
+        assert_eq!((world.edge(keep).t0(), world.edge(keep).t1()), (0.0, 2.0));
+        assert_eq!(world.edge(keep).end().map(|v| v.point().x), Some(2.0));
+    }
+    assert_valid(&world, a, 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 12, 8)
+    );
+}
+
+#[test]
+fn preconditions_of_merging_faces_and_edges_are_bugs() {
+    let mut world = World::new();
+    let (body, top, new) = split_top(&mut world);
+    let bottom = face_at_height(&world, body, 0.0);
+    let expect_bug = |world: &World, call: fn(&mut World, FaceId, FaceId, FaceId), why: &str| {
+        let mut w = world.clone();
+        let payload = Bug::guard(move || call(&mut w, top, new, bottom)).expect_err(why);
+        assert_eq!(payload.kind, BugKind::LocalInvariant, "{why}");
+    };
+    expect_bug(
+        &world,
+        |w, top, _, _| drop(w.merge_faces(top, top, Vec::new())),
+        "itself",
+    );
+    expect_bug(
+        &world,
+        |w, top, _, bottom| drop(w.merge_faces(top, bottom, Vec::new())),
+        "no shared edge",
+    );
+    expect_bug(
+        &world,
+        |w, top, new, _| drop(w.merge_faces(top, new, vec![pcurve()])),
+        "one curve for three lanes",
+    );
+    expect_bug(
+        &world,
+        |w, top, new, _| {
+            let moved = Plane::new(Frame::new(Vec3::Z, Vec3::Z, Vec3::X).expect("not parallel"));
+            w.face_mut(new).set_surface(Surface::Plane(moved));
+            drop(w.merge_faces(top, new, Vec::new()));
+        },
+        "another surface without curves",
+    );
+    let mut other = World::new();
+    let one = cube(&mut other, 1);
+    let two = cube_at(&mut other, 2, Vec3::X);
+    let (fa, fb) = (face_at_height(&other, one, 1.0), face_at_height(&other, two, 1.0));
+    let payload = Bug::guard(move || other.merge_faces(fa, fb, Vec::new())).expect_err("two shells");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    let corner_vertex = vertex_at(&world, body, corner(0));
+    let edge = world.vertex(corner_vertex).edges().next().expect("edges").id();
+    let mut three = world.clone();
+    let payload = Bug::guard(move || three.merge_edges_at(corner_vertex, edge, 2.0, Vec::new(), LINEAR_RESOLUTION))
+        .expect_err("three edges at a corner");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    let mut joined = World::new();
+    let a = joined_cubes(&mut joined);
+    let seam: Vec<EdgeId> = joined
+        .body(a)
+        .edges()
+        .filter(|e| e.vertices().all(|v| v.point().x == 1.0))
+        .map(|e| e.id())
+        .collect();
+    let mut ends = Vec::new();
+    for e in seam {
+        let faces: Vec<FaceId> = joined.edge(e).lanes().map(|l| l.face().id()).collect();
+        ends.extend(joined.merge_faces(faces[0].min(faces[1]), faces[0].max(faces[1]), Vec::new()));
+    }
+    let v = ends[0];
+    let keep = joined
+        .vertex(v)
+        .edges()
+        .find(|e| e.end().map(|x| x.id()) == Some(v))
+        .expect("an edge ending there")
+        .id();
+    let payload = Bug::guard(move || joined.merge_edges_at(v, keep, 0.5, Vec::new(), LINEAR_RESOLUTION))
+        .expect_err("a parameter inside the range");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
 }
