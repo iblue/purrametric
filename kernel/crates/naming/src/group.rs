@@ -80,13 +80,30 @@ impl SplitGroup {
     ///
     /// # Preconditions
     /// One box per key; the keys are distinct.
+    ///
+    /// # Cost
+    /// O(n · log n) comparisons of keys to check that they are distinct; one list.
     pub fn new(keys: Vec<Key>, boxes: Vec<Box3>) -> SplitGroup {
         assert_eq!(keys.len(), boxes.len(), "a split group has one box per member");
+        assert!(distinct(&keys), "the keys of a split group are distinct");
         SplitGroup {
             keys,
             boxes,
             index: Cache::new(),
         }
+    }
+
+    /// As [`SplitGroup::new`], for data that may violate its preconditions, e.g. read from a file: empty unless there
+    /// is one box per key and the keys are distinct.
+    ///
+    /// # Cost
+    /// As [`SplitGroup::new`].
+    pub fn try_new(keys: Vec<Key>, boxes: Vec<Box3>) -> Option<SplitGroup> {
+        (keys.len() == boxes.len() && distinct(&keys)).then(|| SplitGroup {
+            keys,
+            boxes,
+            index: Cache::new(),
+        })
     }
 
     /// The key of every member.
@@ -340,6 +357,16 @@ impl SplitGroup {
     }
 }
 
+/// True if no two of `keys` are equal.
+///
+/// # Cost
+/// O(n · log n) comparisons of keys; one list.
+fn distinct(keys: &[Key]) -> bool {
+    let mut sorted: Vec<&Key> = keys.iter().collect();
+    sorted.sort();
+    sorted.windows(2).all(|w| w[0] != w[1])
+}
+
 /// An index of a member as `u32`; groups have far fewer members.
 fn index(i: usize) -> u32 {
     u32::try_from(i).unwrap_or_else(|_| panic!("a group has at most u32::MAX members"))
@@ -390,6 +417,40 @@ mod tests {
 
     fn cube(x: f64) -> Box3 {
         Box3::new(Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 1.0))
+    }
+
+    #[test]
+    fn find_gives_the_member_with_a_key() {
+        let keys = vec![
+            key(vec![n(1)], NO_RANK),
+            key(vec![n(2)], NO_RANK),
+            key(vec![], FIRST_NUMBER),
+        ];
+        let group = SplitGroup::new(keys.clone(), vec![cube(0.0), cube(1.0), cube(2.0)]);
+        for (i, k) in keys.iter().enumerate() {
+            assert_eq!(group.find(k), Some(i as u32));
+            assert_eq!(group.member(k), i as u32);
+        }
+        assert_eq!(group.find(&key(vec![n(3)], NO_RANK)), None);
+    }
+
+    #[test]
+    fn try_new_refuses_what_new_rules_out() {
+        let (a, b) = (key(vec![n(1)], NO_RANK), key(vec![n(2)], NO_RANK));
+        let group = SplitGroup::try_new(vec![a.clone(), b.clone()], vec![cube(0.0), cube(1.0)]).expect("valid");
+        assert_eq!(
+            group.keys(),
+            SplitGroup::new(vec![a.clone(), b], vec![cube(0.0), cube(1.0)]).keys()
+        );
+        assert!(SplitGroup::try_new(vec![a.clone(), a.clone()], vec![cube(0.0), cube(1.0)]).is_none());
+        assert!(SplitGroup::try_new(vec![a], vec![]).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "distinct")]
+    fn a_group_with_two_equal_keys_is_a_bug() {
+        let a = key(vec![n(1)], NO_RANK);
+        let _ = SplitGroup::new(vec![a.clone(), a], vec![cube(0.0), cube(1.0)]);
     }
 
     #[test]

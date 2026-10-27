@@ -1241,7 +1241,9 @@ impl NameReader<'_> {
                 }
             });
         }
-        let group = Arc::new(SplitGroup::new(keys, boxes));
+        let group = Arc::new(
+            SplitGroup::try_new(keys, boxes).ok_or_else(|| bad(format!("group {g} has two members with one key")))?,
+        );
         self.built_groups[i] = Some(group.clone());
         Ok(group)
     }
