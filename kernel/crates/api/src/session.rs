@@ -117,6 +117,24 @@ impl History {
     fn can_redo(&self) -> bool {
         self.current + 1 < self.steps.len()
     }
+
+    /// Makes the step before the current one current; false, and nothing changes, if there is none.
+    fn undo(&mut self) -> bool {
+        let can = self.can_undo();
+        if can {
+            self.current -= 1;
+        }
+        can
+    }
+
+    /// Makes the step after the current one current; false, and nothing changes, if there is none.
+    fn redo(&mut self) -> bool {
+        let can = self.can_redo();
+        if can {
+            self.current += 1;
+        }
+        can
+    }
 }
 
 /// The sketch open for editing.
@@ -360,18 +378,16 @@ impl SessionState {
             RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
             RequestBody::Undo => {
                 self.closed()?;
-                if !self.history.can_undo() {
+                if !self.history.undo() {
                     return Err(Refusal::WrongState("CanUndo"));
                 }
-                self.history.current -= 1;
                 Ok(self.part_changed(writer))
             }
             RequestBody::Redo => {
                 self.closed()?;
-                if !self.history.can_redo() {
+                if !self.history.redo() {
                     return Err(Refusal::WrongState("CanRedo"));
                 }
-                self.history.current += 1;
                 Ok(self.part_changed(writer))
             }
             RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
@@ -731,5 +747,79 @@ fn traced_object(state: &State, name: &Name) -> Option<TraceObject> {
         Located::Edge(e) => Some(TraceObject::from(e)),
         Located::Vertex(v) => Some(TraceObject::from(v)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_features::{FeatureError, ParameterError};
+    use pm_naming::Token;
+
+    use super::*;
+    use crate::{BugFile, BugId};
+
+    /// A sink for parts that never fail with a bug.
+    struct Unused;
+
+    impl BugSink for Unused {
+        fn write(&self, _file: BugFile) -> BugId {
+            panic!("no bug in these tests")
+        }
+    }
+
+    /// A step told apart by the index of the feature its failure names.
+    fn step(index: usize) -> Step {
+        Step {
+            part: Part::new(Arc::new(Unused)),
+            failure: Some(FeatureFailure {
+                feature: index,
+                feature_name: Name::numbered(None, Token::Extrude, 1),
+                error: FeatureError::Parameter(ParameterError::LengthNotPositive { length: 0.0 }),
+            }),
+        }
+    }
+
+    /// The index the current step of `history` was made with.
+    fn current(history: &History) -> usize {
+        history.current().failure.as_ref().expect("made by step").feature
+    }
+
+    #[test]
+    fn undo_and_redo_move_between_the_steps_and_refuse_at_the_ends() {
+        let mut history = History::new(step(0));
+        assert!(!history.undo() && !history.redo());
+        history.push(step(1));
+        history.push(step(2));
+        assert!(history.undo());
+        assert_eq!(current(&history), 1);
+        assert!(history.undo());
+        assert!(!history.undo(), "the first step");
+        assert_eq!(current(&history), 0);
+        assert!(history.redo() && history.redo());
+        assert!(!history.redo(), "the last step");
+        assert_eq!(current(&history), 2);
+        // A new step after an undo drops the steps that were undone.
+        assert!(history.undo());
+        history.push(step(3));
+        assert!(!history.can_redo());
+        assert!(history.undo());
+        assert_eq!(current(&history), 1);
+    }
+
+    #[test]
+    fn the_oldest_step_goes_beyond_the_depth_of_the_history() {
+        let mut history = History::new(step(0));
+        let pushed = HISTORY_DEPTH + 3;
+        for i in 1..=pushed {
+            history.push(step(i));
+        }
+        assert_eq!(history.steps.len(), HISTORY_DEPTH + 1);
+        assert_eq!(current(&history), pushed);
+        let mut undone = 0;
+        while history.undo() {
+            undone += 1;
+        }
+        assert_eq!(undone, HISTORY_DEPTH);
+        assert_eq!(current(&history), pushed - HISTORY_DEPTH, "the oldest step kept");
     }
 }

@@ -408,6 +408,45 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
 }
 
 #[test]
+fn a_feature_cannot_move_before_one_it_depends_on_and_the_refusal_names_it() {
+    let mut ui = Ui::new();
+    let (_, extrude, _) = block(&mut ui, 10.0);
+    let (before, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch = before.features[0].name;
+    // The extrusion before the sketch it extrudes, the sketch behind the extrusion: either names the other feature.
+    for (feature, to, other) in [(extrude, 0, sketch), (sketch, 1, extrude)] {
+        let error = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Move { feature, to },
+        });
+        let RequestError::Refused { error } = &error else {
+            panic!("a refused move, got {error:?}")
+        };
+        assert_eq!(error.code, "Reorder.DependsOn");
+        assert_eq!(error.objects, [other]);
+    }
+    let (after, _) = part(ui.send(RequestBody::EndPreview));
+    assert_eq!(after, before, "the part is unchanged");
+}
+
+#[test]
+fn a_removed_feature_leaves_the_part_and_its_body_the_view_and_undo_brings_both_back() {
+    let mut ui = Ui::new();
+    let (_, extrude, views) = block(&mut ui, 10.0);
+    let faces = views[0].bodies[0].faces.clone();
+    let (removed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: extrude },
+    }));
+    assert_eq!(removed.features.len(), 1);
+    assert_ne!(removed.features[0].name, extrude);
+    assert!(views[0].bodies.is_empty());
+    assert_eq!(views[0].removed_faces.len(), faces.len());
+    let (undone, views) = part(ui.send(RequestBody::Undo));
+    assert_eq!(undone.features.len(), 2);
+    assert_eq!(undone.features[1].name, extrude);
+    assert_eq!(views[0].bodies[0].faces, faces);
+}
+
+#[test]
 fn an_unchanged_view_sends_no_mesh_again() {
     let mut ui = Ui::new();
     let (_, extrude, _) = block(&mut ui, 10.0);
