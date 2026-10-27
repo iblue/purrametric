@@ -316,6 +316,28 @@ pub trait FaceAlgorithmsFaceRef {
         other: FaceRef<'_>,
         indices: [Option<&LaneIndex>; 2],
     ) -> Result<Option<Orientation>, IntersectionError>;
+
+    /// Whether this face and `other` lie on one surface and face the same way, so that they could be one face, e.g.
+    /// two faces side by side across an edge after a boolean. Either both have the same surface (equal values) and
+    /// the same facing, as the pieces of a split face; or the surfaces lie on each other by
+    /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`] over the region of both faces, with the tolerance with which the
+    /// faces are intersected, and the normals of the faces point the same way there (the orientation of the surfaces
+    /// combined with the facings).
+    ///
+    /// Decision: two planes, or two surfaces of revolution about a common axis whose profiles lie on each other, lie
+    /// on each other everywhere, so the answer holds for the whole of both faces, wherever they lie. Other surfaces
+    /// count as one only if they are equal: two extrusions can share only a piece of their profiles, and NURBS
+    /// surfaces have no closed form for lying on each other. Missing such a pair leaves two faces where one would do,
+    /// which is allowed; taking a wrong one would put a face on a surface it does not lie on. Rejected:
+    /// [`FaceAlgorithmsFaceRef::coincidence`], which measures where two faces overlap and finds nothing for two faces
+    /// side by side; and the whole intersection of the surfaces, which traces every pair without a closed form.
+    ///
+    /// # Errors
+    /// The errors of [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`].
+    ///
+    /// # Cost
+    /// O(1) for equal surfaces; otherwise the boxes of both faces from their lanes and a closed form.
+    fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError>;
 }
 
 /// The extension of [`VertexRef`].
@@ -490,6 +512,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         indices: [Option<&LaneIndex>; 2],
     ) -> Result<Option<Orientation>, IntersectionError> {
         face_face::coincidence(self, other, indices)
+    }
+
+    fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError> {
+        face_face::shares_surface(self, other)
     }
 }
 

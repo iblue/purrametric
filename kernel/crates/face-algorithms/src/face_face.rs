@@ -1,5 +1,5 @@
-//! The intersection of two faces: the pieces of the intersection curves of their surfaces that lie in both faces, and
-//! whether two faces lie on each other.
+//! The intersection of two faces: the pieces of the intersection curves of their surfaces that lie in both faces,
+//! whether two faces lie on each other, and whether two faces lie on one surface.
 //!
 //! The pieces end at the points the caller passes (in the boolean the events of edges against faces), not at crossings
 //! with the loops searched here: two faces that share an edge then cut a third face in curves that end at the same
@@ -138,6 +138,31 @@ pub(crate) fn coincidence(
         }
     }
     Ok(None)
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::shares_surface`]. The search region spans both faces: the box of both in
+/// space, which is the extent over which the rule for directions decides whether the surfaces are parallel, and per
+/// surface the range of its face grown by the diagonal of that box, one period in a periodic direction and cut to its
+/// domain. Grown, because the faces lie side by side: within their own ranges the profiles of two coaxial cylinders
+/// would only touch where the faces meet. The diagonal suffices, because the parameters of the surfaces that decide
+/// in closed form are lengths where they are not angles (the plane, the height of a cylinder, the slant of a cone),
+/// and the angles are taken whole.
+pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, IntersectionError> {
+    let same_facing = a.facing() == b.facing();
+    if a.surface() == b.surface() {
+        return Ok(same_facing);
+    }
+    let tol = tolerance(a, b);
+    let space = space_box(a).union(&space_box(b)).expanded(tol);
+    let range = |f: FaceRef<'_>| f.surface().principal_region(f.uv_box().expanded(space.diagonal()));
+    let region = SearchRegion {
+        uv_a: range(a),
+        uv_b: range(b),
+        space,
+    };
+    Ok(a.surface()
+        .lies_on(b.surface(), &region, tol)?
+        .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
 }
 
 /// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,

@@ -101,12 +101,17 @@ fn unit(world: &mut World) -> BodyId {
 
 /// A cylinder about z of radius 1 and height 2 from z = 0: a mantle with two ring edges and two planar caps.
 fn cylinder(world: &mut World) -> BodyId {
+    cylinder_at(world, 0.0, 1.0)
+}
+
+/// A cylinder about z of radius `r` and height 2 from z = `z0`, as [`cylinder`].
+fn cylinder_at(world: &mut World, z0: f64, r: f64) -> BodyId {
     let body = world.add_body(BodyKind::Solid, name(5));
     let shell = world.add_shell(body);
-    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z0 + z), Vec3::Z, Vec3::X).expect("not parallel");
     let ring = |w: &mut World, z: f64| {
         w.add_edge(
-            Curve::Circle(Circle::new(frame(z), 1.0)),
+            Curve::Circle(Circle::new(frame(z), r)),
             0.0,
             TAU,
             None,
@@ -126,7 +131,7 @@ fn cylinder(world: &mut World) -> BodyId {
     };
     world.add_face(
         shell,
-        Surface::Cylinder(Cylinder::new(frame(0.0), 1.0)),
+        Surface::Cylinder(Cylinder::new(frame(0.0), r)),
         Facing::Outward,
         name(51),
         None,
@@ -689,6 +694,105 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
             .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
         Ok(Some(Orientation::Opposite))
     );
+}
+
+#[test]
+fn faces_side_by_side_on_one_plane_share_their_surface_if_they_face_the_same_way() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    let (top_a, top_b) = (box_face(&world, a, 1), box_face(&world, b, 1));
+    assert_ne!(
+        world.face(top_a).surface(),
+        world.face(top_b).surface(),
+        "planes of different frames"
+    );
+    assert_eq!(world.face(top_a).shares_surface(world.face(top_b)), Ok(true));
+    assert_eq!(world.face(top_b).shares_surface(world.face(top_a)), Ok(true));
+    let (front_a, side_b) = (box_face(&world, a, 2), box_face(&world, b, 4));
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(front_a)),
+        Ok(false),
+        "across an edge"
+    );
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(side_b)),
+        Ok(false),
+        "another plane"
+    );
+    // The bottom of a box on top of a: the same plane, its normal pointing down.
+    let c = cuboid(&mut world, 3, Vec3::new(0.0, 1.0, 1.0), Vec3::new(1.0, 2.0, 2.0));
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(box_face(&world, c, 0))),
+        Ok(false)
+    );
+    // b reversed: its top faces inward.
+    let shell = world.body(b).outer_shell().expect("a shell").id();
+    world.reverse_shell(shell);
+    assert_eq!(world.face(top_a).shares_surface(world.face(top_b)), Ok(false));
+}
+
+#[test]
+fn planes_share_a_surface_within_the_tolerance_of_their_faces() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let near = cuboid(
+        &mut world,
+        2,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 1.0 + 0.5 * LINEAR_RESOLUTION),
+    );
+    let far = cuboid(
+        &mut world,
+        3,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 1.0 + 10.0 * LINEAR_RESOLUTION),
+    );
+    let top = world.face(box_face(&world, a, 1));
+    assert_eq!(top.shares_surface(world.face(box_face(&world, near, 1))), Ok(true));
+    assert_eq!(top.shares_surface(world.face(box_face(&world, far, 1))), Ok(false));
+}
+
+#[test]
+fn equal_surfaces_are_shared_as_the_intersection_finds_them() {
+    // The special case of equal surfaces against the general one: a box in the same place has equal planes, a box
+    // beside it planes of other frames; the tops share their surface either way, the tops and bottoms neither way.
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let same = unit(&mut world);
+    let beside = cuboid(&mut world, 2, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    for k in [1, 0] {
+        let face = world.face(box_face(&world, a, k));
+        let equal = world.face(box_face(&world, same, k));
+        assert_eq!(face.surface(), equal.surface());
+        assert_eq!(
+            face.shares_surface(equal),
+            face.shares_surface(world.face(box_face(&world, beside, k)))
+        );
+        assert_eq!(face.shares_surface(equal), Ok(true));
+    }
+    let shell = world.body(same).outer_shell().expect("a shell").id();
+    world.reverse_shell(shell);
+    let top = world.face(box_face(&world, a, 1));
+    assert_eq!(
+        top.shares_surface(world.face(box_face(&world, same, 1))),
+        Ok(false),
+        "equal surfaces, facing apart"
+    );
+}
+
+#[test]
+fn coaxial_cylinders_of_equal_radius_share_their_surface() {
+    let mut world = World::new();
+    let lower = cylinder(&mut world);
+    let upper = cylinder_at(&mut world, 2.0, 1.0);
+    let thicker = cylinder_at(&mut world, 2.0, 1.5);
+    let mantle = |world: &World, body: BodyId| box_face(world, body, 0);
+    let face = world.face(mantle(&world, lower));
+    assert_eq!(face.shares_surface(world.face(mantle(&world, upper))), Ok(true));
+    assert_eq!(face.shares_surface(world.face(mantle(&world, thicker))), Ok(false));
+    let cap = world.face(box_face(&world, upper, 1));
+    assert_eq!(face.shares_surface(cap), Ok(false), "a plane is no cylinder");
 }
 
 #[test]

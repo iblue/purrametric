@@ -63,6 +63,27 @@ pub(crate) fn intersect(
     Ok(assemble(a, b, region, hints, tol, geometry))
 }
 
+/// See [`crate::GeometricAlgorithmsSurface::lies_on`]: the closed form of two planes, or of a common axis, of which
+/// only the regions count.
+pub(crate) fn lies_on(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    tol: f64,
+) -> Result<Option<Orientation>, IntersectionError> {
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let geometry = if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {
+        plane_plane(x, y, region, tol)
+    } else {
+        match axial(a, b, region, tol) {
+            Ok(Some(geometry)) => geometry,
+            Ok(None) | Err(Unclosed::Traced) => return Ok(None),
+            Err(Unclosed::Failed(e)) => return Err(e),
+        }
+    };
+    Ok(geometry.regions.first().map(|r| r.orientation))
+}
+
 /// Why a closed form gives no result.
 #[derive(Debug)]
 pub(crate) enum Unclosed {
@@ -574,6 +595,51 @@ mod tests {
         );
         let apart = intersect(&a, &plane(Vec3::Z, Vec3::Z), &region(5.0), &Hints::default());
         assert_eq!(apart, SurfaceIntersection::default());
+    }
+
+    #[test]
+    fn surfaces_lie_on_each_other_as_the_intersection_finds_them() {
+        // The question alone against the regions of the whole intersection, which answers it with the curves.
+        let turned = |z: Vec3, r: f64| Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), z), r));
+        let sphere = |c: Vec3, r: f64| Surface::Sphere(Sphere::new(frame(c, Vec3::Z), r));
+        let base = plane(Vec3::ZERO, Vec3::Z);
+        let pairs = [
+            (
+                base.clone(),
+                plane(Vec3::new(1.0, 1.0, 0.5 * TOL), Vec3::Z),
+                Some(Orientation::Same),
+            ),
+            (base.clone(), plane(Vec3::ZERO, -Vec3::Z), Some(Orientation::Opposite)),
+            (base.clone(), plane(Vec3::Z, Vec3::Z), None),
+            (cylinder(Vec3::ZERO, 2.0), turned(Vec3::Z, 2.0), Some(Orientation::Same)),
+            (
+                cylinder(Vec3::ZERO, 2.0),
+                turned(-Vec3::Z, 2.0),
+                Some(Orientation::Same),
+            ),
+            (cylinder(Vec3::ZERO, 2.0), turned(Vec3::Z, 2.5), None),
+            (
+                sphere(Vec3::ZERO, 2.0),
+                sphere(Vec3::ZERO, 2.0),
+                Some(Orientation::Same),
+            ),
+            (sphere(Vec3::ZERO, 2.0), sphere(Vec3::X, 2.0), None),
+        ];
+        for (a, b, expected) in pairs {
+            let r = crate::surface_test_support::region(&a, &b);
+            assert_eq!(a.lies_on(&b, &r, TOL), Ok(expected), "{a:?} on {b:?}");
+            let whole = intersect(&a, &b, &r, &Hints::default());
+            assert_eq!(whole.regions.first().map(|x| x.orientation), expected, "{a:?} on {b:?}");
+        }
+    }
+
+    #[test]
+    fn surfaces_without_a_closed_form_for_lying_on_each_other_are_not_traced() {
+        // Two cylinders of different radii whose axes cross: only tracing would intersect them.
+        let a = cylinder(Vec3::ZERO, 2.0);
+        let b = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::X), 1.0));
+        let r = crate::surface_test_support::region(&a, &b);
+        assert_eq!(a.lies_on(&b, &r, TOL), Ok(None));
     }
 
     #[test]
