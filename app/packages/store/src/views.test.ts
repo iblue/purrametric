@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
 import { type AppState, createApp } from './app-store';
 import { REGION_NAMES } from './held.fixture';
-import { activeView, bodyNames, isReady, shownAnswer, sketchStatus } from './selectors';
+import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchStatus } from './selectors';
 import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
 
 /** A face mesh without triangles; the composition never looks into meshes. */
@@ -200,5 +200,30 @@ describe('bodyNames and isReady', () => {
     expect(isReady({ ...initial(), connection: ready })).toBe(false);
     expect(isReady({ ...initial(), part })).toBe(false);
     expect(isReady({ ...initial(), connection: ready, part })).toBe(true);
+  });
+});
+
+describe('selectedFeature', () => {
+  const sketch = {
+    name: 4,
+    spec: { type: 'sketch' as const, placement: { type: 'base' as const, plane: 'Top' as const }, flip: false },
+    suppressed: false,
+    hidden: false,
+    status: { type: 'ok' as const },
+  };
+  const part = { features: [sketch, { ...sketch, name: 5 }], rollback: 2, canUndo: false, canRedo: false };
+
+  it('is the one selected feature with its position', () => {
+    expect(selectedFeature({ ...initial(), part, selection: [5] })).toEqual({
+      feature: { ...sketch, name: 5 },
+      index: 1,
+    });
+  });
+
+  it('is none for no selection, several, an object that is no feature, or without a part', () => {
+    expect(selectedFeature({ ...initial(), part, selection: [] })).toBeNull();
+    expect(selectedFeature({ ...initial(), part, selection: [4, 5] })).toBeNull();
+    expect(selectedFeature({ ...initial(), part, selection: [99] })).toBeNull();
+    expect(selectedFeature({ ...initial(), selection: [4] })).toBeNull();
   });
 });

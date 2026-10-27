@@ -1,7 +1,7 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, and whether edges that
 // continue a chosen edge tangentially are taken along.
 import type { FilletSet, Revived } from '@purrametric/protocol';
-import type { AppState } from '@purrametric/store';
+import { type AppState, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useTranslate, useUiContext } from '../context';
@@ -75,14 +75,11 @@ function complete(spec: FilletSpec): boolean {
  * None.
  */
 export function newFillet(state: AppState): FilletSpec {
-  const faces = state.views.Main.faces;
-  const edges = new Set<number>();
-  for (const mesh of faces.values()) {
-    for (const edge of mesh.edges) {
-      edges.add(edge.edge);
-    }
-  }
-  const targets = state.selection.filter((name) => faces.has(name) || edges.has(name));
+  const objects = viewObjects(state.views.Main);
+  const targets = state.selection.filter((name) => {
+    const kind = objects.get(name)?.kind;
+    return kind === 'face' || kind === 'edge';
+  });
   return { type: 'fillet', sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }], propagate: true };
 }
 

@@ -2,7 +2,13 @@
 // debug bridge of the development server, and the kernel's sources it serves), the kernel's part tests, which the
 // development server runs, and the bug reports it writes. Production builds have none of them, and without `--debug`
 // the bridge answers that no debugger runs.
-import { DAP_EVENT, type DapChannel, DapClient, DebugServerClient } from '@purrametric/kernel-client';
+import {
+  DAP_EVENT,
+  type DapChannel,
+  DapClient,
+  type DebugProtocol,
+  DebugServerClient,
+} from '@purrametric/kernel-client';
 import {
   type App,
   type BugReporter,
@@ -12,10 +18,16 @@ import {
   type Debugger,
   type PartTests,
 } from '@purrametric/store';
-import type { ViteHotContext } from 'vite/types/hot.d.ts';
+
+/** What the channel uses of Vite's hot reloading (`import.meta.hot`): sending events and listening to them. */
+export interface HotEvents {
+  send(event: string, message: DebugProtocol.ProtocolMessage): void;
+  on(event: string, listener: (message: DebugProtocol.ProtocolMessage) => void): void;
+  off(event: string, listener: (message: DebugProtocol.ProtocolMessage) => void): void;
+}
 
 /** The channel to the bridge over the WebSocket of Vite's hot reloading. */
-export function hotChannel(hot: ViteHotContext): DapChannel {
+export function hotChannel(hot: HotEvents): DapChannel {
   return {
     send: (message) => hot.send(DAP_EVENT, message),
     listen: (listener) => {

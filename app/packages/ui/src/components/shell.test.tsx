@@ -119,6 +119,18 @@ describe('Shell', () => {
     await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
   });
 
+  it('starts a sketch on a base plane double-clicked in the tree', async () => {
+    const { app } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.doubleClick(await row(t('plane.Front')));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'base', plane: 'Front' },
+      flip: false,
+    });
+  });
+
   it('suppresses a feature from its context menu', async () => {
     const { transport } = renderShell();
     fireEvent.contextMenu(await row(feature('Extrude', 1)));
