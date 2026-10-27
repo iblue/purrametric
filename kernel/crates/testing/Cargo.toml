@@ -1,6 +1,6 @@
 [package]
 name = "pm-testing"
-description = "The part tests (parts with expectations, their snapshots, the runner) and the library of real parts, with their command line"
+description = "The part tests (parts, expectations, snapshots, runner) and the library of real parts, with a CLI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

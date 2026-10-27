@@ -15,16 +15,18 @@
 //! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
-//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what failed and what changed; with
-//! `--json` it writes the report as JSON instead, for the development server of the UI. It ends with status 1 if a
-//! test failed. Without `--parts` the tests are those of the repository.
+//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what
+//! failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
+//! are those of the repository.
 //!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
-//! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts, or at most `--limit` of them spread
-//! evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all, which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the files of their chunks
-//! in `--out` (by default the library of the repository) and writes and prints the report. The worker is the hidden
-//! command `library worker`.
+//! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts,
+//! or at most `--limit` of them spread evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all,
+//! which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the
+//! files of their chunks in `--out` (by default the library of the repository) and writes and prints the report. The
+//! worker is the hidden command `library worker`.
 
 use std::io::Read;
 use std::path::PathBuf;

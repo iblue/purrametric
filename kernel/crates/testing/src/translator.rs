@@ -6,14 +6,15 @@
 //! The queries of the library name objects structurally, as the naming of the kernel does, so they are translated
 //! structurally, not by position:
 //!
-//! | Query of the program | Object of the kernel |
-//! |---|---|
-//! | `qCreatedBy(makeId("Top.planeOp"))`, `Front`, `Right` | the base plane |
-//! | `qSketchRegion(sketch, filterInnerLoops)` | the regions of the sketch; with the filter without those in a hole of another |
-//! | `IMPRINT` face, bounded by imprint edges of entities with a sense ±1 | the region bounded by these entities on the side |
-//! | `SWEPT_FACE` of an extrude from an entity | the face `Side` of the extrude from the entity |
-//! | `CAP_FACE` of an extrude, `isStart` | the face `Start` or `End` whose regions are bounded by the entities |
-//! | `COPY`, `MERGE`, `SPLIT` of a boolean | for a sketch plane: the face it derives from, which lies in the same plane |
+//! - `qCreatedBy(makeId("Top.planeOp"))`, `Front`, `Right`: the base plane.
+//! - `qSketchRegion(sketch, filterInnerLoops)`: the regions of the sketch; with the filter without those in a hole of
+//!   another.
+//! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1: the region bounded by these entities on
+//!   the side.
+//! - The `SWEPT_FACE` of an extrude from an entity: the face `Side` of the extrude from the entity.
+//! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities.
+//! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
+//!   plane.
 //!
 //! Decisions for the frame of a sketch: the kernel's rule for the frame of a sketch on a face is taken as Onshape's,
 //! and the coordinates of the program are used as they are. Measured on the frames the library stores with its
