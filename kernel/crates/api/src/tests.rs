@@ -12,7 +12,7 @@ use pm_protocol::feature::{
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
-use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchRef, SketchView};
+use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchPointView, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig};
@@ -1329,6 +1329,110 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
     assert_eq!(regenerated.entities().count(), 1);
 }
 
+#[test]
+fn a_sketch_on_a_merged_face_survives_the_part_file() {
+    use pm_features::prelude::*;
+    use pm_features::{
+        BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation,
+        Feature, Part, SketchFeature, SketchPlacement as Placement,
+    };
+    use pm_naming::{Name, NameBody, Reference, Token};
+    use pm_numerics::Vec3;
+    use pm_sketch::{EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef as Ref};
+
+    // Two boxes 10 × 10 × 5 overlapping by half in x, united: their tops merge into one face named after both, on
+    // which Sketch 3 lies. Written and read again, the part regenerates with Sketch 3 on that face.
+    let mut kernel = Part::new(Arc::new(Count::default()));
+    let created = |edit| Ref::Created { edit, index: 0 };
+    let square = |x: f64| -> Vec<SketchEdit> {
+        let corners = [(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)];
+        let mut edits: Vec<SketchEdit> = corners
+            .iter()
+            .map(|&(x, y)| SketchEdit::AddPoint {
+                position: Vec3::new(x, y, 0.0),
+            })
+            .collect();
+        for i in 0..4 {
+            edits.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: created(i),
+                    end: created((i + 1) % 4),
+                }),
+                construction: false,
+            });
+        }
+        edits
+    };
+    let mut bodies = Vec::new();
+    for x in [0.0, 5.0] {
+        let name = kernel.new_feature_name(Token::Sketch);
+        let (sketch, _) = Sketch::new(name.clone(), Plane::Top.frame(false))
+            .edit(&square(x))
+            .expect("solves");
+        let at = kernel.insert(Feature::Sketch(SketchFeature::new(
+            name,
+            Placement::Base(Plane::Top),
+            false,
+            sketch,
+        )));
+        kernel.regenerate(at).expect("regenerates");
+        let state = kernel.current();
+        let region = state.sketches().last().expect("the sketch").regions[0].name.clone();
+        let region = Reference::new(state, region).expect("the region exists");
+        let name = kernel.new_feature_name(Token::Extrude);
+        let at = kernel.insert(Feature::Extrude(ExtrudeFeature::new(
+            name,
+            vec![region],
+            ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+            false,
+            ExtrudeOperation::NewBody,
+        )));
+        kernel.regenerate(at).expect("regenerates");
+        let state = kernel.current();
+        let body = *state.bodies().last().expect("a new body");
+        bodies.push(Reference::new(state, state.world().body(body).name().clone()).expect("the body exists"));
+    }
+    let name = kernel.new_feature_name(Token::Boolean);
+    let at = kernel.insert(Feature::Boolean(BooleanFeature::new(name, BooleanSpec::Unite(bodies))));
+    kernel.regenerate(at).expect("unites");
+    let state = kernel.current();
+    let top: Name = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| {
+            matches!(n.body(), NameBody::Merged { parts } if parts.iter().all(|p| matches!(
+                p.body(),
+                NameBody::Created { role: Token::End, .. }
+            )))
+        })
+        .expect("the tops merged into one face");
+    let face = Reference::new(state, top).expect("the merged top exists");
+    let name = kernel.new_feature_name(Token::Sketch);
+    let sketch = Sketch::new(name.clone(), Plane::Top.frame(false));
+    let at = kernel.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        Placement::OnFace(face),
+        false,
+        sketch,
+    )));
+    kernel.regenerate(at).expect("the sketch lies on the merged top");
+    let frame = *kernel.current().sketches().last().expect("Sketch 3").sketch.frame();
+    let content = crate::file::write_part(&kernel);
+    let opened = crate::file::read_part(&content).expect("reads");
+    let mut read = Part::restore(
+        Arc::new(Count::default()),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+    );
+    read.regenerate(0).expect("the part read regenerates");
+    let again = *read.current().sketches().last().expect("Sketch 3").sketch.frame();
+    assert_eq!(again, frame);
+    assert_eq!(frame.origin().z, 5.0, "on the top");
+}
+
 /// A block of length 10 and a new sketch on Top opened on it; returns the open sketch and the face of the block at
 /// z = 10 (its end) as the base view shows it, with its edges and vertices.
 fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMesh) {
@@ -1757,4 +1861,220 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     };
     assert_eq!(names_in_edit(&subtract), [7, 8, 9].map(n));
     assert!(names_in_edit(&FeatureEdit::SetRollback { position: 0 }).is_empty());
+}
+
+/// A sketch on Top as a user drew it: a horizontal line, a line at 70° to it and a vertical line, joined by an arc of
+/// radius about 21.12 tangent to both slanted sides. The arc ends on the vertical line at the height of its center.
+const ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER: &str = "{\"format\":\"purrametric-part\",\"version\":1,\"names\":[{\"type\":\"numbered\",\"owner\":null,\"kind\":1,\"number\":\
+     1},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\
+     \":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"numb\
+     er\":4},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":5},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"nu\
+     mber\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"number\":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":53,\"\
+     number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\":27\
+     ,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":\
+     52,\"number\":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\
+     \":52,\"number\":4},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":5},{\"type\":\"numbered\",\"owner\":0,\"ki\
+     nd\":52,\"number\":6},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":7}],\"groups\":[],\"counters\":[{\"kin\
+     d\":1,\"next\":2}],\"features\":[{\"type\":\"sketch\",\"name\":0,\"suppressed\":false,\"hidden\":false,\"placement\":\
+     {\"type\":\"base\",\"plane\":\"Top\"},\"flip\":false,\"sketch\":{\"counters\":[{\"kind\":25,\"next\":4},{\"kind\":27,\"ne\
+     xt\":2},{\"kind\":51,\"next\":6},{\"kind\":52,\"next\":8}],\"nextPiece\":1,\"points\":[{\"name\":1,\"position\":[-40.\
+     973395302478,107.22471511854047]},{\"name\":2,\"position\":[-79.99999999366175,1.7086861902942798e-8]},{\
+     \"name\":3,\"position\":[5.814003433661929e-9,100.00000002088652]},{\"name\":4,\"position\":[-21.12365374837\
+     5983,100.00000002125913]},{\"name\":5,\"position\":[-17.455569762188095,120.80273801104511]}],\"entities\"\
+     :[{\"name\":6,\"geometry\":{\"type\":\"line\",\"start\":1,\"end\":2},\"construction\":false},{\"name\":7,\"geometry\":\
+     {\"type\":\"line\",\"start\":2,\"end\":8},\"construction\":false},{\"name\":9,\"geometry\":{\"type\":\"line\",\"start\":\
+     8,\"end\":3},\"construction\":false},{\"name\":10,\"geometry\":{\"type\":\"arc\",\"center\":4,\"start\":1,\"mid\":5,\"e\
+     nd\":3},\"construction\":false}],\"constraints\":[{\"name\":11,\"condition\":{\"type\":\"horizontalLine\",\"line\":\
+     7}},{\"name\":12,\"condition\":{\"type\":\"verticalLine\",\"line\":9}},{\"name\":13,\"condition\":{\"type\":\"tangent\
+     \",\"curveA\":6,\"curveB\":10}},{\"name\":14,\"condition\":{\"type\":\"tangent\",\"curveA\":9,\"curveB\":10}},{\"name\"\
+     :15,\"condition\":{\"type\":\"pointLineDistance\",\"point\":4,\"line\":7,\"value\":100.0},\"label\":[80.8146298909\
+     2195,7.432176915802046]},{\"name\":16,\"condition\":{\"type\":\"angle\",\"lineA\":6,\"lineB\":7,\"value\":1.221730\
+     4763960306,\"supplementary\":true},\"label\":[44.09980111571291,26.240081370466815]},{\"name\":17,\"conditi\
+     on\":{\"type\":\"horizontalDistance\",\"a\":2,\"b\":8,\"value\":80.0},\"label\":[8.070027336894064,-36.8000515051\
+     55885]}]}}],\"rollback\":1}";
+
+/// Opens [`ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER`] and its sketch; returns the session and the center of the arc.
+fn arc_ending_at_the_height_of_its_center() -> (Ui, SketchPointView) {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (view, _) = part(ui.send(RequestBody::OpenPart {
+        content: ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER.to_string(),
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+    }));
+    assert_eq!(opened.regions.len(), 1, "the profile");
+    let center = opened
+        .points
+        .iter()
+        .find(|p| (p.position[0] + 21.12).abs() < 0.01 && (p.position[1] - 100.0).abs() < 0.01)
+        .expect("the center of the arc")
+        .clone();
+    (ui, center)
+}
+
+/// Adds a circle of `radius` around `center` and returns the sketch and the circle.
+fn concentric_circle(ui: &mut Ui, center: &SketchPointView, radius: f64) -> (SketchView, NameId) {
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Circle {
+                center: SketchRef::Name { name: center.name },
+                radius,
+            },
+            construction: false,
+        }],
+    }));
+    let circle = drawn.created[0][0];
+    (drawn, circle)
+}
+
+#[test]
+fn a_circle_concentric_to_an_arc_ending_at_the_height_of_its_center_is_a_hole_of_the_profile() {
+    // Bug report 2026-10-27-165910: the middle of the circle lies at the height of the arc's end, so the ray of the
+    // containment test met a node, and the circle had no other edge to try.
+    let (mut ui, center) = arc_ending_at_the_height_of_its_center();
+    let (drawn, _) = concentric_circle(&mut ui, &center, 10.0);
+    assert_eq!(drawn.regions.len(), 2, "the profile with a hole and the disc");
+}
+
+#[test]
+fn a_concentric_circle_dragged_smaller_than_the_arc_becomes_a_hole_of_the_profile() {
+    // Bug report 2026-10-27-165958: the circle, drawn larger than the arc, dragged through the arc's radius.
+    let (mut ui, center) = arc_ending_at_the_height_of_its_center();
+    let start = 50.580525256814134;
+    let (_, circle) = concentric_circle(&mut ui, &center, start);
+    let [x, y, _] = center.position;
+    for radius in [40.0, 30.0, 21.2, 21.12, 21.0, 15.0, 5.0] {
+        sketch(ui.send(RequestBody::DragSketchEntity {
+            entity: circle,
+            grab: [x + start, y, 0.0],
+            target: [x + radius, y, 0.0],
+        }));
+    }
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    assert_eq!(ended.regions.len(), 2, "the profile with a hole and the disc");
+}
+
+/// A block of height 10 (Sketch 1, Extrude 1) and a second one of height 5 below it from the same region (Extrude 2),
+/// then a sketch on the end face of Extrude `on` (Sketch 2); returns the sketch, the second extrusion and the end
+/// faces of both extrusions.
+fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
+    let (region, _, first) = block(ui, 10.0);
+    let (_, second) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Extrude {
+                regions: vec![region],
+                extent: ExtrudeExtent::OneSide {
+                    end: EndCondition::Blind { length: 5.0 },
+                },
+                flip: true,
+                operation: ExtrudeOperation::NewBody,
+            },
+        },
+    }));
+    let end = |ui: &Ui, views: &[ModelView], extrude: u32| {
+        views[0]
+            .faces
+            .iter()
+            .map(|f| f.face)
+            .find(|&f| ui.text(f).starts_with(&format!("Extrude {extrude} · End(")))
+            .expect("the end face of the extrusion")
+    };
+    let ends = [end(ui, &first, 1), end(ui, &second, 2)];
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::OnFace { face: ends[on - 1] },
+                flip: false,
+            },
+        },
+    }));
+    assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
+    (inserted.features[3].name, inserted.features[2].name, ends)
+}
+
+/// The code and the numbers of the error of a failed feature.
+fn failure(status: &FeatureStatus) -> (&str, &[f64]) {
+    let FeatureStatus::Failed { error } = status else {
+        panic!("the feature fails: {status:?}");
+    };
+    (&error.code, &error.numbers)
+}
+
+#[test]
+fn a_sketch_whose_derivation_lost_its_source_opens_on_its_face_to_be_repaired() {
+    let mut ui = Ui::new();
+    let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 1);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+            sources: vec![ends[1]],
+            construction: false,
+        }],
+    }));
+    assert_eq!(converted.entities.len(), 4);
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[3].status, FeatureStatus::Ok);
+    // Without the second block the face of the sketch is still there, the source of its derivation is not.
+    let (removed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: second },
+    }));
+    assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[1.0][..]));
+    // It opens as it was stored, in the frame of its face, and the user removes the derivation.
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+    assert_eq!(opened.frame.x, [1.0, 0.0, 0.0]);
+    assert_eq!(opened.entities.len(), 4);
+    assert_eq!(opened.derivations.len(), 1);
+    let (repaired, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveDerivation {
+            derivation: SketchRef::Name {
+                name: opened.derivations[0].name,
+            },
+        }],
+    }));
+    assert!(repaired.entities.is_empty());
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+}
+
+#[test]
+fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
+    let mut ui = Ui::new();
+    let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 2);
+    let (removed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: second },
+    }));
+    assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[0.0][..]));
+    assert_eq!(
+        ui.refused(RequestBody::OpenSketch {
+            feature: sketch_feature,
+        }),
+        RequestError::WrongState {
+            code: "SketchPlaced".to_string(),
+        }
+    );
+    // On the page of the feature the user places it on a face that is there.
+    let (placed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: sketch_feature,
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::OnFace { face: ends[0] },
+                flip: false,
+            },
+        },
+    }));
+    assert_eq!(placed.features[2].status, FeatureStatus::Ok);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
 }

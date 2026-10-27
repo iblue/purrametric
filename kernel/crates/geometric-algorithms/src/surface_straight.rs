@@ -13,6 +13,7 @@ use std::f64::consts::TAU;
 
 use pm_geometry::{
     AnalyticSurface, Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface,
+    SurfaceEval,
 };
 use pm_numerics::{Box2, Transform, Vec2, Vec3};
 
@@ -90,9 +91,10 @@ struct Section {
 }
 
 /// The section of a plane, a cylinder or an extrusion running along d, at the plane through `origin` perpendicular
-/// to d, within `uv` and `space`: a plane gives a line (its parameter the arc length), a cylinder the circle about its
-/// axis with its frame (parameter u), an extrusion its profile moved into the plane (parameter u). Empty if the
-/// section misses the region.
+/// to d, within `uv` and `space` projected along d: a plane gives a line (its parameter the arc length) over the
+/// range through which lines along d can meet the region, a cylinder the circle about its axis with its frame
+/// (parameter u), an extrusion its profile moved into the plane (parameter u). Empty if the section misses the
+/// region.
 ///
 /// # Errors
 /// [`Unclosed::Traced`] for an extrusion whose profile does not lie in a plane perpendicular to its direction: its
@@ -123,10 +125,29 @@ fn section(
                 .normalized()
                 .expect("the direction lies in the plane, across its normal");
             let q = p.frame().origin() - d * (p.frame().origin() - origin).dot(d);
-            let Some((s0, s1)) = clip(
-                region.space.clip_line(q, w),
-                uv.clip_line(p.uv_of(q, Vec2::ZERO), along(p, w)),
-            ) else {
+            // Every line along d in the plane meets the section once, at s = (x − q) · w for each of its points x:
+            // the lines through the region are those of the region projected along d onto the section, not those of
+            // the slice of the region in the plane of the section. A face of the plane across d (a strip running
+            // obliquely to d) can miss that slice while lines along d cross it elsewhere.
+            let across = |points: &mut dyn Iterator<Item = Vec3>| {
+                points.fold(None, |range: Option<(f64, f64)>, x| {
+                    let s = (x - q).dot(w);
+                    Some(range.map_or((s, s), |(lo, hi)| (lo.min(s), hi.max(s))))
+                })
+            };
+            let in_space = across(&mut region.space.corners().into_iter());
+            let in_uv = if uv.is_finite() {
+                let corners = [
+                    uv.min,
+                    Vec2::new(uv.max.x, uv.min.y),
+                    uv.max,
+                    Vec2::new(uv.min.x, uv.max.y),
+                ];
+                across(&mut corners.into_iter().map(|c| surface.eval(c.x, c.y)))
+            } else {
+                Some((f64::NEG_INFINITY, f64::INFINITY))
+            };
+            let Some((s0, s1)) = clip(in_space, in_uv) else {
                 return Ok(None);
             };
             Ok(Some(Section {

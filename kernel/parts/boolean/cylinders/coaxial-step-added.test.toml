@@ -1,12 +1,15 @@
 description = "A cylinder of radius 10 from z = 0 to 20 and one of radius 5 from z = 0 to 40 on the same axis, added: the bottoms lie on each other, the step is a circle."
 
 # Checked by hand: π · 10² · 20 + π · 5² · 20 = 2500π = 7853.9816340.
+# Faces and edges by hand: the bottom of both is one face (the disk of the thin cylinder, cut into the bottom of the
+# thick one, merges back), the annulus on top of the thick one, the end of the thin one and both mantles; the rings at
+# the bottom, at the top of the thick one (twice: its rim and where the thin one leaves it) and at the end.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 6
-edges = 5
+faces = 5
+edges = 4
 vertices = 0
 genus = 0
 volume = 7853.981633974486

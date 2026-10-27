@@ -4,9 +4,9 @@
 use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, Line, Plane};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{MAX_LOCAL_TOL, Quadrature, Vec3, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, sin_cos, sqrt};
 use pm_topology::{BodyId, CheckScope, Direction, World};
 
 use crate::prelude::*;
@@ -118,10 +118,19 @@ fn name_all(world: &mut World) {
     }
 }
 
-/// Runs the boolean and checks the result: valid topology and geometry, and the volumes of the bodies.
+/// Asserts that no body of the result has a slit, an edge with both lanes in one loop.
+fn assert_no_slits(world: &World, result: &BooleanResult) {
+    for &b in &result.bodies {
+        let slits: Vec<_> = world.body(b).edges().filter(|e| e.is_slit()).map(|e| e.id()).collect();
+        assert_eq!(slits, vec![], "the slits of {b:?}");
+    }
+}
+
+/// Runs the boolean and checks the result: valid topology and geometry without slits, and the volumes of the bodies.
 fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
     let result = world.boolean(target, tools, op).expect("the boolean succeeds");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_no_slits(world, &result);
     name_all(world);
     for &b in &result.bodies {
         assert_eq!(world.deep_check(Some(b)), vec![], "the full check of {b:?}");
@@ -640,6 +649,66 @@ fn a_slanted_cut_touching_the_end_of_a_cylinder() {
 }
 
 #[test]
+fn an_end_short_of_the_tangent_plane_touches_the_column_within_the_tolerance() {
+    // A column of radius 10 about z from z = 0 to 30, and a cylinder of radius 10 about the x axis from x = −10 to
+    // 10 − δ, added, with δ one and a half resolutions: its end x = 10 − δ cuts the column deeper than the linear
+    // resolution but within the sum of the tolerances of an edge and a face, so the end touches the column along
+    // the line x = 10, y = 0, where the bottom ring of the column touches the end. The vertex there lies δ off the end
+    // and needs a tolerance that holds both. The common part is the half of the Steinmetz solid above z = 0, 8/3 ·
+    // 10³, less what the short end leaves out, r · 4/3 · δ · √(2 r δ) ≈ 3.5 · 10⁻⁶, below the accuracy checked.
+    let delta = 1.5 * LINEAR_RESOLUTION;
+    let mut world = World::new();
+    let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+    let axis = Frame::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let across = column_on(&mut world, 2, axis, 10.0, 20.0 - delta);
+    run(
+        &mut world,
+        upright,
+        &[across],
+        BoolOp::Unite,
+        &[PI * 100.0 * 30.0 + PI * 100.0 * (20.0 - delta) - 8000.0 / 3.0],
+    );
+}
+
+#[test]
+fn the_end_of_an_equal_cylinder_touching_a_column_leaves_no_slit() {
+    // A column of radius 10 about z from z = 0 to 30 and a cylinder of radius 10 about the x axis from x = −10 to
+    // 10, added. Each flat end of the crossing cylinder touches the column along a line from its rim to its middle,
+    // where the bottom ring of the column touches it; imprinting leaves that line as a slit in the end, and the
+    // boolean removes it with the vertex in the middle. What remains of an end is bounded by its rim and the arcs of
+    // the intersection only: every edge between two faces, and no vertex inside an end. The common part is the half
+    // of the Steinmetz solid above z = 0, 8/3 · 10³.
+    let mut world = World::new();
+    let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+    let axis = Frame::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let across = column_on(&mut world, 2, axis, 10.0, 20.0);
+    let result = run(
+        &mut world,
+        upright,
+        &[across],
+        BoolOp::Unite,
+        &[PI * 100.0 * 30.0 + PI * 100.0 * 20.0 - 8000.0 / 3.0],
+    );
+    let body = world.body(result.bodies[0]);
+    for e in body.edges() {
+        let faces: Vec<_> = e.lanes().map(|l| l.face().id()).collect();
+        assert!(
+            faces.len() == 2 && faces[0] != faces[1],
+            "{:?} lies between two faces",
+            e.id()
+        );
+    }
+    let middle = |x: f64| Vec3::new(x, 0.0, 0.0);
+    for v in body.vertices() {
+        assert!(
+            v.point().dist(middle(-10.0)) > 1.0 && v.point().dist(middle(10.0)) > 1.0,
+            "no vertex is left in the middle of an end: {:?}",
+            v.point()
+        );
+    }
+}
+
+#[test]
 fn a_tee_of_equal_cylinders_flush_with_the_top() {
     // A cylinder of radius 10 about z from z = 0 to 30, and one of radius 10 about the x-parallel axis at z = 20 from
     // x = −30 to 30, added: the axes cross, the radii are equal, and the top of the second touches the top face of the
@@ -706,10 +775,11 @@ fn square_sheet(world: &mut World, n: u32, z: f64, size: f64, down: bool) -> Bod
         .expect("a valid profile")
 }
 
-/// The checks of [`run`] for a result of sheets: valid topology and geometry, and their areas.
+/// The checks of [`run`] for a result of sheets: valid topology and geometry without slits, and their areas.
 fn run_sheets(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, areas: &[f64]) -> BooleanResult {
     let result = world.boolean(target, tools, op).expect("the boolean succeeds");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_no_slits(world, &result);
     name_all(world);
     let mut got: Vec<f64> = result
         .bodies
@@ -962,4 +1032,107 @@ fn a_tool_corner_within_the_tolerance_of_two_close_vertices_of_the_target_fails(
     world.vertex_mut(v).set_tol(MAX_LOCAL_TOL / 2.0);
     let error = world.boolean(target, &[tool], BoolOp::Subtract).expect_err("fails");
     assert!(matches!(error, crate::BooleanError::BelowMinimumSize(..)), "{error:?}");
+}
+
+/// The faces, edges and vertices of the body.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+    let b = world.body(body);
+    (b.faces().count(), b.edges().count(), b.vertices().count())
+}
+
+/// Merges along `edges` and checks the result: valid topology and geometry, and the volume of the body unchanged.
+fn merge_and_check(world: &mut World, body: BodyId, edges: &[pm_topology::EdgeId]) {
+    let volume = |w: &World| {
+        w.body(body)
+            .mass_properties(VOLUME_TARGET * 1000.0)
+            .expect("converges")
+            .volume
+    };
+    let before = volume(world);
+    world.merge_faces_along(edges);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check after merging");
+    assert!(
+        (volume(world) - before).abs() <= 1e-9 * before,
+        "merging keeps the shape"
+    );
+}
+
+#[test]
+fn merging_after_a_union_of_overlapping_boxes_leaves_one_box() {
+    // Two boxes 10 × 10 × 5 overlapping by half in x: the boolean leaves the tops, bottoms, fronts and backs of both in
+    // pieces side by side; merged, one box with the edges along x over its whole length.
+    let mut world = World::new();
+    let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 5.0));
+    let b = block(&mut world, 2, Vec3::new(5.0, 0.0, 0.0), Vec3::new(15.0, 10.0, 5.0));
+    let result = run(&mut world, a, &[b], BoolOp::Unite, &[750.0]);
+    assert!(counts(&world, a).0 > 6, "the boolean does not merge");
+    // The special case, along the edges the boolean touched, against the general one, along every edge.
+    let mut general = world.clone();
+    let every: Vec<pm_topology::EdgeId> = general.body(a).edges().map(|e| e.id()).collect();
+    merge_and_check(&mut world, a, &result.edges);
+    merge_and_check(&mut general, a, &every);
+    assert_eq!(counts(&world, a), (6, 12, 8));
+    assert_eq!(counts(&general, a), counts(&world, a));
+    let top = world
+        .body(a)
+        .faces()
+        .find(|f| matches!(f.name().body(), pm_naming::NameBody::Merged { .. }))
+        .map(|f| f.name().clone());
+    assert!(top.is_some(), "a face named after the faces it was merged from");
+    for e in world.body(a).edges() {
+        let length = e.curve().eval(e.t1()).dist(e.curve().eval(e.t0()));
+        assert!(
+            [5.0, 10.0, 15.0].iter().any(|l| (length - l).abs() < 1e-9),
+            "an edge of the box: {length}"
+        );
+    }
+}
+
+#[test]
+fn coaxial_cylinders_of_equal_radius_merge_their_mantles() {
+    // Two cylinders of radius 5 about z overlapping in z from 5 to 10, the second with its axis reversed: their
+    // mantles lie on one cylinder of other frames, so the lanes of the second get curves on the first.
+    for reversed in [false, true] {
+        let mut world = World::new();
+        let lower = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let frame = if reversed {
+            Frame::new(Vec3::new(0.0, 0.0, 15.0), -Vec3::Z, Vec3::X).expect("not parallel")
+        } else {
+            Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel")
+        };
+        let upper = column_on(&mut world, 2, frame, 5.0, 10.0);
+        let result = run(&mut world, lower, &[upper], BoolOp::Unite, &[PI * 25.0 * 15.0]);
+        merge_and_check(&mut world, lower, &result.edges);
+        assert_eq!(
+            counts(&world, lower),
+            (3, 2, 0),
+            "one mantle between two caps, reversed: {reversed}"
+        );
+    }
+}
+
+#[test]
+fn faces_on_different_planes_or_surfaces_stay_apart() {
+    // A box with a higher one beside it: the tops lie at different heights, the fronts, backs and bottoms on one plane
+    // each; a cylinder of another radius on a column stays a step.
+    let mut world = World::new();
+    let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 5.0));
+    let b = block(&mut world, 2, Vec3::new(10.0, 0.0, 0.0), Vec3::new(20.0, 10.0, 7.0));
+    let result = run(&mut world, a, &[b], BoolOp::Unite, &[1200.0]);
+    merge_and_check(&mut world, a, &result.edges);
+    // Bottom, front, back (each merged), the two tops, the step between them, the ends at x = 0 and x = 20.
+    assert_eq!(counts(&world, a).0, 8);
+    let mut world = World::new();
+    let column_a = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+    let thinner = column(&mut world, 2, 0.0, 0.0, 3.0, 5.0, 10.0);
+    let result = run(
+        &mut world,
+        column_a,
+        &[thinner],
+        BoolOp::Unite,
+        &[PI * 25.0 * 10.0 + PI * 9.0 * 5.0],
+    );
+    merge_and_check(&mut world, column_a, &result.edges);
+    assert_eq!(counts(&world, column_a), (5, 4, 0));
 }

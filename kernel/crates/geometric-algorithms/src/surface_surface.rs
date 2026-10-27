@@ -63,6 +63,27 @@ pub(crate) fn intersect(
     Ok(assemble(a, b, region, hints, tol, geometry))
 }
 
+/// See [`crate::GeometricAlgorithmsSurface::lies_on`]: the closed form of two planes, or of a common axis, of which
+/// only the regions count.
+pub(crate) fn lies_on(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    tol: f64,
+) -> Result<Option<Orientation>, IntersectionError> {
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let geometry = if let (Surface::Plane(x), Surface::Plane(y)) = (a, b) {
+        plane_plane(x, y, region, tol)
+    } else {
+        match axial(a, b, region, tol) {
+            Ok(Some(geometry)) => geometry,
+            Ok(None) | Err(Unclosed::Traced) => return Ok(None),
+            Err(Unclosed::Failed(e)) => return Err(e),
+        }
+    };
+    Ok(geometry.regions.first().map(|r| r.orientation))
+}
+
 /// Why a closed form gives no result.
 #[derive(Debug)]
 pub(crate) enum Unclosed {
@@ -475,7 +496,7 @@ mod tests {
     use pm_numerics::Box3;
 
     use super::*;
-    use crate::{DistanceCheck, GeometricAlgorithmsSurface};
+    use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -603,6 +624,51 @@ mod tests {
     }
 
     #[test]
+    fn surfaces_lie_on_each_other_as_the_intersection_finds_them() {
+        // The question alone against the regions of the whole intersection, which answers it with the curves.
+        let turned = |z: Vec3, r: f64| Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), z), r));
+        let sphere = |c: Vec3, r: f64| Surface::Sphere(Sphere::new(frame(c, Vec3::Z), r));
+        let base = plane(Vec3::ZERO, Vec3::Z);
+        let pairs = [
+            (
+                base.clone(),
+                plane(Vec3::new(1.0, 1.0, 0.5 * TOL), Vec3::Z),
+                Some(Orientation::Same),
+            ),
+            (base.clone(), plane(Vec3::ZERO, -Vec3::Z), Some(Orientation::Opposite)),
+            (base.clone(), plane(Vec3::Z, Vec3::Z), None),
+            (cylinder(Vec3::ZERO, 2.0), turned(Vec3::Z, 2.0), Some(Orientation::Same)),
+            (
+                cylinder(Vec3::ZERO, 2.0),
+                turned(-Vec3::Z, 2.0),
+                Some(Orientation::Same),
+            ),
+            (cylinder(Vec3::ZERO, 2.0), turned(Vec3::Z, 2.5), None),
+            (
+                sphere(Vec3::ZERO, 2.0),
+                sphere(Vec3::ZERO, 2.0),
+                Some(Orientation::Same),
+            ),
+            (sphere(Vec3::ZERO, 2.0), sphere(Vec3::X, 2.0), None),
+        ];
+        for (a, b, expected) in pairs {
+            let r = crate::surface_test_support::region(&a, &b);
+            assert_eq!(a.lies_on(&b, &r, TOL), Ok(expected), "{a:?} on {b:?}");
+            let whole = intersect(&a, &b, &r, &Hints::default());
+            assert_eq!(whole.regions.first().map(|x| x.orientation), expected, "{a:?} on {b:?}");
+        }
+    }
+
+    #[test]
+    fn surfaces_without_a_closed_form_for_lying_on_each_other_are_not_traced() {
+        // Two cylinders of different radii whose axes cross: only tracing would intersect them.
+        let a = cylinder(Vec3::ZERO, 2.0);
+        let b = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::X), 1.0));
+        let r = crate::surface_test_support::region(&a, &b);
+        assert_eq!(a.lies_on(&b, &r, TOL), Ok(None));
+    }
+
+    #[test]
     fn a_plane_along_a_cylinder_cuts_two_lines_or_touches_it() {
         let c = cylinder(Vec3::ZERO, 2.0);
         let r = around(region(5.0), false, true);
@@ -617,6 +683,39 @@ mod tests {
         assert_eq!(x.branches[0].contact, Contact::Tangential);
         let swapped = intersect(&c, &cut, &r.swapped(), &Hints::default());
         assert_eq!(swapped, intersect(&cut, &c, &r, &Hints::default()).swapped());
+    }
+
+    #[test]
+    fn a_strip_of_a_plane_oblique_to_a_cylinder_along_it_cuts_its_lines_where_they_cross_the_strip() {
+        // The cylinder of radius 2 about the x axis and the plane z = 1, its range in the parameter plane the strip
+        // v in [3, 4] across the axes (u along (1, 1, 0) / √2, v along (−1, 1, 0) / √2). The plane through the middle
+        // of the space perpendicular to the axis (x = 0) meets the strip only for y in [3√2, 4√2], beyond the
+        // cylinder, but the lines y = ±√3 along the axis cross the strip at x in [y − 4√2, y − 3√2].
+        let axis = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+        let c = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        let diagonal = Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero");
+        let strip = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, diagonal).expect("not parallel"),
+        ));
+        let mut r = around(region(10.0), false, true);
+        r.uv_a = Box2::new(Vec2::new(-20.0, 3.0), Vec2::new(20.0, 4.0));
+        let x = intersect(&strip, &c, &r, &Hints::default());
+        consistent(&strip, &c, &x);
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        let root2 = pm_numerics::sqrt(2.0);
+        for br in &x.branches {
+            let (p, q) = (br.curve.eval(br.t0), br.curve.eval(br.t1));
+            let y = p.y;
+            assert!(
+                (y.abs() - pm_numerics::sqrt(3.0)).abs() < 1e-9 && (p.z - 1.0).abs() < 1e-9,
+                "{p:?}"
+            );
+            let (lo, hi) = (p.x.min(q.x), p.x.max(q.x));
+            assert!(
+                (lo - (y - 4.0 * root2)).abs() < 1e-9 && (hi - (y - 3.0 * root2)).abs() < 1e-9,
+                "{p:?} {q:?}"
+            );
+        }
     }
 
     #[test]
@@ -854,6 +953,52 @@ mod tests {
             assert_eq!(meeting.count(), 4, "four half branches meet at a crossing");
         }
         assert!(x.branches.iter().all(|b| matches!(b.curve, Curve::Ellipse(_))));
+    }
+
+    /// The chord of the polylines the UI draws edges with, in mm: half a pixel of a part of about 20 mm shown 1000
+    /// pixels wide. The display quality of the session, which lies above this layer.
+    const DRAWN_CHORD: f64 = 0.01;
+
+    /// The angle between the tangents at the ends of a chord the UI draws, in rad (about 11°). The display quality of
+    /// the session, which lies above this layer.
+    const DRAWN_ANGLE: f64 = 0.2;
+
+    /// How many more samples a traced curve may take than the exact curve it approximates. Sampling halves every span
+    /// of a curve until its pieces are fine, so the many short pieces of a traced curve cost some samples more than
+    /// the few spans of an ellipse (1.2 times as many for the crossed cylinders below); twice as many marks pieces that
+    /// wiggle or are far shorter than the curvature asks for (as the least-squares fit of the guide had, with 1.9).
+    const TRACED_SAMPLES_FACTOR: f64 = 1.5;
+
+    #[test]
+    fn cylinders_of_nearly_equal_radius_are_traced_in_about_as_many_samples_as_their_ellipses() {
+        // A part reported as slow: radius 50 about z and 49.995 about x, both 200 long. The closed form of equal radii
+        // does not apply; the traced intersection nearly is its two ellipses, and drawing it must not cost much more.
+        let r = around(region(100.0), true, true);
+        let upright = cylinder(Vec3::ZERO, 50.0);
+        let samples = |x: &SurfaceIntersection| -> usize {
+            x.branches
+                .iter()
+                .map(|b| b.curve.sample(b.t0, b.t1, DRAWN_CHORD, Some(DRAWN_ANGLE)).len())
+                .sum()
+        };
+        let equal = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 50.0));
+        let exact = intersect(&upright, &equal, &r, &Hints::default());
+        assert!(exact.branches.iter().all(|b| matches!(b.curve, Curve::Ellipse(_))));
+        let nearly = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 49.995));
+        let traced = intersect(&upright, &nearly, &r, &Hints::default());
+        consistent(&upright, &nearly, &traced);
+        assert_eq!(traced.branches.len(), 2, "the two ellipses part into two closed loops");
+        assert!(
+            traced
+                .branches
+                .iter()
+                .all(|b| matches!(b.curve, Curve::Intersection(_)))
+        );
+        let (exact, traced) = (samples(&exact), samples(&traced));
+        assert!(
+            traced as f64 <= TRACED_SAMPLES_FACTOR * exact as f64,
+            "the traced loops take {traced} samples, the ellipses {exact}"
+        );
     }
 
     #[test]

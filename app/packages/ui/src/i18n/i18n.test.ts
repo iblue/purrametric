@@ -114,6 +114,12 @@ describe('errorText', () => {
     );
   });
 
+  it('writes a state the request needs by its own text', () => {
+    expect(requestErrorText('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf)).toBe(
+      DICTIONARIES.de['wrongState.SketchPlaced'],
+    );
+  });
+
   it('writes a handshake of another protocol version with both versions', () => {
     expect(requestErrorText('de', { type: 'protocolVersion', kernel: PROTOCOL_VERSION + 1 }, nameOf)).toBe(
       DICTIONARIES.de['connection.incompatible']

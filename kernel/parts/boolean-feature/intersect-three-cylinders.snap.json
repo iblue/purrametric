@@ -89,15 +89,15 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 57304,
+        "CurveEvaluations": 56441,
         "LeafCopies": 19,
-        "NewtonSolves": 1440,
-        "NewtonSteps": 1359,
+        "NewtonSolves": 1414,
+        "NewtonSteps": 1333,
         "NotConverged": 42,
-        "Projections": 6328,
+        "Projections": 6251,
         "QuadratureIntervals": 24,
-        "RootSteps": 7229,
-        "SurfaceEvaluations": 44369
+        "RootSteps": 7181,
+        "SurfaceEvaluations": 43617
       }
     }
   ]

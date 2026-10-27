@@ -352,6 +352,32 @@ pub trait GeometricAlgorithmsSurface {
     /// caller made an error that `check_geometry` finds); the start of the first piece lies within the parameter
     /// resolution of `anchor` up to a multiple of the period.
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve>;
+
+    /// Whether the unbounded surfaces self (a) and `other` (b) lie on each other within `region`, by the closed
+    /// forms of [`GeometricAlgorithmsSurface::intersect`] that decide it for the whole surfaces: two planes, and two
+    /// surfaces of revolution about a common axis whose profiles lie on each other (cylinders, cones, spheres, tori of
+    /// equal sizes). The orientation of their normals there, empty where they do not lie on each other, and for
+    /// every other pair without tracing: two straight surfaces along the same direction can share only a piece of
+    /// their profiles, and the rest is traced, which finds no such region.
+    ///
+    /// Addition: [`GeometricAlgorithmsSurface::intersect`] answers the same within a boolean, together with the
+    /// curves where the surfaces cross; this is the question alone, e.g. whether two faces side by side can be one.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsSurface::intersect`]; the parameter ranges of `region` cover the parts of the
+    /// surfaces that lie in its space.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the intersection of the profiles fails.
+    ///
+    /// # Cost
+    /// O(1): the closed form of two planes or of a common axis.
+    fn lies_on(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        tol: f64,
+    ) -> Result<Option<Orientation>, IntersectionError>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -525,6 +551,15 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>) -> Vec<PCurve> {
         align::align_loop(self, pieces, anchor)
+    }
+
+    fn lies_on(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        tol: f64,
+    ) -> Result<Option<Orientation>, IntersectionError> {
+        surface_surface::lies_on(self, other, region, tol)
     }
 }
 

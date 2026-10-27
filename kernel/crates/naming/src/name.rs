@@ -259,13 +259,31 @@ impl Name {
     /// # Cost
     /// One node; sorting O(p log p) comparisons of the flattened parts.
     pub fn try_merged(parts: Vec<Name>) -> Result<Name, NameError> {
-        let mut flat = flatten_merged(&parts);
-        flat.sort();
-        flat.dedup();
+        let flat = distinct_parts(&parts);
         if flat.len() < 2 {
             return Err(NameError::MergedParts(flat.len()));
         }
         Ok(Name::from_body(NameBody::Merged { parts: flat }))
+    }
+
+    /// The name of an object merged from objects named `parts`: [`Name::merged`] of the distinct parts, or the one
+    /// part that is left, e.g. when pieces of one face that a feature split are merged back before they are told
+    /// apart. Addition: the world merges whatever two faces or edges an operation asks for, and only some of those
+    /// merges join different names.
+    ///
+    /// # Preconditions
+    /// `parts` is not empty.
+    ///
+    /// # Cost
+    /// One node, none for a single distinct part; sorting O(p log p) comparisons.
+    pub fn merged_or_single(parts: Vec<Name>) -> Name {
+        let mut flat = distinct_parts(&parts);
+        assert!(!flat.is_empty(), "an object is merged from at least one part");
+        if flat.len() == 1 {
+            flat.remove(0)
+        } else {
+            Name::from_body(NameBody::Merged { parts: flat })
+        }
     }
 
     /// `base` with one more link.
@@ -525,17 +543,8 @@ fn compute_root(name: &Name) -> Option<Name> {
             (!same).then(|| Name::vertex(around))
         }
         NameBody::Merged { parts } => {
-            let (mut parts, same) = roots(parts);
-            if same {
-                return None;
-            }
-            parts.sort();
-            parts.dedup();
-            Some(if parts.len() == 1 {
-                parts.remove(0)
-            } else {
-                Name::merged(parts)
-            })
+            let (parts, same) = roots(parts);
+            (!same).then(|| Name::merged_or_single(parts))
         }
     }
 }
@@ -571,6 +580,15 @@ pub(crate) fn flatten_merged(names: &[Name]) -> Vec<Name> {
             _ => flat.push(n.clone()),
         }
     }
+    flat
+}
+
+/// The parts of a merged object from `parts`: every `Merged` replaced by its parts, sorted by name order, without
+/// duplicates.
+fn distinct_parts(parts: &[Name]) -> Vec<Name> {
+    let mut flat = flatten_merged(parts);
+    flat.sort();
+    flat.dedup();
     flat
 }
 
@@ -830,6 +848,41 @@ mod tests {
         let c = side(entity(1, Token::Arc, 1));
         let ab = Name::merged(vec![a.clone(), b.clone()]);
         assert_eq!(Name::merged(vec![ab, c.clone()]), Name::merged(vec![a, b, c]));
+    }
+
+    #[test]
+    fn merged_or_single_is_merged_for_distinct_parts_and_the_part_for_one() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 2));
+        let c = side(entity(1, Token::Arc, 1));
+        assert_eq!(
+            Name::merged_or_single(vec![b.clone(), a.clone()]),
+            Name::merged(vec![a.clone(), b.clone()]),
+            "the general case"
+        );
+        assert_eq!(
+            Name::merged_or_single(vec![a.clone(), a.clone()]),
+            a,
+            "pieces of one object"
+        );
+        assert_eq!(Name::merged_or_single(vec![a.clone()]), a);
+        let ab = Name::merged(vec![a.clone(), b.clone()]);
+        assert_eq!(
+            Name::merged_or_single(vec![ab.clone(), a.clone()]),
+            ab,
+            "a part already merged in"
+        );
+        assert_eq!(
+            Name::merged_or_single(vec![ab, c.clone()]),
+            Name::merged(vec![a, b, c]),
+            "a merged part contributes its parts"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "at least one part")]
+    fn merging_no_part_is_a_bug() {
+        Name::merged_or_single(Vec::new());
     }
 
     #[test]

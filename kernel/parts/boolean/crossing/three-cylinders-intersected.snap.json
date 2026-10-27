@@ -69,14 +69,14 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 8425,
+        "CurveEvaluations": 7909,
         "LeafCopies": 6,
-        "NewtonSolves": 228,
-        "NewtonSteps": 169,
-        "Projections": 793,
+        "NewtonSolves": 212,
+        "NewtonSteps": 153,
+        "Projections": 755,
         "QuadratureIntervals": 40,
-        "RootSteps": 1119,
-        "SurfaceEvaluations": 6748
+        "RootSteps": 1102,
+        "SurfaceEvaluations": 6288
       }
     },
     {
@@ -88,15 +88,15 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 49037,
+        "CurveEvaluations": 48690,
         "LeafCopies": 14,
-        "NewtonSolves": 1212,
-        "NewtonSteps": 1190,
+        "NewtonSolves": 1202,
+        "NewtonSteps": 1180,
         "NotConverged": 42,
-        "Projections": 5535,
+        "Projections": 5496,
         "QuadratureIntervals": 24,
-        "RootSteps": 6110,
-        "SurfaceEvaluations": 37773
+        "RootSteps": 6079,
+        "SurfaceEvaluations": 37481
       }
     }
   ]

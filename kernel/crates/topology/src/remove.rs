@@ -1,7 +1,9 @@
 //! Removing: objects are never removed from an arena directly, only by these methods, which remove in cascade so
 //! that no object of the world reaches a removed one.
 
-use crate::ids::{BodyId, EdgeId, FaceId, LaneId, VertexId};
+use crate::LOOP_LANES_INLINE;
+use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, VertexId};
+use crate::small::SmallList;
 use crate::world::{World, local_invariant};
 
 impl World {
@@ -69,6 +71,71 @@ impl World {
         self.edges.remove(edge);
     }
 
+    /// Removes a slit (see [`crate::EdgeRef::is_slit`]): both lanes of the edge leave their loop L, then the edge goes
+    /// and with it each of its vertices left without edges. With p and q the two lanes in the order of L, L runs
+    /// p A q B, where A and B are the lanes between them (cyclic):
+    ///
+    /// - **A or B is empty:** the slit ends inside the face at the vertex between p and q, its tip, which has no
+    ///   other edge and goes with it; L keeps the other part. The inverse of one edge of [`World::insert_slit`].
+    /// - **Both are not empty:** the slit bridges two boundaries of the face. L keeps B, and a new loop of the face
+    ///   gets A. The inverse of one edge of [`World::join_loops`], e.g. a bridge from the rim to a hole leaves the
+    ///   rim and the hole, and a bridge between the two rims of the mantle of a cylinder leaves both rims.
+    /// - **Both are empty:** L was the slit alone, the rest of a tree of slits whose other edges went before; L goes,
+    ///   and both vertices with it.
+    ///
+    /// The face stays one: its interior only grows by the edge. The edge has no name yet if the operation that
+    /// imprinted it removes it; an edge with a name loses it with the edge, as with [`World::remove_face`].
+    ///
+    /// Euler–Poincaré stays balanced, V − E + Σ_f (2 − L_f) does not change: −1 for the tip and +1 for the edge in
+    /// the first case, +1 for the edge and −1 for the new loop in the second, −2 for the vertices, +1 for the edge
+    /// and +1 for the removed loop in the third.
+    ///
+    /// # Preconditions
+    /// The edge is a slit with two different vertices (a slit that is a closed edge cannot arise: a closed curve
+    /// with the face on both sides in one loop would cut the face apart), otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of L + edges of the vertices of the edge); a new loop in the second case, besides no allocation up to
+    /// [`LOOP_LANES_INLINE`] lanes in L.
+    pub fn remove_slit(&mut self, edge: EdgeId) {
+        let e = self.edges.get(edge);
+        let fail = |detail: &str| -> ! { local_invariant(&e.name, detail.to_string()) };
+        if !self.edge(edge).is_slit() {
+            fail("a removed slit has both lanes in the same loop");
+        }
+        if e.start == e.end {
+            fail("a removed slit has two different vertices");
+        }
+        let [Some(p), Some(q)] = e.lanes else {
+            fail("a removed slit has two lanes");
+        };
+        let r#loop = self.lanes.get(p).r#loop;
+        let face = self.loops.get(r#loop).face;
+        let (i, j) = (self.position(r#loop, p), self.position(r#loop, q));
+        let (i, j) = (i.min(j), i.max(j));
+        let lanes = self.loops.get(r#loop).lanes.as_slice();
+        let a: SmallList<LaneId, LOOP_LANES_INLINE> = SmallList::from_slice(&lanes[i + 1..j]);
+        let mut b: SmallList<LaneId, LOOP_LANES_INLINE> = SmallList::from_slice(&lanes[j + 1..]);
+        for &lane in &lanes[..i] {
+            b.push(lane);
+        }
+        for lane in [p, q] {
+            self.unlink_lane(lane);
+            self.lanes.remove(lane);
+        }
+        match (a.is_empty(), b.is_empty()) {
+            (true, true) => self.drop_loop(r#loop),
+            (false, true) => self.loops.get_mut(r#loop).lanes = a,
+            (true, false) => self.loops.get_mut(r#loop).lanes = b,
+            (false, false) => {
+                self.loops.get_mut(r#loop).lanes = b;
+                self.new_loop(face, a.as_slice());
+            }
+        }
+        self.remove_edge(edge);
+    }
+
     /// Removes `edge` from the edges of `vertex` if it is listed (a closed edge is listed once, so the second call for
     /// its other end finds nothing), and removes the vertex if it has no edges left.
     fn unlink_edge(&mut self, vertex: VertexId, edge: EdgeId) {
@@ -85,8 +152,19 @@ impl World {
         }
     }
 
+    /// Removes the loop from the loops of its face and from the world; its lanes are the caller's.
+    pub(crate) fn drop_loop(&mut self, r#loop: LoopId) {
+        let face = self.loops.get(r#loop).face;
+        let loops = &mut self.faces.get_mut(face).loops;
+        let i = loops
+            .position(r#loop)
+            .expect("a loop is listed at its face, kept by every method");
+        loops.remove(i);
+        self.loops.remove(r#loop);
+    }
+
     /// Removes the lane from the lanes of its edge, keeping the first slot filled; the loop is left to the caller.
-    fn unlink_lane(&mut self, lane: LaneId) {
+    pub(crate) fn unlink_lane(&mut self, lane: LaneId) {
         let edge = self.lanes.get(lane).edge;
         let e = self.edges.get_mut(edge);
         match e.lanes {

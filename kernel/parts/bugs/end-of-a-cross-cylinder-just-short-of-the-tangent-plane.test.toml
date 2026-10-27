@@ -1,0 +1,23 @@
+description = "Bug report 2026-10-27-194349: the column of radius 11.5 about z (z in [−25, 25]) with the plate 23 × 23 × 3 on top and the cylinder of the same radius about x through the centre of its bottom end, as in equal-cylinder-across-the-end-of-a-column, with the crossing cylinder extruded 22.99999 instead of 23: its end x = 11.49999 cuts the column 1.00001 linear resolutions deep. The circle at the bottom of the column touched that end within the sum of the tolerances of an edge and a face, while the end and the mantle, intersected with the largest tolerance of their edges only, crossed in two lines 0.03 apart, which ended on the rim where no event was; the bottom of the column got the line of the end across its whole width, both ends outside it, and the imprinting found no loop. Now faces are intersected with the sum of the tolerances as their edges are, the end touches the mantle along one line as in the case of 23, and the vertex where it meets the circle holds both within its tolerance."
+
+# Checked by hand: the column π r_c² · 50 with r_c = 11.500000004590703, the plate 23.000000009182408 ·
+# 23.000000009182402 · 3 at z in [25, 28], and the crossing cylinder π r_x² · 22.99999 with r_x = 11.500000004590701
+# about the axis at z = −25 from x = −11.500000004591204 to x_e = 11.499989995408797, minus their common part above
+# z = −25, ∫ (√(r_c² − y²) + min(√(r_c² − y²), x_e)) · √(r_x² − y²) dy = 4055.6666692 (Gauss–Legendre over
+# y = r_c sin θ); 27861.050077. The kernel leaves out the sliver of the column beyond the end, which it touches within
+# the tolerance: with δ = r_c − x_e, about 11.5 · 4/3 · δ · √(2 r_c δ) = 2.3 · 10⁻⁶. The centroid in z from the moments
+# of the same pieces: −4.1655361.
+# Edges and vertices by hand: the two slits in the flat ends of the crossing cylinder, each a line from the rim to
+# the middle of its end, are removed from the result with the vertex at their tip inside the end; 2 edges and 2
+# vertices fewer than with the slits, the shape unchanged.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 26
+vertices = 16
+genus = 0
+volume = 27861.050075121246
+area = 5966.2089737958195
+centroid = [-1.7165020579898867e-06, 6.686973337619383e-16, -4.165536116526989]

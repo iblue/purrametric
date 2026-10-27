@@ -52,8 +52,13 @@ export function requestErrorText(locale: Locale, error: Revived<RequestError>, n
         ? translate(locale, key)
         : translate(locale, 'requestError.unsupported', { code: error.code });
     }
-    case 'wrongState':
-      return translate(locale, 'requestError.wrongState', { code: error.code });
+    case 'wrongState': {
+      // A state the request needs may have its own text, e.g. `SketchPlaced`, which tells how to get there.
+      const own = `wrongState.${error.code}`;
+      return isMessageKey(own)
+        ? translate(locale, own)
+        : translate(locale, 'requestError.wrongState', { code: error.code });
+    }
     case 'protocolVersion':
       return translate(locale, 'connection.incompatible', {
         kernel: String(error.kernel),

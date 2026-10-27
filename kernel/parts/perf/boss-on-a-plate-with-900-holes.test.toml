@@ -2,12 +2,14 @@ description = "A plate of 90 × 90 × 10 with 900 holes of radius 1, 3 apart, fr
 
 # Checked by hand: 90 · 90 · 10 − 900 · π · 10 + π · 0.4² · 5 = 52728.1793918, the boss standing 5 above the top;
 # 900 holes through, genus 900.
+# Faces and edges by hand: the boss starts on the bottom of the plate, whose disk under it merges back into the
+# bottom after the union; one face and one ring fewer than with the disk: 908 faces, 1814 edges.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 909
-edges = 1815
+faces = 908
+edges = 1814
 vertices = 8
 genus = 900
 volume = 52728.17939180973

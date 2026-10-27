@@ -16,9 +16,9 @@
       "volume": 26385.40334409276,
       "area": 6030.66541107395,
       "centroid": [
-        6.656739321060056e-18,
-        1.1792598616683474e-16,
-        -6.749194033852558e-18
+        -5.177463916380044e-18,
+        8.76008403708945e-17,
+        -4.1881984895002856e-17
       ],
       "min": [
         -20.0,
@@ -69,14 +69,14 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 8689,
+        "CurveEvaluations": 8173,
         "LeafCopies": 5,
-        "NewtonSolves": 228,
-        "NewtonSteps": 169,
-        "Projections": 793,
+        "NewtonSolves": 212,
+        "NewtonSteps": 153,
+        "Projections": 755,
         "QuadratureIntervals": 40,
-        "RootSteps": 1119,
-        "SurfaceEvaluations": 7012
+        "RootSteps": 1102,
+        "SurfaceEvaluations": 6552
       }
     },
     {
@@ -88,15 +88,15 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 42302,
+        "CurveEvaluations": 39190,
         "LeafCopies": 17,
-        "NewtonSolves": 945,
-        "NewtonSteps": 865,
+        "NewtonSolves": 855,
+        "NewtonSteps": 835,
         "NotConverged": 25,
-        "Projections": 5716,
+        "Projections": 5405,
         "QuadratureIntervals": 72,
-        "RootSteps": 7708,
-        "SurfaceEvaluations": 31941
+        "RootSteps": 7391,
+        "SurfaceEvaluations": 29198
       }
     }
   ]

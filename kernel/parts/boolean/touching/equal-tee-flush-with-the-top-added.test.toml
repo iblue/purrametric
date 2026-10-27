@@ -2,12 +2,15 @@ description = "A cylinder of radius 10 about z from z = 0 to 30 and one of radiu
 
 # Checked by hand: π · 10² · 30 + π · 10² · 60 − 16/3 · 10³ = 22941.0005490, the cross piece lying wholly within the height
 # of the upright one.
+# Faces and edges by hand: the top of the upright cylinder is one face again, the line y = 0 along which the cross
+# piece touches it is no longer an edge between two halves of it: 9 faces, 11 edges, the 4 vertices where the
+# ellipses meet the top circle and each other.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 10
-edges = 12
+faces = 9
+edges = 11
 vertices = 4
 genus = 0
 volume = 22941.00055288286

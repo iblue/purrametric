@@ -17,7 +17,7 @@
       "area": 7570.796326794896,
       "centroid": [
         -1.6094911471662233e-15,
-        -1.6763231826929113e-17,
+        -1.4726118735223233e-17,
         10.0
       ],
       "min": [
@@ -67,9 +67,9 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 2016,
+        "CurveEvaluations": 2024,
         "LeafCopies": 4,
-        "Projections": 686,
+        "Projections": 688,
         "SurfaceEvaluations": 860
       }
     },
@@ -82,14 +82,14 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 8051,
+        "CurveEvaluations": 7503,
         "LeafCopies": 8,
-        "NewtonSolves": 208,
-        "NewtonSteps": 154,
-        "Projections": 716,
+        "NewtonSolves": 192,
+        "NewtonSteps": 138,
+        "Projections": 661,
         "QuadratureIntervals": 40,
-        "RootSteps": 891,
-        "SurfaceEvaluations": 6433
+        "RootSteps": 856,
+        "SurfaceEvaluations": 5952
       }
     }
   ]

@@ -115,6 +115,41 @@ fn touching_circles_give_two_discs() {
     assert!((crescent.loops[0].signed_area() - 3.0 * PI).abs() < 1e-9);
 }
 
+/// The regions of the pentagon (0, 0), (8, 0), (10, 3), (8, 6), (0, 6) with a circle of radius 2 around `center`
+/// inside, built without solving: (holed pentagon area, disc area) of the region with two loops and the one with one.
+fn pentagon_with_circle(center: (f64, f64)) -> (f64, f64) {
+    let mut s = empty();
+    let corners = [(0.0, 0.0), (8.0, 0.0), (10.0, 3.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| point(&mut s, x, y));
+    for i in 0..corners.len() {
+        line(&mut s, corners[i], corners[(i + 1) % corners.len()]);
+    }
+    let c = point(&mut s, center.0, center.1);
+    circle(&mut s, c, 2.0);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2, "the holed pentagon and the disc");
+    let ring = regions
+        .iter()
+        .find(|r| r.loops.len() == 2)
+        .expect("the pentagon with a hole");
+    let disc = regions.iter().find(|r| r.loops.len() == 1).expect("the disc");
+    (
+        ring.loops.iter().map(|l| l.signed_area()).sum(),
+        disc.loops[0].signed_area(),
+    )
+}
+
+#[test]
+fn a_circle_whose_middle_lies_at_the_height_of_a_node_is_a_hole() {
+    // The middle of the circle around (5, 3) is (3, 3); the ray from it towards +x meets the corner (10, 3), and the
+    // circle has no second edge, so the containment is decided at a further point of the circle. Against a circle
+    // whose middle the ray decides at once.
+    let (ring, disc) = pentagon_with_circle((5.0, 3.0));
+    let (general_ring, general_disc) = pentagon_with_circle((5.0, 2.5));
+    assert!((ring - (54.0 - 4.0 * PI)).abs() < 1e-9, "{ring}");
+    assert!((ring - general_ring).abs() < 1e-9);
+    assert!((disc - general_disc).abs() < 1e-9);
+}
+
 #[test]
 fn a_line_sticking_out_of_a_rectangle_is_a_bridge() {
     let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);

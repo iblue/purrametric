@@ -11,6 +11,7 @@ publish.workspace = true
 pm-analysis = { path = "../analysis" }
 pm-api = { path = "../api" }
 pm-exchange = { path = "../exchange" }
+pm-face-algorithms = { path = "../face-algorithms" }
 pm-features = { path = "../features" }
 pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }

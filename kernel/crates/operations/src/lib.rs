@@ -13,12 +13,14 @@
 //! Present are the operations the feature Extrude needs: [`OperationsWorld::planar_sheet`] builds a planar sheet from
 //! a profile, [`OperationsWorld::extrude`] sweeps it into a solid, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
-//! [`OperationsWorld::imprint_face`], [`PointGroups`]). Blends join with their feature.
+//! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
+//! boolean leaves side by side on one surface. Blends join with their feature.
 
 mod align;
 mod boolean;
 mod import;
 mod imprint;
+mod merge;
 mod profile;
 mod sweep;
 
@@ -34,7 +36,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometry::Plane;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_topology::{BodyId, FaceId, World};
+use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
 /// The operations of this layer as methods of the world.
@@ -154,8 +156,10 @@ pub trait OperationsWorld {
     /// 2. **Insertion:** while chains are left, the first of the first kind that applies: from one loop of its piece
     ///    to another with `join_loops` (first, so that a hole a chain interrupts is joined to the rim before the rest
     ///    of the chain splits the piece), from a loop to the same loop with `split_face`, closed without touching a
-    ///    loop with `cut_ring`. If none applies, a net of chains lies inside the piece: a ring of it, the chain turning
-    ///    most to the left at every node, is cut first.
+    ///    loop with `cut_ring`. If none applies, a net of chains lies inside the piece: from a chain with an end on a
+    ///    loop, the path turning most to the left at every node is inserted as one chain where it reaches a loop, and
+    ///    with `insert_slit` where it ends at a node no other chain goes on from (a curve that ends inside the face);
+    ///    a net that touches no loop gets a ring of it, the chain turning most to the left at every node, cut first.
     /// 3. **Attachment:** where a vertex occurs more than once in a loop, the chain attaches between the lane that
     ///    begins there and the reversed lane that ends there in whose angle its tangent in (u, v) lies,
     ///    counterclockwise from the beginning lane, on the side of the face.
@@ -165,7 +169,12 @@ pub trait OperationsWorld {
     ///    middle of its first edge.
     ///
     /// Afterwards every edge has in this face as many lanes as it has sides in the face: two where both sides belong
-    /// to the face, also in the same piece (a slit after `join_loops`).
+    /// to the face, also in the same piece (a slit after `join_loops` or `insert_slit`).
+    ///
+    /// Addition: the slit, for a chain that ends inside the face, e.g. a tangential piece of a boolean that is
+    /// imprinted because a transversal one ends at one of its ends, while its other end lies inside this face (the
+    /// flat end of a cylinder touching another along a line that ends at the rim of the other's end). Without it such
+    /// a chain reached no loop and was a bug; the topology keeps an edge ending inside a face as a slit.
     ///
     /// Deviation: for created faces only; the same for a planned face joins with the blend, the first operation that
     /// splits faces before it creates them.
@@ -214,6 +223,37 @@ pub trait OperationsWorld {
     /// at its faces, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
     /// plus O(faces of the world) for regrouping the shells.
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
+
+    /// Merges faces side by side on one surface across `edges` into one face each, and then edges that continue each
+    /// other on one curve at a vertex between them alone into one edge each: the cleanup a feature calls after its
+    /// booleans with [`BooleanResult::edges`], because merging joins the names of the faces. Faces are merged where
+    /// they share their surface ([`pm_face_algorithms::FaceAlgorithmsFaceRef::shares_surface`]); edges at the vertices
+    /// of `edges` and of the edges the merges remove.
+    ///
+    /// 1. **Groups:** every pair of different faces across one of `edges` is asked once whether it shares its
+    ///    surface; the pairs that do form groups, decided together, independent of the order of `edges`.
+    /// 2. **Faces:** each group merges into its face with the smallest ID, which keeps its surface, facing and ID
+    ///    ([`World::merge_faces`]): a member is merged once it lies next to the face grown so far, its lanes with
+    ///    their curves in the parameter plane of the kept surface, from the lanes of the kept face on the edges
+    ///    between them and otherwise from the section of their edge on that surface (curve × surface in closed form,
+    ///    as the boolean finds an edge lying on a face). A member without such a section for some lane stays apart.
+    ///    On a periodic surface the loops are aligned again.
+    /// 3. **Edges:** at every remaining vertex with exactly two edges between the same faces, the edge with the
+    ///    larger ID is merged into the other ([`World::merge_edges_at`]) if it continues it on its curve: the pieces
+    ///    of one curve, or a line or a periodic curve lying on the same curve within the sum of their tolerances.
+    ///
+    /// Names: a merged face gets `Merged` of the names of its parts, a merged edge of the parts that have a name
+    /// ([`pm_naming::Name::merged_or_single`]); the removed edges and vertices go with their names. Faces and edges
+    /// on one surface or curve that the operation did not touch stay as they are.
+    ///
+    /// # Preconditions
+    /// The faces at `edges` belong to a valid body; `edges` may contain edges that no longer exist.
+    ///
+    /// # Cost
+    /// O(e log e) for the e edges and a closed form per pair of faces across them; per merge of faces the lanes of
+    /// both and a closed form of curve × surface per lane that moves to another surface; per vertex a few
+    /// projections. No pass over the bodies.
+    fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
     /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
     /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
@@ -279,6 +319,10 @@ impl OperationsWorld for World {
 
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError> {
         boolean::boolean(self, target, tools, op)
+    }
+
+    fn merge_faces_along(&mut self, edges: &[EdgeId]) {
+        merge::merge_faces_along(self, edges);
     }
 
     fn import_solids(

@@ -10,7 +10,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::Contact;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, SurfaceEval, periods_from, periods_up_to};
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec2};
+use pm_numerics::{Box2, Vec2, atan2, is_tangent_within};
 use pm_topology::LanePos;
 use pm_trace::Module;
 
@@ -106,6 +106,13 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// if the path is degenerate: through a vertex, touching or along a lane, or ending on a lane in (u, v). The path
 /// begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only if
 /// the path leaves to its right, the partner on a slit only if it leaves to its left.
+///
+/// The path also runs along a lane where it meets it at an angle within what the curvature of the lane leaves open
+/// ([`is_tangent_within`] with [`UV_CROSSING_TOL`], the path being straight): there the lane, bending, crosses back
+/// within about the tolerance, and the two crossings are one hit whose tangent may be that of either. Decision: the
+/// same test as for curves leaving a vertex in the imprinting, rejected the angular resolution alone. Where a lane
+/// bends sharply (the tip of an intersection of two cylinders of nearly equal radii), a path from its middle across
+/// the tip met it again a few 10⁻⁶ behind the start; the hit carried the tangent there, and the point counted inside.
 fn crossing_sum<'w, S: FaceSource<'w>>(
     source: S,
     start: Vec2,
@@ -124,7 +131,9 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
     for_each_hit(source, start, direction, length, index, |hit| {
         let tangent = source.uv_tangent(hit.lane, hit.s);
         let turn = tangent.cross(direction);
-        if turn.abs() <= ANGULAR_RESOLUTION * tangent.length() {
+        let angle = atan2(turn.abs(), tangent.dot(direction).abs());
+        let curvature = source.uv_curvature(hit.lane, hit.s).unwrap_or(0.0);
+        if is_tangent_within(angle, curvature, UV_CROSSING_TOL) {
             return None;
         }
         let to_left = turn > 0.0;

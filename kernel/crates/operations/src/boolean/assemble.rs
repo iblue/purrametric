@@ -13,6 +13,20 @@
 //!
 //! A pair that would get more than two lanes stays apart, and so do groups at which no joined edge ends; whether such a
 //! touch is allowed decides the body the sides end in.
+//!
+//! Last, every slit among the cut edges is removed ([`World::remove_slit`]): a cut edge with the same face on both
+//! sides, because its chain ends inside the face (the end of a cylinder that touches a column of equal radius along
+//! a line from its rim to its middle) or bridges two loops of the face, while the faces of the other operand at it
+//! are gone. Such an edge separates nothing; left in place, the same shape would have a different topology depending
+//! on how it was built, and a blend could not round it. Removed only after the checks: a slit whose counterpart
+//! still has two lanes, so that the pair cannot be joined, marks a wall without thickness (a hole touching a wall
+//! from inside, whose touch line bridges the rims of the hole) and must fail them.
+//!
+//! Deviation from the rule that the boolean does not clean up: that rule keeps edges between two faces that could be
+//! merged, because merging joins their names; a slit has one face and nothing to merge. Rejected: removing slits at
+//! the end of the feature, which would leave them in results that later operations of the same feature take as
+//! operands; and not imprinting them, which would lose the vertices at which the cut curves of the neighbouring
+//! faces end.
 
 use std::collections::BTreeSet;
 
@@ -108,6 +122,7 @@ pub(crate) fn assemble(
             return Err(BooleanError::Touching(touch.faces[0], touch.faces[1]));
         }
     }
+    remove_slits(world, stamped);
     Ok(pieces)
 }
 
@@ -206,6 +221,29 @@ fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<Ver
         }
     }
     (unjoined, joined_at)
+}
+
+/// Removes every cut edge that has become a slit (see [`pm_topology::EdgeRef::is_slit`]) with
+/// [`World::remove_slit`], in the order of the pairs and then of the lonely edges. Only cut edges can be slits: every
+/// edge imprinting inserts is one, and an operand, the result of an operation, has no slits. Removing a slit leaves
+/// every other slit a slit, so the order does not change the result, except on a surface periodic in both
+/// directions, where two slits can cross in their loop (a meridian and a longitude of a torus, both with the face on
+/// either side): removing one leaves the other with its lanes in two loops, a winding ring that is no slit and stays.
+/// The fixed order keeps that deterministic.
+///
+/// # Cost
+/// O(cut edges · length of their loops); a loop per bridge.
+fn remove_slits(world: &mut World, stamped: &Stamped) {
+    let cut = stamped
+        .pairs
+        .iter()
+        .flat_map(|p| p.edges)
+        .chain(stamped.lonely.iter().copied());
+    for edge in cut {
+        if world.edges().try_get(edge).is_some() && world.edge(edge).is_slit() {
+            world.remove_slit(edge);
+        }
+    }
 }
 
 /// Moves every face of the operands into one shell of the first body of the target, regroups its shells by the

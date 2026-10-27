@@ -1,5 +1,5 @@
-//! The intersection of two faces: the pieces of the intersection curves of their surfaces that lie in both faces, and
-//! whether two faces lie on each other.
+//! The intersection of two faces: the pieces of the intersection curves of their surfaces that lie in both faces,
+//! whether two faces lie on each other, and whether two faces lie on one surface.
 //!
 //! The pieces end at the points the caller passes (in the boolean the events of edges against faces), not at crossings
 //! with the loops searched here: two faces that share an edge then cut a third face in curves that end at the same
@@ -10,13 +10,28 @@ use std::cell::Cell;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Box3, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
 use crate::classify::{classify, classify_in};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
+
+/// The tolerance with which two faces are intersected and measured lying on each other: the largest tolerance of the
+/// edges of both plus the linear resolution, the sum with which an edge of either is cut against the other face (a
+/// face counts with the linear resolution).
+///
+/// Decision (the largest tolerance of the edges alone was the rule before): the closed forms decide by depth, a
+/// surface that cuts another less deeply than the tolerance touches it along one curve, deeper it crosses it in two.
+/// The edges of a face answer the same question at its boundary first, and only equal tolerances give equal answers
+/// there: a plane cutting a cylinder 1.00001 resolutions deep crossed it in two lines while the circle of an end of
+/// the cylinder touched the plane once, and the lines ended on the boundary of the end where no event was. Rejected:
+/// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
+/// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
+fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
+    a.largest_edge_tolerance().max(b.largest_edge_tolerance()) + LINEAR_RESOLUTION
+}
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
 pub(crate) fn intersect(
@@ -25,7 +40,7 @@ pub(crate) fn intersect(
     through: &[Vec3],
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
-    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
+    let tol = tolerance(a, b);
     let space = a.space_box().intersection(&b.space_box());
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
@@ -86,7 +101,7 @@ pub(crate) fn intersect(
 /// and the samples of the smaller face land in the larger: those of a large face miss a small one lying on it, and
 /// classifying them in a face with many loops (a plate with thousands of holes) costs as many lanes each.
 pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
-    let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
+    let tol = tolerance(a, b);
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
         ((b, indices[1]), (a, indices[0]))
@@ -107,6 +122,31 @@ pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&Lane
         }
     }
     None
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::shares_surface`]. The search region spans both faces: the box of both in
+/// space, which is the extent over which the rule for directions decides whether the surfaces are parallel, and per
+/// surface the range of its face grown by the diagonal of that box, one period in a periodic direction and cut to its
+/// domain. Grown, because the faces lie side by side: within their own ranges the profiles of two coaxial cylinders
+/// would only touch where the faces meet. The diagonal suffices, because the parameters of the surfaces that decide
+/// in closed form are lengths where they are not angles (the plane, the height of a cylinder, the slant of a cone),
+/// and the angles are taken whole.
+pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, IntersectionError> {
+    let same_facing = a.facing() == b.facing();
+    if a.surface() == b.surface() {
+        return Ok(same_facing);
+    }
+    let tol = tolerance(a, b);
+    let space = a.space_box().union(&b.space_box()).expanded(tol);
+    let range = |f: FaceRef<'_>| f.surface().principal_region(f.uv_box().expanded(space.diagonal()));
+    let region = SearchRegion {
+        uv_a: range(a),
+        uv_b: range(b),
+        space,
+    };
+    Ok(a.surface()
+        .lies_on(b.surface(), &region, tol)?
+        .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
 }
 
 /// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,

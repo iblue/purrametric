@@ -41,7 +41,7 @@ mod regions;
 mod stamp;
 mod table;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
@@ -72,6 +72,13 @@ pub struct BooleanResult {
     pub bodies: Vec<BodyId>,
     /// Per tool, same index as the tools: whether it shares volume with the bodies it was processed against.
     pub overlaps: Vec<bool>,
+    /// The edges of the result the boolean created or changed, ascending: the cut edges and the edges joined along
+    /// them, and every edge at a vertex where it split edges or cut edges end. Across them faces of the result may lie
+    /// side by side on one surface, and at their vertices edges may continue each other on one curve, for
+    /// [`crate::OperationsWorld::merge_faces_along`].
+    ///
+    /// Addition: the boolean does not merge (see the module), so it tells the feature where to look.
+    pub edges: Vec<EdgeId>,
 }
 
 /// A pair of objects of both operands whose boxes, each grown by its tolerance, meet. Ordered by kind in the order of
@@ -212,6 +219,7 @@ pub(crate) fn boolean(
     }
     let mut bodies = vec![target];
     let mut overlaps = Vec::with_capacity(tools.len());
+    let mut edges = BTreeSet::new();
     for &tool in tools {
         if sheet(tool) && rim_inside(world, &bodies, tool) {
             return Err(BooleanError::NotDividing(tool));
@@ -222,6 +230,7 @@ pub(crate) fn boolean(
         let classes = regions::classify(world, &operands, &table, &stamped)?;
         overlaps.push(classes.overlap);
         bodies = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
+        edges.extend(stamped.touched(world));
     }
     let errors = world.check_topology(CheckScope::Operation);
     if !errors.is_empty() {
@@ -232,7 +241,15 @@ pub(crate) fn boolean(
             format!("the result of a boolean violates the topology: {errors:?}"),
         );
     }
-    Ok(BooleanResult { bodies, overlaps })
+    let edges = edges
+        .into_iter()
+        .filter(|&e| world.edges().try_get(e).is_some())
+        .collect();
+    Ok(BooleanResult {
+        bodies,
+        overlaps,
+        edges,
+    })
 }
 
 /// True if an edge of the rim of the sheet `tool` (an edge with one lane) lies inside one of the solids `target`, at

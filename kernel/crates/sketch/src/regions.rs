@@ -15,7 +15,8 @@
 //!    it; in none, it bounds the unbounded area and goes. Containment is tested at the middle of an edge of the
 //!    negative cycle by a ray towards +x that counts the crossings of the candidate with sign (upwards +1, downwards
 //!    −1): 1 inside, 0 outside. If the ray meets a node, touches an edge or crosses one within the linear resolution
-//!    of the point, the middle of the next edge is taken. Two components never intersect, so the cycles nest.
+//!    of the point, the middle of the next edge is taken; if every middle is degenerate, the quarters of the edges,
+//!    then the eighths, and so on (`CONTAINMENT_PROBE_DEPTH`). Two components never intersect, so the cycles nest.
 //! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge.
 //! 11. **Bounds:** every entity of every edge with the side the region lies on, seen in its direction.
 //! 12. **Names:** `Region(sketch)` with a link `Twin` whose key is `Evidence::Bounded(bounds)`; regions with equal
@@ -55,6 +56,20 @@ use crate::sketch::Sketch;
 /// resolutions: twice the tolerance of the intersection, so that no crossing within the tolerance lies at the end of
 /// the ray.
 const RAY_OVERSHOOT_FACTOR: f64 = 2.0;
+
+/// Depth of the dyadic refinement of the points at which step 9 tests containment: at depth k every edge of the
+/// negative cycle offers the points at the odd multiples of 2^−k of its parameter range, depth 1 being its middle.
+/// Depth 6 tries 63 points per edge.
+///
+/// The middles alone do not suffice: a cycle of one edge (a circle) has a single middle, and it lies on the height of
+/// the circle's center, where a node of a concentric arc ending on a tangent line lies, too. A ray decides wherever
+/// its height avoids the nodes and turning points of the candidate by the linear resolution; these are finitely many
+/// heights, and every negative cycle bounds an area, so it has a non-horizontal edge whose points at distinct dyadic
+/// parameters lie at distinct heights. Each degenerate height excludes at most one point per monotone piece of the
+/// edge, so the search fails only if the candidate has a node or turning point at the height of every one of the 63
+/// points. The coincidences of a symmetric construction hit the middle (depth 1) or the quarters (depth 2); six
+/// depths leave a wide margin, and their cost arises only in the degenerate case.
+const CONTAINMENT_PROBE_DEPTH: u32 = 6;
 
 /// A region of a planar sketch: a connected area bounded by its entities.
 ///
@@ -307,13 +322,14 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
 }
 
 /// Step 9: true if the positive cycle `outer` contains the negative cycle `inner` of another component, tested at
-/// the middle of the first edge of `inner` for which the ray decides.
+/// the first point of `inner` for which the ray decides: the middles of its edges in order, then the further points
+/// of the dyadic refinement up to [`CONTAINMENT_PROBE_DEPTH`].
 ///
 /// # Preconditions
-/// The cycles belong to different components, which do not intersect.
+/// The cycles belong to different components, which do not intersect; a ray from one of the tried points decides
+/// (see [`CONTAINMENT_PROBE_DEPTH`]).
 fn contains(outer: &Cycle, inner: &Cycle) -> bool {
-    for segment in &inner.lane.segments {
-        let p = segment.curve.eval((segment.t0 + segment.t1) / 2.0);
+    for p in probes(inner) {
         if !outer.bounding_box.contains(p) {
             // The box surely contains the outer cycle; a point of the other component outside it lies outside.
             return false;
@@ -325,7 +341,28 @@ fn contains(outer: &Cycle, inner: &Cycle) -> bool {
             None => continue,
         }
     }
-    panic!("every edge of a cycle gives a degenerate ray towards a cycle of another component")
+    panic!(
+        "every point of a cycle up to depth {CONTAINMENT_PROBE_DEPTH} gives a degenerate ray towards a cycle of \
+         another component"
+    )
+}
+
+/// The points at which step 9 tests the containment of `cycle`, in the order they are tried: depth by depth up to
+/// [`CONTAINMENT_PROBE_DEPTH`], at depth k for every segment in order the points at the parameters t0 + i/2^k ·
+/// (t1 − t0) for odd i. Depth 1 gives the middles of the edges; no point repeats.
+///
+/// # Cost
+/// One evaluation per point, lazily: a decision at the first middle evaluates one point.
+fn probes(cycle: &Cycle) -> impl Iterator<Item = Vec3> + '_ {
+    (1..=CONTAINMENT_PROBE_DEPTH).flat_map(move |depth| {
+        let parts = 1_u32 << depth;
+        cycle.lane.segments.iter().flat_map(move |segment| {
+            (1..parts).step_by(2).map(move |i| {
+                let t = segment.t0 + (segment.t1 - segment.t0) * f64::from(i) / f64::from(parts);
+                segment.curve.eval(t)
+            })
+        })
+    })
 }
 
 /// The winding number of `cycle` around `p` from a ray towards +x; empty if the ray does not decide (it meets a

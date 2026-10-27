@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Contact, Orientation};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, Plane, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -101,12 +101,17 @@ fn unit(world: &mut World) -> BodyId {
 
 /// A cylinder about z of radius 1 and height 2 from z = 0: a mantle with two ring edges and two planar caps.
 fn cylinder(world: &mut World) -> BodyId {
+    cylinder_at(world, 0.0, 1.0)
+}
+
+/// A cylinder about z of radius `r` and height 2 from z = `z0`, as [`cylinder`].
+fn cylinder_at(world: &mut World, z0: f64, r: f64) -> BodyId {
     let body = world.add_body(BodyKind::Solid, name(5));
     let shell = world.add_shell(body);
-    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z0 + z), Vec3::Z, Vec3::X).expect("not parallel");
     let ring = |w: &mut World, z: f64| {
         w.add_edge(
-            Curve::Circle(Circle::new(frame(z), 1.0)),
+            Curve::Circle(Circle::new(frame(z), r)),
             0.0,
             TAU,
             None,
@@ -126,7 +131,7 @@ fn cylinder(world: &mut World) -> BodyId {
     };
     world.add_face(
         shell,
-        Surface::Cylinder(Cylinder::new(frame(0.0), 1.0)),
+        Surface::Cylinder(Cylinder::new(frame(0.0), r)),
         Facing::Outward,
         name(51),
         None,
@@ -242,6 +247,42 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     assert_eq!(world.face(top).classify(inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
+}
+
+#[test]
+fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
+    // A thin ellipse cut into the top of the unit cube: semi-axes 0.4 and 0.004 about (0.5, 0.5), so its tips bend
+    // with the curvature 0.4 / 0.004² = 25000, like the tip of the intersection of two cylinders of nearly equal radii
+    // in the parameter plane. The middle of its ring edge, the start of the path, is the tip at (0.1, 0.5).
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 0.4, 0.004));
+    let ring = world.add_edge(ellipse, 0.0, TAU, None, None, None, None);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let pcurve = world.edge(ring).curve().on_plane(&plane);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve,
+        }],
+    };
+    let sliver = world.cut_ring(top, spec, &[]).expect("a ring in a plane separates");
+    let face = world.face(sliver);
+    let tip = world.edge(ring).curve().eval(std::f64::consts::PI);
+    assert!(tip.dist(Vec3::new(0.1, 0.5, 1.0)) < 1e-12);
+    // Far below the sliver, the path from the tip leaves it at 3 · 10⁻⁴ rad from its tangent, towards the inside: by
+    // that angle alone it would enter, while the tip bends away within a few 10⁻⁸.
+    let below = Vec3::new(0.1 + 1e-4, 0.2, 1.0);
+    assert_eq!(face.classify(uv_of(&world, sliver, below)), Containment::Outside);
+    assert_eq!(
+        face.classify(uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
+        Containment::Inside
+    );
 }
 
 #[test]
@@ -575,6 +616,42 @@ fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
 }
 
 #[test]
+fn a_plane_cutting_a_cylinder_less_deeply_than_an_edge_question_touches_it_as_the_edge_does() {
+    let mut world = World::new();
+    let cyl = cylinder(&mut world);
+    // The side x = c of a box cuts the mantle of radius 1 one and a half resolutions deep: deeper than the linear
+    // resolution, but within the sum of the tolerances of an edge and a face, with which the top ring of the cylinder
+    // is cut against it.
+    let c = 1.0 - 1.5 * LINEAR_RESOLUTION;
+    let b = cuboid(&mut world, 2, Vec3::new(c, -0.5, 1.0), Vec3::new(c + 1.0, 0.5, 3.0));
+    let side = box_face(&world, b, 4);
+    let mantle = world
+        .body(cyl)
+        .faces()
+        .map(|f| f.id())
+        .min()
+        .expect("the mantle comes first");
+    let top_ring = world
+        .face(mantle)
+        .lanes()
+        .map(|l| l.edge().id())
+        .find(|&e| world.edge(e).curve().eval(0.0).z == 2.0)
+        .expect("the top ring");
+    let ring = world
+        .edge(top_ring)
+        .intersect_face(world.face(side))
+        .expect("a circle and a plane");
+    assert_eq!(ring.points.len(), 1, "the ring touches the side once");
+    let touch = ring.points[0].position;
+    let x = world
+        .face(mantle)
+        .intersect(world.face(side), &[touch], &[])
+        .expect("a cylinder and a plane");
+    assert_eq!(x.pieces.len(), 1, "one line where the side touches the mantle, not two");
+    assert_eq!(x.pieces[0].contact, Contact::Tangential);
+}
+
+#[test]
 fn stacked_boxes_lie_on_each_other_oppositely() {
     let mut world = World::new();
     let a = unit(&mut world);
@@ -617,6 +694,105 @@ fn a_small_face_lying_on_a_large_one_is_found_from_either() {
             .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
         Some(Orientation::Opposite)
     );
+}
+
+#[test]
+fn faces_side_by_side_on_one_plane_share_their_surface_if_they_face_the_same_way() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    let (top_a, top_b) = (box_face(&world, a, 1), box_face(&world, b, 1));
+    assert_ne!(
+        world.face(top_a).surface(),
+        world.face(top_b).surface(),
+        "planes of different frames"
+    );
+    assert_eq!(world.face(top_a).shares_surface(world.face(top_b)), Ok(true));
+    assert_eq!(world.face(top_b).shares_surface(world.face(top_a)), Ok(true));
+    let (front_a, side_b) = (box_face(&world, a, 2), box_face(&world, b, 4));
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(front_a)),
+        Ok(false),
+        "across an edge"
+    );
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(side_b)),
+        Ok(false),
+        "another plane"
+    );
+    // The bottom of a box on top of a: the same plane, its normal pointing down.
+    let c = cuboid(&mut world, 3, Vec3::new(0.0, 1.0, 1.0), Vec3::new(1.0, 2.0, 2.0));
+    assert_eq!(
+        world.face(top_a).shares_surface(world.face(box_face(&world, c, 0))),
+        Ok(false)
+    );
+    // b reversed: its top faces inward.
+    let shell = world.body(b).outer_shell().expect("a shell").id();
+    world.reverse_shell(shell);
+    assert_eq!(world.face(top_a).shares_surface(world.face(top_b)), Ok(false));
+}
+
+#[test]
+fn planes_share_a_surface_within_the_tolerance_of_their_faces() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let near = cuboid(
+        &mut world,
+        2,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 1.0 + 0.5 * LINEAR_RESOLUTION),
+    );
+    let far = cuboid(
+        &mut world,
+        3,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 1.0 + 10.0 * LINEAR_RESOLUTION),
+    );
+    let top = world.face(box_face(&world, a, 1));
+    assert_eq!(top.shares_surface(world.face(box_face(&world, near, 1))), Ok(true));
+    assert_eq!(top.shares_surface(world.face(box_face(&world, far, 1))), Ok(false));
+}
+
+#[test]
+fn equal_surfaces_are_shared_as_the_intersection_finds_them() {
+    // The special case of equal surfaces against the general one: a box in the same place has equal planes, a box
+    // beside it planes of other frames; the tops share their surface either way, the tops and bottoms neither way.
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let same = unit(&mut world);
+    let beside = cuboid(&mut world, 2, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    for k in [1, 0] {
+        let face = world.face(box_face(&world, a, k));
+        let equal = world.face(box_face(&world, same, k));
+        assert_eq!(face.surface(), equal.surface());
+        assert_eq!(
+            face.shares_surface(equal),
+            face.shares_surface(world.face(box_face(&world, beside, k)))
+        );
+        assert_eq!(face.shares_surface(equal), Ok(true));
+    }
+    let shell = world.body(same).outer_shell().expect("a shell").id();
+    world.reverse_shell(shell);
+    let top = world.face(box_face(&world, a, 1));
+    assert_eq!(
+        top.shares_surface(world.face(box_face(&world, same, 1))),
+        Ok(false),
+        "equal surfaces, facing apart"
+    );
+}
+
+#[test]
+fn coaxial_cylinders_of_equal_radius_share_their_surface() {
+    let mut world = World::new();
+    let lower = cylinder(&mut world);
+    let upper = cylinder_at(&mut world, 2.0, 1.0);
+    let thicker = cylinder_at(&mut world, 2.0, 1.5);
+    let mantle = |world: &World, body: BodyId| box_face(world, body, 0);
+    let face = world.face(mantle(&world, lower));
+    assert_eq!(face.shares_surface(world.face(mantle(&world, upper))), Ok(true));
+    assert_eq!(face.shares_surface(world.face(mantle(&world, thicker))), Ok(false));
+    let cap = world.face(box_face(&world, upper, 1));
+    assert_eq!(face.shares_surface(cap), Ok(false), "a plane is no cylinder");
 }
 
 #[test]

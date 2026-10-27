@@ -456,6 +456,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'unsupported.Feature.Fillet': 'Verrundungen kann der Kernel noch nicht bauen.',
   'unsupported.Sketch.Constraint':
     'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
+  'wrongState.SketchPlaced':
+    'Die Skizze lässt sich nicht öffnen, weil ihre Fläche nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
 
   'name.edge': 'Kante',
   'name.vertex': 'Ecke',

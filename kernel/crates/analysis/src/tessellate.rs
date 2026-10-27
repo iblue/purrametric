@@ -29,7 +29,7 @@
 //! triangulation of step 3 also serve the mass properties ([`PlaneRegion`]).
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use pm_arena::PersistentMap;
@@ -42,7 +42,7 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexRef, World};
+use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef, World};
 use pm_trace::Module;
 
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
@@ -354,8 +354,9 @@ enum Sampling<'a> {
 }
 
 /// A side of the triangulation of a [`PlaneRegion`] that lies on a lane: the chord from `uv.0` to `uv.1`, whose
-/// curve in the parameter plane runs from the parameter `t.0` to `t.1` of the lane, shifted by `shift` (periods, so
-/// that it meets the chord at `uv.0`). The face lies left of the chord in that direction.
+/// curve in the parameter plane runs from the parameter `t.0` to `t.1` of the lane, shifted by `shift` (whole periods,
+/// so that it meets the chord at `uv.0` up to the rounding by which the curves of two lanes meet at a vertex). The
+/// face lies left of the chord in that direction.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LaneSide<'w> {
     pub(crate) lane: LaneRef<'w>,
@@ -373,7 +374,8 @@ impl<'w> PlaneRegion<'w> {
     /// # Preconditions
     /// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding
     /// loop lies on a surface bounded in its non-periodic directions; the loops of the face lie in one copy of the
-    /// parameter plane in the direction they do not wind in.
+    /// parameter plane in the direction they do not wind in. Loops that still cross when sampled at half the minimum
+    /// size raise [`BugKind::Inconsistent`] with the face.
     ///
     /// # Cost
     /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
@@ -591,6 +593,7 @@ impl<'w> PlaneRegion<'w> {
             .zip(&windings)
             .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
             .collect();
+        one_point_per_vertex(&mut chains, &lanes, periods);
         if let Some((d, a, p)) = seam {
             let winding_chains = chains.iter_mut().filter(|c| c.winding != 0);
             for (c, &sample) in winding_chains.zip(&on_seam) {
@@ -627,6 +630,8 @@ impl<'w> PlaneRegion<'w> {
 
     /// The sides of the triangulation on lanes, one per pair of neighbouring sampled points of every lane.
     pub(crate) fn lane_sides(&self) -> Vec<LaneSide<'w>> {
+        let (pu, pv) = self.face.surface().periods();
+        let whole = |d: f64, p: Option<f64>| p.map_or(0.0, |p| periods_between(0.0, d, p) * p);
         let mut sides = Vec::new();
         for (k, chain) in self.chains.iter().enumerate() {
             for (lane_index, params) in &chain.places {
@@ -640,11 +645,14 @@ impl<'w> PlaneRegion<'w> {
                         .expect("neighbouring points of a lane are neighbours in its chain");
                     let uv = (self.uv_of(k, a), self.uv_of(k, b));
                     let t = (lp.ts[j], lp.ts[j + 1]);
+                    // At a vertex the chord begins at the point every lane there shares, which lies off this curve
+                    // by the rounding at the vertex; the curve moves by whole periods only.
+                    let off = uv.0 - lp.lane.pcurve().eval(t.0);
                     sides.push(LaneSide {
                         lane: lp.lane,
                         t,
                         uv,
-                        shift: uv.0 - lp.lane.pcurve().eval(t.0),
+                        shift: Vec2::new(whole(off.x, pu), whole(off.y, pv)),
                     });
                 }
             }
@@ -972,6 +980,42 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
         points,
         places,
         winding,
+    }
+}
+
+/// Gives every lane that begins at a vertex in its chain the same point there: the start of the first such lane of the
+/// face, moved by periods next to the start of the lane. A chain takes the point of a vertex from the lane that
+/// begins there (in the direction of the chain, which on a face mirrored in the parameter plane runs the loop
+/// backwards), and the curves of two lanes meet at their vertex only up to rounding; where a vertex begins one lane
+/// of the face, that is the only point the polygons have there. A vertex at which two lanes begin (the root of a slit,
+/// whose loop runs out along it and back, or two loops touching at a vertex) would otherwise get two corners a
+/// rounding apart, and the sides at them would cross or pass through a corner, which no valid face does. The last
+/// point of a chain, where it closes, keeps its place: a closed polygon drops it, and in a winding chain it is the
+/// first a period on.
+///
+/// # Cost
+/// O(lanes · log vertices); one map of the vertices.
+fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods: (Option<f64>, Option<f64>)) {
+    let shift = |from: f64, to: f64, p: Option<f64>| p.map_or(0.0, |p| periods_between(from, to, p) * p);
+    let mut first: BTreeMap<VertexId, Vec2> = BTreeMap::new();
+    for chain in chains.iter_mut() {
+        for (i, params) in &chain.places {
+            // The chain runs the lane from its first sample, the start of its edge if they ascend.
+            let lp = &lanes[*i];
+            let edge = lp.lane.edge();
+            let at_first = if lp.ts[0] <= lp.ts[lp.ts.len() - 1] {
+                edge.start()
+            } else {
+                edge.end()
+            };
+            let Some(vertex) = at_first else {
+                continue;
+            };
+            let point = &mut chain.points[params[0][0]];
+            let here = point.uv;
+            let uv = *first.entry(vertex.id()).or_insert(here);
+            point.uv = uv + Vec2::new(shift(uv.x, here.x, periods.0), shift(uv.y, here.y, periods.1));
+        }
     }
 }
 

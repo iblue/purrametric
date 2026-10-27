@@ -27,6 +27,10 @@ pub(crate) trait FaceSource<'w>: Copy {
     /// The tangent in the parameter plane with the face on the left, as the oriented geometry gives it.
     fn uv_tangent(self, lane: LanePos, t: f64) -> Vec2;
 
+    /// The signed curvature in the parameter plane in the direction of [`FaceSource::uv_tangent`], positive bending
+    /// towards the face, as the oriented geometry gives it; empty where the tangent vanishes.
+    fn uv_curvature(self, lane: LanePos, t: f64) -> Option<f64>;
+
     /// The range in the parameter plane of a loop.
     fn loop_uv_box(self, r#loop: usize) -> Box2;
 
@@ -68,6 +72,10 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
 
     fn uv_tangent(self, lane: LanePos, t: f64) -> Vec2 {
         self.lane_at(lane).uv_tangent(t)
+    }
+
+    fn uv_curvature(self, lane: LanePos, t: f64) -> Option<f64> {
+        self.lane_at(lane).uv_curvature(t)
     }
 
     fn loop_uv_box(self, r#loop: usize) -> Box2 {
@@ -118,6 +126,11 @@ impl<'w> FaceSource<'w> for Against<'w> {
 
     fn uv_tangent(self, lane: LanePos, t: f64) -> Vec2 {
         self.face.spec_uv_tangent(&self.loops[lane.r#loop].lanes[lane.index], t)
+    }
+
+    fn uv_curvature(self, lane: LanePos, t: f64) -> Option<f64> {
+        self.face
+            .spec_uv_curvature(&self.loops[lane.r#loop].lanes[lane.index], t)
     }
 
     fn loop_uv_box(self, r#loop: usize) -> Box2 {

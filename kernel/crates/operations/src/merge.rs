@@ -1,0 +1,323 @@
+//! Merging faces after an operation: faces side by side on one surface become one face, and two edges left at a
+//! vertex between them alone, on one curve, become one edge. A boolean leaves such faces where the operands meet on
+//! a common plane or cylinder (the cap of an extrusion beside the face it was sketched on, two pieces of a face whose
+//! counterpart between them went), and such vertices where the edge that ended there went with the merge.
+//!
+//! Not part of the boolean, which does not clean up: merging joins the names of the faces, so the feature decides to
+//! call it, after its booleans.
+//!
+//! Only what the operation touched is looked at: the faces across the edges it passes, the vertices of those edges
+//! and the vertices of the edges the merges remove, so the cost does not depend on the size of the bodies.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::DistanceCheck;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
+use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, Vec2, same_parameter};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{EdgeId, FaceId, VertexId, VertexRef, World};
+
+use crate::imprint::align_loops;
+
+/// See [`crate::OperationsWorld::merge_faces_along`].
+pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
+    let mut ends: BTreeSet<VertexId> = BTreeSet::new();
+    for group in groups(world, edges) {
+        let keep = group[0];
+        let mut left: Vec<FaceId> = group[1..].to_vec();
+        // Members are merged once they touch the face grown so far; a member none of whose neighbours could be merged
+        // stays apart.
+        loop {
+            let before = left.len();
+            left.retain(|&m| {
+                if !adjacent(world, keep, m) {
+                    return true;
+                }
+                let Some(pcurves) = curves_on(world, keep, m) else {
+                    return true;
+                };
+                ends.extend(world.merge_faces(keep, m, pcurves));
+                false
+            });
+            if left.len() == before {
+                break;
+            }
+        }
+        if group.len() > left.len() + 1 {
+            align_loops(world, keep);
+        }
+    }
+    for &e in edges {
+        if world.edges().try_get(e).is_some() {
+            ends.extend(world.edge(e).vertices().map(|v| v.id()));
+        }
+    }
+    for v in ends {
+        if world.vertices().try_get(v).is_some() {
+            merge_edges_at(world, v);
+        }
+    }
+}
+
+/// The groups of faces across `edges` that lie on one surface, each sorted, ordered by their first face: every pair
+/// of faces across one of the edges is asked once whether it shares its surface, and the pairs that do are joined
+/// into groups together, so that the result does not depend on the order of the edges.
+///
+/// Decision: a pair whose question fails ([`pm_geometric_algorithms::IntersectionError`] from the closed form) stays
+/// apart. Merging is a
+/// simplification of a valid result, and faces side by side on one surface are allowed.
+///
+/// # Cost
+/// O(edges · log) for the pairs and a closed form per pair, see [`FaceAlgorithmsFaceRef::shares_surface`].
+fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
+    let mut pairs: BTreeSet<(FaceId, FaceId)> = BTreeSet::new();
+    for &e in edges {
+        if world.edges().try_get(e).is_none() {
+            continue;
+        }
+        let faces: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        if let [a, b] = faces[..]
+            && a != b
+        {
+            pairs.insert((a.min(b), a.max(b)));
+        }
+    }
+    let shared: Vec<(FaceId, FaceId)> = pairs
+        .into_iter()
+        .filter(|&(a, b)| matches!(world.face(a).shares_surface(world.face(b)), Ok(true)))
+        .collect();
+    let faces: Vec<FaceId> = shared
+        .iter()
+        .flat_map(|&(a, b)| [a, b])
+        .collect::<BTreeSet<FaceId>>()
+        .into_iter()
+        .collect();
+    let index = |f: FaceId| faces.binary_search(&f).expect("a face of a pair");
+    let mut sets = DisjointSets::new(faces.len());
+    for &(a, b) in &shared {
+        sets.union(index(a), index(b));
+    }
+    let mut groups: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
+    for (i, &f) in faces.iter().enumerate() {
+        groups.entry(sets.find(i)).or_default().push(f);
+    }
+    groups.into_values().collect()
+}
+
+/// True if an edge has one lane in each face.
+fn adjacent(world: &World, a: FaceId, b: FaceId) -> bool {
+    world
+        .face(b)
+        .lanes()
+        .any(|l| l.partner().is_some_and(|p| p.face().id() == a))
+}
+
+/// The curves in the parameter plane of `keep` for the lanes of `remove`, in the order of its loops and their lanes,
+/// as [`World::merge_faces`] takes them: empty if both have the same surface and facing; otherwise a lane on an edge
+/// shared with `keep` takes the curve of the lane of `keep` there, and every other lane the curve of the section of
+/// its edge on the surface of `keep`, as a boolean finds an edge lying on a face (curve × surface, exact in the closed
+/// forms). Empty, so that the faces stay apart, if a lane has no such section over the whole edge (a curve that
+/// would have to be fitted, which the intersection does not do, or an intersection that fails, as for a pair of faces
+/// whose question fails), or if the section lies farther from the surface than the tolerance of the edge: the faces
+/// lie on one surface only within tolerances, and the topology would have to grow the edge, which only an operation
+/// that decides equality does.
+///
+/// # Cost
+/// A closed form of curve × surface per lane of `remove` not on a shared edge.
+fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>> {
+    let (k, r) = (world.face(keep), world.face(remove));
+    if k.surface() == r.surface() && k.facing() == r.facing() {
+        return Some(Vec::new());
+    }
+    let uv = k.uv_box();
+    r.lanes()
+        .map(|lane| {
+            if let Some(p) = lane.partner().filter(|p| p.face().id() == keep) {
+                return Some(p.pcurve().clone());
+            }
+            let e = lane.edge();
+            section(e.curve(), (e.t0(), e.t1()), k.surface(), uv, e.tolerance())
+        })
+        .collect()
+}
+
+/// The curve in the parameter plane of `surface` of `curve` over `range`, if the curve lies on it over the whole
+/// range within `tol` by the closed forms of curve × surface; the faces of the surface count with the linear
+/// resolution, as in the boolean. `uv` is the range of the face, which bounds the points the intersection drops.
+fn section(curve: &Curve, (t0, t1): (f64, f64), surface: &Surface, uv: Box2, tol: f64) -> Option<PCurve> {
+    let x = curve
+        .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
+        .ok()?;
+    match x.sections.as_slice() {
+        [s] if s.t0 == t0 && s.t1 == t1 && s.deviation <= tol => Some(s.pcurve.clone()),
+        _ => None,
+    }
+}
+
+/// Merges the two edges at `vertex` into one if it has no other edge, both run between the same faces, and the
+/// second lies on the curve of the first (the one with the smaller ID, which keeps it), continuing it beyond the
+/// vertex; see [`continuation`]. The lanes of the kept edge keep their curves in the parameter plane where the lanes
+/// of the other edge in the same face have the same curve (the pieces of a split edge share it), otherwise they get
+/// the section of the grown edge on the surface of their face, as for a merge of faces; without one the edges stay
+/// apart. On a periodic surface the loops are aligned again. A kept edge that closes over one period of its curve
+/// becomes a ring edge ([`ring`]), as does a closed edge found alone at `vertex`.
+///
+/// # Cost
+/// O(1) closed forms and a projection, plus the loops of the lanes of the edges.
+fn merge_edges_at(world: &mut World, vertex: VertexId) {
+    let edges: Vec<EdgeId> = world.vertex(vertex).edges().map(|e| e.id()).collect();
+    let (keep, other) = match edges[..] {
+        [a, b] => (a.min(b), a.max(b)),
+        [e] => {
+            ring(world, e);
+            return;
+        }
+        _ => return,
+    };
+    let faces = |e: EdgeId| {
+        let mut f: Vec<FaceId> = world.edge(e).lanes().map(|l| l.face().id()).collect();
+        f.sort_unstable();
+        f
+    };
+    if faces(keep) != faces(other) || closed(world, keep) || closed(world, other) {
+        return;
+    }
+    let Some((t, shared)) = continuation(world, vertex, keep, other) else {
+        return;
+    };
+    let (k, o) = (world.edge(keep), world.edge(other));
+    let range = if k.end().map(|v| v.id()) == Some(vertex) {
+        (k.t0(), t)
+    } else {
+        (t, k.t1())
+    };
+    let tol = k.tolerance().max(o.tolerance());
+    let at = if k.end().map(|v| v.id()) == Some(vertex) {
+        k.t1()
+    } else {
+        k.t0()
+    };
+    let (mut changed, mut moved) = (false, false);
+    let mut pcurves = Vec::with_capacity(2);
+    for lane in k.lanes() {
+        let face = lane.face();
+        let along = o.lanes().find(|l| l.face().id() == face.id()).map(|l| l.pcurve());
+        if shared && let Some(by) = along.and_then(|a| moved_by_periods(lane.pcurve(), a, at, face.surface())) {
+            moved |= by != Vec2::ZERO;
+            pcurves.push(lane.pcurve().clone());
+            continue;
+        }
+        let Some(pcurve) = section(k.curve(), range, face.surface(), face.uv_box(), tol) else {
+            return;
+        };
+        pcurves.push(pcurve);
+        changed = true;
+    }
+    let touched: Vec<FaceId> = faces(keep);
+    world.merge_edges_at(vertex, keep, t, if changed { pcurves } else { Vec::new() }, tol);
+    if changed || moved {
+        for f in touched {
+            align_loops(world, f);
+        }
+    }
+    ring(world, keep);
+}
+
+/// The shift by which `other` is `pcurve` moved by multiples of the periods of `surface`, compared where both are at
+/// `t`; zero if they are equal, empty if they are not the same curve. The pieces of a split edge share the curve of
+/// each lane, but aligning a loop that winds about a periodic surface moves the curves of single lanes by a period:
+/// the kept curve then still holds over the other range, because the surface repeats, and the loop is aligned again
+/// after the merge.
+fn moved_by_periods(pcurve: &PCurve, other: &PCurve, t: f64, surface: &Surface) -> Option<Vec2> {
+    if pcurve == other {
+        return Some(Vec2::ZERO);
+    }
+    let d = other.eval(t) - pcurve.eval(t);
+    let (pu, pv) = surface.periods();
+    let by = Vec2::new(
+        pu.map_or(0.0, |p| p * periods_between(0.0, d.x, p)),
+        pv.map_or(0.0, |p| p * periods_between(0.0, d.y, p)),
+    );
+    (by != Vec2::ZERO && pcurve.shifted(by) == *other).then_some(by)
+}
+
+/// True for a closed edge: it starts and ends at the same vertex.
+fn closed(world: &World, edge: EdgeId) -> bool {
+    let e = world.edge(edge);
+    e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id())
+}
+
+/// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, and runs over one period
+/// of its curve, within the parameter resolution: then the vertex marks no place of the curve.
+fn ring(world: &mut World, edge: EdgeId) {
+    if !closed(world, edge) {
+        return;
+    }
+    let e = world.edge(edge);
+    let alone = e.start().is_some_and(|v| v.edges().count() == 1);
+    if alone && e.curve().period().is_some_and(|p| same_parameter(e.t1() - e.t0(), p)) {
+        world.make_ring(edge);
+    }
+}
+
+/// Where `other` ends on the curve of `keep` beyond `vertex`: the parameter t of its far vertex on the curve of
+/// `keep`, and whether both describe the same curve object, so that the curves of their lanes may be shared. Empty
+/// if `other` does not continue `keep`.
+///
+/// - **Pieces of one curve:** both have the same curve (equal values) and their ranges meet at the vertex, as the
+///   pieces of a split edge: t is the far end of `other`, exactly. Any kind of curve.
+/// - **The same curve twice:** two lines or two circles, `other` lying on the curve of `keep` within the sum of their
+///   tolerances (the largest distance of its points from the whole curve), and its far vertex on the curve beyond
+///   the vertex within that sum: e.g. two edges on one line from two operands of a boolean. The projection onto the
+///   whole line, or onto one period of the circle beyond the vertex and then the middle of `other` on the grown
+///   piece, so that `other` is not the arc the other way round. Other curves are left apart: their projection needs
+///   Newton from start values at every vertex of degree two (where two branches of an intersection meet, too), and
+///   a curve that ends would need the range beyond its edge.
+///
+/// The special case of the pieces of one curve gives the same parameter as the general one, up to the projection.
+fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) -> Option<(f64, bool)> {
+    let (k, o) = (world.edge(keep), world.edge(other));
+    let id = |v: Option<VertexRef<'_>>| v.map(|x| x.id());
+    let at_end = id(k.end()) == Some(vertex);
+    let starts_here = id(o.start()) == Some(vertex);
+    if k.curve() == o.curve() {
+        if at_end && starts_here && o.t0() == k.t1() {
+            return Some((o.t1(), true));
+        }
+        if !at_end && !starts_here && o.t1() == k.t0() {
+            return Some((o.t0(), true));
+        }
+    }
+    let curve = k.curve();
+    let at = if at_end { k.t1() } else { k.t0() };
+    let window = match (curve, o.curve(), curve.period()) {
+        (Curve::Line(_), Curve::Line(_), _) => (f64::NEG_INFINITY, f64::INFINITY),
+        (Curve::Circle(_), Curve::Circle(_), Some(p)) if at_end => (at, at + p),
+        (Curve::Circle(_), Curve::Circle(_), Some(p)) => (at - p, at),
+        _ => return None,
+    };
+    let far = if starts_here { o.end() } else { o.start() }?.point();
+    let tol = k.tolerance() + o.tolerance();
+    let (t, distance) = curve.project(far, window.0, window.1);
+    let beyond = (if at_end { t > at } else { t < at }) && !same_parameter(t, at);
+    if distance > tol || !beyond {
+        return None;
+    }
+    if !matches!(
+        o.curve().max_distance_to_curve(curve, o.t0(), o.t1(), tol),
+        DistanceCheck::Within(_)
+    ) {
+        return None;
+    }
+    if let Some(p) = curve.period() {
+        let middle = o.curve().eval((o.t0() + o.t1()) / 2.0);
+        let (lo, hi) = if at_end { (at, t) } else { (t, at) };
+        let (t0, t1) = if at_end { (k.t0(), t) } else { (t, k.t1()) };
+        if curve.project(middle, lo, hi).1 > tol || (t1 - t0 > p && !same_parameter(t1 - t0, p)) {
+            return None;
+        }
+    }
+    Some((t, false))
+}
