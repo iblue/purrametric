@@ -18,11 +18,6 @@ use crate::classify::{classify, classify_in};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
 
-/// The box of the face in space: the box of its surface over its range in the parameter plane.
-fn space_box(face: FaceRef<'_>) -> Box3 {
-    face.surface().bounding_box(face.uv_box())
-}
-
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
 pub(crate) fn intersect(
     a: FaceRef<'_>,
@@ -31,7 +26,7 @@ pub(crate) fn intersect(
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
     let tol = a.largest_edge_tolerance().max(b.largest_edge_tolerance());
-    let space = space_box(a).intersection(&space_box(b));
+    let space = a.space_box().intersection(&b.space_box());
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
     }

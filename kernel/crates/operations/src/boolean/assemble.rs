@@ -20,7 +20,6 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::SurfaceEval;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, ShellId, VertexId, World};
 
@@ -297,8 +296,6 @@ fn shell_size(world: &World, shell: ShellId) -> f64 {
     world
         .shell(shell)
         .faces()
-        .fold(pm_numerics::Box3::empty(), |b, f| {
-            b.union(&f.surface().bounding_box(f.uv_box()))
-        })
+        .fold(pm_numerics::Box3::empty(), |b, f| b.union(&f.space_box()))
         .diagonal()
 }

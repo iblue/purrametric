@@ -26,7 +26,7 @@ pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, SurfaceEval};
+use pm_geometry::CurveEval;
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeRef, FaceId, FaceRef, VertexRef, World};
@@ -35,10 +35,8 @@ use crate::boundary::Boundaries;
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
-    /// A conservative box of the face in `frame`: the box of the surface over the (u, v) range of the face, its eight
-    /// corners transformed by `frame` and enclosed. It encloses the piece of the surface over the whole rectangle of
-    /// the range, more than the face; that is allowed (it need not be tight), and it is deterministic because the box
-    /// of a surface is computed from its stored data.
+    /// A conservative box of the face in `frame`: its box in space ([`OrientedFaceRef::space_box`]), the eight
+    /// corners transformed by `frame` and enclosed. It need not be tight.
     ///
     /// # Cost
     /// O(lanes of the face) for the range, O(1) for the box of an analytic surface.
@@ -176,7 +174,7 @@ pub trait AnalysisWorld {
 
 impl AnalysisFaceRef for FaceRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
-        self.surface().bounding_box(self.uv_box()).transformed(frame)
+        self.space_box().transformed(frame)
     }
 
     fn mesh(self, quality: MeshQuality) -> FaceMesh {

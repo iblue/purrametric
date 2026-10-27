@@ -1,9 +1,11 @@
-//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, and of a planned
-//! face against a created one.
+//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, and of planned
+//! loops against created ones.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface};
+use pm_geometry::{
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3};
 use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
@@ -151,6 +153,18 @@ fn the_box_in_the_parameter_plane() {
         Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2)),
         "without a loop the domain, the periodic direction over one period"
     );
+}
+
+#[test]
+fn the_box_in_space_is_the_box_of_the_surface_over_the_box_in_the_parameter_plane() {
+    let mut world = World::new();
+    for facing in [Facing::Outward, Facing::Inward] {
+        let (face, _) = mantle(&mut world, facing, Direction::Along);
+        let b = world.face(face).space_box();
+        assert_eq!(b, world.face(face).surface().bounding_box(world.face(face).uv_box()));
+        // The mantle of radius 2 from z = 0 to 1, whichever way it faces.
+        assert!(b.min.dist(Vec3::new(-2.0, -2.0, 0.0)) < EPS && b.max.dist(Vec3::new(2.0, 2.0, 1.0)) < EPS);
+    }
 }
 
 #[test]

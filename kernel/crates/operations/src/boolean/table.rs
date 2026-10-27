@@ -12,7 +12,7 @@ use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -650,7 +650,7 @@ fn candidates(world: &World, ops: &Operands) -> Vec<CandidatePair> {
     };
     let face_box = |f: FaceId| {
         let face = world.face(f);
-        face.surface().bounding_box(face.uv_box()).expanded(LINEAR_RESOLUTION)
+        face.space_box().expanded(LINEAR_RESOLUTION)
     };
     let small = if ops.faces[1].len() <= ops.faces[0].len() { 1 } else { 0 };
     let large = 1 - small;

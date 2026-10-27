@@ -5,7 +5,7 @@
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Line, SurfaceEval};
+use pm_geometry::{Curve, Line};
 use pm_naming::Name;
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -31,8 +31,8 @@ pub struct FaceIndex {
 }
 
 impl FaceIndex {
-    /// The index over the faces of `body`: the box of every face from the box of its surface over its range in the
-    /// parameter plane, as the boxes of the analysis, and the tree of the numerics over them.
+    /// The index over the faces of `body`: the box of every face in space ([`OrientedFaceRef::space_box`]) and the
+    /// tree of the numerics over them.
     ///
     /// # Cost
     /// O(faces of the world) to find the faces, a box per face, O(n log n) for the tree.
@@ -52,13 +52,7 @@ impl FaceIndex {
     /// The index over `faces`, sorted by ID.
     fn of_faces(world: &World, mut faces: Vec<FaceId>) -> FaceIndex {
         faces.sort_unstable();
-        let boxes: Vec<Box3> = faces
-            .iter()
-            .map(|&f| {
-                let face = world.face(f);
-                face.surface().bounding_box(face.uv_box())
-            })
-            .collect();
+        let boxes: Vec<Box3> = faces.iter().map(|&f| world.face(f).space_box()).collect();
         let hull = boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
         FaceIndex {
             tree: BoxTree::new(boxes.clone()),
