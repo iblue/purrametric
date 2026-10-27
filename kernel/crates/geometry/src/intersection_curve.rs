@@ -71,7 +71,7 @@ use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
-use crate::periodic::unroll;
+use crate::periodic::{periods_between, periods_up_to, representative_from, unroll};
 use crate::surface::Surface;
 
 /// The largest turn of the tangent per step of tracing, in rad. The predictor of second order then meets the branch
@@ -1328,6 +1328,16 @@ impl TracedBranch {
         })
     }
 
+    /// On a closed branch: t on the first turn, in [0, period), and the whole number of turns from there to t.
+    ///
+    /// # Preconditions
+    /// The branch is closed.
+    fn first_turn(&self, t: f64) -> (f64, f64) {
+        let p = self.closure().period;
+        let local = representative_from(t, 0.0, p);
+        (local, periods_between(local, t, p))
+    }
+
     /// How far the branch reaches in `direction` towards `until`: `until` itself if it reaches it, otherwise the end
     /// of its guide (or of its pieces) with the reason. Traces and refines as far as needed.
     fn reach(&self, direction: Direction, until: f64) -> (f64, Option<DomainLimit>) {
@@ -1399,8 +1409,7 @@ impl TracedBranch {
         };
         if self.closed {
             let p = self.closure().period;
-            let first = (t0 / p).floor();
-            let mut m = first;
+            let mut m = periods_up_to(0.0, t0, p);
             while m * p <= t1 {
                 let offset = m * p;
                 add(Direction::Ahead, offset, m, t0 - offset, t1 - offset);
@@ -1425,9 +1434,8 @@ impl TracedBranch {
     /// t lies in the domain of the branch.
     fn locate(&self, t: f64) -> (&PieceChunk, f64, f64) {
         let (direction, local, turns) = if self.closed {
-            let p = self.closure().period;
-            let turns = (t / p).floor();
-            (Direction::Ahead, (t - turns * p).clamp(0.0, p), turns)
+            let (local, turns) = self.first_turn(t);
+            (Direction::Ahead, local, turns)
         } else {
             (self.direction_of(t), t, 0.0)
         };
@@ -1840,11 +1848,11 @@ impl IntersectionCurve {
     /// [`SolveError`] if the corrector does not converge.
     pub fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
         let branch = &self.branch;
-        let (direction, local) = if branch.closed {
-            let p = branch.closure().period;
-            (Direction::Ahead, t - p * (t / p).floor())
+        let (direction, local, turns) = if branch.closed {
+            let (local, turns) = branch.first_turn(t);
+            (Direction::Ahead, local, turns)
         } else {
-            (branch.direction_of(t), t)
+            (branch.direction_of(t), t, 0.0)
         };
         let sign = direction.sign();
         for k in 0.. {
@@ -1854,19 +1862,18 @@ impl IntersectionCurve {
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
             if sign * (end - local) >= 0.0 {
                 let point = branch.exact_on(&chunk.nodes, local)?;
-                return Ok(self.winded(point, t - local).placed(&self.placement, self.swapped));
+                return Ok(self.winded(point, turns).placed(&self.placement, self.swapped));
             }
         }
         unreachable!("the loop over the chunks returns")
     }
 
-    /// A point of the branch moved by the winding of `shift` / period periods on a closed branch.
-    fn winded(&self, point: GuidePoint, shift: f64) -> GuidePoint {
-        if shift == 0.0 {
+    /// A point of the branch moved by the winding of `turns` periods on a closed branch.
+    fn winded(&self, point: GuidePoint, turns: f64) -> GuidePoint {
+        if turns == 0.0 {
             return point;
         }
         let c = self.branch.closure();
-        let turns = (shift / c.period).round();
         GuidePoint {
             uv_a: point.uv_a + c.winding_a * turns,
             uv_b: point.uv_b + c.winding_b * turns,

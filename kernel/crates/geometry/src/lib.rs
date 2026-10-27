@@ -111,8 +111,8 @@ pub use nurbs::{
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
 pub use periodic::{
-    contains_angle, periods_between, periods_from, periods_up_to, representative_from, representative_in,
-    representative_up_to, unroll,
+    clamp_periodic, contains_angle, periods_between, periods_from, periods_up_to, representative_from,
+    representative_in, representative_up_to, unroll,
 };
 pub use plane::Plane;
 pub use sinusoid2::Sinusoid2;

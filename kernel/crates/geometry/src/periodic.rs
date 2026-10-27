@@ -1,6 +1,6 @@
 //! Parameters in periodic directions: unrolling a value next to a reference, the representative of a value at either
-//! end of a range, testing whether a range contains an angle, and the spans of an angle parameter. Every reduction of
-//! a periodic value in the kernel goes through these functions.
+//! end of a range, clamping a value into a range across the period, testing whether a range contains an angle, and the
+//! spans of an angle parameter. Every reduction of a periodic value in the kernel goes through these functions.
 //!
 //! A periodic parameter is unbounded (see the crate documentation): u and u + P name the same point, and whoever
 //! creates parameters picks the representative next to the previous one instead of reducing into [0, P).
@@ -34,8 +34,9 @@ pub fn periods_between(from: f64, to: f64, period: f64) -> f64 {
     ((to - from) / period).round()
 }
 
-/// The smallest representative `value + k · period` that is at least `lo`, e.g. an angle in [0, 2π) for `lo` = 0.
-/// Never below `lo`, also where rounding would put it there.
+/// The smallest representative `value + k · period` that is at least `lo`, in [lo, lo + period), e.g. an angle in
+/// [0, 2π) for `lo` = 0. Never below `lo`, and `lo` itself where rounding would put it at `lo + period`, the same
+/// point one period on.
 ///
 /// # Preconditions
 /// `period` > 0; all arguments are finite.
@@ -43,7 +44,8 @@ pub fn periods_between(from: f64, to: f64, period: f64) -> f64 {
 /// # Cost
 /// O(1).
 pub fn representative_from(value: f64, lo: f64, period: f64) -> f64 {
-    (value + period * periods_from(value, lo, period)).max(lo)
+    let r = (value + period * periods_from(value, lo, period)).max(lo);
+    if r >= lo + period { lo } else { r }
 }
 
 /// The whole number of periods that brings `value` to its smallest representative at or above `lo`: ⌈(lo − value) /
@@ -98,6 +100,33 @@ pub fn representative_in(value: f64, lo: f64, hi: f64, period: Option<f64>) -> O
         _ => value,
     };
     (lo <= candidate && candidate <= hi).then_some(candidate)
+}
+
+/// The representative of `value` in [lo, hi] if one lies there ([`representative_in`]); otherwise the end of the
+/// range nearer to `value`: with a period measured across it, to the nearest representatives on both sides (on a tie
+/// `hi`), without one `value` clamped.
+///
+/// # Preconditions
+/// lo ≤ hi; `period`, if given, is positive, and then the range is finite; `value` is finite.
+///
+/// # Cost
+/// O(1).
+pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 {
+    assert!(lo <= hi, "a range runs upwards, got [{lo}, {hi}]");
+    if let Some(inside) = representative_in(value, lo, hi, period) {
+        return inside;
+    }
+    match period {
+        Some(p) => {
+            assert!(
+                is_finite_range(lo, hi),
+                "a periodic value is clamped to a finite range, got [{lo}, {hi}]"
+            );
+            let above = representative_from(value, lo, p);
+            if above - hi <= lo + p - above { hi } else { lo }
+        }
+        None => value.clamp(lo, hi),
+    }
 }
 
 /// True if some representative `angle + 2π·k` lies in [t0, t1].
@@ -197,6 +226,15 @@ mod tests {
         assert_eq!(representative_from(0.0, 0.0, TAU), 0.0);
         assert!((representative_from(0.5, 10.0, TAU) - (0.5 + 2.0 * TAU)).abs() < 1e-14);
         assert_eq!(representative_from(TAU, 0.0, TAU), TAU - TAU);
+        // Whatever the rounding of the multiples of a period that is no binary fraction, the representative lies in
+        // [lo, lo + period).
+        let (lo, period) = (0.3, 0.1);
+        for k in -50..50 {
+            for value in [lo + period * k as f64, lo + period * k as f64 - 1e-17] {
+                let r = representative_from(value, lo, period);
+                assert!(lo <= r && r < lo + period, "{value} gives {r}");
+            }
+        }
     }
 
     #[test]
@@ -244,6 +282,24 @@ mod tests {
         assert_eq!(representative_in(2.0, 0.0, 3.0, None), Some(2.0));
         assert_eq!(representative_in(-2.0, 0.0, 3.0, None), None);
         assert_eq!(representative_in(-2.0, f64::NEG_INFINITY, 3.0, Some(TAU)), Some(-2.0));
+    }
+
+    #[test]
+    fn clamp_periodic_takes_the_representative_or_the_nearer_end() {
+        // The special case (a representative in the range) against the general one (representative_in).
+        assert_eq!(
+            clamp_periodic(0.5 - TAU, 0.0, 1.0, Some(TAU)),
+            representative_in(0.5 - TAU, 0.0, 1.0, Some(TAU)).expect("inside")
+        );
+        // 2 lies 1 above the range, its representative 2 − 2π about 4.3 below: hi.
+        assert_eq!(clamp_periodic(2.0, 0.0, 1.0, Some(TAU)), 1.0);
+        // 6 lies 5 above, 6 − 2π about 0.28 below: lo, also from another period.
+        assert_eq!(clamp_periodic(6.0, 0.0, 1.0, Some(TAU)), 0.0);
+        assert_eq!(clamp_periodic(6.0 + 3.0 * TAU, 0.0, 1.0, Some(TAU)), 0.0);
+        // Halfway across the period: a tie, hi.
+        assert_eq!(clamp_periodic(1.0 + (TAU - 1.0) / 2.0, 0.0, 1.0, Some(TAU)), 1.0);
+        assert_eq!(clamp_periodic(-2.0, 0.0, 1.0, None), 0.0);
+        assert_eq!(clamp_periodic(0.4, 0.0, 1.0, None), 0.4);
     }
 
     #[test]

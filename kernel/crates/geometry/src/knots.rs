@@ -10,6 +10,7 @@
 use pm_numerics::{PARAMETER_RESOLUTION, Vec2, same_parameter};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
+use crate::periodic::representative_from;
 
 /// The highest degree of a NURBS per direction. Common tools produce up to 11; class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
 /// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
@@ -215,15 +216,10 @@ impl KnotVector {
         }
     }
 
-    /// Periodic: t − period · floor((t − k_0) / period), in [k_0, k_N). Open: t unchanged.
+    /// Periodic: the representative of t in [k_0, k_N) ([`representative_from`]). Open: t unchanged.
     pub fn reduce(&self, t: f64) -> f64 {
         match self.period() {
-            Some(p) => {
-                let lo = self.knots[0];
-                let r = t - p * ((t - lo) / p).floor();
-                // Rounding may land on k_N itself; that is k_0 of the next period.
-                if r >= lo + p { lo } else { r }
-            }
+            Some(p) => representative_from(t, self.knots[0], p),
             None => t,
         }
     }

@@ -48,6 +48,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, SPAN_REFERENCE_DEGREE, fade};
 use crate::pcurve::PCurve;
+use crate::periodic::periods_up_to;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
@@ -235,7 +236,7 @@ impl Axis<'_> {
     fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
         if let Some(period) = self.knots.period() {
             let (k0, _) = self.range();
-            let mut turn = ((t0 - k0) / period).floor();
+            let mut turn = periods_up_to(k0, t0, period);
             loop {
                 let base = k0 + turn * period;
                 let (a, b) = (t0.max(base), t1.min(base + period));

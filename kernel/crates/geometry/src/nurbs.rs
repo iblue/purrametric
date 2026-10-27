@@ -38,6 +38,7 @@ use crate::eval::{CurveEval, PCurveEval};
 use crate::knots::{KnotVector, NurbsError};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::periodic::{periods_between, periods_up_to};
 
 /// The degree for which the constants per span are sized (the samples of distances, the steps of tracing, the
 /// samples of a fit). Almost everything the kernel evaluates is cubic. Equal to the degree of the fits, but a
@@ -356,7 +357,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         if let Some(period) = self.knots.period() {
             let r = self.knots.reduce(t);
             let mut out = self.inside(r, order);
-            out[0] = out[0] + self.winding * ((t - r) / period).round();
+            out[0] = out[0] + self.winding * periods_between(r, t, period);
             return out;
         }
         let (lo, hi) = self.knots.range();
@@ -462,7 +463,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             let (first, last) = if whole {
                 (0.0, 0.0)
             } else {
-                (((t0 - k0) / period).floor(), ((t1 - k0) / period).floor())
+                (periods_up_to(k0, t0, period), periods_up_to(k0, t1, period))
             };
             let mut turn = first;
             while turn <= last {
@@ -573,7 +574,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                     "the spans of a periodic curve over a finite range, got [{t0}, {t1}]"
                 );
                 let k0 = divided[0];
-                let mut turn = ((t0 - k0) / period).floor();
+                let mut turn = periods_up_to(k0, t0, period);
                 while k0 + turn * period < t1 {
                     for &b in &divided[..divided.len() - 1] {
                         inner.push(b + turn * period);
