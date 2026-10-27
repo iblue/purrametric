@@ -371,10 +371,7 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
     Ok(match kind {
         DerivationKindSpec::Convert => DerivationKind::Convert,
         DerivationKindSpec::Offset { distance } => {
-            if !distance.is_finite() || distance == 0.0 {
-                return Err(Refusal::BadRequest(format!("an offset by {distance}")));
-            }
-            DerivationKind::Offset { distance }
+            DerivationKind::offset(distance).ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
         }
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,

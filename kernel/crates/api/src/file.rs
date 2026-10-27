@@ -1423,19 +1423,17 @@ impl NameReader<'_> {
                 if d.sources.is_empty() {
                     return Err(bad("a derivation without sources".to_string()));
                 }
+                let kind = match d.kind {
+                    DerivationKindFile::Convert => DerivationKind::Convert,
+                    DerivationKindFile::Offset { distance } => {
+                        DerivationKind::offset(distance).ok_or_else(|| bad(format!("an offset by {distance}")))?
+                    }
+                    DerivationKindFile::Intersection => DerivationKind::Intersection,
+                    DerivationKindFile::Silhouette => DerivationKind::Silhouette,
+                };
                 Ok(ContentDerivation {
                     name: unique(self.at(d.name)?)?,
-                    kind: match d.kind {
-                        DerivationKindFile::Convert => DerivationKind::Convert,
-                        DerivationKindFile::Offset { distance } => {
-                            if !distance.is_finite() || distance == 0.0 {
-                                return Err(bad(format!("an offset by {distance}")));
-                            }
-                            DerivationKind::Offset { distance }
-                        }
-                        DerivationKindFile::Intersection => DerivationKind::Intersection,
-                        DerivationKindFile::Silhouette => DerivationKind::Silhouette,
-                    },
+                    kind,
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
                 })
