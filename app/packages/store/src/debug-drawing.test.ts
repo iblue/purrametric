@@ -1,4 +1,5 @@
-import { base64, encodeEnvelope } from '@purrametric/kernel-client/testing';
+import { base64 } from '@purrametric/kernel-client/testing';
+import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {

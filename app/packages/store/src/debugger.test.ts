@@ -2,10 +2,10 @@ import { DapClient, isRecord } from '@purrametric/kernel-client';
 import {
   base64,
   type DebugHandler,
-  encodeEnvelope,
   Refusal,
   ScriptedDebugBridge as FakeBridge,
 } from '@purrametric/kernel-client/testing';
+import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { createDebugger, type Debugger, isOpen, memberPath, STACK_DEPTH } from './debugger';

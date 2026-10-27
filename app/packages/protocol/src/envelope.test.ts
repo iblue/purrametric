@@ -1,18 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { BUFFER_ALIGNMENT, decodeEnvelope, EnvelopeError } from './envelope';
+import { BUFFER_ALIGNMENT, decodeEnvelope, encodeEnvelope, EnvelopeError } from './envelope';
 import type { F32Buffer, U32Buffer } from './generated';
-
-/** Builds an envelope as the kernel does: header length, JSON header, padding, aligned buffers. */
-function envelope(header: object, buffers: Uint8Array): ArrayBuffer {
-  const json = new TextEncoder().encode(JSON.stringify(header));
-  const base = Math.ceil((4 + json.length) / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
-  const bytes = new Uint8Array(base + buffers.length);
-  new DataView(bytes.buffer).setUint32(0, json.length, true);
-  bytes.set(json, 4);
-  bytes.set(buffers, base);
-  return bytes.buffer;
-}
 
 describe('decodeEnvelope', () => {
   it('turns buffer references into typed array views', () => {
@@ -28,7 +17,7 @@ describe('decodeEnvelope', () => {
     };
 
     const decoded = decodeEnvelope<{ mesh: { positions: F32Buffer; triangles: U32Buffer }; label: string }>(
-      envelope(header, buffers),
+      encodeEnvelope(header, buffers),
     );
 
     expect(Array.from(decoded.mesh.positions)).toEqual([1.5, 2.5]);
@@ -38,10 +27,22 @@ describe('decodeEnvelope', () => {
 
   it('rejects a buffer outside the envelope', () => {
     const header = { positions: { $buffer: 'f32', offset: 0, len: 4 } };
-    expect(() => decodeEnvelope(envelope(header, new Uint8Array(8)))).toThrow(EnvelopeError);
+    expect(() => decodeEnvelope(encodeEnvelope(header, new Uint8Array(8)))).toThrow(EnvelopeError);
   });
 
   it('rejects bytes without a header', () => {
     expect(() => decodeEnvelope(new ArrayBuffer(2))).toThrow(EnvelopeError);
+  });
+
+  it('starts the buffers at the next multiple of the alignment after the header', () => {
+    for (const label of ['', 'a', 'abcdefgh']) {
+      const buffers = new Uint8Array(new Float32Array([3.5, 4.5]).buffer);
+      const header = { label, positions: { $buffer: 'f32', offset: 0, len: 2 } satisfies F32Buffer };
+      const bytes = encodeEnvelope(header, buffers);
+      expect((bytes.byteLength - buffers.length) % BUFFER_ALIGNMENT).toBe(0);
+      const decoded = decodeEnvelope<{ label: string; positions: F32Buffer }>(bytes);
+      expect(decoded.label).toBe(label);
+      expect(Array.from(decoded.positions)).toEqual([3.5, 4.5]);
+    }
   });
 });

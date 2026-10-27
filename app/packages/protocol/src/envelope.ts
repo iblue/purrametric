@@ -24,9 +24,39 @@ export class EnvelopeError extends Error {
 }
 
 /**
+ * Encodes a header and its buffers as the kernel does: header length, JSON header, padding to `BUFFER_ALIGNMENT`,
+ * buffers. The inverse of `decodeEnvelope`; the UI only receives envelopes, so the test doubles of the kernel write
+ * theirs with it.
+ *
+ * # Preconditions
+ * Buffer references in `header` have offsets relative to the start of `buffers`, each a multiple of
+ * `BUFFER_ALIGNMENT`.
+ *
+ * # Cost
+ * O(header + buffers); one allocation of the envelope.
+ */
+export function encodeEnvelope(header: object, buffers: Uint8Array = new Uint8Array(0)): ArrayBuffer {
+  const json = new TextEncoder().encode(JSON.stringify(header));
+  const base = alignedBase(HEADER_LENGTH_SIZE + json.length);
+  const bytes = new Uint8Array(base + buffers.length);
+  new DataView(bytes.buffer).setUint32(0, json.length, true);
+  bytes.set(json, HEADER_LENGTH_SIZE);
+  bytes.set(buffers, base);
+  return bytes.buffer;
+}
+
+/** Where the buffers of an envelope start: the end of its header, rounded up to `BUFFER_ALIGNMENT`. */
+function alignedBase(headerEnd: number): number {
+  return Math.ceil(headerEnd / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
+}
+
+/**
  * Decodes an envelope into its header, with every buffer reference turned into a view on `bytes`.
  *
  * The type parameter is the header's protocol type; the kernel guarantees that the header has it.
+ *
+ * # Errors
+ * Throws `EnvelopeError` when the bytes are no valid envelope.
  */
 export function decodeEnvelope<T>(bytes: ArrayBuffer): Revived<T> {
   if (bytes.byteLength < HEADER_LENGTH_SIZE) {
@@ -38,7 +68,7 @@ export function decodeEnvelope<T>(bytes: ArrayBuffer): Revived<T> {
     throw new EnvelopeError(`header of ${headerLength} bytes exceeds the envelope of ${bytes.byteLength} bytes`);
   }
   const header: unknown = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, HEADER_LENGTH_SIZE, headerLength)));
-  const base = Math.ceil(headerEnd / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
+  const base = alignedBase(headerEnd);
   // The one trust boundary of the protocol: the kernel serializes the header from the same Rust types the TypeScript
   // types are generated from, so the parsed JSON has type T. Validating the whole header at runtime would repeat the
   // generated types as a second schema.

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, encodeEnvelope, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
 import { createBugReporter, createDebugger, createPartTests, type Debugger, type PartTests } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import type { PartTestResult } from '@purrametric/protocol';
+import { encodeEnvelope, type PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
