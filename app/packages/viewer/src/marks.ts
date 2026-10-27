@@ -1,35 +1,59 @@
 // Marks drawn on the 2D overlay with a size on the screen, not in the model: the origin (its axes with arrows and a dot
-// in the middle), the filled arrowhead it is drawn with, which dimensions use as well, and the triad of the world's axes
-// in the corner of the view. The viewer draws the origin of the world and the triad with them, the UI the origin of an
+// in the middle), the arrowheads (filled for the origin and dimensions, stroked for debug arrows, of one geometry), and
+// the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with them, the UI the origin of an
 // open sketch.
-import type { ScreenPoint } from './api';
-import { ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WIDTH } from './render/palette';
+import type { ArrowHeadShape, ScreenPoint } from './api';
+import { ARROW_HEAD_LENGTH, FILLED_ARROW_HEAD, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WIDTH } from './render/palette';
 
 /** What drawing a filled path needs of a 2D context. */
 export type PathContext = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'closePath' | 'fill'>;
 
 /**
- * Fills an arrowhead with its tip at `tip`, pointing in the direction from `from` to `tip`: [`ARROW_HEAD_LENGTH`]
- * long and twice [`ARROW_HEAD_HALF_WIDTH`] wide. Nothing if the two points coincide, which gives no direction.
+ * The two corners of the base of an arrowhead of the shape `head` with its tip at `tip`, pointing in the direction from
+ * `from` to `tip`: `head.length` back from the tip along the shaft and `head.halfWidth` to each side, the left one
+ * (turning the direction by +90°) first. None if the two points coincide, which gives no direction. A filled head is
+ * the triangle of the tip and the corners, a stroked one the two strokes from the corners to the tip.
+ *
+ * # Preconditions
+ * None.
+ */
+export function arrowHeadBase(
+  from: ScreenPoint,
+  tip: ScreenPoint,
+  head: ArrowHeadShape,
+): readonly [ScreenPoint, ScreenPoint] | null {
+  const dx = tip.x - from.x;
+  const dy = tip.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) {
+    return null;
+  }
+  const ux = dx / length;
+  const uy = dy / length;
+  const baseX = tip.x - ux * head.length;
+  const baseY = tip.y - uy * head.length;
+  return [
+    { x: baseX - uy * head.halfWidth, y: baseY + ux * head.halfWidth },
+    { x: baseX + uy * head.halfWidth, y: baseY - ux * head.halfWidth },
+  ];
+}
+
+/**
+ * Fills an arrowhead of the shape [`FILLED_ARROW_HEAD`] with its tip at `tip`, pointing in the direction from `from` to
+ * `tip`. Nothing if the two points coincide, which gives no direction.
  *
  * # Preconditions
  * None.
  */
 export function fillArrowHead(context: PathContext, from: ScreenPoint, tip: ScreenPoint): void {
-  const dx = tip.x - from.x;
-  const dy = tip.y - from.y;
-  const length = Math.hypot(dx, dy);
-  if (length === 0) {
+  const base = arrowHeadBase(from, tip, FILLED_ARROW_HEAD);
+  if (base === null) {
     return;
   }
-  const ux = dx / length;
-  const uy = dy / length;
-  const baseX = tip.x - ux * ARROW_HEAD_LENGTH;
-  const baseY = tip.y - uy * ARROW_HEAD_LENGTH;
   context.beginPath();
   context.moveTo(tip.x, tip.y);
-  context.lineTo(baseX - uy * ARROW_HEAD_HALF_WIDTH, baseY + ux * ARROW_HEAD_HALF_WIDTH);
-  context.lineTo(baseX + uy * ARROW_HEAD_HALF_WIDTH, baseY - ux * ARROW_HEAD_HALF_WIDTH);
+  context.lineTo(base[0].x, base[0].y);
+  context.lineTo(base[1].x, base[1].y);
   context.closePath();
   context.fill();
 }

@@ -15,7 +15,7 @@ import {
   opensAtStop,
   type VariablePath,
 } from '@purrametric/store';
-import { debugCssColor } from '@purrametric/viewer';
+import { debugCssColor } from '@purrametric/viewer/api';
 
 import { useDebugState, useTranslate, useUiContext } from '../context';
 import type { Translate } from '../i18n/i18n';

@@ -3,7 +3,13 @@
 // projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { ORIGIN_AXIS_PIXELS, ORIGIN_COLOR, originAxisEnd, paintOriginMark } from '@purrametric/viewer';
+import {
+  emphasisCssColor,
+  ORIGIN_AXIS_PIXELS,
+  ORIGIN_COLOR,
+  originAxisEnd,
+  paintOriginMark,
+} from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
@@ -22,15 +28,16 @@ import type { PreviewArc, ToolPreview } from './tools';
 
 /**
  * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, red in conflict, purple
- * taken from the model (it follows the model and is defined by it).
+ * taken from the model (it follows the model and is defined by it). Hover, selection and conflict take the colours of
+ * emphasis of the 3D view, so that an object shows them alike in the sketch and in the model.
  */
 export const SKETCH_COLORS = {
   under: '#1d5fd1',
   full: '#111418',
   derived: '#8a3fd1',
-  conflict: '#d1242f',
-  hover: '#ff8a00',
-  selected: '#00a2ff',
+  conflict: emphasisCssColor('error'),
+  hover: emphasisCssColor('hover'),
+  selected: emphasisCssColor('selected'),
   preview: '#1d5fd1',
   inference: '#e0a100',
   region: 'rgba(29, 95, 209, 0.08)',

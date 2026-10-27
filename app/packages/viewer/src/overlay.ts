@@ -11,6 +11,7 @@ import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
 import { originAxisEnd, paintOriginMark } from './marks';
+import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
   cssColor,
@@ -43,11 +44,7 @@ export interface OverlayScene {
 }
 
 /** The axes of the world, along which the origin mark points. */
-const WORLD_AXES: readonly Vec3[] = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-];
+const WORLD_AXES: readonly Vec3[] = [X_AXIS, Y_AXIS, Z_AXIS];
 
 /** What drawing the triad needs of a 2D context. */
 export type TriadContext = Pick<

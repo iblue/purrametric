@@ -5,10 +5,11 @@
 // renderer.
 import type { ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
+import { arrowHeadBase } from './marks';
 import { addScaled } from './math/vec3';
 import {
   cssColor,
-  DEBUG_ARROW_HEAD_ANGLE,
+  DEBUG_ARROW_HEAD,
   DEBUG_ARROW_HEAD_PIXELS,
   AXIS_COLORS,
   DEBUG_AXIS_PIXELS,
@@ -19,27 +20,19 @@ import {
 import type { DebugGeometry } from './scene/debug-geometry';
 
 /**
- * The ends of the two strokes of the head of an arrow from `start` to `tip` on screen: each [`DEBUG_ARROW_HEAD_PIXELS`]
- * long and at [`DEBUG_ARROW_HEAD_ANGLE`] to the shaft, at most as long as the shaft; none if the arrow has no length
- * on screen (it points at the viewer), where its tip's dot alone shows it.
+ * The ends of the two strokes of the head of an arrow from `start` to `tip` on screen: the base of
+ * [`DEBUG_ARROW_HEAD`], whose strokes are [`DEBUG_ARROW_HEAD_PIXELS`] long, scaled down so that they are at most as
+ * long as the shaft; none if the arrow has no length on screen (it points at the viewer), where its tip's dot alone
+ * shows it.
  *
  * # Preconditions
  * None.
  */
 export function arrowHead(start: ScreenPoint, tip: ScreenPoint): readonly [ScreenPoint, ScreenPoint] | null {
-  const dx = start.x - tip.x;
-  const dy = start.y - tip.y;
-  const shaft = Math.hypot(dx, dy);
-  if (shaft === 0) {
-    return null;
-  }
-  const scale = Math.min(DEBUG_ARROW_HEAD_PIXELS, shaft) / shaft;
-  const stroke = (angle: number): ScreenPoint => {
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    return { x: tip.x + (dx * cos - dy * sin) * scale, y: tip.y + (dx * sin + dy * cos) * scale };
-  };
-  return [stroke(DEBUG_ARROW_HEAD_ANGLE), stroke(-DEBUG_ARROW_HEAD_ANGLE)];
+  const shaft = Math.hypot(start.x - tip.x, start.y - tip.y);
+  const scale = Math.min(DEBUG_ARROW_HEAD_PIXELS, shaft) / DEBUG_ARROW_HEAD_PIXELS;
+  const head = { length: DEBUG_ARROW_HEAD.length * scale, halfWidth: DEBUG_ARROW_HEAD.halfWidth * scale };
+  return arrowHeadBase(start, tip, head);
 }
 
 /**

@@ -2,7 +2,7 @@
 // description) and the object of the kernel's world the shape under the pointer draws, as the kind and index of its ID
 // with its name. What it shows comes from the kernel as it is (see the rules of the debug tools).
 import type { DebugObject, DebugValue, Revived } from '@purrametric/protocol';
-import { debugCssColor } from '@purrametric/viewer';
+import { debugCssColor } from '@purrametric/viewer/api';
 
 import { useUi } from '../context';
 import { useShownDebugValues } from './debug-values';

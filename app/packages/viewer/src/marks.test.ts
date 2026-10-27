@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ScreenPoint } from './api';
-import { fillArrowHead, originAxisEnd, type PathContext } from './marks';
-import { ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH } from './render/palette';
+import { arrowHeadBase, fillArrowHead, originAxisEnd, type PathContext } from './marks';
+import { ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, emphasisCssColor, FILLED_ARROW_HEAD } from './render/palette';
 
 /** A context that records the corners of the paths it fills. */
 function recorder(): { context: PathContext; fills: ScreenPoint[][] } {
@@ -19,6 +19,20 @@ function recorder(): { context: PathContext; fills: ScreenPoint[][] } {
   };
   return { context, fills };
 }
+
+describe('arrowHeadBase', () => {
+  it('puts the base the head length back from the tip, half the width to each side, the left corner first', () => {
+    const head = { length: 4, halfWidth: 1 };
+    expect(arrowHeadBase({ x: 0, y: 0 }, { x: 0, y: 10 }, head)).toEqual([
+      { x: -1, y: 6 },
+      { x: 1, y: 6 },
+    ]);
+  });
+
+  it('has no base without a direction', () => {
+    expect(arrowHeadBase({ x: 5, y: 5 }, { x: 5, y: 5 }, FILLED_ARROW_HEAD)).toBeNull();
+  });
+});
 
 describe('fillArrowHead', () => {
   it('fills a triangle with its tip at the end, its base the head length back, as wide as the head', () => {
@@ -45,5 +59,13 @@ describe('originAxisEnd', () => {
     const origin = { x: 100, y: 100 };
     expect(originAxisEnd(origin, { x: 126, y: 100 })).toEqual({ x: 126, y: 100 });
     expect(originAxisEnd(origin, { x: 100, y: 100 + ARROW_HEAD_LENGTH / 2 })).toBeNull();
+  });
+});
+
+describe('emphasisCssColor', () => {
+  it('gives each emphasis its own colour', () => {
+    const colors = (['hover', 'selected', 'error'] as const).map(emphasisCssColor);
+    expect(new Set(colors).size).toBe(3);
+    expect(colors[0]).toMatch(/^rgb\(/);
   });
 });

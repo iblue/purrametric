@@ -4,18 +4,21 @@
 // screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in pixels.
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { fillArrowHead } from '@purrametric/viewer';
+import { emphasisCssColor, fillArrowHead } from '@purrametric/viewer/api';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ScreenBox } from './screen-index';
 
-/** The colours of dimensions: as the geometry when hovered or selected, blue while placed, red in conflict. */
+/**
+ * The colours of dimensions: dark when plain, blue while placed, and when hovered, selected or in conflict the colours
+ * of emphasis of the 3D view, as the geometry.
+ */
 export const DIMENSION_COLORS = {
   normal: '#1a1a1a',
   preview: '#1d5fd1',
-  hover: '#ff8a00',
-  selected: '#00a2ff',
-  conflict: '#d1242f',
+  hover: emphasisCssColor('hover'),
+  selected: emphasisCssColor('selected'),
+  conflict: emphasisCssColor('error'),
 } as const;
 
 /** The width of the lines of a dimension, in CSS pixels: thinner than the geometry, which they must not hide. */

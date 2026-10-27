@@ -1,6 +1,8 @@
-// The public interface of the viewer: what the UI may ask of the 3D view. The viewer draws the model views the kernel
-// sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it knows nothing of React,
-// the store or the kernel's requests.
+// The public interface of the viewer: what the UI may ask of the 3D view, and the helpers with which the UI draws on
+// the overlay in the marks and colours of the view (pure functions and constants, without WebGL). The viewer draws the
+// model views the kernel sends, picks objects under the pointer and draws overlays (sketches, previews, markers); it
+// knows nothing of React, the store or the kernel's requests. The UI imports only this module; the implementation
+// (`createViewer`) is injected.
 import type {
   BasePlane,
   BasePlaneView,
@@ -20,6 +22,14 @@ export type Vec3 = readonly [number, number, number];
 export interface ScreenPoint {
   readonly x: number;
   readonly y: number;
+}
+
+/** The shape of an arrowhead on the screen, in CSS pixels. */
+export interface ArrowHeadShape {
+  /** How far its base lies back from the tip along the shaft. */
+  readonly length: number;
+  /** Half its width at the base. */
+  readonly halfWidth: number;
 }
 
 /** The kinds of named objects of the model the viewer can pick. */
@@ -200,3 +210,6 @@ export interface ViewerCanvases {
 
 /** Creates the viewer on its canvases. Implemented by the viewer package. */
 export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
+
+export { fillArrowHead, originAxisEnd, paintOriginMark } from './marks';
+export { debugCssColor, emphasisCssColor, ORIGIN_AXIS_PIXELS, ORIGIN_COLOR } from './render/palette';
