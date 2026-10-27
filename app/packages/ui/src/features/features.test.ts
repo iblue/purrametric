@@ -85,7 +85,7 @@ describe('the feature modules', () => {
 
   it('toggle a picked region in the regions field', () => {
     const [regions] = FEATURES.extrude.fields(extrusion);
-    const hit = { kind: 'region' as const, name: 5, point: [0, 0, 0] as const };
+    const hit = { kind: 'region' as const, name: 5 };
     const state = createApp({
       transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
       storage: null,
@@ -95,7 +95,7 @@ describe('the feature modules', () => {
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.regions).toEqual([5]);
     expect(once && regions?.pick(once, hit, state)?.regions).toEqual([]);
-    expect(regions?.pick(extrusion, { kind: 'edge', name: 6, point: [0, 0, 0] }, state)).toBeNull();
+    expect(regions?.pick(extrusion, { kind: 'edge', name: 6 }, state)).toBeNull();
   });
 
   it('give a fillet one selection field per set', () => {

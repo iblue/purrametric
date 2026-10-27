@@ -111,7 +111,7 @@ export function FeatureTree() {
 
   const basePlane = (plane: BasePlane) => {
     if (modeKind === 'editFeature') {
-      pickIntoDraft(app, ui, { kind: 'basePlane', plane, point: [0, 0, 0] });
+      pickIntoDraft(app, ui, { kind: 'basePlane', plane });
     }
   };
 

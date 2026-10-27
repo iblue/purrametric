@@ -3,7 +3,7 @@
 // knows no single feature, only the registry.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import type { AppState, Spec } from '@purrametric/store';
-import type { PickHit, PickKind } from '@purrametric/viewer/api';
+import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 
 import type { MessageKey } from '../i18n/i18n';
@@ -18,6 +18,13 @@ export type SpecOf<K extends FeatureKind> = Extract<Spec, { readonly type: K }>;
 /** An item of a selection field: a named object of the model, or a base plane. */
 export type PickedItem =
   { readonly kind: 'name'; readonly name: NameId } | { readonly kind: 'basePlane'; readonly plane: BasePlane };
+
+/**
+ * An object picked for a selection field, in the 3D view or in the feature tree: a named object of the model with its
+ * kind, or a base plane. Where it was hit does not count; a hit of the viewer is one.
+ */
+export type PickedObject =
+  { readonly kind: ModelPickKind; readonly name: NameId } | { readonly kind: 'basePlane'; readonly plane: BasePlane };
 
 /** A field of a page that takes objects picked in the 3D view. */
 export interface SelectionField<K extends FeatureKind> {
@@ -34,7 +41,7 @@ export interface SelectionField<K extends FeatureKind> {
    * The parameters with a picked object added, or removed if it is in the field already; none if the object does not
    * fit the field.
    */
-  pick(spec: SpecOf<K>, hit: PickHit, state: AppState): SpecOf<K> | null;
+  pick(spec: SpecOf<K>, hit: PickedObject, state: AppState): SpecOf<K> | null;
   /** The parameters without an item. */
   remove(spec: SpecOf<K>, item: PickedItem): SpecOf<K>;
   /**

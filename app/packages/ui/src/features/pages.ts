@@ -2,10 +2,11 @@
 // and the first active selection field.
 import type { NameId } from '@purrametric/protocol';
 import type { App, FeatureDraft, Spec } from '@purrametric/store';
-import type { PickHit, PickKind } from '@purrametric/viewer/api';
+import type { PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiState } from '../ui-store';
+import type { PickedObject } from './feature-module';
 import { withFeature } from './registry';
 
 /**
@@ -43,12 +44,13 @@ export function draftComplete(draft: FeatureDraft): boolean {
 }
 
 /**
- * Passes a pick of the 3D view to the active field of the open page; the draft no longer awaits the field then.
+ * Passes an object picked in the 3D view or in the tree to the active field of the open page; the draft no longer
+ * awaits the field then.
  *
  * # Errors
  * Returns false if no field is active or the picked object does not fit it.
  */
-export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickHit): boolean {
+export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickedObject): boolean {
   const state = app.store.getState();
   const { mode } = state;
   const active = ui.getState().activeField;
