@@ -4,15 +4,18 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, sin_cos};
 
 use crate::analytic_box::{Range, box3, conic_box, union3};
+use crate::circle::Circle;
+use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
+use crate::line::Line;
 use crate::normal_cone::NormalCone;
-use crate::periodic::{angle_spans, single_span, unroll};
+use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
 use crate::surface::Surface;
 
 /// The half of a cone with the axis through the origin of `frame` along z, the radius `radius` at v = 0 and the half
@@ -167,6 +170,33 @@ impl SurfaceEval for Cone {
             angle_spans(region.min.x, region.max.x),
             single_span(region.min.y, region.max.y),
         )
+    }
+
+    /// A quarter period in u, a single span in v.
+    fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
+        Vec2::new(ANGLE_SPAN, f64::INFINITY)
+    }
+
+    /// The circle at v (empty at the apex), the generator at the angle u.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        let f = &self.frame;
+        let (s, c) = sin_cos(self.half_angle);
+        match axis {
+            0 => {
+                let rho = self.radius + at * s;
+                (rho > LINEAR_RESOLUTION).then(|| {
+                    Curve::Circle(Circle::new(
+                        Frame::from_axes(f.origin() + f.z() * (at * c), f.x(), f.y(), f.z()),
+                        rho,
+                    ))
+                })
+            }
+            1 => {
+                let r = f.radial(at);
+                Some(Curve::Line(Line::new(f.origin() + r * self.radius, r * s + f.z() * c)))
+            }
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        }
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

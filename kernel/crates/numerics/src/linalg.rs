@@ -176,6 +176,12 @@ impl Matrix {
 
     /// The Cholesky decomposition A = L·Lᵀ of a symmetric, positive definite matrix.
     ///
+    /// Only the envelope of the lower triangle is factored: row i of L has no entry left of the first entry of row i
+    /// of A that is not zero, because the decomposition fills nothing outside that envelope. A banded matrix, e.g. the
+    /// normal equations of a fit with B-splines, so costs O(n · b²) for the half bandwidth b instead of O(n³ / 3); the
+    /// entries computed are the same, sum by sum, as for the dense decomposition, because every term left out is a
+    /// product with zero.
+    ///
     /// # Preconditions
     /// The matrix is square and symmetric (only the lower triangle is read).
     ///
@@ -184,7 +190,7 @@ impl Matrix {
     /// matrix is not positive definite within rounding.
     ///
     /// # Cost
-    /// O(n³ / 3), one allocation of n² entries.
+    /// O(Σ (envelope of row i)²), at most O(n³ / 3); one allocation of the envelope, at most n² / 2 entries.
     pub fn cholesky(&self) -> Result<Cholesky, SolveError> {
         assert_eq!(
             self.rows, self.columns,
@@ -192,26 +198,39 @@ impl Matrix {
         );
         let n = self.rows;
         let largest = (0..n).fold(0.0, |m: f64, i| m.max(self[(i, i)].abs()));
-        let mut l = Matrix::zeros(n, n);
-        for j in 0..n {
-            let mut d = self[(j, j)];
-            for k in 0..j {
-                d -= l[(j, k)] * l[(j, k)];
+        let first: Vec<usize> = (0..n)
+            .map(|i| (0..i).find(|&k| self[(i, k)] != 0.0).unwrap_or(i))
+            .collect();
+        let mut start = Vec::with_capacity(n + 1);
+        start.push(0);
+        for i in 0..n {
+            start.push(start[i] + i + 1 - first[i]);
+        }
+        let size = start[n];
+        let mut l = Cholesky {
+            first,
+            start,
+            values: vec![0.0; size],
+        };
+        for i in 0..n {
+            for j in l.first[i]..i {
+                let mut s = self[(i, j)];
+                for k in l.first[i].max(l.first[j])..j {
+                    s -= l.at(i, k) * l.at(j, k);
+                }
+                let v = s / l.at(j, j);
+                l.set(i, j, v);
+            }
+            let mut d = self[(i, i)];
+            for k in l.first[i]..i {
+                d -= l.at(i, k) * l.at(i, k);
             }
             if d.is_nan() || d <= SINGULAR_PIVOT * largest {
                 return Err(SolveError::Singular);
             }
-            let ljj = sqrt(d);
-            l[(j, j)] = ljj;
-            for i in j + 1..n {
-                let mut s = self[(i, j)];
-                for k in 0..j {
-                    s -= l[(i, k)] * l[(j, k)];
-                }
-                l[(i, j)] = s / ljj;
-            }
+            l.set(i, i, sqrt(d));
         }
-        Ok(Cholesky { l })
+        Ok(l)
     }
 
     /// The QR decomposition with column pivoting, A·P = Q·R, by Householder reflections. At every step the column
@@ -375,34 +394,53 @@ fn apply_reflection(r: &mut Matrix, k: usize, column: usize, tau: f64, target: u
 /// Invariant: `l` is lower triangular with a positive diagonal. Established by [`Matrix::cholesky`].
 #[derive(Clone, Debug)]
 pub struct Cholesky {
-    l: Matrix,
+    /// Per row the first column of the envelope.
+    first: Vec<usize>,
+    /// Per row the index of its first entry in `values`, and the number of entries at the end.
+    start: Vec<usize>,
+    /// The rows of L within the envelope, from `first[i]` to the diagonal.
+    values: Vec<f64>,
 }
 
 impl Cholesky {
-    /// The solution x of A·x = b, by forward and back substitution.
+    /// L at (i, k), within the envelope: k from `first[i]` to i.
+    fn at(&self, i: usize, k: usize) -> f64 {
+        self.values[self.start[i] + k - self.first[i]]
+    }
+
+    /// Sets L at (i, k), within the envelope.
+    fn set(&mut self, i: usize, k: usize, value: f64) {
+        let index = self.start[i] + k - self.first[i];
+        self.values[index] = value;
+    }
+
+    /// The solution x of A·x = b, by forward and back substitution, each within the envelope.
     ///
     /// # Preconditions
     /// `b.len()` is the size of A.
     ///
     /// # Cost
-    /// O(n²), one allocation.
+    /// O(entries of the envelope + n²) comparisons and as many multiplications as the envelope has entries; one
+    /// allocation.
     pub fn solve(&self, b: &Vector) -> Vector {
-        let n = self.l.rows;
+        let n = self.first.len();
         assert_eq!(b.len(), n, "the right-hand side has the size of the matrix");
         let mut y = b.clone();
         for i in 0..n {
             let mut s = y[i];
-            for k in 0..i {
-                s -= self.l[(i, k)] * y[k];
+            for k in self.first[i]..i {
+                s -= self.at(i, k) * y[k];
             }
-            y[i] = s / self.l[(i, i)];
+            y[i] = s / self.at(i, i);
         }
         for i in (0..n).rev() {
             let mut s = y[i];
             for k in i + 1..n {
-                s -= self.l[(k, i)] * y[k];
+                if self.first[k] <= i {
+                    s -= self.at(k, i) * y[k];
+                }
             }
-            y[i] = s / self.l[(i, i)];
+            y[i] = s / self.at(i, i);
         }
         y
     }
@@ -639,5 +677,28 @@ mod tests {
         assert_eq!(qr.rank(0.0), 0);
         assert_eq!(qr.solve(&Vector::from_values(vec![1.0, 1.0])).values(), &[0.0, 0.0]);
         assert_eq!(qr.null_space(0.0).columns(), 2);
+    }
+
+    #[test]
+    fn a_banded_matrix_is_factored_within_its_envelope() {
+        // A tridiagonal matrix with entries coupling the last row to the first, as the normal equations of a closed
+        // fit have them: the envelope against the general way, the QR decomposition.
+        let n = 9;
+        let mut a = Matrix::zeros(n, n);
+        for i in 0..n {
+            a[(i, i)] = 4.0 + i as f64 * 0.1;
+            if i + 1 < n {
+                a[(i, i + 1)] = 1.0;
+                a[(i + 1, i)] = 1.0;
+            }
+        }
+        a[(n - 1, 0)] = 0.5;
+        a[(0, n - 1)] = 0.5;
+        let b = Vector::from_values((0..n).map(|i| 1.0 + (i * i) as f64 * 0.25).collect());
+        let x = a.cholesky().expect("positive definite").solve(&b);
+        let y = a.qr().solve(&b);
+        for i in 0..n {
+            assert!((x[i] - y[i]).abs() < 1e-13, "{i}: {} against {}", x[i], y[i]);
+        }
     }
 }

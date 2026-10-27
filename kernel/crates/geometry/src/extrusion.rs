@@ -14,6 +14,7 @@ use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
+use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
 use crate::surface::Surface;
@@ -140,6 +141,23 @@ impl SurfaceEval for ExtrusionSurface {
             self.profile.spans(region.min.x, region.max.x),
             single_span(region.min.y, region.max.y),
         )
+    }
+
+    /// The span of the profile in u, a single span in v.
+    fn span_widths(&self, u: f64, _v: f64) -> Vec2 {
+        let (s0, s1) = self.profile.span_at(u);
+        Vec2::new(s1 - s0, f64::INFINITY)
+    }
+
+    /// The profile moved by v along the direction, the line along the direction through the profile at u.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        Some(match axis {
+            0 => self
+                .profile
+                .transformed(&Transform::from_translation(self.direction * at)),
+            1 => Curve::Line(Line::new(self.profile.eval(at), self.direction)),
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        })
     }
 
     /// The transformed profile along the transformed direction.

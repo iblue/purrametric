@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-27-020230: a cup (radius 50 along −y, wall 5, bottom 10) and a cylinder of radius 36 along x, crossing the axis of the cup 24.61 below its rim, from x = 0 to 10, removed: a groove through the bottom. The kernel could not intersect the side of the cup with that of the cylinder (crossed axes, no closed form); once traced, the loops of the split side of the cylinder took lanes from intersections in other copies of its periodic parameter plane, and the part did not open."
+
+# Checked by hand: the cylinder stays inside the wall (|z| ≤ 36 < 49), so it removes from the bottom (−10 ≤ y ≤ 0)
+# the slab x in [0, 10] of its disc: 10 · [F(c) − F(c − 10)] with F(s) = s·√(r² − s²) + r²·asin(s / r), r = 36 and
+# c = 24.6114 the depth of its axis, 5998.0789. The cup is π · 50² · 50 − π · 45² · 40, so the volume is 132231.9979;
+# the centroid moves by the slab, 5 · 5998.0789 / 132231.9979 = 0.2268 to −x. Genus 1: the groove opens the bottom.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 16
+vertices = 8
+genus = 1
+volume = 132231.99789849453
+area = 42982.85458246151
+centroid = [-0.22680134026358068, -16.276852684368592, -2.0754331728924929e-16]

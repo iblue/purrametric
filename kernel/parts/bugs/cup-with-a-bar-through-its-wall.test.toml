@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-27-020603: a cup (radius 50 along −y, wall 5, bottom 10) and a bar along x from its axis to x = 100 (y in [−20.11, −5.06], z in [−19.70, 15.02]), added. The bar pierces the wall and the bottom; the loops of the split side of the cup took lanes from intersections in other copies of its periodic parameter plane, and the part did not open."
+
+# Checked by hand: the union is cup + bar − their common part. With A_R = ∫ √(R² − z²) dz over the z range of the
+# bar (the quarter disc x ≥ 0 within the bar), the common part is A_50 over the y range of the bar in the bottom
+# (y ≥ −10, length 4.9405) plus (A_50 − A_45) over its y range in the wall (length 10.1086); the cup is
+# π · 50² · 50 − π · 45² · 40. That gives the volume 180289.4256 and, with the moments ∫ x of the same pieces, the
+# x of the centroid 12.8892.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 27
+vertices = 16
+genus = 0
+volume = 180289.42562614323
+area = 48689.2911143353
+centroid = [12.88924266651059, -15.256854338983207, -0.550264018138813]

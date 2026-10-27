@@ -55,15 +55,21 @@ mod ellipse;
 mod ellipse2;
 mod eval;
 mod extrusion;
+mod fit;
 mod frame;
+mod intersection_curve;
+#[cfg(test)]
+mod intersection_curve_tests;
 mod line;
 mod line2;
 mod normal_cone;
+mod nurbs;
 mod pcurve;
 mod periodic;
 mod plane;
 mod sphere;
 mod surface;
+mod surface_curve;
 mod torus;
 
 #[cfg(test)]
@@ -82,10 +88,18 @@ pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 pub use extrusion::ExtrusionSurface;
+pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN};
 pub use frame::{Frame, Frame2};
+pub use intersection_curve::{
+    CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GuideChunk, GuideNode, GuidePoint, IntersectionCurve,
+    IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair,
+};
 pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
+pub use nurbs::{
+    BASIS_SLOTS, Basis, ControlPoint, KnotVector, MAX_NURBS_DEGREE, NurbsCurve, NurbsCurve2, NurbsError, Spline,
+};
 pub use pcurve::PCurve;
 pub use periodic::{
     contains_angle, periods_between, periods_from, periods_up_to, representative_from, representative_in,
@@ -93,5 +107,6 @@ pub use periodic::{
 };
 pub use plane::Plane;
 pub use sphere::Sphere;
-pub use surface::Surface;
+pub use surface::{Implicit, Surface};
+pub use surface_curve::SurfaceCurve;
 pub use torus::Torus;

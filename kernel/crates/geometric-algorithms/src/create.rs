@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Curve, CurveEval, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, Line,
-    Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3};
 
@@ -76,6 +76,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
                 swept(curve, direction, height)
             }
         }
+        Curve::Intersection(_) | Curve::Surface(_) => swept(curve, direction, height),
     };
     let (surface, start, end, side_direction) = extruded;
     let uv = start.eval(0.0);
@@ -160,10 +161,12 @@ fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
 
 /// True if the curve lies in `plane` within the resolutions the exact conversion into its parameter plane needs: a
 /// line with its origin on the plane within the linear resolution and its direction in the plane within the angular
-/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise.
+/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise. Never an
+/// intersection curve or a curve on a surface: their images in the parameter plane are no exact line or conic.
 pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     let f = plane.frame();
     let (height, tilt) = match curve {
+        Curve::Intersection(_) | Curve::Surface(_) => return false,
         Curve::Line(line) => (f.local(line.origin()).z, line.direction().dot(f.z()).abs()),
         Curve::Circle(circle) => (
             f.local(circle.frame().origin()).z,
@@ -194,6 +197,9 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
             ellipse.major(),
             ellipse.minor(),
         )),
+        Curve::Intersection(_) | Curve::Surface(_) => {
+            unreachable!("no intersection curve and no curve on a surface lies in a plane by lies_in_plane")
+        }
     }
 }
 
@@ -205,7 +211,12 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
     Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::on`].
+/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve has no analytic image: it becomes a
+/// curve on the plane.
+///
+/// Deviation: a curve on a surface is never on a plane where the image folds to an analytic curve, as the curves of
+/// the types that fold do; a side of an intersection curve does not fold, so its curve on the plane is exact where no
+/// analytic one is.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
         PCurve::Line2(line) => {
@@ -221,6 +232,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
             ellipse.major(),
             ellipse.minor(),
         )),
+        PCurve::Intersection(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
     }
 }
 

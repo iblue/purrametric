@@ -5,10 +5,12 @@ use std::hash::Hasher;
 use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
+use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
+use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
 use crate::surface::Surface;
@@ -85,6 +87,21 @@ impl SurfaceEval for Plane {
             single_span(region.min.x, region.max.x),
             single_span(region.min.y, region.max.y),
         )
+    }
+
+    /// A single span in both directions.
+    fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
+        Vec2::new(f64::INFINITY, f64::INFINITY)
+    }
+
+    /// Lines along x and y.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        let f = &self.frame;
+        Some(match axis {
+            0 => Curve::Line(Line::new(f.origin() + f.y() * at, f.x())),
+            1 => Curve::Line(Line::new(f.origin() + f.x() * at, f.y())),
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        })
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

@@ -4,15 +4,19 @@
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos};
+use pm_numerics::{
+    BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, acos, atan2, cos_sin_derivative, sin_cos,
+};
 
 use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
+use crate::circle::Circle;
+use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
-use crate::periodic::{angle_spans, unroll};
+use crate::periodic::{ANGLE_SPAN, angle_spans, unroll};
 use crate::sphere::latitude_cone;
 use crate::surface::Surface;
 
@@ -162,6 +166,34 @@ impl SurfaceEval for Torus {
             angle_spans(region.min.x, region.max.x),
             angle_spans(region.min.y, region.max.y),
         )
+    }
+
+    /// A quarter period in both directions.
+    fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
+        Vec2::new(ANGLE_SPAN, ANGLE_SPAN)
+    }
+
+    /// The circle about the axis at v (empty where it shrinks to the axis), the circle of the tube at the angle u.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        let f = &self.frame;
+        match axis {
+            0 => {
+                let (s, c) = sin_cos(at);
+                let rho = self.major + self.minor * c;
+                (rho > LINEAR_RESOLUTION).then(|| {
+                    Curve::Circle(Circle::new(
+                        Frame::from_axes(f.origin() + f.z() * (self.minor * s), f.x(), f.y(), f.z()),
+                        rho,
+                    ))
+                })
+            }
+            1 => {
+                let r = f.radial(at);
+                let tube = Frame::from_axes(f.origin() + r * self.major, r, f.z(), r.cross(f.z()));
+                Some(Curve::Circle(Circle::new(tube, self.minor)))
+            }
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        }
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

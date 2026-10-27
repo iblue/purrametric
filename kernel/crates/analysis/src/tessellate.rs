@@ -26,7 +26,9 @@ use std::collections::{BTreeSet, BinaryHeap};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
-use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval, periods_between, unroll};
+use pm_geometry::{
+    CurveEval, PCurveEval, Surface, SurfaceEval, periods_between, periods_from, representative_from, unroll,
+};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -287,10 +289,27 @@ impl<'w> PlaneRegion<'w> {
                 face.name()
             );
         }
+        // The seam goes where it crosses every winding loop once and no closed loop (they lie in any copy of the
+        // periodic parameter plane), and runs along no lane.
+        let polylines: Vec<(Vec<Vec2>, bool)> = loops
+            .iter()
+            .zip(&windings)
+            .map(|(l, w)| {
+                let points = l
+                    .iter()
+                    .flat_map(|&i| {
+                        let lane = &lanes[i];
+                        lane.ts.iter().map(move |&t| lane.lane.pcurve().eval(t))
+                    })
+                    .collect();
+                (points, *w != (0, 0))
+            })
+            .collect();
         let seam = strip.map(|d| {
             let first = loops[windings.iter().position(|w| *w != (0, 0)).expect("a winding loop")][0];
             let uv = lanes[first].lane.pcurve().eval(lanes[first].ts[0]);
-            (d, uv.component(d), period(periods, d))
+            let p = period(periods, d);
+            (d, seam_position(uv.component(d), &polylines, d, p), p)
         });
         if let Some((d, a, p)) = seam {
             for (l, w) in loops.iter().zip(&windings) {
@@ -309,6 +328,7 @@ impl<'w> PlaneRegion<'w> {
                 rotate_to_seam(c, d, a, p);
             }
         }
+        place_closed_chains(&mut chains, periods, seam);
         let (polygons, places) = polygons(face, &chains, seam);
         let tri = Triangulation::new(&polygons)?;
         Ok(PlaneRegion {
@@ -441,6 +461,132 @@ fn vertex_of(tri: &Triangulation, places: &[Vec<(usize, usize)>], chain: usize, 
 fn period(periods: (Option<f64>, Option<f64>), d: usize) -> f64 {
     let p = if d == 0 { periods.0 } else { periods.1 };
     p.expect("a loop winds only in a periodic direction")
+}
+
+/// How often the polyline `points` of a loop crosses the lines where the coordinate `d` is a + k · p; empty if it
+/// touches one of them at a point without crossing or runs along one. The polyline ends where it began, a whole
+/// number of periods on for a winding loop; it is read as a cycle, its first point continuing its last. A point within
+/// the parameter resolution of a line lies on it; it crosses there if its neighbours lie on both sides.
+fn crossings(points: &[Vec2], d: usize, a: f64, p: f64) -> Option<usize> {
+    // The coordinates in periods from the line a, snapped onto a line within the parameter resolution, and without
+    // repeated points (the shared ends of lanes).
+    let snapped = |x: f64| {
+        let k = ((x - a) / p).round();
+        if same_parameter(x, a + k * p) { k } else { (x - a) / p }
+    };
+    let mut ts: Vec<f64> = Vec::with_capacity(points.len());
+    for q in points {
+        let t = snapped(q.component(d));
+        if ts.last() != Some(&t) {
+            ts.push(t);
+        }
+    }
+    let n = ts.len() - 1;
+    let shift = (ts[n] - ts[0]).round();
+    let on = |t: f64| t == t.round();
+    let mut count = 0;
+    for i in 0..n {
+        let (t0, t1) = (ts[i], ts[i + 1]);
+        let (lo, hi) = (t0.min(t1), t0.max(t1));
+        // The lines strictly inside the segment.
+        let first = if on(lo) { lo + 1.0 } else { lo.ceil() };
+        let last = if on(hi) { hi - 1.0 } else { hi.floor() };
+        if last >= first {
+            count += (last - first) as usize + 1;
+        }
+        // The point at its start, if it lies on a line: its neighbours on both sides, the one before it read across
+        // the end of the cycle.
+        if on(t0) {
+            let before = if i == 0 { ts[n - 1] - shift } else { ts[i - 1] };
+            if (before - t0) * (t1 - t0) >= 0.0 {
+                return None;
+            }
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+/// Where the seam of a strip goes, the line where the coordinate `d` is a (modulo the period `p`): one that crosses
+/// every winding polyline among `polylines` exactly once, no closed one, and runs along none. `preferred` if it does;
+/// otherwise the middle of the widest gap between the coordinates of the points that does, the first on equal gaps.
+///
+/// # Preconditions
+/// Such a line exists, as for every face whose loops do not run back and forth across the whole period.
+fn seam_position(preferred: f64, polylines: &[(Vec<Vec2>, bool)], d: usize, p: f64) -> f64 {
+    let valid = |a: f64| {
+        polylines
+            .iter()
+            .all(|(points, winding)| crossings(points, d, a, p) == Some(usize::from(*winding)))
+    };
+    if valid(preferred) {
+        return preferred;
+    }
+    let mut xs: Vec<f64> = polylines
+        .iter()
+        .flat_map(|(points, _)| points.iter().map(|q| representative_from(q.component(d), preferred, p)))
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    let mut gaps: Vec<(f64, f64)> = (0..xs.len())
+        .map(|i| {
+            let next = xs.get(i + 1).copied().unwrap_or(xs[0] + p);
+            (next - xs[i], (xs[i] + next) / 2.0)
+        })
+        .collect();
+    gaps.sort_by(|x, y| y.0.total_cmp(&x.0));
+    gaps.into_iter()
+        .map(|(_, middle)| middle)
+        .find(|&a| valid(a))
+        .expect("a line across the strip crosses every winding loop once and no closed loop")
+}
+
+/// Moves every closed chain by a multiple of the period so that it lies in the copy of the parameter plane the
+/// polygons use: across a strip between its seams; otherwise per periodic direction beyond the lowest point of the
+/// outer loop, or, without one, beyond the line that cuts no loop. A loop of a face may come in any copy, because the
+/// region of a face on a periodic surface is periodic. In the direction across a strip on a surface periodic in both
+/// directions the loops stay where they are (see the preconditions of [`PlaneRegion::new`]).
+fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>), seam: Option<(usize, f64, f64)>) {
+    let lowest = |c: &Chain, d: usize| c.points.iter().fold(f64::INFINITY, |m, q| m.min(q.uv.component(d)));
+    for d in 0..2 {
+        let Some(p) = (if d == 0 { periods.0 } else { periods.1 }) else {
+            continue;
+        };
+        let reference = match seam {
+            Some((sd, a, _)) if sd == d => a,
+            Some(_) => continue,
+            None => {
+                let closed: Vec<&Chain> = chains.iter().filter(|c| c.winding == 0).collect();
+                let outer = closed.iter().find(|c| signed_area(c) > 0.0);
+                match (outer, closed.first()) {
+                    (Some(o), _) => lowest(o, d),
+                    (None, Some(first)) => {
+                        let polylines: Vec<(Vec<Vec2>, bool)> = closed
+                            .iter()
+                            .map(|c| (c.points.iter().map(|q| q.uv).collect(), false))
+                            .collect();
+                        seam_position(lowest(first, d), &polylines, d, p)
+                    }
+                    (None, None) => continue,
+                }
+            }
+        };
+        for c in chains.iter_mut().filter(|c| c.winding == 0) {
+            let k = periods_from(lowest(c, d), reference, p);
+            if k != 0.0 {
+                for q in &mut c.points {
+                    q.uv = q.uv.with_component(d, q.uv.component(d) + k * p);
+                }
+            }
+        }
+    }
+}
+
+/// Twice the signed area of the polygon of a closed chain (its last point is its first): positive if it runs
+/// counterclockwise, the outer loop of a face.
+fn signed_area(c: &Chain) -> f64 {
+    let n = c.points.len() - 1;
+    (0..n).map(|i| c.points[i].uv.cross(c.points[(i + 1) % n].uv)).sum()
 }
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
@@ -582,8 +728,7 @@ fn polygons(
     for (k, c) in chains.iter().enumerate().filter(|(_, c)| c.winding == 0) {
         let n = c.points.len() - 1;
         let pts: Vec<Vec2> = c.points[..n].iter().map(|q| q.uv).collect();
-        let area: f64 = (0..n).map(|i| pts[i].cross(pts[(i + 1) % n])).sum();
-        if area > 0.0 {
+        if signed_area(c) > 0.0 {
             outer = true;
         } else {
             holes = holes.union(&pm_numerics::Box2::from_points(pts.iter().copied()));
@@ -875,5 +1020,60 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
         indices: flat.iter().map(|&(i, _)| i).collect(),
         tangents,
         curvatures,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use super::*;
+
+    /// A winding loop along u from 1 to 1 + 2π with a notch between u = 2 and u = 3 that runs back: up at u = 3, to
+    /// the left to u = 2 and down again.
+    fn notched() -> Vec<Vec2> {
+        [
+            (1.0, 0.0),
+            (3.0, 0.0),
+            (3.0, 4.0),
+            (2.0, 5.0),
+            (2.5, 0.0),
+            (1.0 + TAU, 0.0),
+        ]
+        .map(|(u, v)| Vec2::new(u, v))
+        .to_vec()
+    }
+
+    #[test]
+    fn a_line_crosses_a_winding_loop_once_beside_its_notch_and_thrice_through_it() {
+        let loop_ = notched();
+        assert_eq!(crossings(&loop_, 0, 5.0, TAU), Some(1));
+        assert_eq!(crossings(&loop_, 0, 2.7, TAU), Some(3));
+        // Along the lane at u = 3, and through the corner at u = 2 where the loop turns back: neither is a seam.
+        assert_eq!(crossings(&loop_, 0, 3.0, TAU), None);
+        assert_eq!(crossings(&loop_, 0, 2.0, TAU), None);
+        // At the start, where the loop crosses the line.
+        assert_eq!(crossings(&loop_, 0, 1.0, TAU), Some(1));
+    }
+
+    #[test]
+    fn the_seam_moves_out_of_a_notch_and_a_hole() {
+        let hole: Vec<Vec2> = [(4.0, 1.0), (4.5, 1.0), (4.5, 2.0), (4.0, 2.0), (4.0, 1.0)]
+            .map(|(u, v)| Vec2::new(u, v))
+            .to_vec();
+        let polylines = [(notched(), true), (hole, false)];
+        assert_eq!(
+            seam_position(1.0, &polylines, 0, TAU),
+            1.0,
+            "the preferred line is a seam"
+        );
+        let a = seam_position(2.7, &polylines, 0, TAU);
+        assert!(
+            polylines
+                .iter()
+                .all(|(p, w)| crossings(p, 0, a, TAU) == Some(usize::from(*w))),
+            "{a}"
+        );
+        assert!(!(2.0..=3.0).contains(&a) && !(4.0..=4.5).contains(&a));
     }
 }

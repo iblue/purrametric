@@ -6,6 +6,8 @@
 
 use std::hash::Hasher;
 
+use crate::matrix3::Mat3;
+use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
 
 /// A value whose bits can be fed into a hasher.
@@ -75,6 +77,22 @@ impl BitHash for Vec3 {
     }
 }
 
+impl BitHash for Mat3 {
+    /// The rows in order.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        for i in 0..3 {
+            self.row(i).bit_hash(state);
+        }
+    }
+}
+
+impl BitHash for Transform {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.linear().bit_hash(state);
+        self.translation().bit_hash(state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +132,10 @@ mod tests {
         let empty: [u32; 0] = [];
         assert_eq!(bytes(&empty[..]), 0u64.to_le_bytes().to_vec());
         assert_ne!(bytes(&[1u32, 2][..]), bytes(&[1u32][..]));
+        assert_eq!(
+            bytes(&Transform::from_translation(Vec3::X)),
+            [bytes(&Mat3::IDENTITY), bytes(&Vec3::X)].concat()
+        );
         assert_eq!(
             bytes(&Vec3::new(1.0, 2.0, 3.0)),
             [bytes(&1.0), bytes(&2.0), bytes(&3.0)].concat()

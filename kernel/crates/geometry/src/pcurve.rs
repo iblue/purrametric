@@ -11,6 +11,7 @@ use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse2::Ellipse2;
 use crate::eval::{PCurveEval, SurfaceEval};
+use crate::intersection_curve::IntersectionPCurve;
 use crate::line2::Line2;
 use crate::surface::Surface;
 
@@ -28,6 +29,8 @@ pub enum PCurve {
     Circle2(Circle2),
     /// An ellipse.
     Ellipse2(Ellipse2),
+    /// A side of an intersection curve.
+    Intersection(IntersectionPCurve),
 }
 
 /// Forwards a method to the variant.
@@ -37,6 +40,7 @@ macro_rules! each {
             PCurve::Line2($c) => $body,
             PCurve::Circle2($c) => $body,
             PCurve::Ellipse2($c) => $body,
+            PCurve::Intersection($c) => $body,
         }
     };
 }
@@ -66,6 +70,10 @@ impl PCurveEval for PCurve {
         each!(self, c => c.spans(t0, t1))
     }
 
+    fn span_at(&self, t: f64) -> (f64, f64) {
+        each!(self, c => c.span_at(t))
+    }
+
     fn shifted(&self, d: Vec2) -> PCurve {
         each!(self, c => c.shifted(d))
     }
@@ -88,6 +96,7 @@ impl fmt::Display for PCurve {
             PCurve::Line2(_) => write!(f, "line2"),
             PCurve::Circle2(c) => write!(f, "circle2 r={}", c.radius()),
             PCurve::Ellipse2(e) => write!(f, "ellipse2 a={} b={}", e.major(), e.minor()),
+            PCurve::Intersection(c) => write!(f, "side {:?} of the {}", c.side(), c.curve()),
         }
     }
 }
@@ -99,6 +108,7 @@ impl BitHash for PCurve {
             PCurve::Line2(_) => 0,
             PCurve::Circle2(_) => 1,
             PCurve::Ellipse2(_) => 2,
+            PCurve::Intersection(_) => 3,
         };
         variant.bit_hash(state);
         each!(self, x => x.bit_hash(state));

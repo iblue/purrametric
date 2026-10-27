@@ -506,6 +506,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche wählen.',
   'error.Parameter.SilhouetteUnsupported':
     'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
+  'error.Parameter.ProjectionUnsupported':
+    '{o0} lässt sich noch nicht in die Skizze projizieren: Sein Bild ist weder Linie noch Kreis noch Ellipse.',
+  'error.Parameter.PierceFailed':
+    'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NoContact': 'Die Extrusion von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
@@ -560,8 +564,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.NotManifold': 'Das Ergebnis hätte Kanten mit mehr als zwei Flächen.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',
   'error.Operation.Boolean.IntersectionFailed.NotConverged': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
+  'error.Operation.Boolean.IntersectionFailed.Coincident':
+    '{o0} und {o1} liegen aufeinander, ohne dass eine Kante begrenzt, wo sie das tun.',
+  'error.Operation.Boolean.IntersectionFailed.Tangential':
+    '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
-    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Die Schnittkurve bräuchte eine Art von Kurve, die er noch nicht hat.',
+    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',

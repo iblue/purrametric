@@ -129,6 +129,13 @@ impl Coded for ParameterError {
             ParameterError::SilhouetteUnsupported { face } => {
                 data.segment("SilhouetteUnsupported").objects([face]);
             }
+            ParameterError::ProjectionUnsupported { edge } => {
+                data.segment("ProjectionUnsupported").objects([edge]);
+            }
+            ParameterError::PierceFailed { edge, near } => {
+                data.segment("PierceFailed").objects([edge]);
+                data.position = Some(*near);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
@@ -246,6 +253,8 @@ impl Coded for BooleanError {
                 data.segment("IntersectionFailed");
                 data.segment(match why {
                     IntersectionError::NotConverged(_) => "NotConverged",
+                    IntersectionError::Coincident(_) => "Coincident",
+                    IntersectionError::Tangential(_) => "Tangential",
                     IntersectionError::Unsupported(_) => "Unsupported",
                 });
             }
@@ -461,6 +470,28 @@ mod tests {
         assert_eq!(view.numbers, vec![1.0, 4.0]);
         assert_eq!(view.objects, vec![names.id(&face())]);
         assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_failed_pierce_names_its_edge_and_where() {
+        let mut names = NameTable::new();
+        let edge = Name::numbered(None, Token::Line, 3);
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::PierceFailed {
+                edge: edge.clone(),
+                near: Vec3::new(4.0, 5.0, 6.0),
+            }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.PierceFailed");
+        assert_eq!(view.objects, vec![names.id(&edge)]);
+        assert_eq!(view.position, Some([4.0, 5.0, 6.0]));
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::ProjectionUnsupported { edge: edge.clone() }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.ProjectionUnsupported");
+        assert_eq!(view.objects, vec![names.id(&edge)]);
     }
 
     #[test]

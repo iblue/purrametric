@@ -1,0 +1,435 @@
+//! Tests of the intersection curve: tracing, the fit, the ends of a branch and the views on it (swapped, transformed,
+//! the curves in the parameter planes).
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+
+use pm_numerics::{LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, cbrt, sqrt};
+
+use crate::test_support::{check_curve_derivatives, motion, reflection};
+use crate::{
+    CORRECTOR_TARGET, Condition, Curve, CurveDomain, CurveEval, Cylinder, Direction, DomainLimit, FIT_ACCURACY, Frame,
+    GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval, Plane, Side, Sphere, Surface, SurfaceEval,
+    SurfacePair,
+};
+
+/// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
+/// about the x axis, 24.61 off the first axis in y. They meet in one loop through (0, −50, ±z).
+fn crossed() -> (Surface, Surface) {
+    let cup = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let tool = Frame::new(Vec3::new(0.0, -24.61, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    (
+        Surface::Cylinder(Cylinder::new(cup, 50.0)),
+        Surface::Cylinder(Cylinder::new(tool, 36.0)),
+    )
+}
+
+/// The seed of a pair near `near`: the start values from the inverses of both surfaces, then the corrector along the
+/// tangent n_a × n_b there.
+fn seed(pair: &SurfacePair, near: Vec3) -> GuidePoint {
+    let uv = |side: Side| pair.surface(side).implicit().expect("analytic").uv_of(near, Vec2::ZERO);
+    let (uv_a, uv_b) = (uv(Side::A), uv(Side::B));
+    let n = pair
+        .surface(Side::A)
+        .normal(uv_a.x, uv_a.y)
+        .cross(pair.surface(Side::B).normal(uv_b.x, uv_b.y));
+    let tangent = n.normalized().expect("the surfaces cut across");
+    pair.correct(near, tangent, uv_a, uv_b)
+        .expect("the corrector converges near the intersection")
+}
+
+/// A point of the loop of [`crossed`]: x = 0 on the tool at the height where the cup meets it.
+fn crossed_start() -> Vec3 {
+    let y: f64 = -50.0;
+    let z = sqrt(36.0 * 36.0 - (y + 24.61) * (y + 24.61));
+    Vec3::new(0.0, y, z)
+}
+
+/// The relative difference of the parameter of an intersection curve from the arc length: each step counts as the
+/// arc of a circle with the turn of its tangent, which differs from the true arc by terms of the order θ⁴ at the turn
+/// θ = `MARCH_MAX_ANGLE` per step.
+const ARC_DEVIATION: f64 = 1e-6;
+
+/// The parameter i / n of the way through [t0, t1], exactly t1 at the end.
+fn through(t0: f64, t1: f64, i: usize, n: usize) -> f64 {
+    if i == n {
+        t1
+    } else {
+        t0 + (t1 - t0) * i as f64 / n as f64
+    }
+}
+
+/// Asserts that the curve, both surfaces at its curves in the parameter planes and the exact point agree at t.
+fn assert_on_both(curve: &IntersectionCurve, t: f64) {
+    let p = curve.eval(t);
+    for side in [Side::A, Side::B] {
+        let uv = curve.uv(side, t);
+        let on = curve.surface(side).eval(uv.x, uv.y);
+        assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
+    }
+    let exact = curve.exact(t).expect("the corrector converges on the branch");
+    assert!(
+        exact.position.dist(p) <= 2.0 * FIT_ACCURACY,
+        "exact at {t}: {}",
+        exact.position.dist(p)
+    );
+}
+
+#[test]
+fn the_reduced_corrector_finds_the_point_of_the_full_one() {
+    // The special case (one surface by its distance) against the general one (four unknowns).
+    let (a, b) = crossed();
+    let full = SurfacePair::new(a.clone(), b.clone(), None);
+    let reduced = SurfacePair::new(a, b, Some(Side::A));
+    let near = crossed_start() + Vec3::new(0.3, 0.2, -0.1);
+    let x = seed(&full, near);
+    let y = seed(&reduced, near);
+    assert!(x.position.dist(y.position) < 1e-7, "{x:?} against {y:?}");
+    assert!((x.uv_a - y.uv_a).length() < 1e-8 && (x.uv_b - y.uv_b).length() < 1e-8);
+}
+
+#[test]
+fn a_parameter_condition_on_the_implicit_side_solves_with_four_unknowns() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let moved = GuidePoint {
+        uv_a: start.uv_a + Vec2::new(0.01, 0.0),
+        ..start
+    };
+    let value = start.uv_a.y + 0.5;
+    let q = pair
+        .correct_with(
+            moved,
+            Condition::Parameter {
+                side: Side::A,
+                axis: 1,
+                value,
+            },
+        )
+        .expect("the bound cuts the branch");
+    assert!((q.uv_a.y - value).abs() < 1e-12);
+    assert!(pair.surface(Side::B).eval(q.uv_b.x, q.uv_b.y).dist(q.position) < 1e-7);
+}
+
+#[test]
+fn an_open_branch_around_a_loop_ends_at_its_seed() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    let curve = IntersectionCurve::new(
+        pair,
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        false,
+    );
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!((d.start, d.end), (Some(DomainLimit::Loop), Some(DomainLimit::Loop)));
+    assert!(d.t1 > 0.0 && d.t0 < 0.0);
+    // Both directions run once around the same loop.
+    assert!((d.t1 + d.t0).abs() < 1e-3 * d.t1, "{} against {}", d.t1, -d.t0);
+    for i in 0..=40 {
+        assert_on_both(&curve, through(d.t0, d.t1, i, 40));
+    }
+}
+
+#[test]
+fn a_closed_branch_is_periodic_and_lies_on_both_surfaces() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let curve = IntersectionCurve::new(pair, start, true);
+    let p = curve.period().expect("a closed branch has a period");
+    assert!(p > 100.0, "the loop is long, got {p}");
+    for i in 0..=60 {
+        assert_on_both(&curve, p * i as f64 / 60.0);
+    }
+    // Periodic in space and, without winding, in both parameter planes.
+    assert!(curve.eval(0.3).dist(curve.eval(0.3 + p)) < 1e-9);
+    assert!(curve.eval(-0.3).dist(curve.eval(p - 0.3)) < 1e-9);
+    assert!((curve.uv(Side::B, 1.0) - curve.uv(Side::B, 1.0 + p)).length() < 1e-9);
+    // C2 across the seam and across the chunks.
+    let before = curve.derivatives(p - 1e-9, 2);
+    let after = curve.derivatives(1e-9, 2);
+    for k in 0..3 {
+        assert!(before.at(k).dist(after.at(k)) < 1e-5, "derivative {k} at the seam");
+    }
+    for t in [0.5, 17.0, 60.0, p - 2.0] {
+        check_curve_derivatives(&curve, t);
+    }
+    assert_eq!(curve.domain(-1e9, 1e9), CurveDomain::unlimited(-1e9, 1e9));
+}
+
+#[test]
+fn the_guide_turns_little_per_step_and_starts_at_the_seed() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let curve = IntersectionCurve::new(pair, start, true);
+    let chunk = curve.guide_chunk(Direction::Ahead, 0).expect("a first chunk");
+    assert_eq!(chunk.nodes()[0].point(), start);
+    for w in chunk.nodes().windows(2) {
+        assert!(w[1].t > w[0].t);
+        assert!(w[0].tangent.angle(w[1].tangent) <= MARCH_MAX_ANGLE * 1.0001);
+    }
+    assert!(
+        curve.guide_chunk(Direction::Behind, 0).is_none(),
+        "a closed branch is traced ahead only"
+    );
+}
+
+#[test]
+fn a_branch_through_the_pole_of_a_sphere_ends_there() {
+    // A plane through the axis of a sphere cuts a meridian; tracing on the sphere ends at its poles.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
+    ));
+    let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
+    let pair = SurfacePair::new(plane, sphere, Some(Side::A));
+    let start = seed(&pair, Vec3::new(3.0, 0.0, 0.1));
+    let curve = IntersectionCurve::new(pair, start, false);
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!((d.start, d.end), (Some(DomainLimit::Pole), Some(DomainLimit::Pole)));
+    // From the equator to each pole is a quarter of the great circle.
+    let quarter = 3.0 * FRAC_PI_2;
+    assert!(
+        (d.t1 - d.t0 - 2.0 * quarter).abs() < ARC_DEVIATION * quarter,
+        "{} against {}",
+        d.t1 - d.t0,
+        2.0 * quarter
+    );
+    assert!(
+        (curve.eval(d.t1).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
+            != (curve.eval(d.t0).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
+    );
+}
+
+#[test]
+fn an_unbounded_branch_ends_at_the_model_extent() {
+    // A plane along the axis of a cylinder, at a slant: two lines along the axis, unbounded.
+    let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let normal = Vec3::new(1.0, 0.3, 0.0).normalized().expect("not zero");
+    let along = Frame::new(Vec3::new(1.0, 0.0, 0.0), normal, Vec3::Z).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(along)),
+        Surface::Cylinder(Cylinder::new(axis, 2.0)),
+        Some(Side::A),
+    );
+    let start = seed(&pair, Vec3::new(1.0, 1.7, 0.0));
+    let line = IntersectionCurve::new(pair, start, false);
+    let d = line.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent))
+    );
+    assert_on_both(&line, 100.0);
+    assert_on_both(&line, -1000.0);
+}
+
+#[test]
+fn a_winding_branch_moves_on_by_its_winding_in_the_parameter_planes() {
+    // A sphere centred on the axis of a cylinder of smaller radius: two circles, each winding once around both.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Cylinder(Cylinder::new(frame, 3.0)),
+        Surface::Sphere(Sphere::new(frame, 5.0)),
+        Some(Side::A),
+    );
+    let start = seed(&pair, Vec3::new(3.0, 0.0, 4.0));
+    let curve = Arc::new(IntersectionCurve::new(pair, start, true));
+    let p = curve.period().expect("closed");
+    assert!(
+        (p - TAU * 3.0).abs() < ARC_DEVIATION * p,
+        "the circle of radius 3, got {p}"
+    );
+    let pcurve = PCurve::Intersection(curve.pcurve(Side::A));
+    assert_eq!(
+        pcurve.period(),
+        None,
+        "a curve that winds around a cylinder is not closed in its plane"
+    );
+    let shift = pcurve.eval(0.7 + p) - pcurve.eval(0.7);
+    assert!((shift.x.abs() - TAU).abs() < 1e-9 && shift.y.abs() < 1e-9, "{shift:?}");
+    for t in [0.0, 1.0, 9.0, p + 2.0] {
+        assert!(pcurve.eval_on(curve.a(), t).dist(curve.eval(t)) <= 2.0 * FIT_ACCURACY);
+        let b = pcurve.bounding_box(t - 0.5, t + 0.5);
+        assert!(b.contains(pcurve.eval(t)));
+    }
+    let shifted = pcurve.shifted(Vec2::new(-TAU, 0.0));
+    assert!((shifted.eval(2.0) - pcurve.eval(2.0) - Vec2::new(-TAU, 0.0)).length() < 1e-12);
+}
+
+#[test]
+fn swapping_and_moving_the_curve_keeps_its_points() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    let curve = IntersectionCurve::new(
+        pair,
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    );
+    let swapped = curve.swapped();
+    for t in [0.0, 3.0, 40.0] {
+        assert_eq!(swapped.eval(t), curve.eval(t));
+        assert_eq!(swapped.uv(Side::A, t), curve.uv(Side::B, t));
+        assert_eq!(swapped.uv(Side::B, t), curve.uv(Side::A, t));
+    }
+    for t in [motion(), reflection()] {
+        let Curve::Intersection(moved) = curve.transformed(&t) else {
+            panic!("an intersection curve stays one");
+        };
+        for s in [0.0, 5.0, 77.0] {
+            assert!(moved.eval(s).dist(t.apply_point(curve.eval(s))) < 1e-9);
+            assert_eq!(moved.uv(Side::B, s), curve.uv(Side::B, s));
+            let uv = moved.uv(Side::A, s);
+            assert!(moved.a().eval(uv.x, uv.y).dist(moved.eval(s)) <= 2.0 * FIT_ACCURACY);
+            let exact = moved.exact(s).expect("on the branch");
+            assert!(exact.position.dist(moved.eval(s)) <= 2.0 * FIT_ACCURACY);
+        }
+        let b = moved.bounding_box(0.0, 50.0);
+        for i in 0..=20 {
+            assert!(b.contains(moved.eval(50.0 * i as f64 / 20.0)));
+        }
+    }
+    assert_eq!(
+        curve.transformed(&Transform::IDENTITY),
+        Curve::Intersection(Arc::new(curve.clone()))
+    );
+}
+
+#[test]
+fn boxes_cones_and_spans_hold_the_curve() {
+    let (a, b) = crossed();
+    let curve = IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    );
+    let (t0, t1) = (-20.0, 35.0);
+    let b = curve.bounding_box(t0, t1);
+    let cone = curve.tangent_cone(t0, t1);
+    for i in 0..=100 {
+        let t = t0 + (t1 - t0) * i as f64 / 100.0;
+        assert!(b.contains(curve.eval(t)));
+        let d = curve.derivative(t).normalized().expect("regular");
+        assert!(cone.contains(d) || cone.is_all());
+    }
+    let spans = curve.spans(t0, t1);
+    assert_eq!((spans[0], spans[spans.len() - 1]), (t0, t1));
+    assert!(spans.windows(2).all(|w| w[0] < w[1]));
+    let (s0, s1) = curve.span_at(3.0);
+    assert!(s0 <= 3.0 && 3.0 < s1 && s1 - s0 < 10.0);
+    assert!(spans.contains(&s0) && spans.contains(&s1), "a span of the spans");
+    let p = curve.period().expect("closed");
+    let length = curve.length(0.0, p).expect("converges");
+    assert!(
+        (length - p).abs() < ARC_DEVIATION * p,
+        "the parameter is about the arc length"
+    );
+    assert!(curve.deviation(t0, t1) <= FIT_ACCURACY);
+}
+
+#[test]
+fn a_seed_off_the_surfaces_is_a_bug() {
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, None);
+    let off = GuidePoint {
+        position: Vec3::new(0.0, 0.0, 0.0),
+        uv_a: Vec2::ZERO,
+        uv_b: Vec2::ZERO,
+    };
+    let result = std::panic::catch_unwind(|| IntersectionCurve::new(pair, off, false));
+    assert!(result.is_err());
+}
+
+#[test]
+fn the_corrector_fails_where_the_surfaces_do_not_meet() {
+    let (a, _) = crossed();
+    let far = Frame::new(Vec3::new(0.0, 500.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let pair = SurfacePair::new(a, Surface::Cylinder(Cylinder::new(far, 1.0)), None);
+    let r = pair.correct(
+        Vec3::new(0.0, 500.0, 1.0),
+        Vec3::Z,
+        Vec2::new(PI / 2.0, 1.0),
+        Vec2::new(0.0, 0.0),
+    );
+    assert!(matches!(r, Err(SolveError::NotConverged | SolveError::Singular)));
+}
+
+#[test]
+fn the_node_of_a_great_circle_has_its_tangent_and_curvature() {
+    // A plane through the centre of a sphere of radius 3: the great circle, with the curvature vector −x / 9 at x.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(frame)),
+        Surface::Sphere(Sphere::new(frame, 3.0)),
+        Some(Side::A),
+    );
+    let p = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
+    let node = pair.node(p, 0.0).expect("they cut across");
+    assert!(
+        node.tangent.dot(p.position).abs() < 1e-9 && node.tangent.z.abs() < 1e-12,
+        "{:?}",
+        node.tangent
+    );
+    assert!(
+        (node.curvature - p.position * (-1.0 / 9.0)).length() < 1e-9,
+        "{:?}",
+        node.curvature
+    );
+}
+
+#[test]
+fn the_critical_point_of_a_sphere_on_a_plane_is_where_they_touch() {
+    // A sphere of radius 3 about the origin, its axis along x so that the point (0, 0, 3) lies on its equator, and the
+    // plane z = 3 touching it there.
+    let axis = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let top = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(top)),
+        Surface::Sphere(Sphere::new(axis, 3.0)),
+        None,
+    );
+    let start = GuidePoint {
+        position: Vec3::new(0.2, 0.1, 3.0),
+        uv_a: Vec2::new(0.2, 0.1),
+        uv_b: Vec2::new(FRAC_PI_2 + 0.05, 0.03),
+    };
+    let c = pair.critical_point(start).expect("an isolated touch");
+    let gap = |p: &GuidePoint| {
+        let (a, b) = (pair.surface(Side::A), pair.surface(Side::B));
+        a.eval(p.uv_a.x, p.uv_a.y).dist(b.eval(p.uv_b.x, p.uv_b.y))
+    };
+    assert!(gap(&c) < LINEAR_RESOLUTION, "the surfaces meet there, {}", gap(&c));
+    assert!(
+        c.position.dist(Vec3::new(0.0, 0.0, 3.0)) < 10.0 * cbrt(CORRECTOR_TARGET),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn the_corrector_of_a_moved_curve_works_in_the_space_of_the_curve() {
+    let (a, b) = crossed();
+    let curve = IntersectionCurve::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
+        true,
+    );
+    let Curve::Intersection(moved) = curve.transformed(&motion()) else {
+        panic!("an intersection curve stays one");
+    };
+    let swapped = moved.swapped();
+    let t = 12.0;
+    let near = swapped.eval(t) + Vec3::new(0.01, -0.02, 0.01);
+    let tangent = swapped.derivative(t).normalized().expect("regular");
+    let p = swapped
+        .correct(near, tangent, swapped.uv(Side::A, t), swapped.uv(Side::B, t))
+        .expect("near the branch");
+    for side in [Side::A, Side::B] {
+        let uv = p.uv(side);
+        assert!(
+            swapped.surface(side).eval(uv.x, uv.y).dist(p.position) < 1e-7,
+            "{side:?}"
+        );
+    }
+    assert!(p.position.dist(swapped.eval(t)) < 0.05);
+}

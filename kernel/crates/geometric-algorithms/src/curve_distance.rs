@@ -6,19 +6,77 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Circle, Curve, CurveEval, Line, representative_from};
-use pm_numerics::{Newton, Roots, Vec3, is_finite_range};
+use pm_numerics::{Box3, Newton, Roots, Vec3, is_finite_range};
 use pm_trace::{Counter, Trace};
 
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a curve over [t0, t1]: (t, distance).
 pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
-    assert!(t0 <= t1, "a projection needs t0 <= t1, got [{t0}, {t1}]");
-    Trace::count(Counter::Projections, 1);
-    match curve {
-        Curve::Line(line) => project_line(line, point, t0, t1),
-        Curve::Circle(circle) => project_circle(circle, point, t0, t1),
-        Curve::Ellipse(_) => project_general(curve, point, t0, t1),
+    Onto::new(curve, t0, t1).project(point)
+}
+
+/// A curve over [t0, t1] prepared for projections onto it: for a curve without a closed form its spans and their
+/// boxes, computed once, so that many projections onto the same curve (the separations of the general ways) do not
+/// compute them again.
+///
+/// # Cost
+/// For a curve without a closed form a box per span and two allocations; nothing otherwise.
+pub(crate) struct Onto<'c> {
+    curve: &'c Curve,
+    t0: f64,
+    t1: f64,
+    spans: Vec<f64>,
+    boxes: Vec<Box3>,
+}
+
+impl<'c> Onto<'c> {
+    /// `curve` over [t0, t1], prepared.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; the range is finite for a curve without a closed form.
+    pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
+        assert!(t0 <= t1, "a projection needs t0 <= t1, got [{t0}, {t1}]");
+        match curve {
+            Curve::Line(_) | Curve::Circle(_) => Onto {
+                curve,
+                t0,
+                t1,
+                spans: Vec::new(),
+                boxes: Vec::new(),
+            },
+            Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => Onto::general(curve, t0, t1),
+        }
+    }
+
+    /// `curve` over [t0, t1] prepared for the general projection: its spans and their boxes.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    fn general(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
+        assert!(
+            is_finite_range(t0, t1),
+            "the general projection needs a finite range t0 <= t1, got [{t0}, {t1}]"
+        );
+        let spans = curve.spans(t0, t1);
+        let boxes = spans.windows(2).map(|w| curve.bounding_box(w[0], w[1])).collect();
+        Onto {
+            curve,
+            t0,
+            t1,
+            spans,
+            boxes,
+        }
+    }
+
+    /// The projection of `point`: (t, distance), in closed form where there is one.
+    pub(crate) fn project(&self, point: Vec3) -> (f64, f64) {
+        Trace::count(Counter::Projections, 1);
+        match self.curve {
+            Curve::Line(line) => project_line(line, point, self.t0, self.t1),
+            Curve::Circle(circle) => project_circle(circle, point, self.t0, self.t1),
+            Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => self.project_general(point),
+        }
     }
 }
 
@@ -86,42 +144,59 @@ pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
     distance_samples(&curve.spans(t0, t1))
 }
 
-/// The general projection: from every start value Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
-/// bounded by the range; the ends and the start values themselves are candidates too. A start from which Newton does
-/// not converge contributes only itself. The smallest distance wins, on equal distances the smallest parameter.
-///
-/// # Preconditions
-/// The range is finite.
-///
-/// # Cost
-/// O(spans · [`DISTANCE_SAMPLES`]) Newton solves; one allocation for the start values.
-pub(crate) fn project_general(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
-    assert!(
-        is_finite_range(t0, t1),
-        "the general projection needs a finite range t0 <= t1, got [{t0}, {t1}]"
-    );
-    let mut best = nearer_end(curve, point, t0, t1);
-    let mut consider = |t: f64| {
-        let d = point.dist(curve.eval(t));
-        if d < best.1 || (d == best.1 && t < best.0) {
-            best = (t, d);
+impl Onto<'_> {
+    /// The general projection: per span from every start value Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C −
+    /// p) · C″, bounded by the span; the ends and the start values themselves are candidates too. A start from which
+    /// Newton does not converge contributes only itself. The smallest distance wins, on equal distances the smallest
+    /// parameter.
+    ///
+    /// The spans are visited by the distance of their boxes from the point, nearest first, and a span whose box lies
+    /// farther than the best candidate so far is left out: every candidate of a span lies in its box, because Newton
+    /// stays in its span, so leaving it out changes nothing. A projection onto a long curve then costs Newton on the
+    /// few spans near the point, not on all.
+    ///
+    /// # Cost
+    /// Newton from [`DISTANCE_SAMPLES`] start values on every span whose box comes within the best distance; one
+    /// allocation for the order of the spans.
+    fn project_general(&self, point: Vec3) -> (f64, f64) {
+        let curve = self.curve;
+        let mut best = nearer_end(curve, point, self.t0, self.t1);
+        let mut order: Vec<(f64, usize)> = self
+            .boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.distance_to(point), i))
+            .collect();
+        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        for (reach, i) in order {
+            if reach > best.1 {
+                break;
+            }
+            let (w0, w1) = (self.spans[i], self.spans[i + 1]);
+            let mut consider = |t: f64| {
+                let d = point.dist(curve.eval(t));
+                if d < best.1 || (d == best.1 && t < best.0) {
+                    best = (t, d);
+                }
+            };
+            for j in 0..DISTANCE_SAMPLES {
+                let start = w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64);
+                consider(start);
+                let speed = curve.derivative(start).length();
+                if speed == 0.0 {
+                    continue;
+                }
+                let gradient = |x: &[f64; 1]| {
+                    let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
+                    ([slope], [[curvature]])
+                };
+                if let Ok([t]) = Newton::solve(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed) {
+                    consider(t);
+                }
+            }
         }
-    };
-    for start in samples(curve, t0, t1) {
-        consider(start);
-        let speed = curve.derivative(start).length();
-        if speed == 0.0 {
-            continue;
-        }
-        let gradient = |x: &[f64; 1]| {
-            let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
-            ([slope], [[curvature]])
-        };
-        if let Ok([t]) = Newton::solve(gradient, [start], [t0], [t1], PROJECTION_TARGET * speed) {
-            consider(t);
-        }
+        best
     }
-    best
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, and D′ and D″ of D(t) = ½·d².
@@ -138,10 +213,11 @@ pub(crate) struct Separation {
     pub(crate) curvature: f64,
 }
 
-pub(crate) fn separation(a: &Curve, b: &Curve, t: f64, s0: f64, s1: f64) -> Separation {
+pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
+    let (s0, s1) = (b.t0, b.t1);
     let da = a.derivatives(t, 2);
-    let (s, distance) = project(b, da.at(0), s0, s1);
-    let db = b.derivatives(s, 2);
+    let (s, distance) = b.project(da.at(0));
+    let db = b.curve.derivatives(s, 2);
     let offset = da.at(0) - db.at(0);
     let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
     let denominator = db.at(1).dot(db.at(1)) - offset.dot(db.at(2));
@@ -157,10 +233,10 @@ pub(crate) fn separation(a: &Curve, b: &Curve, t: f64, s0: f64, s1: f64) -> Sepa
     }
 }
 
-/// D′ and D″ of the separation of `a` at `x` from `b` over [s0, s1] (see [`Separation`]): the function whose roots the
-/// searches for the extremes of the distance refine.
-pub(crate) fn separation_slope(a: &Curve, b: &Curve, x: f64, s0: f64, s1: f64) -> (f64, f64) {
-    let s = separation(a, b, x, s0, s1);
+/// D′ and D″ of the separation of `a` at `x` from `b` (see [`Separation`]): the function whose roots the searches for
+/// the extremes of the distance refine.
+pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
+    let s = separation(a, b, x);
     (s.slope, s.curvature)
 }
 
@@ -182,10 +258,11 @@ pub(crate) fn max_distance_between(
 ) -> DistanceCheck {
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
     let ts = samples(a, t0, t1);
+    let b = Onto::new(b, s0, s1);
     let mut largest: f64 = 0.0;
     let mut previous: Option<(f64, Separation)> = None;
     for &t in &ts {
-        let here = separation(a, b, t, s0, s1);
+        let here = separation(a, &b, t);
         if here.distance > tol {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
         }
@@ -193,9 +270,9 @@ pub(crate) fn max_distance_between(
         if let Some((tp, before)) = previous
             && before.slope > 0.0
             && here.slope < 0.0
-            && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x, s0, s1), tp, t, 0.0)
+            && let Ok(x) = Roots::find_in(|x| separation_slope(a, &b, x), tp, t, 0.0)
         {
-            let d = separation(a, b, x, s0, s1).distance;
+            let d = separation(a, &b, x).distance;
             if d > tol {
                 return DistanceCheck::Exceeds(a.eval(x), d);
             }
@@ -247,7 +324,7 @@ mod tests {
         ));
         for p in points() {
             let (t, d) = project(&line, p, -2.0, 3.0);
-            let (tg, dg) = project_general(&line, p, -2.0, 3.0);
+            let (tg, dg) = Onto::general(&line, -2.0, 3.0).project_general(p);
             assert!((d - dg).abs() < 1e-9, "{p:?}: {d} against {dg}");
             assert!((t - tg).abs() < 1e-6);
         }
@@ -259,7 +336,7 @@ mod tests {
         for (t0, t1) in [(0.0, TAU), (0.3, 1.9), (-2.0, 0.5), (1.0, 1.0 + 3.0 * PI)] {
             for p in points() {
                 let (t, d) = project(&circle, p, t0, t1);
-                let (tg, dg) = project_general(&circle, p, t0, t1);
+                let (tg, dg) = Onto::general(&circle, t0, t1).project_general(p);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(circle.eval(t).dist(circle.eval(tg)) < 1e-5);
             }

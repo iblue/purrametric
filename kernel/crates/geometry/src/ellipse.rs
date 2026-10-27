@@ -15,7 +15,7 @@ use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
-use crate::periodic::{angle_spans, representative_up_to};
+use crate::periodic::{angle_span_at, angle_spans, representative_up_to};
 
 /// The tangent cone of the conic o + a·cos t·x + b·sin t·y over [t0, t1], for ellipse and circle. The angle ψ(t) =
 /// atan2(b·cos t, −a·sin t) of the tangent in the plane of the frame grows monotonically with t and by exactly π over
@@ -134,6 +134,11 @@ impl CurveEval for Ellipse {
     /// Quarters of the period.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         angle_spans(t0, t1)
+    }
+
+    /// A quarter period.
+    fn span_at(&self, t: f64) -> (f64, f64) {
+        angle_span_at(t)
     }
 
     /// The quadrature of √(a²·sin² t + b²·cos² t) per span.

@@ -95,6 +95,19 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
+    /// Sketch: the projection of an edge whose image no entity of a sketch can hold yet (a piece of an intersection
+    /// curve, whose image is no line, circle or ellipse).
+    ProjectionUnsupported {
+        /// The edge.
+        edge: Name,
+    },
+    /// Sketch: the points where an edge pierces the plane of the sketch cannot be found.
+    PierceFailed {
+        /// The edge.
+        edge: Name,
+        /// Where the search failed.
+        near: Vec3,
+    },
 }
 
 /// An operation of a feature failed.

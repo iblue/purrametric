@@ -115,6 +115,19 @@ pub fn contains_angle(t0: f64, t1: f64, angle: f64) -> bool {
     representative_from(angle, t0, TAU) <= t1
 }
 
+/// The width of a span of an angle: a quarter period, so that a circle has four spans, as many as its extremes per
+/// axis.
+pub(crate) const ANGLE_SPAN: f64 = FRAC_PI_2;
+
+/// The span of an angle that contains t: the quarter period from a multiple of [`ANGLE_SPAN`] at or below t.
+pub(crate) fn angle_span_at(t: f64) -> (f64, f64) {
+    let k = (t / ANGLE_SPAN).floor();
+    (k * ANGLE_SPAN, (k + 1.0) * ANGLE_SPAN)
+}
+
+/// The single span of a curve without spans of its own: the whole parameter line.
+pub(crate) const WHOLE_SPAN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+
 /// The spans of an angle parameter over [t0, t1]: the multiples of a quarter period strictly inside, with t0 and t1,
 /// ascending.
 ///
@@ -129,9 +142,9 @@ pub(crate) fn angle_spans(t0: f64, t1: f64) -> Vec<f64> {
         "the spans of an angle need a finite range, got [{t0}, {t1}]"
     );
     let mut spans = vec![t0];
-    let mut k = (t0 / FRAC_PI_2).floor() + 1.0;
+    let mut k = (t0 / ANGLE_SPAN).floor() + 1.0;
     loop {
-        let boundary = k * FRAC_PI_2;
+        let boundary = k * ANGLE_SPAN;
         if boundary >= t1 {
             break;
         }

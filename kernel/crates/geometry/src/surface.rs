@@ -5,14 +5,15 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::cone::Cone;
+use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
-use crate::eval::SurfaceEval;
+use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::normal_cone::NormalCone;
 use crate::plane::Plane;
@@ -92,8 +93,94 @@ impl SurfaceEval for Surface {
         each!(self, s => s.spans(region))
     }
 
+    fn span_widths(&self, u: f64, v: f64) -> Vec2 {
+        each!(self, s => s.span_widths(u, v))
+    }
+
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        each!(self, s => s.parameter_line(axis, at))
+    }
+
     fn transformed(&self, t: &Transform) -> Surface {
         each!(self, s => s.transformed(t))
+    }
+}
+
+impl Surface {
+    /// The number of the variant in the order of declaration: an order of the types, e.g. for choosing which of two
+    /// surfaces enters an intersection by its distance.
+    pub fn variant_index(&self) -> u32 {
+        match self {
+            Surface::Plane(_) => 0,
+            Surface::Cylinder(_) => 1,
+            Surface::Cone(_) => 2,
+            Surface::Sphere(_) => 3,
+            Surface::Torus(_) => 4,
+            Surface::Extrusion(_) => 5,
+        }
+    }
+
+    /// The surface as an analytic one whose signed distance is a distance near the whole surface
+    /// ([`AnalyticSurface::is_implicit`]): plane, cylinder, sphere, the half of a cone, a torus with R > r. Empty for
+    /// every other surface.
+    pub fn implicit(&self) -> Option<Implicit<'_>> {
+        let implicit = match self {
+            Surface::Plane(s) => Implicit::Plane(s),
+            Surface::Cylinder(s) => Implicit::Cylinder(s),
+            Surface::Cone(s) => Implicit::Cone(s),
+            Surface::Sphere(s) => Implicit::Sphere(s),
+            Surface::Torus(s) => Implicit::Torus(s),
+            Surface::Extrusion(_) => return None,
+        };
+        implicit.is_implicit().then_some(implicit)
+    }
+}
+
+/// An analytic surface with a signed distance, borrowed from a [`Surface`]: what tracing an intersection uses to let
+/// a surface enter by its distance instead of its parametrization.
+///
+/// Invariant: [`AnalyticSurface::is_implicit`] holds for the surface. Established by [`Surface::implicit`].
+#[derive(Clone, Copy, Debug)]
+pub enum Implicit<'s> {
+    /// A plane.
+    Plane(&'s Plane),
+    /// A cylinder.
+    Cylinder(&'s Cylinder),
+    /// The half of a cone.
+    Cone(&'s Cone),
+    /// A sphere.
+    Sphere(&'s Sphere),
+    /// A torus with R > r.
+    Torus(&'s Torus),
+}
+
+/// Forwards a method of [`AnalyticSurface`] to the variant.
+macro_rules! each_implicit {
+    ($self:expr, $s:ident => $body:expr) => {
+        match $self {
+            Implicit::Plane($s) => $body,
+            Implicit::Cylinder($s) => $body,
+            Implicit::Cone($s) => $body,
+            Implicit::Sphere($s) => $body,
+            Implicit::Torus($s) => $body,
+        }
+    };
+}
+
+impl Implicit<'_> {
+    /// See [`AnalyticSurface::is_implicit`].
+    fn is_implicit(&self) -> bool {
+        each_implicit!(self, s => s.is_implicit())
+    }
+
+    /// See [`AnalyticSurface::signed_distance`].
+    pub fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
+        each_implicit!(self, s => s.signed_distance(p))
+    }
+
+    /// See [`AnalyticSurface::uv_of`].
+    pub fn uv_of(&self, p: Vec3, near: Vec2) -> Vec2 {
+        each_implicit!(self, s => s.uv_of(p, near))
     }
 }
 
@@ -115,23 +202,13 @@ impl fmt::Display for Surface {
 impl BitHash for Surface {
     /// The number of the variant in the order of declaration, then the variant.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let variant: u32 = match self {
-            Surface::Plane(_) => 0,
-            Surface::Cylinder(_) => 1,
-            Surface::Cone(_) => 2,
-            Surface::Sphere(_) => 3,
-            Surface::Torus(_) => 4,
-            Surface::Extrusion(_) => 5,
-        };
-        variant.bit_hash(state);
+        self.variant_index().bit_hash(state);
         each!(self, x => x.bit_hash(state));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pm_numerics::Vec2;
-
     use super::*;
     use crate::frame::Frame;
 
@@ -186,6 +263,30 @@ mod tests {
         fn finish(&self) -> u64 {
             0
         }
+    }
+
+    #[test]
+    fn only_analytic_surfaces_with_a_distance_are_implicit() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let implicit = cylinder.implicit().expect("a cylinder has a distance");
+        let p = Vec3::new(3.0, 0.0, 1.0);
+        assert_eq!(implicit.signed_distance(p), (1.0, Vec3::X));
+        assert_eq!(implicit.uv_of(p, Vec2::ZERO), Vec2::new(0.0, 1.0));
+        assert!(Surface::Torus(Torus::new(frame, 1.0, 2.0)).implicit().is_none());
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        assert!(
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)))
+                .implicit()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_variants_are_numbered_in_their_order() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        assert_eq!(Surface::Plane(Plane::new(frame)).variant_index(), 0);
+        assert_eq!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).variant_index(), 4);
     }
 
     #[test]

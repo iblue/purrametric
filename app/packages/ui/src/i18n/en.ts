@@ -494,6 +494,9 @@ export const en = {
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face.',
   'error.Parameter.SilhouetteUnsupported': 'The silhouette of {o0} cannot be taken yet: only cylinders are outlined.',
+  'error.Parameter.ProjectionUnsupported':
+    '{o0} cannot be projected into the sketch yet: its image is no line, circle or ellipse.',
+  'error.Parameter.PierceFailed': 'The points where {o0} pierces the plane of the sketch could not be found.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
   'error.Parameter.NoContact': 'The extrusion of {objects} does not touch any body to add to.',
@@ -546,8 +549,12 @@ export const en = {
   'error.Operation.Boolean.NotManifold': 'The result would have edges with more than two faces.',
   'error.Operation.Boolean.Touching': '{o0} and {o1} touch without a common edge.',
   'error.Operation.Boolean.IntersectionFailed.NotConverged': 'An intersection of {o0} and {o1} failed.',
+  'error.Operation.Boolean.IntersectionFailed.Coincident':
+    '{o0} and {o1} lie on each other without an edge that bounds where they do.',
+  'error.Operation.Boolean.IntersectionFailed.Tangential':
+    '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
-    'The kernel cannot intersect {o0} and {o1} yet: their curve of intersection needs a kind of curve it does not have.',
+    'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
   'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',

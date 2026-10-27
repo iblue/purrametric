@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::hash::Hasher;
+use std::sync::Arc;
 
 use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
 use pm_trace::{Counter, Trace};
@@ -11,12 +12,14 @@ use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
+use crate::intersection_curve::IntersectionCurve;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
+use crate::surface_curve::SurfaceCurve;
 
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
 ///
-/// Invariant: those of the variant. Cloning is cheap.
+/// Invariant: those of the variant. Cloning is cheap: procedural curves are shared behind an [`Arc`].
 ///
 /// # Cost
 /// 128 bytes (the largest analytic variant plus the tag).
@@ -28,6 +31,10 @@ pub enum Curve {
     Circle(Circle),
     /// An ellipse.
     Ellipse(Ellipse),
+    /// The intersection curve of two surfaces, shared.
+    Intersection(Arc<IntersectionCurve>),
+    /// A curve on a surface, given by a curve in its parameter plane, shared.
+    Surface(Arc<SurfaceCurve>),
 }
 
 /// Forwards a method to the variant.
@@ -37,6 +44,8 @@ macro_rules! each {
             Curve::Line($c) => $body,
             Curve::Circle($c) => $body,
             Curve::Ellipse($c) => $body,
+            Curve::Intersection($c) => $body,
+            Curve::Surface($c) => $body,
         }
     };
 }
@@ -72,6 +81,10 @@ impl CurveEval for Curve {
         each!(self, c => c.spans(t0, t1))
     }
 
+    fn span_at(&self, t: f64) -> (f64, f64) {
+        each!(self, c => c.span_at(t))
+    }
+
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         each!(self, c => c.length(t0, t1))
     }
@@ -89,6 +102,8 @@ impl fmt::Display for Curve {
             Curve::Line(_) => write!(f, "line"),
             Curve::Circle(c) => write!(f, "circle r={}", c.radius()),
             Curve::Ellipse(e) => write!(f, "ellipse a={} b={}", e.major(), e.minor()),
+            Curve::Intersection(c) => write!(f, "{c}"),
+            Curve::Surface(c) => write!(f, "{c}"),
         }
     }
 }
@@ -100,6 +115,8 @@ impl BitHash for Curve {
             Curve::Line(_) => 0,
             Curve::Circle(_) => 1,
             Curve::Ellipse(_) => 2,
+            Curve::Intersection(_) => 3,
+            Curve::Surface(_) => 4,
         };
         variant.bit_hash(state);
         each!(self, x => x.bit_hash(state));

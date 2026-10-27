@@ -10,7 +10,7 @@ Implementiert ist der erste durchgehende Weg:
 
 - **Sketch:** Punkte, Linien, Kreise und Bögen in einer Ebene, jeder Sketch mit seinem Ursprung als festem Punkt, geometrische und bemaßende Constraints, ein deterministischer Solver, Trimmen und Teilen, Regionen und Profile.
 - **Extrude:** Regionen eines Sketches zu einem neuen Body extrudieren oder mit den Bodies eines Scope vereinigen (`Add`), von ihnen abziehen (`Remove`) oder mit ihnen schneiden (`Intersect`), mit Vorschau beim Ändern der Parameter.
-- **Boolean:** Vereinigung, Differenz und Schnitt von Solids nach dem Ablauf der Architektur (Kandidaten, Ereignisse, Schnittkurven, Gruppen, Einprägen, Klassifizieren, Zusammenbauen), mit aufliegenden Flächen, Hohlräumen und mehreren Werkzeugen. Schnitte von Flächen in geschlossener Form: zwei Ebenen, gerade Flächen (Ebene, Zylinder, Extrusion) mit gleicher Richtung und eine Ebene senkrecht zur Richtung eines Zylinders oder einer Extrusion. Alle übrigen Paare (z. B. zwei Zylinder mit gekreuzten Achsen oder eine schräg geschnittene Zylinderfläche) brauchen verfolgte Schnittkurven und scheitern mit `IntersectionFailed.Unsupported`.
+- **Boolean:** Vereinigung, Differenz und Schnitt von Solids nach dem Ablauf der Architektur (Kandidaten, Ereignisse, Schnittkurven, Gruppen, Einprägen, Klassifizieren, Zusammenbauen), mit aufliegenden Flächen, Hohlräumen und mehreren Werkzeugen. Schnitte von Flächen in geschlossener Form: zwei Ebenen, gerade Flächen (Ebene, Zylinder, Extrusion) mit gleicher Richtung und eine Ebene senkrecht zur Richtung eines Zylinders oder einer Extrusion. Alle übrigen Paare (z. B. zwei Zylinder mit gekreuzten Achsen oder eine schräg geschnittene Zylinderfläche) werden verfolgt: Startpunkte mit Garantie über Normalenkegel, Schnittkurven (`IntersectionCurve`) mit einem gemeinsamen Fit von Kurve und PCurves als kubische B-Splines. Kreuzen sich zwei Äste, scheitert der Schnitt noch mit `IntersectionFailed.Unsupported`.
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
@@ -25,7 +25,7 @@ Implementiert ist der erste durchgehende Weg:
 
 - **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
 
-Noch nicht implementiert sind unter anderem das Verfolgen von Schnittkurven ohne geschlossene Form, das Feature Boolean, Verrundungen und NURBS. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
+Noch nicht implementiert sind unter anderem Kreuzungen und Berührzonen verfolgter Schnittkurven, das Feature Boolean, Verrundungen und NURBS-Flächen (NURBS-Kurven gibt es nur als Fits). Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
 ## Aufbau
 

@@ -82,8 +82,13 @@ impl Yield<'_> {
     }
 
     /// Projects a curve: the entity of its image with its points.
-    fn curve(&mut self, source: CurveSource) {
-        let image = source.curve.flatten(source.t0, source.t1, self.frame, source.tol);
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a curve whose image no entity of a sketch can hold.
+    fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
+        let Some(image) = source.curve.flatten(source.t0, source.t1, self.frame, source.tol) else {
+            return Err(ParameterError::ProjectionUnsupported { edge: source.name });
+        };
         let key = projected(&source.name);
         match (image, &source.ends) {
             (Flattened::Point(_), Some([a, b])) => {
@@ -158,6 +163,7 @@ impl Yield<'_> {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -199,11 +205,12 @@ impl State {
     pub fn derived(&self, kind: DerivationKind, hits: &[Located], frame: &Frame) -> Result<Derived, FeatureError> {
         let sources = || -> Vec<Source> { hits.iter().flat_map(|&hit| self.sources_of(hit)).collect() };
         match kind {
-            DerivationKind::Convert => Ok(projection(sources(), frame)),
+            DerivationKind::Convert => projection(sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Offset { distance } => projection(sources(), frame)
+                .map_err(FeatureError::Parameter)?
                 .offset(distance)
                 .map_err(FeatureError::Sketch),
-            DerivationKind::Intersection => Ok(crossings(&sources(), frame)),
+            DerivationKind::Intersection => crossings(&sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
         }
     }
@@ -379,30 +386,42 @@ impl State {
 }
 
 /// The projection of the sources into the plane z = 0 of `frame` (`Convert`).
-fn projection(sources: Vec<Source>, frame: &Frame) -> Derived {
+///
+/// # Errors
+/// [`ParameterError::ProjectionUnsupported`] for the first curve whose image no entity of a sketch can hold.
+fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterError> {
     let mut yielded = Yield {
         frame,
         derived: Derived::default(),
     };
     for source in sources {
         match source {
-            Source::Curve(curve) => yielded.curve(*curve),
+            Source::Curve(curve) => yielded.curve(*curve)?,
             Source::Point(name, at) => {
                 yielded.projected_point(&name, at);
             }
         }
     }
-    yielded.derived
+    Ok(yielded.derived)
 }
 
 /// The points where the curves among the sources cross the plane z = 0 of `frame` (`Intersection`).
-fn crossings(sources: &[Source], frame: &Frame) -> Derived {
+///
+/// # Errors
+/// [`ParameterError::PierceFailed`] for the first curve whose crossings cannot be found.
+fn crossings(sources: &[Source], frame: &Frame) -> Result<Derived, ParameterError> {
     let mut derived = Derived::default();
     for source in sources {
         let Source::Curve(c) = source else {
             continue;
         };
-        let crossings = c.curve.plane_crossings(c.t0, c.t1, frame, c.tol);
+        let crossings =
+            c.curve
+                .plane_crossings(c.t0, c.t1, frame, c.tol)
+                .map_err(|e| ParameterError::PierceFailed {
+                    edge: c.name.clone(),
+                    near: e.near(),
+                })?;
         let ranked = crossings.len() > 1;
         for (rank, &t) in (FIRST_NUMBER..).zip(&crossings) {
             let key = if ranked {
@@ -413,5 +432,5 @@ fn crossings(sources: &[Source], frame: &Frame) -> Derived {
             derived.point(key, frame.local(c.curve.eval(t)));
         }
     }
-    derived
+    Ok(derived)
 }

@@ -97,6 +97,10 @@ pub enum CurveKind {
     Circle,
     /// An ellipse, or an arc of it.
     Ellipse,
+    /// A piece of the intersection curve of two surfaces.
+    Intersection,
+    /// A curve on a surface, given by a curve in its parameter plane.
+    OnSurface,
 }
 
 /// The boundary of a face along one edge.

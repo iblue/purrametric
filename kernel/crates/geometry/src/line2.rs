@@ -9,7 +9,7 @@ use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
 use crate::pcurve::PCurve;
-use crate::periodic::single_span;
+use crate::periodic::{WHOLE_SPAN, single_span};
 
 /// The whole line through `origin` along `direction`. The direction may have any length, because a curve in the
 /// parameter plane takes over the parameter of its edge: e.g. the line of a helix on a cylinder, whose speed in u and
@@ -81,6 +81,11 @@ impl PCurveEval for Line2 {
     /// One span.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         single_span(t0, t1)
+    }
+
+    /// A single span.
+    fn span_at(&self, _t: f64) -> (f64, f64) {
+        WHOLE_SPAN
     }
 
     fn shifted(&self, d: Vec2) -> PCurve {

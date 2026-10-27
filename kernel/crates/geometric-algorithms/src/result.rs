@@ -1,6 +1,6 @@
 //! The results and errors of intersections and distances.
 
-use pm_geometry::{Curve, PCurve};
+use pm_geometry::{Curve, DomainLimit, PCurve};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 
 /// How two objects meet at a point or along a branch.
@@ -20,11 +20,27 @@ pub enum Contact {
 pub enum IntersectionError {
     /// The solver finds no point near `near`.
     NotConverged(Vec3),
-    /// The intersection near `near` needs a curve the geometry does not have yet: a curve traced as the intersection
-    /// of two surfaces, or a curve in the parameter plane fitted to a curve on a surface (e.g. an ellipse on a
-    /// cylinder, which is a wave in (u, v)). A failure the caller reports like any other, so that a model with such a
-    /// pair fails visibly instead of silently.
+    /// The objects lie on each other near `near` without a known boundary that bounds the region.
+    Coincident(Vec3),
+    /// Only between surfaces: they touch near `near` along a curve that neither a closed form nor a known branch
+    /// gives.
+    Tangential(Vec3),
+    /// The intersection near `near` needs what the kernel does not have yet: a curve in the parameter plane fitted
+    /// to a curve on a surface, or branches of an intersection of surfaces that cross. A failure the caller reports
+    /// like any other, so that a model with such a pair fails visibly instead of silently.
     Unsupported(Vec3),
+}
+
+impl IntersectionError {
+    /// Where the intersection failed.
+    pub fn near(&self) -> Vec3 {
+        match *self {
+            IntersectionError::NotConverged(p)
+            | IntersectionError::Coincident(p)
+            | IntersectionError::Tangential(p)
+            | IntersectionError::Unsupported(p) => p,
+        }
+    }
 }
 
 /// The result of a check of the largest distance.
@@ -219,17 +235,15 @@ pub struct Hints {
 }
 
 /// What kind of point of an intersection of two surfaces.
-///
-/// Only the kinds the closed forms produce are present; the end of a branch at a limit of the domain of a surface
-/// (the apex of a cone) joins with the surfaces that have one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointKind {
     /// An isolated point where the surfaces touch, on no branch.
     Touching,
     /// Branches meet: a branch is split here, at a point of [`Hints::through`].
     Junction,
-    /// A branch leaves the search region here.
-    Boundary,
+    /// A branch leaves the search region here. With a reason where the range of a surface ends there (see the
+    /// domain in the geometry); empty where only the search region ends.
+    Boundary(Option<DomainLimit>),
 }
 
 /// A point of the intersection of two surfaces, with its parameters on both.
@@ -357,6 +371,19 @@ impl SurfaceIntersection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_says_where() {
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        for e in [
+            IntersectionError::NotConverged(p),
+            IntersectionError::Coincident(p),
+            IntersectionError::Tangential(p),
+            IntersectionError::Unsupported(p),
+        ] {
+            assert_eq!(e.near(), p);
+        }
+    }
 
     #[test]
     fn swapped_restates_overlaps_on_the_other_curve() {

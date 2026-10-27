@@ -3,15 +3,17 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, atan2, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
+use crate::circle::Circle;
+use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
-use crate::periodic::{angle_spans, contains_angle, unroll};
+use crate::periodic::{ANGLE_SPAN, angle_spans, contains_angle, unroll};
 use crate::surface::Surface;
 
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
@@ -160,6 +162,34 @@ impl SurfaceEval for Sphere {
             angle_spans(region.min.x, region.max.x),
             angle_spans(region.min.y, region.max.y),
         )
+    }
+
+    /// A quarter period in both directions.
+    fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
+        Vec2::new(ANGLE_SPAN, ANGLE_SPAN)
+    }
+
+    /// The circle of latitude v (empty at the poles), the meridian at the angle u.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        let f = &self.frame;
+        match axis {
+            0 => {
+                let (s, c) = sin_cos(at);
+                let rho = self.radius * c;
+                (rho > LINEAR_RESOLUTION).then(|| {
+                    Curve::Circle(Circle::new(
+                        Frame::from_axes(f.origin() + f.z() * (self.radius * s), f.x(), f.y(), f.z()),
+                        rho,
+                    ))
+                })
+            }
+            1 => {
+                let r = f.radial(at);
+                let meridian = Frame::from_axes(f.origin(), r, f.z(), r.cross(f.z()));
+                Some(Curve::Circle(Circle::new(meridian, self.radius)))
+            }
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        }
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

@@ -13,13 +13,21 @@ use pm_numerics::Box2;
 /// Why the range of a surface or a curve ends at a side.
 ///
 /// Only the reasons of the types that exist are variants; the reasons of further types (the fold of the extension
-/// of a NURBS, the focal distance of an offset, the end of the cross sections of a blend, a singular point of an
-/// intersection curve) join with those types.
+/// of a NURBS, the focal distance of an offset, the end of the cross sections of a blend) join with those types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DomainLimit {
     /// The surface contracts to a point: the apex of a cone, the poles of a sphere, the points of a spindle torus on
     /// its axis.
     Pole,
+    /// A branch of an intersection curve runs into a point where the surfaces touch or cross, or come so close to it
+    /// that tracing cannot go on.
+    Singular,
+    /// A branch of an intersection curve leaves the model space, in which every body lies; beyond it the branch is
+    /// not traced, so that tracing ends on unbounded surfaces too.
+    ModelExtent,
+    /// An open branch of an intersection curve came back to its seed: beyond, it would only repeat itself. Its creator
+    /// builds such a branch closed; an open one ends there, so that tracing ends on every branch.
+    Loop,
 }
 
 /// A side of the parameter range of a surface, in the order of the limits of [`Domain`].

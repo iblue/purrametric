@@ -6,12 +6,15 @@ use std::hash::Hasher;
 use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
+use crate::circle::Circle;
+use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
+use crate::line::Line;
 use crate::normal_cone::NormalCone;
-use crate::periodic::{angle_spans, single_span, unroll};
+use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
 use crate::surface::Surface;
 
 /// The cylinder with the axis through the origin of `frame` along z and the given radius. Periodic in u with 2π,
@@ -114,6 +117,24 @@ impl SurfaceEval for Cylinder {
             angle_spans(region.min.x, region.max.x),
             single_span(region.min.y, region.max.y),
         )
+    }
+
+    /// A quarter period in u, a single span in v.
+    fn span_widths(&self, _u: f64, _v: f64) -> Vec2 {
+        Vec2::new(ANGLE_SPAN, f64::INFINITY)
+    }
+
+    /// The circle at the height v, the line along the axis at the angle u.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        let f = &self.frame;
+        Some(match axis {
+            0 => Curve::Circle(Circle::new(
+                Frame::from_axes(f.origin() + f.z() * at, f.x(), f.y(), f.z()),
+                self.radius,
+            )),
+            1 => Curve::Line(Line::new(f.origin() + f.radial(at) * self.radius, f.z())),
+            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+        })
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

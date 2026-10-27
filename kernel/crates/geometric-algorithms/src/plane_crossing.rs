@@ -3,12 +3,16 @@
 //!
 //! A curve that lies in the plane, or in a parallel one, crosses it nowhere: whether it does is decided with the rule
 //! for directions of the tolerance model, its direction (or the normal of its plane) against the normal of the plane
-//! times the size of the piece.
+//! times the size of the piece. An intersection curve, whose height has no closed form, crosses where the general way
+//! of a curve against a surface finds it piercing or touching the plane.
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{Curve, CurveEval, Frame, representative_from};
-use pm_numerics::{acos, atan2, cos, sqrt};
+use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, representative_from};
+use pm_numerics::{Box2, acos, atan2, cos, sqrt};
+
+use crate::IntersectionError;
+use crate::curve_surface::intersect_surface;
 
 /// The height of a curve above the plane z = 0 of a frame as a function of its parameter: a line rises linearly, a
 /// conic o + a·cos t·x + b·sin t·y oscillates as h₀ + p·cos t + q·sin t = h₀ + R·cos(t − φ). The one place where the
@@ -35,8 +39,9 @@ pub(crate) enum Height {
 }
 
 impl Height {
-    /// The height of `curve` above the plane z = 0 of `frame`.
-    pub(crate) fn of(curve: &Curve, frame: &Frame) -> Height {
+    /// The height of `curve` above the plane z = 0 of `frame`; empty for an intersection curve or a curve on a surface,
+    /// whose height has no closed form.
+    pub(crate) fn of(curve: &Curve, frame: &Frame) -> Option<Height> {
         let normal = frame.z();
         let conic = |f: &Frame, a: f64, b: f64| {
             let (p, q) = (a * f.x().dot(normal), b * f.y().dot(normal));
@@ -46,14 +51,15 @@ impl Height {
                 phase: atan2(q, p),
             }
         };
-        match curve {
+        Some(match curve {
             Curve::Line(line) => Height::Linear {
                 h0: frame.local(line.origin()).z,
                 rate: line.direction().dot(normal),
             },
             Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
             Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-        }
+            Curve::Intersection(_) | Curve::Surface(_) => return None,
+        })
     }
 
     /// The height at t.
@@ -67,10 +73,12 @@ impl Height {
 
 /// True if the piece of `curve` of size `size` (the diagonal of its box) lies parallel to the plane z = 0 of `frame`
 /// by the rule for directions of the tolerance model: the sine of the angle between its direction (a line) or the
-/// normal of its plane (a conic) and the plane, times `size`, is at most `tol`.
+/// normal of its plane (a conic) and the plane, times `size`, is at most `tol`. Never an intersection curve or a curve
+/// on a surface: they have no single direction or plane.
 pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> bool {
     let normal = frame.z();
     match curve {
+        Curve::Intersection(_) | Curve::Surface(_) => false,
         Curve::Line(line) => line.direction().dot(normal).abs() * size <= tol,
         Curve::Circle(circle) => circle.frame().z().cross(normal).length() * size <= tol,
         Curve::Ellipse(ellipse) => ellipse.frame().z().cross(normal).length() * size <= tol,
@@ -78,24 +86,36 @@ pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> 
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::plane_crossings`].
-pub(crate) fn plane_crossings(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64> {
+pub(crate) fn plane_crossings(
+    curve: &Curve,
+    t0: f64,
+    t1: f64,
+    frame: &Frame,
+    tol: f64,
+) -> Result<Vec<f64>, IntersectionError> {
     assert!(
         t0 <= t1 && t0.is_finite() && t1.is_finite(),
         "a piece of a curve has a finite range t0 <= t1, got {t0} and {t1}"
     );
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let Some(height) = Height::of(curve, frame) else {
+        // The general way: the points of the curve × the plane as a surface, without its sections.
+        let plane = Surface::Plane(Plane::new(*frame));
+        let x = intersect_surface(curve, &plane, t0, t1, Box2::unbounded(), tol)?;
+        return Ok(x.points.iter().map(|p| p.t).collect());
+    };
     let size = curve.bounding_box(t0, t1).diagonal();
     if is_parallel(curve, frame, size, tol) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period; nowhere if it does not reach the
     // plane.
-    let mut crossings = match Height::of(curve, frame) {
+    let mut crossings = match height {
         Height::Linear { h0, rate } => vec![-h0 / rate],
         Height::Sinusoid { h0, amplitude, phase } => {
             let ratio = -h0 / amplitude;
             if ratio.abs() > 1.0 {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             let spread = acos(ratio);
             let first = representative_from(phase - spread, t0, TAU);
@@ -109,15 +129,17 @@ pub(crate) fn plane_crossings(curve: &Curve, t0: f64, t1: f64, frame: &Frame, to
     crossings.retain(|&t| t0 <= t && t <= t1);
     crossings.sort_by(f64::total_cmp);
     crossings.dedup();
-    crossings
+    Ok(crossings)
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
-    use pm_geometry::{Circle, Line};
-    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    use std::sync::Arc;
+
+    use pm_geometry::{Circle, IntersectionCurve, Line, Side, SurfacePair};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
     use super::*;
 
@@ -129,12 +151,21 @@ mod tests {
     fn a_line_crosses_once_within_its_range_and_never_in_the_plane() {
         let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, -3.0), Vec3::new(0.0, 0.6, 0.8)));
         assert_eq!(
-            plane_crossings(&line, 0.0, 10.0, &ground(), LINEAR_RESOLUTION),
+            plane_crossings(&line, 0.0, 10.0, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form"),
             vec![3.75]
         );
-        assert!(plane_crossings(&line, 0.0, 3.0, &ground(), LINEAR_RESOLUTION).is_empty());
+        assert!(
+            plane_crossings(&line, 0.0, 3.0, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .is_empty()
+        );
         let flat = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        assert!(plane_crossings(&flat, 0.0, 10.0, &ground(), LINEAR_RESOLUTION).is_empty());
+        assert!(
+            plane_crossings(&flat, 0.0, 10.0, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -142,16 +173,23 @@ mod tests {
         // Radius 2 around (0, 0, 1) in the plane y = 0, its y axis along −z: its height is 1 − 2·sin t.
         let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::X).expect("not parallel");
         let circle = Curve::Circle(Circle::new(frame, 2.0));
-        let crossings = plane_crossings(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION);
+        let crossings = plane_crossings(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION)
+            .expect("a line or a conic crosses in closed form");
         assert_eq!(crossings.len(), 2);
         for &t in &crossings {
             assert!(circle.eval(t).z.abs() <= 1e-12, "{t}");
         }
         assert!(crossings[0] < crossings[1]);
         // The half from π to 2π stays above the plane; the quarter up to π/2 crosses once.
-        assert!(plane_crossings(&circle, PI, TAU, &ground(), LINEAR_RESOLUTION).is_empty());
+        assert!(
+            plane_crossings(&circle, PI, TAU, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .is_empty()
+        );
         assert_eq!(
-            plane_crossings(&circle, 0.0, FRAC_PI_2, &ground(), LINEAR_RESOLUTION).len(),
+            plane_crossings(&circle, 0.0, FRAC_PI_2, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .len(),
             1
         );
     }
@@ -162,11 +200,51 @@ mod tests {
             Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel"),
             2.0,
         ));
-        assert!(plane_crossings(&parallel, 0.0, TAU, &ground(), LINEAR_RESOLUTION).is_empty());
+        assert!(
+            plane_crossings(&parallel, 0.0, TAU, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .is_empty()
+        );
         let high = Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Y, Vec3::X).expect("not parallel"),
             2.0,
         ));
-        assert!(plane_crossings(&high, 0.0, TAU, &ground(), LINEAR_RESOLUTION).is_empty());
+        assert!(
+            plane_crossings(&high, 0.0, TAU, &ground(), LINEAR_RESOLUTION)
+                .expect("a line or a conic crosses in closed form")
+                .is_empty()
+        );
+    }
+
+    /// A closed intersection curve: an oblique plane through the origin cuts the cylinder of radius 2 about z in an
+    /// ellipse, traced.
+    fn traced_ellipse() -> Curve {
+        let normal = Vec3::new(0.0, 1.0, 2.0).normalized().expect("not zero");
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel"),
+        ));
+        let cylinder = Surface::Cylinder(pm_geometry::Cylinder::new(ground(), 2.0));
+        let pair = SurfacePair::new(plane, cylinder, Some(Side::A));
+        let start = pair
+            .correct(
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::Y,
+                Vec2::new(2.0, 0.0),
+                Vec2::new(0.0, 0.0),
+            )
+            .expect("on both");
+        Curve::Intersection(Arc::new(IntersectionCurve::new(pair, start, true)))
+    }
+
+    #[test]
+    fn an_intersection_curve_crosses_a_plane_where_the_general_way_finds_it() {
+        let ellipse = traced_ellipse();
+        let p = ellipse.period().expect("closed");
+        let across = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+        let crossings = plane_crossings(&ellipse, 0.0, p, &across, LINEAR_RESOLUTION).expect("converges");
+        assert_eq!(crossings.len(), 2, "{crossings:?}");
+        for t in crossings {
+            assert!(ellipse.eval(t).x.abs() < LINEAR_RESOLUTION, "at {t}");
+        }
     }
 }

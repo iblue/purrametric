@@ -35,7 +35,7 @@ pub enum Flattened {
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::flatten`].
-pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened {
+pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened> {
     assert!(
         t0 <= t1 && t0.is_finite() && t1.is_finite(),
         "a piece of a curve has a finite range t0 <= t1, got {t0} and {t1}"
@@ -56,7 +56,7 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
             Flattened::Ellipse(ellipse_of(center, u, v))
         }
     };
-    match curve {
+    Some(match curve {
         Curve::Line(line) => {
             if parallel(line.direction()) {
                 Flattened::Point(image(line.eval(t0)))
@@ -75,7 +75,8 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
             }
         }
         Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-    }
+        Curve::Intersection(_) | Curve::Surface(_) => return None,
+    })
 }
 
 /// The ellipse o + cos t·u + sin t·v given by the conjugate semi-diameters u and v: its semi-axes are the square
@@ -140,13 +141,15 @@ mod tests {
     #[test]
     fn a_line_keeps_its_ends_and_one_along_the_normal_is_a_point() {
         let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 5.0), Vec3::new(0.6, 0.0, 0.8)));
-        let Flattened::Segment(a, b) = flatten(&line, 0.0, 10.0, &ground(), LINEAR_RESOLUTION) else {
+        let Flattened::Segment(a, b) =
+            flatten(&line, 0.0, 10.0, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image")
+        else {
             panic!("a segment");
         };
         assert!(near(a, Vec2::new(1.0, 2.0)) && near(b, Vec2::new(7.0, 2.0)));
         let along = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 5.0), Vec3::Z));
         assert_eq!(
-            flatten(&along, 0.0, 10.0, &ground(), LINEAR_RESOLUTION),
+            flatten(&along, 0.0, 10.0, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image"),
             Flattened::Point(Vec2::new(1.0, 2.0))
         );
     }
@@ -156,7 +159,7 @@ mod tests {
         let frame = Frame::new(Vec3::new(3.0, 4.0, 7.0), -Vec3::Z, Vec3::Y).expect("not parallel");
         let circle = Curve::Circle(Circle::new(frame, 2.5));
         assert_eq!(
-            flatten(&circle, 0.0, 1.0, &ground(), LINEAR_RESOLUTION),
+            flatten(&circle, 0.0, 1.0, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image"),
             Flattened::Circle {
                 center: Vec2::new(3.0, 4.0),
                 radius: 2.5
@@ -169,7 +172,9 @@ mod tests {
         // A circle of radius 2 around (1, 0, 0) in the plane y = 0: its image runs along x from −1 to 3.
         let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
         let circle = Curve::Circle(Circle::new(frame, 2.0));
-        let Flattened::Segment(a, b) = flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION) else {
+        let Flattened::Segment(a, b) =
+            flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image")
+        else {
             panic!("a segment");
         };
         let (lo, hi) = if a.x <= b.x { (a, b) } else { (b, a) };
@@ -178,7 +183,9 @@ mod tests {
             "{a:?} {b:?}"
         );
         // A quarter from the start at x = 3 does not turn: from 3 to the centre.
-        let Flattened::Segment(a, b) = flatten(&circle, 0.0, FRAC_PI_2, &ground(), LINEAR_RESOLUTION) else {
+        let Flattened::Segment(a, b) = flatten(&circle, 0.0, FRAC_PI_2, &ground(), LINEAR_RESOLUTION)
+            .expect("a line or a conic has a closed image")
+        else {
             panic!("a segment");
         };
         assert!(
@@ -192,7 +199,9 @@ mod tests {
         let normal = Vec3::new(0.0, 0.6, 0.8);
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), normal, Vec3::X).expect("not parallel");
         let circle = Curve::Circle(Circle::new(frame, 5.0));
-        let Flattened::Ellipse(ellipse) = flatten(&circle, 0.0, PI, &ground(), LINEAR_RESOLUTION) else {
+        let Flattened::Ellipse(ellipse) =
+            flatten(&circle, 0.0, PI, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image")
+        else {
             panic!("an ellipse");
         };
         assert!((ellipse.major() - 5.0).abs() <= 1e-12 && (ellipse.minor() - 4.0).abs() <= 1e-12);
@@ -217,8 +226,25 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel");
         let circle = Curve::Circle(Circle::new(frame, 1.0));
         assert!(matches!(
-            flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION),
+            flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image"),
             Flattened::Circle { .. }
         ));
+    }
+
+    #[test]
+    fn an_intersection_curve_has_no_image_among_the_types() {
+        let normal = Vec3::new(0.0, 1.0, 2.0).normalized().expect("not zero");
+        let plane = pm_geometry::Surface::Plane(pm_geometry::Plane::new(
+            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel"),
+        ));
+        let cylinder = pm_geometry::Surface::Cylinder(pm_geometry::Cylinder::new(ground(), 2.0));
+        let pair = pm_geometry::SurfacePair::new(plane, cylinder, Some(pm_geometry::Side::A));
+        let start = pair
+            .correct(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, Vec2::new(2.0, 0.0), Vec2::ZERO)
+            .expect("on both");
+        let curve = Curve::Intersection(std::sync::Arc::new(pm_geometry::IntersectionCurve::new(
+            pair, start, true,
+        )));
+        assert_eq!(flatten(&curve, 0.0, 1.0, &ground(), LINEAR_RESOLUTION), None);
     }
 }

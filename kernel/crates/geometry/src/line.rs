@@ -11,7 +11,7 @@ use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
 use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
-use crate::periodic::single_span;
+use crate::periodic::{WHOLE_SPAN, single_span};
 
 /// The whole line through `origin` along the unit vector `direction`. Its parameter is free, so it is the arc length;
 /// a curve in the parameter plane, whose parameter is that of its edge, has a direction of any length instead.
@@ -87,6 +87,11 @@ impl CurveEval for Line {
     /// One span.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         single_span(t0, t1)
+    }
+
+    /// A single span.
+    fn span_at(&self, _t: f64) -> (f64, f64) {
+        WHOLE_SPAN
     }
 
     /// t1 − t0.

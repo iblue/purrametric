@@ -77,7 +77,8 @@ pub(crate) fn intersect_surface(
         (
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
             Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
-        ) => job.general(),
+        )
+        | (Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
     }
 }
 
@@ -195,7 +196,7 @@ impl Job<'_> {
     /// where its size is within it.
     fn plane(&self, plane: &Plane) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let frame = plane.frame();
-        let height = Height::of(self.curve, frame);
+        let height = Height::of(self.curve, frame).expect("a line or a conic has its height in closed form");
         let mut candidates: Vec<(f64, Contact)> = Vec::new();
         if is_parallel(self.curve, frame, self.size(), self.tol) {
             let (highest, lowest) = self.extreme_heights(&height);
@@ -333,6 +334,7 @@ impl Job<'_> {
             Curve::Circle(_) | Curve::Ellipse(_) => {
                 conic_frame(c).is_some_and(|f| f.z().cross(d).length() * size <= self.tol)
             }
+            Curve::Intersection(_) | Curve::Surface(_) => false,
         };
         if !self.uv.min.x.is_finite() || !self.uv.max.x.is_finite() || !perpendicular(profile, profile_size) {
             return self.general();
@@ -562,10 +564,10 @@ fn atan2_of(p: Vec2) -> f64 {
     atan2(p.y, p.x)
 }
 
-/// The frame of a conic, empty for a line.
+/// The frame of a conic, empty for every other curve.
 fn conic_frame(curve: &Curve) -> Option<&Frame> {
     match curve {
-        Curve::Line(_) => None,
+        Curve::Line(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
         Curve::Circle(c) => Some(c.frame()),
         Curve::Ellipse(e) => Some(e.frame()),
     }

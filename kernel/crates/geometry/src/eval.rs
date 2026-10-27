@@ -55,6 +55,20 @@ pub trait SurfaceEval {
     /// `region` is bounded in every direction whose spans are angles.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>);
 
+    /// The parameter line through `at`: for `axis` 0 the u line (v = `at`, parameter u), for 1 the v line (u = `at`,
+    /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there. Empty where
+    /// the line contracts to a point within the linear resolution (a pole). For the rims of pieces of a surface, e.g.
+    /// where the start points of an intersection are searched.
+    ///
+    /// # Preconditions
+    /// `axis` is 0 or 1; `at` lies in the domain.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve>;
+
+    /// The widths in u and in v of the span that contains (u, v), as [`SurfaceEval::spans`] divides the surface; ∞
+    /// in a direction with a single span. For bounding the steps of algorithms that must not jump over a span, without
+    /// allocating.
+    fn span_widths(&self, u: f64, v: f64) -> Vec2;
+
     /// The region in which the whole surface appears once: per periodic direction one period [0, P], in the others
     /// the range of `within`; cut to the domain (e.g. a sphere ends at its poles). For drawing or bounding a surface
     /// without a face, with `within` unbounded or a window.
@@ -116,6 +130,10 @@ pub trait CurveEval {
     /// The range is finite where the spans are angles.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64>;
 
+    /// The span that contains t, as [`CurveEval::spans`] divides the curve: its bounds, ±∞ for a single span; on the
+    /// boundary of two spans the one that begins there.
+    fn span_at(&self, t: f64) -> (f64, f64);
+
     /// The arc length over [t0, t1]: in closed form where there is one, otherwise with the quadrature of the numerics
     /// per span, with the target parameter resolution times the length of the chord. Deterministic.
     ///
@@ -175,6 +193,10 @@ pub trait PCurveEval {
 
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64>;
+
+    /// The span that contains t, as [`PCurveEval::spans`] divides the curve: its bounds, ±∞ for a single span; on the
+    /// boundary of two spans the one that begins there.
+    fn span_at(&self, t: f64) -> (f64, f64);
 
     /// The same curve moved by `d`. For aligning on periodic surfaces, where a curve has a representation per multiple
     /// of the period.
@@ -251,7 +273,10 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
 
     use super::*;
-    use crate::{Circle, Circle2, Cone, Cylinder, Frame, Frame2, Line, Line2, Plane, Sphere, Torus, unroll};
+    use crate::{
+        Circle, Circle2, Cone, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface, Torus,
+        unroll,
+    };
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
@@ -287,6 +312,84 @@ mod tests {
             sphere.principal_region(Box2::unbounded()),
             Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2))
         );
+    }
+
+    /// The width of the interval of `spans` (over a window around x) that holds x; ∞ for a single span.
+    fn width_in(spans: &[f64], x: f64) -> f64 {
+        if spans.len() <= 2 {
+            return f64::INFINITY;
+        }
+        let w = spans
+            .windows(2)
+            .find(|w| w[0] <= x && x < w[1])
+            .expect("the window holds x");
+        w[1] - w[0]
+    }
+
+    #[test]
+    fn the_span_widths_are_those_of_the_spans() {
+        // The special case (the width at a point) against the general one (the spans over a window around it).
+        let f = frame();
+        let profile = Curve::Circle(Circle::new(f, 2.0));
+        let surfaces = [
+            Surface::Plane(Plane::new(f)),
+            Surface::Cylinder(Cylinder::new(f, 1.0)),
+            Surface::Sphere(Sphere::new(f, 2.0)),
+            Surface::Torus(Torus::new(f, 3.0, 1.0)),
+            Surface::Extrusion(std::sync::Arc::new(crate::ExtrusionSurface::new(profile, Vec3::Z))),
+        ];
+        let (u, v) = (0.3, 0.2);
+        let window = Box2::new(Vec2::new(u - 3.0, v - 3.0), Vec2::new(u + 3.0, v + 3.0));
+        for s in &surfaces {
+            let (us, vs) = s.spans(window);
+            let w = s.span_widths(u, v);
+            assert_eq!(w, Vec2::new(width_in(&us, u), width_in(&vs, v)), "{s}");
+        }
+        let curves = [
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            Curve::Circle(Circle::new(f, 2.0)),
+            Curve::Ellipse(crate::Ellipse::new(f, 3.0, 1.0)),
+        ];
+        for c in &curves {
+            let (s0, s1) = c.span_at(u);
+            assert_eq!(s1 - s0, width_in(&c.spans(u - 3.0, u + 3.0), u), "{c}");
+        }
+        let frame2 = Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let pcurves = [
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            PCurve::Circle2(Circle2::new(frame2, 2.0)),
+            PCurve::Ellipse2(crate::Ellipse2::new(frame2, 3.0, 1.0)),
+        ];
+        for c in &pcurves {
+            let (s0, s1) = c.span_at(u);
+            assert_eq!(s1 - s0, width_in(&c.spans(u - 3.0, u + 3.0), u), "{c}");
+            assert!(s0 <= u && u < s1);
+        }
+    }
+
+    #[test]
+    fn the_parameter_lines_run_on_the_surface_with_its_parameter() {
+        let f = Frame::new(Vec3::new(0.5, -1.0, 2.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel");
+        let profile = Curve::Circle(Circle::new(f, 2.0));
+        let surfaces = [
+            Surface::Plane(Plane::new(f)),
+            Surface::Cylinder(Cylinder::new(f, 1.5)),
+            Surface::Cone(Cone::new(f, 1.0, 0.4)),
+            Surface::Sphere(Sphere::new(f, 2.0)),
+            Surface::Torus(Torus::new(f, 3.0, 1.0)),
+            Surface::Extrusion(std::sync::Arc::new(crate::ExtrusionSurface::new(profile, f.y()))),
+        ];
+        let (u, v) = (0.7, 0.4);
+        for s in &surfaces {
+            let along_u = s.parameter_line(0, v).expect("no pole");
+            let along_v = s.parameter_line(1, u).expect("no pole");
+            for k in [-1.0, 0.0, 0.5] {
+                assert!(along_u.eval(u + k).dist(s.eval(u + k, v)) < 1e-12, "{s}: u line");
+                assert!(along_v.eval(v + k).dist(s.eval(u, v + k)) < 1e-12, "{s}: v line");
+            }
+        }
+        let sphere = Sphere::new(f, 2.0);
+        assert!(sphere.parameter_line(0, FRAC_PI_2).is_none(), "a pole");
     }
 
     /// The feet on the parameter lines through the nearest point are that point: the closed forms agree with

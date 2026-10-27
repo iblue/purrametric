@@ -13,7 +13,7 @@ use crate::ellipse::conic_tangent_cone;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
-use crate::periodic::angle_spans;
+use crate::periodic::{angle_span_at, angle_spans};
 
 /// The circle around the origin of `frame` in the plane of x and y, with the given radius, running from x towards y.
 /// Periodic with 2π.
@@ -91,6 +91,11 @@ impl CurveEval for Circle {
     /// Quarters of the period.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         angle_spans(t0, t1)
+    }
+
+    /// A quarter period.
+    fn span_at(&self, t: f64) -> (f64, f64) {
+        angle_span_at(t)
     }
 
     /// ρ·(t1 − t0).

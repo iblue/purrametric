@@ -40,6 +40,7 @@ mod result;
 mod sample;
 mod surface_distance;
 mod surface_surface;
+mod surface_traced;
 mod traced;
 mod triangulation;
 
@@ -51,6 +52,7 @@ pub use result::{
     CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
     IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection,
 };
+pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
@@ -218,25 +220,31 @@ pub trait GeometricAlgorithmsCurve {
     /// What the curve over [t0, t1] becomes when it is projected along the normal into the plane z = 0 of `frame`, in
     /// the coordinates of the frame (see [`Flattened`]): a point, a segment, a circle or an ellipse. A direction (of a
     /// line, of the normal of a conic) counts as parallel to the plane or to its normal if the sine of the angle times
-    /// the diagonal of the box of the piece is at most `tol`, the rule for directions of the tolerance model.
+    /// the diagonal of the box of the piece is at most `tol`, the rule for directions of the tolerance model. Empty for
+    /// an intersection curve, whose image is none of them.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0.
     ///
     /// # Cost
     /// O(1): the box of the piece, a few evaluations, the eigenvalues of a 2 × 2 matrix for an ellipse.
-    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened;
+    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened>;
 
     /// The parameters in [t0, t1] where the curve crosses or touches the plane z = 0 of `frame`, ascending: at most
     /// one for a line, two for a conic, in closed form. None for a curve that lies parallel to the plane (in it or
     /// not), decided by the rule for directions of the tolerance model as in [`GeometricAlgorithmsCurve::flatten`].
+    /// An intersection curve by the general way of [`GeometricAlgorithmsCurve::intersect_surface`] against the plane.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0.
     ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`], only for an intersection curve.
+    ///
     /// # Cost
-    /// O(1): the box of the piece and a few closed forms.
-    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64>;
+    /// O(1) for a line or a conic: the box of the piece and a few closed forms; for an intersection curve that of the
+    /// general way.
+    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Result<Vec<f64>, IntersectionError>;
 }
 
 /// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
@@ -255,20 +263,22 @@ pub trait GeometricAlgorithmsSurface {
     /// and with its known branches taken over. `tol` decides between crossing, touching and lying on each other, and
     /// the positions (parallel, perpendicular, the same axis) by the rule for directions over the space of the region.
     /// Closed forms for two planes, two straight surfaces (plane, cylinder, extrusion) along the same direction, and a
-    /// plane perpendicular to the direction of a cylinder or an extrusion.
+    /// plane perpendicular to the direction of a cylinder or an extrusion; every other pair or position is traced, its
+    /// branches intersection curves.
     ///
     /// # Preconditions
     /// The parameter ranges of `region` are not empty, its space is finite and not empty, and its range of u is
-    /// finite on an extrusion whose profile is not periodic; the ends of an open known branch are indices into
-    /// `hints.through`; `tol` > 0.
+    /// finite on an extrusion whose profile is not periodic; traced, the parameter ranges are finite where the
+    /// surface is not periodic; the ends of an open known branch are indices into `hints.through`; `tol` > 0.
     ///
     /// # Errors
-    /// [`IntersectionError::Unsupported`] for every other pair or position: it needs a curve traced as the
-    /// intersection or fitted in a parameter plane, which the geometry does not have yet.
-    /// [`IntersectionError::NotConverged`] if the intersection of the sections fails.
+    /// [`IntersectionError::NotConverged`] if the intersection of the sections fails, or tracing finds no point;
+    /// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] where traced surfaces lie on each other
+    /// or touch along a curve nobody knows; [`IntersectionError::Unsupported`] where traced branches cross.
     ///
     /// # Cost
-    /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting.
+    /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting; traced, that of
+    /// the subdivision and of tracing (see [`SUBDIVISION_MAX_PAIRS`]).
     fn intersect(
         &self,
         other: &Surface,
@@ -312,11 +322,11 @@ pub trait GeometricAlgorithmsSurface {
 /// The extension of the geometric algorithms on [`PCurve`].
 pub trait GeometricAlgorithmsPCurve {
     /// The curve in space this curve describes on `plane`, with the same parameter; the mirror of
-    /// [`GeometricAlgorithmsCurve::on_plane`]. Exact, because the map of the plane is affine.
+    /// [`GeometricAlgorithmsCurve::on_plane`]. Exact, because the map of the plane is affine: a line, a circle or an
+    /// ellipse folds to its analytic type, a side of an intersection curve becomes a curve on the plane.
     ///
-    /// Deviation: takes a plane instead of any surface and no tolerance. On a plane every curve folds to its analytic
-    /// type exactly, so no tolerance decides; the curves on curved surfaces need the curve on a surface, a type the
-    /// geometry does not have yet, so the method does not offer them.
+    /// Deviation: takes a plane instead of any surface and no tolerance. On a plane every curve folds exactly, so no
+    /// tolerance decides; folding on curved surfaces joins with the operations that need it.
     ///
     /// # Preconditions
     /// A line has a direction of length 1 within the angular resolution, because a line in space has the arc length
@@ -434,11 +444,11 @@ impl GeometricAlgorithmsCurve for Curve {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
     }
 
-    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Flattened {
+    fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened> {
         flatten::flatten(self, t0, t1, frame, tol)
     }
 
-    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64> {
+    fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Result<Vec<f64>, IntersectionError> {
         plane_crossing::plane_crossings(self, t0, t1, frame, tol)
     }
 }

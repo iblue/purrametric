@@ -9,7 +9,9 @@ use std::f64::consts::TAU;
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, representative_from};
+use pm_geometric_algorithms::LoopPiece;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2,
 };
@@ -306,6 +308,70 @@ fn spec_range(world: &World, lane: &LaneSpec) -> (f64, f64) {
     lane.direction.ordered(e.t0(), e.t1())
 }
 
+/// The chain with the curves of its lanes moved by multiples of the periods of the surface of `face`, so that every
+/// lane begins where the one before ends and the first at `start` (where the chain attaches; where it lies if empty).
+/// Each creator of a curve in the parameter plane picks one of its representations, and a loop must form a chain.
+fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> Chain {
+    let (pu, pv) = world.face(face).surface().periods();
+    let shift = |from: Vec2, to: Vec2| {
+        Vec2::new(
+            pu.map_or(0.0, |p| p * periods_between(from.x, to.x, p)),
+            pv.map_or(0.0, |p| p * periods_between(from.y, to.y, p)),
+        )
+    };
+    let mut at = start;
+    let mut lanes = Vec::with_capacity(chain.lanes.len());
+    for lane in &chain.lanes {
+        let (a, b) = spec_range(world, lane);
+        let d = at.map_or(Vec2::ZERO, |to| shift(lane.pcurve.eval(a), to));
+        let pcurve = if d == Vec2::ZERO {
+            lane.pcurve.clone()
+        } else {
+            lane.pcurve.shifted(d)
+        };
+        at = Some(pcurve.eval(b));
+        lanes.push(LaneSpec { pcurve, ..lane.clone() });
+    }
+    Chain {
+        lanes,
+        closed: chain.closed,
+    }
+}
+
+/// Aligns every loop of `face` as a face needs it (see [`GeometricAlgorithmsSurface::align_loop`]): the curves of its
+/// lanes moved by multiples of the periods so that they form a chain whose first lane begins in [0, P). After a split
+/// the lanes of a loop come from the old loops and from the chains, and a chain that winds around the surface ends a
+/// period away from where the old lanes continue.
+fn align_loops(world: &mut World, face: FaceId) {
+    let surface = world.face(face).surface().clone();
+    if surface.periods() == (None, None) {
+        return;
+    }
+    let loops: Vec<LoopId> = world.face(face).loops().map(|l| l.id()).collect();
+    for l in loops {
+        let lanes: Vec<(LaneId, LoopPiece)> = world
+            .r#loop(l)
+            .lanes()
+            .map(|lane| {
+                let e = lane.edge();
+                let piece = LoopPiece {
+                    pcurve: lane.pcurve().clone(),
+                    t0: e.t0(),
+                    t1: e.t1(),
+                    reversed: lane.direction() == Direction::Against,
+                };
+                (lane.id(), piece)
+            })
+            .collect();
+        let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
+        for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces)) {
+            if aligned != piece.pcurve {
+                world.lane_mut(id).set_pcurve(aligned);
+            }
+        }
+    }
+}
+
 /// The point in the parameter plane in the middle of the first lane of a chain, where the chain is tested.
 fn chain_probe(world: &World, chain: &Chain) -> Vec2 {
     let (a, b) = spec_range(world, &chain.lanes[0]);
@@ -577,6 +643,16 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
                 let in_piece: Vec<usize> = pending.iter().copied().filter(|&c| piece_of[c] == piece).collect();
                 let (ring, used) = leftmost_ring(world, piece, &chains, &in_piece);
                 pending.retain(|c| !used.contains(c));
+                let ring = attached(
+                    world,
+                    piece,
+                    &Chain {
+                        lanes: ring,
+                        closed: true,
+                    },
+                    None,
+                )
+                .lanes;
                 let loops = loops_inside(world, piece, &ring, None);
                 (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
             }
@@ -592,21 +668,20 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
             }
         }
     }
+    for &piece in &pieces {
+        align_loops(world, piece);
+    }
     pieces
 }
 
-/// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises.
+/// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises. The chain is
+/// attached first ([`attached`]): a ring where it lies, every other chain at the start of the lane it leaves from.
 fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> Option<FaceId> {
     let face = world.face(piece);
     if kind == Insertion::Ring {
-        let loops = loops_inside(world, piece, &chain.lanes, None);
-        return world.cut_ring(
-            piece,
-            LoopSpec {
-                lanes: chain.lanes.clone(),
-            },
-            &loops,
-        );
+        let ring = attached(world, piece, chain, None).lanes;
+        let loops = loops_inside(world, piece, &ring, None);
+        return world.cut_ring(piece, LoopSpec { lanes: ring }, &loops);
     }
     let ends = |chain: &Chain| {
         let first = &chain.lanes[0];
@@ -637,6 +712,8 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
             (at_start, at_end, _, _) = ends(chain);
         }
     }
+    let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
+    let chain = &attached;
     match kind {
         Insertion::Join => {
             world.join_loops(piece, at_start, at_end, chain.lanes.clone());
@@ -668,7 +745,6 @@ fn inconsistent(world: &World, face: FaceId, detail: &str) -> ! {
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_geometric_algorithms::prelude::*;
     use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
     use pm_naming::{Name, Token};
     use pm_topology::{BodyId, CheckScope};

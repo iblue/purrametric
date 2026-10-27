@@ -23,7 +23,9 @@ use pm_geometry::{
 };
 use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
 
-use crate::curve_distance::{is_longer_than, max_distance_between, project, samples, separation, separation_slope};
+use crate::curve_distance::{
+    Onto, distance_samples, is_longer_than, max_distance_between, project, separation, separation_slope,
+};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError,
     PROJECTION_TARGET,
@@ -66,6 +68,15 @@ pub(crate) fn intersect_curve(
         | (Curve::Circle(_), Curve::Ellipse(_))
         | (Curve::Ellipse(_), Curve::Ellipse(_)) => pair.general(),
         (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => {
+            Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
+        }
+        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_), Curve::Intersection(_))
+        | (
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_),
+            Curve::Surface(_),
+        ) => pair.general(),
+        (Curve::Intersection(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_))
+        | (Curve::Surface(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_)) => {
             Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
         }
     }
@@ -560,6 +571,11 @@ impl Pair<'_> {
 /// the tolerance is a run (lo, hi), its ends refined to where the distance reaches the tolerance, or the end of the
 /// range.
 ///
+/// Only the spans of `a` whose box, widened by the tolerance, meets the box of `b` are scanned, each group of such
+/// spans in a row for itself: a point of `a` within the tolerance of `b` lies in such a span, and so does every run,
+/// because between two groups `a` lies farther from `b` than the tolerance. A long curve that comes near the other
+/// only in a few spans so costs the start values of those.
+///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 fn scan(
@@ -571,12 +587,44 @@ fn scan(
     mut candidate: impl FnMut(f64, f64),
     mut run: impl FnMut(f64, f64),
 ) -> Result<(), IntersectionError> {
-    let ts = samples(a, t0, t1);
-    let seps: Vec<_> = ts.iter().map(|&t| separation(a, b, t, s0, s1)).collect();
+    let onto = Onto::new(b, s0, s1);
+    candidate(t0, separation(a, &onto, t0).s);
+    candidate(t1, separation(a, &onto, t1).s);
+    let near = b.bounding_box(s0, s1).expanded(tol);
+    let spans = a.spans(t0, t1);
+    let mut group: Vec<f64> = Vec::new();
+    for w in spans.windows(2) {
+        if a.bounding_box(w[0], w[1]).expanded(tol).intersects(&near) {
+            if group.is_empty() {
+                group.push(w[0]);
+            }
+            group.push(w[1]);
+        } else if !group.is_empty() {
+            scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
+            group.clear();
+        }
+    }
+    if !group.is_empty() {
+        scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
+    }
+    Ok(())
+}
+
+/// [`scan`] over the spans `spans` of a group in a row: the minima and the runs among its start values. A run
+/// reaches the end of a group only at the end of the range of `a`, where it ends there.
+fn scan_group(
+    a: &Curve,
+    b: &Onto<'_>,
+    spans: &[f64],
+    (t0, t1): (f64, f64),
+    tol: f64,
+    candidate: &mut impl FnMut(f64, f64),
+    run: &mut impl FnMut(f64, f64),
+) -> Result<(), IntersectionError> {
+    let ts = distance_samples(spans);
+    let seps: Vec<_> = ts.iter().map(|&t| separation(a, b, t)).collect();
     let n = ts.len();
-    let slope = |x: f64| separation_slope(a, b, x, s0, s1);
-    candidate(ts[0], seps[0].s);
-    candidate(ts[n - 1], seps[n - 1].s);
+    let slope = |x: f64| separation_slope(a, b, x);
     for i in 0..n {
         if seps[i].slope == 0.0 {
             candidate(ts[i], seps[i].s);
@@ -584,11 +632,11 @@ fn scan(
         if i + 1 < n && seps[i].slope < 0.0 && seps[i + 1].slope > 0.0 {
             let t = Roots::find_in(slope, ts[i], ts[i + 1], 0.0)
                 .map_err(|_| IntersectionError::NotConverged(a.eval(ts[i])))?;
-            candidate(t, separation(a, b, t, s0, s1).s);
+            candidate(t, separation(a, b, t).s);
         }
     }
     let reach = |x: f64| {
-        let s = separation(a, b, x, s0, s1);
+        let s = separation(a, b, x);
         let slope = if s.distance > 0.0 { s.slope / s.distance } else { 0.0 };
         (s.distance - tol, slope)
     };
@@ -606,8 +654,16 @@ fn scan(
             j += 1;
         }
         if j > i {
-            let lo = if i == 0 { t0 } else { refine(ts[i - 1], ts[i])? };
-            let hi = if j == n - 1 { t1 } else { refine(ts[j], ts[j + 1])? };
+            let lo = if i == 0 {
+                t0.max(ts[0])
+            } else {
+                refine(ts[i - 1], ts[i])?
+            };
+            let hi = if j == n - 1 {
+                t1.min(ts[n - 1])
+            } else {
+                refine(ts[j], ts[j + 1])?
+            };
             run(lo, hi);
         }
         i = j + 1;

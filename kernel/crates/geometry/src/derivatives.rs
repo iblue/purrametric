@@ -113,6 +113,23 @@ impl SurfaceDerivatives {
         })
     }
 
+    /// The change (du, dv) of the parameters whose image S_u · du + S_v · dv comes nearest to `w`: the solution of the
+    /// normal equations with the first fundamental form. For a vector in the tangent plane exactly its parameters,
+    /// e.g. the direction of a curve on the surface in the parameter plane. Empty where S_u and S_v are parallel.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 1.
+    pub fn parameters_of(&self, w: Vec3) -> Option<Vec2> {
+        let (su, sv) = (self.at(1, 0), self.at(0, 1));
+        let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = e * g - f * f;
+        if det <= 0.0 || su.cross(sv).normalized().is_none() {
+            return None;
+        }
+        let (a, b) = (su.dot(w), sv.dot(w));
+        Some(Vec2::new((g * a - f * b) / det, (e * b - f * a) / det))
+    }
+
     /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` 0, v fixed)
     /// with the derivatives (k, 0), or the v line (`axis` 1, u fixed) with (0, k).
     ///
@@ -149,6 +166,13 @@ pub struct FundamentalForms {
 }
 
 impl FundamentalForms {
+    /// The second fundamental form as a bilinear form of two directions in the parameter plane: l·a_u·b_u +
+    /// m·(a_u·b_v + a_v·b_u) + n·a_v·b_v. Of one direction with itself, the change of the height above the tangent
+    /// plane along it, to second order.
+    pub fn second(&self, a: Vec2, b: Vec2) -> f64 {
+        self.l * a.x * b.x + self.m * (a.x * b.y + a.y * b.x) + self.n * a.y * b.y
+    }
+
     /// The normal curvature in the direction (du, dv): (l du² + 2 m du dv + n dv²) / (e du² + 2 f du dv + g dv²),
     /// positive where the surface bends towards the normal.
     ///
@@ -358,6 +382,25 @@ mod tests {
         assert_eq!((forms.e, forms.f, forms.g), (4.0, 0.0, 4.0));
         assert_eq!(forms.normal_curvature(Vec2::new(1.0, 0.0)), -0.5);
         assert_eq!(forms.normal_curvature(Vec2::new(1.0, 1.0)), -0.5);
+        assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0)), forms.l);
+        assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), forms.m);
+    }
+
+    #[test]
+    fn the_parameters_of_a_tangent_vector_reproduce_it() {
+        let mut d = SurfaceDerivatives::new(1);
+        d.set(1, 0, Vec3::new(2.0, 0.0, 0.0));
+        d.set(0, 1, Vec3::new(1.0, 3.0, 0.0));
+        let w = Vec3::new(4.0, 6.0, 0.0);
+        let uv = d.parameters_of(w).expect("a regular tangent plane");
+        assert!((d.at(1, 0) * uv.x + d.at(0, 1) * uv.y - w).length() < 1e-14);
+        // A vector off the tangent plane: its projection.
+        let off = d.parameters_of(w + Vec3::Z * 5.0).expect("a regular tangent plane");
+        assert!((off - uv).length() < 1e-14);
+        let mut flat = SurfaceDerivatives::new(1);
+        flat.set(1, 0, Vec3::X);
+        flat.set(0, 1, Vec3::X * 2.0);
+        assert_eq!(flat.parameters_of(w), None);
     }
 
     #[test]

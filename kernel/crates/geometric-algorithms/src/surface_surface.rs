@@ -15,12 +15,12 @@
 //! - **Two planes** meet in a line along n_a × n_b, or lie on each other where they are parallel and their distance is
 //!   within the tolerance.
 //!
-//! Every other position of these surfaces, and every pair with a cone, a sphere or a torus, needs a curve traced as the
-//! intersection of the surfaces, or a curve fitted in a parameter plane (a plane cuts a cylinder obliquely in an
-//! ellipse, which is a wave in (u, v)); the geometry has neither yet, and the intersection fails with
-//! [`IntersectionError::Unsupported`].
+//! Every other position of these surfaces, and every pair with a cone, a sphere or a torus, is traced (see the
+//! intersection without a closed form): its branches are intersection curves. A plane that cuts a cylinder obliquely
+//! is among them; its ellipse would be a closed form only with a curve fitted in the parameter plane of the cylinder,
+//! a wave in (u, v), and tracing gives that curve with the same accuracy.
 //!
-//! The branches of the closed forms are then assembled with the hints: a branch that runs along a known branch is
+//! The branches of the closed forms or of tracing are then assembled with the hints: a branch that runs along a known branch is
 //! replaced by it over that piece; every branch is split at every point of `through` it passes within the tolerance,
 //! and ends at a hint point near its end or else at a point `Boundary` where it leaves the search region. Pieces not
 //! longer than the tolerance fall away. Every hint point is in the result: `Junction` where branches meet, `Touching`
@@ -29,14 +29,15 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval, Plane,
-    Surface, SurfaceEval, representative_from,
+    AnalyticSurface, Circle, Curve, CurveEval, DomainLimit, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval,
+    Plane, Surface, SurfaceEval, representative_from,
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 
 use crate::create::{along, lies_in_plane, on_plane};
 use crate::curve_distance::{is_longer_than, project};
 use crate::surface_distance;
+use crate::surface_traced::traced;
 use crate::{
     BranchEnds, CoincidentRegion, Contact, GeometricAlgorithmsCurve, Hints, IntersectionBranch, IntersectionError,
     IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection,
@@ -55,28 +56,76 @@ pub(crate) fn intersect(
         !region.uv_a.is_empty() && !region.uv_b.is_empty() && region.space.is_finite() && !region.space.is_empty(),
         "a search region has parameter ranges and a finite range in space, got {region:?}"
     );
-    let geometry = closed_form(a, b, region, tol)?;
+    let geometry = match closed_form(a, b, region, tol) {
+        Ok(geometry) => geometry,
+        Err(Unclosed::Traced) => traced(a, b, region, hints, tol)?,
+        Err(Unclosed::Failed(e)) => return Err(e),
+    };
     Ok(assemble(a, b, region, hints, tol, geometry))
 }
 
-/// A branch of a closed form before the hints: the curve with both curves in the parameter planes over its range,
-/// `closed` if it runs over a whole period without ends.
-#[derive(Clone, Debug)]
-struct Raw {
-    curve: Curve,
-    pcurve_a: PCurve,
-    pcurve_b: PCurve,
-    t0: f64,
-    t1: f64,
-    closed: bool,
-    contact: Contact,
+/// Why a closed form gives no result.
+enum Unclosed {
+    /// No closed form applies to the position of the surfaces: the pair is traced.
+    Traced,
+    /// The closed form failed.
+    Failed(IntersectionError),
 }
 
-/// The result of a closed form: its branches and the regions where the surfaces lie on each other.
+impl From<IntersectionError> for Unclosed {
+    fn from(e: IntersectionError) -> Unclosed {
+        Unclosed::Failed(e)
+    }
+}
+
+/// A branch before the hints: the curve with both curves in the parameter planes over its range, `closed` if it runs
+/// over a whole period without ends; at each end the reason of a surface whose range ends there, and the largest
+/// deviation of the curves from each other.
+#[derive(Clone, Debug)]
+pub(crate) struct Raw {
+    pub(crate) curve: Curve,
+    pub(crate) pcurve_a: PCurve,
+    pub(crate) pcurve_b: PCurve,
+    pub(crate) t0: f64,
+    pub(crate) t1: f64,
+    pub(crate) closed: bool,
+    pub(crate) contact: Contact,
+    pub(crate) limits: [Option<DomainLimit>; 2],
+    pub(crate) deviation: f64,
+}
+
+impl Raw {
+    /// A branch of a closed form: exact, so its deviation is the linear resolution, and its ends lie where the region
+    /// ends.
+    fn exact(
+        curve: Curve,
+        pcurve_a: PCurve,
+        pcurve_b: PCurve,
+        (t0, t1): (f64, f64),
+        closed: bool,
+        contact: Contact,
+    ) -> Raw {
+        Raw {
+            curve,
+            pcurve_a,
+            pcurve_b,
+            t0,
+            t1,
+            closed,
+            contact,
+            limits: [None, None],
+            deviation: LINEAR_RESOLUTION,
+        }
+    }
+}
+
+/// The result of a closed form or of tracing: its branches, the regions where the surfaces lie on each other, and
+/// the isolated points where they touch.
 #[derive(Clone, Debug, Default)]
-struct Geometry {
-    branches: Vec<Raw>,
-    regions: Vec<CoincidentRegion>,
+pub(crate) struct Geometry {
+    pub(crate) branches: Vec<Raw>,
+    pub(crate) regions: Vec<CoincidentRegion>,
+    pub(crate) points: Vec<IntersectionPoint>,
 }
 
 impl Geometry {
@@ -93,12 +142,21 @@ impl Geometry {
                 })
                 .collect(),
             regions: self.regions,
+            points: self
+                .points
+                .into_iter()
+                .map(|p| IntersectionPoint {
+                    uv_a: p.uv_b,
+                    uv_b: p.uv_a,
+                    ..p
+                })
+                .collect(),
         }
     }
 }
 
 /// The closed form of the pair, see the module.
-fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, IntersectionError> {
+fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     match (a, b) {
         (Surface::Plane(x), Surface::Plane(y)) => Ok(plane_plane(x, y, region, tol)),
         (Surface::Plane(_), Surface::Cylinder(_) | Surface::Extrusion(_))
@@ -118,7 +176,7 @@ fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Res
         | (
             Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_),
-        ) => Err(IntersectionError::Unsupported(region.space.center())),
+        ) => Err(Unclosed::Traced),
     }
 }
 
@@ -132,9 +190,8 @@ fn direction_of(surface: &Surface) -> Option<Vec3> {
 }
 
 /// A plane, a cylinder or an extrusion (a) against a cylinder or an extrusion (b) with the direction d: the family of
-/// the parallel direction if a runs along d, the common axis if a is a plane perpendicular to d, otherwise
-/// unsupported.
-fn straight(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, IntersectionError> {
+/// the parallel direction if a runs along d, the common axis if a is a plane perpendicular to d, otherwise traced.
+fn straight(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let d = direction_of(b).expect("b is a cylinder or an extrusion");
     let size = region.space.diagonal();
     let parallel = |u: Vec3| u.cross(d).length() * size <= tol;
@@ -146,7 +203,7 @@ fn straight(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result
             } else if parallel(n) {
                 across_plane(p, b, region, tol)
             } else {
-                Err(IntersectionError::Unsupported(region.space.center()))
+                Err(Unclosed::Traced)
             }
         }
         Surface::Cylinder(_) | Surface::Extrusion(_) => {
@@ -154,7 +211,7 @@ fn straight(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result
             if parallel(own) {
                 along_direction(a, b, d, region, tol)
             } else {
-                Err(IntersectionError::Unsupported(region.space.center()))
+                Err(Unclosed::Traced)
             }
         }
         Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
@@ -177,8 +234,8 @@ struct Section {
 /// section misses the region.
 ///
 /// # Errors
-/// [`IntersectionError::Unsupported`] for an extrusion whose profile does not lie in a plane perpendicular to its
-/// direction: its section would be the profile projected, a curve of another shape.
+/// [`Unclosed::Traced`] for an extrusion whose profile does not lie in a plane perpendicular to its direction: its
+/// section would be the profile projected, a curve of another shape.
 fn section(
     surface: &Surface,
     uv: Box2,
@@ -186,7 +243,7 @@ fn section(
     origin: Vec3,
     region: &SearchRegion,
     tol: f64,
-) -> Result<Option<Section>, IntersectionError> {
+) -> Result<Option<Section>, Unclosed> {
     let u_range = |period: Option<f64>| match period {
         Some(p) if !(uv.min.x.is_finite() && uv.max.x.is_finite()) => (0.0, p),
         _ => {
@@ -241,23 +298,19 @@ fn section(
 /// The profile of the extrusion moved along its direction into the plane through `origin` perpendicular to it.
 ///
 /// # Errors
-/// [`IntersectionError::Unsupported`] if the profile does not lie in a plane perpendicular to the direction (rule for
-/// directions over the search region).
-fn moved_profile(
-    e: &ExtrusionSurface,
-    origin: Vec3,
-    region: &SearchRegion,
-    tol: f64,
-) -> Result<Curve, IntersectionError> {
+/// [`Unclosed::Traced`] if the profile does not lie in a plane perpendicular to the direction (rule for directions
+/// over the search region).
+fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol: f64) -> Result<Curve, Unclosed> {
     let d = e.direction();
     let size = region.space.diagonal();
     let flat = match e.profile() {
         Curve::Line(l) => l.direction().dot(d).abs() * size <= tol,
         Curve::Circle(c) => c.frame().z().cross(d).length() * size <= tol,
         Curve::Ellipse(el) => el.frame().z().cross(d).length() * size <= tol,
+        Curve::Intersection(_) | Curve::Surface(_) => false,
     };
     if !flat {
-        return Err(IntersectionError::Unsupported(region.space.center()));
+        return Err(Unclosed::Traced);
     }
     let base = e.profile().eval(0.0);
     Ok(e.profile()
@@ -295,7 +348,9 @@ fn lift(surface: &Surface, s: f64, x: Vec3, d: Vec3) -> PCurve {
 fn line_range(x: Vec3, d: Vec3, pa: &PCurve, pb: &PCurve, region: &SearchRegion) -> Option<(f64, f64)> {
     let in_plane = |p: &PCurve, uv: Box2| match p {
         PCurve::Line2(l) => uv.clip_line(l.origin(), l.direction()),
-        PCurve::Circle2(_) | PCurve::Ellipse2(_) => unreachable!("a line along a straight surface is a line in (u, v)"),
+        PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Intersection(_) => {
+            unreachable!("a line along a straight surface is a line in (u, v)")
+        }
     };
     let range = clip(region.space.clip_line(x, d), in_plane(pa, region.uv_a));
     clip(range, in_plane(pb, region.uv_b))
@@ -304,13 +359,7 @@ fn line_range(x: Vec3, d: Vec3, pa: &PCurve, pb: &PCurve, region: &SearchRegion)
 /// Two straight surfaces along the direction d: their sections at the plane through the middle of the search space
 /// intersected as curves; every point a line along d over the range in which it lies in the region, every common
 /// piece a region with the orientation of the normals at its middle.
-fn along_direction(
-    a: &Surface,
-    b: &Surface,
-    d: Vec3,
-    region: &SearchRegion,
-    tol: f64,
-) -> Result<Geometry, IntersectionError> {
+fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let origin = region.space.center();
     let (Some(sa), Some(sb)) = (
         section(a, region.uv_a, d, origin, region, tol)?,
@@ -323,15 +372,10 @@ fn along_direction(
     for p in &x.points {
         let (pa, pb) = (lift(a, p.t, p.position, d), lift(b, p.s, p.position, d));
         if let Some((t0, t1)) = line_range(p.position, d, &pa, &pb, region) {
-            geometry.branches.push(Raw {
-                curve: Curve::Line(Line::new(p.position, d)),
-                pcurve_a: pa,
-                pcurve_b: pb,
-                t0,
-                t1,
-                closed: false,
-                contact: p.contact,
-            });
+            let line = Curve::Line(Line::new(p.position, d));
+            geometry
+                .branches
+                .push(Raw::exact(line, pa, pb, (t0, t1), false, p.contact));
         }
     }
     for o in &x.overlaps {
@@ -359,10 +403,10 @@ fn orientation(a: &Surface, b: &Surface, x: Vec3, region: &SearchRegion) -> Orie
 /// is a whole period). Nothing if the curve misses the space of the region.
 ///
 /// # Errors
-/// [`IntersectionError::Unsupported`] if the curve does not lie in the plane within the resolutions its exact curve
-/// in the parameter plane of the plane needs (the plane is tilted within the tolerance but beyond the angular
-/// resolution), or for an extrusion whose profile does not lie perpendicular to its direction.
-fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, IntersectionError> {
+/// [`Unclosed::Traced`] if the curve does not lie in the plane within the resolutions its exact curve in the parameter
+/// plane of the plane needs (the plane is tilted within the tolerance but beyond the angular resolution), or for an
+/// extrusion whose profile does not lie perpendicular to its direction.
+fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let n = plane.frame().z();
     let p0 = plane.frame().origin();
     let uv = region.uv_b;
@@ -385,7 +429,7 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
         }
     };
     if !lies_in_plane(&curve, plane) {
-        return Err(IntersectionError::Unsupported(region.space.center()));
+        return Err(Unclosed::Traced);
     }
     let (t0, t1, closed) = match period {
         Some(p) if !(uv.min.x.is_finite() && uv.max.x.is_finite()) || uv.max.x - uv.min.x >= p => {
@@ -403,18 +447,18 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
     if !curve.bounding_box(t0, t1).intersects(&region.space) {
         return Ok(Geometry::default());
     }
-    let raw = Raw {
-        pcurve_a: on_plane(&curve, plane),
-        pcurve_b: PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0))),
-        curve,
-        t0,
-        t1,
-        closed,
-        contact: Contact::Transversal,
-    };
+    let pcurve_a = on_plane(&curve, plane);
+    let pcurve_b = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
     Ok(Geometry {
-        branches: vec![raw],
-        regions: Vec::new(),
+        branches: vec![Raw::exact(
+            curve,
+            pcurve_a,
+            pcurve_b,
+            (t0, t1),
+            closed,
+            Contact::Transversal,
+        )],
+        ..Geometry::default()
     })
 }
 
@@ -434,8 +478,8 @@ fn plane_plane(a: &Plane, b: &Plane, region: &SearchRegion, tol: f64) -> Geometr
             Orientation::Opposite
         };
         return Geometry {
-            branches: Vec::new(),
             regions: vec![CoincidentRegion { orientation }],
+            ..Geometry::default()
         };
     }
     let d = c.normalized().expect("the planes are not parallel");
@@ -447,21 +491,14 @@ fn plane_plane(a: &Plane, b: &Plane, region: &SearchRegion, tol: f64) -> Geometr
     let Some((t0, t1)) = line_range(x, d, &pa, &pb, region) else {
         return Geometry::default();
     };
+    let line = Curve::Line(Line::new(x, d));
     Geometry {
-        branches: vec![Raw {
-            curve: Curve::Line(Line::new(x, d)),
-            pcurve_a: pa,
-            pcurve_b: pb,
-            t0,
-            t1,
-            closed: false,
-            contact: Contact::Transversal,
-        }],
-        regions: Vec::new(),
+        branches: vec![Raw::exact(line, pa, pb, (t0, t1), false, Contact::Transversal)],
+        ..Geometry::default()
     }
 }
 
-/// The branches and points of the result from the closed form and the hints, see the module.
+/// The branches and points of the result from the closed form or from tracing and the hints, see the module.
 fn assemble(
     a: &Surface,
     b: &Surface,
@@ -490,13 +527,20 @@ fn assemble(
         }
         branches.push(known.clone());
     }
+    points.extend(geometry.points);
     for raw in geometry.branches {
         let period = raw.curve.period().filter(|_| raw.closed);
         for (t0, t1, closed) in uncovered(&raw, &hints.known, period, tol) {
+            // The reasons at the ends hold only where the piece ends where the branch does.
+            let limits = [
+                raw.limits[0].filter(|_| t0 == raw.t0),
+                raw.limits[1].filter(|_| t1 == raw.t1),
+            ];
             let piece = Raw {
                 t0,
                 t1,
                 closed,
+                limits,
                 ..raw.clone()
             };
             split(&piece, &hints.through, &mut points, &mut branches, tol);
@@ -623,20 +667,26 @@ fn split(
     }
 }
 
-/// A new point `Boundary` at t of the piece; its index.
+/// A new point `Boundary` at t of the piece, with the reason of a surface where its range ends there; its index.
 fn boundary(piece: &Raw, t: f64, points: &mut Vec<IntersectionPoint>) -> usize {
+    let limit = if t == piece.t0 {
+        piece.limits[0]
+    } else if t == piece.t1 {
+        piece.limits[1]
+    } else {
+        None
+    };
     points.push(IntersectionPoint {
         position: piece.curve.eval(t),
         uv_a: piece.pcurve_a.eval(t),
         uv_b: piece.pcurve_b.eval(t),
-        kind: PointKind::Boundary,
+        kind: PointKind::Boundary(limit),
         hint: None,
     });
     points.len() - 1
 }
 
-/// The branch of the piece over [t0, t1] with `ends`; the closed forms are exact, so the deviation is the linear
-/// resolution.
+/// The branch of the piece over [t0, t1] with `ends`, with the deviation of the piece.
 fn branch(piece: &Raw, t0: f64, t1: f64, ends: BranchEnds) -> IntersectionBranch {
     IntersectionBranch {
         curve: piece.curve.clone(),
@@ -646,15 +696,16 @@ fn branch(piece: &Raw, t0: f64, t1: f64, ends: BranchEnds) -> IntersectionBranch
         t1,
         ends,
         contact: piece.contact,
-        deviation: LINEAR_RESOLUTION,
+        deviation: piece.deviation,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, Sphere};
+    use pm_geometry::{Cylinder, Ellipse, FIT_ACCURACY, Sphere};
     use pm_numerics::Box3;
 
     use super::*;
@@ -705,12 +756,18 @@ mod tests {
     /// Every branch: its curves in the parameter planes describe its curve on both surfaces; its ends are its points.
     fn consistent(a: &Surface, b: &Surface, x: &SurfaceIntersection) {
         for br in &x.branches {
+            // A closed form is exact up to rounding, a traced curve up to its fit.
+            let limit = if matches!(br.curve, Curve::Intersection(_)) {
+                2.0 * FIT_ACCURACY
+            } else {
+                1e-9
+            };
             for k in 0..=4 {
                 let t = br.t0 + (br.t1 - br.t0) * (k as f64 / 4.0);
                 let p = br.curve.eval(t);
                 let (ua, ub) = (br.pcurve_a.eval(t), br.pcurve_b.eval(t));
-                assert!(a.eval(ua.x, ua.y).dist(p) <= 1e-9, "on a at {t}: {br:?}");
-                assert!(b.eval(ub.x, ub.y).dist(p) <= 1e-9, "on b at {t}: {br:?}");
+                assert!(a.eval(ua.x, ua.y).dist(p) <= limit, "on a at {t}: {br:?}");
+                assert!(b.eval(ub.x, ub.y).dist(p) <= limit, "on b at {t}: {br:?}");
             }
             if let BranchEnds::Open(s, e) = br.ends {
                 assert!(x.points[s].position.dist(br.curve.eval(br.t0)) <= TOL);
@@ -726,7 +783,7 @@ mod tests {
         consistent(&a, &b, &x);
         assert_eq!(x.branches.len(), 1);
         assert_eq!(x.points.len(), 2);
-        assert!(x.points.iter().all(|p| p.kind == PointKind::Boundary));
+        assert!(x.points.iter().all(|p| p.kind == PointKind::Boundary(None)));
         let hints = Hints {
             through: vec![
                 Vec3::new(1.0, 2.0, 0.0),
@@ -810,11 +867,28 @@ mod tests {
         assert_eq!(x.branches.len(), 1);
         assert_eq!(x.branches[0].ends, BranchEnds::Open(0, 0));
         assert!((x.branches[0].t1 - x.branches[0].t0 - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_plane_oblique_to_a_cylinder_is_traced_as_a_closed_branch() {
+        // The ellipse with the half axes 2 and 2√2: no closed form for its curve on the cylinder, so traced.
+        let c = cylinder(Vec3::ZERO, 2.0);
+        let r = around(region(5.0), false, true);
         let oblique = plane(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0));
-        assert!(matches!(
-            c.intersect(&oblique, &r.swapped(), &Hints::default(), TOL),
-            Err(IntersectionError::Unsupported(_))
-        ));
+        let x = intersect(&oblique, &c, &r, &Hints::default());
+        consistent(&oblique, &c, &x);
+        assert_eq!(x.branches.len(), 1);
+        assert_eq!(x.branches[0].ends, BranchEnds::Closed);
+        assert!(matches!(x.branches[0].curve, Curve::Intersection(_)));
+        let br = &x.branches[0];
+        for k in 0..8 {
+            let p = br.curve.eval(br.t0 + (br.t1 - br.t0) * k as f64 / 8.0);
+            assert!((p.y + p.z).abs() < 2.0 * FIT_ACCURACY && (p.x * p.x + p.y * p.y - 4.0).abs() < 1e-5);
+        }
+        // The same intersection the other way round.
+        let y = intersect(&c, &oblique, &r.swapped(), &Hints::default());
+        consistent(&c, &oblique, &y);
+        assert_eq!(y.branches.len(), 1);
     }
 
     #[test]
@@ -880,16 +954,67 @@ mod tests {
     }
 
     #[test]
-    fn pairs_without_a_closed_form_are_unsupported() {
+    fn pairs_without_a_closed_form_are_traced() {
+        // A plane through the centre of a sphere: a great circle.
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
-        let r = region(5.0);
-        assert!(matches!(
-            plane(Vec3::ZERO, Vec3::Z).intersect(&sphere, &r, &Hints::default(), TOL),
-            Err(IntersectionError::Unsupported(_))
+        let mut r = region(5.0);
+        r.uv_b = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let flat = plane(Vec3::ZERO, Vec3::new(0.3, 0.0, 1.0));
+        let x = intersect(&flat, &sphere, &r, &Hints::default());
+        consistent(&flat, &sphere, &x);
+        assert_eq!(x.branches.len(), 1);
+        assert_eq!(x.branches[0].ends, BranchEnds::Closed);
+        assert!((x.branches[0].curve.eval(1.0).length() - 2.0).abs() < 2.0 * FIT_ACCURACY);
+    }
+
+    #[test]
+    fn crossed_cylinders_meet_in_branches_cut_at_the_parameter_ranges() {
+        // The cup and the tool of a part that did not build: radius 50 about z, radius 36 about x, 24.61 off in y;
+        // the tool reaches over x in [0, 10], so the loop of their intersection is cut at both ends of that range.
+        let cup = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 50.0));
+        let tool = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(0.0, -24.61, 0.0), Vec3::X, Vec3::Y).expect("not parallel"),
+            36.0,
         ));
+        let r = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -50.0), Vec2::new(TAU, 50.0)),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, 10.0)),
+            space: Box3::new(Vec3::new(-60.0, -61.0, -40.0), Vec3::new(60.0, 60.0, 40.0)),
+        };
+        let x = intersect(&cup, &tool, &r, &Hints::default());
+        consistent(&cup, &tool, &x);
+        assert_eq!(
+            x.branches.len(),
+            2,
+            "one piece of the loop above and one below the axis of the tool"
+        );
+        for br in &x.branches {
+            let BranchEnds::Open(s, e) = br.ends else {
+                panic!("the branches end where the tool ends");
+            };
+            for i in [s, e] {
+                assert_eq!(x.points[i].kind, PointKind::Boundary(None));
+                let v = x.points[i].uv_b.y;
+                assert!(
+                    v.abs() < FIT_ACCURACY || (v - 10.0).abs() < FIT_ACCURACY,
+                    "at an end of the tool, got {v}"
+                );
+            }
+            assert!(br.deviation <= LINEAR_RESOLUTION);
+        }
+        // The same the other way round, with the roles swapped.
+        let y = intersect(&tool, &cup, &r.swapped(), &Hints::default());
+        consistent(&tool, &cup, &y);
+        assert_eq!(y.branches.len(), 2);
+    }
+
+    #[test]
+    fn crossing_branches_are_unsupported() {
+        // Two cylinders of the same radius whose axes cross: two ellipses that cross where the cylinders touch.
         let crossing = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 1.0));
+        let r = around(region(5.0), true, true);
         assert!(matches!(
-            cylinder(Vec3::ZERO, 1.0).intersect(&crossing, &around(r, true, true), &Hints::default(), TOL),
+            cylinder(Vec3::ZERO, 1.0).intersect(&crossing, &r, &Hints::default(), TOL),
             Err(IntersectionError::Unsupported(_))
         ));
     }

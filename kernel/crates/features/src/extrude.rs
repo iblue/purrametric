@@ -7,7 +7,6 @@
 //! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
 //! become Cut 1.
 
-use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
@@ -494,10 +493,7 @@ fn boolean(
                     CandidatePair::EdgeFace(e, f) => vec![edge(e), face(f)],
                     CandidatePair::FaceFace(a, b) => vec![face(a), face(b)],
                 };
-                let near = match *why {
-                    IntersectionError::NotConverged(p) | IntersectionError::Unsupported(p) => p,
-                };
-                (objects, Some(near))
+                (objects, Some(why.near()))
             }
         };
         FeatureError::Operation(OperationFailure {

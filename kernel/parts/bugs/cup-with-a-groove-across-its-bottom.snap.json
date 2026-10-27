@@ -1,0 +1,93 @@
+{
+  "test": "bugs/cup-with-a-groove-across-its-bottom",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "18ae1df33473d224",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 16,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 132231.99789849453,
+      "area": 42982.85458246151,
+      "centroid": [
+        -0.22680134026358068,
+        -16.276852684368592,
+        -2.0754331728924929e-16
+      ],
+      "min": [
+        -50.00000000235671,
+        -50.0,
+        -50.00000000235671
+      ],
+      "max": [
+        50.00000000235671,
+        0.0,
+        50.00000000235671
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Offset 1 · Projected(Sketch 1 / Circle 1) Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Offset 1 · Projected(Sketch 1 / Circle 1))",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Rank 1›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Rank 2›",
+        "Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1942,
+        "LeafCopies": 3,
+        "Projections": 818,
+        "SurfaceEvaluations": 663
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 2804,
+        "LeafCopies": 5,
+        "Projections": 1846,
+        "RootSteps": 1160,
+        "SurfaceEvaluations": 2208
+      }
+    }
+  ]
+}

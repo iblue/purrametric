@@ -11,7 +11,7 @@ use crate::domain::CurveDomain;
 use crate::eval::PCurveEval;
 use crate::frame::Frame2;
 use crate::pcurve::PCurve;
-use crate::periodic::angle_spans;
+use crate::periodic::{angle_span_at, angle_spans};
 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y; clockwise for
 /// a mirrored frame. Periodic with 2π.
@@ -92,6 +92,11 @@ impl PCurveEval for Ellipse2 {
     /// Quarters of the period.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         angle_spans(t0, t1)
+    }
+
+    /// A quarter period.
+    fn span_at(&self, t: f64) -> (f64, f64) {
+        angle_span_at(t)
     }
 
     fn shifted(&self, d: Vec2) -> PCurve {
