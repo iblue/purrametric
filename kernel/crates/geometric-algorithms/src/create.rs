@@ -8,10 +8,10 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Curve, CurveEval, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, Line,
-    Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
+    AnalyticSurface, Circle, Circle2, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2,
+    Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Surface, SurfaceCurve, SurfaceEval,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
 
 use crate::IntersectionError;
 
@@ -367,6 +367,39 @@ pub(crate) fn pcurve_on(
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
 }
 
+/// The curve of `curve` in the parameter plane of `cylinder`, exactly, where it is an oblique plane section of the
+/// cylinder: an ellipse c + cos t · A + sin t · B whose projection along the axis is the circle of the cylinder, run
+/// once at the angular speed one. With A′, B′ the projections of A and B onto the cross section (A′ = r · (cos φ,
+/// sin φ), B′ = σ · r · (−sin φ, cos φ) with σ = ±1 the sense of the turn), the point lies at the angle u = φ + σ·t and
+/// the height v = (c − o) · z + cos t · (A · z) + sin t · (B · z): a [`Sinusoid2`]. Empty for every other curve, and
+/// where the centre lies off the axis or the projection off the circle by more than the linear resolution (then the
+/// curve is fitted).
+pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> {
+    let Curve::Ellipse(ellipse) = curve else {
+        return None;
+    };
+    let (f, e) = (cylinder.frame(), ellipse.frame());
+    let r = cylinder.radius();
+    let (a, b) = (e.x() * ellipse.major(), e.y() * ellipse.minor());
+    let across = |v: Vec3| Vec2::new(v.dot(f.x()), v.dot(f.y()));
+    let (centre, a2, b2) = (across(e.origin() - f.origin()), across(a), across(b));
+    let sense = a2.cross(b2).signum();
+    let phi = atan2(a2.y, a2.x);
+    let (sin, cos) = sin_cos(phi);
+    let expected_b = Vec2::new(-sin, cos) * (sense * r);
+    let off = centre.length() + (a2.length() - r).abs() + (b2 - expected_b).length();
+    if sense == 0.0 || off > LINEAR_RESOLUTION {
+        return None;
+    }
+    let height = (e.origin() - f.origin()).dot(f.z());
+    Some(PCurve::Sinusoid2(Sinusoid2::new(
+        Vec2::new(phi, height),
+        sense,
+        a.dot(f.z()),
+        b.dot(f.z()),
+    )))
+}
+
 /// The frame in space of a frame in the plane of `plane`: the axes mapped by the plane, z = x × y (right-handed, so
 /// a clockwise curve in the plane gets the axis against the normal of the plane).
 fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
@@ -375,12 +408,12 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
     Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve has no analytic image: it becomes a
-/// curve on the plane.
+/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve and a sinusoid have no analytic
+/// image: they become curves on the plane.
 ///
 /// Deviation: a curve on a surface is never on a plane where the image folds to an analytic curve, as the curves of
-/// the types that fold do; a side of an intersection curve does not fold, so its curve on the plane is exact where no
-/// analytic one is.
+/// the types that fold do; a side of an intersection curve and a sinusoid do not fold, so their curves on the plane
+/// are exact where no analytic one is.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
         PCurve::Line2(line) => {
@@ -408,7 +441,9 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
             .expect("the image of a regular curve in the plane is regular");
             Curve::Nurbs(Arc::new(image))
         }
-        PCurve::Intersection(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
+        PCurve::Sinusoid2(_) | PCurve::Intersection(_) => {
+            Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
+        }
     }
 }
 
@@ -587,6 +622,42 @@ mod tests {
         follows(&ellipse, &cylinder, &closed, -1.0, 9.0);
         let (open, _) = ellipse.pcurve_on(&cylinder, 0.5, 2.0, false).expect("a smooth curve");
         follows(&ellipse, &cylinder, &open, 0.5, 2.0);
+    }
+
+    #[test]
+    fn an_oblique_section_of_a_cylinder_is_a_sinusoid_on_it_as_the_fit() {
+        // Oblique planes through a tilted cylinder of radius 2, in both senses of the ellipse: the exact curve in the
+        // parameter plane gives the points of the ellipse and the (u, v) of the fit up to whole turns in u.
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.1, 1.0), Vec3::X).expect("not parallel");
+        let cylinder = Cylinder::new(f, 2.0);
+        let surface = Surface::Cylinder(cylinder);
+        for (tilt, flip) in [(0.4, false), (-1.1, true), (0.9, true)] {
+            let (s, c) = pm_numerics::sin_cos(tilt);
+            let normal = f.z() * c + f.x() * s;
+            let plane = Plane::new(Frame::new(f.origin() + f.z() * 0.7, normal, f.y()).expect("not parallel"));
+            let minor = f.z().cross(normal).normalized().expect("oblique");
+            let major = normal.cross(minor);
+            let centre = f.origin() + f.z() * ((plane.frame().origin() - f.origin()).dot(normal) / c);
+            let y = if flip { -minor } else { minor };
+            let frame = Frame::from_axes(centre, major, y, major.cross(y));
+            let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 / c.abs(), 2.0));
+            let exact = on_cylinder(&ellipse, &cylinder).expect("an oblique section");
+            assert!(matches!(exact, PCurve::Sinusoid2(_)));
+            let (fitted, _) = ellipse.pcurve_on(&surface, 0.0, TAU, true).expect("a smooth curve");
+            for i in 0..=50 {
+                let t = TAU * i as f64 / 50.0;
+                let uv = exact.eval(t);
+                assert!(surface.eval(uv.x, uv.y).dist(ellipse.eval(t)) < 1e-12, "at {t}");
+                let d = uv - fitted.eval(t);
+                let turns = (d.x / TAU).round();
+                assert!((d.x - turns * TAU).abs() < 1e-5 && d.y.abs() < 1e-5, "at {t}: {d:?}");
+            }
+        }
+        // Off the axis, and no ellipse: no exact curve.
+        let off = Frame::from_axes(f.origin() + f.x() * 0.01, f.x(), f.y(), f.z());
+        assert!(on_cylinder(&Curve::Ellipse(Ellipse::new(off, 2.5, 2.0)), &cylinder).is_none());
+        let circle = Curve::Circle(Circle::new(f, 2.0));
+        assert!(on_cylinder(&circle, &cylinder).is_none());
     }
 
     #[test]

@@ -640,7 +640,7 @@ impl Pair<'_> {
 /// the tolerance is a run (lo, hi), its ends refined to where the distance reaches the tolerance, or the end of the
 /// range.
 ///
-/// Only the spans of `a` whose box, widened by the tolerance, meets the box of `b` are scanned, each group of such
+/// Only the spans of `a` whose box, widened by the tolerance, meets `b` are scanned ([`Reach`]), each group of such
 /// spans in a row for itself: a point of `a` within the tolerance of `b` lies in such a span, and so does every run,
 /// because between two groups `a` lies farther from `b` than the tolerance. A long curve that comes near the other
 /// only in a few spans so costs the start values of those.
@@ -659,19 +659,45 @@ fn scan(
     let onto = Onto::new(b, s0, s1);
     candidate(t0, separation(a, &onto, t0).s);
     candidate(t1, separation(a, &onto, t1).s);
-    for group in near_groups(a, (t0, t1), &b.bounding_box(s0, s1).expanded(tol), tol) {
+    for group in near_groups(a, (t0, t1), &Reach::of(b, (s0, s1)), tol) {
         scan_group(a, &onto, &group, (t0, t1), tol, &mut candidate, &mut run)?;
     }
     Ok(())
 }
 
+/// Where a curve over its range lies, for telling which spans of another come near it: a line as its segment, whose
+/// box would hold a whole face for a slanted one (a ray of a classification across a face), any other curve as its
+/// box.
+enum Reach {
+    Segment(Vec3, Vec3),
+    Box(Box3),
+}
+
+impl Reach {
+    /// Where `curve` over [t0, t1] lies.
+    fn of(curve: &Curve, (t0, t1): (f64, f64)) -> Reach {
+        match curve {
+            Curve::Line(line) => Reach::Segment(line.eval(t0), line.eval(t1)),
+            _ => Reach::Box(curve.bounding_box(t0, t1)),
+        }
+    }
+
+    /// True if `b` meets it.
+    fn meets(&self, b: &Box3) -> bool {
+        match self {
+            Reach::Segment(p, q) => b.intersects_segment(*p, *q),
+            Reach::Box(r) => b.intersects(r),
+        }
+    }
+}
+
 /// The groups of spans of `a` over [t0, t1] in a row whose boxes, widened by `tol`, meet `near`, each as the bounds of
 /// its spans.
-fn near_groups(a: &Curve, (t0, t1): (f64, f64), near: &Box3, tol: f64) -> Vec<Vec<f64>> {
+fn near_groups(a: &Curve, (t0, t1): (f64, f64), near: &Reach, tol: f64) -> Vec<Vec<f64>> {
     let mut groups = Vec::new();
     let mut group: Vec<f64> = Vec::new();
     for w in a.spans(t0, t1).windows(2) {
-        if a.bounding_box(w[0], w[1]).expanded(tol).intersects(near) {
+        if near.meets(&a.bounding_box(w[0], w[1]).expanded(tol)) {
             if group.is_empty() {
                 group.push(w[0]);
             }
@@ -688,10 +714,12 @@ fn near_groups(a: &Curve, (t0, t1): (f64, f64), near: &Box3, tol: f64) -> Vec<Ve
 
 /// The candidates of the line `line` over [t0, t1] against the curve `b` over [s0, s1] in a common plane with the unit
 /// normal `normal` (see the module): with g(s) = m · (B(s) − o) the signed distance of `b` from the line (m the unit
-/// normal of the line in the plane, o its origin), every root of g between start values of `b` where g changes sign,
-/// every extremum of g within the tolerance between start values where g′ changes sign, every start value where g or
-/// g′ vanishes, and the ends of `b`, each with its foot on the line. Only the groups of spans of `b` near the line are
-/// scanned, as in [`scan`].
+/// normal of the line in the plane, o its origin), every extremum of g within the tolerance between start values of
+/// `b` where g′ changes sign, every root of g where it changes sign over a monotone piece between start values (the
+/// interval between two, split at such an extremum), every start value where g or g′ vanishes, and the ends of `b`,
+/// each with its foot on the line. Split at the extremum, a root on a start value does not hide a second root in the
+/// interval beside it, as where a line runs through the vertex of a sinusoid and crosses it again. Only the groups of
+/// spans of `b` near the line are scanned, as in [`scan`].
 ///
 /// The ends of the line need no candidates of their own: where `b` comes within the tolerance of an end, it crosses
 /// or touches the line or its extension there (a root or an extremum of g), or ends there.
@@ -719,7 +747,7 @@ fn line_scan(
     for s in [s0, s1] {
         candidate(foot(s), s);
     }
-    let segment = Box3::from_points([line.eval(t0), line.eval(t1)]).expanded(tol);
+    let segment = Reach::Segment(line.eval(t0), line.eval(t1));
     for group in near_groups(b, (s0, s1), &segment, tol) {
         let ss = distance_samples(&group);
         let gs: Vec<[f64; 3]> = ss.iter().map(|&s| signed(s)).collect();
@@ -731,21 +759,10 @@ fn line_scan(
             let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
                 continue;
             };
-            if (g < 0.0) != (h < 0.0) && g != 0.0 && h != 0.0 {
-                let s = Roots::find_in(
-                    |x| {
-                        let [v, d, _] = signed(x);
-                        (v, d)
-                    },
-                    ss[i],
-                    ss[i + 1],
-                    0.0,
-                )
-                .map_err(|_| failed(ss[i]))?;
-                candidate(foot(s), s);
-            }
+            // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
+            let mut pieces = [(ss[i], g), (ss[i + 1], h), (ss[i + 1], h)];
             if (slope < 0.0) != (next_slope < 0.0) && slope != 0.0 && next_slope != 0.0 {
-                let s = Roots::find_in(
+                let m = Roots::find_in(
                     |x| {
                         let [_, d, dd] = signed(x);
                         (d, dd)
@@ -755,7 +772,25 @@ fn line_scan(
                     0.0,
                 )
                 .map_err(|_| failed(ss[i]))?;
-                if signed(s)[0].abs() <= tol {
+                let at = signed(m)[0];
+                if at.abs() <= tol {
+                    candidate(foot(m), m);
+                }
+                pieces[1] = (m, at);
+            }
+            for w in pieces.windows(2) {
+                let ((x, gx), (y, gy)) = (w[0], w[1]);
+                if x < y && (gx < 0.0) != (gy < 0.0) && gx != 0.0 && gy != 0.0 {
+                    let s = Roots::find_in(
+                        |x| {
+                            let [v, d, _] = signed(x);
+                            (v, d)
+                        },
+                        x,
+                        y,
+                        0.0,
+                    )
+                    .map_err(|_| failed(x))?;
                     candidate(foot(s), s);
                 }
             }
@@ -830,7 +865,7 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
 
     use pm_geometry::{Ellipse, Frame};
-    use pm_numerics::LINEAR_RESOLUTION;
+    use pm_numerics::{LINEAR_RESOLUTION, acos};
 
     use super::*;
 
@@ -1111,6 +1146,23 @@ mod tests {
         assert_eq!(agree_in_plane(&along(2.5), &e, (0.0, 51.0), full).points.len(), 1);
         let oblique = line(at(-5.0, -3.0), dir(3.0, 2.0));
         assert_eq!(agree_in_plane(&oblique, &e, (0.0, 12.0), (0.1, 4.0)).points.len(), 1);
+    }
+
+    #[test]
+    fn in_their_plane_a_line_through_a_start_value_finds_the_crossing_beside_it() {
+        // The line runs exactly through the point of the ellipse at t = 0, a start value, and crosses it again at t ≈
+        // 0.11, before the next start value at π/16: the root on the start value does not hide the second one.
+        let e = ellipse(1.0, 2.0, 3.0, 1.0);
+        let steep = line(at(4.0, 2.0), dir(-1.0, 6.0));
+        let x = general_with(&steep, &e, (-1.0, 1.0), (-1.0, 1.0), Some(frame().z()));
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        for p in &x.points {
+            assert_eq!(p.contact, Contact::Transversal);
+            assert!(steep.eval(p.t).dist(e.eval(p.s)) <= TOL);
+        }
+        // The second crossing: (1 − d/3)² + 36 d² = 1 for the move d in x, so d = (2/3) / (1/9 + 36) and cos s = 1 − d/3.
+        let d = (2.0 / 3.0) / (1.0 / 9.0 + 36.0);
+        assert!((x.points[1].s - acos(1.0 - d / 3.0)).abs() < 1e-9, "{x:?}");
     }
 
     #[test]

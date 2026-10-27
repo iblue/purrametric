@@ -1,23 +1,25 @@
 //! Square root and the transcendental functions, from one portable implementation.
 //!
 //! IEEE 754 does not prescribe correctly rounded `sin`, `cos`, `atan2`, `exp`, `ln` or `pow`, and the math libraries
-//! of the platforms deliver different last bits. The kernel therefore takes them from `libm`, a pure software
-//! implementation, built without its default features: then it never substitutes instructions of the platform, and
-//! every function computes the same bits natively and in WebAssembly. It costs nothing extra, because these functions
-//! are software everywhere.
+//! of the platforms deliver different last bits. The kernel therefore takes them from `libm`, a software
+//! implementation that computes the same bits natively and in WebAssembly. It costs nothing extra, because these
+//! functions are software everywhere.
 //!
-//! `sqrt` comes from here too, although IEEE 754 prescribes it correctly rounded and common hardware complies: not
-//! every platform guarantees it, and this way all functions lie in one place. `libm`'s software square root is
-//! correctly rounded, so it yields the same bits as compliant hardware, and switching to hardware later changes no
-//! result. Where `libm` uses a fused multiply-add internally (in `cbrt`), it is its own software FMA, correctly
-//! rounded and therefore identical on every platform; the kernel's own code never fuses.
+//! `sqrt` comes from here too, although IEEE 754 prescribes it correctly rounded: this way all functions lie in one
+//! place. `libm` is built with its feature `arch`, which takes the instruction of the platform where its instruction
+//! set guarantees the correctly rounded result (x86-64 with SSE2, AArch64, WebAssembly) and its correctly rounded
+//! software elsewhere; both give the same bits. The software square root costs about three times the instruction, and a
+//! square root lies in every length and every projection. The feature substitutes instructions only for operations
+//! IEEE 754 prescribes exactly, so it changes no result of the other functions. Where `libm` uses a fused multiply-add
+//! internally (in `cbrt`), it is correctly rounded, by software or by the instruction, and therefore identical on
+//! every platform; the kernel's own code never fuses.
 //!
 //! The methods of `f64` for these functions are forbidden in the kernel by a lint; use these instead.
 
 /// Square root, correctly rounded. NaN for negative arguments.
 ///
 /// # Cost
-/// Software, a few nanoseconds.
+/// One instruction where the platform has a correctly rounded one, otherwise software, a few nanoseconds.
 #[inline]
 pub fn sqrt(x: f64) -> f64 {
     libm::sqrt(x)

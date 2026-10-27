@@ -79,15 +79,15 @@ fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
     ))
 }
 
-/// The lifts of a curve on a plane (exact) and on a curved surface (fitted).
+/// The lifts of a curve on a plane (exact) and on a curved surface (`curved`).
 ///
 /// # Errors
 /// [`Unclosed::Traced`] where the curve does not lie in the plane within the resolutions.
-fn on_plane_and_fitted(curve: &Curve, plane: &Plane) -> Result<[Lift; 2], Unclosed> {
+fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<[Lift; 2], Unclosed> {
     if !lies_in_plane(curve, plane) {
         return Err(Unclosed::Traced);
     }
-    Ok([Lift::Exact(on_plane(curve, plane)), Lift::Fitted])
+    Ok([Lift::Exact(on_plane(curve, plane)), curved])
 }
 
 /// A plane oblique to the axis of a cylinder: the ellipse, closed.
@@ -101,7 +101,7 @@ fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) 
         return Ok(None);
     };
     let curve = Curve::Ellipse(ellipse);
-    let [la, lb] = on_plane_and_fitted(&curve, plane)?;
+    let [la, lb] = on_plane_and(&curve, plane, Lift::on_cylinder(&curve, cylinder))?;
     let mut geometry = Geometry::default();
     if curve.bounding_box(0.0, TAU).intersects(&pair.region.space) {
         let lifted = Lifted {
@@ -252,7 +252,7 @@ fn plane_cone(
             return Ok(None);
         };
         let curve = Curve::Ellipse(ellipse);
-        let [la, lb] = on_plane_and_fitted(&curve, plane)?;
+        let [la, lb] = on_plane_and(&curve, plane, Lift::Fitted)?;
         if curve.bounding_box(0.0, TAU).intersects(&pair.region.space) {
             let lifted = Lifted {
                 curve: &curve,
@@ -444,7 +444,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
         let lifted = Lifted {
             curve: &curve,
             range: (0.0, TAU, true),
-            lifts: [&Lift::Fitted, &Lift::Fitted],
+            lifts: [&Lift::on_cylinder(&curve, x), &Lift::on_cylinder(&curve, y)],
             stops: &stops,
             contact: Contact::Transversal,
             // Equal radii and crossing axes within the tolerance: the curves lie on the second cylinder within the

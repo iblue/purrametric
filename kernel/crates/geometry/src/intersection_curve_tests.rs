@@ -1,4 +1,4 @@
-//! Tests of the intersection curve: tracing, the fit, the ends of a branch and the views on it (swapped, transformed,
+//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped, transformed,
 //! the curves in the parameter planes).
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -457,6 +457,58 @@ fn the_node_of_a_great_circle_has_its_tangent_and_curvature() {
         "{:?}",
         node.curvature
     );
+}
+
+#[test]
+fn the_node_has_the_second_derivatives_of_both_parameters() {
+    // A plane through the centre of a sphere of radius 3: on the plane (u, v) are the coordinates of the point, so
+    // d²(u, v)/dt² is the curvature vector −x / 9 in the plane; on the sphere the great circle is the equator, along
+    // which the longitude runs at the speed 1/3 and the latitude stays 0.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(frame)),
+        Surface::Sphere(Sphere::new(frame, 3.0)),
+        None,
+    );
+    let p = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
+    let node = pair.node(p, 0.0).expect("they cut across");
+    let expected = Vec2::new(p.position.x, p.position.y) * (-1.0 / 9.0);
+    assert!((node.accel_a - expected).length() < 1e-9, "{:?}", node.accel_a);
+    assert!(
+        node.rate_b.x.abs() > 0.3 && node.rate_b.y.abs() < 1e-9,
+        "{:?}",
+        node.rate_b
+    );
+    assert!(node.accel_b.length() < 1e-9, "{:?}", node.accel_b);
+}
+
+#[test]
+fn the_pieces_between_the_nodes_meet_the_circle_far_below_the_accuracy() {
+    // The great circle of radius 3: a quintic piece between two nodes θ apart deviates by about 3 · θ⁶ / 46080, a few
+    // 10⁻¹¹; the curve and both curves in the parameter planes lie on the circle also between the nodes.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(frame)),
+        Surface::Sphere(Sphere::new(frame, 3.0)),
+        Some(Side::A),
+    );
+    let start = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
+    let curve = IntersectionCurve::new(pair, start, true);
+    let period = curve.period().expect("a closed branch");
+    assert!((period - TAU * 3.0).abs() < 1e-6, "{period}");
+    assert!(curve.deviation(0.0, period) <= FIT_ACCURACY);
+    for i in 0..=997 {
+        let t = period * i as f64 / 997.0;
+        let p = curve.eval(t);
+        assert!((p.length() - 3.0).abs() < 1e-9 && p.z.abs() < 1e-12, "at {t}: {p:?}");
+        let on_plane = curve.uv(Side::A, t);
+        assert!((on_plane.length() - 3.0).abs() < 1e-9, "at {t}: {on_plane:?}");
+        let on_sphere = curve.uv(Side::B, t);
+        assert!(
+            curve.surface(Side::B).eval(on_sphere.x, on_sphere.y).dist(p) < 1e-9,
+            "at {t}"
+        );
+    }
 }
 
 #[test]

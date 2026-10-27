@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn a_plane_oblique_to_a_cylinder_cuts_an_ellipse() {
-        // The ellipse with the half axes 2 and 2√2, exact; its curve on the cylinder, a wave in (u, v), fitted.
+        // The ellipse with the half axes 2 and 2√2, exact; its curve on the cylinder, a wave in (u, v), exact too.
         let c = cylinder(Vec3::ZERO, 2.0);
         let r = around(region(5.0), false, true);
         let oblique = plane(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0));
@@ -627,7 +627,7 @@ mod tests {
             panic!("an ellipse");
         };
         assert!((e.major() - 2.0 * std::f64::consts::SQRT_2).abs() < 1e-12 && (e.minor() - 2.0).abs() < 1e-12);
-        assert!(matches!(x.branches[0].pcurve_b, PCurve::Nurbs2(_)));
+        assert!(matches!(x.branches[0].pcurve_b, PCurve::Sinusoid2(_)));
         let br = &x.branches[0];
         for k in 0..8 {
             let p = br.curve.eval(br.t0 + (br.t1 - br.t0) * k as f64 / 8.0);

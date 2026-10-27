@@ -155,6 +155,14 @@ impl Box2 {
             max: Vec2::new(self.max.x + d, self.max.y + d),
         }
     }
+
+    /// The box moved by `d`. The empty box stays empty.
+    pub fn translated(&self, d: Vec2) -> Box2 {
+        Box2 {
+            min: self.min + d,
+            max: self.max + d,
+        }
+    }
 }
 
 /// An axis-aligned cuboid in space, e.g. a bounding box.
@@ -515,6 +523,15 @@ mod tests {
         assert!(plane.contains(Vec2::new(1e300, -1e300)));
         assert!(plane.intersects(&unit2()));
         assert_eq!(plane.expanded(1.0), plane);
+    }
+
+    #[test]
+    fn a_translated_box_holds_the_moved_points() {
+        let points = [Vec2::new(1.0, -2.0), Vec2::new(3.5, 0.25)];
+        let d = Vec2::new(-0.5, 4.0);
+        let moved = Box2::from_points(points).translated(d);
+        assert_eq!(moved, Box2::from_points(points.map(|p| p + d)));
+        assert!(Box2::empty().translated(d).is_empty());
     }
 
     #[test]

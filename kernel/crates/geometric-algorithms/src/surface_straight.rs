@@ -214,7 +214,11 @@ fn lift(surface: &Surface, s: f64, x: Vec3, d: Vec3) -> PCurve {
 pub(crate) fn line_range(x: Vec3, d: Vec3, pa: &PCurve, pb: &PCurve, region: &SearchRegion) -> Option<(f64, f64)> {
     let in_plane = |p: &PCurve, uv: Box2| match p {
         PCurve::Line2(l) => uv.clip_line(l.origin(), l.direction()),
-        PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Nurbs2(_) | PCurve::Intersection(_) => {
+        PCurve::Circle2(_)
+        | PCurve::Ellipse2(_)
+        | PCurve::Sinusoid2(_)
+        | PCurve::Nurbs2(_)
+        | PCurve::Intersection(_) => {
             unreachable!("a line along a straight surface is a line in (u, v)")
         }
     };

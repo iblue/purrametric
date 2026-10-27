@@ -1,5 +1,5 @@
 //! The branches of a curve of a closed form with its curves in the parameter planes of both surfaces: exact where the
-//! curve is a parameter line or lies in a plane, fitted otherwise; split at the points it shares with other branches
+//! curve is a parameter line, lies in a plane or is an oblique plane section of a cylinder, fitted otherwise; split at the points it shares with other branches
 //! (junctions) and at the poles it runs through; cut to the parameter ranges of the search region.
 //!
 //! Decision: the closed forms are cut at every bounded parameter range of the region, as tracing cuts its branches
@@ -10,7 +10,8 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Curve, CurveEval, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, representative_from,
+    Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, representative_from,
+    unroll,
 };
 use pm_numerics::{LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2};
 
@@ -24,6 +25,9 @@ use crate::{Contact, GeometricAlgorithmsCurve, SearchRegion};
 pub(crate) enum Lift {
     /// Exact, the same over every piece: a parameter line, or the curve on a plane.
     Exact(PCurve),
+    /// Exact and winding around a periodic surface (an oblique plane section of a cylinder): over each piece moved by
+    /// whole periods in u, so that its start lies nearest to u = 0, where a fitted curve starts too.
+    Wound(PCurve),
     /// A great circle of a sphere through both poles: two half meridians with exact curves, the first at the
     /// longitude φ (`.0`) with v = t − s (`.1`), the second at φ + π with v = π − (t − s), split at the poles.
     Meridian(f64, f64),
@@ -32,11 +36,22 @@ pub(crate) enum Lift {
 }
 
 impl Lift {
-    /// The exact curve over the piece around the parameter `middle`; empty where it is fitted. A half meridian is
-    /// chosen by the latitude of the middle, with its line moved by the whole turns the piece lies off.
-    fn exact(&self, middle: f64) -> Option<PCurve> {
+    /// The lift of `curve` onto `cylinder`: exact where it is an oblique plane section of it (see
+    /// [`crate::create::on_cylinder`]), fitted otherwise.
+    pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Lift {
+        crate::create::on_cylinder(curve, cylinder).map_or(Lift::Fitted, Lift::Wound)
+    }
+
+    /// The exact curve over the piece [p0, p1]; empty where it is fitted. A half meridian is chosen by the latitude
+    /// of the middle, with its line moved by the whole turns the piece lies off.
+    fn exact(&self, p0: f64, p1: f64) -> Option<PCurve> {
+        let middle = (p0 + p1) / 2.0;
         match self {
             Lift::Exact(p) => Some(p.clone()),
+            Lift::Wound(p) => {
+                let u = p.eval(p0).x;
+                Some(p.shifted(Vec2::new(unroll(u, 0.0, TAU) - u, 0.0)))
+            }
             Lift::Fitted => None,
             Lift::Meridian(phi, start) => {
                 let local = representative_from(middle - start, -FRAC_PI_2, TAU);
@@ -150,7 +165,7 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
     for (p0, p1, start, end) in pieces {
         let mut curves = Vec::with_capacity(2);
         for (lift, s) in [(lifts[0], a), (lifts[1], b)] {
-            curves.push(match lift.exact((p0 + p1) / 2.0) {
+            curves.push(match lift.exact(p0, p1) {
                 Some(c) => c,
                 None => curve.pcurve_on(s, p0, p1, whole)?.0,
             });

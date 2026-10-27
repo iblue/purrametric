@@ -6,6 +6,19 @@
 //! within the bound is it computed exactly as a sum of non-overlapping `f64` numbers (an expansion), whose sign is that
 //! of its largest component. Every operation is a correctly rounded basic operation of IEEE 754, without fused
 //! multiply-add, so the result is the same on every platform.
+//!
+//! The exact evaluation follows Shewchuk (Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric
+//! Predicates, 1997): expansions in increasing magnitude without zero components, summed by merging in linear time
+//! and multiplied by scaling one by each component of the other. They lie in buffers sized by the most components the
+//! formula can produce: a triangulation evaluates exactly whenever four points lie on a circle up to rounding (every
+//! sampled circle, the corners of every rectangle), so often that allocations and a quadratic sum would dominate it.
+//!
+//! Decision: the large buffers of the in-circle determinant (about 33 KB) are allocated once per thread and reused,
+//! the small ones lie on the stack. Rejected: all of them on the stack, whose zeroing on every exact evaluation took a
+//! fifth of a triangulation; a buffer passed by every caller of the predicate, which would carry an implementation
+//! detail through every triangulation; an allocation per evaluation.
+
+use std::cell::RefCell;
 
 use pm_numerics::Vec2;
 
@@ -25,11 +38,33 @@ const ORIENT_BOUND: f64 = (3.0 + 16.0 * EPSILON) * EPSILON;
 /// the absolute values. Follows from the error analysis of the formula.
 const INCIRCLE_BOUND: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
 
+/// The most components of the exact difference of two `f64`: the rounded difference and its error.
+const DIFFERENCE_PARTS: usize = 2;
+
+/// The most components of the product of two differences: two per product of components.
+const PRODUCT_PARTS: usize = 2 * DIFFERENCE_PARTS * DIFFERENCE_PARTS;
+
+/// The most components of a sum of two such products: the lift x² + y² and the cross product x₁y₂ − x₂y₁ of the
+/// in-circle determinant, and the orientation.
+const FORM_PARTS: usize = 2 * PRODUCT_PARTS;
+
+/// The most components of an expansion scaled by one `f64`: two per component, of a form at most.
+const SCALED_PARTS: usize = 2 * FORM_PARTS;
+
+/// The most components of a term of the in-circle determinant, a lift times a cross product.
+const TERM_PARTS: usize = 2 * FORM_PARTS * FORM_PARTS;
+
+/// The most components of the sum of two terms.
+const PAIR_PARTS: usize = 2 * TERM_PARTS;
+
+/// The most components of the in-circle determinant, the sum of three terms.
+const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
+
 /// The sign of the orientation of c against the line from a to b: positive if c lies left of a → b (a, b, c
 /// counterclockwise), negative if right, zero if the three are collinear. Exact.
 ///
 /// # Cost
-/// Two products and a comparison; near collinearity an exact evaluation with a few allocations.
+/// Two products and a comparison; near collinearity an exact evaluation without allocation.
 pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     let left = (a.x - c.x) * (b.y - c.y);
     let right = (a.y - c.y) * (b.x - c.x);
@@ -38,13 +73,14 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     if det > bound || -det > bound {
         return det.signum();
     }
-    let acx = two_diff(a.x, c.x);
-    let bcy = two_diff(b.y, c.y);
-    let acy = two_diff(a.y, c.y);
-    let bcx = two_diff(b.x, c.x);
-    let l = product(&acx, &bcy);
-    let r = product(&acy, &bcx);
-    sign(&sum(&l, &negate(&r)))
+    let mut form = Small::<FORM_PARTS>::new();
+    form.set_cross(
+        &two_diff(a.x, c.x),
+        &two_diff(a.y, c.y),
+        &two_diff(b.x, c.x),
+        &two_diff(b.y, c.y),
+    );
+    form.sign()
 }
 
 /// The sign of the in-circle determinant: positive if d lies inside the circle through a, b, c (counterclockwise),
@@ -54,7 +90,8 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
 /// a, b, c are counterclockwise (otherwise the sign is reversed).
 ///
 /// # Cost
-/// About twenty products and a comparison; near the circle an exact evaluation with allocations.
+/// About twenty products and a comparison; near the circle an exact evaluation, without allocation (the buffers of a
+/// thread are allocated on its first exact evaluation).
 pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
     let (adx, ady) = (a.x - d.x, a.y - d.y);
     let (bdx, bdy) = (b.x - d.x, b.y - d.y);
@@ -70,18 +107,53 @@ pub fn in_circle(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
     if det > bound || -det > bound {
         return det.signum();
     }
-    let ax = two_diff(a.x, d.x);
-    let ay = two_diff(a.y, d.y);
-    let bx = two_diff(b.x, d.x);
-    let by = two_diff(b.y, d.y);
-    let cx = two_diff(c.x, d.x);
-    let cy = two_diff(c.y, d.y);
-    let lift = |x: &[f64], y: &[f64]| sum(&product(x, x), &product(y, y));
-    let cross = |x1: &[f64], y1: &[f64], x2: &[f64], y2: &[f64]| sum(&product(x1, y2), &negate(&product(x2, y1)));
-    let ta = product(&lift(&ax, &ay), &cross(&bx, &by, &cx, &cy));
-    let tb = product(&lift(&bx, &by), &cross(&cx, &cy, &ax, &ay));
-    let tc = product(&lift(&cx, &cy), &cross(&ax, &ay, &bx, &by));
-    sign(&sum(&sum(&ta, &tb), &tc))
+    let (ax, ay) = (two_diff(a.x, d.x), two_diff(a.y, d.y));
+    let (bx, by) = (two_diff(b.x, d.x), two_diff(b.y, d.y));
+    let (cx, cy) = (two_diff(c.x, d.x), two_diff(c.y, d.y));
+    let (mut lift, mut cross) = (Small::<FORM_PARTS>::new(), Small::<FORM_PARTS>::new());
+    IN_CIRCLE_BUFFERS.with_borrow_mut(
+        |InCircleBuffers {
+             ta,
+             tb,
+             spare,
+             pair,
+             det,
+         }| {
+            lift.set_lift(&ax, &ay);
+            cross.set_cross(&bx, &by, &cx, &cy);
+            ta.set_product(lift.parts(), cross.parts(), spare);
+            lift.set_lift(&bx, &by);
+            cross.set_cross(&cx, &cy, &ax, &ay);
+            tb.set_product(lift.parts(), cross.parts(), spare);
+            pair.set_sum(ta.parts(), tb.parts());
+            lift.set_lift(&cx, &cy);
+            cross.set_cross(&ax, &ay, &bx, &by);
+            ta.set_product(lift.parts(), cross.parts(), spare);
+            det.set_sum(pair.parts(), ta.parts());
+            det.sign()
+        },
+    )
+}
+
+/// The large buffers of the exact in-circle determinant: two terms and the partial sums of a product, the sum of two
+/// terms and the determinant.
+struct InCircleBuffers {
+    ta: Large,
+    tb: Large,
+    spare: Large,
+    pair: Large,
+    det: Large,
+}
+
+thread_local! {
+    /// The buffers of the exact in-circle determinant of this thread, see the module.
+    static IN_CIRCLE_BUFFERS: RefCell<InCircleBuffers> = RefCell::new(InCircleBuffers {
+        ta: Large::with_capacity(TERM_PARTS),
+        tb: Large::with_capacity(TERM_PARTS),
+        spare: Large::with_capacity(TERM_PARTS),
+        pair: Large::with_capacity(PAIR_PARTS),
+        det: Large::with_capacity(DETERMINANT_PARTS),
+    });
 }
 
 /// a + b as a rounded sum and its exact error.
@@ -92,8 +164,15 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     (x, (a - av) + (b - bv))
 }
 
+/// a + b as a rounded sum and its exact error, where |a| ≥ |b| (or a is zero).
+fn fast_two_sum(a: f64, b: f64) -> (f64, f64) {
+    let x = a + b;
+    let bv = x - a;
+    (x, b - bv)
+}
+
 /// a − b exactly, as an expansion of two components, smaller first.
-fn two_diff(a: f64, b: f64) -> [f64; 2] {
+fn two_diff(a: f64, b: f64) -> [f64; DIFFERENCE_PARTS] {
     let x = a - b;
     let bv = a - x;
     let av = x + bv;
@@ -117,50 +196,174 @@ fn two_product(a: f64, b: f64) -> (f64, f64) {
     (x, alo * blo - err)
 }
 
-/// The exact sum of two expansions, without zero components.
-fn sum(e: &[f64], f: &[f64]) -> Vec<f64> {
-    let mut out: Vec<f64> = e.to_vec();
-    for &b in f {
-        let mut q = b;
-        let mut next = Vec::with_capacity(out.len() + 1);
-        for &x in &out {
-            let (s, err) = two_sum(q, x);
-            if err != 0.0 {
-                next.push(err);
+/// An expansion in a buffer `B` of fixed capacity: the exact value is the sum of its components.
+///
+/// Invariant: the first `len` entries of `parts` are non-overlapping and increase in magnitude, without zeros; an
+/// empty expansion is zero. Established by its setters.
+///
+/// # Cost
+/// 8 bytes per component of the capacity, set to zero once.
+struct Expansion<B> {
+    len: usize,
+    parts: B,
+}
+
+/// An expansion of at most N components on the stack.
+type Small<const N: usize> = Expansion<[f64; N]>;
+
+/// An expansion on the heap, for the large buffers that are reused.
+type Large = Expansion<Box<[f64]>>;
+
+impl<const N: usize> Small<N> {
+    /// Zero.
+    fn new() -> Small<N> {
+        Expansion {
+            len: 0,
+            parts: [0.0; N],
+        }
+    }
+}
+
+impl Large {
+    /// Zero, with room for `capacity` components.
+    fn with_capacity(capacity: usize) -> Large {
+        Expansion {
+            len: 0,
+            parts: vec![0.0; capacity].into_boxed_slice(),
+        }
+    }
+}
+
+impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
+    /// The components, smallest first.
+    fn parts(&self) -> &[f64] {
+        &self.parts.as_ref()[..self.len]
+    }
+
+    /// Appends a component unless it is zero.
+    ///
+    /// # Preconditions
+    /// Fewer components than the capacity; `x` is larger in magnitude than every component and does not overlap them.
+    fn push(&mut self, x: f64) {
+        if x != 0.0 {
+            let parts = self.parts.as_mut();
+            assert!(
+                self.len < parts.len(),
+                "an expansion exceeds its {} components",
+                parts.len()
+            );
+            parts[self.len] = x;
+            self.len += 1;
+        }
+    }
+
+    /// The sign of the value: that of the largest component.
+    fn sign(&self) -> f64 {
+        self.parts().last().map_or(0.0, |x| x.signum())
+    }
+
+    /// Sets it to the exact sum of `e` and `f`, merged by magnitude (Shewchuk's fast expansion sum with zero
+    /// elimination).
+    ///
+    /// # Preconditions
+    /// `e` and `f` are expansions (non-overlapping, increasing in magnitude) with together at most the capacity.
+    fn set_sum(&mut self, e: &[f64], f: &[f64]) {
+        self.len = 0;
+        let (mut i, mut j) = (0, 0);
+        // The next component in magnitude of either expansion.
+        let mut next = || {
+            let take_e = j == f.len() || (i < e.len() && (f[j] > e[i]) == (f[j] > -e[i]));
+            if take_e {
+                i += 1;
+                e[i - 1]
+            } else {
+                j += 1;
+                f[j - 1]
             }
-            q = s;
+        };
+        let total = e.len() + f.len();
+        if total == 0 {
+            return;
         }
-        if q != 0.0 {
-            next.push(q);
+        let mut q = next();
+        for k in 1..total {
+            let x = next();
+            let (sum, error) = if k == 1 { fast_two_sum(x, q) } else { two_sum(q, x) };
+            self.push(error);
+            q = sum;
         }
-        out = next;
+        self.push(q);
     }
-    out
-}
 
-/// The exact product of two expansions.
-fn product(e: &[f64], f: &[f64]) -> Vec<f64> {
-    let mut out = Vec::new();
-    for &b in f {
-        let mut scaled = Vec::with_capacity(2 * e.len());
-        for &x in e {
-            let (p, err) = two_product(x, b);
-            scaled.push(err);
-            scaled.push(p);
+    /// Sets it to `e` times `b` exactly (Shewchuk's scaling with zero elimination).
+    ///
+    /// # Preconditions
+    /// `e` is an expansion with at most half the capacity.
+    fn set_scaled(&mut self, e: &[f64], b: f64) {
+        self.len = 0;
+        let Some((&first, rest)) = e.split_first() else {
+            return;
+        };
+        let (mut q, error) = two_product(first, b);
+        self.push(error);
+        for &x in rest {
+            let (high, low) = two_product(x, b);
+            let (sum, error) = two_sum(q, low);
+            self.push(error);
+            let (next, error) = fast_two_sum(high, sum);
+            self.push(error);
+            q = next;
         }
-        out = sum(&out, &scaled);
+        self.push(q);
     }
-    out
-}
 
-/// The negated expansion.
-fn negate(e: &[f64]) -> Vec<f64> {
-    e.iter().map(|x| -x).collect()
-}
+    /// Sets it to the exact product of `e` and `f`: `e` scaled by each component of `f`, summed; `spare` holds the
+    /// partial sums.
+    ///
+    /// # Preconditions
+    /// `e` has at most [`FORM_PARTS`] components; 2 · |e| · |f| is at most the capacity of both.
+    fn set_product(&mut self, e: &[f64], f: &[f64], spare: &mut Expansion<B>) {
+        self.len = 0;
+        let mut scaled = Small::<SCALED_PARTS>::new();
+        for &b in f {
+            scaled.set_scaled(e, b);
+            spare.set_sum(self.parts(), scaled.parts());
+            self.len = spare.len;
+            self.parts.as_mut()[..spare.len].copy_from_slice(spare.parts());
+        }
+    }
 
-/// The sign of an expansion: that of its largest component, the last one that is not zero.
-fn sign(e: &[f64]) -> f64 {
-    e.iter().rev().find(|&&x| x != 0.0).map_or(0.0, |x| x.signum())
+    /// Sets it to x · y₂ − x₂ · y of four exact differences: the cross product of (x, y) and (x₂, y₂).
+    fn set_cross(&mut self, x: &[f64], y: &[f64], x2: &[f64], y2: &[f64]) {
+        let (mut l, mut r, mut spare) = (
+            Small::<PRODUCT_PARTS>::new(),
+            Small::<PRODUCT_PARTS>::new(),
+            Small::<PRODUCT_PARTS>::new(),
+        );
+        l.set_product(x, y2, &mut spare);
+        r.set_product(x2, y, &mut spare);
+        r.negate();
+        self.set_sum(l.parts(), r.parts());
+    }
+
+    /// Sets it to x² + y² of two differences.
+    fn set_lift(&mut self, x: &[f64], y: &[f64]) {
+        let (mut xx, mut yy, mut spare) = (
+            Small::<PRODUCT_PARTS>::new(),
+            Small::<PRODUCT_PARTS>::new(),
+            Small::<PRODUCT_PARTS>::new(),
+        );
+        xx.set_product(x, x, &mut spare);
+        yy.set_product(y, y, &mut spare);
+        self.set_sum(xx.parts(), yy.parts());
+    }
+
+    /// Negates every component.
+    fn negate(&mut self) {
+        for x in &mut self.parts.as_mut()[..self.len] {
+            *x = -*x;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -215,7 +418,49 @@ mod tests {
         let (p, e) = two_product(1.0 + EPSILON * 2.0, 1.0 + EPSILON * 2.0);
         assert_eq!(p, 1.0 + 4.0 * EPSILON);
         assert_eq!(e, 4.0 * EPSILON * EPSILON);
-        assert_eq!(sign(&sum(&[1e-30, 1.0], &[-1.0])), 1.0);
-        assert_eq!(sign(&[]), 0.0);
+        let mut e = Small::<4>::new();
+        e.set_sum(&[1e-30, 1.0], &[-1.0]);
+        assert_eq!(e.parts(), &[1e-30]);
+        assert_eq!(e.sign(), 1.0);
+        e.set_sum(&[], &[]);
+        assert_eq!(e.sign(), 0.0);
+        let mut scaled = Small::<4>::new();
+        scaled.set_scaled(&[1e-20, 1.0], 4.0);
+        assert_eq!(scaled.parts(), &[4e-20, 4.0]);
+        // 1e-20 · 3 is not an f64: its rounding error becomes a component of its own.
+        scaled.set_scaled(&[1e-20, 1.0], 3.0);
+        let (product, error) = two_product(1e-20, 3.0);
+        assert_eq!(scaled.parts(), &[error, product, 3.0]);
+        // (1 + 2⁻⁵²)² = 1 + 2⁻⁵¹ + 2⁻¹⁰⁴, exactly.
+        let one_up = 1.0 + 2.0 * EPSILON;
+        let (mut square, mut spare) = (Small::<8>::new(), Small::<8>::new());
+        square.set_product(&[one_up], &[one_up], &mut spare);
+        assert_eq!(square.parts(), &[4.0 * EPSILON * EPSILON, 1.0 + 4.0 * EPSILON]);
+    }
+
+    #[test]
+    fn in_circle_of_rounded_points_of_a_circle_is_consistent() {
+        // Points of a circle rounded to f64 lie on it only up to rounding, so every quadruple is evaluated exactly:
+        // the sign does not change under a cyclic turn of a, b, c and changes with their orientation.
+        use pm_numerics::sin_cos;
+        let points: Vec<Vec2> = (0..24)
+            .map(|k| {
+                let (s, c) = sin_cos(0.37 + std::f64::consts::TAU * k as f64 / 24.0);
+                Vec2::new(3.1 + 7.3 * c, -0.7 + 7.3 * s)
+            })
+            .collect();
+        let mut decided = 0;
+        for (i, &a) in points.iter().enumerate() {
+            let (b, c) = (points[(i + 5) % 24], points[(i + 11) % 24]);
+            for &d in &points {
+                let s = in_circle(a, b, c, d);
+                assert_eq!(in_circle(b, c, a, d), s);
+                assert_eq!(in_circle(b, a, c, d), -s);
+                if s != 0.0 {
+                    decided += 1;
+                }
+            }
+        }
+        assert!(decided > 0, "rounding moves some points off the circle");
     }
 }

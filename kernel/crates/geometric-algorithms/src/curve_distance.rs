@@ -213,8 +213,9 @@ fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Opti
 
 /// The foot of `point` on `curve` over [t0, t1] and its distance, by Newton from `start` alone with the ends as
 /// candidates: the projection onto a short piece of a curve near which the point is known to lie (e.g. between two
-/// nodes of the guide of an intersection), without the start values of every span. Where Newton does not converge,
-/// the general projection.
+/// nodes of the guide of an intersection), without the start values of every span. A start at an end from which the
+/// distance grows into the range is the foot: the point lies beyond that end, where Newton could not take a step.
+/// Where Newton does not converge, the general projection.
 ///
 /// # Preconditions
 /// t0 ≤ t1, finite; `start` lies in [t0, t1].
@@ -226,6 +227,16 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
         t0 <= start && start <= t1,
         "a projection starts in its range [{t0}, {t1}], got {start}"
     );
+    if start == t0 || start == t1 {
+        let d = curve.derivatives(start, 1);
+        // D′ = (C − p) · C′ of D = ½·distance²: at the start of the range it grows inwards where D′ ≥ 0, at the end
+        // where D′ ≤ 0.
+        let slope = (d.at(0) - point).dot(d.at(1));
+        let inwards = if start == t0 { slope } else { -slope };
+        if inwards >= 0.0 {
+            return (start, point.dist(d.at(0)));
+        }
+    }
     let Some(t) = newton_foot(curve, point, start, t0, t1) else {
         return project(curve, point, t0, t1);
     };
@@ -415,6 +426,33 @@ mod tests {
                 let (tg, dg) = project(&e, p, t0, t1);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(e.eval(t).dist(e.eval(tg)) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_from_an_end_is_the_projection() {
+        // Starts at either end of short pieces of an ellipse, with points beyond that end (the end is the foot),
+        // beyond the other end and beside the middle: the same as the general projection.
+        let e = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        for k in 0..12 {
+            let (t0, t1) = (TAU * k as f64 / 12.0, TAU * (k as f64 + 0.5) / 12.0);
+            let beyond = |t: f64, sign: f64| {
+                let d = e.derivatives(t, 1);
+                d.at(0) + d.at(1) * (sign * 0.3) + Vec3::new(0.01, -0.02, 0.005)
+            };
+            let near = [
+                beyond(t0, -1.0),
+                beyond(t1, 1.0),
+                e.eval((t0 + t1) / 2.0) + Vec3::new(0.01, 0.0, 0.02),
+            ];
+            for p in near {
+                for start in [t0, t1] {
+                    let (t, d) = project_from(&e, p, t0, t1, start);
+                    let (tg, dg) = project(&e, p, t0, t1);
+                    assert!((d - dg).abs() < 1e-9, "{p:?} from {start}: {d} against {dg}");
+                    assert!(e.eval(t).dist(e.eval(tg)) < 1e-6);
+                }
             }
         }
     }

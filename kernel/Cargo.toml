@@ -11,9 +11,10 @@ publish = false
 
 [workspace.dependencies]
 # Portable math for sqrt and the transcendental functions: the same software on every platform, so that results are
-# bit-identical natively and in WebAssembly. Without default features, so that no platform substitutes its own
-# instructions.
-libm = { version = "=0.2.16", default-features = false }
+# bit-identical natively and in WebAssembly. With the feature `arch` only, which substitutes instructions of the
+# platform for the operations IEEE 754 prescribes exactly (sqrt, fma, rint, floor, ceil, trunc, fabs) and nothing else:
+# they give the same bits as the software, sqrt several times faster.
+libm = { version = "=0.2.16", default-features = false, features = ["arch"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 # float_roundtrip: numbers are read back bit for bit (by default the last bit may differ), as snapshots and part files
 # need.

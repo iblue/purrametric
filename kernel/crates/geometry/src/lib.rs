@@ -72,6 +72,7 @@ mod nurbs_surface_tests;
 mod pcurve;
 mod periodic;
 mod plane;
+mod sinusoid2;
 mod sphere;
 mod surface;
 mod surface_curve;
@@ -115,6 +116,7 @@ pub use periodic::{
     representative_up_to, unroll,
 };
 pub use plane::Plane;
+pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
 pub use surface::{Implicit, Surface};
 pub use surface_curve::SurfaceCurve;
