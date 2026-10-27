@@ -89,13 +89,14 @@ export type ClientEvent =
 /** Receives the client's events. */
 export type ClientListener = (event: ClientEvent) => void;
 
-/** A request in the queue or running. */
+/** A request in the queue or running. Invariant: `settled` is set exactly when `done` was resolved or rejected. */
 interface Job {
   readonly id: number;
   readonly body: Revived<RequestBody>;
   readonly tag: string | null;
   readonly purpose: RequestPurpose;
   readonly done: Deferred<RequestOutcome>;
+  settled: boolean;
 }
 
 /** The requests whose successful reply means the part changed, so that it is autosaved afterwards. */
@@ -204,7 +205,8 @@ export class KernelClient {
    * `sessionLost` since they were received).
    *
    * # Errors
-   * Never rejects; every way a request can end is a `RequestOutcome`.
+   * Every way a request can end is a `RequestOutcome`. Rejects only with an exception thrown while its reply was
+   * handled, i.e. by the listener: a bug above the client, which must not pass for an unavailable kernel.
    */
   request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
     if (this.#incompatible) {
@@ -235,7 +237,7 @@ export class KernelClient {
     purpose: RequestPurpose,
     where: 'front' | 'back',
   ): Promise<RequestOutcome> {
-    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>() };
+    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>(), settled: false };
     this.#log.add({
       id: job.id,
       type: body.type,
@@ -276,13 +278,37 @@ export class KernelClient {
     const bytes = new TextEncoder().encode(JSON.stringify({ id: job.id, body: job.body }));
     this.#log.update(job.id, { status: 'running', sentAt: since, requestBytes: bytes.length });
     this.#emitLog();
+    // Only the exchange and the decoding are guarded: a transport that brings no reply and a reply that breaks the
+    // protocol are outcomes of the request. An exception thrown while the reply is handled (by the listener, which
+    // runs synchronously) is a bug above the client and must not pass for an unavailable kernel: it rejects the
+    // request, or, if the request was settled already, this pump.
+    let answer: { readonly reply: Revived<Reply> } | { readonly error: unknown };
     try {
       const envelope = await this.#transport.exchange(bytes);
       this.#log.update(job.id, { replyBytes: envelope.byteLength });
-      this.#receive(job, decodeEnvelope<Reply>(envelope));
+      answer = { reply: decodeEnvelope<Reply>(envelope) };
     } catch (error) {
-      this.#fail(job, error);
+      answer = { error };
     }
+    try {
+      if ('reply' in answer) {
+        this.#receive(job, answer.reply);
+      } else {
+        this.#fail(job, answer.error);
+      }
+    } catch (bug) {
+      if (job.settled) {
+        throw bug;
+      }
+      job.settled = true;
+      job.done.reject(bug instanceof Error ? bug : new Error(String(bug)));
+    } finally {
+      this.#next();
+    }
+  }
+
+  /** Ends the running job and starts the next one, so that the queue keeps running after a bug of the listener. */
+  #next(): void {
     this.#running = null;
     if (this.#queue.length === 0) {
       this.#listener({ type: 'busy', busy: null });
@@ -355,7 +381,12 @@ export class KernelClient {
     this.#settle(job, { kind: 'ok', body: { type: 'hello', version, build, basePlanes } }, 'ok', null);
   }
 
-  /** Handles an exchange that brought no reply. */
+  /**
+   * Handles an exchange that brought no reply, or a reply that is no valid envelope.
+   *
+   * # Errors
+   * Rethrows an error that is neither a `TransportError` nor an `EnvelopeError`: a bug of the transport.
+   */
   #fail(job: Job, error: unknown): void {
     if (error instanceof TransportError && error.failure !== 'unreachable') {
       this.#lose(job, error.failure === 'cancelled' ? 'cancelled' : 'crashed', error.detail);
@@ -370,11 +401,17 @@ export class KernelClient {
       }
       return;
     }
-    // A reply that is no valid envelope (EnvelopeError) breaks the protocol: a bug on one of the two sides.
-    this.#unavailable(job, error instanceof EnvelopeError ? error.message : String(error));
-    if (job.purpose === 'restore') {
-      this.#endRestore();
+    if (error instanceof EnvelopeError) {
+      // A reply that is no valid envelope breaks the protocol: a bug on one of the two sides, which no request of
+      // this client can repair.
+      this.#unavailable(job, error.message);
+      if (job.purpose === 'restore') {
+        this.#endRestore();
+      }
+      return;
     }
+    // A transport rejects only with a `TransportError`: anything else is a bug of the transport.
+    throw error;
   }
 
   /** The session died with the running job: everything queued belonged to it. */
@@ -435,6 +472,7 @@ export class KernelClient {
   #settle(job: Job, outcome: RequestOutcome, status: RequestStatus, detail: string | null): void {
     this.#log.update(job.id, { status, doneAt: this.#now(), detail });
     this.#emitLog();
+    job.settled = true;
     job.done.resolve(outcome);
   }
 

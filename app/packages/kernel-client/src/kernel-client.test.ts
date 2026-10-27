@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { AutosaveStorage } from './autosave';
 import { AUTOSAVE_TAG, type ClientEvent, KernelClient } from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport } from './testing';
+import type { Transport } from './transport';
 
 const EMPTY_PART: PartView = { features: [], rollback: 0, canUndo: false, canRedo: false };
 const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };
@@ -366,5 +367,46 @@ describe('KernelClient', () => {
       ['hello', 'ok', 'handshake'],
       ['redoSketch', 'ok', 'user'],
     ]);
+  });
+
+  it('rejects the request with a bug of the listener instead of reporting the kernel unavailable', async () => {
+    const names = [{ id: 7, body: { type: 'numbered' as const, owner: null, kind: 'Sketch', number: 1 } }];
+    const transport = new ScriptedTransport((request) =>
+      request.body.type === 'newPart' ? { kind: 'ok', body: PART_BODY, names } : answer(request),
+    );
+    const bug = new Error('a bug of the listener');
+    const events: ClientEvent[] = [];
+    const client = new KernelClient(
+      transport,
+      null,
+      (event) => {
+        if (event.type === 'names') {
+          throw bug;
+        }
+        events.push(event);
+      },
+      () => 0,
+    );
+    await client.connect();
+    await expect(client.request({ type: 'newPart' })).rejects.toBe(bug);
+    expect(events.some((event) => event.type === 'unreachable')).toBe(false);
+    // The queue keeps running after the bug.
+    expect((await client.request({ type: 'redoSketch' })).kind).toBe('ok');
+  });
+
+  it('reports a reply that is no valid envelope as unavailable', async () => {
+    const transport: Transport = {
+      exchange: () => Promise.resolve(new ArrayBuffer(1)),
+      renewSession: () => {},
+      dispose: () => {},
+    };
+    const client = new KernelClient(
+      transport,
+      null,
+      () => {},
+      () => 0,
+    );
+    expect((await client.connect()).kind).toBe('unavailable');
+    expect(client.log.at(-1)?.status).toBe('unavailable');
   });
 });
