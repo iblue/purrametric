@@ -1,8 +1,8 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
 // objects, the base planes, the debug values, and the extents derived from them for the camera.
-import type { BasePlane, BasePlaneView, DebugValue, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlane, BasePlaneView, ModelView, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
-import type { EmphasisSet, Vec3, ViewVisibility } from '../api';
+import type { EmphasisSet, ShownDebugValue, Vec3, ViewVisibility } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
@@ -82,7 +82,7 @@ export class Scene {
   }
 
   /** Replaces the debug values; an empty list hides them. */
-  setDebug(values: readonly Revived<DebugValue>[]): void {
+  setDebug(values: readonly ShownDebugValue[]): void {
     this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values);
   }
 

@@ -16,7 +16,7 @@ import type {
   ViewKind,
 } from '@purrametric/protocol';
 
-import type { Vec3 } from '../api';
+import type { DebugPlacement, ShownDebugValue, Vec3 } from '../api';
 import { cross, normalize, sub } from '../math/vec3';
 
 /** The names of a quadrilateral face's edges and vertices, in the order of its corners. */
@@ -130,13 +130,14 @@ export function basePlaneView(plane: BasePlane): BasePlaneView {
   return view;
 }
 
-/** A debug value of shapes, described by `description`, with the names of objects it gives. */
+/** A debug value of shapes, described by `description`, with the names of objects it gives, placed as `placement`. */
 export function debugValue(
   description: string,
   shapes: readonly Revived<DebugShape>[],
   names: Revived<DebugValue>['names'] = [],
-): Revived<DebugValue> {
-  return { description, shapes, names };
+  placement: DebugPlacement = 'free',
+): ShownDebugValue {
+  return { value: { description, shapes, names }, placement };
 }
 
 /** A debug shape of a planar quadrilateral (corners counterclockwise seen from its normal), drawing `object`. */

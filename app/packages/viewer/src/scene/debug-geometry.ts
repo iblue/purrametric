@@ -2,9 +2,9 @@
 // drawing and picking: per value its corner records and line segments for the GPU, and its meshes, polylines, points,
 // frames and arrows for picking and the overlay, each with the value and shape it comes from, and the box around all
 // of them.
-import type { DebugObject, DebugValue, FrameView, Revived } from '@purrametric/protocol';
+import type { DebugObject, FrameView, Revived } from '@purrametric/protocol';
 
-import type { Vec3 } from '../api';
+import type { DebugPlacement, ShownDebugValue, Vec3 } from '../api';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
 import { pointAt } from '../math/vec3';
@@ -49,16 +49,21 @@ export interface DebugArrow extends DebugSource {
 }
 
 /**
- * What the GPU draws of one debug value, in its colour: its triangles as corner records (see `expandCorners`, slot 0)
- * and its polylines as line segments (see `ViewGeometry.edgeSegments`, slot 0).
+ * What the GPU draws of one debug value, in its colour: its triangles as corner records (see `expandCorners`, slot 0),
+ * its polylines as line segments (see `ViewGeometry.edgeSegments`, slot 0) and, placed on the model, its points as
+ * segments without length, which the lines' shader draws as round dots hidden by the faces in front as lines are.
+ * A value on the model has no triangles to draw; one placed freely has no dots (the overlay draws its points).
  */
 export interface DebugLayer {
   /** The index of the value. */
   readonly value: number;
+  readonly placement: DebugPlacement;
   readonly corners: Float32Array<ArrayBuffer>;
   readonly cornerCount: number;
   readonly segments: Float32Array<ArrayBuffer>;
   readonly segmentCount: number;
+  readonly dots: Float32Array<ArrayBuffer>;
+  readonly dotCount: number;
 }
 
 /** The debug values, assembled. */
@@ -74,9 +79,16 @@ export interface DebugGeometry {
   readonly bounds: Bounds | null;
 }
 
-/** The layer of a value from its meshes and polylines. */
-function layerOf(value: number, meshes: readonly DebugMesh[], polylines: readonly DebugPolyline[]): DebugLayer {
-  const records = meshes.map((mesh) => expandCorners({ ...mesh, sideNormals: null }, `debug value ${value}`));
+/** The layer of a value from its meshes, polylines and points. */
+function layerOf(
+  value: number,
+  placement: DebugPlacement,
+  meshes: readonly DebugMesh[],
+  polylines: readonly DebugPolyline[],
+  points: readonly DebugPoint[],
+): DebugLayer {
+  const filled = placement === 'free' ? meshes : [];
+  const records = filled.map((mesh) => expandCorners({ ...mesh, sideNormals: null }, `debug value ${value}`));
   const cornerFloats = records.reduce((sum, r) => sum + r.length, 0);
   const corners = new Float32Array(cornerFloats);
   let offset = 0;
@@ -90,7 +102,22 @@ function layerOf(value: number, meshes: readonly DebugMesh[], polylines: readonl
   for (const polyline of polylines) {
     vertex = writeSegments(segments, vertex, polyline.points, 0);
   }
-  return { value, corners, cornerCount: cornerFloats / CORNER_STRIDE, segments, segmentCount: count };
+  const dotted = placement === 'onModel' ? points : [];
+  const dots = new Float32Array(dotted.length * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+  let dot = 0;
+  for (const { point } of dotted) {
+    dot = writeSegments(dots, dot, [...point, ...point], 0);
+  }
+  return {
+    value,
+    placement,
+    corners,
+    cornerCount: cornerFloats / CORNER_STRIDE,
+    segments,
+    segmentCount: count,
+    dots,
+    dotCount: dotted.length,
+  };
 }
 
 /**
@@ -103,7 +130,7 @@ function layerOf(value: number, meshes: readonly DebugMesh[], polylines: readonl
  * O(p + t) for p points of all shapes and t triangles: the corner records (192 bytes per triangle) and segments (32
  * bytes per segment) of each value, one pass for the boxes.
  */
-export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): DebugGeometry {
+export function assembleDebugGeometry(values: readonly ShownDebugValue[]): DebugGeometry {
   const layers: DebugLayer[] = [];
   const meshes: DebugMesh[] = [];
   const polylines: DebugPolyline[] = [];
@@ -111,16 +138,17 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
   const frames: DebugFrame[] = [];
   const arrows: DebugArrow[] = [];
   const bounds = new BoundsBuilder();
-  values.forEach((value, v) => {
+  values.forEach(({ value, placement }, v) => {
     const ownMeshes: DebugMesh[] = [];
     const ownPolylines: DebugPolyline[] = [];
+    const ownPoints: DebugPoint[] = [];
     value.shapes.forEach((shape, s) => {
       const source: DebugSource = { value: v, shape: s, object: shape.object };
       const { geometry } = shape;
       switch (geometry.type) {
         case 'points':
           for (let i = 0; i < geometry.positions.length / 3; i++) {
-            points.push({ ...source, point: pointAt(geometry.positions, i) });
+            ownPoints.push({ ...source, point: pointAt(geometry.positions, i) });
           }
           bounds.addPoints(geometry.positions);
           break;
@@ -152,7 +180,7 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
         case 'frame': {
           const { origin } = geometry.frame;
           frames.push({ ...source, frame: geometry.frame });
-          points.push({ ...source, point: origin });
+          ownPoints.push({ ...source, point: origin });
           bounds.addPoint(origin[0], origin[1], origin[2]);
           break;
         }
@@ -166,13 +194,16 @@ export function assembleDebugGeometry(values: readonly Revived<DebugValue>[]): D
         }
       }
     });
-    layers.push(layerOf(v, ownMeshes, ownPolylines));
+    layers.push(layerOf(v, placement, ownMeshes, ownPolylines, ownPoints));
     // Appended one by one: a value can have more shapes (e.g. the sides of a large mesh) than a call takes arguments.
     for (const mesh of ownMeshes) {
       meshes.push(mesh);
     }
     for (const polyline of ownPolylines) {
       polylines.push(polyline);
+    }
+    for (const point of ownPoints) {
+      points.push(point);
     }
   });
   return { layers, meshes, polylines, points, frames, arrows, bounds: bounds.build() };

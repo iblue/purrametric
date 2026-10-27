@@ -27,6 +27,49 @@ const FACE_3 = { kind: 'Face', index: 3 } as const;
 const MANY_SIDES = 800_000;
 
 describe('assembleDebugGeometry', () => {
+  it('draws a value on the model as lines and dots without triangles, one placed freely with triangles', () => {
+    const shapes = [
+      debugQuad(
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1, 1, 0],
+          [0, 1, 0],
+        ],
+        FACE_3,
+      ),
+      debugPoints([
+        [0, 0, 0],
+        [1, 0, 0],
+        [1, 1, 0],
+      ]),
+      debugPolyline([
+        [0, 0, 0],
+        [1, 1, 0],
+      ]),
+    ];
+    const debug = assembleDebugGeometry([
+      debugValue('placed freely', shapes),
+      debugValue('on the model', shapes, [], 'onModel'),
+    ]);
+    const [free, onModel] = debug.layers;
+    expect([free?.placement, onModel?.placement]).toEqual(['free', 'onModel']);
+    expect(free?.cornerCount).toBe(6);
+    expect(free?.dotCount).toBe(0);
+    expect(onModel?.cornerCount).toBe(0);
+    expect(onModel?.segmentCount).toBe(free?.segmentCount);
+    // A dot is a segment from a point to itself.
+    expect(onModel?.dotCount).toBe(3);
+    const dots = onModel?.dots ?? new Float32Array();
+    for (let d = 0; d < 3; d++) {
+      const record = dots.subarray(d * SEGMENT_RECORD, (d + 1) * SEGMENT_RECORD);
+      expect(record.subarray(SLOT_VERTEX_STRIDE, SLOT_VERTEX_STRIDE + 3)).toEqual(record.subarray(0, 3));
+    }
+    // Both stay pickable alike.
+    expect(debug.meshes.map((m) => m.value)).toEqual([0, 1]);
+    expect(debug.points.map((p) => p.value)).toEqual([0, 0, 0, 1, 1, 1]);
+  });
+
   it('takes a value with more segments than a call takes arguments', () => {
     const positions = new Float32Array(MANY_SIDES * 6);
     for (let i = 0; i < MANY_SIDES; i++) {

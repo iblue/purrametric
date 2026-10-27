@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ScreenPoint } from './api';
 import type { CameraPose, Viewport } from './camera/camera';
 import { depthReach, ScreenProjection, standardOrientation } from './camera/camera';
-import { arrowHead } from './debug-overlay';
+import { arrowHead, paintDebugMarkers } from './debug-overlay';
 import {
   EMPHASIS_ERROR,
   EMPHASIS_HOVER,
@@ -22,6 +22,8 @@ import {
   TRIAD_LABEL_GAP,
   TRIAD_MARGIN,
 } from './render/palette';
+import { assembleDebugGeometry } from './scene/debug-geometry';
+import { debugPoints, debugValue } from './testing/fixtures';
 import { drawingBufferSize, fitDrawingBuffer } from './viewer';
 
 const NONE = { ctrl: false, shift: false, alt: false };
@@ -130,6 +132,42 @@ function triadRecorder() {
   };
   return { context, lines, texts };
 }
+
+describe('paintDebugMarkers', () => {
+  it('draws the points of values placed freely, and leaves those on the model to the renderer', () => {
+    const debug = assembleDebugGeometry([
+      debugValue('placed freely', [debugPoints([[0, 0, 0]])]),
+      debugValue(
+        'on the model',
+        [
+          debugPoints([
+            [1, 0, 0],
+            [2, 0, 0],
+          ]),
+        ],
+        [],
+        'onModel',
+      ),
+    ]);
+    const dots: ScreenPoint[] = [];
+    // A context that records the centres of the dots and accepts every other call.
+    const recorder = {
+      arc: (x: number, y: number) => {
+        dots.push({ x, y });
+      },
+    };
+    const context = new Proxy(recorder, {
+      get: (object, key) => (key in object ? Reflect.get(object, key) : () => undefined),
+      set: () => true,
+    });
+    const pose: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 10 };
+    const projection = new ScreenProjection(pose, { width: 100, height: 100 });
+    // The proxy answers every method of the interface with a function that does nothing.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    paintDebugMarkers(context as unknown as CanvasRenderingContext2D, projection, 0.1, debug);
+    expect(dots).toEqual([projection.point([0, 0, 0])]);
+  });
+});
 
 describe('paintTriad', () => {
   it('draws the axes from the corner turned with the view, the one towards the viewer last', () => {

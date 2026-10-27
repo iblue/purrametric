@@ -48,6 +48,20 @@ export interface BasePlaneHit {
   readonly point: Vec3;
 }
 
+/**
+ * How a debug value is drawn. `free`: over everything, its triangles translucent also behind the model, for values in
+ * the middle of a body or away from it (what a debugger draws). `onModel`: on the model's faces, as its edges are, hidden
+ * where a face lies in front, its lines thin, its points as dots and its triangles not filled, for the mesh of an object
+ * of the model itself, whose own faces show where it lies (what an inspector draws).
+ */
+export type DebugPlacement = 'free' | 'onModel';
+
+/** A debug value to show, with how it is drawn. */
+export interface ShownDebugValue {
+  readonly value: Revived<DebugValue>;
+  readonly placement: DebugPlacement;
+}
+
 /** A shape of a debug value under the pointer (see [`Viewer.setDebug`]). */
 export interface DebugHit {
   readonly kind: 'debug';
@@ -138,10 +152,10 @@ export interface Viewer {
   /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void;
   /**
-   * Shows debug values (values of the kernel drawn for developers), each in its own colour over the model and pickable
-   * as 'debug', or hides them with an empty list. Fits and orbits take them into account.
+   * Shows debug values (values of the kernel drawn for developers), each in its own colour as its placement says and
+   * pickable as 'debug', or hides them with an empty list. Fits and orbits take them into account.
    */
-  setDebug(values: readonly Revived<DebugValue>[]): void;
+  setDebug(values: readonly ShownDebugValue[]): void;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */

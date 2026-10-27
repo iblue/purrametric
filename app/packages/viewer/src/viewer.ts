@@ -1,7 +1,7 @@
 // The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
 // scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
 // per animation frame.
-import type { BasePlaneView, DebugValue, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlaneView, FrameView, ModelView, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
   AxisLabels,
@@ -12,6 +12,7 @@ import type {
   PickHit,
   PickKind,
   ScreenPoint,
+  ShownDebugValue,
   StandardView,
   Vec3,
   Viewer,
@@ -201,7 +202,7 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
-  setDebug(values: readonly Revived<DebugValue>[]): void {
+  setDebug(values: readonly ShownDebugValue[]): void {
     this.scene.setDebug(values);
     this.requestRender();
   }

@@ -35,6 +35,8 @@ import {
   BASE_PLANE_BORDER,
   BASE_PLANE_BORDER_WIDTHS,
   BASE_PLANE_FILL,
+  DEBUG_ON_MODEL_DOT_WIDTH,
+  DEBUG_ON_MODEL_STROKE_WIDTH,
   DEBUG_OPACITY_BEHIND,
   DEBUG_OPACITY_FRONT,
   DEBUG_STROKE_WIDTH,
@@ -466,16 +468,24 @@ export class Renderer {
   }
 
   /**
-   * The debug values, each in its colour: its triangles as the ghost's faces, its lines over everything.
+   * The debug values, each in its colour as its placement says: placed freely, its triangles as the ghost's faces and
+   * its lines over everything; on the model, its lines and dots thin and hidden where faces lie in front, as the edges.
    *
    * # Cost
-   * Two draws of the triangles and one of the lines per value.
+   * Per value two draws of the triangles and one of the lines, or one of the lines and one of the dots.
    */
   private drawDebug(debug: DebugBuffers, view: Mat4, lines: LineFrame): void {
     for (const layer of debug.layers) {
-      this.drawTranslucent(layer.triangles, layer.color, DEBUG_OPACITY_FRONT, DEBUG_OPACITY_BEHIND, view, lines);
-      const style = lineStyle(opaque(uniformTable(layer.color)), uniformTable(DEBUG_STROKE_WIDTH));
-      this.drawLines(layer.lines, debug.states, style, lines, 'over');
+      const color = opaque(uniformTable(layer.color));
+      if (layer.placement === 'free') {
+        this.drawTranslucent(layer.triangles, layer.color, DEBUG_OPACITY_FRONT, DEBUG_OPACITY_BEHIND, view, lines);
+        this.drawLines(layer.lines, debug.states, lineStyle(color, uniformTable(DEBUG_STROKE_WIDTH)), lines, 'over');
+      } else {
+        const stroke = lineStyle(color, uniformTable(DEBUG_ON_MODEL_STROKE_WIDTH));
+        this.drawLines(layer.lines, debug.states, stroke, lines, 'scene');
+        const dot = lineStyle(color, uniformTable(DEBUG_ON_MODEL_DOT_WIDTH));
+        this.drawLines(layer.dots, debug.states, dot, lines, 'scene');
+      }
     }
   }
 

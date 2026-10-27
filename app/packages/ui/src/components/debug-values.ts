@@ -1,15 +1,22 @@
-// The debug values the 3D view shows on the Debug tab, in one list: the variables the debugger draws, then the object
-// the inspector shows. The view colours a value by its index in this list, and the card at the pointer finds the value
-// of a shape by it, so both take the list from here.
-import type { DebugValue, Revived } from '@purrametric/protocol';
+// The debug values the 3D view shows, in one list: the variables the debugger draws, placed freely (they lie anywhere,
+// often inside a body), then the object the inspector shows, on the model (its mesh lies on the model's faces). The
+// view colours a value by its index in this list, and the card at the pointer finds the value of a shape by it, so both
+// take the list from here.
 import { drawnValues } from '@purrametric/store';
+import type { ShownDebugValue } from '@purrametric/viewer/api';
+import { useMemo } from 'react';
 
 import { useAppState, useDebugState } from '../context';
 
 /** The debug values shown: the drawn variables, then the inspected object's drawing. */
-export function useShownDebugValues(): readonly Revived<DebugValue>[] {
+export function useShownDebugValues(): readonly ShownDebugValue[] {
   const drawn = useDebugState()?.drawn;
   const inspection = useAppState((state) => state.inspection);
-  const variables = drawn === undefined ? [] : drawnValues(drawn);
-  return inspection === null ? variables : [...variables, inspection.value.drawing];
+  return useMemo(() => {
+    const variables: ShownDebugValue[] = (drawn === undefined ? [] : drawnValues(drawn)).map((value) => ({
+      value,
+      placement: 'free',
+    }));
+    return inspection === null ? variables : [...variables, { value: inspection.value.drawing, placement: 'onModel' }];
+  }, [drawn, inspection]);
 }

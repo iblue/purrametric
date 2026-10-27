@@ -24,7 +24,7 @@ export function nameOf(value: Revived<DebugValue>, object: DebugObject): string 
 export function DebugHoverCard() {
   const hover = useUi((state) => (state.commandTab === 'debug' ? state.debugHover : null));
   const values = useShownDebugValues();
-  const value = hover === null ? undefined : values[hover.hit.value];
+  const value = hover === null ? undefined : values[hover.hit.value]?.value;
   if (hover === null || value === undefined) {
     return null;
   }

@@ -637,7 +637,9 @@ describe('Shell with a debugger', () => {
       expression: 'pm_server::debug::pm_debug_curve(curve)',
       frameId: 7,
     });
-    expect(viewer.debugValues.map((v) => v.description)).toEqual(['line over [-100, 100]']);
+    expect(viewer.debugValues.map((v) => [v.value.description, v.placement])).toEqual([
+      ['line over [-100, 100]', 'free'],
+    ]);
   });
 
   it('picks the drawn values on the Debug tab and tells at the pointer what the shape under it draws', async () => {

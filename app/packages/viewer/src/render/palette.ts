@@ -169,6 +169,19 @@ export const DEBUG_OPACITY_BEHIND = 0.25;
 /** The width of the polylines of debug values, in CSS pixels: a little more than a sketch curve, so they stand out. */
 export const DEBUG_STROKE_WIDTH = 2;
 
+/**
+ * The width of the lines of debug values on the model, in CSS pixels: as thin as a line is drawn without breaking up,
+ * because the sides of the mesh of a face lie close together and wider lines would cover the face.
+ */
+export const DEBUG_ON_MODEL_STROKE_WIDTH = 1;
+
+/**
+ * The diameter of the points of debug values on the model, in CSS pixels: three times the width of their lines, so that
+ * a point stands out where the sides of a mesh meet, and small enough that the points along a finely sampled edge stay
+ * apart.
+ */
+export const DEBUG_ON_MODEL_DOT_WIDTH = 3 * DEBUG_ON_MODEL_STROKE_WIDTH;
+
 /** The radius of the points of debug values, in CSS pixels: as large as the dot of a vertex. */
 export const DEBUG_POINT_RADIUS = VERTEX_DOT_RADIUS;
 
