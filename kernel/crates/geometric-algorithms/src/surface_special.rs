@@ -94,7 +94,7 @@ fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<[Lift; 2],
 fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, z) = (plane.frame().z(), cylinder.frame().z());
     let s = size(pair.region);
-    if n.dot(z).abs() * s <= tol || n.cross(z).length() * s <= tol {
+    if n.is_perpendicular_within(z, s, tol) || n.is_parallel_within(z, s, tol) {
         return Ok(None);
     }
     let Some(ellipse) = ellipse_of(plane, cylinder) else {
@@ -154,8 +154,8 @@ fn generators(
         let line = Curve::Line(Line::new(top, d));
         let local = f.local_vector(d).xy();
         let on_cone = Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(atan2(local.y, local.x), cone.apex_v()),
-            Vec2::new(0.0, 1.0),
+            Vec2::new(local.azimuth(), cone.apex_v()),
+            Vec2::Y,
         )));
         let on_other = other(&line)?;
         let lifts = if cone_is_a {
@@ -218,7 +218,7 @@ fn plane_cone(
 ) -> Result<Option<Geometry>, Unclosed> {
     let (n, z) = (plane.frame().z(), cone.frame().z());
     let s = size(pair.region);
-    if n.cross(z).length() * s <= tol {
+    if n.is_parallel_within(z, s, tol) {
         return Ok(None);
     }
     let top = apex(cone);
@@ -318,12 +318,12 @@ fn cone_ellipse(top: Vec3, z: Vec3, sin: f64, cos: f64, q: Vec3, m: Vec3, n: Vec
 fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, f) = (plane.frame().z(), torus.frame());
     let s = size(pair.region);
-    if n.dot(f.z()).abs() * s > tol || (f.origin() - plane.frame().origin()).dot(n).abs() > tol {
+    if !n.is_perpendicular_within(f.z(), s, tol) || (f.origin() - plane.frame().origin()).dot(n).abs() > tol {
         return Ok(None);
     }
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
     let local = f.local_vector(w).xy();
-    let u0 = atan2(local.y, local.x);
+    let u0 = local.azimuth();
     let mut geometry = Geometry::default();
     let range = if torus.is_spindle() {
         (-torus.spindle_end(), torus.spindle_end(), false)
@@ -352,7 +352,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
         if !lies_in_plane(&circle, plane) {
             return Err(Unclosed::Traced);
         }
-        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))));
+        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y)));
         let on_plane_lift = Lift::Exact(on_plane(&circle, plane));
         let lifted = Lifted {
             curve: &circle,
@@ -376,7 +376,7 @@ fn torus_point(torus: &Torus, u: f64, v: f64) -> Vec3 {
 /// Two cones with a common apex, not about a common axis: their common generators.
 fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (zx, zy) = (x.frame().z(), y.frame().z());
-    if apex(x).dist(apex(y)) > tol || zx.cross(zy).length() * size(pair.region) <= tol {
+    if apex(x).dist(apex(y)) > tol || zx.is_parallel_within(zy, size(pair.region), tol) {
         return Ok(None);
     }
     let (_, cx) = sin_cos(x.half_angle());
@@ -389,8 +389,8 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
         };
         let local = y.frame().local_vector(l.direction()).xy();
         Ok(Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(atan2(local.y, local.x), y.apex_v()),
-            Vec2::new(0.0, 1.0),
+            Vec2::new(local.azimuth(), y.apex_v()),
+            Vec2::Y,
         ))))
     };
     generators(pair, true, x, &ds, on_y, contact, &mut geometry)?;

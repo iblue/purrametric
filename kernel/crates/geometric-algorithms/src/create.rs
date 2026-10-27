@@ -11,7 +11,7 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2,
     Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Surface, SurfaceCurve, SurfaceEval,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sin_cos};
 
 use crate::IntersectionError;
 
@@ -145,7 +145,7 @@ fn extrude_line(line: &Line, vector: Vec3, direction: Vec3) -> Parts {
 /// along z up to vector · z at the top rim.
 fn along_axis(frame: &Frame, radius: f64, vector: Vec3, direction: Vec3) -> Parts {
     let cylinder = pm_geometry::Cylinder::new(*frame, radius);
-    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
     let side = Vec2::new(0.0, direction.dot(frame.z()));
     (Surface::Cylinder(cylinder), rim(0.0), rim(vector.dot(frame.z())), side)
 }
@@ -153,8 +153,8 @@ fn along_axis(frame: &Frame, radius: f64, vector: Vec3, direction: Vec3) -> Part
 /// The extrusion surface along the unit direction: u the parameter of the curve, v the arc length along it.
 fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(curve.clone(), direction)));
-    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
-    (surface, rim(0.0), rim(height), Vec2::new(0.0, 1.0))
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+    (surface, rim(0.0), rim(height), Vec2::Y)
 }
 
 /// The components of a direction along the parameter axes of `plane`.
@@ -260,7 +260,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         return None;
     }
     let d = frame.local_vector(direction).xy();
-    (d.length() > 0.0).then(|| atan2(d.y, d.x))
+    (d.length() > 0.0).then(|| d.azimuth())
 }
 
 /// (u, v) on an analytic `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along
@@ -389,7 +389,7 @@ pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> 
     let across = |v: Vec3| Vec2::new(v.dot(f.x()), v.dot(f.y()));
     let (centre, a2, b2) = (across(e.origin() - f.origin()), across(a), across(b));
     let sense = a2.cross(b2).signum();
-    let phi = atan2(a2.y, a2.x);
+    let phi = a2.azimuth();
     let (sin, cos) = sin_cos(phi);
     let expected_b = Vec2::new(-sin, cos) * (sense * r);
     let off = centre.length() + (a2.length() - r).abs() + (b2 - expected_b).length();

@@ -68,8 +68,8 @@ use pm_geometry::{
     ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, acos, atan2, sin_cos,
-    sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, Vec2, Vec3, acos,
+    sin_cos, sqrt,
 };
 
 use crate::curve_distance::{project, project_from};
@@ -374,8 +374,8 @@ impl<'s> Search<'s> {
             if box_a.diagonal() < min_size && box_b.diagonal() < min_size {
                 let start = GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
-                    uv_a: center(p.a),
-                    uv_b: center(p.b),
+                    uv_a: p.a.center(),
+                    uv_b: p.b.center(),
                 };
                 if let Ok(c) = self.pair.critical_point(start)
                     && self.gap(&c) <= self.tol
@@ -798,13 +798,12 @@ impl<'s> Search<'s> {
         let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
             return Vec::new();
         };
-        let mean = (q11 + q22) / 2.0;
-        let half_difference = (q11 - q22) / 2.0;
-        let radius = sqrt(half_difference * half_difference + q12 * q12);
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let (mean, radius) = (eigen.mean(), eigen.radius());
         if mean.abs() >= radius {
             return Vec::new();
         }
-        let axis = atan2(q12, half_difference) / 2.0;
+        let axis = eigen.angle();
         let tilt = acos(-mean / radius) / 2.0;
         let mut out = Vec::with_capacity(4);
         for angle in [axis + tilt, axis - tilt] {
@@ -1001,7 +1000,7 @@ impl<'s> Search<'s> {
             db.fundamental_forms()?,
         );
         let sigma = if na.dot(nb) >= 0.0 { 1.0 } else { -1.0 };
-        let e1 = any_perpendicular(na);
+        let e1 = na.any_perpendicular();
         let e2 = na.cross(e1);
         let q = |x: Vec3, y: Vec3| {
             let (Some(xa), Some(ya), Some(xb), Some(yb)) = (
@@ -1023,9 +1022,8 @@ impl<'s> Search<'s> {
         let Some((_, [q11, q12, q22])) = self.second_order(p) else {
             return (0.0, 0.0);
         };
-        let mean = (q11 + q22) / 2.0;
-        let radius = sqrt(((q11 - q22) / 2.0) * ((q11 - q22) / 2.0) + q12 * q12);
-        let (x, y) = (mean - radius, mean + radius);
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let (x, y) = (eigen.smaller(), eigen.larger());
         if x.abs() <= y.abs() { (x, y) } else { (y, x) }
     }
 }
@@ -1041,20 +1039,6 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
     }
 }
 
-/// A unit vector perpendicular to the unit vector `n`.
-fn any_perpendicular(n: Vec3) -> Vec3 {
-    let helper = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vec3::X
-    } else if n.y.abs() <= n.z.abs() {
-        Vec3::Y
-    } else {
-        Vec3::Z
-    };
-    n.cross(helper)
-        .normalized()
-        .expect("a unit vector is not parallel to its smallest axis")
-}
-
 /// The side that enters by its signed distance: the surface with one, of both the one with the earlier variant, on
 /// equal variants a.
 fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
@@ -1064,11 +1048,6 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
         (false, true) => Some(Side::B),
         (false, false) => None,
     }
-}
-
-/// The middle of a box.
-fn center(b: Box2) -> Vec2 {
-    (b.min + b.max) * 0.5
 }
 
 /// A point with its parameters on a and b swapped.
@@ -1083,7 +1062,7 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// The halves of a piece of `surface`, split in its longer direction: the one whose sides through its middle are
 /// longer in space (|S_u| · Δu against |S_v| · Δv).
 fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
-    let m = center(piece);
+    let m = piece.center();
     let d = surface.derivatives(m.x, m.y, 1);
     let size = piece.max - piece.min;
     let axis = if d.at(1, 0).length() * size.x >= d.at(0, 1).length() * size.y {
@@ -1216,12 +1195,7 @@ impl Known {
                 near.chunk_by(|x, y| y.0 == x.0 + 1).any(|run| {
                     let (nearest, _) = run.iter().fold(run[0], |m, &x| if x.1 < m.1 { x } else { m });
                     let c = &chords[nearest];
-                    let along = c.b - c.a;
-                    let share = if along.dot(along) > 0.0 {
-                        ((p - c.a).dot(along) / along.dot(along)).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    let share = p.segment_parameter(c.a, c.b);
                     let start = c.t.0 + (c.t.1 - c.t.0) * share;
                     let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
                     project_from(&raw.curve, p, lo, hi, start).1 <= limit

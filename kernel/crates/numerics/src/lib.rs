@@ -1,6 +1,6 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! polynomials in Bernstein form, boxes, disjoint sets, the hash of bits and the global accuracy. Numerics knows
-//! nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
+//! polynomials in Bernstein form, boxes, disjoint sets, the hasher, the hash of bits and the global accuracy. Numerics
+//! knows nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -38,6 +38,7 @@ mod bernstein;
 mod bit_hash;
 mod box_tree;
 mod boxes;
+mod hasher;
 mod linalg;
 mod math;
 mod matrix3;
@@ -51,7 +52,7 @@ mod vector;
 
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, PARAMETER_RESOLUTION,
-    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, same_parameter,
+    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, parameter_resolution_at, same_parameter,
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
@@ -60,7 +61,8 @@ pub use bernstein::{
 pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree};
 pub use boxes::{Box2, Box3, is_finite_range};
-pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, Vector};
+pub use hasher::StableHasher;
+pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, SymmetricEigen2, Vector, max_abs};
 pub use math::{
     acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };

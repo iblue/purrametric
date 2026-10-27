@@ -351,14 +351,7 @@ impl Table {
         }
         let n = ends.len();
         let mut nodes = DisjointSets::new(n);
-        for i in 0..n {
-            for j in i + 1..n {
-                let (a, b) = (&self.events[ends[i]], &self.events[ends[j]]);
-                if a.position.dist(b.position) <= a.tol + b.tol {
-                    nodes.union(i, j);
-                }
-            }
-        }
+        nodes.unite_touching(|i| (self.events[ends[i]].position, self.events[ends[i]].tol));
         let mut cycle = DisjointSets::new(n);
         for k in 0..sections.len() {
             let (s, e) = (nodes.find(2 * k), nodes.find(2 * k + 1));

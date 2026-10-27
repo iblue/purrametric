@@ -13,7 +13,7 @@ use pm_geometry::{
     Curve, CurveEval, Cylinder, DomainLimit, Line2, PCurve, PCurveEval, Surface, SurfaceEval, representative_from,
     unroll,
 };
-use pm_numerics::{LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, same_parameter};
 
 use crate::curve_distance::is_longer_than;
 
@@ -57,7 +57,7 @@ impl Lift {
                 let local = representative_from(middle - start, -FRAC_PI_2, TAU);
                 let start = middle - local;
                 Some(if local < FRAC_PI_2 {
-                    PCurve::Line2(Line2::new(pm_numerics::Vec2::new(*phi, -start), Vec2::new(0.0, 1.0)))
+                    PCurve::Line2(Line2::new(Vec2::new(*phi, -start), Vec2::Y))
                 } else {
                     PCurve::Line2(Line2::new(Vec2::new(*phi + PI, PI + start), Vec2::new(0.0, -1.0)))
                 })
@@ -339,7 +339,7 @@ fn within(
             }
             Some(_) => None,
         };
-        let small = y - x <= PARAMETER_RESOLUTION * (1.0 + x.abs().max(y.abs()));
+        let small = same_parameter(x, y);
         match verdict {
             Some(true) => add(x, y),
             Some(false) => {}

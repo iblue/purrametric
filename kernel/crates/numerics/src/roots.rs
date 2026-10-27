@@ -2,7 +2,7 @@
 
 use pm_trace::{Counter, Trace};
 
-use crate::accuracy::{PARAMETER_RESOLUTION, same_parameter};
+use crate::accuracy::{PARAMETER_RESOLUTION, parameter_resolution_at, same_parameter};
 use crate::bernstein::{
     BERNSTEIN_CAPACITY, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, power_to_bernstein,
 };
@@ -212,7 +212,7 @@ impl Polynomial {
 
     /// The width in t of the parameter resolution at the ends of [a, b].
     fn t_resolution(&self) -> f64 {
-        PARAMETER_RESOLUTION * (1.0 + self.a.abs().max(self.b.abs())) / (self.b - self.a)
+        parameter_resolution_at(self.a.abs().max(self.b.abs())) / (self.b - self.a)
     }
 
     /// Degree 2 with the stable quadratic formula on t ∈ [0, 1]. Without real roots, the vertex is a touching root if

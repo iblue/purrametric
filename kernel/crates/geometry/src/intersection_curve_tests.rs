@@ -2,10 +2,10 @@
 //! transformed, the curves in the parameter planes).
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::{DefaultHasher, Hasher};
+use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, cbrt, sqrt};
+use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt};
 
 use crate::test_support::{check_curve_derivatives, motion, reflection};
 use crate::{
@@ -253,7 +253,7 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     let zoned = open.with_touch_zones(zones);
     assert_eq!(zoned.touch_zones(), zones);
     let hash = |c: &IntersectionCurve| {
-        let mut h = DefaultHasher::new();
+        let mut h = StableHasher::new();
         c.bit_hash(&mut h);
         h.finish()
     };

@@ -29,9 +29,7 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval,
     representative_from, representative_in,
 };
-use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, atan2, is_finite_range, sqrt,
-};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, sqrt};
 
 use crate::create::in_plane;
 use crate::curve_curve::PROBE_GROWTH;
@@ -270,7 +268,7 @@ impl Job<'_> {
                 return Ok(CurveSurfaceIntersection::default());
             }
             let middle = o2 + d2 * ((self.t0 + self.t1) / 2.0);
-            let u = self.u_in_range(atan2_of(middle));
+            let u = self.u_in_range(middle.azimuth());
             let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, o.z), Vec2::new(0.0, d.z)));
             return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, deviation)]));
         }
@@ -293,7 +291,7 @@ impl Job<'_> {
             .into_iter()
             .filter_map(|(t, contact)| {
                 let l = o + d * t;
-                self.lifted(t, Vec2::new(atan2_of(l.xy()), l.z), contact)
+                self.lifted(t, Vec2::new(l.azimuth(), l.z), contact)
             })
             .collect();
         Ok(self.finish(points, Vec::new()))
@@ -306,7 +304,7 @@ impl Job<'_> {
         let Some(plane) = conic_frame(self.curve) else {
             return self.general();
         };
-        if plane.z().cross(f.z()).length() * self.size() > self.tol {
+        if !plane.z().is_parallel_within(f.z(), self.size(), self.tol) {
             return self.general();
         }
         let v = f.local(plane.origin()).z;
@@ -328,9 +326,9 @@ impl Job<'_> {
         let size = self.size();
         let profile_size = profile.bounding_box(self.uv.min.x, self.uv.max.x).diagonal();
         let perpendicular = |c: &Curve, size: f64| match c {
-            Curve::Line(l) => l.direction().dot(d).abs() * size <= self.tol,
+            Curve::Line(l) => l.direction().is_perpendicular_within(d, size, self.tol),
             Curve::Circle(_) | Curve::Ellipse(_) => {
-                conic_frame(c).is_some_and(|f| f.z().cross(d).length() * size <= self.tol)
+                conic_frame(c).is_some_and(|f| f.z().is_parallel_within(d, size, self.tol))
             }
             Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
         };
@@ -339,7 +337,7 @@ impl Job<'_> {
         }
         let base = profile.eval(self.uv.min.x);
         if let Curve::Line(line) = self.curve
-            && line.direction().cross(d).length() * size <= self.tol
+            && line.direction().is_parallel_within(d, size, self.tol)
         {
             return Ok(self.along_extrusion(line, profile, d, base));
         }
@@ -573,11 +571,6 @@ impl Job<'_> {
         }
         joined
     }
-}
-
-/// The angle of (x, y) about the origin.
-fn atan2_of(p: Vec2) -> f64 {
-    atan2(p.y, p.x)
 }
 
 /// The frame of a conic, empty for every other curve.

@@ -1,6 +1,7 @@
 # Determinism: the kernel computes bit-identical results on every platform (native and WebAssembly). Therefore sqrt and
 # the transcendental functions come from pm-numerics (one portable implementation), FMA is never used (it rounds once
-# instead of twice), and nothing iterates a HashMap (its order is not fixed).
+# instead of twice), nothing iterates a HashMap (its order is not fixed), and every hash comes from one hasher whose
+# algorithm is fixed (pm_numerics::StableHasher).
 disallowed-methods = [
   { path = "f64::sqrt", reason = "use pm_numerics::sqrt (determinism)" },
   { path = "f64::cbrt", reason = "use pm_numerics (determinism)" },
@@ -19,6 +20,14 @@ disallowed-methods = [
   { path = "f64::log2", reason = "use pm_numerics (determinism)" },
   { path = "f64::log10", reason = "use pm_numerics (determinism)" },
   { path = "f64::powf", reason = "use pm_numerics (determinism)" },
+  { path = "f64::exp_m1", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::ln_1p", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::sinh", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::cosh", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::tanh", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::asinh", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::acosh", reason = "add it to pm_numerics from libm (determinism)" },
+  { path = "f64::atanh", reason = "add it to pm_numerics from libm (determinism)" },
   { path = "f64::powi", reason = "target-dependent expansion; multiply out (determinism)" },
   { path = "f64::hypot", reason = "use Vec2::length (determinism, one length)" },
   { path = "f64::mul_add", reason = "no FMA (determinism)" },
@@ -27,4 +36,6 @@ disallowed-methods = [
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "iteration order not fixed (determinism); use BTreeMap or a sorted Vec" },
   { path = "std::collections::HashSet", reason = "iteration order not fixed (determinism); use BTreeSet or a sorted Vec" },
+  { path = "std::hash::DefaultHasher", reason = "unspecified algorithm (determinism); use pm_numerics::StableHasher" },
+  { path = "std::hash::RandomState", reason = "randomly seeded (determinism); use pm_numerics::StableHasher" },
 ]

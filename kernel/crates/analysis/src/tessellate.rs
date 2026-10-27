@@ -693,11 +693,11 @@ fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>)
     }
 }
 
-/// Twice the signed area of the polygon of a closed chain (its last point is its first): positive if it runs
+/// The signed area of the polygon of a closed chain (its last point is its first): positive if it runs
 /// counterclockwise, the outer loop of a face.
 fn signed_area(c: &Chain) -> f64 {
     let n = c.points.len() - 1;
-    (0..n).map(|i| c.points[i].uv.cross(c.points[(i + 1) % n].uv)).sum()
+    Vec2::signed_area(c.points[..n].iter().map(|q| q.uv))
 }
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter

@@ -211,7 +211,7 @@ fn a_body_knows_its_edges_and_vertices_once() {
 fn bits(world: &World) -> u64 {
     use pm_numerics::BitHash;
     use std::hash::Hasher;
-    let mut h = pm_arena::MapHasher::default();
+    let mut h = pm_numerics::StableHasher::new();
     world.bit_hash(&mut h);
     h.finish()
 }

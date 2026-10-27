@@ -13,10 +13,9 @@
 //!   fails. A visible error is better than a silent swap.
 
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use pm_cache::Cache;
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, StableHasher, Vec3};
 
 use crate::link::{Element, Evidence, Key, jaccard};
 use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
@@ -46,7 +45,7 @@ struct GroupIndex {
     /// Per hash of an element (its first part): the members whose evidence holds an element with it, ascending. A
     /// hash shared by different elements only adds candidates, whose similarity is computed exactly.
     by_element: BTreeMap<u64, Vec<u32>>,
-    /// The members by the hash of their keys ([`key_hash`]); equal hashes are told apart by `==`, which is fast for
+    /// The members by the hash of their keys ([`StableHasher`]); equal hashes are told apart by `==`, which is fast for
     /// names, unlike their structural order.
     by_key: BTreeMap<u64, Vec<u32>>,
     /// The origin and the scale that normalize the boxes: the minimum of their hull and its diagonal, at least the
@@ -81,13 +80,30 @@ impl SplitGroup {
     ///
     /// # Preconditions
     /// One box per key; the keys are distinct.
+    ///
+    /// # Cost
+    /// O(n · log n) comparisons of keys to check that they are distinct; one list.
     pub fn new(keys: Vec<Key>, boxes: Vec<Box3>) -> SplitGroup {
         assert_eq!(keys.len(), boxes.len(), "a split group has one box per member");
+        assert!(distinct(&keys), "the keys of a split group are distinct");
         SplitGroup {
             keys,
             boxes,
             index: Cache::new(),
         }
+    }
+
+    /// As [`SplitGroup::new`], for data that may violate its preconditions, e.g. read from a file: empty unless there
+    /// is one box per key and the keys are distinct.
+    ///
+    /// # Cost
+    /// As [`SplitGroup::new`].
+    pub fn try_new(keys: Vec<Key>, boxes: Vec<Box3>) -> Option<SplitGroup> {
+        (keys.len() == boxes.len() && distinct(&keys)).then(|| SplitGroup {
+            keys,
+            boxes,
+            index: Cache::new(),
+        })
     }
 
     /// The key of every member.
@@ -184,7 +200,7 @@ impl SplitGroup {
             }
             let mut by_key: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
             for (i, k) in self.keys.iter().enumerate() {
-                by_key.entry(key_hash(k)).or_default().push(index(i));
+                by_key.entry(StableHasher::hash_one(k)).or_default().push(index(i));
             }
             let hull = self.boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
             GroupIndex {
@@ -208,9 +224,12 @@ impl SplitGroup {
             .unwrap_or_else(|| panic!("the key {key:?} is not in the group"))
     }
 
-    /// The member with this key, if one has it.
-    fn find(&self, key: &Key) -> Option<u32> {
-        let bucket = self.index().by_key.get(&key_hash(key))?;
+    /// The index of the member with this key, if one has it.
+    ///
+    /// # Cost
+    /// O(log members) comparisons of keys once the index is built.
+    pub fn find(&self, key: &Key) -> Option<u32> {
+        let bucket = self.index().by_key.get(&StableHasher::hash_one(key))?;
         bucket.iter().copied().find(|&i| self.keys[i as usize] == *key)
     }
 
@@ -338,11 +357,14 @@ impl SplitGroup {
     }
 }
 
-/// A hash of a key for the index of a group: equal keys have equal hashes. Only for finding, never for an order.
-fn key_hash(key: &Key) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
+/// True if no two of `keys` are equal.
+///
+/// # Cost
+/// O(n · log n) comparisons of keys; one list.
+fn distinct(keys: &[Key]) -> bool {
+    let mut sorted: Vec<&Key> = keys.iter().collect();
+    sorted.sort();
+    sorted.windows(2).all(|w| w[0] != w[1])
 }
 
 /// An index of a member as `u32`; groups have far fewer members.
@@ -395,6 +417,40 @@ mod tests {
 
     fn cube(x: f64) -> Box3 {
         Box3::new(Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 1.0))
+    }
+
+    #[test]
+    fn find_gives_the_member_with_a_key() {
+        let keys = vec![
+            key(vec![n(1)], NO_RANK),
+            key(vec![n(2)], NO_RANK),
+            key(vec![], FIRST_NUMBER),
+        ];
+        let group = SplitGroup::new(keys.clone(), vec![cube(0.0), cube(1.0), cube(2.0)]);
+        for (i, k) in keys.iter().enumerate() {
+            assert_eq!(group.find(k), Some(i as u32));
+            assert_eq!(group.member(k), i as u32);
+        }
+        assert_eq!(group.find(&key(vec![n(3)], NO_RANK)), None);
+    }
+
+    #[test]
+    fn try_new_refuses_what_new_rules_out() {
+        let (a, b) = (key(vec![n(1)], NO_RANK), key(vec![n(2)], NO_RANK));
+        let group = SplitGroup::try_new(vec![a.clone(), b.clone()], vec![cube(0.0), cube(1.0)]).expect("valid");
+        assert_eq!(
+            group.keys(),
+            SplitGroup::new(vec![a.clone(), b], vec![cube(0.0), cube(1.0)]).keys()
+        );
+        assert!(SplitGroup::try_new(vec![a.clone(), a.clone()], vec![cube(0.0), cube(1.0)]).is_none());
+        assert!(SplitGroup::try_new(vec![a], vec![]).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "distinct")]
+    fn a_group_with_two_equal_keys_is_a_bug() {
+        let a = key(vec![n(1)], NO_RANK);
+        let _ = SplitGroup::new(vec![a.clone(), a], vec![cube(0.0), cube(1.0)]);
     }
 
     #[test]

@@ -319,11 +319,11 @@ impl Pair<'_> {
     /// closest points of the lines, a crossing.
     fn line_line(&self, x: &Line, y: &Line) -> CurveIntersection {
         let (u, w) = (x.direction(), y.direction());
-        let n = u.cross(w);
         let extent = (self.t1 - self.t0).min(self.s1 - self.s0);
-        if n.length() * extent <= self.tol {
+        if u.is_parallel_within(w, extent, self.tol) {
             return self.parallel_lines(x, y);
         }
+        let n = u.cross(w);
         let r = y.origin() - x.origin();
         let nn = n.dot(n);
         let t = r.cross(w).dot(n) / nn;

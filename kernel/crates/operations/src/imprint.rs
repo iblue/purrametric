@@ -12,9 +12,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
-use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, sqrt,
-};
+use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
 use pm_trace::Module;
@@ -76,7 +74,7 @@ impl PointGroups {
     /// 1. **Connected without distance:** members with the same vertex, and the pairs of `links` (members known to be
     ///    the same point, e.g. the end of a cut piece and the event it ends at).
     /// 2. **Connected by distance:** two members whose distance is at most the sum of their tolerances, their spheres
-    ///    of tolerance meeting; the pairs from a box tree over the members, each grown by its tolerance.
+    ///    of tolerance meeting ([`DisjointSets::unite_touching`]).
     /// 3. **Groups** are the connected components, numbered by their smallest member.
     /// 4. **Position:** with vertices, the vertex of the smallest owner stays (an empty owner after every set one), on
     ///    equal owners the smallest ID, and its point is the position: existing geometry stays where it is. Without
@@ -113,18 +111,7 @@ impl PointGroups {
             assert!(a < n && b < n, "a link joins two members, got ({a}, {b}) of {n}");
             sets.union(a, b);
         }
-        let boxes: Vec<Box3> = members
-            .iter()
-            .map(|m| Box3::from_point(m.position).expanded(m.tol))
-            .collect();
-        let tree = BoxTree::new(boxes.clone());
-        for (i, m) in members.iter().enumerate() {
-            for j in tree.query(&boxes[i]) {
-                if j > i && m.position.dist(members[j].position) <= m.tol + members[j].tol {
-                    sets.union(i, j);
-                }
-            }
-        }
+        sets.unite_touching(|i| (members[i].position, members[i].tol));
         let mut index_of_root: BTreeMap<usize, usize> = BTreeMap::new();
         let mut group_of = Vec::with_capacity(n);
         let mut grouped: Vec<Vec<usize>> = Vec::new();
@@ -564,16 +551,11 @@ impl Departure {
         )
     }
 
-    /// The angle from `self` to `other`, positive counterclockwise, in (−π, π].
-    fn angle_to(self, other: Departure) -> f64 {
-        atan2(self.tangent.cross(other.tangent), self.tangent.dot(other.tangent))
-    }
-
     /// True if the two leave along the same tangent within the tolerance (see the type).
     fn is_tangent_to(self, other: Departure) -> bool {
         let tol = self.across.max(other.across);
         let open = sqrt((self.curvature - other.curvature).abs() * tol / 2.0);
-        self.angle_to(other).abs() <= open.max(ANGULAR_RESOLUTION)
+        self.tangent.angle(other.tangent).abs() <= open.max(ANGULAR_RESOLUTION)
     }
 
     /// The angle from `self` to `other` counterclockwise, in [0, 2π). Tangent to `self` it is 0 if `other` bends at
@@ -583,7 +565,7 @@ impl Departure {
         if self.is_tangent_to(other) {
             return if other.curvature >= self.curvature { 0.0 } else { TAU };
         }
-        let angle = self.angle_to(other);
+        let angle = self.tangent.angle(other.tangent);
         if angle < 0.0 { angle + TAU } else { angle }
     }
 

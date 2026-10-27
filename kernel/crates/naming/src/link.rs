@@ -11,17 +11,98 @@ use crate::{NAME_AROUND_LIMIT, NO_RANK};
 ///
 /// Identity and order consist of kind, feature and key; the [`SplitGroup`] does not belong to the identity. It holds
 /// boxes that change with every dimension; if it belonged to the identity, every dimension would rename every piece.
+///
+/// Invariant: if the link has a group, its key is the key of a member of that group, and the key is not
+/// [`Evidence::Stored`] (stored numbers decide alone, without matching, so a link with them carries no group).
+/// Established by [`Link::new`] and [`Link::try_new`]; the fields are private, so nothing else builds a link.
 #[derive(Clone, Debug)]
 pub struct Link {
     /// Piece of a former whole, or one of several twins.
-    pub kind: LinkKind,
+    kind: LinkKind,
     /// The feature (or sketch) in which the group arose. Needed to pair links when one of two splits in successive
     /// features disappears later: links pair by feature, not by position in the name.
-    pub feature: Name,
+    feature: Name,
     /// What tells this member from the others of the group.
-    pub key: Key,
+    key: Key,
     /// Evidence for matching. Not part of the identity. Empty for [`Evidence::Stored`].
-    pub group: Option<Arc<SplitGroup>>,
+    group: Option<Arc<SplitGroup>>,
+}
+
+impl Link {
+    /// The link of the member with `key` of a group of same-named objects that arose in `feature`, with the
+    /// evidence of the whole group for matching (`group`), or without it, e.g. for stored numbers or a link read back
+    /// from its text.
+    ///
+    /// # Preconditions
+    /// If `group` is given, `key` is the key of one of its members and not [`Evidence::Stored`].
+    ///
+    /// # Cost
+    /// Without a group O(1); with one O(log members) comparisons of keys, after the index of the group is built on
+    /// its first use (O(Σ |evidence| · log) once per group).
+    pub fn new(kind: LinkKind, feature: Name, key: Key, group: Option<Arc<SplitGroup>>) -> Link {
+        assert!(
+            fits(&key, group.as_deref()),
+            "the key {key:?} of a link with a group is a member of the group and not stored numbers"
+        );
+        Link {
+            kind,
+            feature,
+            key,
+            group,
+        }
+    }
+
+    /// As [`Link::new`], for data that may violate its precondition, e.g. read from a file: empty if `group` is given
+    /// and `key` is not the key of one of its members or is [`Evidence::Stored`].
+    ///
+    /// # Cost
+    /// As [`Link::new`].
+    pub fn try_new(kind: LinkKind, feature: Name, key: Key, group: Option<Arc<SplitGroup>>) -> Option<Link> {
+        fits(&key, group.as_deref()).then(|| Link {
+            kind,
+            feature,
+            key,
+            group,
+        })
+    }
+
+    /// Piece of a former whole, or one of several twins.
+    pub fn kind(&self) -> LinkKind {
+        self.kind
+    }
+
+    /// The feature (or sketch) in which the group arose.
+    pub fn feature(&self) -> &Name {
+        &self.feature
+    }
+
+    /// What tells this member from the others of the group.
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
+
+    /// The evidence of the whole group for matching; empty for stored numbers and for links without it.
+    pub fn group(&self) -> Option<&Arc<SplitGroup>> {
+        self.group.as_ref()
+    }
+
+    /// The group of the link with the index of its member in it; empty without a group.
+    ///
+    /// # Cost
+    /// O(log members) comparisons of keys once the index of the group is built.
+    pub fn member(&self) -> Option<(&SplitGroup, u32)> {
+        let group = self.group.as_deref()?;
+        Some((group, group.member(&self.key)))
+    }
+}
+
+/// True if a link may carry `key` with `group`: without a group any key; with one only the key of one of its members,
+/// and never stored numbers.
+fn fits(key: &Key, group: Option<&SplitGroup>) -> bool {
+    match group {
+        None => true,
+        Some(group) => !matches!(key.evidence, Evidence::Stored(_)) && group.find(key).is_some(),
+    }
 }
 
 impl PartialEq for Link {
@@ -194,13 +275,36 @@ impl Evidence {
         Evidence::Around(names)
     }
 
-    /// The fixed value of the variant, for the order and the file.
-    pub(crate) fn tag(&self) -> u8 {
+    /// The variant, with its fixed value.
+    pub(crate) fn kind(&self) -> EvidenceKind {
         match self {
-            Evidence::Stored(_) => 1,
-            Evidence::Bounded(_) => 2,
-            Evidence::Around(_) => 3,
+            Evidence::Stored(_) => EvidenceKind::Stored,
+            Evidence::Bounded(_) => EvidenceKind::Bounded,
+            Evidence::Around(_) => EvidenceKind::Around,
         }
+    }
+}
+
+/// The variant of an [`Evidence`] without its data, with its fixed value.
+///
+/// The value orders keys of different evidence, and with them names, and enters the hash of a node. Every stored set of
+/// names is sorted by that order, so a value is never changed and never reused; a new variant takes the next value.
+/// A test checks the values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum EvidenceKind {
+    /// [`Evidence::Stored`].
+    Stored = 1,
+    /// [`Evidence::Bounded`].
+    Bounded = 2,
+    /// [`Evidence::Around`].
+    Around = 3,
+}
+
+impl EvidenceKind {
+    /// The fixed value.
+    pub(crate) fn value(self) -> u8 {
+        self as u8
     }
 }
 
@@ -273,15 +377,7 @@ mod tests {
 
     #[test]
     fn similarity_compares_roots() {
-        let piece = Name::linked(
-            n(1),
-            Link {
-                kind: LinkKind::Piece,
-                feature: n(9),
-                key: around(vec![], 1),
-                group: None,
-            },
-        );
+        let piece = Name::linked(n(1), Link::new(LinkKind::Piece, n(9), around(vec![], 1), None));
         assert_eq!(
             around(vec![piece], NO_RANK).similarity(&around(vec![n(1)], NO_RANK)),
             1.0
@@ -339,22 +435,75 @@ mod tests {
         );
     }
 
+    fn group_of(keys: Vec<Key>) -> Arc<SplitGroup> {
+        let boxes = vec![pm_numerics::Box3::empty(); keys.len()];
+        Arc::new(SplitGroup::new(keys, boxes))
+    }
+
+    #[test]
+    fn the_values_of_the_evidence_are_never_changed() {
+        let stored = [
+            (Evidence::Stored(vec![1]), 1),
+            (Evidence::Bounded(Vec::new()), 2),
+            (Evidence::Around(Vec::new()), 3),
+        ];
+        for (evidence, value) in stored {
+            assert_eq!(evidence.kind().value(), value, "{evidence:?}");
+        }
+    }
+
     #[test]
     fn link_identity_ignores_the_group() {
         let key = around(vec![], 1);
-        let group = Arc::new(SplitGroup::single(pm_numerics::Box3::empty()));
-        let a = Link {
-            kind: LinkKind::Twin,
-            feature: n(1),
-            key: key.clone(),
-            group: Some(group),
-        };
-        let b = Link {
-            kind: LinkKind::Twin,
-            feature: n(1),
-            key,
-            group: None,
-        };
+        let group = group_of(vec![key.clone()]);
+        let a = Link::new(LinkKind::Twin, n(1), key.clone(), Some(group));
+        let b = Link::new(LinkKind::Twin, n(1), key, None);
         assert_eq!(a, b);
+        assert!(a.group().is_some() && b.group().is_none());
+        assert_eq!((a.kind(), a.feature(), a.key()), (b.kind(), b.feature(), b.key()));
+    }
+
+    #[test]
+    fn a_link_finds_its_member_in_its_group() {
+        let keys = vec![around(vec![n(1)], NO_RANK), around(vec![n(2)], NO_RANK)];
+        let group = group_of(keys.clone());
+        let link = Link::new(LinkKind::Piece, n(9), keys[1].clone(), Some(group.clone()));
+        let (found, member) = link.member().expect("a group");
+        assert!(std::ptr::eq(found, &*group));
+        assert_eq!(member, 1);
+        assert!(
+            Link::new(LinkKind::Piece, n(9), keys[1].clone(), None)
+                .member()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn try_new_refuses_a_key_outside_the_group_and_stored_numbers_with_a_group() {
+        let member = around(vec![n(1)], NO_RANK);
+        let group = group_of(vec![member.clone()]);
+        let stranger = around(vec![n(2)], NO_RANK);
+        let stored = Key {
+            evidence: Evidence::Stored(vec![1]),
+            rank: NO_RANK,
+            ambiguous: false,
+        };
+        let numbers = group_of(vec![stored.clone()]);
+        assert!(Link::try_new(LinkKind::Piece, n(9), member.clone(), Some(group.clone())).is_some());
+        assert!(Link::try_new(LinkKind::Piece, n(9), stranger.clone(), Some(group)).is_none());
+        assert!(Link::try_new(LinkKind::Twin, n(9), stored.clone(), Some(numbers)).is_none());
+        // Without a group every key fits, as for Link::new.
+        assert_eq!(
+            Link::try_new(LinkKind::Twin, n(9), stored.clone(), None),
+            Some(Link::new(LinkKind::Twin, n(9), stored, None))
+        );
+        assert!(Link::try_new(LinkKind::Piece, n(9), stranger, None).is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "member of the group")]
+    fn a_link_with_a_key_outside_its_group_is_a_bug() {
+        let group = group_of(vec![around(vec![n(1)], NO_RANK)]);
+        let _ = Link::new(LinkKind::Piece, n(9), around(vec![n(2)], NO_RANK), Some(group));
     }
 }

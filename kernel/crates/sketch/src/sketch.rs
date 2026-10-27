@@ -317,16 +317,16 @@ impl Sketch {
             .unwrap_or_else(|| panic!("the numbers of pieces of a sketch are exhausted"));
         Name::linked(
             original.clone(),
-            Link {
-                kind: LinkKind::Piece,
-                feature: self.name.clone(),
-                key: Key {
+            Link::new(
+                LinkKind::Piece,
+                self.name.clone(),
+                Key {
                     evidence: Evidence::Stored(vec![number]),
                     rank: NO_RANK,
                     ambiguous: false,
                 },
-                group: None,
-            },
+                None,
+            ),
         )
     }
 

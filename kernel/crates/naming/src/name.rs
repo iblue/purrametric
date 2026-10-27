@@ -12,9 +12,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use pm_cache::Cache;
-use pm_numerics::BitHash;
+use pm_numerics::{BitHash, StableHasher};
 
-use crate::hash::NodeHasher;
 use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
@@ -36,6 +35,9 @@ pub struct Name(Arc<NameNode>);
 /// names, in declaration order, without split groups), and every set in `body` is normalized as its constructor
 /// states. Established by the constructors of [`Name`]; nodes are immutable.
 pub struct NameNode {
+    /// The hash of the node. 64 bits ([`StableHasher`]): among 10⁶ roots in an index, an expected 3·10⁻⁸ pairs share
+    /// a hash, so that practically no comparison of structures is needless; more bits would cost memory in every node
+    /// and bring nothing.
     hash: u64,
     /// The root if it is another node; empty if the name is its own root (storing itself would be a cycle).
     root: Cache<Option<Name>>,
@@ -92,16 +94,45 @@ pub enum NameBody {
     },
 }
 
+/// The variant of a [`NameBody`] without its data, with its fixed value.
+///
+/// The value orders names of different variants ([`Name::cmp`]) and enters the hash of a node. Every stored set of
+/// names is sorted by that order, so a value is never changed and never reused; a new variant takes the next value.
+/// A test checks the values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum NameKind {
+    /// [`NameBody::Numbered`].
+    Numbered = 1,
+    /// [`NameBody::Created`].
+    Created = 2,
+    /// [`NameBody::Edge`].
+    Edge = 3,
+    /// [`NameBody::Vertex`].
+    Vertex = 4,
+    /// [`NameBody::Merged`].
+    Merged = 5,
+    /// [`NameBody::Linked`].
+    Linked = 6,
+}
+
+impl NameKind {
+    /// The fixed value.
+    pub(crate) fn value(self) -> u8 {
+        self as u8
+    }
+}
+
 impl NameBody {
-    /// The fixed value of the variant, for the order and the file.
-    pub(crate) fn tag(&self) -> u8 {
+    /// The variant, with its fixed value.
+    pub(crate) fn kind(&self) -> NameKind {
         match self {
-            NameBody::Numbered { .. } => 1,
-            NameBody::Created { .. } => 2,
-            NameBody::Edge { .. } => 3,
-            NameBody::Vertex { .. } => 4,
-            NameBody::Merged { .. } => 5,
-            NameBody::Linked { .. } => 6,
+            NameBody::Numbered { .. } => NameKind::Numbered,
+            NameBody::Created { .. } => NameKind::Created,
+            NameBody::Edge { .. } => NameKind::Edge,
+            NameBody::Vertex { .. } => NameKind::Vertex,
+            NameBody::Merged { .. } => NameKind::Merged,
+            NameBody::Linked { .. } => NameKind::Linked,
         }
     }
 }
@@ -332,7 +363,7 @@ impl Name {
         let mut ambiguous = false;
         self.walk(|n| {
             if let NameBody::Linked { link, .. } = &n.0.body {
-                ambiguous |= link.key.ambiguous;
+                ambiguous |= link.key().ambiguous;
             }
         });
         ambiguous
@@ -390,8 +421,8 @@ impl Name {
                 | NameBody::Merged { parts: names } => stack.extend(names.iter().cloned()),
                 NameBody::Linked { base, link } => {
                     stack.push(base.clone());
-                    stack.push(link.feature.clone());
-                    match &link.key.evidence {
+                    stack.push(link.feature().clone());
+                    match &link.key().evidence {
                         Evidence::Stored(_) => {}
                         Evidence::Bounded(bounds) => stack.extend(bounds.iter().map(|b| b.entity.clone())),
                         Evidence::Around(names) => stack.extend(names.iter().cloned()),
@@ -429,8 +460,8 @@ impl Name {
             NameBody::Vertex { around } => format!("Vertex({})", list(around)),
             NameBody::Merged { parts } => format!("Merged({})", list(parts)),
             NameBody::Linked { base, link } => {
-                let mut parts = vec![format!("{:?}", link.kind)];
-                match &link.key.evidence {
+                let mut parts = vec![format!("{:?}", link.kind())];
+                match &link.key().evidence {
                     Evidence::Stored(numbers) => {
                         let numbers: Vec<String> = numbers.iter().map(u32::to_string).collect();
                         parts.push(format!("Stored {}", numbers.join(", ")));
@@ -445,13 +476,18 @@ impl Name {
                     Evidence::Around(names) if names.is_empty() => {}
                     Evidence::Around(names) => parts.push(format!("Around({})", list(names))),
                 }
-                if link.key.rank != NO_RANK {
-                    parts.push(format!("Rank {}", link.key.rank));
+                if link.key().rank != NO_RANK {
+                    parts.push(format!("Rank {}", link.key().rank));
                 }
-                if link.key.ambiguous {
+                if link.key().ambiguous {
                     parts.push("Ambiguous".to_string());
                 }
-                format!("{} ‹{}: {}›", base.to_text(), link.feature.to_text(), parts.join(", "))
+                format!(
+                    "{} ‹{}: {}›",
+                    base.to_text(),
+                    link.feature().to_text(),
+                    parts.join(", ")
+                )
             }
         }
     }
@@ -569,9 +605,15 @@ fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
     result
 }
 
+/// The hash of a node with this body ([`StableHasher`]): the variant, then the attributes in the order of their
+/// declaration, embedded names by their hashes, sets by their length first; the split group of a link does not count.
+///
+/// # Cost
+/// O(attributes), from the hashes of the embedded names already computed.
 fn hash_body(body: &NameBody) -> u64 {
-    let mut h = NodeHasher::new(body.tag());
-    let names = |h: &mut NodeHasher, names: &[Name]| {
+    let mut h = StableHasher::new();
+    h.add(u64::from(body.kind().value()));
+    let names = |h: &mut StableHasher, names: &[Name]| {
         h.add(names.len() as u64);
         for n in names {
             h.add(n.hash());
@@ -599,10 +641,10 @@ fn hash_body(body: &NameBody) -> u64 {
         }
         NameBody::Linked { base, link } => {
             h.add(base.hash());
-            h.add(link.kind as u64);
-            h.add(link.feature.hash());
-            h.add(u64::from(link.key.evidence.tag()));
-            match &link.key.evidence {
+            h.add(link.kind() as u64);
+            h.add(link.feature().hash());
+            h.add(u64::from(link.key().evidence.kind().value()));
+            match &link.key().evidence {
                 Evidence::Stored(numbers) => {
                     h.add(numbers.len() as u64);
                     for &n in numbers {
@@ -618,8 +660,8 @@ fn hash_body(body: &NameBody) -> u64 {
                 }
                 Evidence::Around(list) => names(&mut h, list),
             }
-            h.add(u64::from(link.key.rank));
-            h.add(u64::from(link.key.ambiguous));
+            h.add(u64::from(link.key().rank));
+            h.add(u64::from(link.key().ambiguous));
         }
     }
     h.finish()
@@ -704,16 +746,25 @@ mod tests {
             rank,
             ambiguous,
         };
-        let group = Arc::new(SplitGroup::single(Box3::empty()));
-        Name::linked(
-            base.clone(),
-            Link {
-                kind: LinkKind::Piece,
-                feature: by,
-                key,
-                group: Some(group),
-            },
-        )
+        let group = Arc::new(SplitGroup::new(vec![key.clone()], vec![Box3::empty()]));
+        Name::linked(base.clone(), Link::new(LinkKind::Piece, by, key, Some(group)))
+    }
+
+    #[test]
+    fn the_values_of_the_variants_are_never_changed() {
+        let sketch = feature(Token::Sketch, 1);
+        let line = entity(1, Token::Line, 1);
+        let stored = [
+            (sketch.clone(), 1),
+            (side(line.clone()), 2),
+            (Name::edge(vec![side(line.clone())]), 3),
+            (Name::vertex(vec![side(line.clone())]), 4),
+            (Name::merged(vec![sketch.clone(), side(line.clone())]), 5),
+            (piece(&side(line), sketch, NO_RANK, false), 6),
+        ];
+        for (name, value) in stored {
+            assert_eq!(name.body().kind().value(), value, "{}", name.to_text());
+        }
     }
 
     #[test]
@@ -846,7 +897,7 @@ mod tests {
         let once = piece(&base, feature(Token::Extrude, 2), 1, false);
         let twice = piece(&once, feature(Token::Extrude, 3), 2, false);
         assert!(twice.stem().same_node(&base));
-        let features: Vec<Name> = twice.links().iter().map(|l| l.feature.clone()).collect();
+        let features: Vec<Name> = twice.links().iter().map(|l| l.feature().clone()).collect();
         assert_eq!(features, vec![feature(Token::Extrude, 2), feature(Token::Extrude, 3)]);
         assert!(base.links().is_empty());
     }
@@ -970,12 +1021,7 @@ mod tests {
             rank: NO_RANK,
             ambiguous: true,
         };
-        let link = Link {
-            kind: LinkKind::Twin,
-            feature: feature(Token::Sketch, 1),
-            key,
-            group: None,
-        };
+        let link = Link::new(LinkKind::Twin, feature(Token::Sketch, 1), key, None);
         let region = Name::linked(Name::created(feature(Token::Sketch, 1), Token::Region, vec![]), link);
         let text = "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left), Ambiguous›";
         assert_eq!(region.to_text(), text);

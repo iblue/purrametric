@@ -272,7 +272,7 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
     }));
     for v in levels {
         let start = Vec2::new(range.min.x, v);
-        let Some(hits) = segment_hits(source, start, Vec2::new(1.0, 0.0), width, None) else {
+        let Some(hits) = segment_hits(source, start, Vec2::X, width, None) else {
             continue;
         };
         let mut cuts: Vec<f64> = hits.iter().map(|h| h.t).chain([0.0, width]).collect();

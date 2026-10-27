@@ -838,7 +838,7 @@ fn region_entities(region: &Name) -> Vec<Name> {
     region
         .links()
         .iter()
-        .flat_map(|link| match &link.key.evidence {
+        .flat_map(|link| match &link.key().evidence {
             Evidence::Bounded(bounds) => bounds.iter().map(|b| b.entity.clone()).collect(),
             _ => Vec::new(),
         })

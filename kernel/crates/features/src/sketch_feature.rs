@@ -265,7 +265,7 @@ impl SketchFeature {
         let normal = face.normal(Vec2::ZERO);
         let normal = if self.flip { -normal } else { normal };
         let extent = face.bounding_box(&Transform::IDENTITY).diagonal();
-        let parallel = normal.cross(Vec3::Z).length() * extent <= LINEAR_RESOLUTION;
+        let parallel = normal.is_parallel_within(Vec3::Z, extent, LINEAR_RESOLUTION);
         Ok(sketch_frame(normal, plane.frame().origin(), parallel))
     }
 }

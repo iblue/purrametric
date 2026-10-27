@@ -181,12 +181,7 @@ impl Sketch {
             .map(|((bounds, loops, bounding_box), key)| Region {
                 name: Name::linked(
                     base.clone(),
-                    Link {
-                        kind: LinkKind::Twin,
-                        feature: self.name().clone(),
-                        key,
-                        group: Some(Arc::clone(&group)),
-                    },
+                    Link::new(LinkKind::Twin, self.name().clone(), key, Some(Arc::clone(&group))),
                 ),
                 bounds,
                 loops,

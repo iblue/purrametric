@@ -671,13 +671,13 @@ impl NameWriter {
             NameBody::Linked { base, link } => NodeFile::Linked {
                 base: self.name(base),
                 link: LinkFile {
-                    kind: match link.kind {
+                    kind: match link.kind() {
                         LinkKind::Piece => LinkKindFile::Piece,
                         LinkKind::Twin => LinkKindFile::Twin,
                     },
-                    feature: self.name(&link.feature),
-                    key: self.key(&link.key),
-                    group: link.group.as_ref().map(|g| self.group(g)),
+                    feature: self.name(link.feature()),
+                    key: self.key(link.key()),
+                    group: link.group().map(|g| self.group(g)),
                 },
             },
         };
@@ -1153,18 +1153,20 @@ impl NameReader<'_> {
             NodeFile::Edge { faces } => Name::try_edge(self.all(faces)?)?,
             NodeFile::Vertex { around } => Name::try_vertex(self.all(around)?)?,
             NodeFile::Merged { parts } => Name::try_merged(self.all(parts)?)?,
-            NodeFile::Linked { base, link } => Name::linked(
-                self.at(*base)?,
-                Link {
-                    kind: match link.kind {
-                        LinkKindFile::Piece => LinkKind::Piece,
-                        LinkKindFile::Twin => LinkKind::Twin,
-                    },
-                    feature: self.at(link.feature)?,
-                    key: self.key(&link.key)?,
-                    group: link.group.map(|g| self.group(g)).transpose()?,
-                },
-            ),
+            NodeFile::Linked { base, link } => {
+                let base = self.at(*base)?;
+                let kind = match link.kind {
+                    LinkKindFile::Piece => LinkKind::Piece,
+                    LinkKindFile::Twin => LinkKind::Twin,
+                };
+                let feature = self.at(link.feature)?;
+                let key = self.key(&link.key)?;
+                let group = link.group.map(|g| self.group(g)).transpose()?;
+                let link = Link::try_new(kind, feature, key, group).ok_or_else(|| {
+                    bad("a link whose key is not a member of its group, or stored numbers with a group".to_string())
+                })?;
+                Name::linked(base, link)
+            }
         })
     }
 
@@ -1219,7 +1221,9 @@ impl NameReader<'_> {
                 }
             });
         }
-        let group = Arc::new(SplitGroup::new(keys, boxes));
+        let group = Arc::new(
+            SplitGroup::try_new(keys, boxes).ok_or_else(|| bad(format!("group {g} has two members with one key")))?,
+        );
         self.built_groups[i] = Some(group.clone());
         Ok(group)
     }

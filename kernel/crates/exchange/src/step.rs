@@ -666,15 +666,7 @@ impl Names {
                 rank: NO_RANK,
                 ambiguous: false,
             };
-            Name::linked(
-                base,
-                Link {
-                    kind: LinkKind::Twin,
-                    feature: feature.clone(),
-                    key,
-                    group: None,
-                },
-            )
+            Name::linked(base, Link::new(LinkKind::Twin, feature.clone(), key, None))
         };
         let face_base = Name::created(feature.clone(), Token::Face, vec![]);
         let body_base = Name::created(feature.clone(), Token::Body, vec![]);

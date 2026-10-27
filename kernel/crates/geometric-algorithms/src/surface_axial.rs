@@ -89,7 +89,7 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
 /// The common axis of the pair if it has one, see the module.
 fn common_axis(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Axis> {
     let size = region.space.diagonal();
-    let parallel = |d: Vec3, e: Vec3| d.cross(e).length() * size <= tol;
+    let parallel = |d: Vec3, e: Vec3| d.is_parallel_within(e, size, tol);
     let off_axis = |p: Vec3, o: Vec3, z: Vec3| (p - o).perpendicular_to(z).length();
     let fixed = |s: &Surface, other: &Surface| -> Option<Axis> {
         let (o, z, x) = fixed_axis(s)?;
@@ -244,7 +244,7 @@ fn turn(frame: &Frame, axis: &Axis) -> Turn {
     let x = frame.local_vector(axis.x).xy();
     let y = frame.local_vector(axis.y).xy();
     Turn {
-        phi: atan2(x.y, x.x),
+        phi: x.azimuth(),
         sign: if x.cross(y) >= 0.0 { 1.0 } else { -1.0 },
     }
 }
@@ -297,9 +297,9 @@ fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
     if great && c.frame().z().dot(f.z()).abs() <= ANGULAR_RESOLUTION {
         let north = f.origin() + f.z() * sp.radius();
         let local = c.frame().local(north);
-        let t_north = atan2(local.y, local.x);
+        let t_north = local.azimuth();
         let x = f.local_vector(c.frame().radial(t_north - FRAC_PI_2)).xy();
-        return Lift::Meridian(atan2(x.y, x.x), t_north - FRAC_PI_2);
+        return Lift::Meridian(x.azimuth(), t_north - FRAC_PI_2);
     }
     Lift::Fitted
 }
@@ -315,7 +315,7 @@ fn poles_on(circle: &Circle, s: &Surface) -> Vec<f64> {
         .filter_map(|sign| {
             let pole = f.origin() + f.z() * (sp.radius() * sign);
             let local = circle.frame().local(pole);
-            let t = atan2(local.y, local.x);
+            let t = local.azimuth();
             (circle.eval(t).dist(pole) <= LINEAR_RESOLUTION).then_some(t)
         })
         .collect()

@@ -79,9 +79,9 @@ pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> 
     let normal = frame.z();
     match curve {
         Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
-        Curve::Line(line) => line.direction().dot(normal).abs() * size <= tol,
-        Curve::Circle(circle) => circle.frame().z().cross(normal).length() * size <= tol,
-        Curve::Ellipse(ellipse) => ellipse.frame().z().cross(normal).length() * size <= tol,
+        Curve::Line(line) => line.direction().is_perpendicular_within(normal, size, tol),
+        Curve::Circle(circle) => circle.frame().z().is_parallel_within(normal, size, tol),
+        Curve::Ellipse(ellipse) => ellipse.frame().z().is_parallel_within(normal, size, tol),
     }
 }
 

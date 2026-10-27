@@ -241,7 +241,7 @@ impl State {
             let n = frame.z();
             let at = |u: f64, v: f64| cylinder.eval(u, v);
             let size = face.bounding_box(&Transform::IDENTITY).diagonal();
-            if axis.z().cross(n).length() * size <= LINEAR_RESOLUTION {
+            if axis.z().is_parallel_within(n, size, LINEAR_RESOLUTION) {
                 // Seen along the axis: the circle of the cylinder, or the arc the face covers.
                 let center = derived.point(role(Token::Center, &name), frame.local(axis.origin()));
                 let key = role(Token::Side, &name);

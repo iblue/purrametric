@@ -17,17 +17,41 @@ pub enum SolveError {
     Singular,
 }
 
-/// Most steps of Gauss-Newton.
+/// Most steps of each phase of Gauss-Newton: of restoring, and of sliding towards the anchor.
+///
+/// The slides converge linearly, and every kept full slide at least halves the remaining way to the closest solution
+/// ([`GN_SLIDE_RATIO`]). From the farthest an anchor can lie, across the model space ([`crate::MODEL_EXTENT`], about
+/// 2¹⁹ mm), down to the target of a sketch ([`crate::SKETCH_TARGET`], about 2⁻²⁷ mm) that takes at most
+/// log₂(`MODEL_EXTENT` / `SKETCH_TARGET`) ≈ 46 halvings; 60 leaves room for slides that had to be shrunk. Restoring
+/// converges quadratically near a solution, like Newton ([`NEWTON_MAX_STEPS`]), and needs far fewer steps; it shares
+/// the limit, so that one constant bounds the work per phase. Depends on the model space and the sketch target: a
+/// larger ratio of the two needs more steps.
 pub const GN_MAX_STEPS: usize = 60;
 
-/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ. Without it the matrix would be
-/// singular for redundant but consistent equations. Small, so that it does not shift the solution noticeably.
+/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ.
+///
+/// Without damping the matrix is singular for redundant but consistent equations (e.g. a sketch constrained twice
+/// the same way), and its Cholesky decomposition fails when a pivot is at most [`SINGULAR_PIVOT`] (about 1.4·10⁻¹⁴)
+/// times the largest. The damping raises every pivot to at least λ: four orders of magnitude above `SINGULAR_PIVOT`, so
+/// that the decomposition succeeds even where rounding makes the undamped matrix slightly indefinite. Upwards it is
+/// bounded by how much it shifts a step: along a direction whose eigenvalue σ is near the largest, the damped step
+/// leaves the share λ / (σ + λ) ≈ 10⁻¹⁰ of the residual, so that one step from a residual of 100 mm (a large drag in a
+/// sketch) lands at 10⁻⁸ mm, the order of [`crate::SKETCH_TARGET`]; the next step removes the rest. Directions with an
+/// eigenvalue below λ, conditioned worse than 10¹⁰, count as redundant and are hardly moved. Depends on
+/// `SINGULAR_PIVOT` (the lower bound) and on the ratio of the sketch target to the largest residual (the upper bound).
 pub const GN_DAMPING: f64 = 1e-10;
 
-/// Factor by which a step shrinks when it does not make the largest residual smaller. Used by Newton too.
+/// Factor by which a step shrinks when it does not make the largest residual smaller (and a slide when it is not
+/// kept). Used by Newton too.
+///
+/// Halving is the usual backtracking: a smaller factor would give up more of a step that was only somewhat too long,
+/// a larger one would need more evaluations to shorten a step that was far too long. A multiplication by 1/2 is exact
+/// in binary floating point, so the shrunk steps are the same bits on every platform without adding rounding.
+/// Together with [`GN_MAX_SHRINKS`] it fixes the shortest step tried.
 pub const GN_SHRINK: f64 = 0.5;
 
-/// Most shrinkings of one step. After them (0.5³⁰ ≈ 10⁻⁹) the step changes practically nothing. Used by Newton too.
+/// Most shrinkings of one step. After them ([`GN_SHRINK`]³⁰ ≈ 10⁻⁹) the step changes practically nothing. Used by
+/// Newton too.
 pub const GN_MAX_SHRINKS: usize = 30;
 
 /// Least share of its decrease on flat solutions that a slide of Gauss-Newton must achieve in the squared weighted
@@ -50,8 +74,8 @@ pub const SMALL_SYSTEM: usize = 4;
 /// unknown) or a surface (2), a point of an intersection curve (4), the intersection of a curve and a surface (3).
 ///
 /// Generic over the number of unknowns N ≤ [`SMALL_SYSTEM`], with values, Jacobian and iterates in arrays on the
-/// stack: these systems lie in inner loops, where the heap is not allowed. This fills a gap of the plain signature
-/// with heap vectors, which could not avoid the heap.
+/// stack: these systems lie in inner loops, where the heap is not allowed. A signature with vectors of any length
+/// would have to allocate per call; the size as a parameter of the type avoids that.
 pub enum Newton {}
 
 impl Newton {
@@ -182,8 +206,8 @@ pub struct GaussNewtonResult {
 
 /// Gauss-Newton with minimal norm, for over- and underdetermined systems of many equations, e.g. a sketch.
 ///
-/// Deviation: every system is solved densely, also above the size from which a sparse decomposition would pay off;
-/// there is no sparse matrix yet. A sketch with 2,000 unknowns therefore costs O(m³) per step and m² entries of
+/// Every system is solved densely, also above the size from which a sparse decomposition would pay off, because there
+/// is no sparse matrix yet. A sketch with 2,000 unknowns therefore costs O(m³) per step and m² entries of
 /// memory instead of the cost of a sparse decomposition.
 pub enum GaussNewton {}
 
@@ -206,7 +230,7 @@ impl GaussNewton {
     ///    solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Stops when the largest
     ///    entry of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
     ///
-    /// Fills a gap: the minimal norm of every single step does not make the solution the closest one. The first
+    /// Why sliding: the minimal norm of every single step does not make the solution the closest one. The first
     /// steps linearize the equations far from the solution, and the part of their move that the equations leave free
     /// stays. A solve that starts from a distorted state, such as a sketch with a dragged point already at its
     /// target, ends with an arbitrary move of the light unknowns, and a drag that repeats such solves accumulates
@@ -429,7 +453,21 @@ mod tests {
     use pm_trace::{TraceLevel, monotonic_clock};
 
     use super::*;
-    use crate::math::{cos, sin, sqrt};
+    use crate::accuracy::{MODEL_EXTENT, SKETCH_TARGET};
+    use crate::math::{cos, log2, sin, sqrt};
+
+    #[test]
+    fn the_constants_of_gauss_newton_keep_their_relations() {
+        // The slides from across the model space down to the sketch target fit into the steps.
+        assert!(log2(MODEL_EXTENT / SKETCH_TARGET) < GN_MAX_STEPS as f64);
+        // The damping lies orders of magnitude above the pivot that counts as zero, and leaves of a residual of
+        // 100 mm no more than the order of the sketch target after one step.
+        const { assert!(GN_DAMPING >= 1e3 * SINGULAR_PIVOT) };
+        const { assert!(GN_DAMPING * 100.0 <= 10.0 * SKETCH_TARGET) };
+        // The shortest step tried changes practically nothing.
+        let shortest = (0..GN_MAX_SHRINKS).fold(1.0, |f, _| f * GN_SHRINK);
+        assert!(shortest < 1e-8);
+    }
 
     #[test]
     fn newton_finds_a_square_root() {

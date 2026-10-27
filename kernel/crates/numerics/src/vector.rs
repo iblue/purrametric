@@ -25,6 +25,10 @@ pub struct Vec2 {
 impl Vec2 {
     /// The zero vector.
     pub const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 };
+    /// The unit vector along x, e.g. the direction of increasing u in a parameter plane.
+    pub const X: Vec2 = Vec2 { x: 1.0, y: 0.0 };
+    /// The unit vector along y, e.g. the direction of increasing v in a parameter plane.
+    pub const Y: Vec2 = Vec2 { x: 0.0, y: 1.0 };
 
     /// The vector (x, y).
     pub const fn new(x: f64, y: f64) -> Vec2 {
@@ -107,6 +111,33 @@ impl Vec2 {
     #[inline]
     pub fn with_z(self, z: f64) -> Vec3 {
         Vec3::new(self.x, self.y, z)
+    }
+
+    /// The angle of the direction from the x axis, counterclockwise, in (−π, π]; 0 for the zero vector. As
+    /// atan2(y, x), e.g. the angle of a point about the origin, or of a direction given in the local coordinates of a
+    /// frame about its axis.
+    #[inline]
+    pub fn azimuth(self) -> f64 {
+        atan2(self.y, self.x)
+    }
+
+    /// The signed area of the closed polygon through `corners`, the last back to the first: positive if it runs
+    /// counterclockwise. By the shoelace formula ½ Σ pᵢ × pᵢ₊₁, summed in the order of the corners; 0 for fewer than
+    /// three corners.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    pub fn signed_area(corners: impl IntoIterator<Item = Vec2>) -> f64 {
+        let mut corners = corners.into_iter();
+        let Some(first) = corners.next() else {
+            return 0.0;
+        };
+        let (mut previous, mut twice) = (first, 0.0);
+        for p in corners {
+            twice += previous.cross(p);
+            previous = p;
+        }
+        (twice + previous.cross(first)) / 2.0
     }
 
     /// The angle from the direction of `self` to that of `other`, counterclockwise, in (−π, π]; 0 if one of them is
@@ -223,16 +254,27 @@ impl Vec3 {
         (self - other).length()
     }
 
-    /// Distance to the segment from `a` to `b`: to its nearest point, an end where the foot on its line lies beyond
-    /// it; to `a` if the segment has no length.
-    pub fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
+    /// The parameter s ∈ [0, 1] of the point a + s·(b − a) of the segment from `a` to `b` nearest to `self`: the foot
+    /// on its line, clamped to the segment where it lies beyond an end; 0 if the segment has no length.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn segment_parameter(self, a: Vec3, b: Vec3) -> f64 {
         let d = b - a;
         let len2 = d.dot(d);
         if len2 == 0.0 {
-            return self.dist(a);
+            return 0.0;
         }
-        let s = ((self - a).dot(d) / len2).clamp(0.0, 1.0);
-        self.dist(a + d * s)
+        ((self - a).dot(d) / len2).clamp(0.0, 1.0)
+    }
+
+    /// Distance to the segment from `a` to `b`: to its nearest point ([`Vec3::segment_parameter`]), an end where the
+    /// foot on its line lies beyond it; to `a` if the segment has no length.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
+        self.dist(a + (b - a) * self.segment_parameter(a, b))
     }
 
     /// The vector scaled to length 1. Empty if the length is 0.
@@ -266,6 +308,72 @@ impl Vec3 {
         self - unit * self.dot(unit)
     }
 
+    /// True if the directions `self` and `other` are parallel (or opposite) within the tolerance `tol` over the extent
+    /// `size`: |self × other| · size ≤ tol, the sine of the angle between them times the extent over which the
+    /// deviation shows. The rule of the tolerance model for directions: two directions are the same if what they
+    /// differ by over the size that matters (e.g. the diagonal of a search region or of a face) stays within the
+    /// tolerance, not by an angle alone.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_parallel_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        self.cross(other).length() * size <= tol
+    }
+
+    /// True if the directions `self` and `other` are perpendicular within the tolerance `tol` over the extent `size`:
+    /// |self · other| · size ≤ tol, the sine of the angle by which they miss the right angle times the extent, by the
+    /// same rule as [`Vec3::is_parallel_within`], e.g. a line that lies in a plane with this normal.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_perpendicular_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        self.dot(other).abs() * size <= tol
+    }
+
+    /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
+    /// `self`: `self` × the coordinate axis along which `self` is smallest (the first of equals), normalized. That axis
+    /// makes an angle of at least about 55° with `self`, so the cross product never comes close to zero. Deterministic,
+    /// but otherwise arbitrary: callers that need a particular direction choose it themselves.
+    ///
+    /// # Preconditions
+    /// `self` has length 1 ([`Vec3::is_unit`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn any_perpendicular(self) -> Vec3 {
+        assert!(
+            self.is_unit(),
+            "a perpendicular is found to a unit vector, got {self:?}"
+        );
+        let (x, y, z) = (self.x.abs(), self.y.abs(), self.z.abs());
+        let axis = if x <= y && x <= z {
+            Vec3::X
+        } else if y <= z {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
+        self.cross(axis)
+            .normalized()
+            .expect("a unit vector is not parallel to the axis along which it is smallest")
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -275,10 +383,11 @@ impl Vec3 {
     }
 
     /// The angle of (x, y) from the x axis, counterclockwise about z, in (−π, π]; 0 for a vector along z. Applied
-    /// to the local coordinates of a frame, the angle about its axis: the inverse of `Frame::radial`.
+    /// to the local coordinates of a frame, the angle about its axis: the inverse of `Frame::radial`. The
+    /// [`Vec2::azimuth`] of [`Vec3::xy`].
     #[inline]
     pub fn azimuth(self) -> f64 {
-        atan2(self.y, self.x)
+        self.xy().azimuth()
     }
 
     /// The largest absolute coordinate (the maximum norm), e.g. how far two points lie apart in the coordinate that
@@ -401,11 +510,39 @@ mod tests {
     }
 
     #[test]
+    fn the_signed_area_of_a_polygon_is_positive_counterclockwise() {
+        let square = [
+            Vec2::ZERO,
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        assert_eq!(Vec2::signed_area(square), 4.0);
+        assert_eq!(Vec2::signed_area(square.into_iter().rev()), -4.0);
+        // Moved away from the origin, the area stays.
+        assert_eq!(Vec2::signed_area(square.map(|p| p + Vec2::new(5.0, -3.0))), 4.0);
+        let triangle = [Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0), Vec2::new(1.0, 5.0)];
+        assert_eq!(Vec2::signed_area(triangle), 6.0);
+        assert_eq!(Vec2::signed_area([]), 0.0);
+        assert_eq!(Vec2::signed_area([Vec2::X]), 0.0);
+        assert_eq!(Vec2::signed_area([Vec2::X, Vec2::Y]), 0.0);
+    }
+
+    #[test]
     fn vec2_cross_is_positive_to_the_left() {
         let x = Vec2::new(1.0, 0.0);
         assert!(x.cross(Vec2::new(0.0, 1.0)) > 0.0);
         assert!(x.cross(Vec2::new(0.0, -1.0)) < 0.0);
         assert_eq!(x.cross(x), 0.0);
+    }
+
+    #[test]
+    fn the_axes_of_the_plane_are_units_turned_by_a_quarter() {
+        assert_eq!((Vec2::X, Vec2::Y), (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)));
+        assert!(Vec2::X.is_unit() && Vec2::Y.is_unit());
+        assert_eq!(Vec2::X.perpendicular(), Vec2::Y);
+        assert_eq!(Vec2::X.cross(Vec2::Y), 1.0);
+        assert_eq!((Vec2::X.with_z(0.0), Vec2::Y.with_z(0.0)), (Vec3::X, Vec3::Y));
     }
 
     #[test]
@@ -416,6 +553,24 @@ mod tests {
         assert_eq!(Vec3::new(7.0, 4.0, 0.0).dist_to_segment(a, b), 5.0);
         assert_eq!(Vec3::new(-3.0, 0.0, 4.0).dist_to_segment(a, b), 5.0);
         assert_eq!(Vec3::new(0.0, 3.0, 4.0).dist_to_segment(a, a), 5.0);
+    }
+
+    #[test]
+    fn the_segment_parameter_is_the_clamped_foot() {
+        let (a, b) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(Vec3::new(2.0, 7.0, 0.0).segment_parameter(a, b), 0.25);
+        assert_eq!(Vec3::new(-3.0, 1.0, 0.0).segment_parameter(a, b), 0.0);
+        assert_eq!(Vec3::new(9.0, 0.0, 1.0).segment_parameter(a, b), 1.0);
+        assert_eq!(Vec3::new(3.0, 3.0, 3.0).segment_parameter(a, a), 0.0);
+        // The distance to the segment is the distance to the point at the parameter.
+        for p in [
+            Vec3::new(2.0, 7.0, 0.0),
+            Vec3::new(-3.0, 1.0, 0.0),
+            Vec3::new(9.0, 0.0, 1.0),
+        ] {
+            let s = p.segment_parameter(a, b);
+            assert_eq!(p.dist_to_segment(a, b), p.dist(a + (b - a) * s));
+        }
     }
 
     #[test]
@@ -487,11 +642,25 @@ mod tests {
     }
 
     #[test]
+    fn the_azimuth_in_the_plane_is_the_angle_from_x() {
+        assert_eq!(Vec2::X.azimuth(), 0.0);
+        assert!((Vec2::new(0.0, 3.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
+        assert!((Vec2::new(1.0, -1.0).azimuth() + std::f64::consts::FRAC_PI_4).abs() <= f64::EPSILON);
+        assert_eq!(Vec2::new(-2.0, 0.0).azimuth(), std::f64::consts::PI);
+        assert_eq!(Vec2::ZERO.azimuth(), 0.0);
+        // The angle from the x axis is the azimuth.
+        let v = Vec2::new(-0.3, 0.7);
+        assert_eq!(Vec2::X.angle(v), v.azimuth());
+    }
+
+    #[test]
     fn azimuth_is_the_angle_about_z() {
         assert_eq!(Vec3::new(1.0, 0.0, 5.0).azimuth(), 0.0);
         assert!((Vec3::new(0.0, 2.0, -1.0).azimuth() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
         assert_eq!(Vec3::new(-1.0, 0.0, 0.0).azimuth(), std::f64::consts::PI);
         assert_eq!(Vec3::Z.azimuth(), 0.0);
+        let p = Vec3::new(-0.3, 0.7, 4.0);
+        assert_eq!(p.azimuth(), p.xy().azimuth());
     }
 
     #[test]
@@ -541,6 +710,61 @@ mod tests {
         assert!(Vec2::new(1.0, -2.0).is_finite() && Vec3::new(1.0, -2.0, 3.0).is_finite());
         assert!(!Vec2::new(f64::INFINITY, 0.0).is_finite() && !Vec2::new(0.0, f64::NAN).is_finite());
         assert!(!Vec3::new(0.0, 0.0, f64::NEG_INFINITY).is_finite() && !Vec3::new(f64::NAN, 0.0, 0.0).is_finite());
+    }
+
+    #[test]
+    fn directions_are_parallel_or_perpendicular_within_a_tolerance_over_a_size() {
+        let tilt = 1e-6;
+        let d = Vec3::new(1.0, tilt, 0.0).normalized().expect("not zero");
+        // Over 1 mm the tilt deviates by about 1e-6 mm, over 100 mm by about 1e-4 mm.
+        assert!(Vec3::X.is_parallel_within(d, 1.0, 2e-6) && !Vec3::X.is_parallel_within(d, 100.0, 2e-6));
+        assert!(
+            Vec3::X.is_parallel_within(-d, 1.0, 2e-6),
+            "opposite directions are parallel"
+        );
+        assert!(Vec3::Y.is_perpendicular_within(d, 1.0, 2e-6) && !Vec3::Y.is_perpendicular_within(d, 100.0, 2e-6));
+        assert!(
+            Vec3::X.is_parallel_within(Vec3::Y, 0.0, 0.0),
+            "over no extent everything is parallel"
+        );
+        assert!(!Vec3::X.is_parallel_within(Vec3::Y, 1.0, 0.5) && Vec3::X.is_perpendicular_within(Vec3::Y, 1.0, 0.0));
+        // The deviation over the size is the sine of the angle times the size.
+        let (size, tol) = (50.0, 1e-3);
+        for angle in [0.0, 1e-6, 1.9e-5, 2.1e-5, 1e-3] {
+            let (sine, cosine) = crate::math::sin_cos(angle);
+            let e = Vec3::new(cosine, sine, 0.0);
+            assert_eq!(Vec3::X.is_parallel_within(e, size, tol), sine * size <= tol, "{angle}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vectors")]
+    fn comparing_directions_that_are_no_units_is_a_bug() {
+        let _ = Vec3::X.is_parallel_within(Vec3::new(2.0, 0.0, 0.0), 1.0, 1e-5);
+    }
+
+    #[test]
+    fn any_perpendicular_is_a_unit_perpendicular() {
+        let directions = [
+            Vec3::X,
+            -Vec3::Y,
+            Vec3::Z,
+            Vec3::new(1.0, 1.0, 1.0).normalized().expect("not zero"),
+            Vec3::new(-0.3, 0.9, 0.1).normalized().expect("not zero"),
+        ];
+        for d in directions {
+            let p = d.any_perpendicular();
+            assert!(p.is_unit() && p.dot(d).abs() <= 4.0 * f64::EPSILON, "{d:?}");
+        }
+        // Along an axis: the cross product with the first other axis.
+        assert_eq!(Vec3::Z.any_perpendicular(), Vec3::Z.cross(Vec3::X));
+        assert_eq!(Vec3::X.any_perpendicular(), Vec3::X.cross(Vec3::Y));
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vector")]
+    fn a_perpendicular_to_a_vector_that_is_no_unit_is_a_bug() {
+        let _ = Vec3::new(0.0, 0.0, 3.0).any_perpendicular();
     }
 
     #[test]

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 pm-errors = { path = "../errors" }
+pm-numerics = { path = "../numerics" }
 pm-trace = { path = "../trace" }
 
 [lints]

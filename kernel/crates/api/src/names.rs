@@ -135,16 +135,16 @@ impl NameTable {
             KernelBody::Merged { parts } => NameBody::Merged { parts: self.ids(parts) },
             KernelBody::Linked { base, link } => {
                 let base = self.id(base);
-                let feature = self.id(&link.feature);
-                let evidence = self.evidence(&link.key.evidence);
+                let feature = self.id(link.feature());
+                let evidence = self.evidence(&link.key().evidence);
                 NameBody::Linked {
                     base,
                     link: LinkView {
-                        kind: link.kind.name().to_string(),
+                        kind: link.kind().name().to_string(),
                         feature,
                         evidence,
-                        rank: (!link.key.is_trusted()).then_some(link.key.rank),
-                        ambiguous: link.key.ambiguous,
+                        rank: (!link.key().is_trusted()).then_some(link.key().rank),
+                        ambiguous: link.key().ambiguous,
                     },
                 }
             }
@@ -241,16 +241,16 @@ impl WireNames<'_> {
                 let evidence = self.evidence(&link.evidence)?;
                 Name::linked(
                     self.name(*base)?,
-                    Link {
+                    Link::new(
                         kind,
-                        feature: self.name(link.feature)?,
-                        key: Key {
+                        self.name(link.feature)?,
+                        Key {
                             evidence,
                             rank: link.rank.unwrap_or(NO_RANK),
                             ambiguous: link.ambiguous,
                         },
-                        group: None,
-                    },
+                        None,
+                    ),
                 )
             }
         })
@@ -345,10 +345,10 @@ mod tests {
         let mut table = NameTable::new();
         let region = Name::linked(
             Name::created(sketch(), Token::Region, Vec::new()),
-            Link {
-                kind: LinkKind::Twin,
-                feature: sketch(),
-                key: Key {
+            Link::new(
+                LinkKind::Twin,
+                sketch(),
+                Key {
                     evidence: Evidence::bounded(vec![
                         Bound {
                             entity: line(2),
@@ -362,8 +362,8 @@ mod tests {
                     rank: 3,
                     ambiguous: true,
                 },
-                group: None,
-            },
+                None,
+            ),
         );
         let id = table.id(&region);
         let nodes = table.take_fresh();
@@ -385,10 +385,10 @@ mod tests {
     fn linked(rank: u32) -> Vec<Name> {
         let region = Name::linked(
             Name::created(sketch(), Token::Region, Vec::new()),
-            Link {
-                kind: LinkKind::Twin,
-                feature: sketch(),
-                key: Key {
+            Link::new(
+                LinkKind::Twin,
+                sketch(),
+                Key {
                     evidence: Evidence::bounded(vec![
                         Bound {
                             entity: line(1),
@@ -402,23 +402,23 @@ mod tests {
                     rank,
                     ambiguous: false,
                 },
-                group: None,
-            },
+                None,
+            ),
         );
         let extrude = Name::numbered(None, Token::Extrude, 1);
         let side = Name::created(extrude.clone(), Token::Side, vec![line(1)]);
         let piece = Name::linked(
             side.clone(),
-            Link {
-                kind: LinkKind::Piece,
-                feature: extrude.clone(),
-                key: Key {
+            Link::new(
+                LinkKind::Piece,
+                extrude.clone(),
+                Key {
                     evidence: Evidence::Stored(vec![2, 7]),
                     rank: NO_RANK,
                     ambiguous: false,
                 },
-                group: None,
-            },
+                None,
+            ),
         );
         let top = Name::created(extrude, Token::End, vec![region.clone()]);
         let edge = Name::edge(vec![side, top.clone()]);
