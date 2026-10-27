@@ -44,6 +44,7 @@ app/                    npm-Workspace der UI
   apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge und die Part-Tests für Vite
   e2e                   End-to-End-Tests mit Playwright
 doc/planned-architecture Architektur-Doku (Deutsch)
+doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
 tools/serve.py          rendert die Markdown-Doku als HTML
 ```
 
@@ -169,7 +170,7 @@ Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwri
 python3 tools/serve.py
 ```
 
-Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md).
+Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md); wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
 
 ## Mitarbeit
 
