@@ -139,7 +139,7 @@
                   "!@purrametric/store",
                   "!@purrametric/viewer/api"
                 ],
-                "message": "ui may import only store, protocol and the viewer's api; the viewer's implementation is injected."
+                "message": "ui imports only store, protocol and the viewer's api; the viewer itself is injected."
               }
             ]
           }
@@ -167,7 +167,7 @@
                   "!@purrametric/kernel-client",
                   "!@purrametric/kernel-client/testing"
                 ],
-                "message": "ui tests may import only store, protocol, the viewer's api and the test doubles of kernel-client."
+                "message": "ui tests import only store, protocol, the viewer's api and kernel-client's doubles."
               },
               {
                 "group": ["@purrametric/kernel-client"],

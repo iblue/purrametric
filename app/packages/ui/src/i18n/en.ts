@@ -104,13 +104,17 @@ export const en = {
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
   'tip.construction': 'New entities are construction geometry: solved, but part of no region.',
   'tip.convertEntities':
-    'Take the selected faces, edges and vertices of the model into the sketch: projected into its plane, they follow the model.',
+    'Take the selected faces, edges and vertices of the model into the sketch: projected into its plane, they follow ' +
+    'the model.',
   'tip.intersectionPoints':
-    'Take the points where the selected edges and the edges of the selected faces cross the plane of the sketch into it.',
+    'Take the points where the selected edges and the edges of the selected faces cross the plane of the sketch into ' +
+    'it.',
   'tip.offsetEntities':
-    'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a closed chain, to the left of an open one; a negative distance moves the other way.',
+    'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a ' +
+    'closed chain, to the left of an open one; a negative distance moves the other way.',
   'tip.silhouetteEntities':
-    'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of a shaft to dimension to.',
+    'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
+    'a shaft to dimension to.',
   'tip.deleteSelection': 'Delete the selected entities and constraints.',
   'tip.editFeature': 'Open the page of the feature and change its parameters.',
   'tip.editSketch': 'Open the sketch to change its geometry.',
@@ -262,7 +266,8 @@ export const en = {
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':
-    'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then beside it.',
+    'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then ' +
+    'beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
 
   'status.coordinates': 'X {x}   Y {y}',
@@ -283,13 +288,15 @@ export const en = {
   'debug.running': 'The kernel runs.',
   'debug.stopped': 'Stopped',
   'debug.exited':
-    'The kernel has ended. Its output in the terminal of the development server says why, e.g. that its port is taken; restart the development server.',
+    'The kernel has ended. Its output in the terminal of the development server says why, e.g. that its port is ' +
+    'taken; restart the development server.',
   'debug.stack': 'Call stack',
   'debug.variables': 'Variables',
   'debug.noVariables': 'No variables.',
   'debug.source': 'Source',
   'debug.noSource':
-    'Open a file of the kernel by its path in the field above and press Enter, then click on a line number to set a breakpoint. The kernel stops there as soon as an action of the app runs that line.',
+    'Open a file of the kernel by its path in the field above and press Enter, then click on a line number to set a ' +
+    'breakpoint. The kernel stops there as soon as an action of the app runs that line.',
   'debug.sourcePlaceholder': 'Path relative to kernel/, e.g. crates/api/src/session.rs',
   'debug.sourceMissing': 'The development server does not serve this file.',
   'debug.breakpoint': 'Breakpoint on line {line}: click to set or remove',
@@ -304,7 +311,8 @@ export const en = {
   'xray.title': 'X-Ray',
   'xray.fields': 'Kernel data',
   'xray.hint':
-    'Click a face, an edge or a vertex. The 3D view shows its mesh: the triangles, their sides and points, or the samples of an edge.',
+    'Click a face, an edge or a vertex. The 3D view shows its mesh: the triangles, their sides and points, or the ' +
+    'samples of an edge.',
   'debug.inspector': 'Inspector',
   'debug.inspectHint': 'Select a face, an edge or a vertex of the model to see what the kernel knows about it.',
   'debug.showText': 'Show the bytes as text',
@@ -347,7 +355,8 @@ export const en = {
   'tests.draftNamePlaceholder': 'extrude/blind/slot',
   'tests.draftDescription': 'What the test is about',
   'tests.draftHint':
-    'The name is the directory of the feature tested and the name of the test. The expectations are proposed from the result: check them in the .test.toml, then approve the test.',
+    'The name is the directory of the feature tested and the name of the test. The expectations are proposed from ' +
+    'the result: check them in the .test.toml, then approve the test.',
   'tests.draftSave': 'Create test',
 
   'dimension.title.length': 'Length (mm)',
@@ -534,7 +543,8 @@ export const en = {
   'error.Reference.WrongKind': 'A reference names the wrong kind of object.',
   'error.Reference.Lost': 'A reference is lost: its object no longer exists. Choose it again.',
   'error.Reference.NotInInput':
-    'The chosen object is not in the model this feature builds on: the feature itself or a later one creates it. Choose an object that exists before the feature.',
+    'The chosen object is not in the model this feature builds on: the feature itself or a later one creates it. ' +
+    'Choose an object that exists before the feature.',
   'error.Reference.Unclear': 'A reference is unclear between {objects}. Choose the one meant.',
   'error.Reference.NotSingle': 'A reference hits several objects ({objects}). Choose one.',
   'error.Reorder.DependsOn': 'The feature depends on {o0} and cannot move before it.',
@@ -594,9 +604,11 @@ export const en = {
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
-    'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the geometry again.',
+    'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the ' +
+    'geometry again.',
   'error.Sketch.NotOffsettable':
-    'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or the other side.',
+    'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or ' +
+    'the other side.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',
@@ -615,7 +627,8 @@ export const en = {
   'bug.title': 'Report a bug',
   'bug.note': 'What did you try, and what went wrong?',
   'bug.hint':
-    'The report holds the part, what you are trying now (the open sketch or the open page), the marked objects with their notes and the last requests and messages.',
+    'The report holds the part, what you are trying now (the open sketch or the open page), the marked objects with ' +
+    'their notes and the last requests and messages.',
   'bug.send': 'Save report',
   'bug.writing': 'Saving the report…',
   'bug.written': 'The report is in {directory}.',

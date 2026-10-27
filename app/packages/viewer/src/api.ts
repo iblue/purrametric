@@ -60,9 +60,9 @@ export interface BasePlaneHit {
 
 /**
  * How a debug value is drawn. `free`: over everything, its triangles translucent also behind the model, for values in
- * the middle of a body or away from it (what a debugger draws). `onModel`: on the model's faces, as its edges are, hidden
- * where a face lies in front, its lines thin, its points as dots and its triangles not filled, for the mesh of an object
- * of the model itself, whose own faces show where it lies (what an inspector draws).
+ * the middle of a body or away from it (what a debugger draws). `onModel`: on the model's faces, as its edges are,
+ * hidden where a face lies in front, its lines thin, its points as dots and its triangles not filled, for the mesh of
+ * an object of the model itself, whose own faces show where it lies (what an inspector draws).
  */
 export type DebugPlacement = 'free' | 'onModel';
 
@@ -114,7 +114,10 @@ export interface OverlayContext {
    * `frame` if one is given (e.g. a sketch's own coordinates), else in world coordinates.
    */
   project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
-  /** The size of one CSS pixel in world units (and in those of a frame, which keeps lengths), for marks of a size on the screen. */
+  /**
+   * The size of one CSS pixel in world units (and in those of a frame, which keeps lengths), for marks of a size on the
+   * screen.
+   */
   readonly pixel: number;
 }
 
@@ -190,9 +193,9 @@ export interface Viewer {
 }
 
 /**
- * Where the camera looks from, as a plain value: e.g. to keep the view across a reload of the page. The orientation is a
- * unit quaternion (x, y, z, w) from world axes to the camera's right, up and back directions; `target` is the point in
- * the middle of the view; `height` the world height the view shows, in millimetres.
+ * Where the camera looks from, as a plain value: e.g. to keep the view across a reload of the page. The orientation is
+ * a unit quaternion (x, y, z, w) from world axes to the camera's right, up and back directions; `target` is the point
+ * in the middle of the view; `height` the world height the view shows, in millimetres.
  */
 export interface CameraState {
   readonly orientation: readonly [number, number, number, number];

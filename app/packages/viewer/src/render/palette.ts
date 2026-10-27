@@ -108,7 +108,9 @@ export const REGION_FILL: EmphasisTable<Rgba> = [
   [...ERROR, 0.35],
 ];
 
-/** The stroke of sketch curves and the dots of emphasized vertices by emphasis: plain, or the colour of the emphasis. */
+/**
+ * The stroke of sketch curves and the dots of emphasized vertices by emphasis: plain, or the colour of the emphasis.
+ */
 export const SKETCH_STROKE: EmphasisTable<Vec3> = [SKETCH, HOVER, SELECTED, ERROR];
 
 /** The width of a sketch curve in CSS pixels by emphasis: thin when plain, thicker when emphasized. */
@@ -215,7 +217,10 @@ export const ORIGIN_AXIS_PIXELS = 26;
 /** The width of the axes of the origin, in CSS pixels: as wide as a sketch curve. */
 export const ORIGIN_LINE_WIDTH = 1.5;
 
-/** The radius of the dot on the origin, in CSS pixels: smaller than the dot of an emphasized vertex, which shows over it. */
+/**
+ * The radius of the dot on the origin, in CSS pixels: smaller than the dot of an emphasized vertex, which shows over
+ * it.
+ */
 export const ORIGIN_DOT_RADIUS = 2.5;
 
 /** The length of a filled arrowhead (of the origin's axes and of dimensions), in CSS pixels. */
@@ -227,7 +232,9 @@ export const ARROW_HEAD_HALF_WIDTH = 3.2;
 /** The filled arrowhead of the origin's axes and of dimensions. */
 export const FILLED_ARROW_HEAD: ArrowHeadShape = { length: ARROW_HEAD_LENGTH, halfWidth: ARROW_HEAD_HALF_WIDTH };
 
-/** The colours of the x, y and z axes, of a debug frame and of the axis triad: red, green and blue, as common in CAD. */
+/**
+ * The colours of the x, y and z axes, of a debug frame and of the axis triad: red, green and blue, as common in CAD.
+ */
 export const AXIS_COLORS: readonly [Vec3, Vec3, Vec3] = [rgb(0xe53935), rgb(0x43a047), rgb(0x1e88e5)];
 
 /** The length of an axis of the triad in the corner of the view, in CSS pixels, when it lies across the view. */

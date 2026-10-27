@@ -1,5 +1,6 @@
-// Which variables of the stopped kernel the debug tools can show as text: sequences of bytes, e.g. the body of a request
-// as a `Vec<u8>` or a `&[u8]`, which the debugger otherwise lists byte by byte. gdb reads them with `TEXT_COMMAND`.
+// Which variables of the stopped kernel the debug tools can show as text: sequences of bytes, e.g. the body of a
+// request as a `Vec<u8>` or a `&[u8]`, which the debugger otherwise lists byte by byte. gdb reads them with
+// `TEXT_COMMAND`.
 
 /** The types, as gdb names them, of sequences of bytes: arrays, slices, `Vec`, `VecDeque` and boxed slices of `u8`. */
 const SEQUENCES = [

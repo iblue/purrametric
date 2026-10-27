@@ -1,7 +1,7 @@
 // Marks drawn on the 2D overlay with a size on the screen, not in the model: the origin (its axes with arrows and a dot
 // in the middle), the arrowheads (filled for the origin and dimensions, stroked for debug arrows, of one geometry), and
-// the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with them, the UI the origin of an
-// open sketch.
+// the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with
+// them, the UI the origin of an open sketch.
 import type { ArrowHeadShape, ScreenPoint } from './api';
 import { ARROW_HEAD_LENGTH, FILLED_ARROW_HEAD, ORIGIN_DOT_RADIUS, ORIGIN_LINE_WIDTH } from './render/palette';
 

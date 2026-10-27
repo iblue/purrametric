@@ -1,7 +1,8 @@
 // Draws a dimension of the sketch as the kernel measured it: extension lines, the dimension line with an arrow at each
 // end and its text in a box at the label, a radius or diameter with its leader, an angle as an arc between its rays.
-// The layout is made in the sketch's coordinates from the points the kernel sent, with gaps and offsets of a size on the
-// screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in pixels.
+// The layout is made in the sketch's coordinates from the points the kernel sent, with gaps and offsets of a size on
+// the screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in
+// pixels.
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { emphasisCssColor, fillArrowHead } from '@purrametric/viewer/api';

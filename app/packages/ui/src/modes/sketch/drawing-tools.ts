@@ -1,6 +1,6 @@
-// The tools that draw: line (as a chain), rectangle, circle, arc (from its centre, or through three points) and point. Each collects clicks, shows what it will
-// create, and on the last click emits one batch that creates the points, the entity and the relations the snaps
-// implied.
+// The tools that draw: line (as a chain), rectangle, circle, arc (from its centre, or through three points) and point.
+// Each collects clicks, shows what it will create, and on the last click emits one batch that creates the points, the
+// entity and the relations the snaps implied.
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
 
 import type { OpGeometry } from './sketch-model';

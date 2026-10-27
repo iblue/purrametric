@@ -65,7 +65,9 @@ function debuggerOn(bridge: FakeBridge, sources: string[] = [], failure: Error |
   });
 }
 
-/** A bridge stopped in `handle` whose gdb evaluates `body` (and its member `len`) and runs the commands of the tools. */
+/**
+ * A bridge stopped in `handle` whose gdb evaluates `body` (and its member `len`) and runs the commands of the tools.
+ */
 function inspectingBridge(): FakeBridge {
   return new FakeBridge({
     ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
@@ -112,7 +114,7 @@ describe('createDebugger', () => {
     expect(debug.store.getState().status).toBe('unavailable');
   });
 
-  it('on a stop loads the stack, chooses the innermost frame with a source, shows it and loads its cheap scopes', async () => {
+  it('on a stop loads the stack, shows the innermost frame with a source and loads its cheap scopes', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -181,7 +183,7 @@ describe('createDebugger', () => {
     expect(sources).toEqual([SOURCE]);
   });
 
-  it('shows a source the server does not serve as missing, and lets any other failure of the loader go on', async () => {
+  it('shows a source the server does not serve as missing, and lets other failures of the loader go on', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -206,7 +208,7 @@ describe('createDebugger', () => {
     expect(bridge.commands().filter((c) => c === 'variables')).toHaveLength(2);
   });
 
-  it('steps the stopped thread, keeps its stop shown but not askable while it runs, and does not step then', async () => {
+  it('steps the stopped thread, keeps its stop shown but not askable while it runs, and not again', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -297,7 +299,7 @@ describe('createDebugger', () => {
     expect(isOpen(debug.store.getState().toggled, p, false)).toBe(false);
   });
 
-  it('pauses a running kernel in its main thread, without asking for the threads gdb does not list while it runs', async () => {
+  it('pauses a running kernel in its main thread, without asking for the threads gdb hides then', async () => {
     const bridge = new FakeBridge(
       stoppedHandlers({ available: true, stoppedThread: null, exited: false, breakpoints: [], kernel: '/kernel' }),
     );
@@ -477,7 +479,7 @@ describe('createDebugger', () => {
     expect(debug.store.getState().error).toBeNull();
   });
 
-  it('drops an inspection that ended or was replaced before the debugger answered, and ends it at the next run', async () => {
+  it('drops an inspection that ended or was replaced before the debugger answered; the next run ends it', async () => {
     const bridge = inspectingBridge();
     const debug = debuggerOn(bridge);
     await debug.actions.start();

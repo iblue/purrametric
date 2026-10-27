@@ -1,6 +1,6 @@
 // The kernel client: the queue of requests to the kernel and the transports that carry them (the kernel as WebAssembly
-// in a web worker, or the native kernel over HTTP), the client of a debugger of the native kernel, and the client of the
-// debug endpoints of the development server.
+// in a web worker, or the native kernel over HTTP), the client of a debugger of the native kernel, and the client of
+// the debug endpoints of the development server.
 export type { DebugProtocol } from '@vscode/debugprotocol';
 
 export { AUTOSAVE_KEY, type AutosaveStorage, type KeyValueStorage, keyValueAutosave } from './autosave';

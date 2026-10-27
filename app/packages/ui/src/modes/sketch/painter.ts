@@ -1,6 +1,6 @@
-// Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the labels
-// of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the screen, so the painter records the
-// projected sketch as the screen index that hit tests and snapping use.
+// Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the
+// labels of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the
+// screen, so the painter records the projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import {

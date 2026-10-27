@@ -139,9 +139,9 @@ export interface AppActions {
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
-   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray
-   * and the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a request. A
-   * later call replaces an answer still awaited.
+   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray and
+   * the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
+   * request. A later call replaces an answer still awaited.
    */
   inspect(object: NameId | null): Promise<void>;
   /** Replaces the selection. */

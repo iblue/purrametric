@@ -1,6 +1,6 @@
 // The client of the debug endpoints of the development server: runs and approves the part tests, keeps a part as a new
-// test, loads the part of a test, writes bug reports and loads the kernel's sources for the debugger. The development server runs the kernel's test runner
-// natively, whatever transport the page uses for its kernel.
+// test, loads the part of a test, writes bug reports and loads the kernel's sources for the debugger. The development
+// server runs the kernel's test runner natively, whatever transport the page uses for its kernel.
 import type { PartTestReport } from '@purrametric/protocol';
 
 import type { Fetch } from '../http-transport';

@@ -60,7 +60,9 @@ export interface DrawnVariable {
 
 /** Why a variable could not be drawn in a frame. */
 export type DrawFailure =
-  /** The variable is an ID, which is drawn with the World it indexes, and the frame has no World among its variables. */
+  /**
+   * The variable is an ID, which is drawn with the World it indexes, and the frame has no World among its variables.
+   */
   | { readonly kind: 'noWorld' }
   /** No drawing function of the kernel takes the variable's type. */
   | { readonly kind: 'noDrawingFunction'; readonly type: string }
@@ -181,7 +183,9 @@ export interface DebuggerActions {
   toggleOpen(path: VariablePath, reference: number, byDefault: boolean): Promise<void>;
   /** Sets a breakpoint on a line of a source, or removes the one there. */
   toggleBreakpoint(path: string, line: number): Promise<void>;
-  /** Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel. */
+  /**
+   * Shows a source file, e.g. to set breakpoints before the kernel stops; a relative path is relative to the kernel.
+   */
   showSource(path: string): Promise<void>;
   /**
    * Draws a variable of the chosen frame in the 3D view, or stops drawing it if it is drawn. Only a variable whose type
@@ -543,9 +547,9 @@ export function createDebugger(dependencies: DebuggerDependencies): Debugger {
   };
 
   /**
-   * Lets the stopped thread run with a request (continue or a step); while running it does nothing. The kernel counts as
-   * running from the request on: gdb sends no `continued` event for a request that lets it run, as the protocol says.
-   * A refusal leaves the thread stopped where it was, so its stop is loaded again.
+   * Lets the stopped thread run with a request (continue or a step); while running it does nothing. The kernel counts
+   * as running from the request on: gdb sends no `continued` event for a request that lets it run, as the protocol
+   * says. A refusal leaves the thread stopped where it was, so its stop is loaded again.
    */
   const resume = (run: (thread: number) => Promise<unknown>): Promise<void> => {
     const { thread } = store.getState();

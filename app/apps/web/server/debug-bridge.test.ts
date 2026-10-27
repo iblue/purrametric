@@ -239,7 +239,7 @@ describe('DapBridge', () => {
     expect(responses(out.pages).at(-1)?.[1].body).toMatchObject({ stoppedThread: null });
   });
 
-  it('writes the output of the program to the terminal, not that of gdb, and reports its end with its exit code', () => {
+  it('writes the output of the program to the terminal, not that of gdb, and reports its exit code', () => {
     const out = new Recorder();
     const bridge = new DapBridge(out, true, KERNEL);
     bridge.fromDebugger(event('output', { category: 'console', output: 'Reading symbols\n' }));

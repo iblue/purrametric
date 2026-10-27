@@ -771,7 +771,7 @@ function withTests(reports: { tests: PartTestResult[] }[]) {
 }
 
 describe('Shell with part tests', () => {
-  it('shows the tests by directory as soon as they are shown, with their details, and opens the part of one', async () => {
+  it('shows the tests by directory as soon as shown, with their details, and opens the part of one', async () => {
     const { asked, transport } = withTests([
       { tests: [partTest('extrude/blind/box', 'unchanged'), partTest('sketch/x', 'failed')] },
     ]);

@@ -24,8 +24,8 @@ export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
 }
 
 /**
- * The view the 3D view shows in a mode: the preview while the page shows one the kernel made of the draft (also while the
- * next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
+ * The view the 3D view shows in a mode: the preview while the page shows one the kernel made of the draft (also while
+ * the next one is pending), the part before the open sketch's feature (the base view, which the kernel sends when the
  * sketch opens) while a sketch is open, the applied part otherwise.
  *
  * # Preconditions

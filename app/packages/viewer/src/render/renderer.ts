@@ -459,7 +459,8 @@ export class Renderer {
 
   /**
    * The debug values, each in its colour as its placement says: placed freely, its triangles translucent (see
-   * `drawTranslucent`) and its lines over everything; on the model, its lines and dots thin and hidden where faces lie in front, as the edges.
+   * `drawTranslucent`) and its lines over everything; on the model, its lines and dots thin and hidden where faces lie
+   * in front, as the edges.
    *
    * # Cost
    * Per value two draws of the triangles and one of the lines, or one of the lines and one of the dots.

@@ -242,7 +242,7 @@ describe('createApp', () => {
     expect(app.store.getState().notices).toEqual([]);
   });
 
-  it('starts with a new part, tells the user and keeps the autosave when the autosaved part does not open', async () => {
+  it('starts with a new part, tells the user and keeps the autosave when it does not open', async () => {
     const kernel = new FakeKernel();
     kernel.opensParts = false;
     const { app, transport } = await started(kernel, 'broken');
@@ -461,7 +461,7 @@ describe('createApp', () => {
     expect(app.store.getState().mode.kind).toBe('model');
   });
 
-  it('neither previews nor applies a draft while it awaits a field, and keeps the awaited fields when not given', async () => {
+  it('neither previews nor applies a draft while it awaits a field, and keeps them when not given', async () => {
     const { app, transport } = await started();
     app.actions.beginFeature(extrusion(1), null, true, ['end']);
     await settle();

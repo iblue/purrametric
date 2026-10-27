@@ -15,7 +15,7 @@ describe('highlightedLines', () => {
   const text = 'fn f(a: u32) -> Point {\n    /* a\n b */ let s = "x"; // c\n}\n';
   const lines = highlightedLines(text, parseRust(text));
 
-  it('splits the source into its lines, without the empty line after the final break, and keeps every character', () => {
+  it('splits the source into its lines, without the empty line after the last break, keeping every character', () => {
     expect(lines).toHaveLength(4);
     expect(lines.map((line) => line.map((s) => s.text).join('')).join('\n')).toBe(text.slice(0, -1));
   });

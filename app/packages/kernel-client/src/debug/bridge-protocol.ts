@@ -1,7 +1,7 @@
 // The contract between the debug bridge of the development server and the pages: the event of Vite's WebSocket that
-// carries DAP messages, the bridge's own request, where it serves the kernel's sources, the commands it adds to gdb, and
-// the guards that tell the kinds of DAP messages apart. A module without imports other than types, so that the bridge, which Node loads with
-// the development server's configuration, can import it as it is.
+// carries DAP messages, the bridge's own request, where it serves the kernel's sources, the commands it adds to gdb,
+// and the guards that tell the kinds of DAP messages apart. A module without imports other than types, so that the
+// bridge, which Node loads with the development server's configuration, can import it as it is.
 import type { DebugProtocol } from '@vscode/debugprotocol';
 
 /** The custom event of Vite's WebSocket that carries DAP messages, in both directions. */

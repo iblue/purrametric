@@ -205,7 +205,8 @@ void main() {
   // Ambient occlusion darkens the indirect light only; the key light has its shadow.
   float ao = texture(uOcclusion, gl_FragCoord.xy / uViewport).r;
   ao = pow(ao, OCCLUSION_EXPONENT);
-  float specularOcclusion = clamp(pow(NoV + ao, exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+  float occlusionExponent = exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0);
+  float specularOcclusion = clamp(pow(NoV + ao, occlusionExponent) - 1.0 + ao, 0.0, 1.0);
   vec3 irradiance = texture(uIrradiance, n).rgb * ao;
   vec3 reflection = textureLod(uSpecular, R, prefilterRoughness * uSpecularLevels).rgb;
   vec3 specular = FssEss * reflection * horizon * horizon * specularOcclusion + Fms * (1.0 - Ess) * irradiance;

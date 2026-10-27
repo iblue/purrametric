@@ -2,8 +2,8 @@
 // points 1 and 2, a line 4 from (0, 5) to (10, 5) on points 3 and 5, a circle 6 of radius 3 around point 7 at (20, 0),
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
-// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204, all
-// of body 205.
+// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204,
+// all of body 205.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 

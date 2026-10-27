@@ -20,7 +20,9 @@ const SOURCE_SIZE = 256;
  */
 const SPECULAR_SIZE = 512;
 
-/** The mip levels of the reflections: level i holds roughness i / (levels − 1), each half the size of the one before. */
+/**
+ * The mip levels of the reflections: level i holds roughness i / (levels − 1), each half the size of the one before.
+ */
 export const SPECULAR_LEVELS = 7;
 
 /** Levels below this one hold narrow lobes, which need fewer samples than the wide ones. */

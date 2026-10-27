@@ -1,8 +1,8 @@
 // The feature tree: the part, its bodies, the base planes and the features in the order of regeneration, with the
 // rollback bar between them. A feature shows its status (failed with the reason as tooltip, not computed, suppressed,
-// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The rollback bar
-// can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering an object
-// anywhere lights up the rows of the features that made it and of the body it belongs to.
+// behind the rollback bar, a hidden sketch); a double click edits it, the context menu offers the feature commands. The
+// rollback bar can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering
+// an object anywhere lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { useMemo, useState } from 'react';

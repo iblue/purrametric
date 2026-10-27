@@ -333,7 +333,9 @@ class ResizeObserverDouble {
   unobserve(): void {}
 }
 
-/** Renders the frame on the scripted kernel, with a viewer double, a debugger, part tests and bug reports if asked for. */
+/**
+ * Renders the frame on the scripted kernel, with a viewer double, a debugger, part tests and bug reports if asked for.
+ */
 export function renderShell(
   options: {
     readonly viewer?: ViewerDouble | 'unavailable';

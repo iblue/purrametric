@@ -1,6 +1,6 @@
-// The client side of a debugger of the native kernel: requests of the Debug Adapter Protocol (DAP) with their responses,
-// and the debugger's events, over a channel to the debug bridge of the development server, which runs the kernel's
-// debug server under gdb. The client knows no channel of its own; the composition hands it one.
+// The client side of a debugger of the native kernel: requests of the Debug Adapter Protocol (DAP) with their
+// responses, and the debugger's events, over a channel to the debug bridge of the development server, which runs the
+// kernel's debug server under gdb. The client knows no channel of its own; the composition hands it one.
 import type { DebugProtocol } from '@vscode/debugprotocol';
 
 import { isEvent, isResponse, SESSION_REQUEST, type SessionBody } from './bridge-protocol';

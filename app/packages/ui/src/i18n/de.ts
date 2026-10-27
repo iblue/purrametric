@@ -106,13 +106,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
   'tip.convertEntities':
-    'Die gewählten Flächen, Kanten und Ecken des Modells in die Skizze übernehmen: In ihre Ebene projiziert, folgen sie dem Modell.',
+    'Die gewählten Flächen, Kanten und Ecken des Modells in die Skizze übernehmen: In ihre Ebene projiziert, folgen ' +
+    'sie dem Modell.',
   'tip.intersectionPoints':
-    'Die Punkte, an denen die gewählten Kanten und die Kanten der gewählten Flächen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
+    'Die Punkte, an denen die gewählten Kanten und die Kanten der gewählten Flächen die Ebene der Skizze ' +
+    'durchstoßen, in die Skizze übernehmen.',
   'tip.offsetEntities':
-    'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen Seite.',
+    'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach ' +
+    'außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen ' +
+    'Seite.',
   'tip.silhouetteEntities':
-    'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, z. B. die Seiten einer Welle zum Bemaßen.',
+    'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
+    'z. B. die Seiten einer Welle zum Bemaßen.',
   'tip.deleteSelection': 'Die gewählten Elemente und Constraints löschen.',
   'tip.editFeature': 'Die Seite des Features öffnen und seine Parameter ändern.',
   'tip.editSketch': 'Die Skizze öffnen, um ihre Geometrie zu ändern.',
@@ -147,7 +152,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.pointOnCurve': 'Einen Punkt auf eine Kurve legen.',
   'tip.constraint.fix': 'Punkte festhalten, wo sie sind.',
   'tip.constraint.coincident':
-    'Zwei Punkte zu einem machen, z. B. einen Punkt in den Ursprung, oder einen Punkt auf den Mittelpunkt eines Kreises oder Bogens legen.',
+    'Zwei Punkte zu einem machen, z. B. einen Punkt in den Ursprung, oder einen Punkt auf den Mittelpunkt eines ' +
+    'Kreises oder Bogens legen.',
   'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
   'tip.constraint.concentric': 'Zwei Kreisen oder Bögen denselben Mittelpunkt geben.',
 
@@ -255,7 +261,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'unit.degree': '°',
 
   'hint.model':
-    'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, Rad: zoomen.',
+    'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, ' +
+    'Rad: zoomen.',
   'hint.feature': 'Objekte für das aktive Feld der Seite wählen; OK übernimmt das Feature.',
   'hint.tool.select': 'Klicken wählt (Strg für mehrere), Punkte ziehen, Bemaßung doppelklicken zum Ändern.',
   'hint.tool.line':
@@ -266,7 +273,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
-    'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann daneben klicken.',
+    'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann ' +
+    'daneben klicken.',
   'hint.tool.trim': 'Das Stück eines Elements klicken, das entfernt wird.',
 
   'status.coordinates': 'X {x}   Y {y}',
@@ -288,13 +296,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.running': 'Der Kernel läuft.',
   'debug.stopped': 'Angehalten',
   'debug.exited':
-    'Der Kernel ist beendet. Seine Ausgabe im Terminal des Entwicklungsservers sagt warum, z. B. dass sein Port belegt ist; starte den Entwicklungsserver neu.',
+    'Der Kernel ist beendet. Seine Ausgabe im Terminal des Entwicklungsservers sagt warum, z. B. dass sein Port ' +
+    'belegt ist; starte den Entwicklungsserver neu.',
   'debug.stack': 'Aufrufstapel',
   'debug.variables': 'Variablen',
   'debug.noVariables': 'Keine Variablen.',
   'debug.source': 'Quelltext',
   'debug.noSource':
-    'Öffne eine Datei des Kernels über ihren Pfad im Feld darüber und drücke Enter, dann klicke auf eine Zeilennummer, um einen Breakpoint zu setzen. Der Kernel hält dort an, sobald eine Aktion der App diese Zeile ausführt.',
+    'Öffne eine Datei des Kernels über ihren Pfad im Feld darüber und drücke Enter, dann klicke auf eine ' +
+    'Zeilennummer, um einen Breakpoint zu setzen. Der Kernel hält dort an, sobald eine Aktion der App diese Zeile ' +
+    'ausführt.',
   'debug.sourcePlaceholder': 'Pfad relativ zu kernel/, z. B. crates/api/src/session.rs',
   'debug.sourceMissing': 'Der Entwicklungsserver liefert diese Datei nicht aus.',
   'debug.breakpoint': 'Breakpoint in Zeile {line}: Klicken setzt oder entfernt ihn',
@@ -309,7 +320,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'xray.title': 'Röntgenblick',
   'xray.fields': 'Daten des Kernels',
   'xray.hint':
-    'Eine Fläche, eine Kante oder einen Punkt anklicken. Die 3D-Ansicht zeigt das Netz: die Dreiecke, ihre Seiten und Punkte, bei einer Kante ihre Abtastung.',
+    'Eine Fläche, eine Kante oder einen Punkt anklicken. Die 3D-Ansicht zeigt das Netz: die Dreiecke, ihre Seiten ' +
+    'und Punkte, bei einer Kante ihre Abtastung.',
   'debug.inspector': 'Inspector',
   'debug.inspectHint':
     'Eine Face, eine Edge oder einen Vertex des Modells wählen, um zu sehen, was der Kernel darüber weiß.',
@@ -355,7 +367,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tests.draftNamePlaceholder': 'extrude/blind/slot',
   'tests.draftDescription': 'Worum es im Test geht',
   'tests.draftHint':
-    'Der Name besteht aus dem Verzeichnis des getesteten Features und dem Namen des Tests. Die Erwartungen werden aus dem Ergebnis vorgeschlagen: in der .test.toml prüfen, dann den Test freigeben.',
+    'Der Name besteht aus dem Verzeichnis des getesteten Features und dem Namen des Tests. Die Erwartungen werden ' +
+    'aus dem Ergebnis vorgeschlagen: in der .test.toml prüfen, dann den Test freigeben.',
   'tests.draftSave': 'Test anlegen',
 
   'dimension.title.length': 'Länge (mm)',
@@ -428,11 +441,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'notice.cancelled': 'Abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.crashed':
-    'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
+    'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
+    'wiederhergestellt.',
   'notice.expired':
-    'Der Kernel kannte die Session nicht mehr. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
+    'Der Kernel kannte die Session nicht mehr. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
+    'wiederhergestellt.',
   'notice.autosaveUnopened':
-    'Der zuletzt gespeicherte Stand ließ sich nicht öffnen. Ein neues Bauteil wurde begonnen; der gespeicherte Stand bleibt erhalten, bis das Bauteil geändert wird.',
+    'Der zuletzt gespeicherte Stand ließ sich nicht öffnen. Ein neues Bauteil wurde begonnen; der gespeicherte Stand ' +
+    'bleibt erhalten, bis das Bauteil geändert wird.',
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
@@ -549,7 +565,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',
   'error.Reference.NotInInput':
-    'Das gewählte Objekt liegt nicht im Modell, auf dem dieses Feature aufbaut: Das Feature selbst oder ein späteres erzeugt es. Ein Objekt wählen, das es vor dem Feature schon gibt.',
+    'Das gewählte Objekt liegt nicht im Modell, auf dem dieses Feature aufbaut: Das Feature selbst oder ein späteres ' +
+    'erzeugt es. Ein Objekt wählen, das es vor dem Feature schon gibt.',
   'error.Reference.Unclear': 'Eine Referenz ist unklar zwischen {objects}. Das gemeinte wählen.',
   'error.Reference.NotSingle': 'Eine Referenz trifft mehrere Objekte ({objects}). Eines wählen.',
   'error.Reorder.DependsOn': 'Das Feature hängt von {o0} ab und kann nicht davor stehen.',
@@ -586,7 +603,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.ToleranceExceeded': 'Die Verknüpfung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Boolean.NotManifold':
-    'Das Ergebnis wäre keine Mannigfaltigkeit: eine Kante mit mehr als zwei Flächen oder eine Wand ohne Dicke in einem Punkt.',
+    'Das Ergebnis wäre keine Mannigfaltigkeit: eine Kante mit mehr als zwei Flächen oder eine Wand ohne Dicke in ' +
+    'einem Punkt.',
   'error.Operation.Boolean.SheetOperands': '{o0} ist ein Sheet, das diese Verknüpfung nicht verarbeiten kann.',
   'error.Operation.Boolean.NotDividing': 'Das Sheet {o0} teilt den Körper nicht: Sein Rand liegt in ihm.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',
@@ -596,7 +614,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.IntersectionFailed.Tangential':
     '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
-    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
+    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht ' +
+    'hat.',
   'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
@@ -611,9 +630,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':
-    'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Das Verwendende entfernen oder die Geometrie neu wählen.',
+    'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Das Verwendende entfernen oder die ' +
+    'Geometrie neu wählen.',
   'error.Sketch.NotOffsettable':
-    'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen kleineren Abstand oder die andere Seite wählen.',
+    'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen ' +
+    'kleineren Abstand oder die andere Seite wählen.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',
@@ -634,14 +655,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'bug.title': 'Bug melden',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':
-    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten Objekte mit ihren Notizen und die letzten Anfragen und Meldungen.',
+    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten ' +
+    'Objekte mit ihren Notizen und die letzten Anfragen und Meldungen.',
   'bug.send': 'Report speichern',
   'bug.writing': 'Der Report wird gespeichert …',
   'bug.written': 'Der Report liegt in {directory}.',
   'bug.uncaptured': 'Der Kernel konnte das Teil nicht festhalten.',
   'bug.objects': 'Objekte',
   'bug.objectsHint':
-    'Faces, Edges oder Vertices in der 3D-Ansicht anklicken, um sie zu markieren; ein zweiter Klick nimmt die Markierung weg.',
+    'Faces, Edges oder Vertices in der 3D-Ansicht anklicken, um sie zu markieren; ein zweiter Klick nimmt die ' +
+    'Markierung weg.',
   'bug.kind.face': 'Face',
   'bug.kind.edge': 'Edge',
   'bug.kind.vertex': 'Vertex',

@@ -1,8 +1,7 @@
-// The markers of debug values on the 2D overlay: their points as dots (of values placed freely; the renderer draws those
-// on the model, hidden by the faces in front), their frames as three short axes and the heads of their arrows, each
-// value in its own colour. Markers have a size on the screen, not in the model, as the dots on
-// emphasized vertices; the lines and triangles of debug values, the shafts of arrows among them, are drawn by the
-// renderer.
+// The markers of debug values on the 2D overlay: their points as dots (of values placed freely; the renderer draws
+// those on the model, hidden by the faces in front), their frames as three short axes and the heads of their arrows,
+// each value in its own colour. Markers have a size on the screen, not in the model, as the dots on emphasized
+// vertices; the lines and triangles of debug values, the shafts of arrows among them, are drawn by the renderer.
 import type { ScreenPoint, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { arrowHeadBase } from './marks';
@@ -36,8 +35,8 @@ export function arrowHead(start: ScreenPoint, tip: ScreenPoint): readonly [Scree
 }
 
 /**
- * Draws the markers of the debug values: the axes of the frames, the heads of the arrows, then the points of values placed
- * freely, over everything.
+ * Draws the markers of the debug values: the axes of the frames, the heads of the arrows, then the points of values
+ * placed freely, over everything.
  *
  * # Preconditions
  * `pixel` is the world size of one CSS pixel.

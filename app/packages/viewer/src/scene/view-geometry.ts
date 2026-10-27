@@ -190,8 +190,9 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes from the first face that
- * has it; the polylines of its other face lie at the same place within the edge's tolerance. A vertex likewise.
+ * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes
+ * from the first face that has it; the polylines of its other face lie at the same place within the edge's tolerance. A
+ * vertex likewise.
  *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.

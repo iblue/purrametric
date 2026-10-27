@@ -48,9 +48,9 @@ export function canSketchOn(state: AppState, hit: PickHit): boolean {
 }
 
 /**
- * The parameters of a new sketch: on `on` if it is a base plane or a face (e.g. what a context menu was opened on), else
- * on the selected face if exactly one face is selected, else on the default plane. Whether the face is planar is the
- * kernel's decision; it reports `NotPlanarFace` otherwise.
+ * The parameters of a new sketch: on `on` if it is a base plane or a face (e.g. what a context menu was opened on),
+ * else on the selected face if exactly one face is selected, else on the default plane. Whether the face is planar is
+ * the kernel's decision; it reports `NotPlanarFace` otherwise.
  *
  * # Preconditions
  * None.
