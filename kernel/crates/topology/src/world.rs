@@ -316,17 +316,21 @@ impl World {
             name,
             blend,
         });
+        let mut loop_ids = Vec::with_capacity(loops.len());
         for spec in loops {
             let r#loop = self.loops.insert(Loop {
                 face,
                 lanes: SmallList::new(),
             });
-            self.faces.get_mut(face).loops.push(r#loop);
-            for lane in spec.lanes {
-                let at = self.loops.get(r#loop).lanes.len();
-                self.new_lane(r#loop, at, lane);
-            }
+            let lanes: Vec<LaneId> = spec
+                .lanes
+                .into_iter()
+                .map(|lane| self.create_lane(r#loop, lane))
+                .collect();
+            self.loops.get_mut(r#loop).lanes = SmallList::from_slice(&lanes);
+            loop_ids.push(r#loop);
         }
+        self.faces.get_mut(face).loops = SmallList::from_slice(&loop_ids);
         face
     }
 
@@ -370,8 +374,23 @@ impl World {
     /// The edge has fewer than two lanes, otherwise [`BugKind::LocalInvariant`]; `at` ≤ the length of the loop.
     ///
     /// # Cost
-    /// O(length of the loop) for the insertion.
+    /// O(length of the loop) for the insertion; beyond the inline room of the loop one allocation.
     pub(crate) fn new_lane(&mut self, r#loop: LoopId, at: usize, spec: LaneSpec) -> LaneId {
+        let lane = self.create_lane(r#loop, spec);
+        self.loops.get_mut(r#loop).lanes.insert(at, lane);
+        lane
+    }
+
+    /// Creates a lane of `loop` and enters it into the lanes of its edge, but not into the list of the loop: the
+    /// caller enters the lanes it creates at once, so that a long loop is listed with one allocation, not one per
+    /// lane.
+    ///
+    /// # Preconditions
+    /// The edge has fewer than two lanes, otherwise [`BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn create_lane(&mut self, r#loop: LoopId, spec: LaneSpec) -> LaneId {
         let edge = spec.edge;
         let lane = self.lanes.insert(Lane {
             r#loop,
@@ -387,7 +406,6 @@ impl World {
                 local_invariant(&e.name, "an edge gets a third lane".to_string());
             }
         }
-        self.loops.get_mut(r#loop).lanes.insert(at, lane);
         lane
     }
 }

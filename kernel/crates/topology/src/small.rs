@@ -48,13 +48,22 @@ impl<T: Copy, const N: usize> SmallList<T, N> {
     /// The list with the elements of `items`, in order.
     ///
     /// # Cost
-    /// O(len); one allocation if longer than `N`.
+    /// O(len); one allocation if longer than `N`, none otherwise.
     pub fn from_slice(items: &[T]) -> SmallList<T, N> {
-        let mut list = SmallList::new();
-        for &item in items {
-            list.push(item);
-        }
-        list
+        let () = Self::FITS;
+        let repr = match items {
+            [] => Repr::Empty,
+            [first, ..] if items.len() <= N => {
+                let mut inline = [*first; N];
+                inline[..items.len()].copy_from_slice(items);
+                Repr::Inline {
+                    len: items.len() as u8,
+                    items: inline,
+                }
+            }
+            _ => Repr::Heap(items.into()),
+        };
+        SmallList { repr }
     }
 
     /// The elements in order.
@@ -109,7 +118,8 @@ impl<T: Copy, const N: usize> SmallList<T, N> {
     /// Appends `item`.
     ///
     /// # Cost
-    /// O(1) inline; on the heap O(len) and one allocation.
+    /// O(1) inline; on the heap O(len) and one allocation, so a long list is built at once with
+    /// [`SmallList::from_slice`].
     pub fn push(&mut self, item: T) {
         let len = self.len();
         self.insert(len, item);
@@ -256,6 +266,23 @@ mod tests {
         assert_eq!(list.as_slice(), &[9, 0, 2, 3, 4]);
         assert_eq!(list.position(3), Some(3));
         assert!(!list.contains(7));
+    }
+
+    #[test]
+    fn a_list_from_a_slice_is_the_list_built_by_pushing_inline_or_on_the_heap() {
+        for n in 0..8 {
+            let items: Vec<u32> = (0..n).collect();
+            let mut pushed = List::new();
+            for &i in &items {
+                pushed.push(i);
+            }
+            let from = List::from_slice(&items);
+            assert_eq!(from, pushed);
+            assert_eq!(from.as_slice(), &items[..]);
+        }
+        assert!(List::from_slice(&[]).is_empty());
+        assert!(matches!(List::from_slice(&[1, 2, 3]).repr, Repr::Inline { len: 3, .. }));
+        assert!(matches!(List::from_slice(&[1, 2, 3, 4]).repr, Repr::Heap(_)));
     }
 
     #[test]

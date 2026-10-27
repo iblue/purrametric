@@ -123,14 +123,12 @@ impl World {
         let (first, second) = self.arcs(k, at_start, at_end);
         let new = self.new_face_like(face);
         let k2 = self.new_loop(new, &second);
-        for (i, spec) in path.iter().enumerate() {
-            self.new_lane(k2, i, spec.clone());
-        }
-        self.loops.get_mut(k).lanes = SmallList::from_slice(&first);
-        for spec in LaneSpec::backwards(&path) {
-            let at = self.loops.get(k).lanes.len();
-            self.new_lane(k, at, spec);
-        }
+        let mut along: Vec<LaneId> = path.iter().map(|spec| self.create_lane(k2, spec.clone())).collect();
+        along.extend_from_slice(&second);
+        self.loops.get_mut(k2).lanes = SmallList::from_slice(&along);
+        let mut lanes = first;
+        lanes.extend(LaneSpec::backwards(&path).map(|spec| self.create_lane(k, spec)));
+        self.loops.get_mut(k).lanes = SmallList::from_slice(&lanes);
         self.move_loops(face, new, inner_to_new);
         new
     }
@@ -202,10 +200,6 @@ impl World {
         self.check_attachment(face, k1, at_start, at_end, &path, false);
         let (_, round1) = self.arcs(k1, at_start, at_start);
         let (_, round2) = self.arcs(k2, at_end, at_end);
-        let mut lanes = round1;
-        let after_first = lanes.len();
-        lanes.extend_from_slice(&round2);
-        self.loops.get_mut(k1).lanes = SmallList::from_slice(&lanes);
         for &lane in &round2 {
             self.lanes.get_mut(lane).r#loop = k1;
         }
@@ -215,13 +209,11 @@ impl World {
             .expect("a loop is listed at its face, kept by every method");
         loops.remove(i);
         self.loops.remove(k2);
-        for (i, spec) in path.iter().enumerate() {
-            self.new_lane(k1, after_first + i, spec.clone());
-        }
-        for spec in LaneSpec::backwards(&path) {
-            let at = self.loops.get(k1).lanes.len();
-            self.new_lane(k1, at, spec);
-        }
+        let mut lanes = round1;
+        lanes.extend(path.iter().map(|spec| self.create_lane(k1, spec.clone())));
+        lanes.extend_from_slice(&round2);
+        lanes.extend(LaneSpec::backwards(&path).map(|spec| self.create_lane(k1, spec)));
+        self.loops.get_mut(k1).lanes = SmallList::from_slice(&lanes);
     }
 
     /// The position of the lane in its loop, searched.
@@ -340,9 +332,12 @@ impl World {
     /// A new loop of `face` with new lanes from `spec`.
     fn add_loop(&mut self, face: FaceId, spec: LoopSpec) {
         let r#loop = self.new_loop(face, &[]);
-        for (i, lane) in spec.lanes.into_iter().enumerate() {
-            self.new_lane(r#loop, i, lane);
-        }
+        let lanes: Vec<LaneId> = spec
+            .lanes
+            .into_iter()
+            .map(|lane| self.create_lane(r#loop, lane))
+            .collect();
+        self.loops.get_mut(r#loop).lanes = SmallList::from_slice(&lanes);
     }
 
     /// Moves the loops from `from` to `to`.
