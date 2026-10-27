@@ -21,6 +21,11 @@ const BUG_DIRECTORY: &str = "purrametric-bugs";
 /// Milliseconds per second, to log times in ms. A unit conversion.
 const MILLIS_PER_SECOND: f64 = 1e3;
 
+/// The exit status after a wrong command line, two as for tools such as `grep` and `diff`.
+const STATUS_USAGE: i32 = 2;
+/// The exit status when the server cannot start: its directory of reproduction files or its port is unusable.
+const STATUS_START_FAILED: i32 = 1;
+
 /// HTTP status of a reply.
 const STATUS_OK: u16 = 200;
 /// HTTP status of a request without the session header.
@@ -70,14 +75,14 @@ fn main() {
         Ok(options) => options,
         Err(message) => {
             eprintln!("{message}");
-            std::process::exit(2);
+            std::process::exit(STATUS_USAGE);
         }
     };
     let sink = match DirectorySink::new(&options.bugs) {
         Ok(sink) => sink,
         Err(error) => {
             eprintln!("cannot use {} for reproduction files: {error}", options.bugs.display());
-            std::process::exit(1);
+            std::process::exit(STATUS_START_FAILED);
         }
     };
     let address = format!("{HOST}:{}", options.port);
@@ -85,7 +90,7 @@ fn main() {
         Ok(server) => server,
         Err(error) => {
             eprintln!("cannot listen on {address}: {error}");
-            std::process::exit(1);
+            std::process::exit(STATUS_START_FAILED);
         }
     };
     eprintln!(

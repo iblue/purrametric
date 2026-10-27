@@ -210,9 +210,14 @@ impl Library {
     }
 }
 
-/// The chunk of a part: the first four digits of its id, as the archives group the parts.
+/// The number of leading digits of the id of a part that name its chunk: the data set groups its parts in directories
+/// by them, e.g. `0085` for `00850215`. Given by the layout of the data set.
+pub const CHUNK_DIGITS: usize = 4;
+
+/// The chunk of a part: the first [`CHUNK_DIGITS`] digits of its id, as the archives group the parts; an id that short
+/// or shorter is its own chunk.
 pub fn chunk(id: &str) -> &str {
-    id.get(..4).unwrap_or(id)
+    id.get(..CHUNK_DIGITS).unwrap_or(id)
 }
 
 /// How the build of a part of the library ended.

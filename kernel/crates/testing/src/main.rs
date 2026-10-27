@@ -35,6 +35,11 @@ use pm_testing::{Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner, 
 
 mod library_run;
 
+/// The exit status of a command that could not run: a wrong command line, or tests, a part or archives that cannot be
+/// read. Two, as tools such as `grep` and `diff` use it for trouble, so that a script tells it from the status 1 of a
+/// run in which a test or a part failed.
+const NOT_RUN: u8 = 2;
+
 /// What the command line asks for.
 enum Command {
     Run,
@@ -201,7 +206,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");
-                ExitCode::from(2)
+                ExitCode::from(NOT_RUN)
             }
         };
     }
@@ -209,18 +214,18 @@ fn main() -> ExitCode {
         Ok(options) => options,
         Err(message) => {
             eprintln!("{message}");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
     };
     if let Command::New = options.command {
         let [name] = options.filters.as_slice() else {
             eprintln!("new needs the name of the test");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         };
         let mut content = String::new();
         if let Err(error) = std::io::stdin().read_to_string(&mut content) {
             eprintln!("cannot read the part from standard input: {error}");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
         return match TestRunner::new(options.parts.clone()).create(name, &options.description, &content) {
             Ok(result) => {
@@ -237,7 +242,7 @@ fn main() -> ExitCode {
         Ok(tests) => tests,
         Err(error) => {
             eprintln!("cannot read the tests in {}: {error:?}", options.parts.display());
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
     };
     if let Command::List = options.command {
