@@ -86,13 +86,7 @@ impl<'a> Regeneration<'a> {
     /// [`FeatureError::Reference`] with [`ReferenceError::WrongKind`] if the reference has another kind, otherwise
     /// with the error of [`Reference::resolve`].
     pub fn resolve(&mut self, index: usize, kind: EntityKind, need: Need) -> Result<Resolution, FeatureError> {
-        let reference = self.references[index];
-        if reference.kind() != kind {
-            return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-        }
-        let resolution = reference
-            .resolve(self.input, need)
-            .map_err(|e| FeatureError::Reference(index, e))?;
+        let resolution = resolve_parameter(self.references[index], index, kind, self.input, need)?;
         self.resolutions[index] = Some(resolution.clone());
         Ok(resolution)
     }
@@ -254,4 +248,29 @@ pub(crate) fn impossible(error: OperationError) -> ! {
         Vec::new(),
         format!("an operation reported a failure the feature rules out: {error:?}"),
     )
+}
+
+/// Resolves `reference`, number `index` of a feature, against `input` as the feature needs it at this place: of kind
+/// `kind`, with `need`. Outside a regeneration for what the application asks of a feature that did not regenerate
+/// (e.g. the frame of a failed sketch, [`crate::SketchFeature::frame`]); inside through [`Regeneration::resolve`].
+///
+/// # Errors
+/// [`FeatureError::Reference`] with `index` and [`ReferenceError::WrongKind`] if the reference has another kind,
+/// otherwise with the error of [`Reference::resolve`].
+///
+/// # Cost
+/// That of [`Reference::resolve`].
+pub(crate) fn resolve_parameter(
+    reference: &Reference,
+    index: usize,
+    kind: EntityKind,
+    input: &State,
+    need: Need,
+) -> Result<Resolution, FeatureError> {
+    if reference.kind() != kind {
+        return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+    }
+    reference
+        .resolve(input, need)
+        .map_err(|e| FeatureError::Reference(index, e))
 }

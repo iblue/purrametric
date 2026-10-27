@@ -1832,3 +1832,125 @@ fn a_concentric_circle_dragged_smaller_than_the_arc_becomes_a_hole_of_the_profil
     let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
     assert_eq!(ended.regions.len(), 2, "the profile with a hole and the disc");
 }
+
+/// A block of height 10 (Sketch 1, Extrude 1) and a second one of height 5 below it from the same region (Extrude 2),
+/// then a sketch on the end face of Extrude `on` (Sketch 2); returns the sketch, the second extrusion and the end
+/// faces of both extrusions.
+fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
+    let (region, _, first) = block(ui, 10.0);
+    let (_, second) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Extrude {
+                regions: vec![region],
+                extent: ExtrudeExtent::OneSide {
+                    end: EndCondition::Blind { length: 5.0 },
+                },
+                flip: true,
+                operation: ExtrudeOperation::NewBody,
+            },
+        },
+    }));
+    let end = |ui: &Ui, views: &[ModelView], extrude: u32| {
+        views[0]
+            .faces
+            .iter()
+            .map(|f| f.face)
+            .find(|&f| ui.text(f).starts_with(&format!("Extrude {extrude} · End(")))
+            .expect("the end face of the extrusion")
+    };
+    let ends = [end(ui, &first, 1), end(ui, &second, 2)];
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::OnFace { face: ends[on - 1] },
+                flip: false,
+            },
+        },
+    }));
+    assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
+    (inserted.features[3].name, inserted.features[2].name, ends)
+}
+
+/// The code and the numbers of the error of a failed feature.
+fn failure(status: &FeatureStatus) -> (&str, &[f64]) {
+    let FeatureStatus::Failed { error } = status else {
+        panic!("the feature fails: {status:?}");
+    };
+    (&error.code, &error.numbers)
+}
+
+#[test]
+fn a_sketch_whose_derivation_lost_its_source_opens_on_its_face_to_be_repaired() {
+    let mut ui = Ui::new();
+    let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 1);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+            sources: vec![ends[1]],
+            construction: false,
+        }],
+    }));
+    assert_eq!(converted.entities.len(), 4);
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[3].status, FeatureStatus::Ok);
+    // Without the second block the face of the sketch is still there, the source of its derivation is not.
+    let (removed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: second },
+    }));
+    assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[1.0][..]));
+    // It opens as it was stored, in the frame of its face, and the user removes the derivation.
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+    assert_eq!(opened.frame.x, [1.0, 0.0, 0.0]);
+    assert_eq!(opened.entities.len(), 4);
+    assert_eq!(opened.derivations.len(), 1);
+    let (repaired, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveDerivation {
+            derivation: SketchRef::Name {
+                name: opened.derivations[0].name,
+            },
+        }],
+    }));
+    assert!(repaired.entities.is_empty());
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+}
+
+#[test]
+fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
+    let mut ui = Ui::new();
+    let (sketch_feature, second, ends) = sketch_on_a_stack(&mut ui, 2);
+    let (removed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: second },
+    }));
+    assert_eq!(failure(&removed.features[2].status), ("Reference.Lost", &[0.0][..]));
+    assert_eq!(
+        ui.refused(RequestBody::OpenSketch {
+            feature: sketch_feature,
+        }),
+        RequestError::WrongState {
+            code: "SketchPlaced".to_string(),
+        }
+    );
+    // On the page of the feature the user places it on a face that is there.
+    let (placed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: sketch_feature,
+            spec: FeatureSpec::Sketch {
+                placement: SketchPlacement::OnFace { face: ends[0] },
+                flip: false,
+            },
+        },
+    }));
+    assert_eq!(placed.features[2].status, FeatureStatus::Ok);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+}
