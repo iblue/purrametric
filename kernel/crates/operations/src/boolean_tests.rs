@@ -821,3 +821,20 @@ fn sheets_cannot_be_united_or_combined_with_sheets_and_must_divide() {
         Err(crate::BooleanError::NotDividing(s)) if s == small
     ));
 }
+
+#[test]
+fn a_crossed_cylinder_whose_ends_touch_the_target_cuts_it_in_two_as_a_longer_one() {
+    // A cylinder of radius 50 about z from z = −100 to 100, and one of radius 57.5 about x, from x = −`half` to
+    // `half`, removed: wider than the first, it cuts it into an upper and a lower piece. Long, its ends lie far off; as
+    // long as the first is wide, its flat ends touch the first along its lines at x = ±50 (tangent), and their rims
+    // touch it where the intersection reaches furthest in x. Removed is ∫ 2√(50² − y²) · 2√(57.5² − y²) dy over
+    // [−50, 50] = 806754.0934670304 (Simpson over y = 50 sin θ, computed separately); each piece keeps half the rest.
+    let piece = (PI * 2500.0 * 200.0 - 806754.0934670304) / 2.0;
+    for half in [500.0, 50.0] {
+        let mut world = World::new();
+        let target = column(&mut world, 1, 0.0, 0.0, 50.0, -100.0, 200.0);
+        let axis = Frame::new(Vec3::new(-half, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let tool = column_on(&mut world, 2, axis, 57.5, 2.0 * half);
+        run(&mut world, target, &[tool], BoolOp::Subtract, &[piece, piece]);
+    }
+}

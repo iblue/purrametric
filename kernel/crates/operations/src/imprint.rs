@@ -13,10 +13,10 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2,
+    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopId, LoopSpec, VertexId, World};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
 use pm_trace::Module;
 
 /// A point to be grouped.
@@ -507,19 +507,109 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
     Some(if a == b { Insertion::Split } else { Insertion::Join })
 }
 
-/// The angle from `a` to `b` counterclockwise, in [0, 2π). An angle within the angular resolution below 2π is 0: a
-/// direction along `a` (a chain leaving tangentially along a lane) lies at the start of the corner that begins with
-/// `a`, whichever side the rounding put it on.
-fn turn(a: Vec2, b: Vec2) -> f64 {
-    let angle = atan2(a.cross(b), a.dot(b));
-    let angle = if angle < 0.0 { angle + TAU } else { angle };
-    if TAU - angle <= ANGULAR_RESOLUTION { 0.0 } else { angle }
+/// How a curve leaves a vertex in the parameter plane: its unit tangent there, its signed curvature in that direction
+/// (positive bending left), and the tolerance of its edge across it, in the parameter plane.
+///
+/// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
+/// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
+/// counterclockwise of the other. Decision: two departures count as tangent when their angle Δθ is within what the
+/// tolerance leaves open, as two directions are equal in the tolerance model if they part by at most the tolerance over
+/// the length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
+/// by the tolerance: tangent if |Δθ| · d ≤ tol, i.e. |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution. The
+/// tangent of a fitted curve (an intersection) at its end is good to about 10⁻⁴ only, while its curvature tells the
+/// side clearly. Rejected: comparing at the angular resolution, where that error decides; comparing chords at a fixed
+/// distance, which no length of the model fixes.
+#[derive(Clone, Copy, Debug)]
+struct Departure {
+    tangent: Vec2,
+    curvature: f64,
+    across: f64,
 }
 
-/// The lane of `piece` that begins at `v` where a chain leaving `v` along `tangent` (in the parameter plane, the face
-/// on its left) attaches: the only one, or the one between whose beginning lane and the reversed ending lane before it
-/// the tangent lies, counterclockwise from the beginning lane, on the side of the face.
-fn attachment(world: &World, piece: FaceId, v: VertexId, tangent: Vec2) -> LaneId {
+impl Departure {
+    /// The departure of a curve at `uv` on `face` along `tangent` (not normalized) with `curvature`, of an edge with
+    /// the tolerance `tolerance`.
+    fn new(face: FaceRef<'_>, uv: Vec2, tangent: Vec2, curvature: f64, tolerance: f64) -> Departure {
+        let unit = tangent.normalized().unwrap_or(tangent);
+        let d = face.surface().derivatives(uv.x, uv.y, 1);
+        // The length in space of a unit step across the tangent in the parameter plane.
+        let step = (d.at(1, 0) * -unit.y + d.at(0, 1) * unit.x).length();
+        Departure {
+            tangent: unit,
+            curvature,
+            across: if step > 0.0 { tolerance / step } else { 0.0 },
+        }
+    }
+
+    /// How the lane `lane` of `face` leaves its start, or, `reversed`, how it leaves its end run backwards. A curve
+    /// without a tangent there has no curvature to tell.
+    fn of_spec(face: FaceRef<'_>, world: &World, lane: &LaneSpec, reversed: bool) -> Departure {
+        let (start, end) = spec_range(world, lane);
+        let t = if reversed { end } else { start };
+        let sign = if reversed { -1.0 } else { 1.0 };
+        Departure::new(
+            face,
+            lane.pcurve.eval(t),
+            face.spec_uv_tangent(lane, t) * sign,
+            face.spec_uv_curvature(lane, t).unwrap_or(0.0) * sign,
+            world.edge(lane.edge).tolerance(),
+        )
+    }
+
+    /// As [`Departure::of_spec`] for a lane of the world.
+    fn of_lane(lane: LaneRef<'_>, reversed: bool) -> Departure {
+        let (start, end) = lane.range();
+        let t = if reversed { end } else { start };
+        let sign = if reversed { -1.0 } else { 1.0 };
+        Departure::new(
+            lane.face(),
+            lane.pcurve().eval(t),
+            lane.uv_tangent(t) * sign,
+            lane.uv_curvature(t).unwrap_or(0.0) * sign,
+            lane.edge().tolerance(),
+        )
+    }
+
+    /// The angle from `self` to `other`, positive counterclockwise, in (−π, π].
+    fn angle_to(self, other: Departure) -> f64 {
+        atan2(self.tangent.cross(other.tangent), self.tangent.dot(other.tangent))
+    }
+
+    /// True if the two leave along the same tangent within the tolerance (see the type).
+    fn is_tangent_to(self, other: Departure) -> bool {
+        let tol = self.across.max(other.across);
+        let open = sqrt((self.curvature - other.curvature).abs() * tol / 2.0);
+        self.angle_to(other).abs() <= open.max(ANGULAR_RESOLUTION)
+    }
+
+    /// The angle from `self` to `other` counterclockwise, in [0, 2π). Tangent to `self` it is 0 if `other` bends at
+    /// least as much to the left (it lies at the start of the corner that begins with `self`), and 2π if it bends less
+    /// (it lies just before `self`, at the end of the corner that ends there).
+    fn turn_to(self, other: Departure) -> f64 {
+        if self.is_tangent_to(other) {
+            return if other.curvature >= self.curvature { 0.0 } else { TAU };
+        }
+        let angle = self.angle_to(other);
+        if angle < 0.0 { angle + TAU } else { angle }
+    }
+
+    /// True if `x` comes before `y` counterclockwise from `self`: by their angles, and where the two are tangent, by
+    /// their curvatures, the one bending less to the left first, unless they are tangent to `self` on its two sides.
+    fn before(self, x: Departure, y: Departure) -> bool {
+        let left = |d: Departure| d.curvature >= self.curvature;
+        let sides = self.is_tangent_to(x) && self.is_tangent_to(y) && left(x) != left(y);
+        if x.is_tangent_to(y) && !sides {
+            x.curvature < y.curvature
+        } else {
+            self.turn_to(x) < self.turn_to(y)
+        }
+    }
+}
+
+/// The lane of `piece` that begins at `v` where a chain leaving `v` as `leaving` (in the parameter plane, the face on
+/// its left) attaches: the only one, or the one between whose beginning lane and the reversed ending lane before it
+/// the chain lies, counterclockwise from the beginning lane, on the side of the face.
+fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> LaneId {
     let candidates: Vec<LaneId> = world
         .face(piece)
         .lanes()
@@ -531,10 +621,9 @@ fn attachment(world: &World, piece: FaceId, v: VertexId, tangent: Vec2) -> LaneI
     }
     for &c in &candidates {
         let lane = world.lane(c);
-        let previous = lane.previous();
-        let out = lane.uv_tangent(lane.range().0);
-        let back = -previous.uv_tangent(previous.range().1);
-        if turn(out, tangent) < turn(out, back) {
+        let out = Departure::of_lane(lane, false);
+        let back = Departure::of_lane(lane.previous(), true);
+        if out.before(leaving, back) {
             return c;
         }
     }
@@ -637,19 +726,18 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
             return Some(NetPart::Ring(path[lanes..].to_vec(), used[count..].to_vec()));
         }
         passed.push((node, path.len(), used.len()));
-        let incoming = face.spec_uv_tangent(last, spec_range(world, last).1);
-        let mut best: Option<(f64, usize, Chain)> = None;
+        // The chain that turns most to the left: the last counterclockwise from the way back.
+        let back = Departure::of_spec(face, world, last, true);
+        let mut best: Option<(Departure, usize, Chain)> = None;
         for &c in pending.iter().filter(|c| !used.contains(c)) {
             for candidate in [chains[c].clone(), chains[c].reversed()] {
                 let lane = &candidate.lanes[0];
                 if spec_start(world, lane) != v {
                     continue;
                 }
-                let outgoing = face.spec_uv_tangent(lane, spec_range(world, lane).0);
-                // The turn from the incoming direction, positive to the left, in (−π, π].
-                let left = atan2(incoming.cross(outgoing), incoming.dot(outgoing));
-                if best.as_ref().is_none_or(|(b, _, _)| left > *b) {
-                    best = Some((left, c, candidate));
+                let outgoing = Departure::of_spec(face, world, lane, false);
+                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
+                    best = Some((outgoing, c, candidate));
                 }
             }
         }
@@ -678,19 +766,18 @@ fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         if v == start {
             return (ring, used);
         }
-        let incoming = face.spec_uv_tangent(last, spec_range(world, last).1);
-        let mut best: Option<(f64, usize, Chain)> = None;
+        // The chain that turns most to the left: the last counterclockwise from the way back.
+        let back = Departure::of_spec(face, world, last, true);
+        let mut best: Option<(Departure, usize, Chain)> = None;
         for &c in pending.iter().filter(|c| !used.contains(c)) {
             for candidate in [chains[c].clone(), chains[c].reversed()] {
                 let lane = &candidate.lanes[0];
                 if spec_start(world, lane) != Some(v) {
                     continue;
                 }
-                let outgoing = face.spec_uv_tangent(lane, spec_range(world, lane).0);
-                // The turn from the incoming direction, positive to the left, in (−π, π].
-                let left = atan2(incoming.cross(outgoing), incoming.dot(outgoing));
-                if best.as_ref().is_none_or(|(b, _, _)| left > *b) {
-                    best = Some((left, c, candidate));
+                let outgoing = Departure::of_spec(face, world, lane, false);
+                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
+                    best = Some((outgoing, c, candidate));
                 }
             }
         }
@@ -785,8 +872,8 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
         let last = &chain.lanes[chain.lanes.len() - 1];
         let s = spec_start(world, first).expect("an open chain has ends");
         let t = spec_end(world, last).expect("an open chain has ends");
-        let leaving = face.spec_uv_tangent(first, spec_range(world, first).0);
-        let returning = -face.spec_uv_tangent(last, spec_range(world, last).1);
+        let leaving = Departure::of_spec(face, world, first, false);
+        let returning = Departure::of_spec(face, world, last, true);
         (
             attachment(world, piece, s, leaving),
             attachment(world, piece, t, returning),
@@ -801,9 +888,8 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
         // A chain from a vertex back to it: the new piece gets the chain and the whole loop, so it must lie left of
         // the chain. Its corner at the vertex runs counterclockwise from the lane that begins there to the returning
         // end of the chain, which must therefore come first; otherwise the chain runs the other way.
-        let lane = world.lane(at_start);
-        let out = lane.uv_tangent(lane.range().0);
-        if turn(out, returning) > turn(out, leaving) {
+        let out = Departure::of_lane(world.lane(at_start), false);
+        if out.before(leaving, returning) {
             reversed = chain.reversed();
             chain = &reversed;
             (at_start, at_end, _, _) = ends(chain);

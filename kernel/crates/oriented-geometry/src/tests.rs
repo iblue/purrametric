@@ -3,7 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{Circle, Curve, Cylinder, Frame, Line2, PCurve, Sphere, Surface};
+use pm_geometry::{Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3};
 use pm_topology::{BodyKind, Direction, FaceId, FaceSpec, Facing, LaneSpec, LoopSpec, World};
@@ -189,4 +189,62 @@ fn a_planned_face_has_the_quantities_of_the_created_one() {
         assert_eq!(lane.uv_tangent(0.3), planned.spec_uv_tangent(spec_lane, 0.3));
         assert_eq!(lane.uv_tangent(0.3), created.spec_uv_tangent(spec_lane, 0.3));
     }
+}
+
+/// A disc of radius 3 on the plane z = 0, bounded by a circle, with the given facing and direction of its lane.
+fn disc(world: &mut World, facing: Facing, direction: Direction) -> FaceId {
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Extrude, 1));
+    let shell = world.add_shell(body);
+    let circle = world.add_edge(
+        Curve::Circle(Circle::new(frame(0.0), 3.0)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let uv = Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    let lanes = vec![LaneSpec {
+        edge: circle,
+        direction,
+        pcurve: PCurve::Circle2(Circle2::new(uv, 3.0)),
+    }];
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    world.add_face(
+        shell,
+        plane,
+        facing,
+        Name::numbered(None, Token::Extrude, 2),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+#[test]
+fn a_lane_bends_towards_its_face_in_the_parameter_plane() {
+    // The disc lies inside its circle: run with the disc on the left, the circle bends left, by 1/3; Inward and
+    // Against describe the same disc and cancel.
+    for (facing, direction) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ] {
+        let mut world = World::new();
+        let face = disc(&mut world, facing, direction);
+        let f = world.face(face);
+        let lane = f.lanes().next().expect("the circle");
+        let k = lane.uv_curvature(0.5).expect("a circle has a tangent");
+        assert!((k - 1.0 / 3.0).abs() < EPS, "{facing:?} {direction:?}: {k}");
+        let spec = LaneSpec {
+            edge: lane.edge().id(),
+            direction,
+            pcurve: lane.pcurve().clone(),
+        };
+        assert_eq!(f.spec_uv_curvature(&spec, 0.5), Some(k));
+    }
+    // Run the other way on an outward face, the hole of a plate: the plate lies outside, the circle bends right.
+    let mut world = World::new();
+    let face = disc(&mut world, Facing::Outward, Direction::Against);
+    let lane = world.face(face).lanes().next().expect("the circle");
+    assert!((lane.uv_curvature(0.5).expect("a tangent") + 1.0 / 3.0).abs() < EPS);
 }

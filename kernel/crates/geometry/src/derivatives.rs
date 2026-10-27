@@ -341,6 +341,18 @@ impl PCurveDerivatives {
         );
         self.values[k]
     }
+
+    /// The signed curvature (C′ × C″) / |C′|³, positive where the curve bends counterclockwise (to the left of its
+    /// direction), as [`CurveDerivatives::curvature_about`] the normal of the plane. Empty where C′ vanishes.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2.
+    pub fn curvature(&self) -> Option<f64> {
+        assert!(self.order >= 2, "the curvature needs the order 2, got {}", self.order);
+        let (d1, d2) = (self.at(1), self.at(2));
+        let speed = d1.length();
+        (speed > 0.0).then(|| d1.cross(d2) / (speed * speed * speed))
+    }
 }
 
 #[cfg(test)]
@@ -420,6 +432,23 @@ mod tests {
         let k = d.curvature().expect("C′ does not vanish");
         assert!((k - Vec3::new(-1.0 / 3.0, 0.0, 0.0)).length() < 1e-15);
         assert_eq!(CurveDerivatives::new(2).curvature(), None);
+    }
+
+    #[test]
+    fn a_curve_in_the_plane_bending_left_has_a_positive_curvature() {
+        // A circle of radius 3 run counterclockwise at (3, 0), as the same circle in space about z.
+        let mut d = PCurveDerivatives::new(2);
+        d.set(1, Vec2::new(0.0, 3.0));
+        d.set(2, Vec2::new(-3.0, 0.0));
+        let mut space = CurveDerivatives::new(2);
+        space.set(1, Vec3::new(0.0, 3.0, 0.0));
+        space.set(2, Vec3::new(-3.0, 0.0, 0.0));
+        assert_eq!(d.curvature(), space.curvature_about(Vec3::Z));
+        assert!((d.curvature().expect("C′ does not vanish") - 1.0 / 3.0).abs() < 1e-15);
+        // Run the other way, it bends right.
+        d.set(1, Vec2::new(0.0, -3.0));
+        assert!((d.curvature().expect("C′ does not vanish") + 1.0 / 3.0).abs() < 1e-15);
+        assert_eq!(PCurveDerivatives::new(2).curvature(), None);
     }
 
     #[test]

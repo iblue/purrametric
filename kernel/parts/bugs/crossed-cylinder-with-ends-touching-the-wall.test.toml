@@ -1,0 +1,27 @@
+description = "A cylinder of radius 50 about z (z in [−100, 100]) and one of radius 57.49 about x, as long as the first is wide (x in [−50, 50]), removed: it cuts the first into an upper and a lower piece, while its flat ends touch the first along its lines at x = ±50 and their rims touch it where the intersection reaches furthest in x. There the intersection curves leave the rims tangentially, and their fitted tangents differ from the rims' by 10⁻⁴: the pieces of the crossed cylinder were inserted at the wrong corner, so that its ends were kept and the result was not a manifold."
+
+# Checked by hand: removed is ∫ 2√(r² − y²) · 2√(R² − y²) dy over [−r, r] with r = 50.00000000176211 and
+# R = 57.49167120639216, = 806604.6027 (Simpson over y = r sin θ); each piece keeps half the rest of π r² · 200,
+# 382095.8621. Each piece is bounded by an end of the first cylinder, its mantle and a lens of the crossed one.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 382095.86213088175
+area = 34365.68765222657
+centroid = [-1.6201045778367618e-10, 2.384518324981266e-10, -75.22830770193394]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 1›)›"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 382095.86213088164
+area = 34365.68765222655
+centroid = [-1.620074087903267e-10, -2.3845919390561715e-10, 75.22830770193394]

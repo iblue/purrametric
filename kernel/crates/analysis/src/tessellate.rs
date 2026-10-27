@@ -413,21 +413,25 @@ impl<'w> PlaneRegion<'w> {
             let p = period(periods, d);
             (d, seam_position(uv.component(d), &polylines, d, p), p)
         });
-        if let Some((d, a, p)) = seam {
-            for (l, w) in loops.iter().zip(&windings) {
-                if *w != (0, 0) {
-                    put_point_on_seam(&mut lanes, l, d, a, p);
-                }
-            }
-        }
+        // Per loop the sample on the seam, for a winding loop.
+        let on_seam: Vec<Option<(usize, usize)>> = loops
+            .iter()
+            .zip(&windings)
+            .map(|(l, w)| match seam {
+                Some((d, a, p)) if *w != (0, 0) => Some(put_point_on_seam(&mut lanes, l, d, a, p)),
+                _ => None,
+            })
+            .collect();
         let mut chains: Vec<Chain> = loops
             .iter()
             .zip(&windings)
             .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
             .collect();
         if let Some((d, a, p)) = seam {
-            for c in chains.iter_mut().filter(|c| c.winding != 0) {
-                rotate_to_seam(c, d, a, p);
+            for (c, sample) in chains.iter_mut().zip(&on_seam) {
+                if let Some(sample) = sample {
+                    rotate_to_seam(c, *sample, d, a, p);
+                }
             }
         }
         place_closed_chains(&mut chains, periods, seam);
@@ -697,13 +701,18 @@ fn signed_area(c: &Chain) -> f64 {
 }
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
-/// where its polyline crosses the seam is found on the curve of its lane and inserted there.
-fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) {
+/// where its polyline crosses the seam is found on the curve of its lane and inserted there. Returns that sample, as
+/// the lane (an index into `lanes`) and the index of the parameter in its samples, so that the chain begins there.
+///
+/// Decided here once, not again from the coordinates: the parameter found is on the seam within the resolution of the
+/// parameter of the lane, which on a long curve (e.g. an intersection curve parametrized by its length) is coarser than
+/// the resolution of the coordinate of the seam.
+fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, a: f64, p: f64) -> (usize, usize) {
     let on_seam = |uv: Vec2| same_parameter(unroll(uv.component(d), a, p), a);
     for &i in indices {
         let lp = &lanes[i];
-        if lp.ts.iter().any(|&t| on_seam(lp.lane.pcurve().eval(t))) {
-            return;
+        if let Some(j) = lp.ts.iter().position(|&t| on_seam(lp.lane.pcurve().eval(t))) {
+            return (i, j);
         }
     }
     for &i in indices {
@@ -725,7 +734,7 @@ fn put_point_on_seam(lanes: &mut [LanePoints<'_>], indices: &[usize], d: usize, 
             };
             let t = Roots::find_in(f, lo, hi, 0.0).expect("the curve of a lane is continuous across the seam");
             lanes[i].ts.insert(j + 1, t);
-            return;
+            return (i, j + 1);
         }
     }
     unreachable!("a winding loop crosses every line across the strip");
@@ -775,13 +784,23 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
     }
 }
 
-/// Rotates a winding chain so that it begins at its point on the seam, and shifts it by periods so that it begins
-/// at a. The point on the seam then occurs twice, at the start and at the end.
-fn rotate_to_seam(c: &mut Chain, d: usize, a: f64, p: f64) {
+/// Rotates a winding chain so that it begins at its point on the seam, the sample `on_seam` of [`put_point_on_seam`],
+/// and shifts it by periods so that it begins at a. The point on the seam then occurs twice, at the start and at the
+/// end.
+///
+/// # Preconditions
+/// `on_seam` is a sample of a lane of the chain.
+fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f64) {
     let m = c.points.len() - 1;
-    let r = (0..m)
-        .find(|&i| same_parameter(unroll(c.points[i].uv.component(d), a, p), a))
-        .expect("a point of the winding chain lies on the seam");
+    let (lane, sample) = on_seam;
+    let index = c
+        .places
+        .iter()
+        .find(|(i, _)| *i == lane)
+        .map(|(_, params)| params[sample][0])
+        .expect("the sample on the seam belongs to a lane of the chain");
+    // The last point of a winding chain is its first one a period on.
+    let r = if index == m { 0 } else { index };
     let shift = f64::from(c.winding) * p;
     if r != 0 {
         let mut rotated: Vec<ChainPoint> = c.points[r..=m].to_vec();

@@ -62,6 +62,9 @@ pub trait OrientedFaceRef {
     /// the curve of `lane` and the facing of this face.
     fn spec_uv_tangent(self, lane: &LaneSpec, t: f64) -> Vec2;
 
+    /// As [`OrientedLaneRef::uv_curvature`] for a lane that is yet to be inserted into this face.
+    fn spec_uv_curvature(self, lane: &LaneSpec, t: f64) -> Option<f64>;
+
     /// True if counterclockwise in (u, v) is clockwise seen from the side the normal of the face points to, i.e. the
     /// face is `Inward`. For whoever builds geometry in the parameter plane and needs it counterclockwise seen from
     /// outside, e.g. triangles of a mesh.
@@ -100,6 +103,11 @@ pub trait OrientedLaneRef {
     /// The tangent of the curve in the parameter plane such that the face lies left in (u, v): pcurve′(t), negated for
     /// `Against`, once more for `Inward`.
     fn uv_tangent(self, t: f64) -> Vec2;
+
+    /// The signed curvature of the curve in the parameter plane run in the direction of
+    /// [`OrientedLaneRef::uv_tangent`], positive where it bends to the left: towards the face. Where two lanes leave a
+    /// vertex along the same tangent, it tells which lies left of the other. Empty where pcurve′ vanishes.
+    fn uv_curvature(self, t: f64) -> Option<f64>;
 
     /// The parameters at the start and the end of the lane in the direction [`OrientedLaneRef::uv_tangent`] points
     /// to: the range of the lane in its direction of travel, swapped for `Inward`. Addition: whoever walks a loop in
@@ -153,6 +161,15 @@ fn face_uv_tangent(pcurve: &PCurve, facing: Facing, direction: Direction, t: f64
     pcurve.derivative(t) * sign::uv_tangent(facing, direction)
 }
 
+/// The signed curvature of a pcurve in the parameter plane, run as [`face_uv_tangent`] runs it: running a curve the
+/// other way turns its bends to the other side, so the curvature takes the sign of the tangent.
+fn face_uv_curvature(pcurve: &PCurve, facing: Facing, direction: Direction, t: f64) -> Option<f64> {
+    pcurve
+        .derivatives(t, 2)
+        .curvature()
+        .map(|k| k * sign::uv_tangent(facing, direction))
+}
+
 /// The (u, v) range of a face from the curves of its lanes over their ranges; the domain of the surface without
 /// lanes.
 fn face_uv_box(surface: &Surface, pieces: impl Iterator<Item = Box2>) -> Box2 {
@@ -188,6 +205,10 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn spec_uv_tangent(self, lane: &LaneSpec, t: f64) -> Vec2 {
         face_uv_tangent(&lane.pcurve, self.facing(), lane.direction, t)
+    }
+
+    fn spec_uv_curvature(self, lane: &LaneSpec, t: f64) -> Option<f64> {
+        face_uv_curvature(&lane.pcurve, self.facing(), lane.direction, t)
     }
 
     fn is_uv_mirrored(&self) -> bool {
@@ -238,6 +259,10 @@ impl OrientedLaneRef for LaneRef<'_> {
 
     fn uv_tangent(self, t: f64) -> Vec2 {
         face_uv_tangent(self.pcurve(), self.face().facing(), self.direction(), t)
+    }
+
+    fn uv_curvature(self, t: f64) -> Option<f64> {
+        face_uv_curvature(self.pcurve(), self.face().facing(), self.direction(), t)
     }
 
     fn uv_range(self) -> (f64, f64) {
