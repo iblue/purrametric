@@ -13,6 +13,30 @@ use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::surface::Surface;
 
+/// The points per direction of the grid over which [`SurfaceEval::parameter_scales`] takes the largest values: the
+/// two ends and the middle, which catch the largest of a scale that changes monotonically over the region (a cone, a
+/// sphere towards a pole) and of one that peaks inside it (a sphere over its equator, a torus over half its tube). The
+/// scales only shape triangles, so a finer grid would gain little. Depends on nothing else.
+pub const SCALE_SAMPLES: usize = 3;
+
+/// How a surface measures along its parameter lines over a region, the largest values over it: in u and in v the
+/// length in space of a unit step (|S_u|, |S_v|) and the normal curvature along the line (|L|/E, |N|/G, 0 on a
+/// straight line). E.g. on a cylinder of radius r a unit of u is r long with the curvature 1/r, a unit of v 1 long
+/// without curvature.
+///
+/// Invariant: every value is finite and not negative; the lengths are positive. Established by
+/// [`SurfaceEval::parameter_scales`].
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParameterScales {
+    /// The lengths of a unit step in u and in v.
+    pub lengths: Vec2,
+    /// The normal curvatures along the u lines and the v lines.
+    pub curvatures: Vec2,
+}
+
 /// A surface (u, v) → (x, y, z).
 ///
 /// Methods with a region have the precondition that the region lies in `domain` (the caller cuts it beforehand) and
@@ -68,6 +92,51 @@ pub trait SurfaceEval {
     /// in a direction with a single span. For bounding the steps of algorithms that must not jump over a span, without
     /// allocating.
     fn span_widths(&self, u: f64, v: f64) -> Vec2;
+
+    /// How the surface measures along its parameter lines over `region`: the largest lengths of a unit step and
+    /// normal curvatures at the points of a grid of [`SCALE_SAMPLES`] × [`SCALE_SAMPLES`] over it, the corners and the
+    /// middles included. E.g. for a triangulation in the parameter plane whose triangles shall be well shaped for the
+    /// surface. Exact where the values are constant (a plane, a cylinder, an extrusion of a line).
+    ///
+    /// The largest, not a mean, where the values vary (a cone, a sphere, a torus, a NURBS surface): where the surface
+    /// narrows, e.g. towards a pole, a mean would make that direction shorter than it is over most of the region, and a
+    /// triangle with a corner on the pole would reach far along it and face against the surface. A point where the
+    /// surface has no normal (a pole) gives no curvature.
+    ///
+    /// # Preconditions
+    /// `region` is bounded and lies in the domain; the surface is regular at one of the points of the grid at least
+    /// (so both lengths are positive), as at an inner point of every face.
+    ///
+    /// # Cost
+    /// [`SCALE_SAMPLES`]² evaluations of the second derivatives.
+    fn parameter_scales(&self, region: Box2) -> ParameterScales {
+        let last = (SCALE_SAMPLES - 1) as f64;
+        let at = |min: f64, max: f64, i: usize| min + (max - min) * (i as f64 / last);
+        let mut lengths = Vec2::ZERO;
+        let mut curvatures = Vec2::ZERO;
+        for i in 0..SCALE_SAMPLES {
+            for j in 0..SCALE_SAMPLES {
+                let u = at(region.min.x, region.max.x, i);
+                let v = at(region.min.y, region.max.y, j);
+                let d = self.derivatives(u, v, 2);
+                lengths = Vec2::new(lengths.x.max(d.at(1, 0).length()), lengths.y.max(d.at(0, 1).length()));
+                if let Some(forms) = d.fundamental_forms() {
+                    // A line that contracts to a point there (E or G zero) has no curvature to give.
+                    if forms.e > 0.0 {
+                        curvatures.x = curvatures.x.max(forms.l.abs() / forms.e);
+                    }
+                    if forms.g > 0.0 {
+                        curvatures.y = curvatures.y.max(forms.n.abs() / forms.g);
+                    }
+                }
+            }
+        }
+        assert!(
+            lengths.x > 0.0 && lengths.y > 0.0,
+            "the surface is regular somewhere in {region:?}, got the lengths {lengths:?}"
+        );
+        ParameterScales { lengths, curvatures }
+    }
 
     /// The region in which the whole surface appears once: per periodic direction one period [0, P], in the others
     /// the range of `within`; cut to the domain (e.g. a sphere ends at its poles). For drawing or bounding a surface
@@ -294,6 +363,50 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_parameter_scales_are_the_lengths_of_a_unit_step_and_the_curvatures() {
+        let region = Box2::new(Vec2::new(0.5, -2.0), Vec2::new(2.0, 3.0));
+        let plane = Surface::Plane(Plane::new(frame()));
+        assert_eq!(
+            plane.parameter_scales(region),
+            ParameterScales {
+                lengths: Vec2::new(1.0, 1.0),
+                curvatures: Vec2::ZERO
+            }
+        );
+        // A unit of the angle u is the radius long on a cylinder, curved by its inverse; a unit of v is one long and
+        // straight.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 50.0));
+        let ParameterScales { lengths, curvatures } = cylinder.parameter_scales(region);
+        assert!(
+            (lengths.x - 50.0).abs() < 1e-12 && (lengths.y - 1.0).abs() < 1e-12,
+            "{lengths:?}"
+        );
+        assert!(
+            (curvatures.x - 0.02).abs() < 1e-15 && curvatures.y.abs() < 1e-15,
+            "{curvatures:?}"
+        );
+    }
+
+    #[test]
+    fn the_parameter_scales_take_the_largest_values_over_the_grid() {
+        // On a sphere of radius 2 a unit of the longitude u is 2·cos v long: over v in [π/6, π/2] the grid takes
+        // cos π/6, cos π/3 and cos π/2 (the pole), the largest at π/6; a unit of the latitude v is 2 long everywhere.
+        // Every line of a sphere that is a great circle or a latitude circle has the normal curvature 1/2.
+        let sphere = Surface::Sphere(Sphere::new(frame(), 2.0));
+        let region = Box2::new(Vec2::new(0.0, FRAC_PI_2 / 3.0), Vec2::new(1.0, FRAC_PI_2));
+        let ParameterScales { lengths, curvatures } = sphere.parameter_scales(region);
+        let largest = 2.0 * pm_numerics::sqrt(0.75);
+        assert!(
+            (lengths.x - largest).abs() < 1e-12 && (lengths.y - 2.0).abs() < 1e-12,
+            "{lengths:?}"
+        );
+        assert!(
+            (curvatures.x - 0.5).abs() < 1e-12 && (curvatures.y - 0.5).abs() < 1e-12,
+            "{curvatures:?}"
+        );
     }
 
     #[test]

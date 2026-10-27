@@ -273,6 +273,7 @@ pub fn inspection(world: &World, object: TraceObject, writer: &mut EnvelopeWrite
             fields.add("mesh points", mesh.points.len().to_string());
             fields.add("mesh points on the boundary", boundary.len().to_string());
             fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
+            fields.add("mesh complete", mesh.complete.to_string());
             let uv = Box2::from_points(mesh.uvs.iter().copied());
             fields.add(
                 "mesh uv",

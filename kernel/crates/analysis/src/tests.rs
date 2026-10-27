@@ -1,6 +1,7 @@
 //! Tests of the tessellation on planes, cylinders and spheres built by hand, of the incremental update, the boxes,
 //! the polylines and the full check.
 
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_4, TAU};
 use std::sync::Arc;
 
@@ -224,6 +225,103 @@ fn a_cylinder_mantle_closes_at_the_seam() {
         }
     }
     assert!(mesh.vertices.is_empty());
+}
+
+/// The mantle of a cylinder of radius 50 from z = 0 to z = 50, `Outward`, with a notch cut into its lower rim: from the
+/// angle 0 to `NOTCH_WIDTH` and up to z = `NOTCH_DEPTH`, as a box added through the wall of a cup leaves it. Its lower
+/// loop (rim, side, top of the notch, side) winds once around the axis.
+fn notched_mantle(world: &mut World) -> FaceId {
+    const RADIUS: f64 = 50.0;
+    const HEIGHT: f64 = 50.0;
+    const NOTCH_WIDTH: f64 = 0.9;
+    const NOTCH_DEPTH: f64 = 20.0;
+    let shell = sheet(world, 2);
+    let at = |angle: f64, z: f64| Vec3::new(RADIUS * pm_numerics::cos(angle), RADIUS * pm_numerics::sin(angle), z);
+    let [low_end, low_start, high_start, high_end] = [
+        at(NOTCH_WIDTH, 0.0),
+        at(0.0, 0.0),
+        at(0.0, NOTCH_DEPTH),
+        at(NOTCH_WIDTH, NOTCH_DEPTH),
+    ]
+    .map(|p| world.add_vertex(p, None, None));
+    let circle = |z: f64| Curve::Circle(Circle::new(frame(z), RADIUS));
+    let rim = world.add_edge(
+        circle(0.0),
+        NOTCH_WIDTH,
+        TAU,
+        Some(low_end),
+        Some(low_start),
+        None,
+        None,
+    );
+    let side = |world: &mut World, angle: f64, from, to| {
+        let line = Curve::Line(Line::new(at(angle, 0.0), Vec3::Z));
+        world.add_edge(line, 0.0, NOTCH_DEPTH, Some(from), Some(to), None, None)
+    };
+    let first_side = side(world, 0.0, low_start, high_start);
+    let notch = world.add_edge(
+        circle(NOTCH_DEPTH),
+        0.0,
+        NOTCH_WIDTH,
+        Some(high_start),
+        Some(high_end),
+        None,
+        None,
+    );
+    let second_side = side(world, NOTCH_WIDTH, low_end, high_end);
+    let top = world.add_edge(circle(HEIGHT), 0.0, TAU, None, None, None, None);
+    let line2 = |u: f64, v: f64, du: f64, dv: f64| PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::new(du, dv)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    // Run so that the face lies left in (u, v): along the rim, up the side at 2π, along the top of the notch beyond
+    // 2π, and down its other side.
+    let lower = LoopSpec {
+        lanes: vec![
+            lane(rim, Direction::Along, line2(0.0, 0.0, 1.0, 0.0)),
+            lane(first_side, Direction::Along, line2(TAU, 0.0, 0.0, 1.0)),
+            lane(notch, Direction::Along, line2(TAU, NOTCH_DEPTH, 1.0, 0.0)),
+            lane(second_side, Direction::Against, line2(TAU + NOTCH_WIDTH, 0.0, 0.0, 1.0)),
+        ],
+    };
+    let upper = LoopSpec {
+        lanes: vec![lane(top, Direction::Against, line2(0.0, HEIGHT, 1.0, 0.0))],
+    };
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), RADIUS));
+    world.add_face(shell, cylinder, Facing::Outward, name(11), None, vec![lower, upper])
+}
+
+#[test]
+fn a_notched_cylinder_mantle_needs_no_point_inside() {
+    // Around the axis the chord needs a point every few millimetres, along it none: the lanes sample the rims finely
+    // enough, so long triangles between them meet the quality. Triangulated in the bare parameter plane, where a unit
+    // of the angle is 50 mm long, the notch started a refinement that ended at a grid of 262 144 points.
+    let mut world = World::new();
+    let face = notched_mantle(&mut world);
+    name_all(&mut world);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    check_orientation(&mesh);
+    let radial = |p: Vec3| (pm_numerics::sqrt(p.x * p.x + p.y * p.y) - 50.0).abs();
+    assert!(mesh.points.iter().all(|&p| radial(p) < 1e-9));
+    assert!(worst_centre(&mesh, radial) <= quality().chord());
+    let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+    assert_eq!(mesh.edges.len(), 5);
+    assert_eq!(mesh.points.len(), boundary.len(), "every point lies on the boundary");
+    assert!(mesh.complete);
+}
+
+#[test]
+fn a_mesh_that_stops_at_the_most_points_says_so() {
+    // A whole sphere of radius 1 at a chord of a micrometre needs points every 3 mrad, millions of them.
+    let mut world = World::new();
+    let shell = sheet(&mut world, 3);
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let ball = world.add_face(shell, sphere, Facing::Outward, name(12), None, vec![]);
+    let fine = world.face(ball).mesh(MeshQuality::new(1e-6, quality().angle()));
+    assert!(!fine.complete);
+    assert!(world.face(ball).mesh(quality()).complete);
 }
 
 #[test]

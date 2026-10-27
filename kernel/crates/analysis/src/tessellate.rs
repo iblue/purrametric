@@ -9,11 +9,13 @@
 //!    strip between two such loops (or between one and a pole) by sides on the line u = a and u = a + P, where the
 //!    points occur twice. A face without a loop that bounds it (a sphere, a torus, a sphere with holes) gets the
 //!    rectangle of the domain as its outer polygon.
-//! 3. The constrained Delaunay triangulation of the polygons, then refinement: a triangle whose image deviates from
+//! 3. The constrained Delaunay triangulation of the polygons in the metric plane ([`Metric`]: the parameter plane
+//!    scaled per direction by the step the quality allows there), then refinement: a triangle whose image deviates from
 //!    the surface by more than `chord` (at its centre and at the middles of its splittable sides) or whose normals
 //!    differ by more than `angle` is split, the one with the longest side in space first, on equal length the one
-//!    with the smaller number, so that the mesh is deterministic. A side that is not a lane is split at its middle;
-//!    otherwise a point goes into the centre.
+//!    with the smaller number, so that the mesh is deterministic. Of its sides that are no lane, the one that misses
+//!    the quality most is split at its middle (on a cylinder the side across the axis, not a longer one along it,
+//!    whose middle lies on the surface); a triangle whose sides meet the quality gets a point in its centre.
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
@@ -27,9 +29,10 @@ use std::collections::{BTreeSet, BinaryHeap};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
 use pm_geometry::{
-    CurveEval, PCurveEval, Surface, SurfaceEval, periods_between, periods_from, representative_from, unroll,
+    CurveEval, PCurveEval, ParameterScales, Surface, SurfaceEval, periods_between, periods_from, representative_from,
+    unroll,
 };
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 
@@ -40,6 +43,93 @@ use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 /// 10 MB per face. A face that fills a screen of 2·10⁶ pixels at a chord of half a pixel needs a few hundred
 /// thousand points at most. Depends on nothing else.
 const MESH_MAX_POINTS: usize = 1 << 18;
+
+/// The plane the triangulation runs in: the parameter plane scaled per direction so that a unit in it is the step the
+/// quality allows along that direction on the surface. So the Delaunay criterion makes triangles as long in each
+/// direction as the surface allows there: on a cylinder narrow around the axis, where the chord needs points every few
+/// millimetres, and long along it, where the surface is straight.
+///
+/// The step along a direction of normal curvature κ (the largest over the face, [`SurfaceEval::parameter_scales`]) is
+/// the chord whose sagitta h²·κ / 8 is the chord of the quality, and whose ends' normals differ by at most its angle:
+/// h = min(√(8·chord / κ), angle / κ). Along a straight direction (κ = 0, a plane, the axis of a cylinder) the step is
+/// the size of the face, the longest of its sides in space; it bounds every step too, so that a plane is scaled the same
+/// in both directions.
+///
+/// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one scale per
+/// direction and face. In the bare parameter plane a unit of u on a cylinder of radius 50 is 50 mm long and a unit of v
+/// 1 mm: a triangle well shaped in (u, v) is a sliver on the surface, and each split by the refinement made new
+/// slivers, until the mesh was a fine grid in (u, v), hundreds of thousands of points where hundreds suffice. Scaled by
+/// lengths alone, the triangles are well shaped in space but as short along the axis of a cylinder as around it, a grid
+/// of thousands of points. Everything outside the triangulation stays in (u, v): the refinement judges triangles on the
+/// surface as before.
+///
+/// Invariant: both scales are positive and finite. Established by [`Metric::of`].
+#[derive(Clone, Copy, Debug)]
+struct Metric {
+    scale: Vec2,
+}
+
+impl Metric {
+    /// The metric plane of `surface` over `region` (e.g. the box of a face in (u, v)) for `quality`.
+    ///
+    /// # Preconditions
+    /// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
+    fn of(surface: &Surface, region: Box2, quality: MeshQuality) -> Metric {
+        let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
+        let size = ((region.max.x - region.min.x) * lengths.x).max((region.max.y - region.min.y) * lengths.y);
+        let step = |curvature: f64| {
+            if curvature > 0.0 {
+                sqrt(8.0 * quality.chord() / curvature)
+                    .min(quality.angle() / curvature)
+                    .min(size)
+            } else {
+                size
+            }
+        };
+        let scale = Vec2::new(lengths.x / step(curvatures.x), lengths.y / step(curvatures.y));
+        assert!(
+            scale.x.is_finite() && scale.y.is_finite() && scale.x > 0.0 && scale.y > 0.0,
+            "a region with an extent has finite scales, got {scale:?} over {region:?}"
+        );
+        Metric { scale }
+    }
+
+    /// The point of the metric plane at (u, v).
+    fn to_plane(self, uv: Vec2) -> Vec2 {
+        Vec2::new(uv.x * self.scale.x, uv.y * self.scale.y)
+    }
+
+    /// The (u, v) of a point of the metric plane.
+    fn to_uv(self, q: Vec2) -> Vec2 {
+        Vec2::new(q.x / self.scale.x, q.y / self.scale.y)
+    }
+
+    /// The polygon in the metric plane.
+    fn polygon(self, polygon: &Polygon) -> Polygon {
+        Polygon {
+            points: polygon.points.iter().map(|&uv| self.to_plane(uv)).collect(),
+            splittable: polygon.splittable.clone(),
+        }
+    }
+}
+
+/// The triangulation of `polygons` (in (u, v)) in the metric plane, and the (u, v) of its vertices: those of the
+/// polygons as given, not taken back from the plane, so that the points on the boundary are exactly those of the
+/// lanes.
+///
+/// # Errors
+/// As for [`Triangulation::new`].
+fn triangulate(polygons: &[Polygon], metric: Metric) -> Result<(Triangulation, Vec<Vec2>), TriangulationError> {
+    let scaled: Vec<Polygon> = polygons.iter().map(|p| metric.polygon(p)).collect();
+    let tri = Triangulation::new(&scaled)?;
+    let mut uvs = vec![Vec2::ZERO; tri.points().len()];
+    for (polygon, vertices) in polygons.iter().zip(tri.input_vertices()) {
+        for (&uv, &v) in polygon.points.iter().zip(vertices) {
+            uvs[v as usize] = uv;
+        }
+    }
+    Ok((tri, uvs))
+}
 
 /// What the refinement evaluates: the point and the normal at (u, v). Implemented by a face (the normal out of the
 /// material) and by a bare surface (its own normal); generic, so the inner loop of the refinement makes no dynamic
@@ -100,11 +190,12 @@ pub(crate) fn mesh_patch(surface: &Surface, uv: Box2, quality: MeshQuality) -> P
         splittable: vec![true; corners.len()],
         points: corners,
     };
-    let mut tri = Triangulation::new(&[rectangle]).expect("a rectangle does not cross itself");
-    let mut uvs: Vec<Vec2> = tri.points().to_vec();
+    let metric = Metric::of(surface, uv, quality);
+    let (mut tri, mut uvs) = triangulate(&[rectangle], metric).expect("a rectangle does not cross itself");
     let mut points: Vec<Vec3> = uvs.iter().map(|&p| Meshed::point(surface, p)).collect();
     let mut normals: Vec<Vec3> = uvs.iter().map(|&p| Meshed::normal(surface, p)).collect();
-    refine(surface, quality, &mut tri, &mut uvs, &mut points, &mut normals);
+    // A patch is drawn as far as it is refined.
+    refine(surface, quality, metric, &mut tri, &mut uvs, &mut points, &mut normals);
     let triangles = tri.triangles().flat_map(|t| tri.corners(t)).collect();
     Patch {
         points,
@@ -202,14 +293,16 @@ pub(crate) fn tessellate(face: FaceRef<'_>, quality: MeshQuality) -> FaceMesh {
 /// integrate over its triangles and correct its sides on lanes to the curves of the lanes.
 ///
 /// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
-/// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`. Established
-/// by [`PlaneRegion::new`].
+/// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`; `tri` lies in
+/// the plane of `metric`, and `uvs` holds the (u, v) of each of its vertices. Established by [`PlaneRegion::new`].
 pub(crate) struct PlaneRegion<'w> {
     face: FaceRef<'w>,
     lanes: Vec<LanePoints<'w>>,
     chains: Vec<Chain>,
     places: Vec<Vec<(usize, usize)>>,
+    metric: Metric,
     tri: Triangulation,
+    uvs: Vec<Vec2>,
 }
 
 /// A side of the triangulation of a [`PlaneRegion`] that lies on a lane: the chord from `uv.0` to `uv.1`, whose
@@ -339,13 +432,16 @@ impl<'w> PlaneRegion<'w> {
         }
         place_closed_chains(&mut chains, periods, seam);
         let (polygons, places) = polygons(face, &chains, seam);
-        let tri = Triangulation::new(&polygons)?;
+        let metric = Metric::of(surface, face.uv_box(), quality);
+        let (tri, uvs) = triangulate(&polygons, metric)?;
         Ok(PlaneRegion {
             face,
             lanes,
             chains,
             places,
+            metric,
             tri,
+            uvs,
         })
     }
 
@@ -353,7 +449,7 @@ impl<'w> PlaneRegion<'w> {
     pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec2; 3]> + '_ {
         self.tri
             .triangles()
-            .map(|t| self.tri.corners(t).map(|v| self.tri.point(v)))
+            .map(|t| self.tri.corners(t).map(|v| self.uvs[v as usize]))
     }
 
     /// The number of triangles.
@@ -390,7 +486,7 @@ impl<'w> PlaneRegion<'w> {
 
     /// The (u, v) of the point `index` of chain `chain` in the triangulation, shifted by periods as its polygon is.
     fn uv_of(&self, chain: usize, index: usize) -> Vec2 {
-        self.tri.point(vertex_of(&self.tri, &self.places, chain, index))
+        self.uvs[vertex_of(&self.tri, &self.places, chain, index) as usize]
     }
 
     /// Steps 3 (refinement) and 4: the mesh of the face.
@@ -400,13 +496,14 @@ impl<'w> PlaneRegion<'w> {
             lanes,
             chains,
             places,
+            metric,
             mut tri,
+            mut uvs,
         } = self;
         let mirrored = face.is_uv_mirrored();
-        let mut uvs: Vec<Vec2> = tri.points().to_vec();
         let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
         let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-        refine(&face, quality, &mut tri, &mut uvs, &mut points, &mut normals);
+        let complete = refine(&face, quality, metric, &mut tri, &mut uvs, &mut points, &mut normals);
         let vertex_of = |chain: usize, index: usize| vertex_of(&tri, &places, chain, index);
         let mut triangles = Vec::new();
         let mut side_normals = Vec::new();
@@ -456,6 +553,7 @@ impl<'w> PlaneRegion<'w> {
             side_normals,
             edges,
             vertices,
+            complete,
         }
     }
 }
@@ -897,15 +995,18 @@ impl Ord for Queued {
 }
 
 /// Refines the triangulation until every triangle meets the quality (or the mesh has [`MESH_MAX_POINTS`] points),
-/// keeping (u, v), points and normals of the new vertices.
+/// keeping (u, v), points and normals of the new vertices. False if it stopped at the limit with a triangle still too
+/// coarse; true otherwise, also where a triangle too coarse has no point to split it at (sides shorter than the
+/// parameter resolution).
 fn refine<S: Meshed>(
     face: &S,
     quality: MeshQuality,
+    metric: Metric,
     tri: &mut Triangulation,
     uvs: &mut Vec<Vec2>,
     points: &mut Vec<Vec3>,
     normals: &mut Vec<Vec3>,
-) {
+) -> bool {
     let side_length = |points: &[Vec3], c: [u32; 3], i: usize| {
         let (a, b) = Triangulation::side_ends(c, i);
         points[a as usize].dist(points[b as usize])
@@ -928,11 +1029,11 @@ fn refine<S: Meshed>(
         ..
     }) = queue.pop()
     {
-        if points.len() >= MESH_MAX_POINTS {
-            break;
-        }
         if !tri.contains(t) || tri.version(t) != version || !is_coarse(face, quality, tri, uvs, points, normals, t) {
             continue;
+        }
+        if points.len() >= MESH_MAX_POINTS {
+            return false;
         }
         let c = tri.corners(t);
         let mut order = [0, 1, 2];
@@ -943,10 +1044,19 @@ fn refine<S: Meshed>(
             let m = (a + b) * 0.5;
             tri.side(t, i) != Side::Fixed && !(same_parameter(m.x, a.x) && same_parameter(m.y, a.y))
         });
-        let inserted = if can_split[order[0]] {
-            Some(tri.split_side(t, order[0]))
+        // The splittable side that misses the quality most, the first of equal ones.
+        let errors = [0, 1, 2].map(|i| {
+            if can_split[i] {
+                side_error(face, quality, uvs, points, normals, c, i)
+            } else {
+                0.0
+            }
+        });
+        let worst = (1..3).fold(0, |w, i| if errors[i] > errors[w] { i } else { w });
+        let inserted = if errors[worst] > 1.0 {
+            Some(tri.split_side(t, worst))
         } else {
-            tri.insert_in(t, uv_centre(uvs, c)).or_else(|| {
+            tri.insert_in(t, metric.to_plane(uv_centre(uvs, c))).or_else(|| {
                 order
                     .iter()
                     .copied()
@@ -957,7 +1067,7 @@ fn refine<S: Meshed>(
         let Some(v) = inserted else {
             continue;
         };
-        let uv = tri.point(v);
+        let uv = metric.to_uv(tri.point(v));
         assert_eq!(v as usize, uvs.len(), "the triangulation numbers its vertices in order");
         uvs.push(uv);
         points.push(face.point(uv));
@@ -972,6 +1082,7 @@ fn refine<S: Meshed>(
             }
         }
     }
+    true
 }
 
 /// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at its
@@ -997,15 +1108,26 @@ fn is_coarse<S: Meshed>(
     if c.iter().any(|&k| normals[k].angle(n_centre) > quality.angle()) {
         return true;
     }
-    (0..3).any(|i| {
-        if tri.side(t, i) == Side::Fixed {
-            return false;
-        }
-        let (x, y) = Triangulation::side_ends(corners, i);
-        let (x, y) = (x as usize, y as usize);
-        let mid = face.point((uvs[x] + uvs[y]) * 0.5);
-        mid.dist((points[x] + points[y]) * 0.5) > quality.chord() || normals[x].angle(normals[y]) > quality.angle()
-    })
+    (0..3).any(|i| tri.side(t, i) != Side::Fixed && side_error(face, quality, uvs, points, normals, corners, i) > 1.0)
+}
+
+/// How far the side `i` of the triangle with `corners` misses the quality, as a multiple of it: the larger of the
+/// deviation of the middle of its chord from the surface over the chord, and of the angle between the normals at its
+/// ends over the angle. Above 1 the side is too coarse.
+fn side_error<S: Meshed>(
+    face: &S,
+    quality: MeshQuality,
+    uvs: &[Vec2],
+    points: &[Vec3],
+    normals: &[Vec3],
+    corners: [u32; 3],
+    i: usize,
+) -> f64 {
+    let (x, y) = Triangulation::side_ends(corners, i);
+    let (x, y) = (x as usize, y as usize);
+    let mid = face.point((uvs[x] + uvs[y]) * 0.5);
+    let deviation = mid.dist((points[x] + points[y]) * 0.5) / quality.chord();
+    deviation.max(normals[x].angle(normals[y]) / quality.angle())
 }
 
 /// The centre of a triangle in the parameter plane: the mean of the (u, v) of its corners.

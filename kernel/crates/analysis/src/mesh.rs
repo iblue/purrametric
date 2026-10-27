@@ -79,6 +79,9 @@ pub struct FaceMesh {
     pub edges: Vec<MeshEdge>,
     /// The corners of the face, one per vertex.
     pub vertices: Vec<MeshVertex>,
+    /// Addition: false if the refinement stopped at the most points a mesh may have before every triangle met the
+    /// quality, so that whoever shows the mesh can tell that it is coarser than asked for.
+    pub complete: bool,
 }
 
 /// The boundary of a face along one lane.

@@ -831,6 +831,7 @@ fn an_object_of_the_main_view_is_inspected_with_its_fields_and_its_tessellation(
     assert_eq!(count(&of_face, "mesh points"), 4);
     assert_eq!(count(&of_face, "mesh points on the boundary"), 4);
     assert_eq!(count(&of_face, "mesh triangles"), 2);
+    assert_eq!(field(&of_face, "mesh complete"), "true");
     assert_eq!(field(&of_face, "mesh quality"), "chord 0.01 mm, angle 0.2 rad");
     let of_edge = inspected(&mut ui, face.edges[0].edge);
     assert_eq!(of_edge.object.kind, DebugObjectKind::Edge);
