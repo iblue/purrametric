@@ -715,22 +715,7 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
             return Some(NetPart::Ring(path[lanes..].to_vec(), used[count..].to_vec()));
         }
         passed.push((node, path.len(), used.len()));
-        // The chain that turns most to the left: the last counterclockwise from the way back.
-        let back = Departure::of_spec(face, world, last, true);
-        let mut best: Option<(Departure, usize, Chain)> = None;
-        for &c in pending.iter().filter(|c| !used.contains(c)) {
-            for candidate in [chains[c].clone(), chains[c].reversed()] {
-                let lane = &candidate.lanes[0];
-                if lane.start_vertex(world) != v {
-                    continue;
-                }
-                let outgoing = Departure::of_spec(face, world, lane, false);
-                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
-                    best = Some((outgoing, c, candidate));
-                }
-            }
-        }
-        let Some((_, c, chain)) = best else {
+        let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
             break;
         };
         path.extend(chain.lanes.iter().cloned());
@@ -738,6 +723,35 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         current = chain;
     }
     inconsistent(world, piece, "a path of chains from a loop reaches no loop")
+}
+
+/// Among the chains of `pending` not yet `used`, run either way, the one that leaves the end of `last` turning most
+/// to the left: the last counterclockwise from the way back along `last`. Returns its index and the chain run so
+/// that it leaves there; empty if no such chain leaves there.
+fn leftmost_next(
+    world: &World,
+    face: FaceRef<'_>,
+    chains: &[Chain],
+    pending: &[usize],
+    used: &[usize],
+    last: &LaneSpec,
+) -> Option<(usize, Chain)> {
+    let node = last.end_vertex(world);
+    let back = Departure::of_spec(face, world, last, true);
+    let mut best: Option<(Departure, usize, Chain)> = None;
+    for &c in pending.iter().filter(|c| !used.contains(c)) {
+        for candidate in [chains[c].clone(), chains[c].reversed()] {
+            let lane = &candidate.lanes[0];
+            if lane.start_vertex(world) != node {
+                continue;
+            }
+            let outgoing = Departure::of_spec(face, world, lane, false);
+            if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
+                best = Some((outgoing, c, candidate));
+            }
+        }
+    }
+    best.map(|(_, c, chain)| (c, chain))
 }
 
 /// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
@@ -755,22 +769,7 @@ fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
         if v == start {
             return (ring, used);
         }
-        // The chain that turns most to the left: the last counterclockwise from the way back.
-        let back = Departure::of_spec(face, world, last, true);
-        let mut best: Option<(Departure, usize, Chain)> = None;
-        for &c in pending.iter().filter(|c| !used.contains(c)) {
-            for candidate in [chains[c].clone(), chains[c].reversed()] {
-                let lane = &candidate.lanes[0];
-                if lane.start_vertex(world) != Some(v) {
-                    continue;
-                }
-                let outgoing = Departure::of_spec(face, world, lane, false);
-                if best.as_ref().is_none_or(|(b, _, _)| back.before(*b, outgoing)) {
-                    best = Some((outgoing, c, candidate));
-                }
-            }
-        }
-        let Some((_, c, chain)) = best else {
+        let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
             break;
         };
         ring.extend(chain.lanes.iter().cloned());
