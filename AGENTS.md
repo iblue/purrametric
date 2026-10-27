@@ -48,6 +48,8 @@ Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, 
 
 Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
 
+`pgrep -f` immer mit einer eckigen Klammer im Muster aufrufen, z. B. `pgrep -f "[h]f download"` statt `pgrep -f "hf download"`. Ohne Klammer findet das Muster auch die eigene Befehlszeile (etwa die einer Warteschleife), und das Warten endet nie.
+
 # Architektur
 
 **Kohäsion und Kopplung:** Jedes Modul hat genau eine Aufgabe und enthält keinen Typ, der ein Konzept einer höheren Schicht benennt. Gekoppelt wird über Daten, IDs, unveränderliche Werte und Interfaces, die die untere Schicht definiert.
