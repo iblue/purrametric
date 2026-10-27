@@ -322,7 +322,7 @@ export function poseOf(state: CameraState): CameraPose | null {
   return {
     orientation: normalizeQuat(state.orientation),
     target: state.target,
-    height: Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, state.height)),
+    height: clampHeight(state.height),
   };
 }
 
