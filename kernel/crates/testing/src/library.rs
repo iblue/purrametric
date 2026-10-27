@@ -21,10 +21,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pm_analysis::prelude::*;
-use pm_api::errors::error_view;
-use pm_api::names::NameTable;
 use pm_exchange::read_step;
-use pm_features::{FeatureError, FeatureFailure};
+use pm_features::FeatureFailure;
 use pm_numerics::Vec3;
 use pm_protocol::testing::BodySnapshot;
 use pm_topology::World;
@@ -32,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::runner::{BugFiles, figures, violation};
+use crate::runner::{BugFiles, FailedFeature, figures, violation};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, TranslationError};
 
@@ -402,19 +400,24 @@ fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOut
 
 /// The outcome of a feature that failed.
 fn failed(failure: &FeatureFailure) -> LibraryOutcome {
-    let code = error_view(&failure.error, &mut NameTable::new()).code;
-    let (feature, name) = (failure.feature as u32, failure.feature_name.to_text());
-    match failure.error {
-        FeatureError::Internal(_) => LibraryOutcome::Bug {
+    let FailedFeature {
+        feature,
+        name,
+        code,
+        bug,
+    } = FailedFeature::of(failure);
+    if bug {
+        LibraryOutcome::Bug {
             feature,
             name,
             kind: code,
-        },
-        _ => LibraryOutcome::FeatureFailed {
+        }
+    } else {
+        LibraryOutcome::FeatureFailed {
             feature,
             name,
             error: code,
-        },
+        }
     }
 }
 
