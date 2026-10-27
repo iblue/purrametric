@@ -286,6 +286,10 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         assert!(Surface::Torus(Torus::new(frame, 20.0, 2.0)).is_doubly_periodic());
         assert!(!Surface::Torus(Torus::new(frame, 1.0, 2.0)).is_doubly_periodic());
+        assert!(
+            !Surface::Torus(Torus::new(frame, 2.0, 2.0)).is_doubly_periodic(),
+            "a horn ends at its pole"
+        );
         assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).is_doubly_periodic());
         assert!(!Surface::Plane(Plane::new(frame)).is_doubly_periodic());
     }
