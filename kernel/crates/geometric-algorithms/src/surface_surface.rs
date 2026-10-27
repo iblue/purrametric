@@ -449,7 +449,7 @@ mod tests {
     use pm_numerics::Box3;
 
     use super::*;
-    use crate::{DistanceCheck, GeometricAlgorithmsSurface};
+    use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -782,6 +782,52 @@ mod tests {
             assert_eq!(meeting.count(), 4, "four half branches meet at a crossing");
         }
         assert!(x.branches.iter().all(|b| matches!(b.curve, Curve::Ellipse(_))));
+    }
+
+    /// The chord of the polylines the UI draws edges with, in mm: half a pixel of a part of about 20 mm shown 1000
+    /// pixels wide. The display quality of the session, which lies above this layer.
+    const DRAWN_CHORD: f64 = 0.01;
+
+    /// The angle between the tangents at the ends of a chord the UI draws, in rad (about 11°). The display quality of
+    /// the session, which lies above this layer.
+    const DRAWN_ANGLE: f64 = 0.2;
+
+    /// How many more samples a traced curve may take than the exact curve it approximates. Sampling halves every span
+    /// of a curve until its pieces are fine, so the many short pieces of a traced curve cost some samples more than
+    /// the few spans of an ellipse (1.2 times as many for the crossed cylinders below); twice as many marks pieces that
+    /// wiggle or are far shorter than the curvature asks for (as the least-squares fit of the guide had, with 1.9).
+    const TRACED_SAMPLES_FACTOR: f64 = 1.5;
+
+    #[test]
+    fn cylinders_of_nearly_equal_radius_are_traced_in_about_as_many_samples_as_their_ellipses() {
+        // A part reported as slow: radius 50 about z and 49.995 about x, both 200 long. The closed form of equal radii
+        // does not apply; the traced intersection nearly is its two ellipses, and drawing it must not cost much more.
+        let r = around(region(100.0), true, true);
+        let upright = cylinder(Vec3::ZERO, 50.0);
+        let samples = |x: &SurfaceIntersection| -> usize {
+            x.branches
+                .iter()
+                .map(|b| b.curve.sample(b.t0, b.t1, DRAWN_CHORD, Some(DRAWN_ANGLE)).len())
+                .sum()
+        };
+        let equal = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 50.0));
+        let exact = intersect(&upright, &equal, &r, &Hints::default());
+        assert!(exact.branches.iter().all(|b| matches!(b.curve, Curve::Ellipse(_))));
+        let nearly = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 49.995));
+        let traced = intersect(&upright, &nearly, &r, &Hints::default());
+        consistent(&upright, &nearly, &traced);
+        assert_eq!(traced.branches.len(), 2, "the two ellipses part into two closed loops");
+        assert!(
+            traced
+                .branches
+                .iter()
+                .all(|b| matches!(b.curve, Curve::Intersection(_)))
+        );
+        let (exact, traced) = (samples(&exact), samples(&traced));
+        assert!(
+            traced as f64 <= TRACED_SAMPLES_FACTOR * exact as f64,
+            "the traced loops take {traced} samples, the ellipses {exact}"
+        );
     }
 
     #[test]
