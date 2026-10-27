@@ -177,14 +177,14 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
 }
 
 /// The feature named `name` with the parameters `spec`; its references are made in `input`, the state the feature
-/// regenerates on, which is only computed if the parameters have references. A sketch keeps the content of `previous` (applying the spec to an existing sketch feature changes
-/// only where it lies); a new sketch is empty.
+/// regenerates on, which is only computed if the parameters have references. A sketch keeps the content of
+/// `previous` (applying the spec to an existing sketch feature changes only where it lies); a new sketch is empty.
 ///
 /// # Errors
-/// [`Refusal::Unsupported`] for fillets and for extrusions that unite, subtract or intersect
-/// (`Feature.Extrude.Add`, `.Remove`, `.Intersect`), which need the boolean; [`Refusal::BadRequest`] for an
-/// extrusion without regions, a name the session did not give, or one whose object is not in `input`;
-/// [`Refusal::Reference`] for an object that cannot be found again reliably.
+/// [`Refusal::Unsupported`] for fillets (`Feature.Fillet`); [`Refusal::BadRequest`] for an extrusion without regions
+/// or a name the session did not give; [`Refusal::NotInInput`] for an object that is not in `input`;
+/// [`Refusal::Reference`] for an object that cannot be found again reliably; [`Refusal::WrongState`] with
+/// `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
     spec: &FeatureSpec,
     name: pm_naming::Name,
