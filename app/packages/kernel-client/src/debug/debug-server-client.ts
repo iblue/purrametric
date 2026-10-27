@@ -21,6 +21,12 @@ import {
 export class DebugServerError extends Error {
   readonly detail: string;
 
+  /**
+   * Creates the error with the server's answer, or why it gave none.
+   *
+   * # Preconditions
+   * None.
+   */
   constructor(detail: string) {
     super(detail);
     this.name = 'DebugServerError';
@@ -48,6 +54,12 @@ function report(text: string): PartTestReport {
 export class DebugServerClient {
   readonly #fetch: Fetch;
 
+  /**
+   * Creates the client; it sends nothing before the first request.
+   *
+   * # Preconditions
+   * `fetch` reaches the development server, e.g. the browser's `fetch` on the page's origin.
+   */
   constructor(fetch: Fetch) {
     this.#fetch = fetch;
   }

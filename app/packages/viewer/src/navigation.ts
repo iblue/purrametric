@@ -79,6 +79,12 @@ export class Navigation {
   private drag: Drag | null = null;
   private readonly abort = new AbortController();
 
+  /**
+   * Attaches the listeners to `element`; the gestures on it move the view of `target`.
+   *
+   * # Preconditions
+   * No other navigation is attached to the element.
+   */
   constructor(
     private readonly element: HTMLElement,
     private readonly target: NavigationTarget,

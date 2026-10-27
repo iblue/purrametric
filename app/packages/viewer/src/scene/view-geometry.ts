@@ -64,6 +64,12 @@ export interface PickPoint extends PointShape {
  * Invariant: slots are 0 … `count − 1`, one per name; established by [`assembleViewGeometry`].
  */
 export class SlotTable {
+  /**
+   * Creates the table of the names in slot order.
+   *
+   * # Preconditions
+   * The names are distinct, and `materials` holds one index per name.
+   */
   constructor(
     private readonly names: readonly NameId[],
     /** The material index per slot; 0 for objects other than faces. */

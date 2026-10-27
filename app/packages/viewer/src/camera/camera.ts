@@ -153,6 +153,12 @@ export class ScreenProjection {
   private readonly halfWidth: number;
   private readonly halfHeight: number;
 
+  /**
+   * Takes the pose and the viewport apart for projecting.
+   *
+   * # Preconditions
+   * The pose's orientation is a unit quaternion and its height positive; the viewport has a positive size.
+   */
   constructor(pose: CameraPose, viewport: Viewport) {
     const { right, up, back } = cameraBasis(pose);
     [this.rx, this.ry, this.rz] = right;
