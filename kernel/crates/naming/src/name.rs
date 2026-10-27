@@ -106,6 +106,28 @@ impl NameBody {
     }
 }
 
+/// Why names from outside (a file, a message) do not form a name of the kind asked for: the preconditions of the
+/// asserting constructors of [`Name`], as values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameError {
+    /// An edge lies between one or two faces; this many were given.
+    EdgeFaces(usize),
+    /// A vertex has at least one object around it; none was given.
+    EmptyVertex,
+    /// A merged object has at least two distinct parts after flattening; this many remained.
+    MergedParts(usize),
+}
+
+impl fmt::Display for NameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NameError::EdgeFaces(n) => write!(f, "an edge lies between one or two faces, got {n}"),
+            NameError::EmptyVertex => write!(f, "a vertex has at least one object around it"),
+            NameError::MergedParts(n) => write!(f, "a merged object has at least two distinct parts, got {n}"),
+        }
+    }
+}
+
 impl Name {
     fn from_body(body: NameBody) -> Name {
         let hash = hash_body(&body);
@@ -141,40 +163,78 @@ impl Name {
     /// in the same face. Sorted by name order.
     ///
     /// # Preconditions
-    /// One or two faces.
-    pub fn edge(mut faces: Vec<Name>) -> Name {
-        assert!(
-            (1..=2).contains(&faces.len()),
-            "an edge lies between one or two faces, got {}",
-            faces.len()
-        );
+    /// One or two faces. A caller that cannot guarantee this (a reader of names from outside) uses
+    /// [`Name::try_edge`].
+    pub fn edge(faces: Vec<Name>) -> Name {
+        Name::try_edge(faces).unwrap_or_else(|error| panic!("a precondition of Name::edge is violated: {error}"))
+    }
+
+    /// The edge between `faces` as [`Name::edge`], for faces from outside that may not form one.
+    ///
+    /// # Errors
+    /// [`NameError::EdgeFaces`] unless there are one or two faces.
+    ///
+    /// # Cost
+    /// One node.
+    pub fn try_edge(mut faces: Vec<Name>) -> Result<Name, NameError> {
+        if !(1..=2).contains(&faces.len()) {
+            return Err(NameError::EdgeFaces(faces.len()));
+        }
         faces.sort();
-        Name::from_body(NameBody::Edge { faces })
+        Ok(Name::from_body(NameBody::Edge { faces }))
     }
 
     /// The vertex with these faces and, at the boundary of a sheet, boundary edges around it. A set: sorted by name
     /// order, duplicates removed.
     ///
     /// # Preconditions
-    /// `around` is not empty.
-    pub fn vertex(mut around: Vec<Name>) -> Name {
-        assert!(!around.is_empty(), "a vertex has at least one object around it");
+    /// `around` is not empty. A caller that cannot guarantee this uses [`Name::try_vertex`].
+    pub fn vertex(around: Vec<Name>) -> Name {
+        Name::try_vertex(around).unwrap_or_else(|error| panic!("a precondition of Name::vertex is violated: {error}"))
+    }
+
+    /// The vertex as [`Name::vertex`], for names from outside that may not form one.
+    ///
+    /// # Errors
+    /// [`NameError::EmptyVertex`] if `around` is empty.
+    ///
+    /// # Cost
+    /// One node; sorting O(a log a) comparisons.
+    pub fn try_vertex(mut around: Vec<Name>) -> Result<Name, NameError> {
+        if around.is_empty() {
+            return Err(NameError::EmptyVertex);
+        }
         around.sort();
         around.dedup();
-        Name::from_body(NameBody::Vertex { around })
+        Ok(Name::from_body(NameBody::Vertex { around }))
     }
 
     /// The merged object of `parts`. A part that is itself merged contributes its parts. Sorted by name order,
     /// duplicates removed.
     ///
     /// # Preconditions
-    /// At least two distinct parts after that.
+    /// At least two distinct parts after that. A caller that cannot guarantee this uses [`Name::try_merged`].
     pub fn merged(parts: Vec<Name>) -> Name {
+        Name::try_merged(parts).unwrap_or_else(|error| panic!("a precondition of Name::merged is violated: {error}"))
+    }
+
+    /// The merged object as [`Name::merged`], for parts from outside that may not form one. Parts that are themselves
+    /// merged are flattened here as well: establishing the normal form is the constructor's task, so a reader accepts
+    /// them as it accepts unsorted sets.
+    ///
+    /// # Errors
+    /// [`NameError::MergedParts`] if fewer than two distinct parts remain after flattening.
+    ///
+    /// # Cost
+    /// One node; sorting O(p log p) comparisons of the flattened parts.
+    pub fn try_merged(parts: Vec<Name>) -> Result<Name, NameError> {
         let mut flat = flatten_merged(&parts);
         flat.sort();
         flat.dedup();
-        assert!(flat.len() >= 2, "a merged object has at least two distinct parts");
-        Name::from_body(NameBody::Merged { parts: flat })
+        if flat.len() < 2 {
+            return Err(NameError::MergedParts(flat.len()));
+        }
+        Ok(Name::from_body(NameBody::Merged { parts: flat }))
     }
 
     /// `base` with one more link.
@@ -654,6 +714,31 @@ mod tests {
                 group: Some(group),
             },
         )
+    }
+
+    #[test]
+    fn the_fallible_constructors_refuse_what_the_asserting_ones_assert_and_agree_with_them_otherwise() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 2));
+        let c = side(entity(1, Token::Arc, 3));
+        assert_eq!(Name::try_edge(vec![]).err(), Some(NameError::EdgeFaces(0)));
+        let three = vec![a.clone(), b.clone(), c.clone()];
+        assert_eq!(Name::try_edge(three).err(), Some(NameError::EdgeFaces(3)));
+        for faces in [vec![a.clone()], vec![b.clone(), a.clone()], vec![a.clone(), a.clone()]] {
+            assert_eq!(Name::try_edge(faces.clone()), Ok(Name::edge(faces)));
+        }
+        assert_eq!(Name::try_vertex(vec![]).err(), Some(NameError::EmptyVertex));
+        let around = vec![b.clone(), a.clone(), b.clone()];
+        assert_eq!(Name::try_vertex(around), Ok(Name::vertex(vec![a.clone(), b.clone()])));
+        assert_eq!(Name::try_merged(vec![]).err(), Some(NameError::MergedParts(0)));
+        assert_eq!(
+            Name::try_merged(vec![a.clone(), a.clone()]).err(),
+            Some(NameError::MergedParts(1))
+        );
+        let ab = Name::merged(vec![b.clone(), a.clone()]);
+        assert_eq!(Name::try_merged(vec![a.clone(), b.clone()]), Ok(ab.clone()));
+        assert_eq!(Name::try_merged(vec![ab.clone(), a.clone()]), Ok(ab.clone()));
+        assert_eq!(Name::try_merged(vec![ab, c.clone()]), Ok(Name::merged(vec![a, b, c])));
     }
 
     #[test]

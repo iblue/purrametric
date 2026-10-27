@@ -20,7 +20,7 @@ use pm_features::{
     ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
-use pm_naming::Name;
+use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{BooleanError, ProfileError, SweepError};
 use pm_protocol::ErrorView;
@@ -413,6 +413,13 @@ pub enum Refusal {
     /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline.
     /// Goes as a wrong state with the code `Parameter.<variant>`, for the reason given at [`Refusal::Reorder`].
     Parameter(ParameterError),
+}
+
+/// Names from a message or a file that do not form a name are a request that does not decode.
+impl From<NameError> for Refusal {
+    fn from(error: NameError) -> Refusal {
+        Refusal::BadRequest(error.to_string())
+    }
 }
 
 /// The wire form of a refusal.

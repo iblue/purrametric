@@ -248,28 +248,9 @@ impl WireNames<'_> {
             NameBody::Created { creator, role, sources } => {
                 Name::created(self.name(*creator)?, token(role)?, self.names(sources)?)
             }
-            NameBody::Edge { faces } => {
-                if !(1..=2).contains(&faces.len()) {
-                    return Err(bad(format!("an edge between {} faces", faces.len())));
-                }
-                Name::edge(self.names(faces)?)
-            }
-            NameBody::Vertex { around } => {
-                if around.is_empty() {
-                    return Err(bad("a vertex with nothing around it".to_string()));
-                }
-                Name::vertex(self.names(around)?)
-            }
-            NameBody::Merged { parts } => {
-                let parts = self.names(parts)?;
-                let mut distinct = parts.clone();
-                distinct.sort();
-                distinct.dedup();
-                if distinct.len() < 2 {
-                    return Err(bad("a merged name of fewer than two parts".to_string()));
-                }
-                Name::merged(parts)
-            }
+            NameBody::Edge { faces } => Name::try_edge(self.names(faces)?)?,
+            NameBody::Vertex { around } => Name::try_vertex(self.names(around)?)?,
+            NameBody::Merged { parts } => Name::try_merged(self.names(parts)?)?,
             NameBody::Linked { base, link } => {
                 let kind = link_kind_named(&link.kind).ok_or_else(|| bad(format!("no link is a {}", link.kind)))?;
                 let evidence = self.evidence(&link.evidence)?;
@@ -522,6 +503,40 @@ mod tests {
             refused(&mut table, &[node(1, numbered("Extrude")), merged], &[id(2)]),
             "one part merged"
         );
+        let empty = node(2, NameBody::Vertex { around: vec![] });
+        assert!(
+            refused(&mut table, &[node(1, numbered("Extrude")), empty], &[id(2)]),
+            "a vertex with nothing around it"
+        );
         assert!(table.take_fresh().is_empty(), "nothing is numbered on a refusal");
+    }
+
+    #[test]
+    fn a_merged_part_that_is_merged_itself_contributes_its_parts() {
+        let mut table = NameTable::new();
+        let id = |n: u32| NameId(n);
+        let numbered = |n: u32| NameNode {
+            id: id(n),
+            body: NameBody::Numbered {
+                owner: None,
+                kind: "Extrude".to_string(),
+                number: n,
+            },
+        };
+        let merged = |n: u32, parts: Vec<NameId>| NameNode {
+            id: id(n),
+            body: NameBody::Merged { parts },
+        };
+        let nodes = [
+            numbered(1),
+            numbered(2),
+            numbered(3),
+            merged(4, vec![id(1), id(2)]),
+            merged(5, vec![id(4), id(3)]),
+        ];
+        let read = table.resync(&nodes, &[id(5)]).expect("the nodes are names");
+        let extrude = |n: u32| Name::numbered(None, Token::Extrude, n);
+        let flat = Name::merged(vec![extrude(1), extrude(2), extrude(3)]);
+        assert_eq!(table.name(read[0]), Some(&flat));
     }
 }

@@ -34,7 +34,7 @@ pub use std::cmp::Ordering;
 
 pub use group::{Choice, Correspondence, SplitGroup};
 pub use link::{Bound, Evidence, Key, Link, LinkKind, RegionSide};
-pub use name::{Name, NameBody, NameNode};
+pub use name::{Name, NameBody, NameError, NameNode};
 pub use reference::{EntityKind, Reference};
 pub use relation::{Locator, Related, Relation};
 pub use token::{NameCounters, TOKEN_INVALID, TOKEN_SLOTS, Token};

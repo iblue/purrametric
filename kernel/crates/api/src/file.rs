@@ -1150,29 +1150,9 @@ impl NameReader<'_> {
             NodeFile::Created { creator, role, sources } => {
                 Name::created(self.at(*creator)?, token(*role)?, self.all(sources)?)
             }
-            NodeFile::Edge { faces } => {
-                if !(1..=2).contains(&faces.len()) {
-                    return Err(bad(format!("an edge between {} faces", faces.len())));
-                }
-                Name::edge(self.all(faces)?)
-            }
-            NodeFile::Vertex { around } => {
-                if around.is_empty() {
-                    return Err(bad("a vertex with nothing around it".to_string()));
-                }
-                Name::vertex(self.all(around)?)
-            }
-            NodeFile::Merged { parts } => {
-                let mut parts = self.all(parts)?;
-                parts.sort();
-                parts.dedup();
-                if parts.len() < 2 || parts.iter().any(|p| matches!(p.body(), NameBody::Merged { .. })) {
-                    return Err(bad(
-                        "a merged name of fewer than two distinct unmerged parts".to_string()
-                    ));
-                }
-                Name::merged(parts)
-            }
+            NodeFile::Edge { faces } => Name::try_edge(self.all(faces)?)?,
+            NodeFile::Vertex { around } => Name::try_vertex(self.all(around)?)?,
+            NodeFile::Merged { parts } => Name::try_merged(self.all(parts)?)?,
             NodeFile::Linked { base, link } => Name::linked(
                 self.at(*base)?,
                 Link {
