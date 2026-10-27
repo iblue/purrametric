@@ -14,7 +14,9 @@
 //! internally (in `cbrt`), it is correctly rounded, by software or by the instruction, and therefore identical on
 //! every platform; the kernel's own code never fuses.
 //!
-//! The methods of `f64` for these functions are forbidden in the kernel by a lint; use these instead.
+//! The methods of `f64` for these functions, and for every other transcendental function of `f64` (e.g. `sinh`,
+//! `exp_m1`), are forbidden in the kernel by a lint; use these instead, and add a function that is missing here from
+//! `libm`.
 
 /// Square root, correctly rounded. NaN for negative arguments.
 ///
