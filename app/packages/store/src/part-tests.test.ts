@@ -116,4 +116,22 @@ describe('createPartTests', () => {
     expect(tests.store.getState().error).toEqual({ kind: 'server', detail: 'HTTP 404' });
     expect(opened).toHaveLength(1);
   });
+
+  it('ends a run, an approval and a save when a bug goes on, so that the next request is sent', async () => {
+    const bug = new Error('a bug of the client');
+    const { tests, asked } = setup([bug, bug, bug, report('a')]);
+    await expect(tests.actions.run()).rejects.toBe(bug);
+    expect(tests.store.getState()).toMatchObject({ status: 'idle', error: null });
+    await expect(tests.actions.approve(['a'])).rejects.toBe(bug);
+    expect(tests.store.getState().status).toBe('idle');
+    tests.actions.startDraft();
+    await expect(tests.actions.save('a', 'd')).rejects.toBe(bug);
+    expect(tests.store.getState()).toMatchObject({ status: 'idle', draft: true });
+    await tests.actions.run();
+    expect(tests.store.getState().report?.tests.map((t) => t.test)).toEqual(['a']);
+    expect(asked).toEqual([
+      ['approve', ['a']],
+      ['save', 'a', 'd', 'the open part'],
+    ]);
+  });
 });

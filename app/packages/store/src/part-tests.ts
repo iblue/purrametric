@@ -93,7 +93,16 @@ function refusal(error: unknown): PartTestsError {
   return { kind: 'server', detail: error.detail };
 }
 
-/** The part tests on the development server of `dependencies`. */
+/**
+ * The part tests on the development server of `dependencies`.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Errors
+ * Every action leaves a refusal of the development server in `error`. Any other exception is a bug and rejects the
+ * action; the status is idle again then.
+ */
 export function createPartTests(dependencies: PartTestsDependencies): PartTests {
   const { client, openPart, savePart } = dependencies;
   const store = createStore<PartTestsState>()(() => INITIAL_STATE);
@@ -107,15 +116,19 @@ export function createPartTests(dependencies: PartTestsDependencies): PartTests 
       return false;
     }
     store.setState({ status: 'running', error: null });
+    // The request ends idle in every case, also when a bug goes on, so that later requests are not refused.
+    let ended: Partial<PartTestsState> = {};
     try {
       const report = await request();
       const wanted = choose ?? store.getState().selected;
       const kept = report.tests.some((t) => t.test === wanted) ? wanted : null;
-      store.setState({ status: 'idle', report, selected: kept });
+      ended = { report, selected: kept };
       return true;
     } catch (error) {
-      store.setState({ status: 'idle', error: refusal(error) });
+      ended = { error: refusal(error) };
       return false;
+    } finally {
+      store.setState({ ...ended, status: 'idle' });
     }
   };
 

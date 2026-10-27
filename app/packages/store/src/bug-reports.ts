@@ -10,6 +10,7 @@ import type { ErrorView, NameId, Revived } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { App, AppState, BugCapture } from './app-store';
+import { shownAnswer } from './selectors';
 
 /** The code of a bug of the kernel, which ends with the number of its reproduction file among its numbers. */
 const BUG_CODE_PREFIX = 'Internal.';
@@ -83,6 +84,13 @@ const INITIAL_STATE: BugReporterState = { open: false, status: 'idle', directory
 /**
  * The numbers of the reproduction files of the bugs of the kernel among `errors`, ascending and each once: the last
  * number of every error whose code is that of a bug.
+ *
+ * # Preconditions
+ * The numbers of an error whose code is that of a bug end with the number of its reproduction file, as the kernel
+ * reports it.
+ *
+ * # Cost
+ * O(e log e) for `e` errors.
  */
 export function kernelBugsIn(errors: readonly Revived<ErrorView>[]): number[] {
   const numbers = errors
@@ -101,8 +109,7 @@ function errorsOf(state: AppState): Revived<ErrorView>[] {
     }
   }
   if (state.mode.kind === 'editFeature') {
-    const { preview } = state.mode.draft;
-    const shown = preview.status === 'pending' ? preview.previous : preview;
+    const shown = shownAnswer(state.mode.draft.preview);
     if (shown?.status === 'shown' && shown.feature?.status.type === 'failed') {
       errors.push(shown.feature.status.error);
     }
@@ -130,7 +137,16 @@ function contextOf(state: AppState, captured: BugCapture): unknown {
   };
 }
 
-/** The bug reports of `dependencies.app`, written by the development server. */
+/**
+ * The bug reports of `dependencies.app`, written by the development server.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Errors
+ * `report` leaves an uncaptured part or a refusal of the development server in `error`. Any other exception is a bug
+ * and rejects it; the status is idle again then.
+ */
 export function createBugReporter(dependencies: BugReporterDependencies): BugReporter {
   const { client, app } = dependencies;
   const store = createStore<BugReporterState>()(() => INITIAL_STATE);
@@ -161,14 +177,16 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
           return;
         }
         store.setState({ status: 'writing', directory: null, error: null });
-        const state = app.store.getState();
-        const marked = store.getState().objects;
-        const captured = await app.actions.captureBug(marked.map((o) => o.name));
-        if (captured === null) {
-          store.setState({ status: 'idle', error: { kind: 'uncaptured' } });
-          return;
-        }
+        // The writing ends in every case, also when a bug goes on, so that later reports are not refused.
+        let ended: Partial<BugReporterState> = { status: 'idle' };
         try {
+          const state = app.store.getState();
+          const marked = store.getState().objects;
+          const captured = await app.actions.captureBug(marked.map((o) => o.name));
+          if (captured === null) {
+            ended = { status: 'idle', error: { kind: 'uncaptured' } };
+            return;
+          }
           const directory = await client.report({
             note,
             part: captured.part,
@@ -187,12 +205,14 @@ export function createBugReporter(dependencies: BugReporterDependencies): BugRep
             }),
             context: contextOf(state, captured),
           });
-          store.setState({ status: 'written', directory });
+          ended = { status: 'written', directory };
         } catch (error) {
           if (!(error instanceof DebugServerError)) {
             throw error;
           }
-          store.setState({ status: 'idle', error: { kind: 'server', detail: error.detail } });
+          ended = { status: 'idle', error: { kind: 'server', detail: error.detail } };
+        } finally {
+          store.setState(ended);
         }
       },
     },
