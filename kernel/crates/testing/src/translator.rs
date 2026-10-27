@@ -876,3 +876,214 @@ fn describe(value: &Expr) -> String {
         _ => "expression".to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pm_api::{BugFile, BugId};
+
+    use super::*;
+    use crate::runner::figures;
+
+    /// A sink for programs that cause no bug.
+    struct NoBugs;
+
+    impl BugSink for NoBugs {
+        fn write(&self, _file: BugFile) -> BugId {
+            panic!("no bug in these programs")
+        }
+    }
+
+    /// The program of a feature function with these statements.
+    fn program(statements: &str) -> String {
+        format!("precondition{{}}\n{{\n{statements}\n}}")
+    }
+
+    /// The statements of a sketch `F0` on Top: the rectangle 20 × 10 from the origin of the lines `E0` (along x) to
+    /// `E3`, and `more`.
+    fn rectangle(more: &str) -> String {
+        format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+             skLineSegment(sketch, \"E1\", {{\"start\": v(20, 0) * mm, \"end\": v(20, 10) * mm}});\n\
+             skLineSegment(sketch, \"E2\", {{\"start\": v(20, 10) * mm, \"end\": v(0, 10) * mm}});\n\
+             skLineSegment(sketch, \"E3\", {{\"start\": v(0, 10) * mm, \"end\": v(0, 0) * mm}});\n\
+             {more}\n\
+             skSolve(sketch);"
+        )
+    }
+
+    /// An extrude `id` of the regions `entities` by `depth` mm.
+    fn extrude(id: &str, entities: &str, depth: f64) -> String {
+        format!("extrude(context, id + \"{id}\", {{\"entities\" : {entities}, \"depth\" : {depth:?} * mm}});")
+    }
+
+    /// The imprint face of the sketch `F0` bounded by the entity `entity` on the side of `sense`.
+    fn imprint(entity: &str, sense: f64) -> String {
+        format!(
+            "qUnion([makeQuery(id + \"F0.imprint\", \"IMPRINT\", FACE, {{\"disambiguationData\" : [TD([[makeQuery(id + \
+             \"F0.imprint\", \"IMPRINT\", EDGE, {{\"derivedFrom\" : sQuery(id + \"F0.wireOp\", EDGE, \"{entity}\")}}), \
+             {sense:?}]])]}})])"
+        )
+    }
+
+    fn translate(statements: &str) -> Result<Translation, TranslationError> {
+        FeatureScriptTranslator.translate(&program(statements), Arc::new(NoBugs))
+    }
+
+    /// The volumes of the bodies of the last state of a translation, sorted.
+    fn volumes(translation: &Translation) -> Vec<f64> {
+        let state = translation.part.current();
+        let mut volumes: Vec<f64> = state
+            .bodies()
+            .iter()
+            .map(|&b| figures(state.world().body(b)).expect("measurable").volume)
+            .collect();
+        volumes.sort_by(f64::total_cmp);
+        volumes
+    }
+
+    fn assert_volumes(translation: &Translation, expected: &[f64]) {
+        let got = volumes(translation);
+        assert_eq!(got.len(), expected.len(), "{got:?}");
+        for (g, e) in got.iter().zip(expected) {
+            assert!((g - e).abs() < 1e-6 * e, "{got:?} instead of {expected:?}");
+        }
+    }
+
+    const ALL_REGIONS: &str = "qUnion([qSketchRegion(id + \"F0\", false)])";
+
+    #[test]
+    fn a_rectangle_on_top_extruded_by_its_region_is_a_box() {
+        let translation = translate(&format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0))).expect("ok");
+        assert!(translation.result.is_ok());
+        assert_eq!(translation.part.features().len(), 2);
+        assert_volumes(&translation, &[1000.0]);
+    }
+
+    #[test]
+    fn a_hole_is_left_out_with_the_filter_of_inner_loops() {
+        let ring = rectangle("skCircle(sketch, \"E4\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});");
+        let disk = std::f64::consts::PI * 4.0;
+        let both = translate(&format!("{ring}\n{}", extrude("F1", ALL_REGIONS, 1.0))).expect("ok");
+        // The disk and the face around it touch: one extrude of both is one body.
+        assert_volumes(&both, &[200.0]);
+        let outer = "qUnion([qSketchRegion(id + \"F0\", true)])";
+        let filtered = translate(&format!("{ring}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[200.0 - disk]);
+        // The disk lies in the hole of the face around it, not the other way round, and no region in its own hole.
+        let state = both.part.current();
+        let regions = &state
+            .sketch(&both.part.features()[0].name().clone())
+            .expect("the sketch")
+            .regions;
+        let (face, hole): (Vec<&Region>, Vec<&Region>) = regions.iter().partition(|r| r.loops.len() == 2);
+        assert!(lies_in_hole(hole[0], face[0]));
+        assert!(!lies_in_hole(face[0], hole[0]));
+        assert!(!lies_in_hole(face[0], face[0]) && !lies_in_hole(hole[0], hole[0]));
+    }
+
+    #[test]
+    fn an_imprint_face_is_the_region_on_the_side_of_its_entity() {
+        let inside = translate(&format!(
+            "{}\n{}",
+            rectangle(""),
+            extrude("F1", &imprint("E0", 1.0), 2.0)
+        ))
+        .expect("ok");
+        assert_volumes(&inside, &[400.0]);
+        // Right of E0, which runs along x, lies no region of the sketch.
+        let outside = translate(&format!(
+            "{}\n{}",
+            rectangle(""),
+            extrude("F1", &imprint("E0", -1.0), 2.0)
+        ));
+        assert!(
+            matches!(outside, Err(TranslationError::Query(_))),
+            "{:?}",
+            outside.err()
+        );
+        // An entity that bounds no region bounds one Onshape closes with the face of the sketch.
+        let open = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(30, 0) * mm, \"end\": v(40, 0) * mm});");
+        let closed_by_face = translate(&format!("{open}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        assert_eq!(
+            closed_by_face.err(),
+            Some(TranslationError::Unsupported(
+                "a region closed by the face of the sketch".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_sketch_on_a_cap_or_a_side_of_an_extrude_lies_in_its_plane() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let on = |kind: &str, start: &str| {
+            format!(
+                "{base}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+                 \"F1.opExtrude\", \"{kind}\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", EDGE, \
+                 \"E0\")])]{start}}})])}});\n\
+                 skCircle(sketch, \"E0\", {{\"center\": v(2, 2) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);"
+            )
+        };
+        for (kind, start, normal) in [
+            ("CAP_FACE", ", \"isStart\" : false", Vec3::Z),
+            ("CAP_FACE", ", \"isStart\" : true", -Vec3::Z),
+            ("SWEPT_FACE", "", -Vec3::Y),
+        ] {
+            let translation = translate(&on(kind, start)).expect("ok");
+            assert!(translation.result.is_ok(), "{kind}{start}");
+            let state = translation.part.current();
+            let feature = translation.part.features()[2].name().clone();
+            let frame = state.sketch(&feature).expect("the sketch").sketch.frame();
+            assert!(frame.z().dist(normal) < 1e-12, "{kind}{start}: {:?}", frame.z());
+        }
+        let unknown = on("CAP_FACE", ", \"isStart\" : true").replace("\"E0\")])]", "\"E9\")])]");
+        assert!(matches!(translate(&unknown).err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
+    fn what_the_kernel_lacks_is_unsupported_and_a_broken_program_fails() {
+        let fillet = format!("{}\nfillet(context, id + \"F1\", {{}});", rectangle(""));
+        assert_eq!(
+            translate(&fillet).err(),
+            Some(TranslationError::Unsupported("fillet".to_string()))
+        );
+        let through = format!(
+            "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm, \
+             \"endBound\" : BoundingType.THROUGH_ALL}});",
+            rectangle("")
+        );
+        assert!(matches!(
+            translate(&through).err(),
+            Some(TranslationError::Unsupported(_))
+        ));
+        let unsolved = rectangle("").replace("skSolve(sketch);", "");
+        assert_eq!(
+            translate(&unsolved).err(),
+            Some(TranslationError::Syntax("a sketch without skSolve".to_string()))
+        );
+        let no_sketch = extrude("F1", "qUnion([qSketchRegion(id + \"F9\", false)])", 5.0);
+        assert_eq!(
+            translate(&no_sketch).err(),
+            Some(TranslationError::Query("no feature F9".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_failing_feature_stops_the_translation_with_its_failure() {
+        let translation = translate(&format!(
+            "{}\n{}\n{}",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 0.0),
+            extrude("F2", ALL_REGIONS, 1.0)
+        ))
+        .expect("translated");
+        let failure = translation.result.expect_err("the extrude of depth 0 fails");
+        assert_eq!(failure.feature, 1);
+        assert_eq!(
+            translation.part.features().len(),
+            2,
+            "the translation stops at the failure"
+        );
+    }
+}
