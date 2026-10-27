@@ -19,10 +19,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
+use pm_numerics::{InnerProductSpace, LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
 
 use crate::knots::KnotVector;
-use crate::nurbs::{ControlPoint, Nurbs};
+use crate::nurbs::Nurbs;
 
 /// The degree of every fit the kernel builds itself. Cubic is the lowest degree with continuous curvature (C2) and
 /// cheap to evaluate.
@@ -46,7 +46,7 @@ pub const FIT_MAX_SPANS: usize = 4096;
 pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
 
 /// A point a fit approximates: a control point with numbered coordinates, which the least squares solve one by one.
-pub trait FitPoint: ControlPoint {
+pub trait FitPoint: InnerProductSpace {
     /// The number of coordinates.
     const COORDINATES: usize;
 

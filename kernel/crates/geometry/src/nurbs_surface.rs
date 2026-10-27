@@ -36,9 +36,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::Cache;
-use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, bernstein_product, binomial};
 
-use crate::bernstein::{NormalBuffer, Patch, Segment, bernstein_product, binomial, cone_of};
+use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, SurfaceSide};

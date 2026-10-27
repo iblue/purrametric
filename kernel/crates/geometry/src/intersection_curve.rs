@@ -59,10 +59,10 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Newton,
-    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, sin,
+    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
+    power_to_bernstein, sin,
 };
 
-use crate::bernstein::binomial;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
 use crate::domain::{CurveDomain, DomainLimit, SurfaceSide};
@@ -1469,7 +1469,8 @@ struct Joint {
     b: Vec2,
 }
 
-impl Joint {
+/// The seven coordinates form a vector space, so that a piece converts between its Bézier points and the power basis.
+impl VectorSpace for Joint {
     /// The origin in all seven coordinates.
     const ZERO: Joint = Joint {
         xyz: Vec3::ZERO,
@@ -1560,29 +1561,17 @@ fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients {
     ]
 }
 
-/// The coefficients in the power basis of the piece with the Bézier points `points`: the coefficient of sʲ is
-/// binomial(n, j) · Δʲ B₀, the j-th forward difference of the points.
+/// The coefficients in the power basis of the piece with the Bézier points `points`.
 fn power_form(points: &Coefficients) -> Coefficients {
-    let mut differences = *points;
     let mut power = [Joint::ZERO; PIECE_DEGREE + 1];
-    for (j, c) in power.iter_mut().enumerate() {
-        *c = differences[0] * binomial(PIECE_DEGREE, j);
-        for i in 0..PIECE_DEGREE - j {
-            differences[i] = differences[i + 1] - differences[i];
-        }
-    }
+    bernstein_to_power(points, &mut power);
     power
 }
 
-/// The Bézier points of the piece with the coefficients `power` in the power basis: Bᵢ = Σ_{j ≤ i} binomial(i, j) /
-/// binomial(n, j) · cⱼ.
+/// The Bézier points of the piece with the coefficients `power` in the power basis.
 fn bezier_form(power: &Coefficients) -> Coefficients {
     let mut points = [Joint::ZERO; PIECE_DEGREE + 1];
-    for (i, b) in points.iter_mut().enumerate() {
-        for (j, &c) in power.iter().enumerate().take(i + 1) {
-            *b = *b + c * (binomial(i, j) / binomial(PIECE_DEGREE, j));
-        }
-    }
+    power_to_bernstein(power, &mut points);
     points
 }
 

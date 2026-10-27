@@ -8,17 +8,22 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec3, acos, sqrt};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, InnerProductSpace, Vec3, VectorSpace, bernstein_split_left,
+    bernstein_split_right, binomial, sqrt,
+};
 
 use crate::domain::SurfaceSide;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE};
 use crate::normal_cone::NormalCone;
-use crate::nurbs::ControlPoint;
 
 /// The places of a [`Segment`]: the largest piece of a curve is the numerator of the derivative of a rational curve,
 /// of degree 2p − 1 with 2p coefficients; a knot interval has p + 1, the extension 4. Follows from
 /// [`MAX_NURBS_DEGREE`].
 pub const SEGMENT_CAPACITY: usize = 2 * MAX_NURBS_DEGREE;
+
+/// A piece of a curve fits the Bernstein forms that the numerics evaluate on the stack.
+const _: () = assert!(SEGMENT_CAPACITY <= BERNSTEIN_CAPACITY);
 
 /// The places of a [`Patch`]: a knot interval has (p + 1)(q + 1) control points, the transition of the extension of a
 /// rational surface (3 + 1)(3q + 1). The larger of both for p = q = [`MAX_NURBS_DEGREE`].
@@ -42,50 +47,11 @@ pub const NORMAL_CAPACITY: usize = {
 /// along the side.
 const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE + 1);
 
-/// The binomial coefficient n over k as `f64`, exact for the degrees of a NURBS (n ≤ 6 · [`MAX_NURBS_DEGREE`]).
-pub fn binomial(n: usize, k: usize) -> f64 {
-    if k > n {
-        return 0.0;
-    }
-    let k = k.min(n - k);
-    let mut b = 1.0;
-    for i in 0..k {
-        b = b * (n - i) as f64 / (i + 1) as f64;
-    }
-    b.round()
-}
-
-/// The Bernstein coefficients of the product of two polynomials in Bernstein form over the same interval, of the degrees
-/// m = len(f) − 1 and n = len(g) − 1: (f · g)_k = Σ_{i+j=k} binom(m, i) · binom(n, j) / binom(m + n, k) · f_i · g_j,
-/// written to `out[..m + n + 1]`.
-///
-/// # Preconditions
-/// `out` has at least m + n + 1 places.
-pub fn bernstein_product<P: ControlPoint>(f: &[f64], g: &[P], out: &mut [P]) {
-    let (m, n) = (f.len() - 1, g.len() - 1);
-    assert!(
-        out.len() > m + n,
-        "the product of degree {} needs {} places, got {}",
-        m + n,
-        m + n + 1,
-        out.len()
-    );
-    for slot in out.iter_mut().take(m + n + 1) {
-        *slot = P::ZERO;
-    }
-    for (i, &fi) in f.iter().enumerate() {
-        for (j, &gj) in g.iter().enumerate() {
-            let c = binomial(m, i) * binomial(n, j) / binomial(m + n, i + j);
-            out[i + j] = out[i + j] + gj * (fi * c);
-        }
-    }
-}
-
 /// The cone of directions around coefficients: the axis is the normalized sum of the normalized coefficients in their
 /// order, the half angle the largest angle between the axis and a coefficient, grown by the angular resolution;
 /// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2: then the sum of the
 /// coefficients with non-negative weights may vanish, and nothing can be said.
-pub fn coefficient_cone<P: ControlPoint>(coefficients: impl Iterator<Item = P> + Clone) -> Option<(P, f64)> {
+pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item = P> + Clone) -> Option<(P, f64)> {
     let mut sum = P::ZERO;
     let mut any = false;
     for c in coefficients.clone() {
@@ -102,10 +68,7 @@ pub fn coefficient_cone<P: ControlPoint>(coefficients: impl Iterator<Item = P> +
     let axis = sum * (1.0 / length);
     let mut half: f64 = 0.0;
     for c in coefficients {
-        let l = sqrt(c.dot(c));
-        if l > 0.0 {
-            half = half.max(acos((axis.dot(c) / l).clamp(-1.0, 1.0)));
-        }
+        half = half.max(axis.angle(c));
     }
     let half = half + ANGULAR_RESOLUTION;
     (half < FRAC_PI_2).then_some((axis, half))
@@ -136,7 +99,7 @@ pub struct Segment<P> {
     pub(crate) rational: bool,
 }
 
-impl<P: ControlPoint> Segment<P> {
+impl<P: VectorSpace> Segment<P> {
     /// The polynomial piece of `degree` over [t0, t1] with the Bernstein coefficients `points`, not rational.
     ///
     /// # Preconditions
@@ -223,29 +186,16 @@ impl<P: ControlPoint> Segment<P> {
         s
     }
 
-    /// De Casteljau at the local parameter x in [0, 1]: keeps the left part if `left`, else the right part.
+    /// De Casteljau at the local parameter x in [0, 1], on the points and the weights alike: keeps the left part if
+    /// `left`, else the right part.
     fn split(&mut self, x: f64, left: bool) {
         let n = self.degree;
-        let mut d = self.points;
-        let mut w = self.weights;
-        let mut keep_p = [P::ZERO; SEGMENT_CAPACITY];
-        let mut keep_w = [1.0; SEGMENT_CAPACITY];
-        keep_p[0] = if left { d[0] } else { d[n] };
-        keep_w[0] = if left { w[0] } else { w[n] };
-        for level in 1..=n {
-            for i in 0..=n - level {
-                d[i] = d[i] * (1.0 - x) + d[i + 1] * x;
-                w[i] = w[i] * (1.0 - x) + w[i + 1] * x;
-            }
-            keep_p[level] = if left { d[0] } else { d[n - level] };
-            keep_w[level] = if left { w[0] } else { w[n - level] };
-        }
-        for k in 0..=n {
-            // The left part runs from the start (level 0) to the point (level n); the right part from the point to
-            // the end, so its coefficients are read backwards.
-            let at = if left { k } else { n - k };
-            self.points[k] = keep_p[at];
-            self.weights[k] = keep_w[at];
+        if left {
+            bernstein_split_left(&mut self.points[..=n], x);
+            bernstein_split_left(&mut self.weights[..=n], x);
+        } else {
+            bernstein_split_right(&mut self.points[..=n], x);
+            bernstein_split_right(&mut self.weights[..=n], x);
         }
     }
 
@@ -612,7 +562,7 @@ impl NormalBuffer {
 
 #[cfg(test)]
 mod tests {
-    use pm_numerics::Vec2;
+    use pm_numerics::{Vec2, bernstein_value_and_slope};
 
     use super::*;
 
@@ -630,39 +580,11 @@ mod tests {
     }
 
     /// The Bernstein form at t by de Casteljau, projected.
-    fn eval<P: ControlPoint>(s: &Segment<P>, t: f64) -> P {
+    fn eval<P: VectorSpace>(s: &Segment<P>, t: f64) -> P {
         let x = (t - s.t0) / (s.t1 - s.t0);
-        let mut d = s.points;
-        let mut w = s.weights;
-        for level in 1..=s.degree {
-            for i in 0..=s.degree - level {
-                d[i] = d[i] * (1.0 - x) + d[i + 1] * x;
-                w[i] = w[i] * (1.0 - x) + w[i + 1] * x;
-            }
-        }
-        d[0] * (1.0 / w[0])
-    }
-
-    #[test]
-    fn binomials_are_exact() {
-        assert_eq!(binomial(5, 2), 10.0);
-        assert_eq!(binomial(32, 16), 601_080_390.0);
-        assert_eq!(binomial(3, 4), 0.0);
-    }
-
-    #[test]
-    fn a_product_in_bernstein_form_is_the_product_of_the_values() {
-        let f = [1.0, 3.0, 2.0];
-        let g = [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 2.0)];
-        let mut out = [Vec2::ZERO; 4];
-        bernstein_product(&f, &g, &mut out);
-        let fs = Segment::polynomial(0.0, 1.0, &[1.0, 3.0, 2.0]);
-        let gs = Segment::polynomial(0.0, 1.0, &g);
-        let ps = Segment::polynomial(0.0, 1.0, &out);
-        for k in 0..=10 {
-            let x = k as f64 / 10.0;
-            assert!((eval(&ps, x) - eval(&gs, x) * eval(&fs, x)).length() < 1e-14);
-        }
+        let (point, _) = bernstein_value_and_slope(&s.points[..=s.degree], x);
+        let (weight, _) = bernstein_value_and_slope(&s.weights[..=s.degree], x);
+        point * (1.0 / weight)
     }
 
     #[test]
@@ -704,7 +626,7 @@ mod tests {
         for k in 0..=10 {
             let t = k as f64 * 0.2;
             let tangent = eval(&s, (t + h).min(2.0)) - eval(&s, (t - h).max(0.0));
-            let angle = acos(axis.dot(tangent) / tangent.length());
+            let angle = InnerProductSpace::angle(axis, tangent);
             assert!(angle <= half + 1e-6, "{angle} > {half} at {t}");
         }
         // A cusp has no cone.

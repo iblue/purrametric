@@ -22,11 +22,11 @@
 
 use std::fmt;
 use std::hash::Hasher;
-use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Transform, Vec2, Vec3, sqrt,
+    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Transform, Vec2, Vec3,
+    binomial, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
@@ -56,37 +56,6 @@ pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 /// lies the bound of the regular range, and a NURBS is refused only where it is almost singular on a thousandth of an
 /// interval, where normals and tracing would be badly conditioned anyway. Depends only on the parametrization.
 pub const REGULARITY_MAX_DEPTH: usize = 10;
-
-/// What a control point of a NURBS needs: a vector space over `f64` with a scalar product, which reads the hull and
-/// the cone of directions of a piece off its coefficients.
-pub trait ControlPoint: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f64, Output = Self> {
-    /// The zero vector.
-    const ZERO: Self;
-    /// The scalar product.
-    fn dot(self, other: Self) -> f64;
-}
-
-impl ControlPoint for Vec3 {
-    const ZERO: Vec3 = Vec3::ZERO;
-    fn dot(self, other: Vec3) -> f64 {
-        Vec3::dot(self, other)
-    }
-}
-
-impl ControlPoint for Vec2 {
-    const ZERO: Vec2 = Vec2::ZERO;
-    fn dot(self, other: Vec2) -> f64 {
-        Vec2::dot(self, other)
-    }
-}
-
-/// Weights and the scalar coefficients of extraction are control points of dimension one.
-impl ControlPoint for f64 {
-    const ZERO: f64 = 0.0;
-    fn dot(self, other: f64) -> f64 {
-        self * other
-    }
-}
 
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
@@ -124,7 +93,7 @@ pub(crate) struct Extension<P> {
     pub(crate) reach: f64,
 }
 
-impl<P: ControlPoint> Extension<P> {
+impl<P: InnerProductSpace> Extension<P> {
     /// The extension with the data B, D, E at an end whose last knot interval has the width `width`. Regular while
     /// its derivative D + φ′(s) · E does not vanish: with φ′ growing from 0 to ℓ/2, (D + φ′ · E) · D = |D|² + φ′ · (E ·
     /// D) stays positive for every s if |D|² + ℓ/2 · min(E · D, 0) > 0, and otherwise up to φ′(s) = |D|² / (−E · D),
@@ -171,7 +140,7 @@ impl<P: ControlPoint> Extension<P> {
     }
 
     /// The same under a linear map of points `point` and of vectors `vector`.
-    fn mapped<Q: ControlPoint>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Extension<Q> {
+    fn mapped<Q: InnerProductSpace>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Extension<Q> {
         Extension {
             base: point(self.base),
             outward: vector(self.outward),
@@ -217,7 +186,7 @@ pub(crate) enum Reach {
     Unbounded,
 }
 
-impl<P: ControlPoint> Nurbs<P> {
+impl<P: InnerProductSpace> Nurbs<P> {
     /// The curve with `knots`, `points` and `weights` (empty: not rational), checked.
     ///
     /// # Errors
@@ -370,7 +339,7 @@ impl<P: ControlPoint> Nurbs<P> {
         for k in 0..=order {
             let mut v = a[k];
             for i in 1..=k {
-                v = v - out[k - i] * (crate::bernstein::binomial(k, i) * w[i]);
+                v = v - out[k - i] * (binomial(k, i) * w[i]);
             }
             out[k] = v * (1.0 / w[0]);
         }
@@ -416,7 +385,7 @@ impl<P: ControlPoint> Nurbs<P> {
     ///
     /// # Preconditions
     /// `f` is linear and its image of the curve regular, e.g. one group of coordinates of a joint fit.
-    pub fn map<Q: ControlPoint>(&self, f: impl Fn(P) -> Q) -> Nurbs<Q> {
+    pub fn map<Q: InnerProductSpace>(&self, f: impl Fn(P) -> Q) -> Nurbs<Q> {
         let mut out = Nurbs {
             knots: Arc::clone(&self.knots),
             points: self.points.iter().map(|&p| f(p)).collect(),
@@ -689,7 +658,7 @@ impl<P: ControlPoint> Nurbs<P> {
 ///
 /// # Errors
 /// [`NurbsError::Singular`] at the middle of the first piece that stays unproven.
-fn prove_regular<P: ControlPoint>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
+fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
     let (coefficients, n) = segment.derivative_coefficients();
     let all_present = coefficients[..n].iter().all(|c| c.dot(*c) > 0.0);
     if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
@@ -845,7 +814,7 @@ impl PCurveEval for NurbsCurve2 {
     }
 }
 
-impl<P: ControlPoint + BitHash> BitHash for Nurbs<P> {
+impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         (self.knots.degree() as u64).bit_hash(state);
         self.knots.is_periodic().bit_hash(state);

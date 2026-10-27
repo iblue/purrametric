@@ -106,8 +106,7 @@ pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
 pub use nurbs::{
-    ControlPoint, EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH,
-    SPAN_REFERENCE_DEGREE,
+    EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH, SPAN_REFERENCE_DEGREE,
 };
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
