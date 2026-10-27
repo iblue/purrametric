@@ -61,11 +61,16 @@ pub enum BugKind {
     /// check.
     Inconsistent,
     /// An abort without a [`BugPayload`]: an index out of bounds, a division by zero, a violated precondition in a
-    /// lower layer, an `expect`. Raised by any module.
+    /// lower layer, an `expect`. Arises in any module; [`Bug::guard`] gives it this kind, and [`Bug::raise`] never
+    /// does, because whoever raises a bug knows its kind.
     Unspecified,
 }
 
 /// What a bug carries from the place of the abort to the boundary.
+///
+/// Invariant: `module` is empty exactly for [`BugKind::Unspecified`]: a raised bug names the module that raised it,
+/// an abort of the language does not say where it happened. Established by [`Bug::raise`], which never raises
+/// `Unspecified`, and [`Bug::guard`]; whoever builds a payload directly, e.g. from a stored file, keeps it.
 #[derive(Clone, Debug)]
 pub struct BugPayload {
     /// What kind of bug.
@@ -92,10 +97,17 @@ impl Bug {
     /// Aborts and does not return; only [`Bug::guard`] catches the abort. `detail` is for developers; the place of
     /// the call and the stack are appended.
     ///
+    /// # Preconditions
+    /// `kind` is not [`BugKind::Unspecified`], the kind of aborts without a payload.
+    ///
     /// # Cost
     /// Captures the stack; only on a bug.
     #[track_caller]
     pub fn raise(kind: BugKind, module: Module, objects: Vec<Name>, detail: String) -> ! {
+        assert!(
+            kind != BugKind::Unspecified,
+            "a raised bug names its kind; Unspecified is the kind of aborts without a payload"
+        );
         let location = Location::caller();
         let detail = format!("{detail}\nat {location}\n{}", Backtrace::force_capture());
         panic::panic_any(BugPayload {
@@ -194,6 +206,14 @@ mod tests {
         let payload = Bug::guard(|| assert!(std::hint::black_box(false), "the box needs min <= max")).expect_err("x");
         assert_eq!(payload.kind, BugKind::Unspecified);
         assert_eq!(payload.detail, "the box needs min <= max");
+    }
+
+    #[test]
+    fn raising_an_unspecified_bug_is_itself_a_violated_precondition() {
+        let payload = Bug::guard(|| Bug::raise(BugKind::Unspecified, Module::Naming, Vec::new(), "x".to_string()))
+            .expect_err("x");
+        assert_eq!((payload.kind, payload.module), (BugKind::Unspecified, None));
+        assert!(payload.detail.contains("names its kind"));
     }
 
     #[test]
