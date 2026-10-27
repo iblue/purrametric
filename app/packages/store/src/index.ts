@@ -28,6 +28,7 @@ export {
   type DebuggerDependencies,
   type DebuggerState,
   type DebugStatus,
+  type DrawFailure,
   type DrawnVariable,
   drawnValues,
   type Inspection,

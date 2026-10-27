@@ -298,6 +298,9 @@ export const en = {
   'debug.draw': 'Draw in the 3D view',
   'debug.undraw': 'Stop drawing',
   'debug.drawn': 'Drawn',
+  'debug.drawFailure.noWorld': 'No World among the variables of this frame',
+  'debug.drawFailure.noDrawingFunction': 'No function of the kernel draws {type}',
+  'debug.drawFailure.unreadableMemory': 'The memory at {address} cannot be read',
   'xray.title': 'X-Ray',
   'xray.fields': 'Kernel data',
   'xray.hint':

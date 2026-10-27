@@ -8,7 +8,7 @@ import {
 import { encodeEnvelope } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { createDebugger, type Debugger, isOpen, memberPath, STACK_DEPTH } from './debugger';
+import { createDebugger, type Debugger, drawnValues, isOpen, memberPath, opensAtStop, STACK_DEPTH } from './debugger';
 
 /** The lines of the breakpoints of a setBreakpoints request. */
 function lines(breakpoints: unknown): number[] {
@@ -388,7 +388,7 @@ describe('createDebugger', () => {
     await without.actions.start();
     await settle();
     await without.actions.toggleDrawing('EdgeId(16)', 'pm_topology::ids::EdgeId');
-    expect(without.store.getState().drawn[0]?.error).toBe('no World among the variables of this frame');
+    expect(without.store.getState().drawn[0]?.failure).toEqual({ kind: 'noWorld' });
   });
 
   it('keeps a variable it cannot draw in a frame with the reason', async () => {
@@ -405,8 +405,28 @@ describe('createDebugger', () => {
         expression: 'curve',
         type: '&pm_geometry::curve::Curve',
         value: null,
-        error: 'No symbol "curve" in current context.',
+        failure: { kind: 'debugger', detail: 'No symbol "curve" in current context.' },
       },
+    ]);
+  });
+
+  it('says which type no function draws, and which memory it cannot read', async () => {
+    const bridge = new FakeBridge({
+      ...stoppedHandlers({ available: true, stoppedThread: 1, exited: false, breakpoints: [], kernel: '/kernel' }),
+      evaluate: (args) =>
+        String(args['expression']).endsWith('pm_debug_len()')
+          ? { result: '64', variablesReference: 0 }
+          : { result: '(*mut u8) 0x2000', variablesReference: 0 },
+      readMemory: () => ({ address: '0x2000' }),
+    });
+    const debug = debuggerOn(bridge);
+    await debug.actions.start();
+    await settle();
+    await debug.actions.toggleDrawing('count', 'usize');
+    await debug.actions.toggleDrawing('curve', 'pm_geometry::curve::Curve');
+    expect(debug.store.getState().drawn.map((d) => d.failure)).toEqual([
+      { kind: 'noDrawingFunction', type: 'usize' },
+      { kind: 'unreadableMemory', address: '0x2000' },
     ]);
   });
 
@@ -498,5 +518,27 @@ describe('createDebugger', () => {
     expect(debug.store.getState()).toMatchObject({ status: 'stopped', thread: 1, frame: 10 });
     bridge.emit('exited', { exitCode: 0 });
     expect(debug.store.getState()).toMatchObject({ status: 'exited', frames: [] });
+  });
+});
+
+describe('drawnValues', () => {
+  const value = { description: 'curve 1', shapes: [], names: [] };
+
+  it('gives one value per variable, in their order, and a variable not drawn as a value without shapes', () => {
+    expect(
+      drawnValues([
+        { expression: 'curve', type: 'Curve', value, failure: null },
+        { expression: 'count', type: 'usize', value: null, failure: { kind: 'noDrawingFunction', type: 'usize' } },
+      ]),
+    ).toEqual([value, { description: 'count', shapes: [], names: [] }]);
+  });
+});
+
+describe('opensAtStop', () => {
+  it('opens the cheap scopes except the registers', () => {
+    const scope = { name: 'Locals', variablesReference: 1, expensive: false };
+    expect(opensAtStop(scope)).toBe(true);
+    expect(opensAtStop({ ...scope, expensive: true })).toBe(false);
+    expect(opensAtStop({ ...scope, presentationHint: 'registers' })).toBe(false);
   });
 });

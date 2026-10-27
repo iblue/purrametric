@@ -303,6 +303,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'debug.draw': 'In der 3D-Ansicht zeichnen',
   'debug.undraw': 'Nicht mehr zeichnen',
   'debug.drawn': 'Gezeichnet',
+  'debug.drawFailure.noWorld': 'Keine World unter den Variablen dieses Frames',
+  'debug.drawFailure.noDrawingFunction': 'Keine Funktion des Kernels zeichnet {type}',
+  'debug.drawFailure.unreadableMemory': 'Der Speicher an {address} lässt sich nicht lesen',
   'xray.title': 'Röntgenblick',
   'xray.fields': 'Daten des Kernels',
   'xray.hint':
