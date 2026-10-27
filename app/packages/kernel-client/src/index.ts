@@ -42,6 +42,7 @@ export { type Fetch, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './ht
 export {
   AUTOSAVE_TAG,
   type BusyState,
+  changedPart,
   type ClientEvent,
   type ClientListener,
   KernelClient,

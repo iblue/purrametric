@@ -15,6 +15,7 @@ import {
   decodeEnvelope,
   EnvelopeError,
   type NameNode,
+  type PartView,
   PROTOCOL_VERSION,
   type Reply,
   type ReplyBody,
@@ -79,10 +80,16 @@ export type ClientEvent =
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
   /**
-   * The session holds the kept part: the reply of opening it, or of a new part if nothing was kept or the kept part
-   * did not open. `unopened` is the kept part that did not open (the kernel refused it or died on it), or none.
+   * The session holds the kept part: the reply of opening it (`openPart`), or of a new part (`newPart`) if nothing was
+   * kept or the kept part did not open. `unopened` is the kept part that did not open (the kernel refused it or died
+   * on it), or none.
    */
-  | { readonly type: 'restored'; readonly body: Revived<ReplyBody>; readonly unopened: string | null }
+  | {
+      readonly type: 'restored';
+      readonly request: 'openPart' | 'newPart';
+      readonly body: Revived<ReplyBody>;
+      readonly unopened: string | null;
+    }
   /** The request log changed. */
   | { readonly type: 'log'; readonly entries: readonly RequestLogEntry[] };
 
@@ -99,7 +106,10 @@ interface Job {
   settled: boolean;
 }
 
-/** The requests whose successful reply means the part changed, so that it is autosaved afterwards. */
+/**
+ * The requests whose successful reply carries the changed part. A preview's reply carries a part as well, which shows
+ * the draft and is not applied.
+ */
 const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
   'newPart',
   'openPart',
@@ -107,7 +117,23 @@ const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
   'undo',
   'redo',
   'finishSketch',
+  'cancelSketch',
 ]);
+
+/**
+ * The part a successful reply carries when its request changed the part: the part to apply and to autosave. None for
+ * a request that changes no part (e.g. a preview, whose part shows the draft) and for a reply without a part (a sketch
+ * closed without a change).
+ *
+ * # Preconditions
+ * `reply` answers a request of the type `request`.
+ */
+export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBody>): Revived<PartView> | null {
+  if (!PART_CHANGES.has(request)) {
+    return null;
+  }
+  return reply.type === 'part' || reply.type === 'sketchClosed' ? reply.part : null;
+}
 
 /** Options of a request. */
 export interface RequestOptions {
@@ -352,17 +378,16 @@ export class KernelClient {
     }
     // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
     // open must not overwrite it.
-    if (
-      job.purpose !== 'restore' &&
-      PART_CHANGES.has(job.body.type) &&
-      (body.type === 'part' || (body.type === 'sketchClosed' && body.part))
-    ) {
+    if (job.purpose !== 'restore' && changedPart(job.body.type, body) !== null) {
       void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
     }
     if (job.purpose === 'restore') {
+      if (job.body.type !== 'openPart' && job.body.type !== 'newPart') {
+        throw new Error('the client restores by opening the kept part or a new one');
+      }
       const unopened = this.#restoring === 'empty' ? this.#autosave : null;
       this.#endRestore();
-      this.#listener({ type: 'restored', body, unopened });
+      this.#listener({ type: 'restored', request: job.body.type, body, unopened });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
   }

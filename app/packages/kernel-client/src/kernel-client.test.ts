@@ -2,7 +2,7 @@ import { PROTOCOL_VERSION, type PartView, type ReplyBody, type Request } from '@
 import { describe, expect, it } from 'vitest';
 
 import type { AutosaveStorage } from './autosave';
-import { AUTOSAVE_TAG, type ClientEvent, KernelClient } from './kernel-client';
+import { AUTOSAVE_TAG, changedPart, type ClientEvent, KernelClient } from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport } from './testing';
 import type { Transport } from './transport';
 
@@ -181,7 +181,7 @@ describe('KernelClient', () => {
     expect(types().filter((type) => type !== 'busy')).toEqual(['connected', 'sessionLost', 'connected', 'restored']);
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undo', 'hello', 'openPart']);
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept' }]);
-    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
+    expect(events).toContainEqual({ type: 'restored', request: 'openPart', body: PART_BODY, unopened: null });
   });
 
   it('restores an empty part when nothing was saved', async () => {
@@ -211,7 +211,7 @@ describe('KernelClient', () => {
     await settle();
     expect(transport.requestsOf('newPart')).toHaveLength(1);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', body: PART_BODY, unopened: 'broken' },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken' },
     ]);
     // The empty part does not overwrite the kept part, which stays for the next session until the part changes.
     expect(transport.requestsOf('savePart')).toEqual([]);
@@ -229,7 +229,7 @@ describe('KernelClient', () => {
     await client.connect();
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart']);
-    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
+    expect(events).toContainEqual({ type: 'restored', request: 'openPart', body: PART_BODY, unopened: null });
     expect(client.log.at(-1)).toMatchObject({ type: 'openPart', status: 'ok', purpose: 'restore' });
   });
 
@@ -238,7 +238,7 @@ describe('KernelClient', () => {
     await client.connect();
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'newPart']);
-    expect(events).toContainEqual({ type: 'restored', body: PART_BODY, unopened: null });
+    expect(events).toContainEqual({ type: 'restored', request: 'newPart', body: PART_BODY, unopened: null });
   });
 
   it('opens an empty part in the same session when the kept part does not open, and keeps it', async () => {
@@ -255,7 +255,7 @@ describe('KernelClient', () => {
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'newPart']);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', body: PART_BODY, unopened: 'broken' },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken' },
     ]);
     expect(storage.content).toBe('broken');
   });
@@ -271,7 +271,7 @@ describe('KernelClient', () => {
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'hello', 'newPart']);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', body: PART_BODY, unopened: 'deadly' },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'deadly' },
     ]);
   });
 
@@ -408,5 +408,14 @@ describe('KernelClient', () => {
     );
     expect((await client.connect()).kind).toBe('unavailable');
     expect(client.log.at(-1)?.status).toBe('unavailable');
+  });
+
+  it('names the part of a reply only when its request changed the part', () => {
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [] };
+    expect(changedPart('edit', part)).toBe(EMPTY_PART);
+    expect(changedPart('preview', part)).toBeNull();
+    expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
+    expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('savePart', { type: 'partFile', content: '' })).toBeNull();
   });
 });

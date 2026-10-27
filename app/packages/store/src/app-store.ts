@@ -5,6 +5,7 @@
 import {
   type AutosaveStorage,
   type BusyState,
+  changedPart,
   type ClientEvent,
   KernelClient,
   type RequestLogEntry,
@@ -319,10 +320,11 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** Takes the applied part and the views of a reply. */
-  const applyPartBody = (body: Revived<ReplyBody>) => {
-    if (body.type === 'part' || (body.type === 'sketchClosed' && body.part)) {
-      store.setState({ part: body.part });
+  /** Takes the applied part of a reply to a request of the type `request`, if the request changed it. */
+  const applyPartBody = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
+    const part = changedPart(request, body);
+    if (part !== null) {
+      store.setState({ part });
       // The inspected object may have changed with the part, or be gone.
       const inspected = store.getState().inspection;
       if (inspected !== null) {
@@ -375,7 +377,7 @@ export function createApp(dependencies: AppDependencies): App {
         break;
       case 'restored': {
         applyViewsOf(event.body);
-        applyPartBody(event.body);
+        applyPartBody(event.request, event.body);
         store.setState({ unopened: event.unopened });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
@@ -448,7 +450,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind !== 'ok') {
       return false;
     }
-    applyPartBody(outcome.body);
+    applyPartBody(body.type, outcome.body);
     reportNewFailures(before, store.getState().part);
     return true;
   };
@@ -491,7 +493,7 @@ export function createApp(dependencies: AppDependencies): App {
     const before = store.getState().part;
     const outcome = await send(body);
     if (outcome.kind === 'ok' && outcome.body.type === 'sketchClosed') {
-      applyPartBody(outcome.body);
+      applyPartBody(body.type, outcome.body);
       reportNewFailures(before, store.getState().part);
       store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null });
     }
