@@ -11,19 +11,24 @@
 //! which order the operation creates.
 //!
 //! Present are the operations the feature Extrude needs: [`OperationsWorld::planar_sheet`] builds a planar sheet from
-//! a profile, [`OperationsWorld::extrude`] sweeps it into a solid. Booleans, blends and imprinting join with their
-//! features.
+//! a profile, [`OperationsWorld::extrude`] sweeps it into a solid, and the boolean unites, subtracts and intersects
+//! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
+//! [`OperationsWorld::imprint_face`], [`PointGroups`]). Blends join with their feature.
 
+mod boolean;
+mod imprint;
 mod profile;
 mod sweep;
 
+pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
+pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sweep::{SweepCell, SweepEnd, SweepError};
 
 use pm_geometry::Plane;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_topology::{BodyId, World};
+use pm_topology::{BodyId, FaceId, World};
 
 /// The operations of this layer as methods of the world.
 pub trait OperationsWorld {
@@ -113,6 +118,85 @@ pub trait OperationsWorld {
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
+
+    /// Splits every edge at all its places. Per edge: places whose vertex is already the start or the end of the edge
+    /// fall away, places with the same vertex count once with the smallest t; the rest sorted by t. A ring edge
+    /// becomes a closed edge at its first place (the other parameters moved behind it by the period); then from the
+    /// back to the front `split_edge` at every place, so that the edge keeps its ID for the piece at the start and
+    /// every place lies in the range of the edge being split. The topology evaluates no geometry: parameter and vertex
+    /// come from the caller. Returns per split edge its pieces, sorted by the ID of the edge.
+    ///
+    /// # Preconditions
+    /// Every place lies in the range of its edge (t0 < t < t1; for a ring edge anywhere, moved into the range by the
+    /// period); two places of an edge with different vertices have different t.
+    ///
+    /// # Cost
+    /// O(s log s) for sorting the s places, a `split_edge` per place.
+    fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces>;
+
+    /// Inserts `edges` into the face, chain by chain, and returns the pieces, `face` first, the others in the order
+    /// they arise.
+    ///
+    /// 1. **Chains:** a vertex is a node if it lies on a loop of the face or if not exactly two of the edges end there;
+    ///    a chain is a path of edges between two nodes without a node inside, or a cycle without nodes (a single ring
+    ///    edge is one). Numbered by their smallest edge, each run in the direction in which that edge runs along its
+    ///    curve.
+    /// 2. **Insertion:** while chains are left, the first of the first kind that applies: from one loop of its piece
+    ///    to another with `join_loops` (first, so that a hole a chain interrupts is joined to the rim before the rest
+    ///    of the chain splits the piece), from a loop to the same loop with `split_face`, closed without touching a
+    ///    loop with `cut_ring`. If none applies, a net of chains lies inside the piece: a ring of it, the chain turning
+    ///    most to the left at every node, is cut first.
+    /// 3. **Attachment:** where a vertex occurs more than once in a loop, the chain attaches between the lane that
+    ///    begins there and the reversed lane that ends there in whose angle its tangent in (u, v) lies,
+    ///    counterclockwise from the beginning lane, on the side of the face.
+    /// 4. **Loops of the new piece:** `classify_against` the loop the new piece gets, at the middle of the first lane
+    ///    of every other loop; inside means the loop falls into the new piece.
+    /// 5. **Pieces of the chains:** after a split, every remaining chain lies in one of the two pieces, tested at the
+    ///    middle of its first edge.
+    ///
+    /// Afterwards every edge has in this face as many lanes as it has sides in the face: two where both sides belong
+    /// to the face, also in the same piece (a slit after `join_loops`).
+    ///
+    /// Deviation: for created faces only; the same for a planned face joins with the blend, the first operation that
+    /// splits faces before it creates them.
+    ///
+    /// # Preconditions
+    /// The edges meet each other and the lanes of the face only in vertices, lie in the face, and their curves in the
+    /// parameter plane join continuously at the vertices (on periodic surfaces moved by the caller by multiples of the
+    /// period). A violation is a bug ([`pm_errors::BugKind::Inconsistent`] or [`pm_errors::BugKind::LocalInvariant`]).
+    ///
+    /// # Cost
+    /// For k chains and L lanes of the face O(k · (k + loops) · L) for the tests of steps 4 and 5; usually one to
+    /// three chains.
+    fn imprint_face(&mut self, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId>;
+
+    /// Unites, subtracts or intersects the solids `tools` with the solid `target`, all in this world. The tools are
+    /// processed one after the other in their order, each against all bodies the previous one left. Per tool: the
+    /// candidate pairs of objects of both operands by their boxes; the events and sections of the pairs below faces
+    /// against faces; the cut pieces of the pairs of faces, or that they lie on each other; the groups of all points;
+    /// both operands imprinted on their own; every region of their faces inside, outside or on the other operand,
+    /// locally at the seams; the pieces chosen by `op`, the operands joined along their seams, the shells regrouped
+    /// and arranged into bodies. At the end the topology is checked.
+    ///
+    /// The target keeps its ID and its name if a piece contains faces of it; further pieces are new bodies named
+    /// after the first operand (target, then tools) whose faces they contain. The tools are consumed. Faces are only
+    /// split, never created: every piece carries the name of its original, and new edges and vertices are unnamed,
+    /// so the feature names them at its end.
+    ///
+    /// # Preconditions
+    /// The target and the tools are solids of this world, different from each other.
+    ///
+    /// # Errors
+    /// [`BooleanError::OpenOperand`] for an operand with an open shell; [`BooleanError::ToleranceExceeded`] and
+    /// [`BooleanError::BelowMinimumSize`] from grouping the points; [`BooleanError::IntersectionFailed`] for a pair
+    /// whose intersection fails or is not supported yet; [`BooleanError::NotManifold`] and [`BooleanError::Touching`]
+    /// for touches within one body of the result. An empty result is no error.
+    ///
+    /// # Cost
+    /// Per tool the boxes of all objects of both operands, O(n log n) for the candidates, an intersection per
+    /// candidate pair, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
+    /// plus O(faces of the world) for regrouping the shells.
+    fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
 }
 
 impl OperationsWorld for World {
@@ -135,6 +219,18 @@ impl OperationsWorld for World {
     ) -> Result<BodyId, SweepError> {
         sweep::extrude(self, profile, vector, body, name)
     }
+
+    fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
+        imprint::split_edges(self, splits)
+    }
+
+    fn imprint_face(&mut self, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId> {
+        imprint::imprint_face(self, face, edges)
+    }
+
+    fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError> {
+        boolean::boolean(self, target, tools, op)
+    }
 }
 
 /// The extensions of this layer, to import with `use pm_operations::prelude::*`.
@@ -142,5 +238,7 @@ pub mod prelude {
     pub use crate::OperationsWorld;
 }
 
+#[cfg(test)]
+mod boolean_tests;
 #[cfg(test)]
 mod tests;

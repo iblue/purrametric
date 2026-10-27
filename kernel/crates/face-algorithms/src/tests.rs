@@ -1,0 +1,695 @@
+//! Tests of the face algorithms on bodies built by hand: boxes with exact planes and lines, and a cylinder with ring
+//! edges.
+
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+use pm_errors::Bug;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{BranchEnds, Contact, Orientation};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
+
+use crate::prelude::*;
+use crate::{Containment, Containment3, Convexity, FaceIndex, Transition};
+
+fn name(n: u32) -> Name {
+    Name::numbered(None, Token::Extrude, n)
+}
+
+/// The corners of the six faces of a box, counterclockwise seen from outside, with the outward normal; corner i has
+/// x from bit 0, y from bit 1, z from bit 2.
+const BOX_FACES: [([usize; 4], [f64; 3]); 6] = [
+    ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
+    ([4, 5, 7, 6], [0.0, 0.0, 1.0]),
+    ([0, 1, 5, 4], [0.0, -1.0, 0.0]),
+    ([2, 6, 7, 3], [0.0, 1.0, 0.0]),
+    ([0, 4, 6, 2], [-1.0, 0.0, 0.0]),
+    ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+];
+
+/// A box from `min` to `max` in `world`: 6 planar faces (in the order of [`BOX_FACES`]), 12 line edges, 8 vertices.
+fn cuboid(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
+    let corner = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { min.x } else { max.x },
+            if i & 2 == 0 { min.y } else { max.y },
+            if i & 4 == 0 { min.z } else { max.z },
+        )
+    };
+    let body = world.add_body(BodyKind::Solid, name(n));
+    let shell = world.add_shell(body);
+    let vertices: Vec<VertexId> = (0..8).map(|i| world.add_vertex(corner(i), None, None)).collect();
+    let mut edges: Vec<(usize, usize, EdgeId)> = Vec::new();
+    for a in 0..8 {
+        for bit in [1, 2, 4] {
+            if a & bit == 0 {
+                let b = a | bit;
+                let d = corner(b) - corner(a);
+                let line = Curve::Line(Line::new(corner(a), d.normalized().expect("not zero")));
+                let e = world.add_edge(line, 0.0, d.length(), Some(vertices[a]), Some(vertices[b]), None, None);
+                edges.push((a, b, e));
+            }
+        }
+    }
+    for (k, (corners, normal)) in BOX_FACES.iter().enumerate() {
+        let outward = Vec3::new(normal[0], normal[1], normal[2]);
+        let plane = Plane::new(
+            Frame::new(corner(corners[0]), outward, Vec3::X)
+                .or_else(|| Frame::new(corner(corners[0]), outward, Vec3::Y))
+                .expect("not parallel"),
+        );
+        let lanes = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let &(s, _, edge) = edges
+                    .iter()
+                    .find(|&&(s, e, _)| (s, e) == (a, b) || (s, e) == (b, a))
+                    .expect("adjacent corners have an edge");
+                LaneSpec {
+                    edge,
+                    direction: if s == a { Direction::Along } else { Direction::Against },
+                    pcurve: world.edge(edge).curve().on_plane(&plane),
+                }
+            })
+            .collect();
+        world.add_face(
+            shell,
+            Surface::Plane(plane),
+            Facing::Outward,
+            name(100 * n + k as u32),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    }
+    body
+}
+
+/// The face of the body with the k-th entry of [`BOX_FACES`] (faces are created in that order).
+fn box_face(world: &World, body: BodyId, k: usize) -> FaceId {
+    let mut faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    faces.sort_unstable();
+    faces[k]
+}
+
+/// The unit cube.
+fn unit(world: &mut World) -> BodyId {
+    cuboid(world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))
+}
+
+/// A cylinder about z of radius 1 and height 2 from z = 0: a mantle with two ring edges and two planar caps.
+fn cylinder(world: &mut World) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(5));
+    let shell = world.add_shell(body);
+    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let ring = |w: &mut World, z: f64| {
+        w.add_edge(
+            Curve::Circle(Circle::new(frame(z), 1.0)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let (bottom, top) = (ring(world, 0.0), ring(world, 2.0));
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let single = |edge, direction, pcurve| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    };
+    world.add_face(
+        shell,
+        Surface::Cylinder(Cylinder::new(frame(0.0), 1.0)),
+        Facing::Outward,
+        name(51),
+        None,
+        vec![
+            single(bottom, Direction::Along, rim(0.0)),
+            single(top, Direction::Against, rim(2.0)),
+        ],
+    );
+    for (edge, z, facing, direction) in [
+        (bottom, 0.0, Facing::Inward, Direction::Against),
+        (top, 2.0, Facing::Outward, Direction::Along),
+    ] {
+        let plane = Plane::new(frame(z));
+        let pcurve = world.edge(edge).curve().on_plane(&plane);
+        world.add_face(
+            shell,
+            Surface::Plane(plane),
+            facing,
+            name(52),
+            None,
+            vec![single(edge, direction, pcurve)],
+        );
+    }
+    body
+}
+
+/// The (u, v) of a point of the plane of a face.
+fn uv_of(world: &World, face: FaceId, p: Vec3) -> Vec2 {
+    let Surface::Plane(plane) = world.face(face).surface() else {
+        panic!("a planar face");
+    };
+    let l = plane.frame().local(p);
+    Vec2::new(l.x, l.y)
+}
+
+#[test]
+fn a_point_lies_inside_outside_or_on_the_boundary_of_a_square() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let face = world.face(top);
+    assert_eq!(
+        face.classify(uv_of(&world, top, Vec3::new(0.3, 0.6, 1.0))),
+        Containment::Inside
+    );
+    assert_eq!(
+        face.classify(uv_of(&world, top, Vec3::new(1.3, 0.6, 1.0))),
+        Containment::Outside
+    );
+    assert_eq!(
+        face.classify(uv_of(&world, top, Vec3::new(-2.0, -2.0, 1.0))),
+        Containment::Outside
+    );
+    let on = face.classify(uv_of(&world, top, Vec3::new(1.0 + 0.5 * LINEAR_RESOLUTION, 0.4, 1.0)));
+    assert!(
+        matches!(on, Containment::Boundary(_, t) if (t - 0.4).abs() < 1e-9),
+        "{on:?}"
+    );
+    // The path from the middle of the first lane to a point straight across passes the far corner region: still clean.
+    for i in 0..10 {
+        for j in 0..10 {
+            let p = Vec3::new(0.05 + 0.1 * i as f64, 0.05 + 0.1 * j as f64, 1.0);
+            assert_eq!(face.classify(uv_of(&world, top, p)), Containment::Inside, "{p:?}");
+        }
+    }
+}
+
+/// Cuts a circle of radius 0.2 about (0.5, 0.5) into the top of the unit cube, clockwise from above so that the new
+/// face is the rest; returns (top with the hole, disk).
+fn holed(world: &mut World, body: BodyId) -> (FaceId, FaceId) {
+    let top = box_face(world, body, 1);
+    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, 0.2));
+    let ring = world.add_edge(circle, 0.0, TAU, None, None, None, None);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let pcurve = world.edge(ring).curve().on_plane(&plane);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve,
+        }],
+    };
+    let disk = world.cut_ring(top, spec, &[]).expect("a ring in a plane separates");
+    (top, disk)
+}
+
+#[test]
+fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    let at = |p: Vec3| uv_of(&world, top, p);
+    assert_eq!(
+        world.face(top).classify(at(Vec3::new(0.5, 0.5, 1.0))),
+        Containment::Outside
+    );
+    assert_eq!(
+        world.face(top).classify(at(Vec3::new(0.1, 0.5, 1.0))),
+        Containment::Inside
+    );
+    assert_eq!(
+        world.face(disk).classify(at(Vec3::new(0.5, 0.55, 1.0))),
+        Containment::Inside
+    );
+    assert_eq!(
+        world.face(disk).classify(at(Vec3::new(0.9, 0.5, 1.0))),
+        Containment::Outside
+    );
+    let inner = world.face(top).inner_point();
+    assert_eq!(world.face(top).classify(inner), Containment::Inside);
+    let middle = world.face(disk).inner_point();
+    assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
+}
+
+#[test]
+fn planned_loops_classify_like_the_face_they_will_bound() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    let ring: Vec<LoopSpec> = world
+        .face(disk)
+        .loops()
+        .map(|l| LoopSpec {
+            lanes: l
+                .lanes()
+                .map(|lane| LaneSpec {
+                    edge: lane.edge().id(),
+                    direction: lane.direction(),
+                    pcurve: lane.pcurve().clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    let at = |p: Vec3| uv_of(&world, top, p);
+    let face = world.face(top);
+    assert_eq!(
+        face.classify_against(&ring, at(Vec3::new(0.5, 0.6, 1.0))),
+        Containment::Inside
+    );
+    assert_eq!(
+        face.classify_against(&ring, at(Vec3::new(0.1, 0.1, 1.0))),
+        Containment::Outside
+    );
+    assert_eq!(
+        face.classify_against(&[], at(Vec3::new(5.0, 5.0, 1.0))),
+        Containment::Inside
+    );
+}
+
+#[test]
+fn the_mantle_of_a_cylinder_is_periodic_in_u() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world.body(body).faces().next().expect("faces");
+    assert_eq!(mantle.classify(Vec2::new(3.0, 1.0)), Containment::Inside);
+    assert_eq!(mantle.classify(Vec2::new(3.0 + TAU, 1.0)), Containment::Inside);
+    assert_eq!(mantle.classify(Vec2::new(3.0, 4.0)), Containment::Outside);
+    assert!(matches!(
+        mantle.classify(Vec2::new(1.0, 2.0)),
+        Containment::Boundary(..)
+    ));
+    let inner = mantle.inner_point();
+    assert!((inner.y - 1.0).abs() < 1e-12, "the middle of the range of v: {inner:?}");
+}
+
+#[test]
+fn the_edges_of_a_box_and_a_cylinder_are_convex() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    for edge in world.body(body).edges() {
+        let Convexity::Convex(angle) = edge.convexity((edge.t0() + edge.t1()) / 2.0) else {
+            panic!("a box is convex");
+        };
+        assert!((angle - FRAC_PI_2).abs() < 1e-12);
+    }
+    let round = cylinder(&mut world);
+    for edge in world.body(round).edges() {
+        assert!(matches!(edge.convexity(1.0), Convexity::Convex(a) if (a - FRAC_PI_2).abs() < 1e-12));
+    }
+    let edge = world.body(round).edges().next().expect("edges").id();
+    world.edge_mut(edge).set_smooth(true);
+    assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
+}
+
+#[test]
+fn a_concave_edge_bends_into_the_material() {
+    // The cut edge of a box from which another one is removed: the step of an L, built as one face meeting another at
+    // a hollow edge. The faces of two unit cubes stacked with an offset are enough: the edge between the top of the
+    // lower cube and the side of the upper one is concave once both are in one body; here its two faces are read as
+    // the faces of the hollow edge directly.
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(9));
+    let shell = world.add_shell(body);
+    let v: Vec<VertexId> = [Vec3::ZERO, Vec3::Y, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0)]
+        .iter()
+        .chain([Vec3::Z, Vec3::new(0.0, 1.0, 1.0)].iter())
+        .map(|&p| world.add_vertex(p, None, None))
+        .collect();
+    let line = |w: &mut World, a: usize, b: usize, pa: Vec3, pb: Vec3| {
+        let d = pb - pa;
+        w.add_edge(
+            Curve::Line(Line::new(pa, d.normalized().expect("not zero"))),
+            0.0,
+            d.length(),
+            Some(v[a]),
+            Some(v[b]),
+            None,
+            None,
+        )
+    };
+    let hollow = line(&mut world, 0, 1, Vec3::ZERO, Vec3::Y);
+    let floor_far = line(&mut world, 2, 3, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+    let floor_a = line(&mut world, 0, 2, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+    let floor_b = line(&mut world, 1, 3, Vec3::Y, Vec3::new(1.0, 1.0, 0.0));
+    let wall_top = line(&mut world, 4, 5, Vec3::Z, Vec3::new(0.0, 1.0, 1.0));
+    let wall_a = line(&mut world, 0, 4, Vec3::ZERO, Vec3::Z);
+    let wall_b = line(&mut world, 1, 5, Vec3::Y, Vec3::new(0.0, 1.0, 1.0));
+    let floor = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let wall = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel"));
+    let lane = |w: &World, edge, direction, plane: &Plane| LaneSpec {
+        edge,
+        direction,
+        pcurve: w.edge(edge).curve().on_plane(plane),
+    };
+    let floor_loop = vec![
+        lane(&world, floor_a, Direction::Along, &floor),
+        lane(&world, floor_far, Direction::Along, &floor),
+        lane(&world, floor_b, Direction::Against, &floor),
+        lane(&world, hollow, Direction::Against, &floor),
+    ];
+    world.add_face(
+        shell,
+        Surface::Plane(floor),
+        Facing::Outward,
+        name(10),
+        None,
+        vec![LoopSpec { lanes: floor_loop }],
+    );
+    let wall_loop = vec![
+        lane(&world, hollow, Direction::Along, &wall),
+        lane(&world, wall_b, Direction::Along, &wall),
+        lane(&world, wall_top, Direction::Against, &wall),
+        lane(&world, wall_a, Direction::Against, &wall),
+    ];
+    world.add_face(
+        shell,
+        Surface::Plane(wall),
+        Facing::Outward,
+        name(11),
+        None,
+        vec![LoopSpec { lanes: wall_loop }],
+    );
+    assert!(matches!(world.edge(hollow).convexity(0.5), Convexity::Concave(a) if (a - FRAC_PI_2).abs() < 1e-12));
+}
+
+#[test]
+fn a_vertex_on_an_edge_or_a_face_only_in_their_interior() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| e.vertices().all(|v| v.point().y == 0.0 && v.point().z == 0.0));
+    let edge = edge.expect("the edge along x").id();
+    let middle = world.add_vertex(Vec3::new(0.25, 0.5 * LINEAR_RESOLUTION, 0.0), None, None);
+    let t = world.vertex(middle).on_edge(world.edge(edge)).expect("near the middle");
+    assert!((t - 0.25).abs() < 1e-12);
+    let end = world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None);
+    assert_eq!(
+        world.vertex(end).on_edge(world.edge(edge)),
+        None,
+        "at the end the vertices meet"
+    );
+    let top = box_face(&world, body, 1);
+    let inside = world.add_vertex(Vec3::new(0.5, 0.5, 1.0), None, None);
+    assert!(world.vertex(inside).on_face(world.face(top)).is_some());
+    let rim = world.add_vertex(Vec3::new(1.0, 0.5, 1.0), None, None);
+    assert_eq!(
+        world.vertex(rim).on_face(world.face(top)),
+        None,
+        "on the boundary the edge answers"
+    );
+    let above = world.add_vertex(Vec3::new(0.5, 0.5, 1.1), None, None);
+    assert_eq!(world.vertex(above).on_face(world.face(top)), None);
+}
+
+#[test]
+fn edges_of_two_boxes_cross_inside_and_not_at_their_ends() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(0.5, -0.5, 0.0), Vec3::new(1.5, 0.5, 1.0));
+    let find = |world: &World, body: BodyId, on: &dyn Fn(Vec3) -> bool| {
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.vertices().all(|v| on(v.point())))
+            .expect("an edge")
+            .id()
+    };
+    let along_x = find(&world, a, &|p| p.y == 0.0 && p.z == 0.0);
+    let along_y = find(&world, b, &|p| p.x == 0.5 && p.z == 0.0);
+    let x = world.edge(along_x).intersect_edge(world.edge(along_y)).expect("lines");
+    assert_eq!(x.points.len(), 1);
+    assert!(x.points[0].position.dist(Vec3::new(0.5, 0.0, 0.0)) < 1e-12);
+    let up = find(&world, a, &|p| p.x == 0.0 && p.y == 0.0);
+    let x = world.edge(along_x).intersect_edge(world.edge(up)).expect("lines");
+    assert!(
+        x.points.is_empty(),
+        "edges meeting at their common vertex leave it to the vertex"
+    );
+}
+
+#[test]
+fn an_edge_pierces_lies_in_or_runs_along_a_face() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let edge_from = |w: &mut World, a: Vec3, b: Vec3| {
+        let (va, vb) = (w.add_vertex(a, None, None), w.add_vertex(b, None, None));
+        let d = b - a;
+        w.add_edge(
+            Curve::Line(Line::new(a, d.normalized().expect("not zero"))),
+            0.0,
+            d.length(),
+            Some(va),
+            Some(vb),
+            None,
+            None,
+        )
+    };
+    let piercing = edge_from(&mut world, Vec3::new(0.5, 0.5, 0.5), Vec3::new(0.5, 0.5, 1.5));
+    let x = world
+        .edge(piercing)
+        .intersect_face(world.face(top))
+        .expect("a line and a plane");
+    assert_eq!(x.points.len(), 1);
+    assert_eq!(x.points[0].contact, Contact::Transversal);
+    assert!((x.points[0].t - 0.5).abs() < 1e-12);
+    let lying = edge_from(&mut world, Vec3::new(-0.5, 0.5, 1.0), Vec3::new(0.5, 0.5, 1.0));
+    let x = world
+        .edge(lying)
+        .intersect_face(world.face(top))
+        .expect("a line in a plane");
+    assert_eq!(x.sections.len(), 1);
+    assert!((x.sections[0].t0 - 0.5).abs() < 1e-9 && (x.sections[0].t1 - 1.0).abs() < 1e-9);
+    assert_eq!(x.sections[0].along, None);
+    let along = edge_from(&mut world, Vec3::new(-0.5, 0.0, 1.0), Vec3::new(0.5, 0.0, 1.0));
+    let x = world
+        .edge(along)
+        .intersect_face(world.face(top))
+        .expect("a line on an edge");
+    assert_eq!(x.sections.len(), 1);
+    assert!(x.sections[0].along.is_some());
+    assert!((x.sections[0].t0 - 0.5).abs() < 1e-9 && (x.sections[0].t1 - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_curve_crossing_a_face_enters_and_leaves() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let line = Curve::Line(Line::new(Vec3::new(-1.0, 0.5, 1.0), Vec3::X));
+    let pcurve = line.on_plane(&plane);
+    let places = world
+        .face(top)
+        .crossings(&line, &pcurve, 0.0, 3.0, LINEAR_RESOLUTION)
+        .expect("lines");
+    let kinds: Vec<Transition> = places.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, vec![Transition::Entering, Transition::Leaving]);
+    assert!((places[0].t0 - 1.0).abs() < 1e-12 && (places[1].t0 - 2.0).abs() < 1e-12);
+    let through_corner = Curve::Line(Line::new(
+        Vec3::new(-1.0, -1.0, 1.0),
+        Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero"),
+    ));
+    let pcurve = through_corner.on_plane(&plane);
+    let places = world
+        .face(top)
+        .crossings(&through_corner, &pcurve, 0.0, 4.0, LINEAR_RESOLUTION)
+        .expect("lines");
+    assert_eq!(places.len(), 2, "each corner is one place with two lanes");
+    assert!(places.iter().all(|c| c.lanes.len() == 2));
+    assert_eq!(places[0].kind, Transition::Entering);
+}
+
+#[test]
+fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(0.5, 0.25, 0.5), Vec3::new(1.5, 0.75, 1.5));
+    let top_a = box_face(&world, a, 1);
+    let left_b = box_face(&world, b, 4);
+    // The side x = 0.5 of b cuts the top z = 1 of a in the line x = 0.5, z = 1 for y in [0.25, 0.75]; its ends are where
+    // the edges of b along x... meet: the edges of the side of b pierce the top of a at (0.5, 0.25, 1) and (0.5, 0.75, 1).
+    let through = vec![Vec3::new(0.5, 0.25, 1.0), Vec3::new(0.5, 0.75, 1.0)];
+    let x = world
+        .face(top_a)
+        .intersect(world.face(left_b), &through, &[])
+        .expect("two planes");
+    assert_eq!(x.pieces.len(), 1);
+    let piece = &x.pieces[0];
+    let BranchEnds::Open(s, e) = piece.ends else {
+        panic!("a piece between two points");
+    };
+    let ends = [x.points[s].hint, x.points[e].hint];
+    assert!(ends.contains(&Some(0)) && ends.contains(&Some(1)), "{ends:?}");
+    assert_eq!(piece.known, None);
+}
+
+#[test]
+fn stacked_boxes_lie_on_each_other_oppositely() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 2.0));
+    let top_a = box_face(&world, a, 1);
+    let bottom_b = box_face(&world, b, 0);
+    assert_eq!(
+        world.face(top_a).coincidence(world.face(bottom_b)),
+        Ok(Some(Orientation::Opposite))
+    );
+    let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+    let top_c = box_face(&world, c, 1);
+    assert_eq!(
+        world.face(top_a).coincidence(world.face(top_c)),
+        Ok(Some(Orientation::Same))
+    );
+    let side = box_face(&world, b, 4);
+    assert_eq!(world.face(top_a).coincidence(world.face(side)), Ok(None));
+}
+
+#[test]
+fn points_lie_in_on_or_outside_a_box_and_a_cylinder() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let index = FaceIndex::new(world.body(body));
+    let b = world.body(body);
+    assert_eq!(b.classify(Vec3::new(0.5, 0.5, 0.5), Some(&index)), Containment3::Inside);
+    assert_eq!(b.classify(Vec3::new(0.9, 0.1, 0.2), Some(&index)), Containment3::Inside);
+    assert_eq!(
+        b.classify(Vec3::new(1.5, 0.5, 0.5), Some(&index)),
+        Containment3::Outside
+    );
+    assert_eq!(b.classify(Vec3::new(5.0, 5.0, 5.0), None), Containment3::Outside);
+    assert!(matches!(
+        b.classify(Vec3::new(0.5, 0.5, 1.0), None),
+        Containment3::OnFace(..)
+    ));
+    let round = cylinder(&mut world);
+    let r = world.body(round);
+    assert_eq!(r.classify(Vec3::new(0.2, 0.3, 1.0), None), Containment3::Inside);
+    assert_eq!(r.classify(Vec3::new(0.9, 0.9, 1.0), None), Containment3::Outside);
+    assert_eq!(r.classify(Vec3::new(0.0, 0.0, 2.5), None), Containment3::Outside);
+    assert_eq!(r.classify(Vec3::new(-0.5, 0.0, 0.1), None), Containment3::Inside);
+}
+
+#[test]
+fn a_known_branch_comes_back_as_a_piece_marked_known() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(0.25, 0.25, 1.0), Vec3::new(0.75, 0.75, 2.0));
+    let top_a = box_face(&world, a, 1);
+    let side_b = box_face(&world, b, 2);
+    // The bottom edge of the side y = 0.25 of b lies on the top of a: a known branch from the section of that edge.
+    let edge = world
+        .face(side_b)
+        .lanes()
+        .find(|l| l.edge().vertices().all(|v| v.point().z == 1.0))
+        .expect("the bottom edge")
+        .edge();
+    let curve = edge.curve().clone();
+    let (Surface::Plane(pa), Surface::Plane(pb)) = (
+        world.face(top_a).surface().clone(),
+        world.face(side_b).surface().clone(),
+    ) else {
+        panic!("planar faces");
+    };
+    let known = pm_geometric_algorithms::IntersectionBranch {
+        pcurve_a: curve.on_plane(&pa),
+        pcurve_b: curve.on_plane(&pb),
+        curve: curve.clone(),
+        t0: edge.t0(),
+        t1: edge.t1(),
+        ends: BranchEnds::Open(0, 1),
+        contact: Contact::Tangential,
+        deviation: LINEAR_RESOLUTION,
+    };
+    let through = vec![curve.eval(edge.t0()), curve.eval(edge.t1())];
+    let x = world
+        .face(top_a)
+        .intersect(world.face(side_b), &through, &[known])
+        .expect("two planes");
+    assert_eq!(
+        x.pieces.len(),
+        1,
+        "the computed line along the edge is replaced by the known one"
+    );
+    assert_eq!(x.pieces[0].known, Some(0));
+}
+
+#[test]
+fn inconsistent_loops_are_a_bug() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    // The outer loop with the circle run counterclockwise as a hole: inside the circle the path enters twice.
+    let planned = |face: FaceId, reversed: bool| -> LoopSpec {
+        let mut lanes: Vec<LaneSpec> = world
+            .face(face)
+            .loops()
+            .find(|l| l.lanes().count() == if face == top { 4 } else { 1 })
+            .expect("the loop")
+            .lanes()
+            .map(|l| LaneSpec {
+                edge: l.edge().id(),
+                direction: if reversed {
+                    l.direction().reversed()
+                } else {
+                    l.direction()
+                },
+                pcurve: l.pcurve().clone(),
+            })
+            .collect();
+        if reversed {
+            lanes.reverse();
+        }
+        LoopSpec { lanes }
+    };
+    let loops = vec![planned(top, false), planned(disk, false)];
+    let probe = uv_of(&world, top, Vec3::new(0.5, 0.5, 1.0));
+    let face = world.face(top);
+    assert_eq!(
+        face.classify_against(&loops, uv_of(&world, top, Vec3::new(0.1, 0.5, 1.0))),
+        Containment::Inside
+    );
+    let payload = Bug::guard(move || face.classify_against(&loops, probe)).expect_err("counted twice");
+    assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+}
+
+#[test]
+fn an_outer_shell_points_outwards_and_a_reversed_one_inwards() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let shell = world.body(body).outer_shell().expect("a shell").id();
+    assert!(world.shell(shell).points_outward(None));
+    world.reverse_shell(shell);
+    assert!(
+        !world.shell(shell).points_outward(None),
+        "a cavity points into the region it encloses"
+    );
+    let round = cylinder(&mut world);
+    let shell = world.body(round).outer_shell().expect("a shell");
+    assert!(shell.points_outward(Some(&FaceIndex::of_shell(shell))));
+    assert_eq!(
+        FaceAlgorithmsShellRef::classify(shell, Vec3::new(0.1, 0.1, 1.0), None),
+        Containment3::Inside
+    );
+    assert_eq!(
+        FaceAlgorithmsShellRef::classify(shell, Vec3::new(3.0, 0.1, 1.0), None),
+        Containment3::Outside
+    );
+}

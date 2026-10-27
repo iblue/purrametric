@@ -8,7 +8,74 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval, Frame, representative_from};
-use pm_numerics::{acos, atan2, sqrt};
+use pm_numerics::{acos, atan2, cos, sqrt};
+
+/// The height of a curve above the plane z = 0 of a frame as a function of its parameter: a line rises linearly, a
+/// conic o + a·cos t·x + b·sin t·y oscillates as h₀ + p·cos t + q·sin t = h₀ + R·cos(t − φ). The one place where the
+/// height of a curve is written in closed form, for the crossings with a plane and the intersection of a curve with a
+/// plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Height {
+    /// h(t) = `h0` + `rate` · t.
+    Linear {
+        /// The height at t = 0.
+        h0: f64,
+        /// The change per unit of t.
+        rate: f64,
+    },
+    /// h(t) = `h0` + `amplitude` · cos(t − `phase`).
+    Sinusoid {
+        /// The height of the centre.
+        h0: f64,
+        /// R ≥ 0.
+        amplitude: f64,
+        /// φ, where the curve is highest.
+        phase: f64,
+    },
+}
+
+impl Height {
+    /// The height of `curve` above the plane z = 0 of `frame`.
+    pub(crate) fn of(curve: &Curve, frame: &Frame) -> Height {
+        let normal = frame.z();
+        let conic = |f: &Frame, a: f64, b: f64| {
+            let (p, q) = (a * f.x().dot(normal), b * f.y().dot(normal));
+            Height::Sinusoid {
+                h0: frame.local(f.origin()).z,
+                amplitude: sqrt(p * p + q * q),
+                phase: atan2(q, p),
+            }
+        };
+        match curve {
+            Curve::Line(line) => Height::Linear {
+                h0: frame.local(line.origin()).z,
+                rate: line.direction().dot(normal),
+            },
+            Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
+            Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
+        }
+    }
+
+    /// The height at t.
+    pub(crate) fn at(&self, t: f64) -> f64 {
+        match *self {
+            Height::Linear { h0, rate } => h0 + rate * t,
+            Height::Sinusoid { h0, amplitude, phase } => h0 + amplitude * cos(t - phase),
+        }
+    }
+}
+
+/// True if the piece of `curve` of size `size` (the diagonal of its box) lies parallel to the plane z = 0 of `frame`
+/// by the rule for directions of the tolerance model: the sine of the angle between its direction (a line) or the
+/// normal of its plane (a conic) and the plane, times `size`, is at most `tol`.
+pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> bool {
+    let normal = frame.z();
+    match curve {
+        Curve::Line(line) => line.direction().dot(normal).abs() * size <= tol,
+        Curve::Circle(circle) => circle.frame().z().cross(normal).length() * size <= tol,
+        Curve::Ellipse(ellipse) => ellipse.frame().z().cross(normal).length() * size <= tol,
+    }
+}
 
 /// See [`crate::GeometricAlgorithmsCurve::plane_crossings`].
 pub(crate) fn plane_crossings(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Vec<f64> {
@@ -18,38 +85,26 @@ pub(crate) fn plane_crossings(curve: &Curve, t0: f64, t1: f64, frame: &Frame, to
     );
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
     let size = curve.bounding_box(t0, t1).diagonal();
-    let normal = frame.z();
-    let height = |p| frame.local(p).z;
-    // The conic o + a·cos t·x + b·sin t·y: its height h(t) = h₀ + p·cos t + q·sin t = h₀ + R·cos(t − φ) is zero at
-    // t = φ ± acos(−h₀ / R), from t0 on within a period; nowhere if it lies parallel to the plane or does not reach it.
-    let conic = |f: &Frame, a: f64, b: f64| {
-        let (p, q) = (a * f.x().dot(normal), b * f.y().dot(normal));
-        let amplitude = sqrt(p * p + q * q);
-        if f.z().cross(normal).length() * size <= tol {
-            return Vec::new();
-        }
-        let ratio = -height(f.origin()) / amplitude;
-        if ratio.abs() > 1.0 {
-            return Vec::new();
-        }
-        let (phase, spread) = (atan2(q, p), acos(ratio));
-        let first = representative_from(phase - spread, t0, TAU);
-        if spread == 0.0 {
-            vec![first]
-        } else {
-            vec![first, representative_from(phase + spread, t0, TAU)]
-        }
-    };
-    let mut crossings = match curve {
-        Curve::Line(line) => {
-            let rate = line.direction().dot(normal);
-            if rate.abs() * size <= tol {
+    if is_parallel(curve, frame, size, tol) {
+        return Vec::new();
+    }
+    // A sinusoid is zero at t = φ ± acos(−h₀ / R), from t0 on within a period; nowhere if it does not reach the
+    // plane.
+    let mut crossings = match Height::of(curve, frame) {
+        Height::Linear { h0, rate } => vec![-h0 / rate],
+        Height::Sinusoid { h0, amplitude, phase } => {
+            let ratio = -h0 / amplitude;
+            if ratio.abs() > 1.0 {
                 return Vec::new();
             }
-            vec![-height(line.origin()) / rate]
+            let spread = acos(ratio);
+            let first = representative_from(phase - spread, t0, TAU);
+            if spread == 0.0 {
+                vec![first]
+            } else {
+                vec![first, representative_from(phase + spread, t0, TAU)]
+            }
         }
-        Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
-        Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
     };
     crossings.retain(|&t| t0 <= t && t <= t1);
     crossings.sort_by(f64::total_cmp);

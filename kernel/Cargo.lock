@@ -122,6 +122,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-face-algorithms"
+version = "0.1.0"
+dependencies = [
+ "pm-errors",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-oriented-geometry",
+ "pm-topology",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-features"
 version = "0.1.0"
 dependencies = [
@@ -184,6 +198,8 @@ name = "pm-operations"
 version = "0.1.0"
 dependencies = [
  "pm-analysis",
+ "pm-errors",
+ "pm-face-algorithms",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",

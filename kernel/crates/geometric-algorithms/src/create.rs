@@ -139,7 +139,7 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
 }
 
 /// The components of a direction along the parameter axes of `plane`.
-fn along(plane: &Plane, d: Vec3) -> Vec2 {
+pub(crate) fn along(plane: &Plane, d: Vec3) -> Vec2 {
     Vec2::new(d.dot(plane.frame().x()), d.dot(plane.frame().y()))
 }
 
@@ -158,44 +158,42 @@ fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
     Frame2::new(plane.uv_of(frame.origin(), Vec2::ZERO), x, y)
 }
 
-/// Asserts that a curve with the frame `frame` lies in `plane`: its centre on the plane within the linear resolution,
-/// its axis parallel to the normal within the angular resolution.
-fn assert_in_plane(plane: &Plane, frame: &Frame) {
-    let height = plane.frame().local(frame.origin()).z;
-    let tilt = frame.z().cross(plane.frame().z()).length();
-    assert!(
-        height.abs() <= LINEAR_RESOLUTION && tilt <= ANGULAR_RESOLUTION,
-        "the curve does not lie in the plane: height {height}, tilt {tilt}"
-    );
+/// True if the curve lies in `plane` within the resolutions the exact conversion into its parameter plane needs: a
+/// line with its origin on the plane within the linear resolution and its direction in the plane within the angular
+/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise.
+pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
+    let f = plane.frame();
+    let (height, tilt) = match curve {
+        Curve::Line(line) => (f.local(line.origin()).z, line.direction().dot(f.z()).abs()),
+        Curve::Circle(circle) => (
+            f.local(circle.frame().origin()).z,
+            circle.frame().z().cross(f.z()).length(),
+        ),
+        Curve::Ellipse(ellipse) => (
+            f.local(ellipse.frame().origin()).z,
+            ellipse.frame().z().cross(f.z()).length(),
+        ),
+    };
+    height.abs() <= LINEAR_RESOLUTION && tilt <= ANGULAR_RESOLUTION
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane.
 pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
+    assert!(
+        lies_in_plane(curve, plane),
+        "the curve does not lie in the plane within the resolutions: {curve:?}"
+    );
     match curve {
-        Curve::Line(line) => {
-            let height = plane.frame().local(line.origin()).z;
-            let tilt = line.direction().dot(plane.frame().z());
-            assert!(
-                height.abs() <= LINEAR_RESOLUTION && tilt.abs() <= ANGULAR_RESOLUTION,
-                "the line does not lie in the plane: height {height}, tilt {tilt}"
-            );
-            PCurve::Line2(Line2::new(
-                plane.uv_of(line.origin(), Vec2::ZERO),
-                along(plane, line.direction()),
-            ))
-        }
-        Curve::Circle(circle) => {
-            assert_in_plane(plane, circle.frame());
-            PCurve::Circle2(Circle2::new(frame_in(plane, circle.frame()), circle.radius()))
-        }
-        Curve::Ellipse(ellipse) => {
-            assert_in_plane(plane, ellipse.frame());
-            PCurve::Ellipse2(Ellipse2::new(
-                frame_in(plane, ellipse.frame()),
-                ellipse.major(),
-                ellipse.minor(),
-            ))
-        }
+        Curve::Line(line) => PCurve::Line2(Line2::new(
+            plane.uv_of(line.origin(), Vec2::ZERO),
+            along(plane, line.direction()),
+        )),
+        Curve::Circle(circle) => PCurve::Circle2(Circle2::new(frame_in(plane, circle.frame()), circle.radius())),
+        Curve::Ellipse(ellipse) => PCurve::Ellipse2(Ellipse2::new(
+            frame_in(plane, ellipse.frame()),
+            ellipse.major(),
+            ellipse.minor(),
+        )),
     }
 }
 

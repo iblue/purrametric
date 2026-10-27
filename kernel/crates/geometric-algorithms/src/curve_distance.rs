@@ -54,6 +54,13 @@ fn nearer_end(curve: &impl CurveEval, point: Vec3, t0: f64, t1: f64) -> (f64, f6
     if d1 < d0 { (t1, d1) } else { (t0, d0) }
 }
 
+/// True if the piece of `curve` over [t0, t1] is longer than `tol`: its end or its middle lies farther than `tol`
+/// from its start. The middle counts too, so that a whole closed curve, whose ends are one point, is long.
+pub(crate) fn is_longer_than(curve: &Curve, t0: f64, t1: f64, tol: f64) -> bool {
+    let start = curve.eval(t0);
+    start.dist(curve.eval(t1)) > tol || start.dist(curve.eval((t0 + t1) / 2.0)) > tol
+}
+
 /// The start values of the general ways (projections, distances, checks) on a range divided into `spans`:
 /// [`DISTANCE_SAMPLES`] equal pieces per span, from the start of each span, and the end of the last.
 ///

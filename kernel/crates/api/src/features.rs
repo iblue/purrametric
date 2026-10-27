@@ -120,8 +120,14 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelExtent::Symmetric(length) => ExtrudeExtent::Symmetric { length: *length },
             },
             flip: f.flip(),
-            operation: match f.operation() {
-                KernelOperation::NewBody => ExtrudeOperation::NewBody,
+            operation: {
+                let mut scope = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
+                match f.operation() {
+                    KernelOperation::NewBody => ExtrudeOperation::NewBody,
+                    KernelOperation::Add(refs) => ExtrudeOperation::Add { scope: scope(refs) },
+                    KernelOperation::Remove(refs) => ExtrudeOperation::Remove { scope: scope(refs) },
+                    KernelOperation::Intersect(refs) => ExtrudeOperation::Intersect { scope: scope(refs) },
+                }
             },
         },
     }
@@ -185,12 +191,6 @@ pub fn build_feature(
             flip,
             operation,
         } => {
-            match operation {
-                ExtrudeOperation::NewBody => {}
-                ExtrudeOperation::Add { .. } => return Err(Refusal::Unsupported("Feature.Extrude.Add")),
-                ExtrudeOperation::Remove { .. } => return Err(Refusal::Unsupported("Feature.Extrude.Remove")),
-                ExtrudeOperation::Intersect { .. } => return Err(Refusal::Unsupported("Feature.Extrude.Intersect")),
-            }
             if regions.is_empty() {
                 return Err(Refusal::BadRequest(
                     "an extrusion extrudes at least one region".to_string(),
@@ -214,12 +214,17 @@ pub fn build_feature(
                 },
                 ExtrudeExtent::Symmetric { length } => KernelExtent::Symmetric(*length),
             };
+            let mut scope = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
+                ids.iter().map(|&id| reference(id, input, names)).collect()
+            };
+            let operation = match operation {
+                ExtrudeOperation::NewBody => KernelOperation::NewBody,
+                ExtrudeOperation::Add { scope: ids } => KernelOperation::Add(scope(ids)?),
+                ExtrudeOperation::Remove { scope: ids } => KernelOperation::Remove(scope(ids)?),
+                ExtrudeOperation::Intersect { scope: ids } => KernelOperation::Intersect(scope(ids)?),
+            };
             Ok(Feature::Extrude(ExtrudeFeature::new(
-                name,
-                regions,
-                extent,
-                *flip,
-                KernelOperation::NewBody,
+                name, regions, extent, *flip, operation,
             )))
         }
         FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),

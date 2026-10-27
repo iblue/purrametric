@@ -12,7 +12,7 @@
 use pm_errors::{BugId, BugKind, BugPayload};
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{ProfileError, SweepError};
+use pm_operations::{BooleanError, ProfileError, SweepError};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -51,8 +51,8 @@ pub enum FeatureError {
 
 /// The parameters of a feature do not fit together or to the model.
 ///
-/// Only the variants of the features that exist are present; those of booleans, of extrusions with a scope and of
-/// fillets come with them.
+/// Only the variants of the features that exist are present; those of the boolean feature and of fillets come with
+/// them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParameterError {
     /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
@@ -74,6 +74,21 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
+    /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
+    EmptyScope,
+    /// Extrude with a scope: a resolved body is a sheet, and the boolean only takes solids.
+    NotSolid {
+        /// The body.
+        body: Name,
+    },
+    /// Extrude with `Add`: a tool touches no body of the scope, or only in an edge or a point, and would stay a body
+    /// of its own. The regions of the profiles whose tools stay separate, sorted.
+    NoContact(Vec<Name>),
+    /// Extrude with `Remove`: no tool shares volume with a body of the scope, e.g. because the direction points away
+    /// from the part.
+    NothingRemoved,
+    /// Extrude with `Intersect`: a body of the scope shares no volume with the extrusion and would be removed.
+    NoOverlap(Vec<Name>),
     /// Sketch: the silhouette of a face whose surface the kernel cannot outline yet (every curved surface but a
     /// cylinder).
     SilhouetteUnsupported {
@@ -99,14 +114,15 @@ pub struct OperationFailure {
 /// An operation a feature calls.
 ///
 /// Lives here, not with the operations: it only says which call of a feature failed or was running when a bug
-/// occurred, and the operations never need it. Only the operations that exist are present; booleans and blends come
-/// with them.
+/// occurred, and the operations never need it. Only the operations that exist are present; blends come with them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OperationKind {
     /// The planar sheet of a profile.
     PlanarSheet,
     /// The extrusion of a sheet.
     Extrude,
+    /// A boolean.
+    Boolean,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -119,6 +135,8 @@ pub enum OperationError {
     Profile(ProfileError),
     /// A sweep.
     Sweep(SweepError),
+    /// A boolean; boxed, because its error is the largest and would make every result of a feature larger.
+    Boolean(Box<BooleanError>),
 }
 
 /// The result of a feature does not keep the minimum size.

@@ -1,6 +1,7 @@
 //! The results and errors of intersections and distances.
 
-use pm_numerics::Vec3;
+use pm_geometry::{Curve, PCurve};
+use pm_numerics::{Box2, Box3, Vec2, Vec3};
 
 /// How two objects meet at a point or along a branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -13,12 +14,17 @@ pub enum Contact {
 
 /// Why an intersection failed. A failure, not a bug: the caller reports the pair.
 ///
-/// Only the variants the existing intersections produce are present; the intersections of surfaces add the objects
+/// Only the variants the existing intersections produce are present; tracing intersection curves adds the objects
 /// that lie on each other without a known rim and the surfaces that touch along an unknown curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IntersectionError {
     /// The solver finds no point near `near`.
     NotConverged(Vec3),
+    /// The intersection near `near` needs a curve the geometry does not have yet: a curve traced as the intersection
+    /// of two surfaces, or a curve in the parameter plane fitted to a curve on a surface (e.g. an ellipse on a
+    /// cylinder, which is a wave in (u, v)). A failure the caller reports like any other, so that a model with such a
+    /// pair fails visibly instead of silently.
+    Unsupported(Vec3),
 }
 
 /// The result of a check of the largest distance.
@@ -121,6 +127,230 @@ impl CurveIntersection {
             .collect();
         overlaps.sort_by(|a, b| a.t0.total_cmp(&b.t0));
         CurveIntersection { points, overlaps }
+    }
+}
+
+/// A point where a curve pierces or touches a surface.
+///
+/// # Cost
+/// 64 bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveSurfacePoint {
+    /// The parameter on the curve.
+    pub t: f64,
+    /// The parameters on the surface.
+    pub uv: Vec2,
+    /// The point, on the curve.
+    pub position: Vec3,
+    /// Transversal: the curve pierces the surface; tangential: it only touches.
+    pub contact: Contact,
+}
+
+/// A section on which the curve over [t0, t1] lies on the surface within the tolerance.
+///
+/// Invariant: t0 < t1; `pcurve` is the curve on the surface with the parameter of the curve, within `deviation` of
+/// it. Established by the intersection.
+///
+/// # Cost
+/// About 96 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveSurfaceSection {
+    /// Start of the section on the curve.
+    pub t0: f64,
+    /// End of the section on the curve.
+    pub t1: f64,
+    /// The curve on the surface, in the parameter of the curve.
+    pub pcurve: PCurve,
+    /// Largest distance of the curve from the surface in the section, at least the linear resolution.
+    pub deviation: f64,
+}
+
+/// The result of the intersection of a curve with a surface.
+///
+/// Invariant: `points` ascend by t, `sections` by t0, and they do not overlap; no point lies in a section (its ends
+/// included), and no two points lie within the tolerance of each other. Established by the intersection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CurveSurfaceIntersection {
+    /// Points where the curve pierces or touches the surface, ascending by t.
+    pub points: Vec<CurveSurfacePoint>,
+    /// Sections where the curve lies on the surface, ascending by t0.
+    pub sections: Vec<CurveSurfaceSection>,
+}
+
+/// Where the intersection of two surfaces a and b is sought: necessary because the intersection of two unbounded
+/// surfaces can be unbounded.
+///
+/// # Cost
+/// 112 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SearchRegion {
+    /// The parameter range on a.
+    pub uv_a: Box2,
+    /// The parameter range on b.
+    pub uv_b: Box2,
+    /// The range in space.
+    pub space: Box3,
+}
+
+impl SearchRegion {
+    /// The region with the roles of a and b swapped.
+    pub fn swapped(&self) -> SearchRegion {
+        SearchRegion {
+            uv_a: self.uv_b,
+            uv_b: self.uv_a,
+            space: self.space,
+        }
+    }
+}
+
+/// What the caller already knows about an intersection of two surfaces.
+///
+/// Only what the intersections use is present; points near which a short branch may lie join with the tracing of
+/// intersection curves, whose search for start points they help.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hints {
+    /// Points every branch through which is split there, e.g. the events of a boolean; each appears in the result as a
+    /// point with its index as `hint`. Each lies on both surfaces within the tolerance (otherwise a bug of the caller).
+    pub through: Vec<Vec3>,
+    /// Branches already known, e.g. an edge that lies on both surfaces; they are taken over instead of computed, and
+    /// a computed branch that runs along one is replaced by it. The ends of an open known branch are indices into
+    /// `through`.
+    pub known: Vec<IntersectionBranch>,
+}
+
+/// What kind of point of an intersection of two surfaces.
+///
+/// Only the kinds the closed forms produce are present; the end of a branch at a limit of the domain of a surface
+/// (the apex of a cone) joins with the surfaces that have one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PointKind {
+    /// An isolated point where the surfaces touch, on no branch.
+    Touching,
+    /// Branches meet: a branch is split here, at a point of [`Hints::through`].
+    Junction,
+    /// A branch leaves the search region here.
+    Boundary,
+}
+
+/// A point of the intersection of two surfaces, with its parameters on both.
+///
+/// # Cost
+/// 72 bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntersectionPoint {
+    /// The point.
+    pub position: Vec3,
+    /// The parameters on a.
+    pub uv_a: Vec2,
+    /// The parameters on b.
+    pub uv_b: Vec2,
+    /// What kind of point.
+    pub kind: PointKind,
+    /// The index in [`Hints::through`] if the point is one of them.
+    pub hint: Option<usize>,
+}
+
+/// Where a branch ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BranchEnds {
+    /// A closed branch without ends.
+    Closed,
+    /// The points at the start and the end, as indices.
+    Open(usize, usize),
+}
+
+/// A branch of the intersection of two surfaces: a curve with its curves in the parameter planes of both surfaces,
+/// all with the same parameter.
+///
+/// Invariant: t0 < t1; `pcurve_a` and `pcurve_b` describe `curve` on a and b within `deviation`; a closed branch runs
+/// over one period of its curve. Established by the intersection, or by the caller for a known branch.
+///
+/// # Cost
+/// About 320 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntersectionBranch {
+    /// The curve in space.
+    pub curve: Curve,
+    /// The curve on a, with the parameter of `curve`.
+    pub pcurve_a: PCurve,
+    /// The curve on b, with the parameter of `curve`.
+    pub pcurve_b: PCurve,
+    /// Start of the branch.
+    pub t0: f64,
+    /// End of the branch.
+    pub t1: f64,
+    /// The points at its ends.
+    pub ends: BranchEnds,
+    /// Transversal: the surfaces cross along it; tangential: they touch.
+    pub contact: Contact,
+    /// Largest deviation of the three curves from each other, at least the linear resolution.
+    pub deviation: f64,
+}
+
+impl IntersectionBranch {
+    /// The branch with the roles of the surfaces swapped.
+    pub fn swapped(&self) -> IntersectionBranch {
+        IntersectionBranch {
+            pcurve_a: self.pcurve_b.clone(),
+            pcurve_b: self.pcurve_a.clone(),
+            ..self.clone()
+        }
+    }
+}
+
+/// How the normals of two surfaces lie to each other where they lie on each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    /// The normals point the same way.
+    Same,
+    /// The normals point opposite ways.
+    Opposite,
+}
+
+/// A region where the two surfaces lie on each other.
+///
+/// Deviation: without its boundary. The closed forms recognize where the surfaces lie on each other (the same plane,
+/// coaxial cylinders of equal radius, a common piece of the profiles of straight surfaces) but not where the faces
+/// end; the caller bounds the region with its edges, which it knows from the questions of lower dimension. Boundaries
+/// from known branches join with the tracing of intersection curves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CoincidentRegion {
+    /// Whether the normals of a and b point the same way there.
+    pub orientation: Orientation,
+}
+
+/// The intersection of two surfaces: a graph whose nodes are the points and whose edges are the branches, and the
+/// regions where the surfaces lie on each other.
+///
+/// Invariant: every open branch ends at two of the points; every point of the hints appears once. Established by the
+/// intersection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SurfaceIntersection {
+    /// The points.
+    pub points: Vec<IntersectionPoint>,
+    /// The branches.
+    pub branches: Vec<IntersectionBranch>,
+    /// The regions where the surfaces lie on each other.
+    pub regions: Vec<CoincidentRegion>,
+}
+
+impl SurfaceIntersection {
+    /// The intersection with the roles of a and b swapped: the parameters of the points and the curves of the branches
+    /// exchanged; the orientation of the regions stays.
+    pub fn swapped(&self) -> SurfaceIntersection {
+        SurfaceIntersection {
+            points: self
+                .points
+                .iter()
+                .map(|p| IntersectionPoint {
+                    uv_a: p.uv_b,
+                    uv_b: p.uv_a,
+                    ..*p
+                })
+                .collect(),
+            branches: self.branches.iter().map(IntersectionBranch::swapped).collect(),
+            regions: self.regions.clone(),
+        }
     }
 }
 

@@ -606,20 +606,7 @@ fn unsupported_and_wrong_requests_are_refused() {
             RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
         ));
     }
-    let remove = FeatureSpec::Extrude {
-        regions: vec![region],
-        extent: ExtrudeExtent::Symmetric { length: 4.0 },
-        flip: false,
-        operation: ExtrudeOperation::Remove { scope: Vec::new() },
-    };
-    assert_eq!(
-        ui.refused(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec: remove }
-        }),
-        RequestError::Unsupported {
-            code: "Feature.Extrude.Remove".to_string()
-        }
-    );
+    let _ = region;
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
         propagate: false,
@@ -1621,4 +1608,36 @@ fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
         ui.refused(RequestBody::PreviewSketch { ops: ops(0.0) }),
         RequestError::BadRequest { .. }
     ));
+}
+
+#[test]
+fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let remove = |scope: Vec<NameId>| FeatureSpec::Extrude {
+        regions: vec![region],
+        extent: ExtrudeExtent::Symmetric { length: 4.0 },
+        flip: false,
+        operation: ExtrudeOperation::Remove { scope },
+    };
+    let (empty, _) = part(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: remove(Vec::new()),
+        },
+    }));
+    let FeatureStatus::Failed { error } = &empty.features[2].status else {
+        panic!("an empty scope fails: {:?}", empty.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.EmptyScope");
+    let (cut, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: remove(vec![body]),
+        },
+    }));
+    assert_eq!(cut.features[2].status, FeatureStatus::Ok);
+    let bodies = &views[0].bodies;
+    assert_eq!(bodies.len(), 1, "the block, cut at z = 2");
+    assert_eq!(bodies[0].name, body, "it keeps its name");
+    assert_eq!(bodies[0].faces.len(), 6);
 }

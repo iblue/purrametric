@@ -40,10 +40,12 @@ mod check;
 mod copy;
 mod handles;
 mod ids;
+mod merge;
 mod objects;
 mod remove;
 mod small;
 mod spec;
+mod split;
 mod structure;
 mod world;
 

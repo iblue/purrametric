@@ -410,9 +410,6 @@ export const en = {
   'requestError.sessionLost': 'The kernel no longer knows the session.',
   'requestError.internal': 'Internal error of the kernel: {error}',
   'unsupported.Feature.Fillet': 'The kernel cannot build fillets yet.',
-  'unsupported.Feature.Extrude.Add': 'The kernel cannot add an extrusion to bodies yet.',
-  'unsupported.Feature.Extrude.Remove': 'The kernel cannot cut with an extrusion yet.',
-  'unsupported.Feature.Extrude.Intersect': 'The kernel cannot intersect an extrusion with bodies yet.',
   'unsupported.Sketch.Constraint': 'The part has a sketch constraint this application cannot show yet.',
 
   'name.edge': 'Edge',
@@ -548,7 +545,9 @@ export const en = {
   'error.Operation.Boolean.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
   'error.Operation.Boolean.NotManifold': 'The result would have edges with more than two faces.',
   'error.Operation.Boolean.Touching': '{o0} and {o1} touch without a common edge.',
-  'error.Operation.Boolean.IntersectionFailed': 'An intersection of the combination failed.',
+  'error.Operation.Boolean.IntersectionFailed.NotConverged': 'An intersection of {o0} and {o1} failed.',
+  'error.Operation.Boolean.IntersectionFailed.Unsupported':
+    'The kernel cannot intersect {o0} and {o1} yet: their curve of intersection needs a kind of curve it does not have.',
   'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
@@ -573,6 +572,7 @@ export const en = {
   'error.Internal.Unnamed': 'Internal error of the kernel (object without a name). The part is unchanged.',
   'error.Internal.DuplicateName': 'Internal error of the kernel (duplicate name). The part is unchanged.',
   'error.Internal.ImpossibleFailure': 'Internal error of the kernel (impossible failure). The part is unchanged.',
+  'error.Internal.Inconsistent': 'Internal error of the kernel (contradicting answers). The part is unchanged.',
   'error.Internal.Unspecified': 'Internal error of the kernel. The part is unchanged.',
   'command.bugReport': 'Report a bug',
   'tip.bugReport':

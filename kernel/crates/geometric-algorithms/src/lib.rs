@@ -32,19 +32,25 @@ mod check;
 mod create;
 mod curve_curve;
 mod curve_distance;
+mod curve_surface;
 mod flatten;
 mod plane_crossing;
 mod predicates;
 mod result;
 mod sample;
 mod surface_distance;
+mod surface_surface;
 mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
 pub use create::Extruded;
 pub use flatten::Flattened;
-pub use result::{Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError};
+pub use result::{
+    BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
+    CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
+    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection,
+};
 pub use traced::{TracedCurve, TracedPCurve};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError};
 
@@ -134,6 +140,32 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// Intersects the curve over [t0, t1] with `surface` over the parameter range `uv`. `tol` decides between
+    /// piercing, touching and lying on the surface. Closed forms for a line or a conic against a plane, a line against
+    /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
+    /// direction or is a line along it; otherwise the general way by the signed distance at start values. Points
+    /// whose foot lies outside `uv` are dropped; sections are not clipped to `uv` (their curve in the parameter plane
+    /// is exact over the whole section, and the caller trims them).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, finite; `uv` is not empty, and bounded in u for an extrusion whose profile is not periodic; `tol` > 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers);
+    /// [`IntersectionError::Unsupported`] for a section whose curve in the parameter plane would have to be fitted.
+    ///
+    /// # Cost
+    /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise
+    /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point.
+    fn intersect_surface(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError>;
+
     /// The parameters of a polyline on the curve over [t0, t1], ascending, with t0 and t1: so dense that every chord
     /// deviates from the curve by at most `chord` and, with `angle`, the tangents at the ends of every chord differ
     /// by at most `angle`. Every span of the curve is halved until its pieces are fine, measured at the middle and the
@@ -204,6 +236,53 @@ pub trait GeometricAlgorithmsSurface {
     /// profile is periodic.
     fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64);
 
+    /// Intersects the unbounded surfaces self (a) and `other` (b) within `region`, split at the points of `hints`
+    /// and with its known branches taken over. `tol` decides between crossing, touching and lying on each other, and
+    /// the positions (parallel, perpendicular, the same axis) by the rule for directions over the space of the region.
+    /// Closed forms for two planes, two straight surfaces (plane, cylinder, extrusion) along the same direction, and a
+    /// plane perpendicular to the direction of a cylinder or an extrusion.
+    ///
+    /// # Preconditions
+    /// The parameter ranges of `region` are not empty, its space is finite and not empty, and its range of u is
+    /// finite on an extrusion whose profile is not periodic; the ends of an open known branch are indices into
+    /// `hints.through`; `tol` > 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::Unsupported`] for every other pair or position: it needs a curve traced as the
+    /// intersection or fitted in a parameter plane, which the geometry does not have yet.
+    /// [`IntersectionError::NotConverged`] if the intersection of the sections fails.
+    ///
+    /// # Cost
+    /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting.
+    fn intersect(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError>;
+
+    /// The largest distance of the surface over the points (u, v) of `uv` for which `inside` holds from `other` over
+    /// `other_uv`, measured by projection, at [`DISTANCE_SAMPLES`]² start values per span area. Stops at the first point
+    /// farther than `tol`. Not a proof, but deterministic. `inside` comes from the caller, e.g. whether the point lies
+    /// in a face; the geometric algorithms know no faces.
+    ///
+    /// Deviation: takes the range of `other` as well, because a projection needs one.
+    ///
+    /// # Preconditions
+    /// `uv` is finite and not empty; `other_uv` as for [`GeometricAlgorithmsSurface::project`]; `tol` > 0.
+    ///
+    /// # Cost
+    /// O(span areas · [`DISTANCE_SAMPLES`]²) projections onto `other`.
+    fn max_distance(
+        &self,
+        other: &Surface,
+        uv: Box2,
+        other_uv: Box2,
+        inside: impl Fn(Vec2) -> bool,
+        tol: f64,
+    ) -> DistanceCheck;
+
     /// The curves of the pieces of a loop in the parameter plane, moved so that they form a chain: each piece from
     /// the second on is moved as a whole by the multiple of the period that connects its start (in the direction of
     /// travel) to the end of the previous one, and the whole loop so that the start of the first piece lies in [0, P).
@@ -228,6 +307,27 @@ pub trait GeometricAlgorithmsPCurve {
     /// A line has a direction of length 1 within the angular resolution, because a line in space has the arc length
     /// as parameter.
     fn on(&self, plane: &Plane) -> Curve;
+
+    /// Intersects the curve over [t0, t1] with `other` over [s0, s1] in the parameter plane, as
+    /// [`GeometricAlgorithmsCurve::intersect_curve`] does in space: both curves are carried onto the plane z = 0, where
+    /// (u, v) are (x, y), and intersected there; the positions of the result are (u, v, 0). `tol` is a distance in the
+    /// parameter plane, converted by the caller.
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsPCurve::on`] (a line has a direction of length 1) and for
+    /// [`GeometricAlgorithmsCurve::intersect_curve`].
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsCurve::intersect_curve`].
+    fn intersect_pcurve(
+        &self,
+        other: &PCurve,
+        t0: f64,
+        t1: f64,
+        s0: f64,
+        s1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError>;
 
     /// As [`GeometricAlgorithmsCurve::sample`], with the deviation measured in the parameter plane, e.g. for the
     /// boundaries of the regions of a sketch.
@@ -278,6 +378,17 @@ impl GeometricAlgorithmsCurve for Curve {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
     }
 
+    fn intersect_surface(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        curve_surface::intersect_surface(self, surface, t0, t1, uv, tol)
+    }
+
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_curve(self, t0, t1, chord, angle)
     }
@@ -307,6 +418,27 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_distance::project(self, point, uv)
     }
 
+    fn intersect(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError> {
+        surface_surface::intersect(self, other, region, hints, tol)
+    }
+
+    fn max_distance(
+        &self,
+        other: &Surface,
+        uv: Box2,
+        other_uv: Box2,
+        inside: impl Fn(Vec2) -> bool,
+        tol: f64,
+    ) -> DistanceCheck {
+        surface_distance::max_distance(self, other, uv, other_uv, inside, tol)
+    }
+
     fn align_loop(&self, pieces: &[LoopPiece]) -> Vec<PCurve> {
         align::align_loop(self, pieces)
     }
@@ -315,6 +447,19 @@ impl GeometricAlgorithmsSurface for Surface {
 impl GeometricAlgorithmsPCurve for PCurve {
     fn on(&self, plane: &Plane) -> Curve {
         create::on(self, plane)
+    }
+
+    fn intersect_pcurve(
+        &self,
+        other: &PCurve,
+        t0: f64,
+        t1: f64,
+        s0: f64,
+        s1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+        create::on(self, &plane).intersect_curve(&create::on(other, &plane), t0, t1, s0, s1, tol)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
@@ -421,5 +566,23 @@ mod tests {
         let (uv, d) = e.surface.project(Vec3::new(0.0, 3.0, 1.0), range);
         assert!((d - 1.0).abs() < 1e-12);
         assert!(e.surface.eval(uv.x, uv.y).dist(Vec3::new(0.0, 2.0, 1.0)) < 1e-12);
+    }
+
+    #[test]
+    fn curves_in_the_parameter_plane_meet_as_in_space() {
+        use pm_geometry::{Circle2, Frame2};
+        let line = PCurve::Line2(pm_geometry::Line2::new(Vec2::new(-3.0, 0.5), Vec2::new(1.0, 0.0)));
+        let circle = PCurve::Circle2(Circle2::new(
+            Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            1.0,
+        ));
+        let x = line
+            .intersect_pcurve(&circle, 0.0, 6.0, 0.0, TAU, LINEAR_RESOLUTION)
+            .expect("closed form");
+        assert_eq!(x.points.len(), 2);
+        for p in &x.points {
+            let (a, b) = (line.eval(p.t), circle.eval(p.s));
+            assert!((a - b).length() < 1e-12 && (p.position.xy() - a).length() < 1e-12);
+        }
     }
 }

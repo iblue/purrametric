@@ -31,7 +31,7 @@ mod sign;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, Vec2, Vec3};
-use pm_topology::{Direction, EdgeRef, FaceRef, FaceSpecRef, Facing, LaneRef, LaneSpec};
+use pm_topology::{Direction, EdgeRef, FaceRef, FaceSpecRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, World};
 
 /// The extension of [`FaceRef`].
 pub trait OrientedFaceRef {
@@ -49,6 +49,14 @@ pub trait OrientedFaceRef {
     /// # Cost
     /// O(lanes of the face), one box per lane.
     fn uv_box(self) -> Box2;
+
+    /// The (u, v) range the planned loops `loops` would have on this face: the union of the boxes of the curves of
+    /// their lanes over the ranges of their edges, as [`OrientedFaceRef::uv_box`]; without loops the domain of the
+    /// surface.
+    ///
+    /// # Cost
+    /// O(lanes of `loops`), one box per lane.
+    fn spec_uv_box(self, loops: &[LoopSpec]) -> Box2;
 
     /// As [`OrientedLaneRef::uv_tangent`] for a lane that is yet to be inserted into this face: with the direction and
     /// the curve of `lane` and the facing of this face.
@@ -73,6 +81,15 @@ pub trait OrientedFaceSpecRef {
 
     /// See [`OrientedFaceRef::spec_uv_tangent`]; for a planned face it holds for its own lanes too.
     fn spec_uv_tangent(self, lane: &LaneSpec, t: f64) -> Vec2;
+}
+
+/// The extension of [`LoopRef`].
+pub trait OrientedLoopRef {
+    /// The (u, v) range of the loop: the union of the boxes of the curves of its lanes over their ranges, unrolled.
+    ///
+    /// # Cost
+    /// O(lanes of the loop), one box per lane.
+    fn uv_box(self) -> Box2;
 }
 
 /// The extension of [`LaneRef`].
@@ -162,11 +179,11 @@ impl OrientedFaceRef for FaceRef<'_> {
     }
 
     fn uv_box(self) -> Box2 {
-        let pieces = self.lanes().map(|l| {
-            let e = l.edge();
-            l.pcurve().bounding_box(e.t0(), e.t1())
-        });
-        face_uv_box(self.surface(), pieces)
+        face_uv_box(self.surface(), self.loops().map(|l| l.uv_box()))
+    }
+
+    fn spec_uv_box(self, loops: &[LoopSpec]) -> Box2 {
+        spec_uv_box(self.world(), self.surface(), loops)
     }
 
     fn spec_uv_tangent(self, lane: &LaneSpec, t: f64) -> Vec2 {
@@ -175,6 +192,24 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn is_uv_mirrored(&self) -> bool {
         sign::normal(self.facing()) < 0.0
+    }
+}
+
+/// The (u, v) range of planned loops on `surface`; shared by planned faces and the loops planned for a created face.
+fn spec_uv_box(world: &World, surface: &Surface, loops: &[LoopSpec]) -> Box2 {
+    let pieces = loops.iter().flat_map(|l| l.lanes.iter()).map(|lane| {
+        let e = world.edge(lane.edge);
+        lane.pcurve.bounding_box(e.t0(), e.t1())
+    });
+    face_uv_box(surface, pieces)
+}
+
+impl OrientedLoopRef for LoopRef<'_> {
+    fn uv_box(self) -> Box2 {
+        self.lanes().fold(Box2::empty(), |b, l| {
+            let e = l.edge();
+            b.union(&l.pcurve().bounding_box(e.t0(), e.t1()))
+        })
     }
 }
 
@@ -188,12 +223,7 @@ impl OrientedFaceSpecRef for FaceSpecRef<'_> {
     }
 
     fn uv_box(self) -> Box2 {
-        let world = self.world();
-        let pieces = self.loops().iter().flat_map(|l| l.lanes.iter()).map(|lane| {
-            let e = world.edge(lane.edge);
-            lane.pcurve.bounding_box(e.t0(), e.t1())
-        });
-        face_uv_box(self.surface(), pieces)
+        spec_uv_box(self.world(), self.surface(), self.loops())
     }
 
     fn spec_uv_tangent(self, lane: &LaneSpec, t: f64) -> Vec2 {
@@ -258,7 +288,7 @@ impl OrientedEdgeRef for EdgeRef<'_> {
 
 /// The extensions of this layer, to import with `use pm_oriented_geometry::prelude::*`.
 pub mod prelude {
-    pub use crate::{OrientedEdgeRef, OrientedFaceRef, OrientedFaceSpecRef, OrientedLaneRef};
+    pub use crate::{OrientedEdgeRef, OrientedFaceRef, OrientedFaceSpecRef, OrientedLaneRef, OrientedLoopRef};
 }
 
 #[cfg(test)]

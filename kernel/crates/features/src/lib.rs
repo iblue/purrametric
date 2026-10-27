@@ -20,8 +20,8 @@
 //! operation. Sources are names (e.g. the entity of a side face), never a running number in the order of an
 //! algorithm.
 //!
-//! Present are the features Sketch and Extrude (with the result kind `NewBody`); booleans, extrusions that add or
-//! remove material, and fillets come with their operations.
+//! Present are the features Sketch and Extrude, with every result kind (a new body, or added to, removed from or
+//! intersected with the bodies of a scope); the boolean feature and fillets come later.
 
 mod derive;
 mod error;

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -304,16 +304,19 @@ impl<'w> LoopRef<'w> {
     /// # Cost
     /// Two evaluations of curves in the parameter plane.
     pub fn winding(self) -> (i32, i32) {
-        let (pu, pv) = self.face().surface().periods();
-        if pu.is_none() && pv.is_none() {
-            return (0, 0);
-        }
         let first = self.lanes().next().expect("a loop has a lane, kept by every method");
         let last = self.lanes().last().expect("a loop has a lane, kept by every method");
-        let turns = |from: f64, to: f64, p: Option<f64>| p.map_or(0, |p| periods_between(from, to, p) as i32);
-        let (start, end) = (first.start_uv(), last.end_uv());
-        (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
+        winding(self.face().surface(), first.start_uv(), last.end_uv())
     }
+}
+
+/// The winding number per periodic direction of `surface` of a chain of curves in its parameter plane from `start` to
+/// `end`: the difference divided by the period, rounded; 0 in a direction that is not periodic. Shared by created and
+/// planned loops.
+pub(crate) fn winding(surface: &Surface, start: Vec2, end: Vec2) -> (i32, i32) {
+    let (pu, pv) = surface.periods();
+    let turns = |from: f64, to: f64, p: Option<f64>| p.map_or(0, |p| periods_between(from, to, p) as i32);
+    (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
 }
 
 /// Reading handle of a lane.
@@ -376,12 +379,12 @@ impl<'w> LaneRef<'w> {
     }
 
     /// The start in the parameter plane, in the direction of travel: the curve of the lane at its first parameter.
-    pub fn start_uv(self) -> pm_numerics::Vec2 {
+    pub fn start_uv(self) -> Vec2 {
         self.pcurve().eval(self.range().0)
     }
 
     /// The end in the parameter plane, in the direction of travel.
-    pub fn end_uv(self) -> pm_numerics::Vec2 {
+    pub fn end_uv(self) -> Vec2 {
         self.pcurve().eval(self.range().1)
     }
 

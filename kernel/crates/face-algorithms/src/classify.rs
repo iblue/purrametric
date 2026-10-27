@@ -1,0 +1,258 @@
+//! Whether a point lies in a face, and a point surely inside a face.
+//!
+//! The region of a face is bounded by its loops: the face lies left of every lane, in (u, v) too, as the oriented
+//! geometry gives the tangents. The test therefore starts from a point on the boundary whose left side is inside (the
+//! middle of the first lane) instead of a point at infinity, which closed surfaces do not have, and counts the signed
+//! crossings of the path from there to the point: leaving the face −1, entering +1. Whether a point lies on the
+//! boundary is decided before, in space, because the tolerance of an edge is a length in space.
+
+use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::Contact;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, SurfaceEval};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec2};
+use pm_topology::LanePos;
+use pm_trace::Module;
+
+use crate::source::FaceSource;
+use crate::{CLASSIFY_MAX_RETRIES, CLASSIFY_RETRY_FRACTION, Containment, UV_CROSSING_TOL};
+
+/// See [`crate::FaceAlgorithmsFaceRef::classify`].
+pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containment {
+    if source.loop_count() == 0 {
+        return Containment::Inside;
+    }
+    if let Some(boundary) = boundary_in_space(source, uv) {
+        return boundary;
+    }
+    // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
+    // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
+    // extension of that lane could not be classified from there.
+    for reference in source.lanes() {
+        let edge = source.lane_edge(reference);
+        let (t0, t1) = (edge.t0(), edge.t1());
+        let middle = (t0 + t1) / 2.0;
+        for attempt in 0..=CLASSIFY_MAX_RETRIES {
+            let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
+            let start = source.lane_pcurve(reference).eval(t);
+            match crossing_sum(source, start, uv, reference) {
+                Some(0) => return Containment::Inside,
+                Some(-1) => return Containment::Outside,
+                Some(sum) => inconsistent(
+                    source,
+                    format!("the crossings of the path to {uv:?} in a face sum to {sum}, neither 0 nor -1"),
+                ),
+                None => continue,
+            }
+        }
+    }
+    inconsistent(
+        source,
+        format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
+    )
+}
+
+/// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
+/// to both sides of the middle, one step and then two.
+fn retry_steps(attempt: usize) -> f64 {
+    let steps = attempt.div_ceil(2) as f64;
+    if attempt % 2 == 1 { steps } else { -steps }
+}
+
+/// `Boundary` with the nearest lane if the point x = surface(uv) lies within the tolerance of the edge of a lane:
+/// candidates are the lanes whose edge has a box, grown by its tolerance, that contains x; for those the projection of
+/// x onto the curve. The smallest distance wins, on equal distances the first lane.
+fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<Containment> {
+    let x = source.surface().eval(uv.x, uv.y);
+    let mut best: Option<(f64, LanePos, f64)> = None;
+    for lane in source.lanes() {
+        let edge = source.lane_edge(lane);
+        let tol = edge.tolerance();
+        if !edge
+            .curve()
+            .bounding_box(edge.t0(), edge.t1())
+            .expanded(tol)
+            .contains(x)
+        {
+            continue;
+        }
+        let (t, distance) = edge.curve().project(x, edge.t0(), edge.t1());
+        if distance <= tol && best.is_none_or(|(d, _, _)| distance < d) {
+            best = Some((distance, lane, t));
+        }
+    }
+    best.map(|(_, lane, t)| Containment::Boundary(lane, t))
+}
+
+/// The signed sum of the crossings of the path from `start` (on the reference lane, at its parameter) to `end`; empty
+/// if the path is degenerate: through a vertex, touching or along a lane, or ending on a lane in (u, v). The path
+/// begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only if
+/// the path leaves to its right, the partner on a slit only if it leaves to its left.
+fn crossing_sum<'w, S: FaceSource<'w>>(source: S, start: Vec2, end: Vec2, reference: LanePos) -> Option<i32> {
+    let path = end - start;
+    let length = path.length();
+    if length <= UV_CROSSING_TOL {
+        return None;
+    }
+    let direction = path * (1.0 / length);
+    let reference_edge = source.lane_edge(reference).id();
+    let mut sum = 0;
+    for hit in segment_hits(source, start, direction, length)? {
+        let tangent = source.uv_tangent(hit.lane, hit.s);
+        let turn = tangent.cross(direction);
+        if turn.abs() <= ANGULAR_RESOLUTION * tangent.length() {
+            return None;
+        }
+        let to_left = turn > 0.0;
+        if !hit.shifted && hit.t <= UV_CROSSING_TOL && source.lane_edge(hit.lane).id() == reference_edge {
+            // The path starts on the left of the reference lane, so on the right of its partner on a slit; only a
+            // change of side counts.
+            let from_left = hit.lane == reference;
+            sum += i32::from(to_left) - i32::from(from_left);
+            continue;
+        }
+        if hit.contact == Contact::Tangential || hit.at_vertex || hit.t >= length - UV_CROSSING_TOL {
+            return None;
+        }
+        sum += if to_left { 1 } else { -1 };
+    }
+    Some(sum)
+}
+
+/// A meeting of a segment in the parameter plane with a lane.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UvHit {
+    /// The parameter on the segment (its arc length from the start).
+    pub(crate) t: f64,
+    /// The lane.
+    pub(crate) lane: LanePos,
+    /// The parameter on the lane.
+    pub(crate) s: f64,
+    /// Whether the segment crosses or touches the lane.
+    pub(crate) contact: Contact,
+    /// True if the hit lies within the tolerance of an end of the lane on an edge with vertices.
+    pub(crate) at_vertex: bool,
+    /// True if the lane was shifted by a period to meet the segment.
+    pub(crate) shifted: bool,
+}
+
+/// The hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop shifted by
+/// the multiples of the periods of the surface at which its range can reach the segment; empty if the segment runs
+/// along a lane or an intersection fails.
+pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
+    source: S,
+    start: Vec2,
+    direction: Vec2,
+    length: f64,
+) -> Option<Vec<UvHit>> {
+    let segment = PCurve::Line2(Line2::new(start, direction));
+    let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
+    let (pu, pv) = source.surface().periods();
+    let mut hits = Vec::new();
+    for r#loop in 0..source.loop_count() {
+        let range = source.loop_uv_box(r#loop);
+        for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
+            for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
+                let shift = Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
+                for index in 0..source.lane_count(r#loop) {
+                    let lane = LanePos { r#loop, index };
+                    let edge = source.lane_edge(lane);
+                    let (t0, t1) = (edge.t0(), edge.t1());
+                    let base = source.lane_pcurve(lane);
+                    let pcurve = if shift == Vec2::ZERO {
+                        base.clone()
+                    } else {
+                        base.shifted(shift)
+                    };
+                    if !pcurve.bounding_box(t0, t1).intersects(&reach) {
+                        continue;
+                    }
+                    let x = segment
+                        .intersect_pcurve(&pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
+                        .ok()?;
+                    if !x.overlaps.is_empty() {
+                        return None;
+                    }
+                    for p in &x.points {
+                        let at = p.position.xy();
+                        let near = |t: f64| (pcurve.eval(t) - at).length() <= UV_CROSSING_TOL;
+                        hits.push(UvHit {
+                            t: p.t,
+                            lane,
+                            s: p.s,
+                            contact: p.contact,
+                            at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
+                            shifted: shift != Vec2::ZERO,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Some(hits)
+}
+
+/// The multiples k of the period at which the range [lo, hi] of a loop, shifted by k periods, can meet the range
+/// [from, to] of a segment; without a period 0 if the ranges meet, otherwise none.
+fn shifts(period: Option<f64>, (from, to): (f64, f64), (lo, hi): (f64, f64)) -> std::ops::Range<i64> {
+    match period {
+        Some(p) => {
+            let first = ((from - hi) / p).ceil() as i64;
+            let last = ((to - lo) / p).floor() as i64;
+            first..last + 1
+        }
+        None if lo <= to && from <= hi => 0..1,
+        None => 0..0,
+    }
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::inner_point`].
+pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
+    let range = source.uv_box();
+    let centre = (range.min + range.max) * 0.5;
+    if source.loop_count() == 0 {
+        return centre;
+    }
+    let width = range.max.x - range.min.x;
+    let levels = std::iter::once(centre.y).chain(source.lanes().map(|lane| {
+        let edge = source.lane_edge(lane);
+        source.lane_pcurve(lane).eval((edge.t0() + edge.t1()) / 2.0).y
+    }));
+    for v in levels {
+        let start = Vec2::new(range.min.x, v);
+        let Some(hits) = segment_hits(source, start, Vec2::new(1.0, 0.0), width) else {
+            continue;
+        };
+        let mut cuts: Vec<f64> = hits.iter().map(|h| h.t).chain([0.0, width]).collect();
+        cuts.sort_by(f64::total_cmp);
+        let mut best: Option<(f64, Vec2)> = None;
+        for w in cuts.windows(2) {
+            let length = w[1] - w[0];
+            if length <= UV_CROSSING_TOL || best.is_some_and(|(l, _)| length <= l) {
+                continue;
+            }
+            let middle = start + Vec2::new((w[0] + w[1]) / 2.0, 0.0);
+            if classify(source, middle) == Containment::Inside {
+                best = Some((length, middle));
+            }
+        }
+        if let Some((_, point)) = best {
+            return point;
+        }
+    }
+    inconsistent(
+        source,
+        "no line of constant v through the middle of a lane meets the face inside".to_string(),
+    )
+}
+
+/// Raises [`BugKind::Inconsistent`] for the face of `source`.
+#[cold]
+fn inconsistent<'w, S: FaceSource<'w>>(source: S, detail: String) -> ! {
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::FaceAlgorithms,
+        vec![source.face().name().clone()],
+        detail,
+    )
+}

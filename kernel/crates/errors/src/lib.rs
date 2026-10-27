@@ -53,6 +53,13 @@ pub enum BugKind {
     /// An operation reported a failure that the calling feature rules out by its invariants; the failure is in the
     /// detail. Raised by the features.
     ImpossibleFailure,
+    /// Two answers of the kernel contradict each other, e.g. the crossings of a test whether a point lies in a face
+    /// sum to neither 0 nor −1 (the face overlaps itself or a loop is not closed), or no reference point of the test
+    /// is free of degenerate crossings. Raised by the face algorithms and the operations, with the faces concerned.
+    ///
+    /// Deviation: not in the directory of bugs of the documentation, which lists no kind for a contradiction between
+    /// geometric answers; such a contradiction is neither a broken invariant of the topology nor a failed check.
+    Inconsistent,
     /// An abort without a [`BugPayload`]: an index out of bounds, a division by zero, a violated precondition in a
     /// lower layer, an `expect`. Raised by any module.
     Unspecified,

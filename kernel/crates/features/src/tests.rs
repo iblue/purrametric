@@ -669,7 +669,7 @@ fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
                     regions,
                     e.extent().clone(),
                     e.flip(),
-                    e.operation(),
+                    e.operation().clone(),
                 ))
             }
             other => other.clone(),
@@ -1325,4 +1325,182 @@ fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_a
     let outline = solved_sketch(&part, top);
     let (_, circle) = outline.entities().next().expect("the outline");
     assert!(matches!(circle.geometry, EntityGeometry::Circle(CircleEntity { radius, .. }) if near(radius, 3.0)));
+}
+
+/// Inserts an extrusion of the regions `regions` of the sketch at `sketch` with `operation` and regenerates it;
+/// returns its index or the error of the feature.
+fn extrude_into(
+    part: &mut Part,
+    sketch: usize,
+    regions: &[usize],
+    extent: ExtrudeExtent,
+    flip: bool,
+    operation: ExtrudeOperation,
+) -> Result<usize, FeatureError> {
+    let regions = regions.iter().map(|&r| region_reference(part, sketch, r)).collect();
+    let name = part.new_feature_name(Token::Extrude);
+    let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
+        name, regions, extent, flip, operation,
+    )));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The reference to the first body of the state after `at`.
+fn body_reference(part: &Part, at: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let body = state.bodies()[0];
+    Reference::new(state, state.world().body(body).name().clone()).expect("the body exists")
+}
+
+/// The roles of the faces the feature `feature` created, each once, sorted.
+fn roles_of(state: &State, feature: &Name) -> Vec<Token> {
+    let mut roles: Vec<Token> = state
+        .world()
+        .faces()
+        .iter()
+        .filter_map(|(_, f)| match f.name().body() {
+            NameBody::Created { creator, role, .. } if creator == feature => Some(*role),
+            _ => None,
+        })
+        .collect();
+    roles.sort();
+    roles.dedup();
+    roles
+}
+
+#[test]
+fn a_pocket_removes_material_and_names_its_wall_and_floor() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let sketch = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face),
+        &circle(5.0, 5.0, 2.0),
+    );
+    let scope = vec![body_reference(&block.part, 1)];
+    let blind = ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
+    let at = extrude_into(
+        &mut block.part,
+        sketch,
+        &[0],
+        blind,
+        true,
+        ExtrudeOperation::Remove(scope),
+    )
+    .expect("the pocket is cut");
+    let state = block.part.state_after(at).expect("computed");
+    assert_eq!(state.bodies().len(), 1, "the block, with a pocket");
+    let feature = block.part.features()[at].name().clone();
+    assert_eq!(
+        roles_of(state, &feature),
+        vec![Token::Side, Token::End],
+        "the wall and the floor; the start lay on the top and fell away"
+    );
+    assert_eq!(state.world().body(state.bodies()[0]).faces().count(), 8);
+}
+
+#[test]
+fn an_extrusion_without_effect_fails() {
+    let blind = || ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
+    // A circle on the top of the block, or on Top far from it, extruded with `operation` (up, or into the block).
+    let attempt = |on_top: bool, flip: bool, operation: fn(Vec<Reference>) -> ExtrudeOperation, scoped: bool| {
+        let mut block = block();
+        let sketch = if on_top {
+            let top_face = face_reference(&block.part, 1, Token::End);
+            sketch_on(
+                &mut block.part,
+                SketchPlacement::OnFace(top_face),
+                &circle(5.0, 5.0, 2.0),
+            )
+        } else {
+            sketch_on(
+                &mut block.part,
+                SketchPlacement::Base(BasePlane::Top),
+                &circle(50.0, 50.0, 2.0),
+            )
+        };
+        let scope = if scoped {
+            vec![body_reference(&block.part, 1)]
+        } else {
+            Vec::new()
+        };
+        extrude_into(&mut block.part, sketch, &[0], blind(), flip, operation(scope))
+    };
+    let away = attempt(true, false, ExtrudeOperation::Remove, true);
+    assert!(
+        matches!(away, Err(FeatureError::Parameter(ParameterError::NothingRemoved))),
+        "{away:?}"
+    );
+    let apart = attempt(false, false, ExtrudeOperation::Add, true);
+    assert!(
+        matches!(apart, Err(FeatureError::Parameter(ParameterError::NoContact(ref r))) if r.len() == 1),
+        "{apart:?}"
+    );
+    let none = attempt(false, false, ExtrudeOperation::Intersect, true);
+    assert!(
+        matches!(none, Err(FeatureError::Parameter(ParameterError::NoOverlap(_)))),
+        "{none:?}"
+    );
+    let empty = attempt(false, false, ExtrudeOperation::Add, false);
+    assert!(
+        matches!(empty, Err(FeatureError::Parameter(ParameterError::EmptyScope))),
+        "{empty:?}"
+    );
+}
+
+#[test]
+fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let sketch = sketch_on(
+        &mut block.part,
+        SketchPlacement::OnFace(top_face),
+        &circle(5.0, 5.0, 2.0),
+    );
+    let scope = vec![body_reference(&block.part, 1)];
+    let blind = |l| ExtrudeExtent::OneSide(EndCondition::Blind(l));
+    let at = extrude_into(
+        &mut block.part,
+        sketch,
+        &[0],
+        blind(3.0),
+        false,
+        ExtrudeOperation::Add(scope),
+    )
+    .expect("the boss is added");
+    let state = block.part.state_after(at).expect("computed");
+    assert_eq!(state.bodies().len(), 1);
+    assert_eq!(state.world().body(state.bodies()[0]).faces().count(), 8);
+    let mut block = self::block();
+    let two = [circle(5.0, 5.0, 2.0), circle(15.0, 5.0, 2.0)].concat();
+    let two: Vec<SketchEdit> = two
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| match e {
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Circle(CircleEntity { radius, .. }),
+                construction,
+            } if i == 3 => SketchEdit::AddEntity {
+                geometry: EntityGeometry::Circle(CircleEntity {
+                    center: created(2),
+                    radius,
+                }),
+                construction,
+            },
+            other => other,
+        })
+        .collect();
+    let sketch = sketch_on(&mut block.part, SketchPlacement::Base(BasePlane::Top), &two);
+    let scope = vec![body_reference(&block.part, 1)];
+    let at = extrude_into(
+        &mut block.part,
+        sketch,
+        &[0, 1],
+        blind(10.0),
+        false,
+        ExtrudeOperation::Intersect(scope),
+    )
+    .expect("two cylinders of the block remain");
+    let state = block.part.state_after(at).expect("computed");
+    assert_eq!(state.bodies().len(), 2, "two pieces of the block, told apart");
 }

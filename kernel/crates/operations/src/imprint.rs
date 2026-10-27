@@ -1,0 +1,936 @@
+//! Imprinting: the building blocks that enter the results of intersections into the topology. Points that fall
+//! together within their tolerances become groups, edges are split at the vertices of the groups, and chains of new
+//! edges are inserted into a face. The module knows nothing of the operation that calls it: it gets points, edges and
+//! chains as data, and what they mean (the events of a boolean) only the caller knows.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
+
+use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::Containment;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{PCurve, PCurveEval, representative_from};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2,
+};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopId, LoopSpec, VertexId, World};
+use pm_trace::Module;
+
+/// A point to be grouped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroupMember {
+    /// Where it lies.
+    pub position: Vec3,
+    /// Its tolerance, at least the linear resolution.
+    pub tol: f64,
+    /// The existing vertex that is the member or on which it lies; empty for a new point.
+    pub vertex: Option<VertexId>,
+    /// To which body `vertex` belongs, as a number of the caller (e.g. 0 for the target, 1 for the tool). Empty: the
+    /// vertex may fall together with any other.
+    pub owner: Option<usize>,
+}
+
+/// Points that are one vertex.
+///
+/// Invariant: `members` ascend; `tol` is at least the linear resolution and at most `MAX_LOCAL_TOL`. Established by
+/// [`PointGroups::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointGroup {
+    /// The indices of the members, ascending.
+    pub members: Vec<usize>,
+    /// Where the group lies.
+    pub position: Vec3,
+    /// Its tolerance.
+    pub tol: f64,
+    /// The vertex that stays for the group, if a member has one.
+    pub vertex: Option<VertexId>,
+}
+
+/// Why points cannot be grouped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GroupError {
+    /// The group at this position would need this tolerance, above `MAX_LOCAL_TOL`.
+    ToleranceExceeded(Vec3, f64),
+    /// Two vertices with the same owner fall into one group: the body has a detail below the minimum size.
+    BelowMinimumSize(VertexId, VertexId),
+}
+
+/// The groups of a set of points.
+///
+/// Invariant: every member is in exactly one group, `group_of` names it; the groups are numbered by their smallest
+/// member. Established by [`PointGroups::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointGroups {
+    /// The groups.
+    pub groups: Vec<PointGroup>,
+    /// The group of every member, same index as the members.
+    pub group_of: Vec<usize>,
+}
+
+impl PointGroups {
+    /// Groups the members, decided once for all of them and independent of their order:
+    ///
+    /// 1. **Connected without distance:** members with the same vertex, and the pairs of `links` (members known to be
+    ///    the same point, e.g. the end of a cut piece and the event it ends at).
+    /// 2. **Connected by distance:** two members whose distance is at most the sum of their tolerances, their spheres
+    ///    of tolerance meeting; the pairs from a box tree over the members, each grown by its tolerance.
+    /// 3. **Groups** are the connected components, numbered by their smallest member.
+    /// 4. **Position:** with vertices, the vertex of the smallest owner stays (an empty owner after every set one), on
+    ///    equal owners the smallest ID, and its point is the position: existing geometry stays where it is. Without
+    ///    vertices the mean of the members, summed in their order.
+    /// 5. **Tolerance:** the largest distance of a member from the position plus its tolerance, at least the linear
+    ///    resolution.
+    ///
+    /// # Preconditions
+    /// Every index in `links` is below the number of members; every tolerance is at least the linear resolution.
+    ///
+    /// # Errors
+    /// [`GroupError::ToleranceExceeded`] for a group whose tolerance would exceed `MAX_LOCAL_TOL`;
+    /// [`GroupError::BelowMinimumSize`] with the two smallest IDs for two different vertices with the same owner in a
+    /// group.
+    ///
+    /// # Cost
+    /// O(n log n) for the tree and its queries, O(n α(n)) for the components; one allocation each for the tree, the
+    /// union-find and the groups.
+    pub fn new(members: &[GroupMember], links: &[(usize, usize)]) -> Result<PointGroups, GroupError> {
+        let n = members.len();
+        let mut sets = DisjointSets::new(n);
+        let mut first_of: BTreeMap<VertexId, usize> = BTreeMap::new();
+        for (i, m) in members.iter().enumerate() {
+            if let Some(v) = m.vertex {
+                match first_of.get(&v) {
+                    Some(&j) => sets.union(j, i),
+                    None => {
+                        first_of.insert(v, i);
+                    }
+                }
+            }
+        }
+        for &(a, b) in links {
+            assert!(a < n && b < n, "a link joins two members, got ({a}, {b}) of {n}");
+            sets.union(a, b);
+        }
+        let boxes: Vec<Box3> = members
+            .iter()
+            .map(|m| Box3::from_point(m.position).expanded(m.tol))
+            .collect();
+        let tree = BoxTree::new(boxes.clone());
+        for (i, m) in members.iter().enumerate() {
+            for j in tree.query(&boxes[i]) {
+                if j > i && m.position.dist(members[j].position) <= m.tol + members[j].tol {
+                    sets.union(i, j);
+                }
+            }
+        }
+        let mut index_of_root: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut group_of = Vec::with_capacity(n);
+        let mut grouped: Vec<Vec<usize>> = Vec::new();
+        for i in 0..n {
+            let root = sets.find(i);
+            let g = *index_of_root.entry(root).or_insert_with(|| {
+                grouped.push(Vec::new());
+                grouped.len() - 1
+            });
+            grouped[g].push(i);
+            group_of.push(g);
+        }
+        let groups = grouped
+            .into_iter()
+            .map(|indices| group(members, indices))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PointGroups { groups, group_of })
+    }
+}
+
+/// The group of the members at `indices` (ascending): position, tolerance and the vertex that stays.
+fn group(members: &[GroupMember], indices: Vec<usize>) -> Result<PointGroup, GroupError> {
+    let rank = |m: &GroupMember| (m.owner.is_none(), m.owner, m.vertex);
+    let keeper = indices
+        .iter()
+        .map(|&i| &members[i])
+        .filter(|m| m.vertex.is_some())
+        .min_by(|a, b| rank(a).cmp(&rank(b)));
+    let position = match keeper {
+        Some(m) => m.position,
+        None => {
+            let sum = indices.iter().fold(Vec3::ZERO, |s, &i| s + members[i].position);
+            sum * (1.0 / indices.len() as f64)
+        }
+    };
+    let tol = indices
+        .iter()
+        .map(|&i| members[i].position.dist(position) + members[i].tol)
+        .fold(LINEAR_RESOLUTION, f64::max);
+    if tol > MAX_LOCAL_TOL {
+        return Err(GroupError::ToleranceExceeded(position, tol));
+    }
+    let mut by_owner: BTreeMap<usize, BTreeSet<VertexId>> = BTreeMap::new();
+    for &i in &indices {
+        if let (Some(owner), Some(v)) = (members[i].owner, members[i].vertex) {
+            by_owner.entry(owner).or_default().insert(v);
+        }
+    }
+    for vertices in by_owner.values() {
+        let mut it = vertices.iter();
+        if let (Some(&a), Some(&b)) = (it.next(), it.next()) {
+            return Err(GroupError::BelowMinimumSize(a, b));
+        }
+    }
+    Ok(PointGroup {
+        members: indices,
+        position,
+        tol,
+        vertex: keeper.and_then(|m| m.vertex),
+    })
+}
+
+/// A place at which an edge is split.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeSplit {
+    /// The edge.
+    pub edge: EdgeId,
+    /// The parameter of the place on the curve of the edge.
+    pub t: f64,
+    /// The vertex of the group at this place.
+    pub vertex: VertexId,
+}
+
+/// The pieces of a split edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgePieces {
+    /// The edge before the split; it keeps its ID for the first piece.
+    pub edge: EdgeId,
+    /// All pieces in the direction of the curve, the first is `edge`.
+    pub pieces: Vec<EdgeId>,
+}
+
+/// A new edge to be inserted into a face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImprintEdge {
+    /// The edge, created, without a lane in this face.
+    pub edge: EdgeId,
+    /// The curve of the edge on the surface of the face, in the parameter of the curve.
+    pub pcurve: PCurve,
+}
+
+/// See [`crate::OperationsWorld::split_edges`].
+pub(crate) fn split_edges(world: &mut World, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
+    let mut by_edge: BTreeMap<EdgeId, Vec<EdgeSplit>> = BTreeMap::new();
+    for s in splits {
+        by_edge.entry(s.edge).or_default().push(*s);
+    }
+    let mut result = Vec::new();
+    for (edge, mut places) in by_edge {
+        let e = world.edge(edge);
+        let ends: Vec<VertexId> = e.vertices().map(|v| v.id()).collect();
+        places.retain(|p| !ends.contains(&p.vertex));
+        places.sort_by(|a, b| a.vertex.cmp(&b.vertex).then(a.t.total_cmp(&b.t)));
+        places.dedup_by(|a, b| a.vertex == b.vertex);
+        if places.is_empty() {
+            continue;
+        }
+        let ring = e.is_ring();
+        let (t0, t1) = (e.t0(), e.t1());
+        if ring {
+            let period = t1 - t0;
+            for p in &mut places {
+                p.t = representative_from(p.t, t0, period);
+            }
+        }
+        places.sort_by(|a, b| a.t.total_cmp(&b.t));
+        if ring {
+            let first = places.remove(0);
+            world.split_edge(edge, first.t, first.vertex);
+            let period = t1 - t0;
+            for p in &mut places {
+                if p.t < first.t {
+                    p.t += period;
+                }
+            }
+            places.sort_by(|a, b| a.t.total_cmp(&b.t));
+        }
+        let mut pieces = Vec::with_capacity(places.len() + 1);
+        for p in places.iter().rev() {
+            let piece = world
+                .split_edge(edge, p.t, p.vertex)
+                .expect("an edge with vertices splits into two");
+            pieces.push(piece);
+        }
+        pieces.push(edge);
+        pieces.reverse();
+        result.push(EdgePieces { edge, pieces });
+    }
+    result
+}
+
+/// A chain of new edges in a face: a path between two nodes without a node inside, or a cycle without nodes.
+#[derive(Clone, Debug)]
+struct Chain {
+    lanes: Vec<LaneSpec>,
+    closed: bool,
+}
+
+impl Chain {
+    /// The chain run the other way.
+    fn reversed(&self) -> Chain {
+        Chain {
+            lanes: self
+                .lanes
+                .iter()
+                .rev()
+                .map(|l| LaneSpec {
+                    edge: l.edge,
+                    direction: l.direction.reversed(),
+                    pcurve: l.pcurve.clone(),
+                })
+                .collect(),
+            closed: self.closed,
+        }
+    }
+}
+
+/// The vertex at the start of a planned lane in its direction.
+fn spec_start(world: &World, lane: &LaneSpec) -> Option<VertexId> {
+    world.edge(lane.edge).data().vertices_along(lane.direction).0
+}
+
+/// The vertex at the end of a planned lane in its direction.
+fn spec_end(world: &World, lane: &LaneSpec) -> Option<VertexId> {
+    world.edge(lane.edge).data().vertices_along(lane.direction).1
+}
+
+/// The parameters at the start and the end of a planned lane in its direction.
+fn spec_range(world: &World, lane: &LaneSpec) -> (f64, f64) {
+    let e = world.edge(lane.edge);
+    lane.direction.ordered(e.t0(), e.t1())
+}
+
+/// The point in the parameter plane in the middle of the first lane of a chain, where the chain is tested.
+fn chain_probe(world: &World, chain: &Chain) -> Vec2 {
+    let (a, b) = spec_range(world, &chain.lanes[0]);
+    chain.lanes[0].pcurve.eval((a + b) / 2.0)
+}
+
+/// The chains of the edges in `face`: a vertex is a node if it lies on a loop of the face or if not exactly two of the
+/// edges end there. Numbered by their smallest edge, each run in the direction in which that edge runs along its
+/// curve.
+fn chains(world: &World, face: FaceId, edges: &[ImprintEdge]) -> Vec<Chain> {
+    let mut edges: Vec<&ImprintEdge> = edges.iter().collect();
+    edges.sort_by_key(|e| e.edge);
+    let on_loop: BTreeSet<VertexId> = world
+        .face(face)
+        .lanes()
+        .flat_map(|l| l.edge().vertices().map(|v| v.id()))
+        .collect();
+    let mut at: BTreeMap<VertexId, Vec<usize>> = BTreeMap::new();
+    for (i, e) in edges.iter().enumerate() {
+        let data = world.edge(e.edge);
+        for v in [data.start(), data.end()].into_iter().flatten() {
+            at.entry(v.id()).or_default().push(i);
+        }
+    }
+    let is_node = |v: VertexId| on_loop.contains(&v) || at.get(&v).map_or(0, |l| l.len()) != 2;
+    let lane = |i: usize, direction: Direction| LaneSpec {
+        edge: edges[i].edge,
+        direction,
+        pcurve: edges[i].pcurve.clone(),
+    };
+    // The edge at `v` other than the one entry of `from` (a closed edge is listed twice at its vertex).
+    let other = |v: VertexId, from: usize| -> usize {
+        let list = &at[&v];
+        let mut skipped = false;
+        for &j in list {
+            if j == from && !skipped {
+                skipped = true;
+                continue;
+            }
+            return j;
+        }
+        from
+    };
+    let mut used = vec![false; edges.len()];
+    let mut result = Vec::new();
+    for i in 0..edges.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let e = world.edge(edges[i].edge);
+        let (Some(s), Some(t)) = (e.start().map(|v| v.id()), e.end().map(|v| v.id())) else {
+            result.push(Chain {
+                lanes: vec![lane(i, Direction::Along)],
+                closed: true,
+            });
+            continue;
+        };
+        let mut lanes = vec![lane(i, Direction::Along)];
+        let mut closed = false;
+        let (mut v, mut current) = (t, i);
+        while !is_node(v) {
+            let j = other(v, current);
+            if j == i {
+                closed = true;
+                break;
+            }
+            used[j] = true;
+            let data = world.edge(edges[j].edge);
+            let along = data.start().map(|x| x.id()) == Some(v);
+            let direction = if along { Direction::Along } else { Direction::Against };
+            lanes.push(lane(j, direction));
+            v = if along { data.end() } else { data.start() }
+                .expect("an edge of a chain has vertices")
+                .id();
+            current = j;
+        }
+        if !closed {
+            let (mut v, mut current) = (s, i);
+            while !is_node(v) {
+                let k = other(v, current);
+                used[k] = true;
+                let data = world.edge(edges[k].edge);
+                let along = data.end().map(|x| x.id()) == Some(v);
+                let direction = if along { Direction::Along } else { Direction::Against };
+                lanes.insert(0, lane(k, direction));
+                v = if along { data.start() } else { data.end() }
+                    .expect("an edge of a chain has vertices")
+                    .id();
+                current = k;
+            }
+        }
+        result.push(Chain { lanes, closed });
+    }
+    result
+}
+
+/// What insertion a chain needs in its piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Insertion {
+    /// From one loop to another.
+    Join,
+    /// From a loop to the same loop.
+    Split,
+    /// Closed, touching no loop.
+    Ring,
+}
+
+/// The loops of `piece` on which `v` lies (the loops of the lanes that begin there).
+fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
+    world
+        .face(piece)
+        .lanes()
+        .filter(|l| l.start_vertex().map(|x| x.id()) == Some(v))
+        .map(|l| l.r#loop().id())
+        .collect()
+}
+
+/// The insertion a chain needs in `piece`, empty if it cannot be inserted yet (it ends inside the piece).
+fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
+    let first = &chain.lanes[0];
+    let last = &chain.lanes[chain.lanes.len() - 1];
+    let (Some(s), Some(t)) = (spec_start(world, first), spec_end(world, last)) else {
+        return Some(Insertion::Ring);
+    };
+    let (ls, lt) = (loops_at(world, piece, s), loops_at(world, piece, t));
+    if chain.closed && ls.is_empty() {
+        return Some(Insertion::Ring);
+    }
+    let (Some(&a), Some(&b)) = (ls.first(), lt.first()) else {
+        return None;
+    };
+    Some(if a == b { Insertion::Split } else { Insertion::Join })
+}
+
+/// The angle from `a` to `b` counterclockwise, in [0, 2π). An angle within the angular resolution below 2π is 0: a
+/// direction along `a` (a chain leaving tangentially along a lane) lies at the start of the corner that begins with
+/// `a`, whichever side the rounding put it on.
+fn turn(a: Vec2, b: Vec2) -> f64 {
+    let angle = atan2(a.cross(b), a.dot(b));
+    let angle = if angle < 0.0 { angle + TAU } else { angle };
+    if TAU - angle <= ANGULAR_RESOLUTION { 0.0 } else { angle }
+}
+
+/// The lane of `piece` that begins at `v` where a chain leaving `v` along `tangent` (in the parameter plane, the face
+/// on its left) attaches: the only one, or the one between whose beginning lane and the reversed ending lane before it
+/// the tangent lies, counterclockwise from the beginning lane, on the side of the face.
+fn attachment(world: &World, piece: FaceId, v: VertexId, tangent: Vec2) -> LaneId {
+    let candidates: Vec<LaneId> = world
+        .face(piece)
+        .lanes()
+        .filter(|l| l.start_vertex().map(|x| x.id()) == Some(v))
+        .map(|l| l.id())
+        .collect();
+    if let [only] = candidates[..] {
+        return only;
+    }
+    for &c in &candidates {
+        let lane = world.lane(c);
+        let previous = lane.previous();
+        let out = lane.uv_tangent(lane.range().0);
+        let back = -previous.uv_tangent(previous.range().1);
+        if turn(out, tangent) < turn(out, back) {
+            return c;
+        }
+    }
+    *candidates
+        .first()
+        .unwrap_or_else(|| inconsistent(world, piece, "a chain attaches at a vertex of no loop"))
+}
+
+/// The planned lanes of a loop of the world from `from` to before `to`, the whole loop if they are equal.
+fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
+    let mut lanes = Vec::new();
+    let mut lane = world.lane(from);
+    loop {
+        lanes.push(LaneSpec {
+            edge: lane.edge().id(),
+            direction: lane.direction(),
+            pcurve: lane.pcurve().clone(),
+        });
+        lane = lane.next();
+        if lane.id() == to {
+            break;
+        }
+    }
+    lanes
+}
+
+/// The loops of `piece` other than `except` whose middle of the first lane lies inside the region `planned` would
+/// bound: they fall into the new piece.
+fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
+    let region = [LoopSpec {
+        lanes: planned.to_vec(),
+    }];
+    let face = world.face(piece);
+    face.loops()
+        .filter(|l| Some(l.id()) != except)
+        .filter(|l| {
+            let lane = l.lanes().next().expect("a loop has a lane");
+            let e = lane.edge();
+            let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
+            face.classify_against(&region, probe) == Containment::Inside
+        })
+        .map(|l| l.id())
+        .collect()
+}
+
+/// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
+/// turns most to the left, until the path comes back. Returns the ring and the indices of the chains in it.
+fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> (Vec<LaneSpec>, Vec<usize>) {
+    let face = world.face(piece);
+    let first = &chains[pending[0]];
+    let start = spec_start(world, &first.lanes[0]).expect("a chain of a net has ends");
+    let mut ring: Vec<LaneSpec> = first.lanes.clone();
+    let mut used = vec![pending[0]];
+    let mut current = first.clone();
+    for _ in 0..pending.len() {
+        let last = &current.lanes[current.lanes.len() - 1];
+        let v = spec_end(world, last).expect("a chain of a net has ends");
+        if v == start {
+            return (ring, used);
+        }
+        let incoming = face.spec_uv_tangent(last, spec_range(world, last).1);
+        let mut best: Option<(f64, usize, Chain)> = None;
+        for &c in pending.iter().filter(|c| !used.contains(c)) {
+            for candidate in [chains[c].clone(), chains[c].reversed()] {
+                let lane = &candidate.lanes[0];
+                if spec_start(world, lane) != Some(v) {
+                    continue;
+                }
+                let outgoing = face.spec_uv_tangent(lane, spec_range(world, lane).0);
+                // The turn from the incoming direction, positive to the left, in (−π, π].
+                let left = atan2(incoming.cross(outgoing), incoming.dot(outgoing));
+                if best.as_ref().is_none_or(|(b, _, _)| left > *b) {
+                    best = Some((left, c, candidate));
+                }
+            }
+        }
+        let Some((_, c, chain)) = best else {
+            break;
+        };
+        ring.extend(chain.lanes.iter().cloned());
+        used.push(c);
+        current = chain;
+    }
+    inconsistent(world, piece, "a net of chains in a face closes no ring")
+}
+
+/// See [`crate::OperationsWorld::imprint_face`].
+pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId> {
+    let chains = chains(world, face, edges);
+    let mut pieces = vec![face];
+    let mut piece_of = vec![face; chains.len()];
+    let mut pending: Vec<usize> = (0..chains.len()).collect();
+    while !pending.is_empty() {
+        let next = pending
+            .iter()
+            .filter_map(|&c| insertion(world, piece_of[c], &chains[c]).map(|kind| (kind, c)))
+            .min();
+        let (piece, new) = match next {
+            Some((kind, c)) => {
+                pending.retain(|&x| x != c);
+                let piece = piece_of[c];
+                (piece, insert(world, piece, &chains[c], kind))
+            }
+            None => {
+                let piece = piece_of[pending[0]];
+                let in_piece: Vec<usize> = pending.iter().copied().filter(|&c| piece_of[c] == piece).collect();
+                let (ring, used) = leftmost_ring(world, piece, &chains, &in_piece);
+                pending.retain(|c| !used.contains(c));
+                let loops = loops_inside(world, piece, &ring, None);
+                (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+            }
+        };
+        if let Some(new) = new {
+            pieces.push(new);
+            for &c in &pending {
+                if piece_of[c] == piece
+                    && world.face(new).classify(chain_probe(world, &chains[c])) == Containment::Inside
+                {
+                    piece_of[c] = new;
+                }
+            }
+        }
+    }
+    pieces
+}
+
+/// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises.
+fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> Option<FaceId> {
+    let face = world.face(piece);
+    if kind == Insertion::Ring {
+        let loops = loops_inside(world, piece, &chain.lanes, None);
+        return world.cut_ring(
+            piece,
+            LoopSpec {
+                lanes: chain.lanes.clone(),
+            },
+            &loops,
+        );
+    }
+    let ends = |chain: &Chain| {
+        let first = &chain.lanes[0];
+        let last = &chain.lanes[chain.lanes.len() - 1];
+        let s = spec_start(world, first).expect("an open chain has ends");
+        let t = spec_end(world, last).expect("an open chain has ends");
+        let leaving = face.spec_uv_tangent(first, spec_range(world, first).0);
+        let returning = -face.spec_uv_tangent(last, spec_range(world, last).1);
+        (
+            attachment(world, piece, s, leaving),
+            attachment(world, piece, t, returning),
+            leaving,
+            returning,
+        )
+    };
+    let (mut at_start, mut at_end, leaving, returning) = ends(chain);
+    let reversed;
+    let mut chain = chain;
+    if kind == Insertion::Split && at_start == at_end {
+        // A chain from a vertex back to it: the new piece gets the chain and the whole loop, so it must lie left of
+        // the chain. Its corner at the vertex runs counterclockwise from the lane that begins there to the returning
+        // end of the chain, which must therefore come first; otherwise the chain runs the other way.
+        let lane = world.lane(at_start);
+        let out = lane.uv_tangent(lane.range().0);
+        if turn(out, returning) > turn(out, leaving) {
+            reversed = chain.reversed();
+            chain = &reversed;
+            (at_start, at_end, _, _) = ends(chain);
+        }
+    }
+    match kind {
+        Insertion::Join => {
+            world.join_loops(piece, at_start, at_end, chain.lanes.clone());
+            None
+        }
+        Insertion::Split => {
+            let k = world.lane(at_start).r#loop().id();
+            let mut planned = chain.lanes.clone();
+            planned.extend(arc(world, at_end, at_start));
+            let inner = loops_inside(world, piece, &planned, Some(k));
+            Some(world.split_face(piece, at_start, at_end, chain.lanes.clone(), &inner))
+        }
+        Insertion::Ring => unreachable!("rings are cut above"),
+    }
+}
+
+/// Raises [`BugKind::Inconsistent`] for the face: the edges violate the preconditions of the insertion.
+#[cold]
+fn inconsistent(world: &World, face: FaceId, detail: &str) -> ! {
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::Operations,
+        vec![world.face(face).name().clone()],
+        detail.to_string(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use pm_geometric_algorithms::prelude::*;
+    use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
+    use pm_naming::{Name, Token};
+    use pm_topology::{BodyId, CheckScope};
+
+    use super::*;
+    use crate::prelude::*;
+    use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+
+    fn member(x: f64, tol: f64) -> GroupMember {
+        GroupMember {
+            position: Vec3::new(x, 0.0, 0.0),
+            tol,
+            vertex: None,
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn points_within_the_sum_of_their_tolerances_are_one_group() {
+        let tol = LINEAR_RESOLUTION;
+        let members = [
+            member(0.0, tol),
+            member(1.5 * tol, tol),
+            member(1.0, tol),
+            member(1.0 + 5.0 * tol, tol),
+        ];
+        let g = PointGroups::new(&members, &[]).expect("small tolerances");
+        assert_eq!(g.groups.len(), 3);
+        assert_eq!(g.group_of, vec![0, 0, 1, 2]);
+        assert!(
+            (g.groups[0].position.x - 0.75 * tol).abs() < 1e-18,
+            "the mean without a vertex"
+        );
+        assert!((g.groups[0].tol - 1.75 * tol).abs() < 1e-18);
+        let linked = PointGroups::new(&members, &[(2, 3)]).expect("small tolerances");
+        assert_eq!(linked.groups.len(), 2, "a link joins without measuring");
+    }
+
+    #[test]
+    fn a_vertex_keeps_its_point_and_two_of_one_owner_are_too_small() {
+        let mut world = World::new();
+        let (a, b) = (
+            world.add_vertex(Vec3::ZERO, None, None),
+            world.add_vertex(Vec3::X, None, None),
+        );
+        let tol = LINEAR_RESOLUTION;
+        let with = |v: VertexId, x: f64, owner: usize| GroupMember {
+            vertex: Some(v),
+            owner: Some(owner),
+            ..member(x, tol)
+        };
+        let g = PointGroups::new(&[member(0.5 * tol, tol), with(a, 0.0, 1)], &[]).expect("one vertex");
+        assert_eq!(g.groups[0].vertex, Some(a));
+        assert_eq!(g.groups[0].position, Vec3::ZERO);
+        let error = PointGroups::new(&[with(a, 0.0, 0), with(b, 0.5 * tol, 0)], &[]);
+        assert_eq!(error, Err(GroupError::BelowMinimumSize(a, b)));
+        let wide = PointGroups::new(&[member(0.0, MAX_LOCAL_TOL), member(MAX_LOCAL_TOL, MAX_LOCAL_TOL)], &[]);
+        assert!(matches!(wide, Err(GroupError::ToleranceExceeded(..))));
+    }
+
+    /// A box of 4 × 2 × 3 from an extruded rectangle.
+    fn plate(world: &mut World) -> BodyId {
+        let corners = [
+            Vec3::ZERO,
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(4.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let segments = (0..4)
+            .map(|i| {
+                let d = corners[(i + 1) % 4] - corners[i];
+                ProfileSegment {
+                    curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+                    t0: 0.0,
+                    t1: d.length(),
+                    direction: Direction::Along,
+                    name: Name::numbered(None, Token::Line, i as u32 + 1),
+                }
+            })
+            .collect();
+        let profile = [ProfileLoop {
+            segments,
+            corners: corners.to_vec(),
+        }];
+        let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+        let name = |t| Name::numbered(None, t, 1);
+        let sheet = world
+            .planar_sheet(plane, &profile, name(Token::Region), name(Token::Body))
+            .expect("valid");
+        let body = world
+            .extrude(
+                sheet,
+                Vec3::new(0.0, 0.0, 3.0),
+                name(Token::Body),
+                |w, cell| match cell {
+                    SweepCell::Side(e) => w.edge(e).name().cloned(),
+                    SweepCell::Cap(_, SweepEnd::Start) => Some(name(Token::Start)),
+                    SweepCell::Cap(_, SweepEnd::End) => Some(name(Token::End)),
+                    _ => None,
+                },
+            )
+            .expect("a box");
+        world.remove_body(sheet);
+        body
+    }
+
+    /// The top of the plate, z = 3.
+    fn top(world: &World, body: BodyId) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().z == 3.0)))
+            .expect("the top")
+            .id()
+    }
+
+    #[test]
+    fn edges_split_from_the_back_keep_their_id_for_the_first_piece() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| e.vertices().all(|v| v.point().y == 0.0 && v.point().z == 0.0))
+            .expect("the long bottom edge")
+            .id();
+        let (p, q) = (
+            world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None),
+            world.add_vertex(Vec3::new(3.0, 0.0, 0.0), None, None),
+        );
+        let start = world.edge(edge).start().expect("a vertex").id();
+        let splits = [
+            EdgeSplit {
+                edge,
+                t: 3.0,
+                vertex: q,
+            },
+            EdgeSplit {
+                edge,
+                t: 1.0,
+                vertex: p,
+            },
+            EdgeSplit {
+                edge,
+                t: 0.0,
+                vertex: start,
+            },
+        ];
+        let pieces = world.split_edges(&splits);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].pieces.len(), 3);
+        assert_eq!(pieces[0].pieces[0], edge);
+        let ranges: Vec<(f64, f64)> = pieces[0]
+            .pieces
+            .iter()
+            .map(|&e| (world.edge(e).t0(), world.edge(e).t1()))
+            .collect();
+        assert_eq!(ranges, vec![(0.0, 1.0), (1.0, 3.0), (3.0, 4.0)]);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn a_ring_edge_splits_first_into_a_closed_edge() {
+        let mut world = World::new();
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let ring = world.add_edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None, None, None, None);
+        let (a, b) = (
+            world.add_vertex(Vec3::X, None, None),
+            world.add_vertex(-Vec3::X, None, None),
+        );
+        let pieces = world.split_edges(&[
+            EdgeSplit {
+                edge: ring,
+                t: std::f64::consts::PI,
+                vertex: b,
+            },
+            EdgeSplit {
+                edge: ring,
+                t: TAU,
+                vertex: a,
+            },
+        ]);
+        let ranges: Vec<(f64, f64)> = pieces[0]
+            .pieces
+            .iter()
+            .map(|&e| (world.edge(e).t0(), world.edge(e).t1()))
+            .collect();
+        assert_eq!(ranges, vec![(0.0, std::f64::consts::PI), (std::f64::consts::PI, TAU)]);
+    }
+
+    #[test]
+    fn a_ring_and_a_chain_across_are_imprinted_into_a_face() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let face = top(&world, body);
+        let Surface::Plane(plane) = world.face(face).surface().clone() else {
+            panic!("a planar top");
+        };
+        let frame = Frame::new(Vec3::new(1.0, 1.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 0.5));
+        let ring = world.add_edge(circle.clone(), 0.0, TAU, None, None, None, None);
+        // A line across at x = 3 from the edge y = 0 to the edge y = 2, split into two edges at its middle.
+        let edge_at = |w: &World, y: f64| {
+            w.face(face)
+                .lanes()
+                .find(|l| l.edge().vertices().all(|v| v.point().y == y))
+                .expect("a side")
+                .edge()
+                .id()
+        };
+        let (low, high) = (edge_at(&world, 0.0), edge_at(&world, 2.0));
+        let (s, m, t) = (
+            world.add_vertex(Vec3::new(3.0, 0.0, 3.0), None, None),
+            world.add_vertex(Vec3::new(3.0, 1.0, 3.0), None, None),
+            world.add_vertex(Vec3::new(3.0, 2.0, 3.0), None, None),
+        );
+        let t_low = world
+            .edge(low)
+            .curve()
+            .project(Vec3::new(3.0, 0.0, 3.0), world.edge(low).t0(), world.edge(low).t1())
+            .0;
+        let t_high = world
+            .edge(high)
+            .curve()
+            .project(Vec3::new(3.0, 2.0, 3.0), world.edge(high).t0(), world.edge(high).t1())
+            .0;
+        world.split_edges(&[
+            EdgeSplit {
+                edge: low,
+                t: t_low,
+                vertex: s,
+            },
+            EdgeSplit {
+                edge: high,
+                t: t_high,
+                vertex: t,
+            },
+        ]);
+        let line = Curve::Line(Line::new(Vec3::new(3.0, 0.0, 3.0), Vec3::Y));
+        let first = world.add_edge(line.clone(), 0.0, 1.0, Some(s), Some(m), None, None);
+        let second = world.add_edge(line.clone(), 1.0, 2.0, Some(m), Some(t), None, None);
+        let edges = [
+            ImprintEdge {
+                edge: ring,
+                pcurve: circle.on_plane(&plane),
+            },
+            ImprintEdge {
+                edge: second,
+                pcurve: line.on_plane(&plane),
+            },
+            ImprintEdge {
+                edge: first,
+                pcurve: line.on_plane(&plane),
+            },
+        ];
+        let pieces = world.imprint_face(face, &edges);
+        assert_eq!(pieces.len(), 3, "the disk and the strip beyond x = 3");
+        assert_eq!(pieces[0], face);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+        for e in [ring, first, second] {
+            assert_eq!(world.edge(e).lanes().count(), 2);
+        }
+    }
+}

@@ -420,10 +420,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
   'unsupported.Feature.Fillet': 'Verrundungen kann der Kernel noch nicht bauen.',
-  'unsupported.Feature.Extrude.Add': 'Eine Extrusion mit Körpern vereinigen kann der Kernel noch nicht.',
-  'unsupported.Feature.Extrude.Remove': 'Mit einer Extrusion schneiden kann der Kernel noch nicht.',
-  'unsupported.Feature.Extrude.Intersect':
-    'Eine Extrusion mit Körpern schneiden (Schnittmenge) kann der Kernel noch nicht.',
   'unsupported.Sketch.Constraint':
     'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
 
@@ -563,7 +559,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Boolean.NotManifold': 'Das Ergebnis hätte Kanten mit mehr als zwei Flächen.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',
-  'error.Operation.Boolean.IntersectionFailed': 'Ein Schnitt der Verknüpfung ist gescheitert.',
+  'error.Operation.Boolean.IntersectionFailed.NotConverged': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
+  'error.Operation.Boolean.IntersectionFailed.Unsupported':
+    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Die Schnittkurve bräuchte eine Art von Kurve, die er noch nicht hat.',
   'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
@@ -590,6 +588,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Internal.DuplicateName': 'Interner Fehler des Kernels (doppelter Name). Das Bauteil ist unverändert.',
   'error.Internal.ImpossibleFailure':
     'Interner Fehler des Kernels (unmögliches Scheitern). Das Bauteil ist unverändert.',
+  'error.Internal.Inconsistent':
+    'Interner Fehler des Kernels (widersprüchliche Antworten). Das Bauteil ist unverändert.',
   'error.Internal.Unspecified': 'Interner Fehler des Kernels. Das Bauteil ist unverändert.',
   'command.bugReport': 'Bug melden',
   'tip.bugReport':

@@ -154,6 +154,23 @@ fn the_box_in_the_parameter_plane() {
 }
 
 #[test]
+fn the_boxes_of_loops_and_planned_loops_make_the_box_of_the_face() {
+    let mut world = World::new();
+    let (face, lanes) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let f = world.face(face);
+    let boxes: Vec<Box2> = f.loops().map(|l| l.uv_box()).collect();
+    assert_eq!(boxes.len(), 2);
+    assert!(
+        boxes[0].max.y.abs() < EPS && (boxes[1].min.y - 1.0).abs() < EPS,
+        "the bottom and the top rim"
+    );
+    assert_eq!(boxes[0].union(&boxes[1]), f.uv_box());
+    let planned: Vec<LoopSpec> = lanes.into_iter().map(|l| LoopSpec { lanes: vec![l] }).collect();
+    assert_eq!(f.spec_uv_box(&planned), f.uv_box());
+    assert_eq!(f.spec_uv_box(&planned[..1]), boxes[0]);
+}
+
+#[test]
 fn a_planned_face_has_the_quantities_of_the_created_one() {
     let mut world = World::new();
     let (face, lanes) = mantle(&mut world, Facing::Inward, Direction::Along);

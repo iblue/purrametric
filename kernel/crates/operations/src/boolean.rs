@@ -1,0 +1,203 @@
+//! The boolean: union, difference and intersection of solids in one world. Because both operands lie in the same world
+//! nothing is copied; faces of the tool move into the result.
+//!
+//! | Phase | What | Module |
+//! |---|---|---|
+//! | 1 Candidates | pairs of vertices, edges and faces of both operands whose boxes meet | `table` |
+//! | 2 Events | vertex–vertex to edge–face: points and sections of edges lying on the other operand | `table` |
+//! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
+//! | 4 Groups | all points once into groups, with position and tolerance | `table` |
+//! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `stamp` |
+//! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
+//! | 7 Assembling | choose the pieces by the operation, join the operands along the cut edges, shells and bodies | `assemble` |
+//! | 8 Checking | `check_topology` | here |
+//!
+//! Four decisions shape the phases. **Low dimensions first**: an edge is cut once against the face of the other
+//! operand, and both faces at the edge take that result, so their cut curves cannot contradict each other at the
+//! edge. **Collect first, then decide once**: all geometric answers go into one table; decided is afterwards, for all
+//! of them. **Failing instead of compressing**: a detail of an operand below its tolerance (two of its vertices in one
+//! group) fails the boolean instead of changing the operand. **Existing geometry stays where it is**: a group with a
+//! vertex keeps its point, and its tolerance grows.
+//!
+//! All results of phases 1 to 4 lie in one table. The phases that the documentation runs in parallel per pair run one
+//! after the other here, in the fixed order of the pairs; the result is the same, and the parallel form joins when a
+//! measurement asks for it.
+
+mod assemble;
+mod regions;
+mod stamp;
+mod table;
+
+use std::collections::BTreeMap;
+
+use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::IntersectionError;
+use pm_numerics::Vec3;
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
+use pm_trace::Module;
+
+/// The operation of a boolean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BoolOp {
+    /// Target ∪ tools.
+    Unite,
+    /// Target ∖ tools.
+    Subtract,
+    /// Target ∩ tools.
+    Intersect,
+}
+
+/// What remains of a boolean.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BooleanResult {
+    /// The bodies that remain: one, several (a subtraction can cut a part into pieces, a union can leave bodies that
+    /// only touch) or none.
+    pub bodies: Vec<BodyId>,
+    /// Per tool, same index as the tools: whether it shares volume with the bodies it was processed against.
+    pub overlaps: Vec<bool>,
+}
+
+/// A pair of objects of both operands whose boxes, each grown by its tolerance, meet. Ordered by kind in the order of
+/// the dimensions and then by IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CandidatePair {
+    /// A vertex of the target and one of the tool.
+    VertexVertex(VertexId, VertexId),
+    /// A vertex of one operand and an edge of the other.
+    VertexEdge(VertexId, EdgeId),
+    /// An edge of the target and one of the tool.
+    EdgeEdge(EdgeId, EdgeId),
+    /// A vertex of one operand and a face of the other.
+    VertexFace(VertexId, FaceId),
+    /// An edge of one operand and a face of the other.
+    EdgeFace(EdgeId, FaceId),
+    /// A face of the target and one of the tool.
+    FaceFace(FaceId, FaceId),
+}
+
+/// Why a boolean failed. All are failures, not bugs: they depend on the model.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BooleanError {
+    /// An operand is a solid with an open shell.
+    OpenOperand(BodyId),
+    /// A group of points at this position would need this tolerance, above `MAX_LOCAL_TOL`.
+    ToleranceExceeded(Vec3, f64),
+    /// Two vertices of the same operand fall into one group: a detail below the minimum size.
+    BelowMinimumSize(VertexId, VertexId),
+    /// The result would have edges with more than two lanes in one body.
+    NotManifold(Vec<EdgeId>),
+    /// Two faces of one body of the result touch without a common edge.
+    Touching(FaceId, FaceId),
+    /// An intersection of a pair failed: it does not converge, two surfaces lie on each other without edges at the
+    /// rim, they touch along an unknown curve, or the pair needs a curve the geometry does not have yet.
+    IntersectionFailed(CandidatePair, IntersectionError),
+}
+
+/// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and one
+/// tool, with their objects.
+///
+/// Invariant: `faces`, `edges` and `vertices` are sorted per side (0 the target, 1 the tool); `origin` names for every
+/// face the index of its body in `bodies` (the bodies of the target, then the tool). Established by
+/// [`Operands::new`].
+#[derive(Clone, Debug)]
+pub(crate) struct Operands {
+    pub(crate) bodies: Vec<BodyId>,
+    pub(crate) faces: [Vec<FaceId>; 2],
+    pub(crate) edges: [Vec<EdgeId>; 2],
+    pub(crate) vertices: [Vec<VertexId>; 2],
+    pub(crate) origin: BTreeMap<FaceId, usize>,
+}
+
+impl Operands {
+    /// The operands `target` (one or more bodies) and `tool`.
+    fn new(world: &World, target: &[BodyId], tool: BodyId) -> Operands {
+        let bodies: Vec<BodyId> = target.iter().copied().chain([tool]).collect();
+        let mut origin = BTreeMap::new();
+        let mut faces: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
+        for (i, &b) in bodies.iter().enumerate() {
+            let side = usize::from(i + 1 == bodies.len());
+            for f in world.body(b).faces() {
+                origin.insert(f.id(), i);
+                faces[side].push(f.id());
+            }
+        }
+        let mut edges: [Vec<EdgeId>; 2] = [Vec::new(), Vec::new()];
+        let mut vertices: [Vec<VertexId>; 2] = [Vec::new(), Vec::new()];
+        for side in 0..2 {
+            faces[side].sort_unstable();
+            let (mut e, mut v) = world.edges_and_vertices(&faces[side]);
+            e.sort_unstable();
+            v.sort_unstable();
+            edges[side] = e;
+            vertices[side] = v;
+        }
+        Operands {
+            bodies,
+            faces,
+            edges,
+            vertices,
+            origin,
+        }
+    }
+
+    /// The side (0 the target, 1 the tool) of a face of the operands, empty for another face.
+    pub(crate) fn side_of_face(&self, face: FaceId) -> Option<usize> {
+        (0..2).find(|&s| self.faces[s].binary_search(&face).is_ok())
+    }
+
+    /// The side of an edge of the operands.
+    pub(crate) fn side_of_edge(&self, edge: EdgeId) -> Option<usize> {
+        (0..2).find(|&s| self.edges[s].binary_search(&edge).is_ok())
+    }
+
+    /// The side of a vertex of the operands.
+    pub(crate) fn side_of_vertex(&self, vertex: VertexId) -> Option<usize> {
+        (0..2).find(|&s| self.vertices[s].binary_search(&vertex).is_ok())
+    }
+}
+
+/// See [`crate::OperationsWorld::boolean`].
+pub(crate) fn boolean(
+    world: &mut World,
+    target: BodyId,
+    tools: &[BodyId],
+    op: BoolOp,
+) -> Result<BooleanResult, BooleanError> {
+    for &body in [target].iter().chain(tools) {
+        assert!(
+            world.body(body).kind() == BodyKind::Solid,
+            "the operands of a boolean are solids, {:?} is a sheet",
+            world.body(body).name()
+        );
+        if world.body(body).shells().any(|s| s.closedness() == Closedness::Open) {
+            return Err(BooleanError::OpenOperand(body));
+        }
+    }
+    let mut bodies = vec![target];
+    let mut overlaps = Vec::with_capacity(tools.len());
+    for &tool in tools {
+        let operands = Operands::new(world, &bodies, tool);
+        let table = table::Table::build(world, &operands)?;
+        let stamped = stamp::stamp(world, &operands, &table);
+        let classes = regions::classify(world, &operands, &table, &stamped);
+        overlaps.push(classes.overlap);
+        bodies = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
+    }
+    let errors = world.check_topology(CheckScope::Operation);
+    if !errors.is_empty() {
+        Bug::raise(
+            BugKind::Check,
+            Module::Operations,
+            Vec::new(),
+            format!("the result of a boolean violates the topology: {errors:?}"),
+        );
+    }
+    Ok(BooleanResult { bodies, overlaps })
+}
+
+/// Raises [`BugKind::Inconsistent`] from the boolean: two of its answers contradict each other.
+#[cold]
+#[track_caller]
+pub(crate) fn inconsistent(detail: String) -> ! {
+    Bug::raise(BugKind::Inconsistent, Module::Operations, Vec::new(), detail)
+}

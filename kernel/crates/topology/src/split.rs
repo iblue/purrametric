@@ -1,0 +1,385 @@
+//! Splitting: an edge at a vertex, a face along a chain of new edges, a closed chain cut into a face, and two loops
+//! of a face joined by a chain. Operations that imprint curves into faces (boolean, blend) insert their chains with
+//! these methods; which of the three, the order of the chains and the geometric decisions (where a chain attaches to
+//! a loop, which loops fall into which piece) are the caller's.
+//!
+//! All four are combinatorial: the parameter and the vertex of a split, the lanes where a chain attaches and the
+//! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
+//! the curves in the parameter plane, a property of the stored data.
+
+use pm_geometry::{PCurveEval, SurfaceEval};
+use pm_numerics::same_parameter;
+
+use crate::handles::winding;
+use crate::ids::{EdgeId, FaceId, LaneId, LoopId, VertexId};
+use crate::objects::{Direction, Face, Lane, Loop};
+use crate::small::SmallList;
+use crate::spec::{LaneSpec, LoopSpec};
+use crate::world::{World, local_invariant};
+
+impl World {
+    /// Splits the edge at t at `vertex`, which the caller created or chose (the topology does not evaluate curve(t)).
+    /// The edge keeps its ID and ends at t; the new edge begins at t, runs to the old end and is returned, with the
+    /// tolerance, `smooth` and the name of the original. Every lane of the edge is replaced in its loop by two lanes
+    /// with the same curve in the parameter plane (the same object, defined over the whole parameter): along the
+    /// edge the new lane follows the old one, against it it precedes it.
+    ///
+    /// A ring edge instead becomes a closed edge that begins and ends at `vertex`, over [t, t + (t1 − t0)]; no new
+    /// edge and no new lane, so a loop of one lane stays closed. Returns empty then.
+    ///
+    /// # Preconditions
+    /// For an edge with vertices t0 < t < t1, also beyond the parameter resolution, and `vertex` is not a vertex of
+    /// the edge; for a ring edge t0 ≤ t < t1 (a parameter outside the caller brings into the range by multiples of
+    /// the period) and `vertex` has no edges yet or other ones. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of the loops of the lanes); one new edge and one lane per lane of the edge.
+    pub fn split_edge(&mut self, edge: EdgeId, t: f64, vertex: VertexId) -> Option<EdgeId> {
+        let e = self.edges.get(edge).clone();
+        self.vertices.get(vertex);
+        let (Some(start), Some(end)) = (e.start, e.end) else {
+            if !(e.t0 <= t && t < e.t1) {
+                local_invariant(
+                    &e.name,
+                    format!("a ring edge is split in [{}, {}), got {t}", e.t0, e.t1),
+                );
+            }
+            let length = e.t1 - e.t0;
+            let ring = self.edges.get_mut(edge);
+            ring.t0 = t;
+            ring.t1 = t + length;
+            ring.start = Some(vertex);
+            ring.end = Some(vertex);
+            self.vertices.get_mut(vertex).edges.push(edge);
+            return None;
+        };
+        if !(e.t0 < t && t < e.t1) || same_parameter(t, e.t0) || same_parameter(t, e.t1) {
+            local_invariant(
+                &e.name,
+                format!("an edge is split inside ({}, {}), got {t}", e.t0, e.t1),
+            );
+        }
+        if vertex == start || vertex == end {
+            local_invariant(&e.name, "an edge is split at a vertex that is not its own".to_string());
+        }
+        let piece = self.add_edge(e.curve.clone(), t, e.t1, Some(vertex), Some(end), e.tol, e.name.clone());
+        self.edges.get_mut(piece).smooth = e.smooth;
+        // add_edge listed the piece at the old end; the edge itself leaves it unless it also starts there (closed).
+        if end != start {
+            let ends = &mut self.vertices.get_mut(end).edges;
+            let i = ends
+                .position(edge)
+                .expect("an edge is listed at its vertices, kept by every method");
+            ends.remove(i);
+        }
+        self.vertices.get_mut(vertex).edges.push(edge);
+        let first = self.edges.get_mut(edge);
+        first.t1 = t;
+        first.end = Some(vertex);
+        for lane in e.lanes() {
+            let l = self.lanes.get(lane).clone();
+            let at = self.position(l.r#loop, lane);
+            let at = match l.direction {
+                Direction::Along => at + 1,
+                Direction::Against => at,
+            };
+            let spec = LaneSpec {
+                edge: piece,
+                direction: l.direction,
+                pcurve: l.pcurve,
+            };
+            self.new_lane(l.r#loop, at, spec);
+        }
+        Some(piece)
+    }
+
+    /// Splits the face along a chain of edges (created, without lanes) that begins and ends at vertices of the same
+    /// loop K. `at_start` and `at_end` are the lanes of K that begin at the start and the end of `path`; the caller
+    /// chooses them, because a vertex can occur more than once in a loop, and between which lanes the chain attaches
+    /// is then a geometric question.
+    ///
+    /// The face keeps its ID, the arc of K from `at_start` to before `at_end` and the chain against `path`; the new
+    /// face gets the arc from `at_end` to before `at_start` and the chain along `path`, so it lies left of `path`.
+    /// `inner_to_new` are the other loops that fall into the new face, decided geometrically by the caller. The new
+    /// face has the shell, surface, facing, name and blend of the original. Returns the new face.
+    ///
+    /// # Preconditions
+    /// `at_start` and `at_end` lie in the same loop of `face`, the first begins at the start of `path`, the second at
+    /// its end (the same vertex is allowed, and with `at_start` = `at_end` the first arc is empty); `path` is not
+    /// empty, chained, and its edges have no lanes; `inner_to_new` are loops of `face` other than K. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of K + length of `path` + `inner_to_new`); a new face, a loop and two lanes per edge of `path`.
+    pub fn split_face(
+        &mut self,
+        face: FaceId,
+        at_start: LaneId,
+        at_end: LaneId,
+        path: Vec<LaneSpec>,
+        inner_to_new: &[LoopId],
+    ) -> FaceId {
+        let k = self.lanes.get(at_start).r#loop;
+        self.check_attachment(face, k, at_start, at_end, &path, true);
+        let (first, second) = self.arcs(k, at_start, at_end);
+        let new = self.new_face_like(face);
+        let k2 = self.new_loop(new, &second);
+        for (i, spec) in path.iter().enumerate() {
+            self.new_lane(k2, i, spec.clone());
+        }
+        self.loops.get_mut(k).lanes = SmallList::from_slice(&first);
+        for spec in reversed(&path) {
+            let at = self.loops.get(k).lanes.len();
+            self.new_lane(k, at, spec);
+        }
+        self.move_loops(face, new, inner_to_new);
+        new
+    }
+
+    /// Cuts a closed chain of edges (created, without lanes in this face) into the face, touching no vertex of a loop
+    /// of the face, with any winding number; a single ring edge is such a chain.
+    ///
+    /// The ring does not separate exactly when the surface is periodic in both directions, no loop of the face winds
+    /// and the ring winds (windings from the ends of the curves in the parameter plane, as [`crate::LoopRef::winding`]).
+    /// Then the face gets the ring in both directions as two loops, both lanes of every edge in the same face, and
+    /// the result is empty. Otherwise a new face arises left of the ring (in its direction of travel, seen from the
+    /// side of the normal of the face) with the ring and the loops `loops_to_new`; the face keeps its ID, the ring
+    /// reversed and the other loops. The new face has the shell, surface, facing, name and blend of the original.
+    /// Returns the new face.
+    ///
+    /// # Preconditions
+    /// In `ring` each lane ends at the vertex at which the next begins and the curves in the parameter plane are
+    /// aligned; its edges have no lanes; `loops_to_new` are loops of the face, and empty if the ring does not
+    /// separate. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(lanes of the face) for the windings, O(lanes of `ring` + `loops_to_new`) for creating and moving.
+    pub fn cut_ring(&mut self, face: FaceId, ring: LoopSpec, loops_to_new: &[LoopId]) -> Option<FaceId> {
+        let name = self.faces.get(face).name.clone();
+        if ring.lanes.is_empty() {
+            local_invariant([&name], "a ring has at least one lane".to_string());
+        }
+        for lane in &ring.lanes {
+            if self.edges.get(lane.edge).lane_count() != 0 {
+                local_invariant([&name], "the edges of a ring have no lanes yet".to_string());
+            }
+        }
+        if !self.separates(face, &ring) {
+            if !loops_to_new.is_empty() {
+                local_invariant([&name], "a ring that does not separate moves no loop".to_string());
+            }
+            let backwards = LoopSpec {
+                lanes: reversed(&ring.lanes).collect(),
+            };
+            self.add_loop(face, ring);
+            self.add_loop(face, backwards);
+            return None;
+        }
+        let new = self.new_face_like(face);
+        let backwards = LoopSpec {
+            lanes: reversed(&ring.lanes).collect(),
+        };
+        self.add_loop(new, ring);
+        self.add_loop(face, backwards);
+        self.move_loops(face, new, loops_to_new);
+        Some(new)
+    }
+
+    /// Joins two loops of the face with a chain from the first to the second (e.g. from the rim to a hole): the loops
+    /// become one with the chain in both directions, a slit with both lanes of every new edge in the same face. The
+    /// face stays one. `at_start` is the lane of the first loop that begins at the start of `path`, `at_end` the lane
+    /// of the second that begins at its end. The first loop becomes: itself from `at_start` all the way round,
+    /// `path`, the second loop from `at_end` all the way round, `path` reversed; the second loop is removed.
+    ///
+    /// # Preconditions
+    /// `at_start` and `at_end` lie in two different loops of `face` and begin at the start and the end of `path`;
+    /// `path` is not empty, chained, and its edges have no lanes. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of both loops + length of `path`).
+    pub fn join_loops(&mut self, face: FaceId, at_start: LaneId, at_end: LaneId, path: Vec<LaneSpec>) {
+        let k1 = self.lanes.get(at_start).r#loop;
+        let k2 = self.lanes.get(at_end).r#loop;
+        self.check_attachment(face, k1, at_start, at_end, &path, false);
+        let (_, round1) = self.arcs(k1, at_start, at_start);
+        let (_, round2) = self.arcs(k2, at_end, at_end);
+        let mut lanes = round1;
+        let after_first = lanes.len();
+        lanes.extend_from_slice(&round2);
+        self.loops.get_mut(k1).lanes = SmallList::from_slice(&lanes);
+        for &lane in &round2 {
+            self.lanes.get_mut(lane).r#loop = k1;
+        }
+        let loops = &mut self.faces.get_mut(face).loops;
+        let i = loops
+            .position(k2)
+            .expect("a loop is listed at its face, kept by every method");
+        loops.remove(i);
+        self.loops.remove(k2);
+        for (i, spec) in path.iter().enumerate() {
+            self.new_lane(k1, after_first + i, spec.clone());
+        }
+        for spec in reversed(&path) {
+            let at = self.loops.get(k1).lanes.len();
+            self.new_lane(k1, at, spec);
+        }
+    }
+
+    /// The position of the lane in its loop, searched.
+    ///
+    /// # Cost
+    /// O(length of the loop).
+    pub(crate) fn position(&self, r#loop: LoopId, lane: LaneId) -> usize {
+        self.loops
+            .get(r#loop)
+            .lanes
+            .position(lane)
+            .expect("a lane is listed in its loop, kept by every method")
+    }
+
+    /// The two arcs of the loop, cyclic: the lanes from `a` to before `b` and from `b` to before `a`. With a = b the
+    /// first is empty and the second the whole loop starting at `a`.
+    fn arcs(&self, r#loop: LoopId, a: LaneId, b: LaneId) -> (Vec<LaneId>, Vec<LaneId>) {
+        let lanes = self.loops.get(r#loop).lanes.as_slice();
+        let n = lanes.len();
+        let i = self.position(r#loop, a);
+        let j = self.position(r#loop, b);
+        let cyclic = |from: usize, count: usize| (0..count).map(|k| lanes[(from + k) % n]).collect::<Vec<_>>();
+        let first = (j + n - i) % n;
+        (cyclic(i, first), cyclic(j, n - first))
+    }
+
+    /// Checks the preconditions shared by [`World::split_face`] (`same_loop`) and [`World::join_loops`]: both lanes in
+    /// loops of `face`, in the same loop or in different ones, beginning at the ends of a chained path of edges
+    /// without lanes.
+    fn check_attachment(
+        &self,
+        face: FaceId,
+        k: LoopId,
+        at_start: LaneId,
+        at_end: LaneId,
+        path: &[LaneSpec],
+        same_loop: bool,
+    ) {
+        let f = self.faces.get(face);
+        let fail = |detail: &str| -> ! { local_invariant([&f.name], detail.to_string()) };
+        let k_end = self.lanes.get(at_end).r#loop;
+        if !f.loops.contains(k) || !f.loops.contains(k_end) {
+            fail("a chain attaches to lanes of the face it splits");
+        }
+        if (k == k_end) != same_loop {
+            fail(if same_loop {
+                "a chain that splits a face begins and ends on the same loop"
+            } else {
+                "a chain that joins loops begins and ends on two different loops"
+            });
+        }
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            fail("a chain has at least one edge");
+        };
+        for (i, lane) in path.iter().enumerate() {
+            if self.edges.get(lane.edge).lane_count() != 0 {
+                fail("the edges of a chain have no lanes yet");
+            }
+            if let Some(next) = path.get(i + 1)
+                && self.spec_end_vertex(lane) != self.spec_start_vertex(next)
+            {
+                fail("in a chain each edge ends at the vertex at which the next begins");
+            }
+        }
+        if self.lane_start(at_start) != self.spec_start_vertex(first) {
+            fail("a chain begins where the lane at its start begins");
+        }
+        if self.lane_start(at_end) != self.spec_end_vertex(last) {
+            fail("a chain ends where the lane at its end begins");
+        }
+    }
+
+    /// The vertex at the start of a created lane, in its direction of travel.
+    fn lane_start(&self, lane: LaneId) -> Option<VertexId> {
+        let l: &Lane = self.lanes.get(lane);
+        self.edges.get(l.edge).vertices_along(l.direction).0
+    }
+
+    /// True unless the ring does not separate the face: on a surface periodic in both directions, with no loop of
+    /// the face winding, a winding ring leaves one piece (a band).
+    fn separates(&self, face: FaceId, ring: &LoopSpec) -> bool {
+        let f = self.faces.get(face);
+        if !f.surface.is_doubly_periodic() || self.face(face).loops().any(|l| l.winding() != (0, 0)) {
+            return true;
+        }
+        let first = &ring.lanes[0];
+        let last = &ring.lanes[ring.lanes.len() - 1];
+        let start = first.pcurve.eval(self.spec_range(first).0);
+        let end = last.pcurve.eval(self.spec_range(last).1);
+        winding(&f.surface, start, end) == (0, 0)
+    }
+
+    /// The parameters at the start and the end of a lane to be created, in its direction of travel.
+    fn spec_range(&self, lane: &LaneSpec) -> (f64, f64) {
+        let e = self.edges.get(lane.edge);
+        lane.direction.ordered(e.t0, e.t1)
+    }
+
+    /// A new face without loops with the shell, surface, facing, name and blend of `face`.
+    fn new_face_like(&mut self, face: FaceId) -> FaceId {
+        let f = self.faces.get(face);
+        let new = Face {
+            shell: f.shell,
+            loops: SmallList::new(),
+            surface: f.surface.clone(),
+            facing: f.facing,
+            name: f.name.clone(),
+            blend: f.blend.clone(),
+        };
+        self.faces.insert(new)
+    }
+
+    /// A new loop of `face` holding the existing lanes `lanes`, which move into it.
+    fn new_loop(&mut self, face: FaceId, lanes: &[LaneId]) -> LoopId {
+        let r#loop = self.loops.insert(Loop {
+            face,
+            lanes: SmallList::from_slice(lanes),
+        });
+        for &lane in lanes {
+            self.lanes.get_mut(lane).r#loop = r#loop;
+        }
+        self.faces.get_mut(face).loops.push(r#loop);
+        r#loop
+    }
+
+    /// A new loop of `face` with new lanes from `spec`.
+    fn add_loop(&mut self, face: FaceId, spec: LoopSpec) {
+        let r#loop = self.new_loop(face, &[]);
+        for (i, lane) in spec.lanes.into_iter().enumerate() {
+            self.new_lane(r#loop, i, lane);
+        }
+    }
+
+    /// Moves the loops from `from` to `to`.
+    ///
+    /// # Preconditions
+    /// Every loop belongs to `from`, otherwise [`pm_errors::BugKind::LocalInvariant`].
+    fn move_loops(&mut self, from: FaceId, to: FaceId, loops: &[LoopId]) {
+        for &r#loop in loops {
+            let list = &mut self.faces.get_mut(from).loops;
+            let Some(i) = list.position(r#loop) else {
+                let name = self.faces.get(from).name.clone();
+                local_invariant([&name], "only loops of the face move to a piece of it".to_string());
+            };
+            list.remove(i);
+            self.faces.get_mut(to).loops.push(r#loop);
+            self.loops.get_mut(r#loop).face = to;
+        }
+    }
+}
+
+/// The lanes of a path backwards: in reverse order with the direction switched and the same curve in the parameter
+/// plane, the other side of the same chain.
+fn reversed(path: &[LaneSpec]) -> impl Iterator<Item = LaneSpec> + '_ {
+    path.iter().rev().map(|l| LaneSpec {
+        edge: l.edge,
+        direction: l.direction.reversed(),
+        pcurve: l.pcurve.clone(),
+    })
+}

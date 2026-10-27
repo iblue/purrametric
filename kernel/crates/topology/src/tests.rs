@@ -4,7 +4,7 @@
 use std::f64::consts::TAU;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface, Torus};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface, Torus};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_trace::TopologyKind;
@@ -41,6 +41,12 @@ const CUBE_FACES: [[usize; 4]; 6] = [
 
 /// A cube in `world`: a solid with one shell, 6 faces, 12 edges and 8 vertices; edges and vertices unnamed.
 fn cube(world: &mut World, n: u32) -> BodyId {
+    cube_at(world, n, Vec3::ZERO)
+}
+
+/// The cube of [`cube`] moved by `offset`.
+fn cube_at(world: &mut World, n: u32, offset: Vec3) -> BodyId {
+    let corner = |i: usize| corner(i) + offset;
     let body = world.add_body(BodyKind::Solid, name(n));
     let shell = world.add_shell(body);
     let vertices: Vec<VertexId> = (0..8).map(|i| world.add_vertex(corner(i), None, None)).collect();
@@ -738,4 +744,356 @@ fn the_objects_stay_within_their_estimated_sizes() {
     assert!(size_of::<Edge>() <= 192, "edge {}", size_of::<Edge>());
     assert!(size_of::<Vertex>() <= 72, "vertex {}", size_of::<Vertex>());
     assert!(size_of::<Body>() <= 48, "body {}", size_of::<Body>());
+}
+
+/// The lane of the face whose start vertex has the point `p`.
+fn lane_from(world: &World, face: FaceId, p: Vec3) -> LaneId {
+    world
+        .face(face)
+        .lanes()
+        .find(|l| l.start_vertex().is_some_and(|v| v.point() == p))
+        .expect("a lane starts there")
+        .id()
+}
+
+/// The face of the body all of whose lanes start at points with this z (the top or the bottom of a cube).
+fn face_at_height(world: &World, body: BodyId, z: f64) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().z == z)))
+        .expect("a face at that height")
+        .id()
+}
+
+/// Asserts that the world is valid and every shell of the body closed and of genus `genus`.
+fn assert_valid(world: &World, body: BodyId, genus: usize) {
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    for shell in world.body(body).shells() {
+        assert_eq!(shell.closedness(), Closedness::Closed);
+        assert_eq!(shell.genus(), Ok(genus));
+    }
+}
+
+#[test]
+fn splitting_an_edge_replaces_each_lane_by_two_in_order() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let middle = world.add_vertex(Vec3::new(0.5, 0.0, 0.0), None, None);
+    let piece = world.split_edge(edge, 0.5, middle).expect("an edge with vertices");
+    assert_valid(&world, body, 0);
+    assert_eq!(world.edges().live(), 13);
+    assert_eq!(world.lanes().live(), 26);
+    let (e, p) = (world.edge(edge), world.edge(piece));
+    assert_eq!((e.t0(), e.t1(), p.t0(), p.t1()), (0.0, 0.5, 0.5, 1.0));
+    assert_eq!(e.end().map(|v| v.id()), Some(middle));
+    assert_eq!(p.start().map(|v| v.id()), Some(middle));
+    assert_eq!(world.vertex(middle).edges().count(), 2);
+    for lane in p.lanes() {
+        let neighbour = match lane.direction() {
+            Direction::Along => lane.previous(),
+            Direction::Against => lane.next(),
+        };
+        assert_eq!(
+            neighbour.edge().id(),
+            edge,
+            "the piece lies next to the edge in its loop"
+        );
+    }
+}
+
+#[test]
+fn splitting_a_ring_edge_closes_it_at_the_vertex() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let ring = world.body(body).edges().next().expect("edges").id();
+    let v = world.add_vertex(Vec3::new(0.0, 1.0, 0.0), None, None);
+    assert_eq!(world.split_edge(ring, 1.0, v), None);
+    let e = world.edge(ring);
+    assert_eq!((e.t0(), e.t1()), (1.0, 1.0 + TAU));
+    assert_eq!(e.start().map(|v| v.id()), Some(v));
+    assert_eq!(e.end().map(|v| v.id()), Some(v));
+    assert_eq!(world.vertex(v).edges().count(), 1, "a closed edge is listed once");
+    assert_valid(&world, body, 0);
+}
+
+#[test]
+fn a_split_at_an_end_or_at_its_own_vertex_is_a_bug() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let start = world.edge(edge).start().expect("a vertex").id();
+    let mut at_end = world.clone();
+    let v = at_end.add_vertex(Vec3::X, None, None);
+    let payload = Bug::guard(move || at_end.split_edge(edge, 1.0, v)).expect_err("t at the end");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    let payload = Bug::guard(move || world.split_edge(edge, 0.5, start)).expect_err("its own vertex");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
+/// The diagonal of the top of a cube from corner 4 to corner 7, created without lanes.
+fn diagonal(world: &mut World, body: BodyId) -> (EdgeId, VertexId, VertexId) {
+    let at = |world: &World, p: Vec3| {
+        world
+            .body(body)
+            .vertices()
+            .find(|v| v.point() == p)
+            .expect("a corner")
+            .id()
+    };
+    let (a, b) = (at(world, corner(4)), at(world, corner(7)));
+    let line = Curve::Line(Line::new(
+        corner(4),
+        (corner(7) - corner(4)).normalized().expect("not zero"),
+    ));
+    let length = corner(4).dist(corner(7));
+    (world.add_edge(line, 0.0, length, Some(a), Some(b), None, None), a, b)
+}
+
+#[test]
+fn splitting_a_face_gives_the_new_face_the_side_left_of_the_path() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let (edge, _, _) = diagonal(&mut world, body);
+    let at_start = lane_from(&world, top, corner(4));
+    let at_end = lane_from(&world, top, corner(7));
+    let path = vec![LaneSpec {
+        edge,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let new = world.split_face(top, at_start, at_end, path, &[]);
+    assert_valid(&world, body, 0);
+    assert_eq!(world.faces().live(), 7);
+    let corners = |f: FaceId| -> Vec<Vec3> {
+        world
+            .face(f)
+            .lanes()
+            .map(|l| l.start_vertex().expect("a vertex").point())
+            .collect()
+    };
+    // Corners 4, 5, 7, 6 counterclockwise from above: left of 4 → 7 lies corner 6.
+    assert_eq!(corners(new), vec![corner(4), corner(7), corner(6)]);
+    assert_eq!(corners(top), vec![corner(4), corner(5), corner(7)]);
+    assert_eq!(world.face(new).name(), world.face(top).name());
+    let e = world.edge(edge);
+    assert_eq!(e.lanes().count(), 2);
+}
+
+/// A circle of radius 0.2 about the middle of the top of the cube, counterclockwise from above, as a ring edge.
+fn ring_on_top(world: &mut World) -> EdgeId {
+    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    world.add_edge(Curve::Circle(Circle::new(frame, 0.2)), 0.0, TAU, None, None, None, None)
+}
+
+#[test]
+fn a_ring_cut_into_a_plane_separates_the_disk_left_of_it() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let ring = ring_on_top(&mut world);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }],
+    };
+    let disk = world.cut_ring(top, spec, &[]).expect("a ring in a plane separates");
+    assert_valid(&world, body, 0);
+    assert_eq!(world.face(disk).loops().count(), 1);
+    assert_eq!(world.face(top).loops().count(), 2);
+    let lanes: Vec<Direction> = world.edge(ring).lanes().map(|l| l.direction()).collect();
+    assert_eq!(lanes, vec![Direction::Along, Direction::Against]);
+    assert_eq!(world.edge(ring).lanes().next().map(|l| l.face().id()), Some(disk));
+}
+
+#[test]
+fn a_winding_ring_on_a_whole_torus_leaves_one_band() {
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let face = world.add_face(
+        shell,
+        Surface::Torus(Torus::new(frame, 3.0, 1.0)),
+        Facing::Outward,
+        name(2),
+        None,
+        vec![],
+    );
+    let meridian_frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let meridian = world.add_edge(
+        Curve::Circle(Circle::new(meridian_frame, 1.0)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: meridian,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0))),
+        }],
+    };
+    assert_eq!(world.cut_ring(face, spec, &[]), None);
+    assert_eq!(world.face(face).loops().count(), 2);
+    assert_valid(&world, body, 1);
+}
+
+#[test]
+fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let ring = ring_on_top(&mut world);
+    let hole = world.add_vertex(Vec3::new(0.3, 0.5, 1.0), None, None);
+    world.split_edge(ring, std::f64::consts::PI, hole);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Against,
+            pcurve: pcurve(),
+        }],
+    };
+    assert_eq!(world.cut_ring(top, spec, &[]).map(|_| ()), Some(()));
+    let rim = world
+        .body(body)
+        .vertices()
+        .find(|v| v.point() == corner(4))
+        .expect("a corner")
+        .id();
+    let line = Curve::Line(Line::new(
+        corner(4),
+        Vec3::new(0.3, -0.5, 0.0).normalized().expect("not zero"),
+    ));
+    let length = corner(4).dist(Vec3::new(0.3, 0.5, 1.0));
+    let bridge = world.add_edge(line, 0.0, length, Some(rim), Some(hole), None, None);
+    // The ring ran clockwise into the top (against its curve), so the outside of the disk is the top's side.
+    let outer = world.face(top).loops().map(|l| l.id()).collect::<Vec<_>>();
+    let at_start = lane_from(&world, top, corner(4));
+    let at_end = world
+        .face(top)
+        .lanes()
+        .find(|l| l.edge().id() == ring)
+        .expect("the hole")
+        .id();
+    world.join_loops(
+        top,
+        at_start,
+        at_end,
+        vec![LaneSpec {
+            edge: bridge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }],
+    );
+    assert_eq!(outer.len(), 2);
+    assert_eq!(world.face(top).loops().count(), 1);
+    assert_eq!(
+        world.face(top).lanes().count(),
+        7,
+        "four sides, the hole and the slit twice"
+    );
+    let sides: Vec<FaceId> = world.edge(bridge).lanes().map(|l| l.face().id()).collect();
+    assert_eq!(sides, vec![top, top]);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let shell = world.body(body).outer_shell().expect("a shell");
+    assert_eq!(shell.genus(), Ok(0));
+}
+
+#[test]
+fn two_cubes_merged_along_a_common_face_become_one_closed_shell() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::X);
+    let face_at = |world: &World, body: BodyId, x: f64| {
+        world
+            .body(body)
+            .faces()
+            .find(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().x == x)))
+            .expect("a face at that x")
+            .id()
+    };
+    let (fa, fb) = (face_at(&world, a, 1.0), face_at(&world, b, 1.0));
+    world.remove_face(fa);
+    world.remove_face(fb);
+    let vertices_at = |world: &World, body: BodyId| -> Vec<VertexId> {
+        let mut v: Vec<(Vec3, VertexId)> = world
+            .body(body)
+            .vertices()
+            .filter(|v| v.point().x == 1.0)
+            .map(|v| (v.point(), v.id()))
+            .collect();
+        v.sort_by(|p, q| p.0.total_cmp(&q.0));
+        v.into_iter().map(|(_, id)| id).collect()
+    };
+    let (va, vb) = (vertices_at(&world, a), vertices_at(&world, b));
+    let edges_at = |world: &World, body: BodyId| -> Vec<EdgeId> {
+        let mut e: Vec<(Vec3, Vec3, EdgeId)> = world
+            .body(body)
+            .edges()
+            .filter(|e| e.vertices().all(|v| v.point().x == 1.0))
+            .map(|e| (e.curve().eval(e.t0()), e.curve().eval(e.t1()), e.id()))
+            .collect();
+        e.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+        e.into_iter().map(|(_, _, id)| id).collect()
+    };
+    let (ea, eb) = (edges_at(&world, a), edges_at(&world, b));
+    assert_eq!((va.len(), ea.len()), (4, 4));
+    for (&keep, &remove) in va.iter().zip(&vb) {
+        world.merge_vertices(keep, remove, LINEAR_RESOLUTION);
+    }
+    for (&keep, &remove) in ea.iter().zip(&eb) {
+        world.merge_edges(keep, remove, false, Vec::new(), LINEAR_RESOLUTION);
+    }
+    let shell = world.body(a).outer_shell().expect("a shell").id();
+    let faces: Vec<FaceId> = world.body(b).faces().map(|f| f.id()).collect();
+    for face in faces {
+        world.move_face(face, shell);
+    }
+    world.remove_body(b);
+    assert_eq!(world.regroup_shells(a), vec![shell]);
+    assert_valid(&world, a, 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (10, 20, 12)
+    );
+}
+
+#[test]
+fn merging_edges_with_different_ends_or_three_lanes_is_a_bug() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::X);
+    let edges: Vec<EdgeId> = world.body(a).edges().map(|e| e.id()).collect();
+    let mut other = world.clone();
+    let payload = Bug::guard(move || other.merge_edges(edges[0], edges[1], false, Vec::new(), LINEAR_RESOLUTION))
+        .expect_err("different ends");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    // The edge of a along y at x = 1, z = 0 and the edge of b along y at its x = 0: both have two lanes.
+    let along_y = |world: &World, body: BodyId| {
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.vertices().all(|v| v.point().x == 1.0 && v.point().z == 0.0))
+            .expect("the edge")
+            .id()
+    };
+    let (ea, eb) = (along_y(&world, a), along_y(&world, b));
+    let ends = |world: &World, e: EdgeId| {
+        let e = world.edge(e);
+        (e.start().expect("a vertex").id(), e.end().expect("a vertex").id())
+    };
+    let ((sa, ta), (sb, tb)) = (ends(&world, ea), ends(&world, eb));
+    world.merge_vertices(sa, sb, LINEAR_RESOLUTION);
+    world.merge_vertices(ta, tb, LINEAR_RESOLUTION);
+    let payload =
+        Bug::guard(move || world.merge_edges(ea, eb, false, Vec::new(), LINEAR_RESOLUTION)).expect_err("four lanes");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
 }

@@ -9,7 +9,8 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 Implementiert ist der erste durchgehende Weg:
 
 - **Sketch:** Punkte, Linien, Kreise und Bögen in einer Ebene, jeder Sketch mit seinem Ursprung als festem Punkt, geometrische und bemaßende Constraints, ein deterministischer Solver, Trimmen und Teilen, Regionen und Profile.
-- **Extrude:** Regionen eines Sketches zu einem neuen Body extrudieren, mit Vorschau beim Ändern der Parameter.
+- **Extrude:** Regionen eines Sketches zu einem neuen Body extrudieren oder mit den Bodies eines Scope vereinigen (`Add`), von ihnen abziehen (`Remove`) oder mit ihnen schneiden (`Intersect`), mit Vorschau beim Ändern der Parameter.
+- **Boolean:** Vereinigung, Differenz und Schnitt von Solids nach dem Ablauf der Architektur (Kandidaten, Ereignisse, Schnittkurven, Gruppen, Einprägen, Klassifizieren, Zusammenbauen), mit aufliegenden Flächen, Hohlräumen und mehreren Werkzeugen. Schnitte von Flächen in geschlossener Form: zwei Ebenen, gerade Flächen (Ebene, Zylinder, Extrusion) mit gleicher Richtung und eine Ebene senkrecht zur Richtung eines Zylinders oder einer Extrusion. Alle übrigen Paare (z. B. zwei Zylinder mit gekreuzten Achsen oder eine schräg geschnittene Zylinderfläche) brauchen verfolgte Schnittkurven und scheitern mit `IntersectionFailed.Unsupported`.
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus und Extrusionsfläche; Linie, Kreis und Ellipse.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
@@ -24,7 +25,7 @@ Implementiert ist der erste durchgehende Weg:
 
 - **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
 
-Noch nicht implementiert sind unter anderem Booleans (Extrude, das Material hinzufügt oder entfernt), Verrundungen, NURBS und die Face-Algorithmen. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
+Noch nicht implementiert sind unter anderem das Verfolgen von Schnittkurven ohne geschlossene Form, das Feature Boolean, Verrundungen und NURBS. Die UI kennt Fillet schon; der Kernel lehnt es mit `Unsupported` ab.
 
 ## Aufbau
 
@@ -44,7 +45,7 @@ doc/planned-architecture Architektur-Doku (Deutsch)
 tools/serve.py          rendert die Markdown-Doku als HTML
 ```
 
-Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Part-Tests `testing`.
+Die Schichten des Kernels von oben nach unten: `features`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Part-Tests `testing`.
 
 Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter einem lokalen HTTP-Server (`pm-server`). Die UI spricht mit beiden dasselbe Protokoll.
 

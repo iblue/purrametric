@@ -13,8 +13,8 @@ use pm_geometry::{AnalyticSurface, CurveEval, ExtrusionSurface, Surface, Surface
 use pm_numerics::{Box2, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
-use crate::PROJECTION_TARGET;
 use crate::curve_distance::distance_samples;
+use crate::{DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
@@ -28,6 +28,46 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Torus(s) => project_analytic(s, point, uv),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::max_distance`]: at [`DISTANCE_SAMPLES`]² start values per span area of
+/// `uv` (the ends of the spans included), those for which `inside` holds, the distance of the point from `other` over
+/// `other_uv`; the largest, or the first beyond `tol`.
+///
+/// Deviation: without refining a local maximum between the start values. Every pair whose largest distance the
+/// boolean asks for (planes, coaxial cylinders, extrusions of the same profile) has a distance that is constant or
+/// varies linearly between the start values; the refinement joins with surfaces whose distance curves within a span.
+pub(crate) fn max_distance(
+    surface: &Surface,
+    other: &Surface,
+    uv: Box2,
+    other_uv: Box2,
+    inside: impl Fn(Vec2) -> bool,
+    tol: f64,
+) -> DistanceCheck {
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    assert!(
+        uv.is_finite() && !uv.is_empty(),
+        "the largest distance needs a finite range, got {uv:?}"
+    );
+    let (us, vs) = surface.spans(uv);
+    let (us, vs) = (distance_samples(&us), distance_samples(&vs));
+    let mut largest: f64 = 0.0;
+    for &u in &us {
+        for &v in &vs {
+            let at = Vec2::new(u, v);
+            if !inside(at) {
+                continue;
+            }
+            let p = surface.eval(u, v);
+            let (_, d) = project(other, p, other_uv);
+            if d > tol {
+                return DistanceCheck::Exceeds(p, d);
+            }
+            largest = largest.max(d);
+        }
+    }
+    DistanceCheck::Within(largest)
 }
 
 /// The best parameter on one side of the rim, a line or a circle along which the distance has a single minimum per

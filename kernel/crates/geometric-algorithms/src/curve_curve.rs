@@ -23,7 +23,7 @@ use pm_geometry::{
 };
 use pm_numerics::{MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
 
-use crate::curve_distance::{max_distance_between, project, samples, separation, separation_slope};
+use crate::curve_distance::{is_longer_than, max_distance_between, project, samples, separation, separation_slope};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, IntersectionError,
     PROJECTION_TARGET,
@@ -31,7 +31,7 @@ use crate::{
 
 /// Factor by which the step grows while the contact at a point is probed: doubling reaches the distance of the
 /// probe from a step of one tolerance in about log₂(length / tolerance) steps and overshoots it at most twofold.
-const PROBE_GROWTH: f64 = 2.0;
+pub(crate) const PROBE_GROWTH: f64 = 2.0;
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve`]. Every unordered pair once, the earlier variant first.
 pub(crate) fn intersect_curve(
@@ -174,13 +174,19 @@ impl Pair<'_> {
     }
 
     /// The overlap of `a` over [ta, tb] with `b`, if the curves lie within the tolerance of each other there in both
-    /// directions and the section is longer than the tolerance.
+    /// directions and the section is longer than the tolerance; the parameters of `b` at the ends by projection.
     fn overlap(&self, ta: f64, tb: f64) -> Option<CurveOverlap> {
-        if tb <= ta || self.a.eval(ta).dist(self.a.eval(tb)) <= self.tol {
-            return None;
-        }
         let (sa, _) = project(self.b, self.a.eval(ta), self.s0, self.s1);
         let (sb, _) = project(self.b, self.a.eval(tb), self.s0, self.s1);
+        self.overlap_with(ta, tb, sa, sb)
+    }
+
+    /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which a projection cannot
+    /// tell where the section is a whole closed curve (both ends are the same point).
+    fn overlap_with(&self, ta: f64, tb: f64, sa: f64, sb: f64) -> Option<CurveOverlap> {
+        if tb <= ta || !is_longer_than(self.a, ta, tb, self.tol) {
+            return None;
+        }
         let (lo, hi) = (sa.min(sb), sa.max(sb));
         if hi <= lo {
             return None;
@@ -442,8 +448,11 @@ impl Pair<'_> {
                     if let Some(ts) = self.settle(middle, s) {
                         points.push(self.point(ts, Contact::Tangential));
                     }
-                } else if let Some(o) = self.overlap(lo, hi) {
-                    overlaps.push(o);
+                } else {
+                    let s_of = |t: f64| (t - TAU * k - phi0) * sign;
+                    if let Some(o) = self.overlap_with(lo, hi, s_of(lo), s_of(hi)) {
+                        overlaps.push(o);
+                    }
                 }
             }
             k += 1.0;
@@ -912,5 +921,17 @@ mod tests {
         ));
         let x = intersect(&a, &turned, (0.0, TAU), (0.0, TAU));
         assert_eq!(x.points.len(), 4, "{x:?}");
+    }
+
+    #[test]
+    fn two_whole_equal_circles_overlap_over_their_whole_range() {
+        let a = circle(1.0, 2.0, 1.5);
+        let x = intersect(&a, &a, (0.0, TAU), (0.0, TAU));
+        assert!(x.points.is_empty(), "{x:?}");
+        assert_eq!(x.overlaps.len(), 1);
+        let o = x.overlaps[0];
+        assert_eq!((o.t0, o.t1), (0.0, TAU));
+        assert!(o.s0.abs() < 1e-12 && (o.s1 - TAU).abs() < 1e-12);
+        assert!(o.same_direction);
     }
 }

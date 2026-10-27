@@ -1,0 +1,490 @@
+//! Face algorithms: intersections and classification that take the topology into account. Whether a point lies in a
+//! face, a point sure to lie inside a face, the opening of an edge, where a curve meets the boundary of a face, the
+//! intersections of vertices and edges with edges and faces, which pieces of the intersection of two surfaces lie in
+//! both faces, and whether a point lies in a body. The layer knows the oriented geometry and everything below; it uses
+//! the geometric algorithms for the untrimmed intersections and trims their results with the loops of the faces.
+//!
+//! The algorithms are extensions of the handles of the topology ([`FaceAlgorithmsFaceRef`],
+//! [`FaceAlgorithmsVertexRef`], [`FaceAlgorithmsEdgeRef`], [`FaceAlgorithmsBodyRef`], exported in the [`prelude`]),
+//! e.g. `world.face(f).classify(uv)`. Tolerances come from the objects (`tol` of edges and vertices) or as parameters;
+//! what the algorithms decide they do not remember.
+//!
+//! **Every place has one source.** The questions of low dimension (a vertex on an edge or a face, an edge against an
+//! edge or a face) deliver only what lies in the interior of both objects: a hit at the end of an edge or on the
+//! boundary of a face belongs to the question of lower dimension, which asks with at least the same tolerance and
+//! therefore finds it.
+//!
+//! Deviation: the algorithms read a face through an interface ([`FaceSource`] inside the crate) so that each exists
+//! once, but are offered for created faces only, and for the loops planned for a created face
+//! ([`FaceAlgorithmsFaceRef::classify_against`]). The same methods on a planned face (`FaceSpecRef`) join with the
+//! blend, the first operation that classifies faces before it creates them.
+
+mod body;
+mod classify;
+mod convexity;
+mod crossings;
+mod face_face;
+mod lower;
+mod source;
+
+#[cfg(test)]
+mod tests;
+
+pub use body::FaceIndex;
+
+use pm_geometric_algorithms::{
+    BranchEnds, Contact, CurveIntersection, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation,
+};
+use pm_geometry::{Curve, PCurve};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
+
+use crate::source::Against;
+
+/// Fraction of the parameter range of the lane by which the reference point of the point-in-face test moves when its
+/// path is degenerate (through a vertex, touching or along a lane).
+///
+/// A tenth leaves an isolated degeneracy surely and stays far from the ends of the lane. Depends on nothing else.
+pub const CLASSIFY_RETRY_FRACTION: f64 = 0.1;
+
+/// Most moves of the reference point of the point-in-face test.
+///
+/// Twice to each side, together at most two tenths from the middle, so still on the lane. More degeneracies on one
+/// lane violate the minimum size.
+pub const CLASSIFY_MAX_RETRIES: usize = 4;
+
+/// The tolerance in the parameter plane with which the path of the point-in-face test meets the lanes: the linear
+/// resolution, taken as if (u, v) were millimetres.
+///
+/// It decides only whether a crossing is clean; a path that passes within it of a vertex, touches a lane or runs
+/// along one is retried from another reference point, so its unit does not change a result. Depends on the linear
+/// resolution.
+pub const UV_CROSSING_TOL: f64 = LINEAR_RESOLUTION;
+
+/// Where a point lies relative to a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Containment {
+    /// In the interior.
+    Inside,
+    /// Outside.
+    Outside,
+    /// On the boundary within the tolerance of the edge: the place of the lane and the parameter there.
+    Boundary(LanePos, f64),
+}
+
+/// Where a point lies relative to a solid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Containment3 {
+    /// In the material.
+    Inside,
+    /// Outside the material.
+    Outside,
+    /// On the boundary within the tolerance, at this place of this face.
+    OnFace(FaceId, Vec2),
+}
+
+/// The opening of an edge between its two faces at a parameter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Convexity {
+    /// The faces bend outwards; the angle between their normals, 0 < angle ≤ π.
+    Convex(f64),
+    /// The faces bend inwards (a hollow edge); the angle between their normals.
+    Concave(f64),
+    /// The edge is stored as smooth, or the normals agree within the angular resolution.
+    Smooth,
+}
+
+/// A lane of a face that a curve meets: where it meets it in the parameter of the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaneSpan {
+    /// The place of the lane.
+    pub lane: LanePos,
+    /// The parameter of the edge where the curve meets the lane.
+    pub lane_t0: f64,
+    /// Where it leaves it; equal to `lane_t0` for a hit in a point.
+    pub lane_t1: f64,
+}
+
+/// How a curve passes the boundary of a face at a crossing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Transition {
+    /// From outside into the face.
+    Entering,
+    /// Out of the face.
+    Leaving,
+    /// Without changing the side: touching, or along the boundary and back.
+    Touching,
+}
+
+/// A place where a curve meets the boundary of a face or lies on it for a while.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crossing {
+    /// The parameter of the curve where the place begins.
+    pub t0: f64,
+    /// Where it ends: equal to `t0` for a hit in a point, larger where the curve lies on the boundary in between.
+    pub t1: f64,
+    /// The lanes met, in the order along the curve: one in the interior of a lane, two at a vertex, a chain where the
+    /// curve runs along the boundary across a vertex.
+    pub lanes: Vec<LaneSpan>,
+    /// From the side before `t0` to the side after `t1`.
+    pub kind: Transition,
+}
+
+/// A point where an edge pierces or touches a face, in the interior of both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeFacePoint {
+    /// The parameter of the edge.
+    pub t: f64,
+    /// The parameters on the surface of the face.
+    pub uv: Vec2,
+    /// The point.
+    pub position: Vec3,
+    /// Transversal: the edge pierces the face; tangential: it touches it.
+    pub contact: Contact,
+}
+
+/// A piece of an edge that lies on the surface of a face and in the face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeFaceSection {
+    /// The start on the edge.
+    pub t0: f64,
+    /// The end on the edge.
+    pub t1: f64,
+    /// The curve of the edge on the surface of the face, in the parameter of the curve.
+    pub pcurve: PCurve,
+    /// The largest distance of the edge from the surface in the section.
+    pub deviation: f64,
+    /// The lane of the face on whose edge the section lies; empty in the interior of the face.
+    pub along: Option<LanePos>,
+}
+
+/// The intersection of an edge with a face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EdgeFaceIntersection {
+    /// The points in the interior of edge and face, ascending by t.
+    pub points: Vec<EdgeFacePoint>,
+    /// The pieces of the edge on the surface and in the face, ascending by t0.
+    pub sections: Vec<EdgeFaceSection>,
+}
+
+/// A piece of an intersection curve of two faces that lies in both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FacePiece {
+    /// The curve.
+    pub curve: Curve,
+    /// On the surface of the first face (self), in the parameter of `curve`.
+    pub pcurve_a: PCurve,
+    /// On the surface of the second face.
+    pub pcurve_b: PCurve,
+    /// The start.
+    pub t0: f64,
+    /// The end.
+    pub t1: f64,
+    /// The points at its ends, indices into [`FaceIntersection::points`].
+    pub ends: BranchEnds,
+    /// Whether the faces cross or touch along it.
+    pub contact: Contact,
+    /// The largest deviation of the three curves.
+    pub deviation: f64,
+    /// The index of the known branch the piece is, empty for a computed one.
+    ///
+    /// Addition: whoever passed the known branches already has them (in the boolean they are sections of edges that
+    /// are or become edges), and must not turn them into edges a second time.
+    pub known: Option<usize>,
+}
+
+/// The pieces of the intersection curves of two faces that lie in both, with their end points.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaceIntersection {
+    /// The pieces.
+    pub pieces: Vec<FacePiece>,
+    /// The points of the intersection of the surfaces; `hint` is set for those from `through`.
+    pub points: Vec<IntersectionPoint>,
+}
+
+/// The extension of [`FaceRef`].
+pub trait FaceAlgorithmsFaceRef {
+    /// Whether the point (u, v) of the surface lies in the face: `Boundary` if the point lies within the tolerance of
+    /// an edge of the face, measured in space (the nearest lane, on equal distances the first); otherwise the signed
+    /// crossings of the path from a reference point in the middle of the first lane to (u, v) with the lanes of every
+    /// loop, shifted by the periods where they can reach the path: 0 is inside, −1 outside. A path through a vertex,
+    /// touching or along a lane is retried from a reference point moved by [`CLASSIFY_RETRY_FRACTION`] of the lane.
+    /// Without loops every point is inside.
+    ///
+    /// # Errors
+    /// None; a sum other than 0 and −1 (an overlapping face, an open loop) or degenerate paths after
+    /// [`CLASSIFY_MAX_RETRIES`] moves are bugs ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// O(lanes × shifts by periods) intersections in the parameter plane, without allocation besides the results of
+    /// the intersections.
+    fn classify(self, uv: Vec2) -> Containment;
+
+    /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the
+    /// surface of this face with its facing, instead of its own loops. Used before a face is split: which loops fall
+    /// into which piece.
+    ///
+    /// # Preconditions
+    /// The edges of `loops` are created; every loop is a chain whose curves in the parameter plane are aligned.
+    ///
+    /// # Cost
+    /// As [`FaceAlgorithmsFaceRef::classify`].
+    fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment;
+
+    /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
+    /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
+    /// lane; without loops the middle of the range of the face.
+    ///
+    /// # Errors
+    /// None; a face that no such line meets inside is narrower than the minimum size, a bug
+    /// ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// Per line its intersections with the lanes and a classification per piece.
+    fn inner_point(self) -> Vec2;
+
+    /// The places in [t0, t1] where `curve`, whose curve on the surface of the face is `pcurve`, meets the boundary
+    /// of the face or lies on it for a while, ascending, with the transition: curve × curve in space against every
+    /// lane whose edge comes near, with the tolerance `tol` of the curve plus that of the edge; hits at a vertex and
+    /// hits along the boundary across a vertex joined; the sides decided by `classify` at the middles between the
+    /// places (the missing side at an end of the range counting as the other one).
+    ///
+    /// Deviation: takes the curve in space as well. The intersection is computed in space, and the geometry has no
+    /// curve on a surface to build it from `pcurve`; every caller has the curve.
+    ///
+    /// # Preconditions
+    /// `pcurve` describes `curve` on the surface over [t0, t1]; t0 ≤ t1; `tol` > 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if an intersection fails, or at a middle where `classify` finds a boundary
+    /// the intersections did not (two answers contradict each other, and the caller fails).
+    fn crossings(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Crossing>, IntersectionError>;
+
+    /// The pieces of the intersection curves of this face (a) and `other` (b) that lie in both: the intersection of
+    /// the surfaces within the ranges of both faces and the meet of their boxes, with the tolerance of the largest
+    /// edge of both faces, split at the points `through` and with the branches `known` taken over; every piece that is
+    /// not known kept if its middle lies inside both faces.
+    ///
+    /// # Preconditions
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsSurface::intersect`]: the ends of an open known branch are
+    /// indices into `through`.
+    ///
+    /// # Errors
+    /// The errors of the intersection of the surfaces; [`IntersectionError::NotConverged`] at the middle of a piece
+    /// that is no known branch but lies on the boundary of a face (an edge the questions of lower dimension did not
+    /// find on the other face, so that two answers contradict each other).
+    fn intersect(
+        self,
+        other: FaceRef<'_>,
+        through: &[Vec3],
+        known: &[IntersectionBranch],
+    ) -> Result<FaceIntersection, IntersectionError>;
+
+    /// Whether this face and `other` lie on each other in their common region: the largest distance of the surface of
+    /// this face from that of `other`, over the points inside this face whose projection lies inside `other`, within
+    /// the tolerance of the largest edge of both faces. `Same` if their normals point the same way at the first such
+    /// point, otherwise `Opposite`; empty if the distance exceeds the tolerance or the faces have no common point.
+    ///
+    /// # Errors
+    /// None yet; the result type leaves room for the largest distance on surfaces where it needs a solver.
+    fn coincidence(self, other: FaceRef<'_>) -> Result<Option<Orientation>, IntersectionError>;
+}
+
+/// The extension of [`VertexRef`].
+pub trait FaceAlgorithmsVertexRef {
+    /// The parameter of the point of `edge` nearest to the vertex, if it lies at most the sum of the tolerances of
+    /// vertex and edge away and in the interior of the edge: not within the tolerances of the vertex and an end vertex
+    /// of the edge from that end (the comparison of the vertices finds that place).
+    fn on_edge(self, edge: EdgeRef<'_>) -> Option<f64>;
+
+    /// The parameters of the point of the surface of `face` nearest to the vertex (over the range of the face), if it
+    /// lies at most the tolerance of the vertex plus the linear resolution away and inside the face.
+    fn on_face(self, face: FaceRef<'_>) -> Option<Vec2>;
+}
+
+/// The extension of [`EdgeRef`].
+pub trait FaceAlgorithmsEdgeRef {
+    /// The opening of the edge at t: `Smooth` if it is stored as smooth or the normals of its faces agree within the
+    /// angular resolution; otherwise `Convex` if the direction into the first face points against the normal of the
+    /// second, `Concave` if it points with it, with the angle between the normals.
+    ///
+    /// # Preconditions
+    /// The edge has two lanes in different faces.
+    fn convexity(self, t: f64) -> Convexity;
+
+    /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
+    /// fall away (the vertex questions find them); sections stay whole, also where they end at a vertex.
+    ///
+    /// # Errors
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_curve`].
+    fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError>;
+
+    /// The curve of the edge against the surface of `face` over its range, with the tolerance of the edge plus the
+    /// linear resolution, trimmed with the face: points kept inside the face and away from the ends of the edge;
+    /// sections split at their crossings with the boundary, the pieces along a lane marked with it, the pieces between
+    /// kept where they lie inside.
+    ///
+    /// # Errors
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] and
+    /// [`FaceAlgorithmsFaceRef::crossings`].
+    fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError>;
+}
+
+/// The extension of [`BodyRef`].
+pub trait FaceAlgorithmsBodyRef {
+    /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
+    /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
+    /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
+    /// two equally near hits make the face degenerate, and the next is tried. `index`: built before over the faces of
+    /// the body; empty, then the method builds it.
+    ///
+    /// # Preconditions
+    /// The body is a solid.
+    ///
+    /// # Errors
+    /// None; if every face is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// An inner point and the intersections of the segment with the faces its box meets, per face tried; usually
+    /// one.
+    fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
+}
+
+/// The extension of [`ShellRef`].
+pub trait FaceAlgorithmsShellRef {
+    /// True if the normals of the closed shell point out of the region it encloses (the outer shell of a solid), false
+    /// if they point into it (a cavity): the first hit of a segment from a point outside the box of the shell to the
+    /// inner point of one of its faces enters the region, and its normal points against the segment exactly for an
+    /// outward shell. Faces are tried as for [`FaceAlgorithmsBodyRef::classify`]. `index`: built before over the faces
+    /// of the shell; empty, then the method builds it.
+    ///
+    /// Deviation: the documentation decides the orientation of a shell by its volume with sign from the analysis. Only
+    /// the sign is needed, and the integral over every face costs a triangulation and a quadrature per face; one
+    /// segment against the faces its box meets costs an inner point and a few intersections.
+    ///
+    /// # Preconditions
+    /// The shell is closed and has faces.
+    ///
+    /// # Errors
+    /// None; if every segment is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// As [`FaceAlgorithmsBodyRef::classify`] over the faces of the shell, usually one segment.
+    fn points_outward(self, index: Option<&FaceIndex>) -> bool;
+
+    /// Whether `p` lies in the region the shell encloses, as [`FaceAlgorithmsBodyRef::classify`] does for a solid:
+    /// e.g. in which outer shell a cavity lies.
+    ///
+    /// # Preconditions
+    /// The shell is closed and points outwards.
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsBodyRef::classify`].
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsBodyRef::classify`].
+    fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
+}
+
+impl FaceAlgorithmsShellRef for ShellRef<'_> {
+    fn points_outward(self, index: Option<&FaceIndex>) -> bool {
+        match index {
+            Some(index) => body::points_outward(self, index),
+            None => body::points_outward(self, &FaceIndex::of_shell(self)),
+        }
+    }
+
+    fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
+        let owner = self.body().name();
+        match index {
+            Some(index) => body::classify_faces(self.world(), p, index, owner),
+            None => body::classify_faces(self.world(), p, &FaceIndex::of_shell(self), owner),
+        }
+    }
+}
+
+impl FaceAlgorithmsFaceRef for FaceRef<'_> {
+    fn classify(self, uv: Vec2) -> Containment {
+        classify::classify(self, uv)
+    }
+
+    fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment {
+        classify::classify(Against::new(self, loops), uv)
+    }
+
+    fn inner_point(self) -> Vec2 {
+        classify::inner_point(self)
+    }
+
+    fn crossings(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Crossing>, IntersectionError> {
+        crossings::crossings(self, curve, pcurve, t0, t1, tol)
+    }
+
+    fn intersect(
+        self,
+        other: FaceRef<'_>,
+        through: &[Vec3],
+        known: &[IntersectionBranch],
+    ) -> Result<FaceIntersection, IntersectionError> {
+        face_face::intersect(self, other, through, known)
+    }
+
+    fn coincidence(self, other: FaceRef<'_>) -> Result<Option<Orientation>, IntersectionError> {
+        face_face::coincidence(self, other)
+    }
+}
+
+impl FaceAlgorithmsVertexRef for VertexRef<'_> {
+    fn on_edge(self, edge: EdgeRef<'_>) -> Option<f64> {
+        lower::on_edge(self, edge)
+    }
+
+    fn on_face(self, face: FaceRef<'_>) -> Option<Vec2> {
+        lower::on_face(self, face)
+    }
+}
+
+impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
+    fn convexity(self, t: f64) -> Convexity {
+        convexity::convexity(self, t)
+    }
+
+    fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
+        lower::intersect_edge(self, other)
+    }
+
+    fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
+        lower::intersect_face(self, face)
+    }
+}
+
+impl FaceAlgorithmsBodyRef for BodyRef<'_> {
+    fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
+        match index {
+            Some(index) => body::classify(self, p, index),
+            None => body::classify(self, p, &FaceIndex::new(self)),
+        }
+    }
+}
+
+/// The extensions of this layer, to import with `use pm_face_algorithms::prelude::*`.
+pub mod prelude {
+    pub use crate::{
+        FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, FaceAlgorithmsShellRef,
+        FaceAlgorithmsVertexRef,
+    };
+}

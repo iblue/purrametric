@@ -110,6 +110,21 @@ impl Box2 {
         self.min.x <= other.max.x && other.min.x <= self.max.x && self.min.y <= other.max.y && other.min.y <= self.max.y
     }
 
+    /// The range of t in which the line `origin` + t · `direction` lies in the box, as [`Box3::clip_line`].
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn clip_line(&self, origin: Vec2, direction: Vec2) -> Option<(f64, f64)> {
+        clip_slabs((0..2).map(|axis| {
+            (
+                origin.component(axis),
+                direction.component(axis),
+                self.min.component(axis),
+                self.max.component(axis),
+            )
+        }))
+    }
+
     /// The box grown by `d` in every direction. The empty box stays empty.
     ///
     /// # Preconditions
@@ -254,39 +269,31 @@ impl Box3 {
             && other.min.z <= self.max.z
     }
 
-    /// True if the segment from `a` to `b` shares at least one point with the box (slab test on the parameter range
-    /// [0, 1] of the segment).
+    /// True if the segment from `a` to `b` shares at least one point with the box: [`Box3::clip_line`] of the line
+    /// through both met with the parameter range [0, 1] of the segment.
     ///
     /// # Cost
     /// O(1), no allocation.
     pub fn intersects_segment(&self, a: Vec3, b: Vec3) -> bool {
-        let d = b - a;
-        let mut t0: f64 = 0.0;
-        let mut t1: f64 = 1.0;
-        for axis in 0..3 {
-            let (o, dir, lo, hi) = (
-                a.component(axis),
-                d.component(axis),
+        self.clip_line(a, b - a)
+            .is_some_and(|(t0, t1)| t0.max(0.0) <= t1.min(1.0))
+    }
+
+    /// The range of t in which the line `origin` + t · `direction` lies in the box (its boundary included), by the
+    /// slab test; empty if it misses the box. Unbounded at an end if the box is unbounded in that direction, and on
+    /// both ends for a zero direction whose origin lies in the box.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn clip_line(&self, origin: Vec3, direction: Vec3) -> Option<(f64, f64)> {
+        clip_slabs((0..3).map(|axis| {
+            (
+                origin.component(axis),
+                direction.component(axis),
                 self.min.component(axis),
                 self.max.component(axis),
-            );
-            if dir == 0.0 {
-                if o < lo || o > hi {
-                    return false;
-                }
-                continue;
-            }
-            let (mut near, mut far) = ((lo - o) / dir, (hi - o) / dir);
-            if near > far {
-                std::mem::swap(&mut near, &mut far);
-            }
-            t0 = t0.max(near);
-            t1 = t1.min(far);
-            if t0 > t1 {
-                return false;
-            }
-        }
-        true
+            )
+        }))
     }
 
     /// The box grown by `d` in every direction. The empty box stays empty.
@@ -300,6 +307,42 @@ impl Box3 {
             min: self.min - e,
             max: self.max + e,
         }
+    }
+
+    /// The box both boxes share, empty if they do not meet.
+    pub fn intersection(&self, other: &Box3) -> Box3 {
+        let b = Box3 {
+            min: Vec3::new(
+                self.min.x.max(other.min.x),
+                self.min.y.max(other.min.y),
+                self.min.z.max(other.min.z),
+            ),
+            max: Vec3::new(
+                self.max.x.min(other.max.x),
+                self.max.y.min(other.max.y),
+                self.max.z.min(other.max.z),
+            ),
+        };
+        if b.min.x > b.max.x || b.min.y > b.max.y || b.min.z > b.max.z {
+            Box3::empty()
+        } else {
+            b
+        }
+    }
+
+    /// The distance of `p` from the box: 0 inside or on it, otherwise to the nearest point of the box.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn distance_to(&self, p: Vec3) -> f64 {
+        assert!(!self.is_empty(), "the empty box has no distance");
+        let gap = |lo: f64, x: f64, hi: f64| (lo - x).max(x - hi).max(0.0);
+        Vec3::new(
+            gap(self.min.x, p.x, self.max.x),
+            gap(self.min.y, p.y, self.max.y),
+            gap(self.min.z, p.z, self.max.z),
+        )
+        .length()
     }
 
     /// The length of the space diagonal, a measure of size. 0 for the empty box.
@@ -318,6 +361,31 @@ impl Box3 {
         assert!(!self.is_empty(), "the empty box has no centre");
         (self.min + self.max) * 0.5
     }
+}
+
+/// The slab test of a line against a box, per axis (origin, direction, lo, hi): the range of the parameter in which
+/// the line lies between lo and hi on every axis, empty if there is none. An axis along which the line does not move
+/// keeps the whole range if the origin lies between its bounds, otherwise nothing.
+fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
+    for (o, dir, lo, hi) in axes {
+        if dir == 0.0 {
+            if o < lo || o > hi {
+                return None;
+            }
+            continue;
+        }
+        let (mut near, mut far) = ((lo - o) / dir, (hi - o) / dir);
+        if near > far {
+            std::mem::swap(&mut near, &mut far);
+        }
+        t0 = t0.max(near);
+        t1 = t1.min(far);
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some((t0, t1))
 }
 
 #[cfg(test)]
@@ -474,5 +542,47 @@ mod tests {
     #[should_panic(expected = "min <= max")]
     fn inverted_box_is_a_bug() {
         Box3::new(Vec3::X, Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_line_is_clipped_to_the_slabs_of_a_box() {
+        let b = Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
+        assert_eq!(b.clip_line(Vec3::new(-1.0, 0.5, 0.5), Vec3::X), Some((1.0, 3.0)));
+        assert_eq!(b.clip_line(Vec3::new(-1.0, 0.5, 0.5), -Vec3::X), Some((-3.0, -1.0)));
+        assert_eq!(b.clip_line(Vec3::new(-1.0, 2.0, 0.5), Vec3::X), None);
+        assert_eq!(
+            b.clip_line(Vec3::new(1.0, 0.5, 0.5), Vec3::ZERO),
+            Some((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        let wide = Box3::new(
+            Vec3::new(f64::NEG_INFINITY, 0.0, 0.0),
+            Vec3::new(f64::INFINITY, 1.0, 1.0),
+        );
+        assert_eq!(
+            wide.clip_line(Vec3::new(0.0, 0.5, 0.5), Vec3::X),
+            Some((f64::NEG_INFINITY, f64::INFINITY))
+        );
+        let square = unit2();
+        assert_eq!(
+            square.clip_line(Vec2::new(0.5, -1.0), Vec2::new(0.0, 2.0)),
+            Some((0.5, 1.0))
+        );
+        assert_eq!(square.clip_line(Vec2::new(2.0, -1.0), Vec2::new(0.0, 2.0)), None);
+    }
+
+    #[test]
+    fn boxes_meet_in_a_box_and_measure_the_distance_of_a_point() {
+        let a = Box3::new(Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+        let b = Box3::new(Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 3.0, 3.0));
+        assert_eq!(
+            a.intersection(&b),
+            Box3::new(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0))
+        );
+        assert!(
+            a.intersection(&Box3::new(Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 1.0, 1.0)))
+                .is_empty()
+        );
+        assert_eq!(a.distance_to(Vec3::new(1.0, 1.0, 1.0)), 0.0);
+        assert_eq!(a.distance_to(Vec3::new(5.0, 1.0, 6.0)), 5.0);
     }
 }

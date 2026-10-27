@@ -19,9 +19,10 @@ use pm_features::{
     BugReport, CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, ParameterError,
     ReferenceError, ReorderError,
 };
+use pm_geometric_algorithms::IntersectionError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{ProfileError, SweepError};
+use pm_operations::{BooleanError, ProfileError, SweepError};
 use pm_protocol::ErrorView;
 use pm_protocol::error::RequestError;
 use pm_sketch::SketchError;
@@ -128,6 +129,21 @@ impl Coded for ParameterError {
             ParameterError::SilhouetteUnsupported { face } => {
                 data.segment("SilhouetteUnsupported").objects([face]);
             }
+            ParameterError::EmptyScope => {
+                data.segment("EmptyScope");
+            }
+            ParameterError::NotSolid { body } => {
+                data.segment("NotSolid").objects([body]);
+            }
+            ParameterError::NoContact(regions) => {
+                data.segment("NoContact").objects(regions);
+            }
+            ParameterError::NothingRemoved => {
+                data.segment("NothingRemoved");
+            }
+            ParameterError::NoOverlap(bodies) => {
+                data.segment("NoOverlap").objects(bodies);
+            }
         }
     }
 }
@@ -168,6 +184,10 @@ impl Coded for OperationFailure {
                 data.segment("Sweep");
                 error.describe(data);
             }
+            OperationError::Boolean(error) => {
+                data.segment("Boolean");
+                error.describe(data);
+            }
         }
         data.objects(&self.objects);
         data.position = self.position;
@@ -197,6 +217,37 @@ impl Coded for SweepError {
             // what it can into the objects of the failure.
             SweepError::Unnamed(_) => {
                 data.segment("Unnamed");
+            }
+        }
+    }
+}
+
+/// The objects and the place of a boolean come from the feature, which translates its IDs; here only the code and the
+/// numbers.
+impl Coded for BooleanError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            BooleanError::OpenOperand(_) => {
+                data.segment("OpenOperand");
+            }
+            BooleanError::ToleranceExceeded(_, needed) => {
+                data.segment("ToleranceExceeded").number(*needed);
+            }
+            BooleanError::BelowMinimumSize(..) => {
+                data.segment("BelowMinimumSize");
+            }
+            BooleanError::NotManifold(_) => {
+                data.segment("NotManifold");
+            }
+            BooleanError::Touching(..) => {
+                data.segment("Touching");
+            }
+            BooleanError::IntersectionFailed(_, why) => {
+                data.segment("IntersectionFailed");
+                data.segment(match why {
+                    IntersectionError::NotConverged(_) => "NotConverged",
+                    IntersectionError::Unsupported(_) => "Unsupported",
+                });
             }
         }
     }
@@ -312,6 +363,7 @@ fn bug_kind(kind: BugKind) -> &'static str {
         BugKind::Unnamed => "Unnamed",
         BugKind::DuplicateName => "DuplicateName",
         BugKind::ImpossibleFailure => "ImpossibleFailure",
+        BugKind::Inconsistent => "Inconsistent",
         BugKind::Unspecified => "Unspecified",
     }
 }

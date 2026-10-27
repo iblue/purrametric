@@ -277,11 +277,14 @@ enum EndFile {
     UpToVertex { vertex: ReferenceFile },
 }
 
-/// What happens to the bodies of an extrusion.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+/// What happens to the bodies of an extrusion; the others than a new body with the references of their scope.
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum OperationFile {
     NewBody,
+    Add(Vec<ReferenceFile>),
+    Remove(Vec<ReferenceFile>),
+    Intersect(Vec<ReferenceFile>),
 }
 
 /// The content of a sketch.
@@ -754,8 +757,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     ExtrudeExtent::Symmetric(length) => ExtentFile::Symmetric { length: *length },
                 },
                 flip: f.flip(),
-                operation: match f.operation() {
-                    ExtrudeOperation::NewBody => OperationFile::NewBody,
+                operation: {
+                    let mut scope = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect();
+                    match f.operation() {
+                        ExtrudeOperation::NewBody => OperationFile::NewBody,
+                        ExtrudeOperation::Add(refs) => OperationFile::Add(scope(refs)),
+                        ExtrudeOperation::Remove(refs) => OperationFile::Remove(scope(refs)),
+                        ExtrudeOperation::Intersect(refs) => OperationFile::Intersect(scope(refs)),
+                    }
                 },
             }
         }
@@ -1255,8 +1264,13 @@ impl NameReader<'_> {
                     },
                     ExtentFile::Symmetric { length } => ExtrudeExtent::Symmetric(*length),
                 };
+                let scope =
+                    |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
                 let operation = match operation {
                     OperationFile::NewBody => ExtrudeOperation::NewBody,
+                    OperationFile::Add(refs) => ExtrudeOperation::Add(scope(refs)?),
+                    OperationFile::Remove(refs) => ExtrudeOperation::Remove(scope(refs)?),
+                    OperationFile::Intersect(refs) => ExtrudeOperation::Intersect(scope(refs)?),
                 };
                 Feature::Extrude(ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, operation))
             }
