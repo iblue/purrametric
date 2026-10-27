@@ -38,7 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use pm_protocol::testing::{BodySnapshot, Snapshot, TestOutcome};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The extension of the part file of a test.
 pub const PART_EXTENSION: &str = ".part.json";
@@ -183,18 +183,19 @@ pub enum DiscoveryError {
     NoPart(PathBuf),
 }
 
-/// The file of expectations as written.
-#[derive(Deserialize)]
+/// The file of expectations as written: the one schema, read from the files and written for a proposal.
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TestFile {
     description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     fails: Option<FailsFile>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyFile>,
 }
 
 /// An expected failure as written.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct FailsFile {
     feature: String,
@@ -202,18 +203,27 @@ struct FailsFile {
 }
 
 /// The expectations of one body as written.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct BodyFile {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     shells: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     faces: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     edges: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     vertices: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     genus: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     face_names: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     area: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     centroid: Option<[f64; 3]>,
 }
 
@@ -356,45 +366,42 @@ impl PartTest {
 /// # Errors
 /// A text for the developer if the part aborts with a bug: a bug is never an expected outcome.
 pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<String, String> {
-    let text = |s: &str| serde_json::to_string(s).expect("a string serializes");
-    let mut out = format!(
-        "# Proposed from the result of the kernel: check every value against what the part should be.\n\
-         description = {}\n",
-        text(description)
-    );
-    match &snapshot.outcome {
-        TestOutcome::Built => {}
-        TestOutcome::FeatureFailed { name, error, .. } => {
-            out.push_str(&format!(
-                "\n[fails]\nfeature = {}\nerror = {}\n",
-                text(name),
-                text(error)
-            ));
-        }
+    let fails = match &snapshot.outcome {
+        TestOutcome::Built => None,
+        TestOutcome::FeatureFailed { name, error, .. } => Some(FailsFile {
+            feature: name.clone(),
+            error: error.clone(),
+        }),
         TestOutcome::Bug { name, kind, .. } => return Err(format!("{name} aborts with the bug {kind}")),
-    }
-    for b in &snapshot.bodies {
-        out.push_str(&format!(
-            "\n[[bodies]]\nname = {}\nshells = {}\nfaces = {}\nedges = {}\nvertices = {}\ngenus = {}\n",
-            text(&b.name),
-            b.shells,
-            b.faces,
-            b.edges,
-            b.vertices,
-            b.genus
-        ));
-        if b.solid {
-            let [x, y, z] = b.centroid;
-            out.push_str(&format!(
-                "volume = {:?}\narea = {:?}\ncentroid = [{x:?}, {y:?}, {z:?}]\n",
-                b.volume, b.area
-            ));
-        } else {
-            out.push_str(&format!("area = {:?}\n", b.area));
-        }
-    }
-    Ok(out)
+    };
+    let bodies = snapshot
+        .bodies
+        .iter()
+        .map(|b| BodyFile {
+            name: b.name.clone(),
+            shells: Some(b.shells),
+            faces: Some(b.faces),
+            edges: Some(b.edges),
+            vertices: Some(b.vertices),
+            genus: Some(b.genus),
+            face_names: None,
+            volume: b.solid.then_some(b.volume),
+            area: Some(b.area),
+            centroid: b.solid.then_some(b.centroid),
+        })
+        .collect();
+    let file = TestFile {
+        description: description.to_string(),
+        fails,
+        bodies,
+    };
+    let text = toml::to_string(&file).expect("a file of expectations holds only strings, numbers, arrays and tables");
+    Ok(format!("{PROPOSAL_COMMENT}\n{text}"))
 }
+
+/// The comment at the head of a proposed file of expectations.
+const PROPOSAL_COMMENT: &str =
+    "# Proposed from the result of the kernel: check every value against what the part should be.";
 
 /// Appends every file of expectations below `directory` to `files`, depth first, in the order of the names.
 fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), DiscoveryError> {
@@ -529,6 +536,11 @@ mod tests {
             counters: vec![],
         };
         let text = proposed_expectations("a \"box\"", &snapshot).expect("no bug");
+        assert!(text.starts_with(PROPOSAL_COMMENT), "{text}");
+        assert!(
+            text.contains("\n[fails]\n") && text.contains("\n[[bodies]]\n"),
+            "{text}"
+        );
         let read: TestFile = toml::from_str(&text).expect("valid TOML");
         assert_eq!(read.description, "a \"box\"");
         let list = read.expectations();
