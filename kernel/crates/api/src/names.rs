@@ -140,7 +140,7 @@ impl NameTable {
                 NameBody::Linked {
                     base,
                     link: LinkView {
-                        kind: link_kind(link.kind).to_string(),
+                        kind: link.kind.name().to_string(),
                         feature,
                         evidence,
                         rank: (!link.key.is_trusted()).then_some(link.key.rank),
@@ -172,21 +172,6 @@ impl NameTable {
             },
         }
     }
-}
-
-/// The identifier of a kind of link, which the UI translates.
-fn link_kind(kind: LinkKind) -> &'static str {
-    match kind {
-        LinkKind::Piece => "Piece",
-        LinkKind::Twin => "Twin",
-    }
-}
-
-/// The kind of link with this identifier (see [`link_kind`]).
-fn link_kind_named(name: &str) -> Option<LinkKind> {
-    [LinkKind::Piece, LinkKind::Twin]
-        .into_iter()
-        .find(|&k| link_kind(k) == name)
 }
 
 /// The stored value of a side.
@@ -252,7 +237,7 @@ impl WireNames<'_> {
             NameBody::Vertex { around } => Name::try_vertex(self.names(around)?)?,
             NameBody::Merged { parts } => Name::try_merged(self.names(parts)?)?,
             NameBody::Linked { base, link } => {
-                let kind = link_kind_named(&link.kind).ok_or_else(|| bad(format!("no link is a {}", link.kind)))?;
+                let kind = LinkKind::named(&link.kind).ok_or_else(|| bad(format!("no link is a {}", link.kind)))?;
                 let evidence = self.evidence(&link.evidence)?;
                 Name::linked(
                     self.name(*base)?,

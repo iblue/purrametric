@@ -968,6 +968,10 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     let json: serde_json::Value = serde_json::from_str(&crate::file::write_bug(&file)).expect("JSON");
     assert_eq!(json["format"], crate::file::BUG_FORMAT);
     assert_eq!(json["detail"], "index out of bounds");
+    assert_eq!(
+        json["kind"], "Unspecified",
+        "the identifier of the kind, as the format has always written it"
+    );
     assert_eq!(json["part"]["rollback"], 1);
     let part = crate::file::read_part(&json["part"].to_string()).expect("the part of a bug file opens");
     assert_eq!(part.features.len(), 2);

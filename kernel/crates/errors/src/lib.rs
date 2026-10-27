@@ -65,6 +65,26 @@ pub enum BugKind {
     Unspecified,
 }
 
+impl BugKind {
+    /// The identifier of the kind, as in the source, e.g. `"InvalidId"`: the last segment of the code the application
+    /// receives for a bug (`Internal.InvalidId`), and the kind in a reproduction file.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn name(self) -> &'static str {
+        match self {
+            BugKind::InvalidId => "InvalidId",
+            BugKind::LocalInvariant => "LocalInvariant",
+            BugKind::Check => "Check",
+            BugKind::Unnamed => "Unnamed",
+            BugKind::DuplicateName => "DuplicateName",
+            BugKind::ImpossibleFailure => "ImpossibleFailure",
+            BugKind::Inconsistent => "Inconsistent",
+            BugKind::Unspecified => "Unspecified",
+        }
+    }
+}
+
 /// What a bug carries from the place of the abort to the boundary.
 #[derive(Clone, Debug)]
 pub struct BugPayload {
@@ -150,6 +170,23 @@ mod tests {
     use pm_naming::Token;
 
     use super::*;
+
+    #[test]
+    fn the_name_of_a_kind_is_its_identifier_in_the_source() {
+        let kinds = [
+            BugKind::InvalidId,
+            BugKind::LocalInvariant,
+            BugKind::Check,
+            BugKind::Unnamed,
+            BugKind::DuplicateName,
+            BugKind::ImpossibleFailure,
+            BugKind::Inconsistent,
+            BugKind::Unspecified,
+        ];
+        for kind in kinds {
+            assert_eq!(kind.name(), format!("{kind:?}"));
+        }
+    }
 
     #[test]
     fn guard_returns_the_value() {

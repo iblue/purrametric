@@ -364,7 +364,7 @@ impl Coded for BugPayload {
 
 /// `Internal` and the kind of a bug, with the objects it names: the code of a bug, as a report or as caught.
 fn describe_bug(kind: BugKind, objects: &[Name], data: &mut ErrorData) {
-    data.segment("Internal").segment(bug_kind(kind)).objects(objects);
+    data.segment("Internal").segment(kind.name()).objects(objects);
 }
 
 impl Coded for ReorderError {
@@ -375,20 +375,6 @@ impl Coded for ReorderError {
                 data.segment("DependsOn").objects([feature]);
             }
         }
-    }
-}
-
-/// The identifier of a kind of bug.
-fn bug_kind(kind: BugKind) -> &'static str {
-    match kind {
-        BugKind::InvalidId => "InvalidId",
-        BugKind::LocalInvariant => "LocalInvariant",
-        BugKind::Check => "Check",
-        BugKind::Unnamed => "Unnamed",
-        BugKind::DuplicateName => "DuplicateName",
-        BugKind::ImpossibleFailure => "ImpossibleFailure",
-        BugKind::Inconsistent => "Inconsistent",
-        BugKind::Unspecified => "Unspecified",
     }
 }
 

@@ -44,6 +44,30 @@ pub enum LinkKind {
     Twin = 2,
 }
 
+impl LinkKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [LinkKind; 2] = [LinkKind::Piece, LinkKind::Twin];
+
+    /// The identifier of the kind, as in the source, e.g. `"Piece"`: for developers and as the code the UI translates.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn name(self) -> &'static str {
+        match self {
+            LinkKind::Piece => "Piece",
+            LinkKind::Twin => "Twin",
+        }
+    }
+
+    /// The kind with this identifier (see [`LinkKind::name`]); empty for any other text.
+    ///
+    /// # Cost
+    /// O(kinds), comparing their identifiers.
+    pub fn named(name: &str) -> Option<LinkKind> {
+        LinkKind::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
 /// What tells a member of a group from the others. Ordered by evidence, rank and ambiguity, for finding the members
 /// of equal evidence; hashed for the index of a group.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -206,6 +230,16 @@ mod tests {
 
     fn n(k: u32) -> Name {
         Name::numbered(None, Token::Extrude, k)
+    }
+
+    #[test]
+    fn a_kind_of_link_is_found_by_its_name_which_is_its_identifier() {
+        for kind in LinkKind::ALL {
+            assert_eq!(kind.name(), format!("{kind:?}"));
+            assert_eq!(LinkKind::named(kind.name()), Some(kind));
+        }
+        assert_eq!(LinkKind::named("piece"), None);
+        assert_eq!(LinkKind::named(""), None);
     }
 
     fn around(names: Vec<Name>, rank: u32) -> Key {
