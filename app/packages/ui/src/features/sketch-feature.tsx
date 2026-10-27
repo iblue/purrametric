@@ -1,6 +1,6 @@
 // The sketch feature: where a sketch lies (a base plane or a planar face) and from which side it looks at its plane,
-// its commands (a new sketch, edit the sketch of a feature, hide or show it), and how it opens: an existing sketch opens
-// in the sketcher, which edits its content; its page edits only where it lies.
+// its commands (a new sketch, edit the sketch of a feature, hide or show it), and how it opens: an existing sketch
+// opens in the sketcher, which edits its content; its page edits only where it lies.
 import type { NameId } from '@purrametric/protocol';
 import { type App, type AppState, selectedFeature } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';

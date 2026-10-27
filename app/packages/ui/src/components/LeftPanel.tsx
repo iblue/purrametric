@@ -1,7 +1,7 @@
 // The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a page
 // or a sketch opens, or a command of the sketch asks for a value, the tree when the user is back in the model. On the
-// Debug tab of the command toolbar it shows the debugger, with the inspector of the kernel's objects, and the part tests
-// under tabs instead.
+// Debug tab of the command toolbar it shows the debugger, with the inspector of the kernel's objects, and the part
+// tests under tabs instead.
 import { useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
