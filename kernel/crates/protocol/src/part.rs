@@ -146,8 +146,9 @@ pub enum RequestBody {
 pub struct CapturedName {
     /// Its number in the session.
     pub id: NameId,
-    /// Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`.
-    pub text: String,
+    /// Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`; none for a number the session never
+    /// gave, which the capture keeps because it reports what it was asked about.
+    pub text: Option<String>,
 }
 
 /// An object a user marked in a bug report, with what the kernel knows about it.

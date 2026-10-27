@@ -1178,8 +1178,9 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
     assert_eq!(refused, Some(error));
     let ids: Vec<NameId> = names.iter().map(|n| n.id).collect();
     assert_eq!(ids, [extrude, region, vertex]);
-    assert!(names[0].text.starts_with("Extrude 1"));
-    assert!(names[2].text.starts_with("Vertex("), "{}", names[2].text);
+    let text = |i: usize| names[i].text.as_deref().expect("a name of the session");
+    assert!(text(0).starts_with("Extrude 1"));
+    assert!(text(2).starts_with("Vertex("), "{}", text(2));
 }
 
 #[test]
@@ -1212,9 +1213,9 @@ fn a_bug_capture_tells_what_the_kernel_knows_about_the_marked_objects() {
     );
     assert!(field(1, "surface").is_some_and(|s| s.starts_with("plane")));
     assert!(field(2, "point").is_some());
-    assert!(objects[0].name.text.starts_with("Edge("));
+    assert!(objects[0].name.text.as_deref().is_some_and(|t| t.starts_with("Edge(")));
     assert!(
-        objects[3].fields.is_empty(),
+        objects[3].fields.is_empty() && objects[3].name.text.is_none(),
         "nothing is known about a name the session never gave"
     );
 }

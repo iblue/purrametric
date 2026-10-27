@@ -542,15 +542,11 @@ impl SessionState {
         Ok(ReplyBody::Inspection { inspection })
     }
 
-    /// A name of the session with its text, for a bug report; a number the session never gave keeps a text that says
-    /// so, because the capture reports what it was asked about.
+    /// A name of the session with its text, for a bug report; a number the session never gave has no text.
     fn captured(&self, id: NameId) -> CapturedName {
         CapturedName {
             id,
-            text: self
-                .names
-                .name(id)
-                .map_or_else(|| "(not a name of the session)".to_string(), Name::to_text),
+            text: self.names.name(id).map(Name::to_text),
         }
     }
 
