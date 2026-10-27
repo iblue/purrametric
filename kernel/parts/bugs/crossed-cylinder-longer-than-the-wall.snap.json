@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "3bf2f8e47f0861c7",
+  "hash": "cc96275eef742218",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 382095.8620541842,
-      "area": 34365.687646672464,
+      "volume": 382095.86204884184,
+      "area": 34365.68764592402,
       "centroid": [
-        1.2258583449546723e-10,
-        3.97868995236951e-10,
-        -75.22830770417204
+        -2.2540195382912687e-10,
+        -1.5710144339944887e-11,
+        -75.22830770452185
       ],
       "min": [
-        -50.00198893527249,
-        -50.00050911361209,
+        -50.0020810937055,
+        -50.00013073004286,
         -100.0
       ],
       "max": [
-        50.000000001762146,
-        50.00244267324448,
-        -28.37336752683405
+        50.000698897939515,
+        50.002423169300954,
+        -28.373400891236315
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
@@ -44,21 +44,21 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 382095.86205418396,
-      "area": 34365.68764667247,
+      "volume": 382095.8620477537,
+      "area": 34365.68764619256,
       "centroid": [
-        1.2258440443280172e-10,
-        -3.9787420005790025e-10,
-        75.22830770417205
+        -2.9005507679947043e-10,
+        1.9667482876670195e-10,
+        75.22830770441571
       ],
       "min": [
-        -50.00198893527249,
-        -50.002442673244474,
-        28.373367526834063
+        -50.00130969282293,
+        -50.000612391226475,
+        28.373777014790946
       ],
       "max": [
-        50.000000001762146,
-        50.000509113612104,
+        50.00213642841629,
+        50.002210311333464,
         100.0
       ],
       "faceNames": [
@@ -91,15 +91,15 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 76437,
+        "CurveEvaluations": 13766,
         "LeafCopies": 5,
-        "NewtonSolves": 4252,
-        "NewtonSteps": 6664,
-        "NotConverged": 1264,
-        "Projections": 13925,
-        "QuadratureIntervals": 220,
-        "RootSteps": 8817,
-        "SurfaceEvaluations": 42586
+        "NewtonSolves": 1127,
+        "NewtonSteps": 1462,
+        "NotConverged": 77,
+        "Projections": 2958,
+        "QuadratureIntervals": 221,
+        "RootSteps": 2224,
+        "SurfaceEvaluations": 16368
       }
     }
   ]

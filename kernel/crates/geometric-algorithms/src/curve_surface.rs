@@ -7,8 +7,10 @@
 //! surface in that plane, a curve × curve problem. The closed forms decide by depth as the closed forms of two curves:
 //! a curve that cuts the surface less deeply than the tolerance touches it once where it comes closest, deeper it
 //! pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
-//! values of the curve; a sign change is a piercing point (the root refined by the safeguarded root search), a minimum
-//! of the distance within the tolerance without a sign change a touch, and points between which the curve stays within
+//! values of the curve; a sign change is a piercing point (the root refined by the safeguarded root search); an
+//! extremum of the signed distance towards the surface between two start values of the same sign is a touch where it
+//! lies within the tolerance and two piercings, one on each side of it, where it lies beyond the surface (so that two
+//! piercings closer together than the start values are not lost); and points between which the curve stays within
 //! the tolerance are joined into one touch. The closed forms are optimizations that give the same within the
 //! tolerance and are tested against the general way.
 //!
@@ -101,11 +103,9 @@ struct Probe {
     /// d(signed)/dt = n · C′: exact, because C − S is parallel to n at the foot and the change of n is perpendicular
     /// to n.
     rate: f64,
-    /// D′ of D = ½·distance² by the envelope theorem: (C − S) · C′.
-    slope: f64,
-    /// D″ without the motion of the foot, C′ · C′ + (C − S) · C″: usable for the safeguarded root search, which needs
-    /// only a usable slope.
-    curvature: f64,
+    /// d(rate)/dt without the turn of the normal, n · C″: a usable slope for the safeguarded search of an extremum of
+    /// the signed distance, which needs no more.
+    bend: f64,
 }
 
 impl Job<'_> {
@@ -116,12 +116,10 @@ impl Job<'_> {
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
-        let (slope, curvature) = d.squared_distance_derivatives(foot);
         Probe {
             signed: if offset.dot(normal) < 0.0 { -distance } else { distance },
             rate: normal.dot(d.at(1)),
-            slope,
-            curvature,
+            bend: normal.dot(d.at(2)),
         }
     }
 
@@ -432,8 +430,9 @@ impl Job<'_> {
     }
 
     /// The general way (see the module): the signed distance at the start values; runs within the tolerance that the
-    /// denser check confirms are sections, which fail as unsupported; sign changes are piercing points, minima within
-    /// the tolerance touches; points between which the curve stays within the tolerance are joined.
+    /// denser check confirms are sections, which fail as unsupported; sign changes are piercing points, extrema
+    /// towards the surface touches within the tolerance and two piercings beyond it; points between which the curve
+    /// stays within the tolerance are joined.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let ts = samples(self.curve, self.t0, self.t1);
         let probes: Vec<Probe> = ts.iter().map(|&t| self.probe(t)).collect();
@@ -449,6 +448,9 @@ impl Job<'_> {
         for i in 0..n {
             if probes[i].signed == 0.0 {
                 add(ts[i], self.contact(ts[i]));
+            } else if probes[i].rate == 0.0 && probes[i].signed.abs() <= self.tol {
+                // An extremum on the start value itself.
+                add(ts[i], Contact::Tangential);
             }
             if i + 1 == n {
                 continue;
@@ -461,14 +463,28 @@ impl Job<'_> {
                 };
                 let t = Roots::find_in(signed, ts[i], ts[i + 1], PROJECTION_TARGET).map_err(|_| fail(ts[i]))?;
                 add(t, Contact::Transversal);
-            } else if a.slope < 0.0 && b.slope > 0.0 {
-                let slope = |x: f64| {
+            } else if a.signed != 0.0 && a.rate != 0.0 && b.rate != 0.0 && (a.rate < 0.0) != (b.rate < 0.0) {
+                // An extremum of the signed distance between the start values: towards the surface a touch within the
+                // tolerance, or, beyond it, two piercings, one on each side of the extremum.
+                let rate = |x: f64| {
                     let p = self.probe(x);
-                    (p.slope, p.curvature)
+                    (p.rate, p.bend)
                 };
-                let t = Roots::find_in(slope, ts[i], ts[i + 1], 0.0).map_err(|_| fail(ts[i]))?;
-                if self.probe(t).signed.abs() <= self.tol {
-                    add(t, Contact::Tangential);
+                let m = Roots::find_in(rate, ts[i], ts[i + 1], 0.0).map_err(|_| fail(ts[i]))?;
+                let extremum = self.probe(m);
+                // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
+                let towards = extremum.signed.abs() < a.signed.abs().max(b.signed.abs());
+                if extremum.signed != 0.0 && (extremum.signed < 0.0) != (a.signed < 0.0) {
+                    for (lo, hi) in [(ts[i], m), (m, ts[i + 1])] {
+                        let signed = |x: f64| {
+                            let p = self.probe(x);
+                            (p.signed, p.rate)
+                        };
+                        let t = Roots::find_in(signed, lo, hi, PROJECTION_TARGET).map_err(|_| fail(lo))?;
+                        add(t, Contact::Transversal);
+                    }
+                } else if towards && extremum.signed.abs() <= self.tol {
+                    add(m, Contact::Tangential);
                 }
             }
         }
@@ -744,6 +760,22 @@ mod tests {
             intersect_surface(&equator, &sphere, 0.0, TAU, range, TOL),
             Err(IntersectionError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn two_piercings_between_two_start_values_are_both_found() {
+        // A line along x at the height 1.9 through a sphere of radius 2: it pierces at x = ±√(4 − 1.9²) ≈ ±0.62,
+        // both between the start values −9.5 and 3 of the range [−47, 53], where the line lies outside.
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let chord = line(Vec3::new(0.0, 0.0, 1.9), Vec3::X);
+        let x = general(&chord, &sphere, (-47.0, 53.0), range);
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        let half = sqrt(4.0 - 1.9 * 1.9);
+        for (p, expected) in x.points.iter().zip([-half, half]) {
+            assert_eq!(p.contact, Contact::Transversal);
+            assert!((p.t - expected).abs() < 1e-7, "{p:?}");
+        }
     }
 
     #[test]

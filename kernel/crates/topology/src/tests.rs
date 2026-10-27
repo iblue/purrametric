@@ -4,7 +4,7 @@
 use std::f64::consts::TAU;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface, Torus};
+use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_trace::TopologyKind;
@@ -327,6 +327,33 @@ fn a_cylinder_has_rings_windings_and_genus_zero() {
     let ring = mantle.lanes().next().expect("a lane");
     assert!(ring.start_vertex().is_none());
     assert_eq!(ring.next().id(), ring.id());
+}
+
+#[test]
+fn a_planned_loop_has_the_range_and_winding_of_the_created_one() {
+    // The loops of the mantle as planned loops, their curves in the parameter plane once as created and once moved by
+    // whole periods: the winding is the sum of the moves of the lanes, which no shift changes.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world.body(body).faces().next().expect("the mantle");
+    for l in mantle.loops() {
+        for shift in [Vec2::ZERO, Vec2::new(-2.0 * TAU, 0.0)] {
+            let spec = LoopSpec {
+                lanes: l
+                    .lanes()
+                    .map(|lane| LaneSpec {
+                        edge: lane.edge().id(),
+                        direction: lane.direction(),
+                        pcurve: lane.pcurve().shifted(shift),
+                    })
+                    .collect(),
+            };
+            for (lane, planned) in l.lanes().zip(&spec.lanes) {
+                assert_eq!(planned.range(&world), lane.range());
+            }
+            assert_eq!(spec.winding(&world, mantle.surface()), l.winding());
+        }
+    }
 }
 
 #[test]

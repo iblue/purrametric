@@ -7,10 +7,9 @@
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
 
-use pm_geometry::{PCurveEval, SurfaceEval};
+use pm_geometry::SurfaceEval;
 use pm_numerics::same_parameter;
 
-use crate::handles::winding;
 use crate::ids::{EdgeId, FaceId, LaneId, LoopId, VertexId};
 use crate::objects::{Direction, Face, Lane, Loop};
 use crate::small::SmallList;
@@ -308,17 +307,7 @@ impl World {
         if !f.surface.is_doubly_periodic() || self.face(face).loops().any(|l| l.winding() != (0, 0)) {
             return true;
         }
-        let first = &ring.lanes[0];
-        let last = &ring.lanes[ring.lanes.len() - 1];
-        let start = first.pcurve.eval(self.spec_range(first).0);
-        let end = last.pcurve.eval(self.spec_range(last).1);
-        winding(&f.surface, start, end) == (0, 0)
-    }
-
-    /// The parameters at the start and the end of a lane to be created, in its direction of travel.
-    fn spec_range(&self, lane: &LaneSpec) -> (f64, f64) {
-        let e = self.edges.get(lane.edge);
-        lane.direction.ordered(e.t0, e.t1)
+        ring.winding(self, &f.surface) == (0, 0)
     }
 
     /// A new face without loops with the shell, surface, facing, name and blend of `face`.

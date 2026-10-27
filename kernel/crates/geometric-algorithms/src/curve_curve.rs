@@ -262,10 +262,12 @@ impl Pair<'_> {
         }
         // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
         let limit = self.tol + PROJECTION_TARGET;
-        let DistanceCheck::Within(there) = max_distance_between(self.a, self.b, ta, tb, self.s0, self.s1, limit) else {
+        let onto_b = Onto::new(self.b, self.s0, self.s1);
+        let DistanceCheck::Within(there) = max_distance_between(self.a, &onto_b, ta, tb, limit) else {
             return None;
         };
-        let DistanceCheck::Within(back) = max_distance_between(self.b, self.a, lo, hi, self.t0, self.t1, limit) else {
+        let onto_a = Onto::new(self.a, self.t0, self.t1);
+        let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, limit) else {
             return None;
         };
         let middle = (ta + tb) / 2.0;
@@ -596,9 +598,13 @@ impl Pair<'_> {
     /// as one touch where they come closest.
     fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
         points.sort_by(|x, y| x.t.total_cmp(&y.t));
+        if points.len() < 2 {
+            return points;
+        }
+        let onto = Onto::new(self.b, self.s0, self.s1);
         let within = |from: f64, to: f64| {
             matches!(
-                max_distance_between(self.a, self.b, from, to, self.s0, self.s1, self.tol),
+                max_distance_between(self.a, &onto, from, to, self.tol),
                 DistanceCheck::Within(_)
             )
         };

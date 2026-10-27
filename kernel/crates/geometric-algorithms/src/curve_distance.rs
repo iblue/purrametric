@@ -149,10 +149,18 @@ pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
 }
 
 impl Onto<'_> {
-    /// The general projection: per span from every start value Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C −
-    /// p) · C″, bounded by the span; the ends and the start values themselves are candidates too. A start from which
-    /// Newton does not converge contributes only itself. The smallest distance wins, on equal distances the smallest
-    /// parameter.
+    /// The general projection: per span the distance at its start values and its end; from every one of them where
+    /// that distance is a local minimum among them (not larger than the one before, smaller than the one after, the
+    /// ends of the span towards its inside) Newton
+    /// on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″, bounded by the span; the ends and the start values
+    /// themselves are candidates too. A start from which Newton does not converge contributes only itself. The
+    /// smallest distance wins, on equal distances the smallest parameter.
+    ///
+    /// Deviation: the documentation starts Newton from every start value. Newton from a start value on the falling or
+    /// rising flank of a basin converges to the minimum of that basin, which the start value at the bottom of the
+    /// sampled distance reaches as well; a basin between two start values that shows no local minimum among them
+    /// escapes both. The evaluations at the start values cost a fraction of a Newton solve, usually one per span
+    /// remains instead of [`DISTANCE_SAMPLES`].
     ///
     /// The spans are visited by the distance of their boxes from the point, nearest first, and a span whose box lies
     /// farther than the best candidate so far is left out: every candidate of a span lies in its box, because Newton
@@ -160,8 +168,8 @@ impl Onto<'_> {
     /// few spans near the point, not on all.
     ///
     /// # Cost
-    /// Newton from [`DISTANCE_SAMPLES`] start values on every span whose box comes within the best distance; one
-    /// allocation for the order of the spans.
+    /// [`DISTANCE_SAMPLES`] + 1 evaluations and Newton from the local minima among them, usually one, on every span
+    /// whose box comes within the best distance; one allocation for the order of the spans.
     fn project_general(&self, point: Vec3) -> (f64, f64) {
         let curve = self.curve;
         let mut best = nearer_end(curve, point, self.t0, self.t1);
@@ -183,10 +191,28 @@ impl Onto<'_> {
                     best = (t, d);
                 }
             };
-            for j in 0..DISTANCE_SAMPLES {
-                let start = w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64);
+            let at = |j: usize| {
+                if j == DISTANCE_SAMPLES {
+                    w1
+                } else {
+                    w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64)
+                }
+            };
+            let mut distances = [0.0; DISTANCE_SAMPLES + 1];
+            for (j, d) in distances.iter_mut().enumerate() {
+                *d = point.dist(curve.eval(at(j)));
+            }
+            for j in 0..=DISTANCE_SAMPLES {
+                let start = at(j);
                 consider(start);
-                if let Some(t) = newton_foot(curve, point, start, w0, w1) {
+                // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
+                // neighbouring span.
+                let falling = j == 0 || distances[j] <= distances[j - 1];
+                let rising = j == DISTANCE_SAMPLES || distances[j] < distances[j + 1];
+                if falling
+                    && rising
+                    && let Some(t) = newton_foot(curve, point, start, w0, w1)
+                {
                     consider(t);
                 }
             }
@@ -286,29 +312,21 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
     (s.slope, s.curvature)
 }
 
-/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: at every start value, and at the local maxima
-/// between start values where D′ changes from positive to negative, found by the safeguarded root search on D′.
-/// Stops at the first point farther than `tol`, in the order of the start values. A bracket whose root search fails
-/// (only for values that are not numbers) contributes its start values only.
+/// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the
+/// local maxima between start values where D′ changes from positive to negative, found by the safeguarded root search
+/// on D′. Stops at the first point farther than `tol`, in the order of the start values. A bracket whose root search
+/// fails (only for values that are not numbers) contributes its start values only. `b` is prepared by the caller, so
+/// that many checks against the same curve (the chains of points of an intersection) prepare it once.
 ///
 /// # Cost
 /// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum.
-pub(crate) fn max_distance_between(
-    a: &Curve,
-    b: &Curve,
-    t0: f64,
-    t1: f64,
-    s0: f64,
-    s1: f64,
-    tol: f64,
-) -> DistanceCheck {
+pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
     assert!(tol > 0.0, "a tolerance is positive, got {tol}");
     let ts = samples(a, t0, t1);
-    let b = Onto::new(b, s0, s1);
     let mut largest: f64 = 0.0;
     let mut previous: Option<(f64, Separation)> = None;
     for &t in &ts {
-        let here = separation(a, &b, t);
+        let here = separation(a, b, t);
         if here.distance > tol {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
         }
@@ -316,9 +334,9 @@ pub(crate) fn max_distance_between(
         if let Some((tp, before)) = previous
             && before.slope > 0.0
             && here.slope < 0.0
-            && let Ok(x) = Roots::find_in(|x| separation_slope(a, &b, x), tp, t, 0.0)
+            && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0)
         {
-            let d = separation(a, &b, x).distance;
+            let d = separation(a, b, x).distance;
             if d > tol {
                 return DistanceCheck::Exceeds(a.eval(x), d);
             }
@@ -336,7 +354,7 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
         "the largest distance needs a finite range, got [{t0}, {t1}]"
     );
     let (s0, s1) = b.principal_range(f64::NEG_INFINITY, f64::INFINITY);
-    max_distance_between(a, b, t0, t1, s0, s1, tol)
+    max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
 }
 
 #[cfg(test)]

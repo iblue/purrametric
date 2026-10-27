@@ -14,10 +14,10 @@
 //!    cones are separated is a leaf; one whose pieces are both smaller than the minimum size is a suspicious leaf;
 //!    every other one is halved at the piece with the larger box, in its longer direction (by the length in space of
 //!    its sides through its middle), both halves at the end of the list. The rims of the pieces of a leaf, parameter
-//!    lines, are intersected with the other surface over its piece: their points are start points. Every point of the
-//!    hints `through` is a start point too. Start points within the tolerance of a known branch fall away, those within
-//!    the tolerance of an earlier one merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order
-//!    does not depend on the subdivision.
+//!    lines, are intersected with the other surface over its piece: their points are start points (each line once, see
+//!    the deviations). Every point of the hints `through` is a start point too. Start points within the tolerance of a
+//!    known branch fall away, those within the tolerance of an earlier one merge into it, and the rest are sorted by
+//!    (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound) or the branch ends. A branch that comes back to
@@ -44,13 +44,19 @@
 //!   it like any branch, instead of becoming a branch of its own with the parameter line as its curve: a transversal
 //!   one is traced alike, and a tangential one ends in singular points and fails as `Tangential`.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
-//!   crossing is resolved: the fit of its last piece needs it, because the corrector fails within the zone.
+//!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
 //!   are not determined there, and the start belongs to the singular point. Its candidates within twice the zone of a
 //!   crossing are one with it, at the one where the normals are nearest to parallel; the place of a crossing is only
 //!   determined to its zone, its distance to the tolerance.
 //! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
 //!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
+//! - The rims of the leaves are not intersected one by one: every parameter line that bounds a leaf is intersected
+//!   once, over the whole range of its surface against the other surface over its whole range, and of its points those
+//!   on a rim of a leaf whose partner lies in the piece of that leaf are the start points, the same as the rims would
+//!   give. The leaves of a pair share their rims, and their rims lie on few lines: in the pairs of crossing cylinders
+//!   measured, 900 to 5,900 rims lay on 31 to 157 lines, and an intersection along a whole line costs about as much
+//!   as one along a short piece of it (the general way samples per span of the line).
 //! - A rim whose intersection with the other surface has a section that the intersection of a curve and a surface
 //!   cannot represent (it fails as `Unsupported` at its middle, e.g. through the zone of a crossing) contributes that
 //!   middle as a start point, as for every section.
@@ -79,6 +85,55 @@ use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, Interse
 /// can lie on the rims of the halves), about 1,000 pairs per singular point; the limit allows 16 singular points in a
 /// pair of faces, more than a realistic pair has.
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
+
+/// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` (0 for u, 1 for v)
+/// at the value `at` of the other parameter.
+#[derive(Clone, Copy, Debug)]
+struct RimLine {
+    side: Side,
+    axis: usize,
+    at: f64,
+}
+
+impl RimLine {
+    /// A total order of the lines, equal for the same line.
+    fn key(&self) -> (u8, usize, u64) {
+        let side = match self.side {
+            Side::A => 0,
+            Side::B => 1,
+        };
+        (side, self.axis, self.at.to_bits())
+    }
+}
+
+/// A rim of a leaf: the piece [t0, t1] of a parameter line of one surface, and the piece of the other surface that it
+/// meets in the leaf.
+#[derive(Clone, Copy, Debug)]
+struct Rim {
+    line: RimLine,
+    t0: f64,
+    t1: f64,
+    other: Box2,
+}
+
+/// The rims of a leaf: per surface the lines along each direction at both ends of the other, over the piece.
+fn rims_of(p: &Pieces) -> impl Iterator<Item = Rim> + use<> {
+    let p = *p;
+    [(Side::A, p.a, p.b), (Side::B, p.b, p.a)]
+        .into_iter()
+        .flat_map(|(side, own, other)| {
+            (0..2).flat_map(move |axis| {
+                let across = 1 - axis;
+                let (t0, t1) = (own.min.component(axis), own.max.component(axis));
+                [own.min.component(across), own.max.component(across)].map(|at| Rim {
+                    line: RimLine { side, axis, at },
+                    t0,
+                    t1,
+                    other,
+                })
+            })
+        })
+}
 
 /// A pair of pieces of the parameter ranges of a and b.
 #[derive(Clone, Copy, Debug)]
@@ -122,8 +177,8 @@ struct Candidate {
 ///
 /// # Cost
 /// The subdivision: two boxes and two cones per pair, about 2 · log₂(size / piece) levels until the cones separate;
-/// eight intersections of a parameter line per leaf; per branch the guide and the fit as far as it reaches within
-/// the region; per start point a projection onto every branch.
+/// one intersection per parameter line that bounds a leaf; per branch the guide and its pieces as far as it reaches
+/// within the region; per start point a projection onto the branches near it.
 pub(crate) fn traced(
     a: &Surface,
     b: &Surface,
@@ -298,7 +353,7 @@ impl<'s> Search<'s> {
             a: self.region.uv_a,
             b: self.region.uv_b,
         }];
-        let mut starts = Vec::new();
+        let mut rims: Vec<Rim> = Vec::new();
         let mut candidates = Vec::new();
         let mut next = 0;
         while next < pairs.len() {
@@ -313,7 +368,7 @@ impl<'s> Search<'s> {
                 continue;
             }
             if self.a.normal_cone(p.a).is_separated(&self.b.normal_cone(p.b)) {
-                self.rims(&p, &mut starts)?;
+                rims.extend(rims_of(&p));
                 continue;
             }
             if box_a.diagonal() < min_size && box_b.diagonal() < min_size {
@@ -345,55 +400,58 @@ impl<'s> Search<'s> {
             pairs.push(first);
             pairs.push(second);
         }
+        rims.sort_by_key(|x| x.line.key());
+        let mut starts = Vec::new();
+        for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
+            self.line_starts(group, &mut starts)?;
+        }
         Ok((starts, candidates))
     }
 
-    /// The start points on the rims of the pieces of a leaf: each of the four parameter lines of each piece against
-    /// the other surface over its piece; its points, and the middle of each of its sections, also of one that the
-    /// intersection of a curve and a surface cannot represent (e.g. where the line passes through the zone of touch of
-    /// a crossing within the tolerance): it reports the middle as the point of its failure.
-    fn rims(&self, p: &Pieces, starts: &mut Vec<GuidePoint>) -> Result<(), IntersectionError> {
-        for side in [Side::A, Side::B] {
-            let (own, other_piece) = match side {
-                Side::A => (p.a, p.b),
-                Side::B => (p.b, p.a),
-            };
-            let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
-            for axis in 0..2 {
-                // The lines along `axis` at both ends of the other direction.
-                let across = 1 - axis;
-                let (t0, t1) = (own.min.component(axis), own.max.component(axis));
-                for at in [own.min.component(across), own.max.component(across)] {
-                    let Some(line) = surface.parameter_line(axis, at) else {
-                        continue;
-                    };
-                    let x = match line.intersect_surface(other, t0, t1, other_piece, self.tol) {
-                        Err(IntersectionError::Unsupported(middle)) => {
-                            starts.push(self.through(middle));
-                            continue;
-                        }
-                        x => x?,
-                    };
-                    let uv_at = |t: f64| Vec2::new(0.0, 0.0).with_component(axis, t).with_component(across, at);
-                    for point in &x.points {
-                        let start = GuidePoint {
-                            position: point.position,
-                            uv_a: uv_at(point.t),
-                            uv_b: point.uv,
-                        };
-                        starts.push(if side == Side::A { start } else { swapped(start) });
-                    }
-                    for s in &x.sections {
-                        let t = (s.t0 + s.t1) / 2.0;
-                        let start = GuidePoint {
-                            position: line.eval(t),
-                            uv_a: uv_at(t),
-                            uv_b: s.pcurve.eval(t),
-                        };
-                        starts.push(if side == Side::A { start } else { swapped(start) });
-                    }
-                }
+    /// The start points on the rims `rims` of leaves on one parameter line, see the module: the line over the whole
+    /// range of its surface against the other surface over its whole range, once; of its points, and of the middles of
+    /// its sections, those on a rim with their point of the other surface in the piece of that rim; also the middle of
+    /// a section that the intersection of a curve and a surface cannot represent (e.g. where the line passes through
+    /// the zone of touch of a crossing within the tolerance): it reports the middle as the point of its failure.
+    ///
+    /// # Preconditions
+    /// `rims` is not empty and lies on one line.
+    fn line_starts(&self, rims: &[Rim], starts: &mut Vec<GuidePoint>) -> Result<(), IntersectionError> {
+        let RimLine { side, axis, at } = rims[0].line;
+        let (own, other_range) = match side {
+            Side::A => (self.region.uv_a, self.region.uv_b),
+            Side::B => (self.region.uv_b, self.region.uv_a),
+        };
+        let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
+        let across = 1 - axis;
+        let (t0, t1) = (own.min.component(axis), own.max.component(axis));
+        let Some(curve) = surface.parameter_line(axis, at) else {
+            return Ok(());
+        };
+        let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {
+            Err(IntersectionError::Unsupported(middle)) => {
+                starts.push(self.through(middle));
+                return Ok(());
             }
+            x => x?,
+        };
+        let uv_at = |t: f64| Vec2::new(0.0, 0.0).with_component(axis, t).with_component(across, at);
+        let mut push = |t: f64, position: Vec3, uv: Vec2| {
+            if rims.iter().any(|r| r.t0 <= t && t <= r.t1 && r.other.contains(uv)) {
+                let start = GuidePoint {
+                    position,
+                    uv_a: uv_at(t),
+                    uv_b: uv,
+                };
+                starts.push(if side == Side::A { start } else { swapped(start) });
+            }
+        };
+        for point in &x.points {
+            push(point.t, point.position, point.uv);
+        }
+        for s in &x.sections {
+            let t = (s.t0 + s.t1) / 2.0;
+            push(t, curve.eval(t), s.pcurve.eval(t));
         }
         Ok(())
     }
@@ -499,7 +557,7 @@ impl<'s> Search<'s> {
     /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends,
     /// or the whole closed branch; with the ends (0 its start, 1 its end) where it runs into a singular point. An end
     /// at a crossing gets its zone of touch (the length s₀ of the half direction in which the branch leaves it): the
-    /// zone must be known before the fit is built, because the corrector fails within it.
+    /// zone must be known before the pieces are built, because the corrector fails within it.
     fn branch(&self, seed: GuidePoint) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
         let open = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, false));
         let ahead = self.walk(&open, Direction::Ahead)?;
@@ -895,7 +953,7 @@ impl<'s> Search<'s> {
 
     /// The unit direction in which the piece `r` leaves the point `p` at its end `end` (0 its start, 1 its end):
     /// towards the first node of its guide inside the piece farther than the tolerance from `p`, without evaluating its
-    /// fit, which is not built in a zone of touch yet; the middle of the piece if no node lies there.
+    /// pieces, which are not built in a zone of touch yet; the middle of the piece if no node lies there.
     fn away(&self, r: &Raw, end: usize, p: Vec3) -> Option<Vec3> {
         let (from, to) = if end == 0 { (r.t0, r.t1) } else { (r.t1, r.t0) };
         let mut best: Option<(f64, Vec3)> = None;
@@ -1040,7 +1098,7 @@ fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
 }
 
 /// The branch of the curve over [t0, t1] with both sides as its curves in the parameter planes; its deviation that of
-/// the fit, at least the linear resolution like that of a closed form.
+/// its pieces, at least the linear resolution like that of a closed form.
 fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [Option<DomainLimit>; 2]) -> Raw {
     Raw {
         curve: Curve::Intersection(Arc::clone(curve)),
@@ -1057,14 +1115,14 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
 }
 
 /// A traced branch prepared for the question whether a point lies on it, within the tolerance and the deviation of its
-/// fit, as the projection onto it decides. A branch traced here keeps the chords between the nodes of its guide over its
+/// pieces, as the projection onto it decides. A branch traced here keeps the chords between the nodes of its guide over its
 /// range, each with the parameters of its ends, in a tree of their boxes: a point within `tol + deviation` of the
 /// branch between two nodes lies within Δt / 2 + `tol + deviation` of their chord (Δt the length of the guide between
 /// them, so every point of it lies within Δt / 2 of a node), and only there is it projected: once per run of
 /// neighbouring chords within reach, onto the branch along the run, from the parameter of its foot on the nearest
 /// chord. A branch of a closed form is projected onto as a whole, which is cheap.
 ///
-/// Rejected: projecting onto the whole branch for every start, which runs Newton on the fit in every span near the
+/// Rejected: projecting onto the whole branch for every start, which runs Newton on the pieces in every span near the
 /// point, and a point far off (on another branch) comes near many spans; and deciding by the distance from the chords
 /// alone with a threshold relative to the step (as kernels with marched branches do), which gives a start to a branch
 /// passing beside it closer than that threshold, e.g. where branches nearly cross.
@@ -1137,7 +1195,7 @@ impl Known {
         (chord.t.1 - chord.t.0) / 2.0 + limit
     }
 
-    /// True if `p` lies within `tol` and the deviation of its fit of the branch `raw`, which this was prepared for.
+    /// True if `p` lies within `tol` and the deviation of the pieces of the branch `raw`, which this was prepared for.
     ///
     /// # Cost
     /// A query of the tree and a projection onto the branch along each run of chords near `p`, usually one.

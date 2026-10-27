@@ -1029,12 +1029,13 @@ impl TracedBranch {
         }
         let last = *nodes.last().expect("a chunk has a node");
         let at = self.pair.unrolled(end, &last.point());
-        let length = at.position.dist(last.position);
-        if length == 0.0 {
+        let t = last.t + sign * at.position.dist(last.position);
+        if t == last.t {
+            // The end lies on the last node within the spacing of the parameter: that node is the end.
             return;
         }
         nodes.push(GuideNode {
-            t: last.t + sign * length,
+            t,
             position: at.position,
             uv_a: at.uv_a,
             uv_b: at.uv_b,
@@ -1349,11 +1350,25 @@ impl TracedBranch {
         unreachable!("the loop over the chunks returns")
     }
 
-    /// The pieces of the curve over [t0, t1], per chunk, in the order of the parameter.
+    /// The pieces of the curve over [t0, t1], per chunk, in the order of the parameter. A range within one chunk (a
+    /// span, as the searches ask for its box) takes that chunk directly.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the branch and is finite.
     fn pieces(&self, t0: f64, t1: f64) -> Vec<Piece<'_>> {
+        let (chunk, local, turns) = self.locate(t0);
+        let offset = t0 - local;
+        let (_, end) = chunk.spline.range();
+        if t1 - offset <= end {
+            return vec![Piece {
+                spline: &chunk.spline,
+                error: chunk.error,
+                lo: local,
+                hi: t1 - offset,
+                offset,
+                turns,
+            }];
+        }
         let mut out = Vec::new();
         let mut add = |direction: Direction, offset: f64, turns: f64, lo: f64, hi: f64| {
             for k in 0.. {

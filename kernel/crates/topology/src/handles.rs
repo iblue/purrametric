@@ -310,6 +310,39 @@ impl<'w> LoopRef<'w> {
     }
 }
 
+impl crate::spec::LaneSpec {
+    /// The parameters at the start and the end of the planned lane in its direction of travel, as [`LaneRef::range`]
+    /// gives them for a created one.
+    ///
+    /// # Preconditions
+    /// The edge exists in `world`.
+    pub fn range(&self, world: &World) -> (f64, f64) {
+        let e = world.edge(self.edge).data();
+        self.direction.ordered(e.t0, e.t1)
+    }
+}
+
+impl LoopSpec {
+    /// The winding number per periodic direction of `surface` of the planned loop, as [`LoopRef::winding`] gives it
+    /// for a created one: the sum of the moves of its lanes in the parameter plane, from the start to the end of
+    /// each in the direction of travel. A sum of moves, because the curves of planned lanes are not yet shifted to
+    /// form a chain (each may lie whole periods off), which a created loop guarantees.
+    ///
+    /// # Preconditions
+    /// The loop has a lane; its edges exist in `world`.
+    ///
+    /// # Cost
+    /// Two evaluations of curves in the parameter plane per lane.
+    pub fn winding(&self, world: &World, surface: &Surface) -> (i32, i32) {
+        assert!(!self.lanes.is_empty(), "a planned loop has a lane");
+        let moved = self.lanes.iter().fold(Vec2::ZERO, |sum, lane| {
+            let (a, b) = lane.range(world);
+            sum + (lane.pcurve.eval(b) - lane.pcurve.eval(a))
+        });
+        winding(surface, Vec2::ZERO, moved)
+    }
+}
+
 /// The winding number per periodic direction of `surface` of a chain of curves in its parameter plane from `start` to
 /// `end`: the difference divided by the period, rounded; 0 in a direction that is not periodic. Shared by created and
 /// planned loops.

@@ -302,12 +302,6 @@ fn spec_end(world: &World, lane: &LaneSpec) -> Option<VertexId> {
     world.edge(lane.edge).data().vertices_along(lane.direction).1
 }
 
-/// The parameters at the start and the end of a planned lane in its direction.
-fn spec_range(world: &World, lane: &LaneSpec) -> (f64, f64) {
-    let e = world.edge(lane.edge);
-    lane.direction.ordered(e.t0(), e.t1())
-}
-
 /// The chain with the curves of its lanes moved by multiples of the periods of the surface of `face`, so that every
 /// lane begins where the one before ends and the first at `start` (where the chain attaches; where it lies if empty).
 /// Each creator of a curve in the parameter plane picks one of its representations, and a loop must form a chain.
@@ -322,7 +316,7 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
     let mut at = start;
     let mut lanes = Vec::with_capacity(chain.lanes.len());
     for lane in &chain.lanes {
-        let (a, b) = spec_range(world, lane);
+        let (a, b) = lane.range(world);
         let d = at.map_or(Vec2::ZERO, |to| shift(lane.pcurve.eval(a), to));
         let pcurve = if d == Vec2::ZERO {
             lane.pcurve.clone()
@@ -374,7 +368,7 @@ fn align_loops(world: &mut World, face: FaceId) {
 
 /// The point in the parameter plane in the middle of the first lane of a chain, where the chain is tested.
 fn chain_probe(world: &World, chain: &Chain) -> Vec2 {
-    let (a, b) = spec_range(world, &chain.lanes[0]);
+    let (a, b) = chain.lanes[0].range(world);
     chain.lanes[0].pcurve.eval((a + b) / 2.0)
 }
 
@@ -544,7 +538,7 @@ impl Departure {
     /// How the lane `lane` of `face` leaves its start, or, `reversed`, how it leaves its end run backwards. A curve
     /// without a tangent there has no curvature to tell.
     fn of_spec(face: FaceRef<'_>, world: &World, lane: &LaneSpec, reversed: bool) -> Departure {
-        let (start, end) = spec_range(world, lane);
+        let (start, end) = lane.range(world);
         let t = if reversed { end } else { start };
         let sign = if reversed { -1.0 } else { 1.0 };
         Departure::new(
@@ -655,19 +649,48 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 /// (a point beyond the box is outside it), a middle outside that box is outside the region without classifying it:
 /// a new hole in a plate with thousands of holes then classifies only the loops near it.
 ///
+/// Two answers follow from the topology of a periodic surface, without classifying (the loops of a face do not cross
+/// the planned one, so each lies wholly on one side):
+/// - **Band.** On a surface periodic in one direction only, a planned loop that winds around it splits it into the
+///   parts beyond either end of its range in the other direction: a middle beyond that range lies on the left of the
+///   loop in the parameter plane where the loop runs that way (+v is left of +u, −u left of +v), and the left is
+///   inside unless the face is seen mirrored in the parameter plane ([`OrientedFaceRef::is_uv_mirrored`]).
+/// - **Disc.** A planned loop that does not wind bounds a disc or its complement; every loop that winds lies in the
+///   complement, so all of them get the answer of the first.
+///
 /// # Cost
-/// A classification per loop whose middle the box does not decide, plus one for the point beyond the box.
+/// A classification per loop whose middle neither the box nor the topology decides, plus one for the point beyond
+/// the box.
 fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
     let region = [LoopSpec {
         lanes: planned.to_vec(),
     }];
     let face = world.face(piece);
+    let surface = face.surface();
     let reach = face.spec_uv_box(&region);
     // A loop bounds an area, so its box has width and height, and this point lies beyond it.
     let beyond = reach.max + (reach.max - reach.min);
-    let bounded = face.surface().periods() == (None, None)
+    let bounded = surface.periods() == (None, None)
         && reach.is_finite()
         && face.classify_against(&region, beyond) == Containment::Outside;
+    let winding = region[0].winding(world, surface);
+    let band = |probe: Vec2| -> Option<bool> {
+        let (turns, across, lo, hi, left_above) = match (surface.periods(), winding) {
+            ((Some(_), None), (k, 0)) if k != 0 => (k, probe.y, reach.min.y, reach.max.y, true),
+            ((None, Some(_)), (0, k)) if k != 0 => (k, probe.x, reach.min.x, reach.max.x, false),
+            _ => return None,
+        };
+        let above = if across > hi {
+            true
+        } else if across < lo {
+            false
+        } else {
+            return None;
+        };
+        let left = (above == left_above) == (turns > 0);
+        Some(left != face.is_uv_mirrored())
+    };
+    let mut winding_loops: Option<bool> = None;
     face.loops()
         .filter(|l| Some(l.id()) != except)
         .filter(|l| {
@@ -677,7 +700,18 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
             if bounded && !reach.contains(probe) {
                 return false;
             }
-            face.classify_against(&region, probe) == Containment::Inside
+            if let Some(inside) = band(probe) {
+                return inside;
+            }
+            let disc = winding == (0, 0) && l.winding() != (0, 0);
+            if disc && let Some(inside) = winding_loops {
+                return inside;
+            }
+            let inside = face.classify_against(&region, probe) == Containment::Inside;
+            if disc {
+                winding_loops = Some(inside);
+            }
+            inside
         })
         .map(|l| l.id())
         .collect()
@@ -1190,6 +1224,134 @@ mod tests {
         assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
         for e in [ring, first, second] {
             assert_eq!(world.edge(e).lanes().count(), 2);
+        }
+    }
+
+    /// A cylinder of radius 2 about z from z = 0 to 3: its mantle, with the loops of the bottom and of the top.
+    fn column(world: &mut World) -> FaceId {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = [ProfileLoop {
+            segments: vec![ProfileSegment {
+                curve: Curve::Circle(Circle::new(frame, 2.0)),
+                t0: 0.0,
+                t1: TAU,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            }],
+            corners: vec![],
+        }];
+        let plane = Plane::new(frame);
+        let name = |t| Name::numbered(None, t, 1);
+        let sheet = world
+            .planar_sheet(plane, &profile, name(Token::Region), name(Token::Body))
+            .expect("valid");
+        let body = world
+            .extrude(
+                sheet,
+                Vec3::new(0.0, 0.0, 3.0),
+                name(Token::Body),
+                |w, cell| match cell {
+                    SweepCell::Side(e) => w.edge(e).name().cloned(),
+                    SweepCell::Cap(_, SweepEnd::Start) => Some(name(Token::Start)),
+                    SweepCell::Cap(_, SweepEnd::End) => Some(name(Token::End)),
+                    _ => None,
+                },
+            )
+            .expect("a cylinder");
+        world.remove_body(sheet);
+        world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .expect("the mantle")
+            .id()
+    }
+
+    /// The loops of `face` whose middle of the first lane the classification puts inside `region`: what
+    /// [`loops_inside`] decides, without its shortcuts.
+    fn classified(world: &World, face: FaceId, region: &[LoopSpec]) -> Vec<LoopId> {
+        let face = world.face(face);
+        face.loops()
+            .filter(|l| {
+                let lane = l.lanes().next().expect("a lane");
+                let e = lane.edge();
+                let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
+                face.classify_against(region, probe) == Containment::Inside
+            })
+            .map(|l| l.id())
+            .collect()
+    }
+
+    #[test]
+    fn a_band_decides_the_loops_inside_as_the_classification() {
+        // A ring around the mantle at mid height, planned in both directions, its curve in the parameter plane a whole
+        // period off: the loop of the top or that of the bottom lies on its left, as the classification says.
+        let mut world = World::new();
+        let mantle = column(&mut world);
+        let Surface::Cylinder(cylinder) = world.face(mantle).surface().clone() else {
+            unreachable!("the mantle is a cylinder");
+        };
+        let f = cylinder.frame();
+        let height = 1.5;
+        let ring_frame = Frame::from_axes(f.origin() + f.z() * height, f.x(), f.y(), f.z());
+        let ring = world.add_edge(
+            Curve::Circle(Circle::new(ring_frame, cylinder.radius())),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        );
+        let mut inside_loops = Vec::new();
+        for (direction, turns) in [(Direction::Along, 1), (Direction::Against, -1)] {
+            let planned = [LaneSpec {
+                edge: ring,
+                direction,
+                pcurve: PCurve::Line2(pm_geometry::Line2::new(Vec2::new(TAU, height), Vec2::new(1.0, 0.0))),
+            }];
+            let region = [LoopSpec {
+                lanes: planned.to_vec(),
+            }];
+            assert_eq!(region[0].winding(&world, world.face(mantle).surface()), (turns, 0));
+            let inside = loops_inside(&world, mantle, &planned, None);
+            assert_eq!(inside, classified(&world, mantle, &region));
+            assert_eq!(inside.len(), 1, "one of the two ends lies on the left");
+            inside_loops.push(inside[0]);
+        }
+        assert_ne!(
+            inside_loops[0], inside_loops[1],
+            "the other direction has the other end on its left"
+        );
+    }
+
+    #[test]
+    fn every_winding_loop_lies_on_the_side_of_a_disc_the_classification_gives() {
+        // A circle in the parameter plane of the mantle bounds a disc on its left, run the other way the rest of the
+        // mantle: both ends lie outside the disc, inside the rest.
+        let mut world = World::new();
+        let mantle = column(&mut world);
+        let surface = world.face(mantle).surface().clone();
+        let around = pm_geometry::Frame2::new(Vec2::new(1.0, 1.5), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(around, 0.5));
+        let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(
+            surface.clone(),
+            pcurve.clone(),
+        )));
+        let edge = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+        for (direction, expected) in [(Direction::Along, 0), (Direction::Against, 2)] {
+            let planned = [LaneSpec {
+                edge,
+                direction,
+                pcurve: pcurve.clone(),
+            }];
+            let region = [LoopSpec {
+                lanes: planned.to_vec(),
+            }];
+            assert_eq!(region[0].winding(&world, &surface), (0, 0));
+            let inside = loops_inside(&world, mantle, &planned, None);
+            assert_eq!(inside, classified(&world, mantle, &region));
+            assert_eq!(inside.len(), expected);
         }
     }
 }

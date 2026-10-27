@@ -53,8 +53,12 @@ impl SurfaceCurve {
     }
 
     /// How many spans of the surface the box of the curve in the parameter plane over [s0, s1] meets, the larger
-    /// number of u and v: into so many equal parts a span of the curve is divided.
+    /// number of u and v: into so many equal parts a span of the curve is divided. A plane has a single span, so its
+    /// curves need no box (the curves of the parameter planes carried onto a plane to be intersected there).
     fn parts(&self, s0: f64, s1: f64) -> usize {
+        if let Surface::Plane(_) = self.surface {
+            return 1;
+        }
         let (us, vs) = self.surface.spans(self.pcurve.bounding_box(s0, s1));
         us.len().max(vs.len()).saturating_sub(1).max(1)
     }
@@ -197,7 +201,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::{check_curve_bounds, check_curve_derivatives, check_curve_transform, motion};
-    use crate::{Circle2, Cylinder, Frame, Frame2, Line2, Sphere};
+    use crate::{Circle2, Cylinder, Frame, Frame2, Line2, Plane, Sphere};
 
     fn helix() -> SurfaceCurve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
@@ -248,5 +252,20 @@ mod tests {
             (f64::NEG_INFINITY, f64::INFINITY),
             "a span without bounds is not divided"
         );
+    }
+
+    #[test]
+    fn on_a_plane_the_spans_are_those_of_the_curve_in_the_parameter_plane() {
+        // A plane has one span over every region: the shortcut gives the spans the division by the surface gives.
+        let plane = Plane::new(Frame::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Y, Vec3::Z).expect("not parallel"));
+        let around = Frame2::new(Vec2::new(30.0, -4.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let pcurve = PCurve::Circle2(Circle2::new(around, 50.0));
+        let c = SurfaceCurve::new(Surface::Plane(plane), pcurve.clone());
+        for (t0, t1) in [(0.0, TAU), (-1.0, 2.5)] {
+            assert_eq!(c.spans(t0, t1), pcurve.spans(t0, t1));
+            let (us, vs) = plane.spans(pcurve.bounding_box(t0, t1));
+            assert_eq!((us.len(), vs.len()), (2, 2));
+        }
+        assert_eq!(c.span_at(1.0), pcurve.span_at(1.0));
     }
 }
