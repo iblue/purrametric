@@ -1,4 +1,4 @@
-//! The directory of spans: every section of work the kernel brackets in the trace.
+//! The spans: every section of work the kernel brackets in the trace.
 
 /// A section of work, top to bottom by the layer that opens it. A new span is added here, in its layer's group.
 ///

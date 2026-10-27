@@ -99,8 +99,8 @@ pub trait Locator {
 
 impl Name {
     /// How the object named `other` relates to the one `self` names. `self` comes from a reference, `other` from the
-    /// state. Fills a gap of the plain relation: the result also says whether matching was used, which the resolution
-    /// of a reference reports.
+    /// state. Besides the relation, the result says whether matching was used, which the resolution of a reference
+    /// reports.
     ///
     /// # Cost
     /// O(nodes of both names · set sizes); pairs already related are remembered, so every pair of nodes is related at

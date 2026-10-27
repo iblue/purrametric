@@ -2,7 +2,7 @@
 # below it, never one above. A test in pm-layers checks every Cargo.toml against this table: a dependency not listed
 # here is an error.
 #
-# Deviation from the documentation: `Module` (the enum naming a layer) lives in pm-trace, not in the errors module.
+# `Module` (the enum naming a layer) lives in pm-trace, the lowest crate, not in pm-errors beside the kinds of bugs.
 # Errors names objects by `Name` (naming), naming needs `Box3` (numerics), and numerics records its solver steps in the
 # trace. With `Module` in errors, trace would depend on errors and close the cycle numerics → trace → errors → naming →
 # numerics. pm-trace is the lowest crate, so `Module` belongs there.

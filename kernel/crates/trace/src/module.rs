@@ -1,15 +1,15 @@
-//! The directory enums every layer uses to say where something happened: [`Module`] names a layer of the kernel,
+//! The enums every layer uses to say where something happened: [`Module`] names a layer of the kernel,
 //! [`TopologyKind`] a kind of topological object.
 //!
-//! Both live in the lowest crate although they name concepts of higher layers. They are a directory, like the
-//! directory of errors: every layer records in the trace and raises bugs, and the trace and the errors must name the
+//! Both live in the lowest crate although they name concepts of higher layers. They are plain lists of names, like
+//! the kinds of bugs: every layer records in the trace and raises bugs, and the trace and the errors must name the
 //! layer and the kind of object without depending on it. With `Module` in the errors crate, the trace would depend on
 //! errors, errors on naming (bugs name objects), naming on numerics (boxes) and numerics on the trace, a cycle.
 
 /// A layer of the kernel, top to bottom in the order of the layers.
 ///
-/// Besides the layers of the documentation this contains `Errors`, `Cache` and `Trace`, so that every crate of the
-/// kernel below the protocol has a module to record or raise under.
+/// Every crate of the kernel below the protocol has a module to record or raise under, also the crates that serve all
+/// layers (`Errors`, `Cache`, `Trace`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Module {
     /// The part, its features and their regeneration.

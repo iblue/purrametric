@@ -74,8 +74,8 @@ pub const SMALL_SYSTEM: usize = 4;
 /// unknown) or a surface (2), a point of an intersection curve (4), the intersection of a curve and a surface (3).
 ///
 /// Generic over the number of unknowns N ≤ [`SMALL_SYSTEM`], with values, Jacobian and iterates in arrays on the
-/// stack: these systems lie in inner loops, where the heap is not allowed. This fills a gap of the plain signature
-/// with heap vectors, which could not avoid the heap.
+/// stack: these systems lie in inner loops, where the heap is not allowed. A signature with vectors of any length
+/// would have to allocate per call; the size as a parameter of the type avoids that.
 pub enum Newton {}
 
 impl Newton {
@@ -206,8 +206,8 @@ pub struct GaussNewtonResult {
 
 /// Gauss-Newton with minimal norm, for over- and underdetermined systems of many equations, e.g. a sketch.
 ///
-/// Deviation: every system is solved densely, also above the size from which a sparse decomposition would pay off;
-/// there is no sparse matrix yet. A sketch with 2,000 unknowns therefore costs O(m³) per step and m² entries of
+/// Every system is solved densely, also above the size from which a sparse decomposition would pay off, because there
+/// is no sparse matrix yet. A sketch with 2,000 unknowns therefore costs O(m³) per step and m² entries of
 /// memory instead of the cost of a sparse decomposition.
 pub enum GaussNewton {}
 
@@ -230,7 +230,7 @@ impl GaussNewton {
     ///    solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Stops when the largest
     ///    entry of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
     ///
-    /// Fills a gap: the minimal norm of every single step does not make the solution the closest one. The first
+    /// Why sliding: the minimal norm of every single step does not make the solution the closest one. The first
     /// steps linearize the equations far from the solution, and the part of their move that the equations leave free
     /// stays. A solve that starts from a distorted state, such as a sketch with a dragged point already at its
     /// target, ends with an arbitrary move of the light unknowns, and a drag that repeats such solves accumulates

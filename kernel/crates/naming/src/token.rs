@@ -327,8 +327,8 @@ impl NameCounters {
         number
     }
 
-    /// The number [`NameCounters::next`] would return for the kind, without drawing it. Fills a gap: a file stores
-    /// the counters, so that a part or a sketch opened again never reuses a number.
+    /// The number [`NameCounters::next`] would return for the kind, without drawing it, e.g. for a file, which
+    /// stores the counters so that a part or a sketch opened again never reuses a number.
     ///
     /// # Cost
     /// O(1).
@@ -336,8 +336,8 @@ impl NameCounters {
         self.next[usize::from(kind.value())]
     }
 
-    /// Raises the counter of the kind to `next` if it is lower; a higher counter stays. Fills a gap: opening a file
-    /// starts from [`NameCounters::new`] and raises every counter to its stored value. Raising instead of setting keeps
+    /// Raises the counter of the kind to `next` if it is lower; a higher counter stays. Opening a file starts from
+    /// [`NameCounters::new`] and raises every counter to its stored value. Raising instead of setting keeps
     /// the invariant that a counter only grows, so no caller can make a number be drawn twice.
     ///
     /// # Cost
