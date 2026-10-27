@@ -13,7 +13,7 @@ use pm_protocol::feature::{
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
-use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchRef, SketchView};
+use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchPointView, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceConfig, TraceLevel, TraceRecord, TraceSink};
@@ -1737,4 +1737,98 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     };
     assert_eq!(names_in_edit(&subtract), [7, 8, 9].map(n));
     assert!(names_in_edit(&FeatureEdit::SetRollback { position: 0 }).is_empty());
+}
+
+/// A sketch on Top as a user drew it: a horizontal line, a line at 70° to it and a vertical line, joined by an arc of
+/// radius about 21.12 tangent to both slanted sides. The arc ends on the vertical line at the height of its center.
+const ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER: &str = "{\"format\":\"purrametric-part\",\"version\":1,\"names\":[{\"type\":\"numbered\",\"owner\":null,\"kind\":1,\"number\":\
+     1},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\
+     \":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"numb\
+     er\":4},{\"type\":\"numbered\",\"owner\":0,\"kind\":51,\"number\":5},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"nu\
+     mber\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"number\":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":53,\"\
+     number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":25,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\":27\
+     ,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":1},{\"type\":\"numbered\",\"owner\":0,\"kind\":\
+     52,\"number\":2},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":3},{\"type\":\"numbered\",\"owner\":0,\"kind\
+     \":52,\"number\":4},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":5},{\"type\":\"numbered\",\"owner\":0,\"ki\
+     nd\":52,\"number\":6},{\"type\":\"numbered\",\"owner\":0,\"kind\":52,\"number\":7}],\"groups\":[],\"counters\":[{\"kin\
+     d\":1,\"next\":2}],\"features\":[{\"type\":\"sketch\",\"name\":0,\"suppressed\":false,\"hidden\":false,\"placement\":\
+     {\"type\":\"base\",\"plane\":\"Top\"},\"flip\":false,\"sketch\":{\"counters\":[{\"kind\":25,\"next\":4},{\"kind\":27,\"ne\
+     xt\":2},{\"kind\":51,\"next\":6},{\"kind\":52,\"next\":8}],\"nextPiece\":1,\"points\":[{\"name\":1,\"position\":[-40.\
+     973395302478,107.22471511854047]},{\"name\":2,\"position\":[-79.99999999366175,1.7086861902942798e-8]},{\
+     \"name\":3,\"position\":[5.814003433661929e-9,100.00000002088652]},{\"name\":4,\"position\":[-21.12365374837\
+     5983,100.00000002125913]},{\"name\":5,\"position\":[-17.455569762188095,120.80273801104511]}],\"entities\"\
+     :[{\"name\":6,\"geometry\":{\"type\":\"line\",\"start\":1,\"end\":2},\"construction\":false},{\"name\":7,\"geometry\":\
+     {\"type\":\"line\",\"start\":2,\"end\":8},\"construction\":false},{\"name\":9,\"geometry\":{\"type\":\"line\",\"start\":\
+     8,\"end\":3},\"construction\":false},{\"name\":10,\"geometry\":{\"type\":\"arc\",\"center\":4,\"start\":1,\"mid\":5,\"e\
+     nd\":3},\"construction\":false}],\"constraints\":[{\"name\":11,\"condition\":{\"type\":\"horizontalLine\",\"line\":\
+     7}},{\"name\":12,\"condition\":{\"type\":\"verticalLine\",\"line\":9}},{\"name\":13,\"condition\":{\"type\":\"tangent\
+     \",\"curveA\":6,\"curveB\":10}},{\"name\":14,\"condition\":{\"type\":\"tangent\",\"curveA\":9,\"curveB\":10}},{\"name\"\
+     :15,\"condition\":{\"type\":\"pointLineDistance\",\"point\":4,\"line\":7,\"value\":100.0},\"label\":[80.8146298909\
+     2195,7.432176915802046]},{\"name\":16,\"condition\":{\"type\":\"angle\",\"lineA\":6,\"lineB\":7,\"value\":1.221730\
+     4763960306,\"supplementary\":true},\"label\":[44.09980111571291,26.240081370466815]},{\"name\":17,\"conditi\
+     on\":{\"type\":\"horizontalDistance\",\"a\":2,\"b\":8,\"value\":80.0},\"label\":[8.070027336894064,-36.8000515051\
+     55885]}]}}],\"rollback\":1}";
+
+/// Opens [`ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER`] and its sketch; returns the session and the center of the arc.
+fn arc_ending_at_the_height_of_its_center() -> (Ui, SketchPointView) {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (view, _) = part(ui.send(RequestBody::OpenPart {
+        content: ARC_ENDING_AT_THE_HEIGHT_OF_ITS_CENTER.to_string(),
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+    }));
+    assert_eq!(opened.regions.len(), 1, "the profile");
+    let center = opened
+        .points
+        .iter()
+        .find(|p| (p.position[0] + 21.12).abs() < 0.01 && (p.position[1] - 100.0).abs() < 0.01)
+        .expect("the center of the arc")
+        .clone();
+    (ui, center)
+}
+
+/// Adds a circle of `radius` around `center` and returns the sketch and the circle.
+fn concentric_circle(ui: &mut Ui, center: &SketchPointView, radius: f64) -> (SketchView, NameId) {
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Circle {
+                center: SketchRef::Name { name: center.name },
+                radius,
+            },
+            construction: false,
+        }],
+    }));
+    let circle = drawn.created[0][0];
+    (drawn, circle)
+}
+
+#[test]
+fn a_circle_concentric_to_an_arc_ending_at_the_height_of_its_center_is_a_hole_of_the_profile() {
+    // Bug report 2026-10-27-165910: the middle of the circle lies at the height of the arc's end, so the ray of the
+    // containment test met a node, and the circle had no other edge to try.
+    let (mut ui, center) = arc_ending_at_the_height_of_its_center();
+    let (drawn, _) = concentric_circle(&mut ui, &center, 10.0);
+    assert_eq!(drawn.regions.len(), 2, "the profile with a hole and the disc");
+}
+
+#[test]
+fn a_concentric_circle_dragged_smaller_than_the_arc_becomes_a_hole_of_the_profile() {
+    // Bug report 2026-10-27-165958: the circle, drawn larger than the arc, dragged through the arc's radius.
+    let (mut ui, center) = arc_ending_at_the_height_of_its_center();
+    let start = 50.580525256814134;
+    let (_, circle) = concentric_circle(&mut ui, &center, start);
+    let [x, y, _] = center.position;
+    for radius in [40.0, 30.0, 21.2, 21.12, 21.0, 15.0, 5.0] {
+        sketch(ui.send(RequestBody::DragSketchEntity {
+            entity: circle,
+            grab: [x + start, y, 0.0],
+            target: [x + radius, y, 0.0],
+        }));
+    }
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    assert_eq!(ended.regions.len(), 2, "the profile with a hole and the disc");
 }
