@@ -49,8 +49,13 @@ export interface SelectionField<K extends FeatureKind> {
 /** Properties of a feature's page. */
 export interface FeaturePageProps<K extends FeatureKind> {
   readonly spec: SpecOf<K>;
-  /** Changes the draft; the page passes the complete new parameters. */
-  readonly change: (spec: SpecOf<K>) => void;
+  /** The ids of the selection fields the draft awaits (see `FeatureDraft.awaiting` of the store). */
+  readonly awaiting: readonly string[];
+  /**
+   * Changes the draft; the page passes the complete new parameters, and the fields the draft awaits if they change
+   * (else they stay as they are).
+   */
+  readonly change: (spec: SpecOf<K>, awaiting?: readonly string[]) => void;
 }
 
 /** A feature in the UI. */
@@ -63,7 +68,10 @@ export interface FeatureModule<K extends FeatureKind> {
   fields(spec: SpecOf<K>): readonly SelectionField<K>[];
   /** Whether the kernel can preview the parameters. */
   previewable(spec: SpecOf<K>): boolean;
-  /** Whether the parameters are complete, so that the page can be confirmed. */
+  /**
+   * Whether the parameters are complete, so that the page can be confirmed once the draft awaits no field (see
+   * `draftComplete`).
+   */
   complete(spec: SpecOf<K>): boolean;
   readonly Page: ComponentType<FeaturePageProps<K>>;
 }

@@ -110,6 +110,7 @@ describe('viewChoice', () => {
     target: null,
     insertAt: 0,
     spec: { type: 'fillet', sets: [], propagate: true },
+    awaiting: [],
     preview: { status: 'none' },
   };
   const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });

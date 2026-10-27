@@ -861,6 +861,7 @@ describe('Shell after a reload', () => {
             operation: { type: 'newBody' },
           },
           target: null,
+          awaiting: [],
           preview: true,
         },
         selection: [],
@@ -957,6 +958,21 @@ describe('Shell after a reload', () => {
     await act(() => app.actions.finishSketch());
     expect(screen.getByRole('tab', { name: t('tab.features') }).getAttribute('aria-selected')).toBe('true');
   });
+  it('awaits the vertex of an extent up to a vertex: no OK, no preview, and the choice survives a reload', async () => {
+    const memory = tabStorage();
+    const first = renderShell({ viewer: new ViewerDouble(), memory });
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const extent = await screen.findByRole('combobox', { name: t('extrude.extent') });
+    fireEvent.change(extent, { target: { value: 'upToVertex' } });
+    expect(await screen.findByText(t('extrude.vertexHint'))).toBeDefined();
+    const oks = screen.getAllByRole('button', { name: t('common.ok') });
+    expect(oks.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
+    const { mode } = first.app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      awaiting: ['end'],
+      spec: { extent: { type: 'oneSide', end: { type: 'blind' } } },
+      preview: { status: 'none' },
+    });
     expect(await act(() => first.app.actions.commitFeature())).toBe(false);
     expect(first.transport.requestsOf('edit')).toEqual([]);
 

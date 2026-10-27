@@ -4,7 +4,6 @@
 // references to the extrusion's faces survive switching between adding and removing.
 import type { EndCondition, ExtrudeExtent, ExtrudeOperation, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyNames, bodyOfFace, sketchOfRegion } from '@purrametric/store';
-import { useState } from 'react';
 
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
@@ -57,14 +56,6 @@ const OPERATION_OPTIONS: readonly ChoiceOption<OperationKind>[] = [
   { value: 'intersect', label: 'extrude.operation.intersect' },
 ];
 
-/** The extent kind the parameters have. */
-export function extentKind(extent: Extent): ExtentKind {
-  if (extent.type === 'oneSide') {
-    return extent.end.type;
-  }
-  return extent.type;
-}
-
 /** A length the extent has, to keep when its kind changes. */
 function lengthOf(extent: Extent): number {
   if (extent.type === 'symmetric') {
@@ -81,7 +72,8 @@ function lengthOf(extent: Extent): number {
 
 /**
  * The extent after the user chose another kind. An extent up to a vertex keeps the extent it has until a vertex is
- * picked (the protocol has no extent waiting for its vertex), as a blind one if it was not one-sided.
+ * picked, as a blind one if it was not one-sided: the parameters have no extent waiting for its vertex, so the page
+ * awaits the vertex's field instead (see `awaitedEnds`).
  */
 export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
   const length = lengthOf(extent);
@@ -100,6 +92,42 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
 
 /** The ends of an extent the user can pick a vertex for, by field id. */
 type EndSlot = 'end' | 'first' | 'second';
+
+/** The slots of a one-sided extent, and of one with two sides. */
+const ONE_SIDE_SLOTS: readonly EndSlot[] = ['end'];
+const TWO_SIDES_SLOTS: readonly EndSlot[] = ['first', 'second'];
+
+/**
+ * The fields of the vertices the page awaits after the user chose the extent kind `kind`: that of a one-sided extent
+ * up to a vertex until its vertex is picked, else none.
+ */
+export function awaitedEnds(extent: Extent, kind: ExtentKind): readonly EndSlot[] {
+  return kind === 'upToVertex' && endAt(extent, 'end')?.type !== 'upToVertex' ? ONE_SIDE_SLOTS : [];
+}
+
+/**
+ * How an end is chosen on the page: up to a vertex while the draft awaits its field (the end is blind until the vertex
+ * is picked), else as the parameters have it.
+ */
+export function endKind(extent: Extent, slot: EndSlot, awaiting: readonly string[]): EndKind {
+  return awaiting.includes(slot) ? 'upToVertex' : (endAt(extent, slot)?.type ?? 'blind');
+}
+
+/**
+ * How the extent is chosen on the page: as the parameters have it, or up to a vertex while the draft awaits the vertex
+ * of a one-sided extent.
+ */
+export function extentKind(extent: Extent, awaiting: readonly string[]): ExtentKind {
+  return extent.type === 'oneSide' ? endKind(extent, 'end', awaiting) : extent.type;
+}
+
+/** The fields of every end, by id. */
+const END_SLOTS: ReadonlySet<string> = new Set([...ONE_SIDE_SLOTS, ...TWO_SIDES_SLOTS]);
+
+/** The awaited fields with those of the ends of the extent replaced by `ends`. */
+function withAwaitedEnds(awaiting: readonly string[], ends: readonly EndSlot[]): readonly string[] {
+  return [...awaiting.filter((id) => !END_SLOTS.has(id)), ...ends];
+}
 
 function endAt(extent: Extent, slot: EndSlot): End | null {
   if (slot === 'end') {
@@ -247,34 +275,36 @@ export function newExtrude(state: AppState, operation: 'newBody' | 'remove'): Ex
   };
 }
 
-/** The editor of one end: blind with its length, or up to a vertex. */
+/**
+ * The editor of one end: blind with its length, or up to a vertex. Choosing a vertex, and removing the picked one,
+ * makes the draft await the vertex's field; picking one ends that.
+ */
 function EndEditor({
   spec,
+  awaiting,
   change,
   slot,
-  kind,
-  setKind,
-}: FeaturePageProps<'extrude'> & {
-  readonly slot: EndSlot;
-  readonly kind: EndKind;
-  readonly setKind: ((kind: EndKind) => void) | null;
-}) {
+  choosable,
+}: FeaturePageProps<'extrude'> & { readonly slot: EndSlot; readonly choosable: boolean }) {
   const { ui } = useUiContext();
   const end = endAt(spec.extent, slot);
+  const kind = endKind(spec.extent, slot, awaiting);
   const field = slot === 'end' ? END_VERTEX : slot === 'first' ? FIRST_VERTEX : SECOND_VERTEX;
+  const others = awaiting.filter((id) => id !== slot);
   return (
     <>
-      {setKind && (
+      {choosable && (
         <ChoiceField
           label={slot === 'first' ? 'extrude.firstEnd' : 'extrude.secondEnd'}
           value={kind}
           options={END_OPTIONS}
           change={(next) => {
-            setKind(next);
             if (next === 'blind') {
-              change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length: lengthOf(spec.extent) }) });
+              const blind: End = { type: 'blind', length: lengthOf(spec.extent) };
+              change({ ...spec, extent: withEnd(spec.extent, slot, blind) }, others);
             } else {
               ui.setState({ activeField: slot });
+              change(spec, end?.type === 'upToVertex' ? others : [...others, slot]);
             }
           }}
         />
@@ -287,20 +317,18 @@ function EndEditor({
           change={(length) => change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) })}
         />
       )}
-      {kind === 'upToVertex' && <SelectionBox field={field} spec={spec} change={change} />}
+      {kind === 'upToVertex' && (
+        <SelectionBox field={field} spec={spec} change={(next) => change(next, [...others, slot])} />
+      )}
     </>
   );
 }
 
-function ExtrudePage({ spec, change }: FeaturePageProps<'extrude'>) {
+function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const { ui } = useUiContext();
   const { extent } = spec;
-  const [kind, setKind] = useState<ExtentKind>(() => extentKind(extent));
-  const [firstKind, setFirstKind] = useState<EndKind>(() => (extent.type === 'twoSides' ? extent.first.type : 'blind'));
-  const [secondKind, setSecondKind] = useState<EndKind>(() =>
-    extent.type === 'twoSides' ? extent.second.type : 'blind',
-  );
-  const props = { spec, change };
+  const kind = extentKind(extent, awaiting);
+  const props = { spec, awaiting, change };
   return (
     <>
       <Section title="extrude.regionsSection" icon="sketch">
@@ -312,19 +340,14 @@ function ExtrudePage({ spec, change }: FeaturePageProps<'extrude'>) {
           value={kind}
           options={EXTENT_OPTIONS}
           change={(next) => {
-            setKind(next);
-            const nextExtent = withExtentKind(extent, next);
-            if (nextExtent.type === 'twoSides') {
-              setFirstKind(nextExtent.first.type);
-              setSecondKind(nextExtent.second.type);
-            }
             if (next === 'upToVertex') {
               ui.setState({ activeField: 'end' });
             }
-            change({ ...spec, extent: nextExtent });
+            const nextExtent = withExtentKind(extent, next);
+            change({ ...spec, extent: nextExtent }, withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
           }}
         />
-        {(kind === 'blind' || kind === 'upToVertex') && <EndEditor {...props} slot="end" kind={kind} setKind={null} />}
+        {(kind === 'blind' || kind === 'upToVertex') && <EndEditor {...props} slot="end" choosable={false} />}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
           <NumberField
             label="extrude.totalLength"
@@ -335,8 +358,8 @@ function ExtrudePage({ spec, change }: FeaturePageProps<'extrude'>) {
         )}
         {kind === 'twoSides' && (
           <>
-            <EndEditor {...props} slot="first" kind={firstKind} setKind={setFirstKind} />
-            <EndEditor {...props} slot="second" kind={secondKind} setKind={setSecondKind} />
+            <EndEditor {...props} slot="first" choosable />
+            <EndEditor {...props} slot="second" choosable />
           </>
         )}
         <CheckField label="extrude.flip" checked={spec.flip} change={(flip) => change({ ...spec, flip })} />

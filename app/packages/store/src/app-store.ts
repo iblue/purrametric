@@ -156,11 +156,22 @@ export interface AppActions {
    * The application has started and is in the model.
    */
   restore(held: Held): Promise<void>;
-  /** Opens the page of a feature with a draft; previews it if `preview` is set. */
-  beginFeature(spec: Spec, target: NameId | null, preview: boolean): void;
-  /** Changes the draft of the open page; previews it if `preview` is set, else ends the preview. */
-  updateDraft(spec: Spec, preview: boolean): void;
-  /** Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied. */
+  /**
+   * Opens the page of a feature with a draft that awaits the fields `awaiting` (none if not given); previews it if
+   * `preview` is set and it awaits no field.
+   */
+  beginFeature(spec: Spec, target: NameId | null, preview: boolean, awaiting?: readonly string[]): void;
+  /**
+   * Changes the draft of the open page, and the fields it awaits if `awaiting` is given; previews it if `preview` is
+   * set and it awaits no field, else ends the preview.
+   */
+  updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
+  /**
+   * Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied.
+   *
+   * # Errors
+   * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
+   */
   commitFeature(): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
@@ -329,6 +340,7 @@ export function createApp(dependencies: AppDependencies): App {
             kind: 'editFeature',
             spec: mode.draft.spec,
             target: mode.draft.target,
+            awaiting: mode.draft.awaiting,
             preview: mode.draft.preview.status !== 'none',
           }
         : mode;
@@ -507,7 +519,7 @@ export function createApp(dependencies: AppDependencies): App {
   /** Requests the preview of the current draft, or ends the preview. */
   const preview = async (draft: FeatureDraft, wanted: boolean) => {
     const number = ++draftNumber;
-    if (!wanted) {
+    if (!wanted || draft.awaiting.length > 0) {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
         await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
@@ -619,11 +631,12 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    beginFeature(spec, target, wanted) {
+    beginFeature(spec, target, wanted, awaiting = []) {
       const draft: FeatureDraft = {
         target,
         insertAt: store.getState().part?.rollback ?? 0,
         spec,
+        awaiting,
         preview: { status: 'none' },
       };
       setDraft(draft);
@@ -631,12 +644,12 @@ export function createApp(dependencies: AppDependencies): App {
       void preview(draft, wanted);
     },
 
-    updateDraft(spec, wanted) {
+    updateDraft(spec, wanted, awaiting) {
       const draft = currentDraft();
       if (!draft) {
         return;
       }
-      const next = { ...draft, spec };
+      const next = { ...draft, spec, awaiting: awaiting ?? draft.awaiting };
       setDraft(next);
       void preview(next, wanted);
     },
@@ -673,14 +686,14 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        actions.beginFeature(mode.spec, mode.target, mode.preview);
+        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting);
       }
       store.setState({ selection: renamed.selection });
     },
 
     async commitFeature() {
       const draft = currentDraft();
-      if (!draft) {
+      if (!draft || draft.awaiting.length > 0) {
         return false;
       }
       draftNumber++;

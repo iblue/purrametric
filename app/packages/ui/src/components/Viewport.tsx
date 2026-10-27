@@ -17,7 +17,7 @@ import { currentCommandContext, runShortcut } from '../commands/current-context'
 import { PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { withFeature } from '../features/registry';
+import { draftComplete } from '../features/pages';
 import { canSketchOn } from '../features/sketch-feature';
 import { createController } from '../modes/create-controller';
 import type { ModeController, PointerInput } from '../modes/controller';
@@ -256,7 +256,7 @@ function Confirm() {
     return null;
   }
   const sketching = mode.kind === 'sketch';
-  const complete = mode.kind !== 'editFeature' || withFeature(mode.draft.spec, (module, spec) => module.complete(spec));
+  const complete = mode.kind !== 'editFeature' || draftComplete(mode.draft);
   return (
     <div className="confirm">
       <button

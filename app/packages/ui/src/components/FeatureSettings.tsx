@@ -5,7 +5,7 @@ import { named, shownAnswer, sketchStatus } from '@purrametric/store';
 
 import { commandById } from '../commands/registry';
 import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../context';
-import { changeDraft } from '../features/pages';
+import { changeDraft, draftComplete } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { errorText, requestErrorText } from '../i18n/errors';
 import { formatNumber } from '../i18n/i18n';
@@ -83,11 +83,15 @@ function FeaturePage({ draft }: { readonly draft: FeatureDraft }) {
       <Header
         icon={module.icon}
         title={draft.target === null ? t(module.label) : nameText(draft.target)}
-        ok={{ enabled: module.complete(spec), run: () => void app.actions.commitFeature(), label: t('common.ok') }}
+        ok={{ enabled: draftComplete(draft), run: () => void app.actions.commitFeature(), label: t('common.ok') }}
         cancel={{ run: () => void app.actions.cancelFeature(), label: t('common.cancel') }}
       />
       {error && <ErrorBox text={error} />}
-      <module.Page spec={spec} change={(next) => changeDraft(app, next)} />
+      <module.Page
+        spec={spec}
+        awaiting={draft.awaiting}
+        change={(next, awaiting) => changeDraft(app, next, awaiting)}
+      />
     </>
   ));
 }

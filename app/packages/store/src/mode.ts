@@ -31,6 +31,12 @@ export interface FeatureDraft {
   readonly insertAt: number;
   /** The parameters as the page shows them. */
   readonly spec: Spec;
+  /**
+   * The selection fields of the page that wait for an object: the user chose to fill them, but the parameters cannot
+   * hold that choice before an object is picked (e.g. an end of an extrusion up to a vertex not picked yet). While a
+   * field is awaited, the draft is neither previewed nor applied.
+   */
+  readonly awaiting: readonly string[];
   readonly preview: PreviewState;
 }
 

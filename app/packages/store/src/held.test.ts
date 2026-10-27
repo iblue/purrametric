@@ -25,6 +25,7 @@ const EDITING: HeldMode = {
     operation: { type: 'newBody' },
   },
   target: null,
+  awaiting: [],
   preview: false,
 };
 

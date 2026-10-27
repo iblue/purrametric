@@ -9,7 +9,7 @@ import { dimensionBatch } from '../components/DimensionEditor';
 import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
 import { translate } from '../i18n/i18n';
 
-import { extentKind, withExtentKind } from './extrude-feature';
+import { awaitedEnds, endKind, extentKind, withExtentKind } from './extrude-feature';
 import { FEATURES, SPEC_NAMES } from './registry';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
 
@@ -31,7 +31,33 @@ describe('withExtentKind', () => {
 
   it('keeps the extent until a vertex is picked', () => {
     expect(withExtentKind(blind, 'upToVertex')).toBe(blind);
-    expect(extentKind({ type: 'oneSide', end: { type: 'upToVertex', vertex: 3 } })).toBe('upToVertex');
+  });
+});
+
+describe('the extent kind of the extrude page', () => {
+  const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
+  const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3 } };
+  const twoSides = { type: 'twoSides' as const, first: blind.end, second: upToVertex.end };
+
+  it('is the kind of the parameters while no vertex is awaited', () => {
+    expect(extentKind(blind, [])).toBe('blind');
+    expect(extentKind(upToVertex, [])).toBe('upToVertex');
+    expect(extentKind({ type: 'symmetric', length: 4 }, [])).toBe('symmetric');
+    expect(extentKind(twoSides, [])).toBe('twoSides');
+    expect(endKind(twoSides, 'first', [])).toBe('blind');
+    expect(endKind(twoSides, 'second', [])).toBe('upToVertex');
+  });
+
+  it('is up to a vertex while the vertex is awaited, although the end is blind until it is picked', () => {
+    expect(extentKind(blind, ['end'])).toBe('upToVertex');
+    expect(endKind(twoSides, 'first', ['first'])).toBe('upToVertex');
+  });
+
+  it('awaits the vertex of a one-sided extent up to a vertex until it is picked', () => {
+    expect(awaitedEnds(blind, 'upToVertex')).toEqual(['end']);
+    expect(awaitedEnds(upToVertex, 'upToVertex')).toEqual([]);
+    expect(awaitedEnds(blind, 'blind')).toEqual([]);
+    expect(awaitedEnds({ type: 'symmetric', length: 4 }, 'symmetric')).toEqual([]);
   });
 });
 

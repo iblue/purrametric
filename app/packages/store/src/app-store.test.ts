@@ -446,6 +446,23 @@ describe('createApp', () => {
     expect(app.store.getState().mode.kind).toBe('model');
   });
 
+  it('neither previews nor applies a draft while it awaits a field, and keeps the awaited fields when not given', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, true, ['end']);
+    await settle();
+    expect(transport.requestsOf('preview')).toEqual([]);
+    app.actions.updateDraft(extrusion(2), true);
+    await settle();
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({ awaiting: ['end'], preview: { status: 'none' } });
+    expect(await app.actions.commitFeature()).toBe(false);
+    expect(transport.requestsOf('edit')).toEqual([]);
+    app.actions.updateDraft(extrusion(3), true, []);
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(await app.actions.commitFeature()).toBe(true);
+  });
+
   it('keeps the page open when the kernel refuses the edit', async () => {
     const { app } = await started();
     app.actions.beginFeature({ type: 'fillet', sets: [], propagate: true }, 4, false);
@@ -526,6 +543,7 @@ describe('restore', () => {
         operation: { type: 'newBody' },
       },
       target: null,
+      awaiting: [],
       preview: false,
     },
     selection: [8],
