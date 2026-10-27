@@ -386,8 +386,8 @@ impl Builder {
         for q in queries {
             names.extend(self.region_names(q)?);
         }
-        names.sort_by_key(Name::to_text);
-        names.dedup_by(|a, b| a.to_text() == b.to_text());
+        names.sort();
+        names.dedup();
         let state = self.state();
         names.into_iter().map(|n| reference(state, n)).collect()
     }
@@ -422,18 +422,13 @@ impl Builder {
                     .iter()
                     .filter(|r| {
                         bounds.iter().all(|(b, neighbours)| {
-                            r.bounds.contains(b)
-                                && neighbours
-                                    .iter()
-                                    .all(|n| r.bounds.iter().any(|x| x.entity.to_text() == n.to_text()))
+                            r.bounds.contains(b) && neighbours.iter().all(|n| r.bounds.iter().any(|x| x.entity == *n))
                         })
                     })
                     .collect();
-                let unbounded = bounds.iter().any(|(b, _)| {
-                    !regions
-                        .iter()
-                        .any(|r| r.bounds.iter().any(|x| x.entity.to_text() == b.entity.to_text()))
-                });
+                let unbounded = bounds
+                    .iter()
+                    .any(|(b, _)| !regions.iter().any(|r| r.bounds.iter().any(|x| x.entity == b.entity)));
                 match matching.as_slice() {
                     [one] => Ok(vec![one.name.clone()]),
                     // Onshape closes the curves of a sketch on a face with the edges of the face; the regions of the
@@ -594,7 +589,7 @@ impl Builder {
             else {
                 continue;
             };
-            if c.to_text() != creator.to_text() || !roles.contains(role) {
+            if c != creator || !roles.contains(role) {
                 continue;
             }
             let bounded: Vec<Name> = if *role == Token::Side {
@@ -602,14 +597,12 @@ impl Builder {
             } else {
                 sources.iter().flat_map(region_entities).collect()
             };
-            if entities
-                .iter()
-                .all(|e| bounded.iter().any(|b| b.to_text() == e.to_text()))
-            {
+            if entities.iter().all(|e| bounded.contains(e)) {
                 hits.push(name.clone());
             }
         }
-        let mut stems: Vec<String> = hits.iter().map(|n| n.stem().to_text()).collect();
+        let mut stems: Vec<Name> = hits.iter().map(Name::stem).collect();
+        stems.sort();
         stems.dedup();
         match (hits.first(), stems.len()) {
             (Some(first), 1) => Ok(first.clone()),
@@ -711,7 +704,7 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64,
 /// True if `region` lies in a hole of `other`: a point inside it lies inside the outer loop of the other region, of
 /// which it is not part.
 fn lies_in_hole(region: &Region, other: &Region) -> bool {
-    if region.name.to_text() == other.name.to_text() || other.loops.len() < 2 {
+    if region.name == other.name || other.loops.len() < 2 {
         return false;
     }
     let size = region.bounding_box.diagonal().max(other.bounding_box.diagonal());
