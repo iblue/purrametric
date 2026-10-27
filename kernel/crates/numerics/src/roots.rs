@@ -3,6 +3,9 @@
 use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, same_parameter};
+use crate::bernstein::{
+    BERNSTEIN_CAPACITY, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, power_to_bernstein,
+};
 use crate::linalg::max_abs;
 use crate::math::sqrt;
 use crate::solve::SolveError;
@@ -113,12 +116,16 @@ impl Polynomial {
     /// Converts coefficients in the power basis (`power[i]` belongs to xⁱ) into the Bernstein basis over [a, b].
     ///
     /// # Preconditions
-    /// `power` is not empty; a < b, both finite.
+    /// `power` has 1 to [`BERNSTEIN_CAPACITY`] coefficients; a < b, both finite.
     ///
     /// # Cost
     /// O(n²) for degree n, two allocations.
     pub fn new(power: &[f64], a: f64, b: f64) -> Polynomial {
-        assert!(!power.is_empty(), "a polynomial has at least one coefficient");
+        assert!(
+            !power.is_empty() && power.len() <= BERNSTEIN_CAPACITY,
+            "a polynomial has 1 to {BERNSTEIN_CAPACITY} coefficients, got {}",
+            power.len()
+        );
         assert!(
             a < b && a.is_finite() && b.is_finite(),
             "a polynomial lives on a finite interval a < b"
@@ -134,20 +141,8 @@ impl Polynomial {
             }
             q[0] = q[0] * a + p;
         }
-        // Bernstein coefficient k is Σ_{i ≤ k} C(k, i) / C(n, i) · q_i.
-        let coefficients = (0..=n)
-            .map(|k| {
-                let mut sum = 0.0;
-                let mut ratio = 1.0;
-                for (i, &qi) in q.iter().enumerate().take(k + 1) {
-                    if i > 0 {
-                        ratio *= (k - i + 1) as f64 / (n - i + 1) as f64;
-                    }
-                    sum += ratio * qi;
-                }
-                sum
-            })
-            .collect();
+        let mut coefficients = vec![0.0; n + 1];
+        power_to_bernstein(&q, &mut coefficients);
         Polynomial { coefficients, a, b }
     }
 
@@ -174,9 +169,9 @@ impl Polynomial {
     /// The value at x, by de Casteljau's algorithm. Outside [a, b] the same polynomial, extrapolated.
     ///
     /// # Cost
-    /// O(n²), one allocation.
+    /// O(n²), no allocation.
     pub fn eval(&self, x: f64) -> f64 {
-        value_and_slope(&self.coefficients, (x - self.a) / (self.b - self.a)).0
+        bernstein_value_and_slope(&self.coefficients, (x - self.a) / (self.b - self.a)).0
     }
 
     /// All real roots in [a, b], ascending. A multiple root is returned once, and so are roots closer together than
@@ -241,7 +236,7 @@ impl Polynomial {
                 }
             } else {
                 let vertex = -qb / (2.0 * qa);
-                if value_and_slope(c, vertex).0.abs() <= touch_tolerance(c) {
+                if bernstein_value_and_slope(c, vertex).0.abs() <= touch_tolerance(c) {
                     ts.push(vertex);
                 }
             }
@@ -282,7 +277,7 @@ fn bernstein_roots(c: &[f64], resolution: f64) -> Vec<f64> {
         if derivative.iter().any(|&d| d != 0.0) {
             let tolerance = touch_tolerance(c);
             for t in bernstein_roots(&derivative, resolution) {
-                if value_and_slope(c, t).0.abs() <= tolerance {
+                if bernstein_value_and_slope(c, t).0.abs() <= tolerance {
                     roots.push(t);
                 }
             }
@@ -311,7 +306,7 @@ fn sign_change_roots(c: &[f64], resolution: f64) -> Vec<f64> {
         }
         let open_ends = c[0] != 0.0 && c[n] != 0.0;
         if changes == 1 && open_ends {
-            if let Ok(s) = Roots::find_in(|s| value_and_slope(&c, s), 0.0, 1.0, 0.0) {
+            if let Ok(s) = Roots::find_in(|s| bernstein_value_and_slope(&c, s), 0.0, 1.0, 0.0) {
                 roots.push(t0 + (t1 - t0) * s);
             }
             continue;
@@ -370,37 +365,11 @@ fn sign_changes(c: &[f64]) -> usize {
     changes
 }
 
-/// Value and derivative with respect to t of the Bernstein form at t, by de Casteljau.
-fn value_and_slope(c: &[f64], t: f64) -> (f64, f64) {
-    let n = c.len() - 1;
-    let mut work = c.to_vec();
-    let mut slope = 0.0;
-    for level in 1..=n {
-        if level == n {
-            slope = n as f64 * (work[1] - work[0]);
-        }
-        for i in 0..=n - level {
-            work[i] = work[i] * (1.0 - t) + work[i + 1] * t;
-        }
-    }
-    (work[0], slope)
-}
-
 /// The Bernstein forms of the halves [0, ½] and [½, 1], by de Casteljau at ½.
 fn split_half(c: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let n = c.len() - 1;
-    let mut work = c.to_vec();
-    let mut left = vec![0.0; n + 1];
-    let mut right = vec![0.0; n + 1];
-    left[0] = work[0];
-    right[n] = work[n];
-    for level in 1..=n {
-        for i in 0..=n - level {
-            work[i] = (work[i] + work[i + 1]) * 0.5;
-        }
-        left[level] = work[0];
-        right[n - level] = work[n - level];
-    }
+    let (mut left, mut right) = (c.to_vec(), c.to_vec());
+    bernstein_split_left(&mut left, 0.5);
+    bernstein_split_right(&mut right, 0.5);
     (left, right)
 }
 

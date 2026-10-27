@@ -12,7 +12,7 @@ use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit};
+use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
@@ -21,9 +21,15 @@ use crate::sphere::latitude_cone;
 use crate::surface::Surface;
 
 /// The torus about the axis through the origin of `frame` along z with the major radius R (`major`, from the axis to
-/// the centre of the tube) and the minor radius r (`minor`, of the tube). For R ≥ r both directions are periodic (at
-/// R = r with a pole at v = π); for |R| < r only u is, and v is the arc with R + r·cos v > 0, between the two points
-/// on the axis (poles). The normal σ·(cos v·r(u) + sin v·z) points out of the tube for a right-handed frame.
+/// the centre of the tube) and the minor radius r (`minor`, of the tube). For R > r both directions are periodic; for
+/// |R| ≤ r only u is, and v is the arc with R + r·cos v ≥ 0 between the two points on the axis (poles).
+///
+/// Decision: the horn torus (R = r) counts as a spindle: v runs over [−π, π] with a pole at each end, the one point
+/// where the tube touches the axis. Its normal has no limit there that does not depend on the direction of approach,
+/// and the domain must not be larger than where the surface is regular, so the pole bounds v as on every spindle.
+/// Rejected: excluding R = r from the type, which a fillet of a circular edge with half its radius produces.
+///
+/// The normal σ·(cos v·r(u) + sin v·z) points out of the tube for a right-handed frame.
 ///
 /// Invariant: `minor` > 0, `major` > −`minor`, `major` ≠ 0 (that would be a sphere), both finite. Established by
 /// [`Torus::new`].
@@ -69,12 +75,14 @@ impl Torus {
         self.minor
     }
 
-    /// True for the spindle torus (apple or lemon), |R| < r: v is bounded by the poles on the axis.
+    /// True for the spindle torus (apple or lemon) and the horn torus, |R| ≤ r: v is bounded by the poles on the axis
+    /// (see [`Torus`]).
     pub fn is_spindle(&self) -> bool {
-        self.major < self.minor
+        self.major <= self.minor
     }
 
-    /// For the spindle torus the end v_a of the valid arc v ∈ [−v_a, v_a], with cos v_a = −R / r.
+    /// For the spindle torus the end v_a of the valid arc v ∈ [−v_a, v_a], with cos v_a = −R / r; π for the horn
+    /// torus.
     pub fn spindle_end(&self) -> f64 {
         acos(-self.major / self.minor)
     }
@@ -130,7 +138,7 @@ impl SurfaceEval for Torus {
         }
     }
 
-    /// For R ≥ r unbounded (periodic); for the spindle v ∈ [−v_a, v_a] with a pole at each end.
+    /// For R > r unbounded (periodic); for the spindle and the horn v ∈ [−v_a, v_a] with a pole at each end.
     fn domain(&self, within: Box2) -> Domain {
         if !self.is_spindle() {
             return Domain::unlimited(within);
@@ -174,10 +182,10 @@ impl SurfaceEval for Torus {
     }
 
     /// The circle about the axis at v (empty where it shrinks to the axis), the circle of the tube at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
-            0 => {
+            ParameterAxis::U => {
                 let (s, c) = sin_cos(at);
                 let rho = self.major + self.minor * c;
                 (rho > LINEAR_RESOLUTION).then(|| {
@@ -187,12 +195,11 @@ impl SurfaceEval for Torus {
                     ))
                 })
             }
-            1 => {
+            ParameterAxis::V => {
                 let r = f.radial(at);
                 let tube = Frame::from_axes(f.origin() + r * self.major, r, f.z(), r.cross(f.z()));
                 Some(Curve::Circle(Circle::new(tube, self.minor)))
             }
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
         }
     }
 
@@ -272,9 +279,6 @@ mod tests {
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
 
-    /// The angle π, where the horn torus has its pole.
-    const HORN_POLE: f64 = PI;
-
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
     }
@@ -299,7 +303,7 @@ mod tests {
     #[test]
     fn box_and_cone_contain_the_region() {
         for t in tori() {
-            let end = if t.is_spindle() { t.spindle_end() } else { HORN_POLE };
+            let end = if t.is_spindle() { t.spindle_end() } else { PI };
             for (u0, u1, v0, v1) in [(0.2, 1.3, -1.0, 0.5), (-1.0, 2.5, -end, end), (3.0, 3.4, 0.1, 0.2)] {
                 let region = Box2::new(Vec2::new(u0, v0.max(-end)), Vec2::new(u1, v1.min(end)));
                 check_surface_bounds(&t, region);
@@ -311,9 +315,19 @@ mod tests {
     fn the_kinds_have_their_periods_and_poles() {
         let [ring, horn, apple, lemon] = tori();
         assert_eq!(ring.periods(), (Some(TAU), Some(TAU)));
-        assert_eq!(horn.periods(), (Some(TAU), Some(TAU)));
-        assert!(horn.eval(0.3, HORN_POLE).dist(horn.frame().origin()) < 1e-14);
-        for spindle in [apple, lemon] {
+        assert_eq!(
+            ring.domain(Box2::new(Vec2::new(0.0, -4.0), Vec2::new(1.0, 4.0))).limits,
+            [None; 4]
+        );
+        // The horn is the spindle at its limit: its poles at ±π are the one point where the tube touches the axis.
+        assert!(horn.is_spindle());
+        assert_eq!(horn.spindle_end(), PI);
+        assert!(horn.eval(0.3, PI).dist(horn.frame().origin()) < 1e-14);
+        assert!(
+            horn.parameter_line(ParameterAxis::U, PI).is_none(),
+            "the u line through the pole is a point"
+        );
+        for spindle in [horn, apple, lemon] {
             assert_eq!(spindle.periods(), (Some(TAU), None));
             let d = spindle.domain(Box2::new(Vec2::new(0.0, -4.0), Vec2::new(1.0, 4.0)));
             assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));

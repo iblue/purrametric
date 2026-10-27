@@ -1,0 +1,379 @@
+//! Polynomials in Bernstein form over [0, 1] with coefficients in a vector space: the binomial coefficients, de
+//! Casteljau's algorithm for the value and for splitting, the conversion from and to the power basis, and the product
+//! with a scalar polynomial. A polynomial of degree n is the slice of its n + 1 coefficients b_0 … b_n, p(x) =
+//! Σ binom(n, i) · (1 − x)^(n−i) · x^i · b_i. Every function works in place, on a slice given to it or on the stack,
+//! without allocation, so that it can run in the inner loops of subdivisions and root searches.
+
+use std::f64::consts::PI;
+use std::ops::{Add, Mul, Sub};
+
+use crate::vector::{Vec2, Vec3};
+
+/// A vector space over `f64`: what a coefficient of a polynomial in Bernstein form needs, e.g. a point in the plane
+/// or in space, a scalar, or several of them combined.
+pub trait VectorSpace: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f64, Output = Self> {
+    /// The zero vector.
+    const ZERO: Self;
+}
+
+/// A vector space with a scalar product: what reading the hull and the cone of directions of a polynomial off its
+/// coefficients needs.
+pub trait InnerProductSpace: VectorSpace {
+    /// The scalar product.
+    fn dot(self, other: Self) -> f64;
+
+    /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. Computed without
+    /// the arccosine of the normalized scalar product, which loses half the digits for small angles.
+    fn angle(self, other: Self) -> f64;
+}
+
+impl VectorSpace for f64 {
+    const ZERO: f64 = 0.0;
+}
+
+/// The reals as a space of dimension one: the weights of a rational polynomial and scalar coefficients.
+impl InnerProductSpace for f64 {
+    fn dot(self, other: f64) -> f64 {
+        self * other
+    }
+
+    /// π for opposite signs, otherwise 0.
+    fn angle(self, other: f64) -> f64 {
+        if self * other < 0.0 { PI } else { 0.0 }
+    }
+}
+
+impl VectorSpace for Vec2 {
+    const ZERO: Vec2 = Vec2::ZERO;
+}
+
+impl InnerProductSpace for Vec2 {
+    fn dot(self, other: Vec2) -> f64 {
+        Vec2::dot(self, other)
+    }
+
+    /// The unsigned [`Vec2::angle`].
+    fn angle(self, other: Vec2) -> f64 {
+        Vec2::angle(self, other).abs()
+    }
+}
+
+impl VectorSpace for Vec3 {
+    const ZERO: Vec3 = Vec3::ZERO;
+}
+
+impl InnerProductSpace for Vec3 {
+    fn dot(self, other: Vec3) -> f64 {
+        Vec3::dot(self, other)
+    }
+
+    fn angle(self, other: Vec3) -> f64 {
+        Vec3::angle(self, other)
+    }
+}
+
+/// The most coefficients of a polynomial whose value [`bernstein_value_and_slope`] computes on the stack. The kernel
+/// builds Bernstein forms up to the degree 33 (the product of three factors along the side of a rational NURBS
+/// surface of the highest degree, 11), the intersections in closed form up to the degree 4 (a line and a torus); 64
+/// covers them with room, and a buffer of 64 coefficients of seven coordinates is 3.5 KB on the stack. Whoever builds
+/// longer forms asserts against it.
+pub const BERNSTEIN_CAPACITY: usize = 64;
+
+/// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product
+/// binom(n, i) · (n − i) stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
+///
+/// # Cost
+/// O(min(k, n − k)).
+pub fn binomial(n: usize, k: usize) -> f64 {
+    if k > n {
+        return 0.0;
+    }
+    let k = k.min(n - k);
+    let mut b = 1.0;
+    for i in 0..k {
+        b = b * (n - i) as f64 / (i + 1) as f64;
+    }
+    b.round()
+}
+
+/// The value at x and the derivative with respect to x of the polynomial with the Bernstein coefficients `c`, by de
+/// Casteljau's algorithm: the last level is the value, n times the difference of the two points of the level before
+/// it the derivative. Outside [0, 1] the same polynomial, extrapolated.
+///
+/// # Preconditions
+/// `c` has 1 to [`BERNSTEIN_CAPACITY`] coefficients.
+///
+/// # Cost
+/// O(n²) operations on the coefficients, a buffer of [`BERNSTEIN_CAPACITY`] coefficients on the stack, no allocation.
+pub fn bernstein_value_and_slope<P: VectorSpace>(c: &[P], x: f64) -> (P, P) {
+    assert!(
+        !c.is_empty() && c.len() <= BERNSTEIN_CAPACITY,
+        "a polynomial in Bernstein form has 1 to {BERNSTEIN_CAPACITY} coefficients, got {}",
+        c.len()
+    );
+    let n = c.len() - 1;
+    let mut work = [P::ZERO; BERNSTEIN_CAPACITY];
+    work[..=n].copy_from_slice(c);
+    let mut slope = P::ZERO;
+    for level in 1..=n {
+        if level == n {
+            slope = (work[1] - work[0]) * n as f64;
+        }
+        for i in 0..=n - level {
+            work[i] = work[i] * (1.0 - x) + work[i + 1] * x;
+        }
+    }
+    (work[0], slope)
+}
+
+/// Replaces the Bernstein coefficients `c` over [0, 1] by those of the part [0, x], by de Casteljau's algorithm in
+/// place: level k leaves the point b_0^k at index k, and the points above it move up a level.
+///
+/// # Preconditions
+/// `c` is not empty.
+///
+/// # Cost
+/// O(n²) operations, no allocation.
+pub fn bernstein_split_left<P: VectorSpace>(c: &mut [P], x: f64) {
+    assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
+    let n = c.len() - 1;
+    for level in 1..=n {
+        for i in (level..=n).rev() {
+            c[i] = c[i - 1] * (1.0 - x) + c[i] * x;
+        }
+    }
+}
+
+/// Replaces the Bernstein coefficients `c` over [0, 1] by those of the part [x, 1], by de Casteljau's algorithm in
+/// place: after level k the point b_i^k stands at index i, so the last point of every level stays at its index as
+/// the coefficient of the right part.
+///
+/// # Preconditions
+/// `c` is not empty.
+///
+/// # Cost
+/// O(n²) operations, no allocation.
+pub fn bernstein_split_right<P: VectorSpace>(c: &mut [P], x: f64) {
+    assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
+    let n = c.len() - 1;
+    for level in 1..=n {
+        for i in 0..=n - level {
+            c[i] = c[i] * (1.0 - x) + c[i + 1] * x;
+        }
+    }
+}
+
+/// Writes the Bernstein coefficients of the polynomial with the coefficients `power` in the power basis (`power[j]`
+/// belongs to x^j) to `bernstein`: b_i = Σ_{j ≤ i} binom(i, j) / binom(n, j) · c_j.
+///
+/// # Preconditions
+/// Both slices have the same length, at least 1.
+///
+/// # Cost
+/// O(n²) operations, no allocation.
+pub fn power_to_bernstein<P: VectorSpace>(power: &[P], bernstein: &mut [P]) {
+    assert!(
+        !power.is_empty() && power.len() == bernstein.len(),
+        "a conversion of {} coefficients into {}",
+        power.len(),
+        bernstein.len()
+    );
+    let n = power.len() - 1;
+    for (i, b) in bernstein.iter_mut().enumerate() {
+        let mut sum = P::ZERO;
+        for (j, &c) in power.iter().enumerate().take(i + 1) {
+            sum = sum + c * (binomial(i, j) / binomial(n, j));
+        }
+        *b = sum;
+    }
+}
+
+/// Writes the coefficients in the power basis (`power[j]` belongs to x^j) of the polynomial with the Bernstein
+/// coefficients `bernstein` to `power`: c_j = binom(n, j) · Δ^j b_0, the j-th forward difference of the coefficients,
+/// formed in place.
+///
+/// # Preconditions
+/// Both slices have the same length, at least 1.
+///
+/// # Cost
+/// O(n²) operations, no allocation.
+pub fn bernstein_to_power<P: VectorSpace>(bernstein: &[P], power: &mut [P]) {
+    assert!(
+        !bernstein.is_empty() && bernstein.len() == power.len(),
+        "a conversion of {} coefficients into {}",
+        bernstein.len(),
+        power.len()
+    );
+    let n = bernstein.len() - 1;
+    power.copy_from_slice(bernstein);
+    // After level j, index i ≥ j holds Δ^j b_{i−j}; so index j keeps Δ^j b_0.
+    for level in 1..=n {
+        for i in (level..=n).rev() {
+            power[i] = power[i] - power[i - 1];
+        }
+    }
+    for (j, c) in power.iter_mut().enumerate() {
+        *c = *c * binomial(n, j);
+    }
+}
+
+/// Writes the Bernstein coefficients of the product of the scalar polynomial `f` and the polynomial `g`, both in
+/// Bernstein form over the same interval, of the degrees m = len(f) − 1 and n = len(g) − 1, to `out[..m + n + 1]`:
+/// (f · g)_k = Σ_{i+j=k} binom(m, i) · binom(n, j) / binom(m + n, k) · f_i · g_j.
+///
+/// # Preconditions
+/// `f` and `g` are not empty; `out` has at least m + n + 1 places.
+///
+/// # Cost
+/// O(m · n) operations, no allocation.
+pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
+    assert!(
+        !f.is_empty() && !g.is_empty(),
+        "a product of polynomials in Bernstein form has factors"
+    );
+    let (m, n) = (f.len() - 1, g.len() - 1);
+    assert!(
+        out.len() > m + n,
+        "the product of degree {} needs {} places, got {}",
+        m + n,
+        m + n + 1,
+        out.len()
+    );
+    for slot in out.iter_mut().take(m + n + 1) {
+        *slot = P::ZERO;
+    }
+    for (i, &fi) in f.iter().enumerate() {
+        for (j, &gj) in g.iter().enumerate() {
+            let c = binomial(m, i) * binomial(n, j) / binomial(m + n, i + j);
+            out[i + j] = out[i + j] + gj * (fi * c);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use super::*;
+
+    /// The polynomial in the power basis at x, by Horner's scheme.
+    fn horner(power: &[f64], x: f64) -> f64 {
+        power.iter().rev().fold(0.0, |value, &c| value * x + c)
+    }
+
+    /// 1 − 2x + 0.5x² + 3x³.
+    const CUBIC: [f64; 4] = [1.0, -2.0, 0.5, 3.0];
+
+    fn cubic_bernstein() -> [f64; 4] {
+        let mut b = [0.0; 4];
+        power_to_bernstein(&CUBIC, &mut b);
+        b
+    }
+
+    #[test]
+    fn binomials_are_exact() {
+        assert_eq!(binomial(5, 2), 10.0);
+        assert_eq!(binomial(32, 16), 601_080_390.0);
+        assert_eq!(binomial(50, 25), 126_410_606_437_752.0);
+        assert_eq!(binomial(3, 0), 1.0);
+        assert_eq!(binomial(3, 4), 0.0);
+    }
+
+    #[test]
+    fn the_value_and_slope_are_those_of_the_power_form() {
+        let b = cubic_bernstein();
+        for x in [0.0, 0.3, 0.5, 1.0, -0.4, 1.7] {
+            let (value, slope) = bernstein_value_and_slope(&b, x);
+            assert!((value - horner(&CUBIC, x)).abs() < 1e-13, "value at {x}");
+            let derivative = -2.0 + x + 9.0 * x * x;
+            assert!((slope - derivative).abs() < 1e-13, "slope at {x}");
+        }
+        assert_eq!(bernstein_value_and_slope(&[2.5], 0.3), (2.5, 0.0));
+        assert_eq!(bernstein_value_and_slope(&b, 0.0).0, b[0]);
+        assert_eq!(bernstein_value_and_slope(&b, 1.0).0, b[3]);
+    }
+
+    #[test]
+    fn the_value_of_points_is_that_of_each_coordinate() {
+        let points = [Vec2::new(0.0, 1.0), Vec2::new(2.0, -1.0), Vec2::new(3.0, 4.0)];
+        let (value, slope) = bernstein_value_and_slope(&points, 0.25);
+        let (x, dx) = bernstein_value_and_slope(&points.map(|p| p.x), 0.25);
+        let (y, dy) = bernstein_value_and_slope(&points.map(|p| p.y), 0.25);
+        assert_eq!(value, Vec2::new(x, y));
+        assert_eq!(slope, Vec2::new(dx, dy));
+    }
+
+    #[test]
+    #[should_panic(expected = "coefficients")]
+    fn a_polynomial_beyond_the_capacity_is_a_bug() {
+        bernstein_value_and_slope(&[0.0; BERNSTEIN_CAPACITY + 1], 0.5);
+    }
+
+    #[test]
+    fn the_parts_of_a_split_are_the_same_polynomial() {
+        let b = cubic_bernstein();
+        for x in [0.5, 0.2, 0.9] {
+            let (mut left, mut right) = (b, b);
+            bernstein_split_left(&mut left, x);
+            bernstein_split_right(&mut right, x);
+            for k in 0..=10 {
+                let s = k as f64 / 10.0;
+                let on_left = bernstein_value_and_slope(&left, s).0;
+                let on_right = bernstein_value_and_slope(&right, s).0;
+                assert!((on_left - horner(&CUBIC, x * s)).abs() < 1e-13, "left at {s}");
+                assert!(
+                    (on_right - horner(&CUBIC, x + (1.0 - x) * s)).abs() < 1e-13,
+                    "right at {s}"
+                );
+            }
+            // Both parts meet at the point of the split.
+            assert_eq!(left[3], right[0]);
+        }
+        let mut constant = [4.0];
+        bernstein_split_left(&mut constant, 0.3);
+        bernstein_split_right(&mut constant, 0.3);
+        assert_eq!(constant, [4.0]);
+    }
+
+    #[test]
+    fn the_bases_convert_back_and_forth() {
+        let b = cubic_bernstein();
+        let mut power = [0.0; 4];
+        bernstein_to_power(&b, &mut power);
+        for (c, expected) in power.iter().zip(CUBIC) {
+            assert!((c - expected).abs() < 1e-14, "{power:?}");
+        }
+        // A line in the power basis has its values at 0 and 1 as Bernstein coefficients.
+        let mut line = [0.0; 2];
+        power_to_bernstein(&[-1.0, 4.0], &mut line);
+        assert_eq!(line, [-1.0, 3.0]);
+    }
+
+    #[test]
+    fn a_product_in_bernstein_form_is_the_product_of_the_values() {
+        let f = [1.0, 3.0, 2.0];
+        let g = [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 2.0)];
+        let mut out = [Vec2::ZERO; 4];
+        bernstein_product(&f, &g, &mut out);
+        for k in 0..=10 {
+            let x = k as f64 / 10.0;
+            let product = bernstein_value_and_slope(&g, x).0 * bernstein_value_and_slope(&f, x).0;
+            assert!((bernstein_value_and_slope(&out, x).0 - product).length() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn angles_are_unsigned_in_every_space() {
+        assert_eq!(InnerProductSpace::angle(2.0, 3.0), 0.0);
+        assert_eq!(InnerProductSpace::angle(2.0, -3.0), PI);
+        assert_eq!(InnerProductSpace::angle(0.0, -3.0), 0.0);
+        let (x, y) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, -2.0));
+        assert_eq!(InnerProductSpace::angle(x, y), FRAC_PI_2);
+        assert_eq!(InnerProductSpace::angle(y, x), FRAC_PI_2);
+        assert_eq!(
+            InnerProductSpace::angle(Vec3::X, Vec3::Y * -1.0),
+            Vec3::X.angle(-Vec3::Y)
+        );
+        assert_eq!(InnerProductSpace::dot(Vec3::X, Vec3::X), 1.0);
+    }
+}

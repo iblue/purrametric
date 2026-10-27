@@ -12,7 +12,7 @@ use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, SurfaceSide};
+use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -150,13 +150,12 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     /// The profile moved by v along the direction, the line along the direction through the profile at u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         Some(match axis {
-            0 => self
+            ParameterAxis::U => self
                 .profile
                 .transformed(&Transform::from_translation(self.direction * at)),
-            1 => Curve::Line(Line::new(self.profile.eval(at), self.direction)),
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+            ParameterAxis::V => Curve::Line(Line::new(self.profile.eval(at), self.direction)),
         })
     }
 

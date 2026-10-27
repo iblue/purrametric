@@ -5,16 +5,17 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
+use pm_numerics::{BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
 use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::Domain;
+use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
+use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
 use crate::nurbs_surface::NurbsSurface;
 use crate::plane::Plane;
@@ -101,11 +102,14 @@ impl SurfaceEval for Surface {
         each!(self, s => s.span_widths(u, v))
     }
 
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         each!(self, s => s.parameter_line(axis, at))
     }
 
+    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
+    /// check it), then forwards.
     fn transformed(&self, t: &Transform) -> Surface {
+        assert_rigid(t);
         each!(self, s => s.transformed(t))
     }
 }
@@ -136,6 +140,45 @@ impl Surface {
             Surface::Torus(s) => s.uv_of(p, near),
             Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
         })
+    }
+
+    /// (u, v) of a foot of `p` on the surface near `start` (clamped into `region`), within `region`: Newton on the
+    /// gradient of ½·|S − p|² ([`SurfaceDerivatives::squared_distance_derivatives`]), until the gradient is below
+    /// `accuracy` times the larger of |S_u| and |S_v| at the start, so `accuracy` is a distance along the surface. A
+    /// foot of the nearest kind, not surely the nearest point: a projection seeks it from several starts.
+    ///
+    /// # Preconditions
+    /// `region` is not empty; `accuracy` > 0.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure along) or the Hessian
+    /// is singular; [`SolveError::NotConverged`] if Newton does not converge.
+    ///
+    /// # Cost
+    /// A few evaluations of the second derivatives, no allocation.
+    pub fn foot(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Vec2, SolveError> {
+        assert!(accuracy > 0.0, "the accuracy of a foot is positive, got {accuracy}");
+        assert!(
+            region.min.x <= region.max.x && region.min.y <= region.max.y,
+            "a foot is sought in a region that is not empty, got {region:?}"
+        );
+        let start = Vec2::new(
+            start.x.clamp(region.min.x, region.max.x),
+            start.y.clamp(region.min.y, region.max.y),
+        );
+        let first = self.derivatives(start.x, start.y, 1);
+        let scale = first.at(1, 0).length().max(first.at(0, 1).length());
+        if scale == 0.0 {
+            return Err(SolveError::Singular);
+        }
+        let x = Newton::solve(
+            |x: &[f64; 2]| self.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
+            [start.x, start.y],
+            [region.min.x, region.min.y],
+            [region.max.x, region.max.y],
+            accuracy * scale,
+        )?;
+        Ok(Vec2::new(x[0], x[1]))
     }
 
     /// The surface as an analytic one whose signed distance is a distance near the whole surface
@@ -247,6 +290,10 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         assert!(Surface::Torus(Torus::new(frame, 20.0, 2.0)).is_doubly_periodic());
         assert!(!Surface::Torus(Torus::new(frame, 1.0, 2.0)).is_doubly_periodic());
+        assert!(
+            !Surface::Torus(Torus::new(frame, 2.0, 2.0)).is_doubly_periodic(),
+            "a horn ends at its pole"
+        );
         assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).is_doubly_periodic());
         assert!(!Surface::Plane(Plane::new(frame)).is_doubly_periodic());
     }
@@ -312,6 +359,45 @@ mod tests {
         let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
         let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
         assert_eq!(extrusion.uv_of(Vec3::ZERO, Vec2::ZERO), None);
+    }
+
+    #[test]
+    fn the_foot_is_where_the_distance_is_stationary() {
+        // The general case (Newton) against the special one (the closed form of an analytic surface).
+        let frame = Frame::new(Vec3::new(0.5, -1.0, 2.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+        let p = Vec3::new(3.5, 1.0, 2.5);
+        let near = torus.uv_of(p, Vec2::new(0.5, 0.0)).expect("analytic");
+        let region = Box2::new(near - Vec2::new(1.0, 1.0), near + Vec2::new(1.0, 1.0));
+        let uv = torus
+            .foot(p, near + Vec2::new(0.2, -0.1), region, 1e-12)
+            .expect("Newton converges");
+        assert!((uv - near).length() < 1e-9, "{uv:?} against {near:?}");
+        // A start outside the region is clamped into it.
+        let clamped = torus
+            .foot(p, near + Vec2::new(0.3, 7.0), region, 1e-12)
+            .expect("Newton converges");
+        assert!((clamped - near).length() < 1e-9, "{clamped:?} against {near:?}");
+    }
+
+    #[test]
+    fn the_foot_on_a_plane_is_the_orthogonal_projection() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(frame));
+        let region = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+        let uv = plane
+            .foot(Vec3::new(0.3, -0.2, 5.0), Vec2::ZERO, region, 1e-12)
+            .expect("a plane is linear");
+        assert!((uv - Vec2::new(0.3, -0.2)).length() < 1e-15);
+    }
+
+    #[test]
+    #[should_panic(expected = "rigid motions only")]
+    fn a_surface_is_not_scaled() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, frame.z())));
+        extrusion.transformed(&Transform::from_scale(2.0));
     }
 
     #[test]

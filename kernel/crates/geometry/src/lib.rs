@@ -66,6 +66,7 @@ mod line;
 mod line2;
 mod normal_cone;
 mod nurbs;
+mod nurbs_axis;
 mod nurbs_surface;
 #[cfg(test)]
 mod nurbs_surface_tests;
@@ -73,6 +74,7 @@ mod pcurve;
 mod periodic;
 mod plane;
 mod sinusoid2;
+mod span_parts;
 mod sphere;
 mod surface;
 mod surface_curve;
@@ -90,7 +92,7 @@ pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,
 };
-pub use domain::{CurveDomain, Domain, DomainLimit, SurfaceSide};
+pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
 pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval};
@@ -101,19 +103,16 @@ pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GuideChunk, GuideNode, GuidePoint, IntersectionCurve,
     IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair, TouchZone,
 };
-pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError};
+pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE};
 pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
-pub use nurbs::{
-    ControlPoint, EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH,
-    SPAN_REFERENCE_DEGREE,
-};
+pub use nurbs::{EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
 pub use periodic::{
-    contains_angle, periods_between, periods_from, periods_up_to, representative_from, representative_in,
-    representative_up_to, unroll,
+    clamp_periodic, contains_angle, periods_between, periods_from, periods_up_to, representative_from,
+    representative_in, representative_up_to, unroll,
 };
 pub use plane::Plane;
 pub use sinusoid2::Sinusoid2;

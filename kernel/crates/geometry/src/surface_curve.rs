@@ -14,10 +14,10 @@ use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec2, Vec3};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
-use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::span_parts::{part_at, part_bound};
 use crate::surface::Surface;
 
 /// The curve surface(pcurve(t)).
@@ -70,9 +70,9 @@ impl CurveEval for SurfaceCurve {
         self.surface.eval(uv.x, uv.y)
     }
 
-    /// The chain rule up to the order 3: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ + S_v v″;
-    /// C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) + S_vv v′ v″)
-    /// + S_u u‴ + S_v v‴.
+    /// The chain rule up to the order 3: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ +
+    /// S_v v″; C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) +
+    /// S_vv v′ v″) + S_u u‴ + S_v v‴.
     fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         let c = self.pcurve.derivatives(t, order);
         let uv = c.at(0);
@@ -145,13 +145,7 @@ impl CurveEval for SurfaceCurve {
         let mut spans = vec![t0];
         for w in own.windows(2) {
             let n = self.parts(w[0], w[1]);
-            for k in 1..=n {
-                spans.push(if k == n {
-                    w[1]
-                } else {
-                    w[0] + (w[1] - w[0]) * (k as f64 / n as f64)
-                });
-            }
+            spans.extend((1..=n).map(|k| part_bound(w[0], w[1], n, k)));
         }
         spans
     }
@@ -163,14 +157,11 @@ impl CurveEval for SurfaceCurve {
         if !s0.is_finite() || !s1.is_finite() {
             return (s0, s1);
         }
-        let n = self.parts(s0, s1) as f64;
-        let w = (s1 - s0) / n;
-        let k = ((t - s0) / w).floor().clamp(0.0, n - 1.0);
-        (s0 + w * k, if k == n - 1.0 { s1 } else { s0 + w * (k + 1.0) })
+        part_at(s0, s1, self.parts(s0, s1), t)
     }
 
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// The same curve in the parameter plane on the transformed surface.

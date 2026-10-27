@@ -9,7 +9,9 @@
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{AnalyticSurface, CurveEval, ExtrusionSurface, Surface, SurfaceEval, representative_in};
+use pm_geometry::{
+    AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
+};
 use pm_numerics::{Box2, Newton, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
@@ -202,7 +204,6 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// # Cost
 /// O(span areas · [`crate::DISTANCE_SAMPLES`]²) Newton solves; allocations for the spans.
 pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
-    let (u0, u1, v0, v1) = (uv.min.x, uv.max.x, uv.min.y, uv.max.y);
     assert!(
         uv.is_finite(),
         "the general projection onto a surface needs a finite range, got {uv:?}"
@@ -211,19 +212,19 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     let mut best = None;
     let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
     let starts = [distance_samples(&us), distance_samples(&vs)];
-    // The sides of the rim: the v lines at u0 and u1 (axis 1 free), then the u lines at v0 and v1 (axis 0 free).
-    for axis in [1, 0] {
-        let fixed = 1 - axis;
+    // The sides of the rim: the v lines at u0 and u1 (v free), then the u lines at v0 and v1 (u free).
+    for line in [ParameterAxis::V, ParameterAxis::U] {
+        let (axis, fixed) = (line.index(), line.other().index());
         let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
         for side in [uv.min.component(fixed), uv.max.component(fixed)] {
             let at = |x: f64| Vec2::new(side, side).with_component(axis, x);
             for &start in &starts[axis] {
                 let q = at(start);
                 consider(q);
-                let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(axis).at(1).length();
+                let target = PROJECTION_TARGET * s.derivatives(q.x, q.y, 1).along(line).at(1).length();
                 let along = |x: &[f64; 1]| {
                     let q = at(x[0]);
-                    let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(axis).squared_distance_derivatives(p);
+                    let (slope, curvature) = s.derivatives(q.x, q.y, 2).along(line).squared_distance_derivatives(p);
                     ([slope], [[curvature]])
                 };
                 if target > 0.0
@@ -238,25 +239,8 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     for &u in su {
         for &v in sv {
             consider(Vec2::new(u, v));
-            let start = s.derivatives(u, v, 1);
-            let target = PROJECTION_TARGET * start.at(1, 0).length().max(start.at(0, 1).length());
-            let gradient = |x: &[f64; 2]| {
-                let d = s.derivatives(x[0], x[1], 2);
-                let offset = d.at(0, 0) - p;
-                let (su, sv) = (d.at(1, 0), d.at(0, 1));
-                let cross = su.dot(sv) + offset.dot(d.at(1, 1));
-                (
-                    [offset.dot(su), offset.dot(sv)],
-                    [
-                        [su.dot(su) + offset.dot(d.at(2, 0)), cross],
-                        [cross, sv.dot(sv) + offset.dot(d.at(0, 2))],
-                    ],
-                )
-            };
-            if target > 0.0
-                && let Ok([a, b]) = Newton::solve(gradient, [u, v], [u0, v0], [u1, v1], target)
-            {
-                consider(Vec2::new(a, b));
+            if let Ok(foot) = s.foot(p, Vec2::new(u, v), uv, PROJECTION_TARGET) {
+                consider(foot);
             }
         }
     }

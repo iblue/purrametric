@@ -1,14 +1,14 @@
 //! The traits every type of geometry implements: [`SurfaceEval`], [`CurveEval`] and [`PCurveEval`], and
 //! [`AnalyticSurface`] for the analytic surfaces with a signed distance in closed form.
 //!
-//! The traits unify the methods that concern a single object. `box` of the documentation is called `bounding_box`
-//! here, because `box` is a reserved word of the language.
+//! The traits unify the methods that concern a single object. The box of an object is called `bounding_box`, because
+//! `box` is a reserved word of the language.
 
-use pm_numerics::{Box2, Box3, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
 
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
-use crate::domain::{CurveDomain, Domain};
+use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::surface::Surface;
@@ -79,14 +79,14 @@ pub trait SurfaceEval {
     /// `region` is bounded in every direction whose spans are angles.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>);
 
-    /// The parameter line through `at`: for `axis` 0 the u line (v = `at`, parameter u), for 1 the v line (u = `at`,
+    /// The parameter line through `at`: for `axis` U the u line (v = `at`, parameter u), for V the v line (u = `at`,
     /// parameter v), as a curve with the parameter of the surface: the curve at s is the surface there. Empty where
     /// the line contracts to a point within the linear resolution (a pole). For the rims of pieces of a surface, e.g.
     /// where the start points of an intersection are searched.
     ///
     /// # Preconditions
-    /// `axis` is 0 or 1; `at` lies in the domain.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve>;
+    /// `at` lies in the domain.
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve>;
 
     /// The widths in u and in v of the span that contains (u, v), as [`SurfaceEval::spans`] divides the surface; ∞
     /// in a direction with a single span. For bounding the steps of algorithms that must not jump over a span, without
@@ -219,6 +219,32 @@ pub trait CurveEval {
     /// # Errors
     /// [`SolveError::NotConverged`] if the quadrature does not reach its target.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError>;
+
+    /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
+    /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
+    /// against which a closed form is tested.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature does not reach its target on a span.
+    ///
+    /// # Cost
+    /// One allocation for the spans, the evaluations of the derivative that the quadrature needs per span.
+    fn quadrature_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        let spans = self.spans(t0, t1);
+        let mut length = 0.0;
+        for w in spans.windows(2) {
+            let chord = self.eval(w[0]).dist(self.eval(w[1]));
+            if chord == 0.0 {
+                continue;
+            }
+            let speed = |t: f64| self.derivative(t).length();
+            length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
+        }
+        Ok(length)
+    }
 
     /// The image under `t` with the same parametrization.
     ///
@@ -508,15 +534,15 @@ mod tests {
         ];
         let (u, v) = (0.7, 0.4);
         for s in &surfaces {
-            let along_u = s.parameter_line(0, v).expect("no pole");
-            let along_v = s.parameter_line(1, u).expect("no pole");
+            let along_u = s.parameter_line(ParameterAxis::U, v).expect("no pole");
+            let along_v = s.parameter_line(ParameterAxis::V, u).expect("no pole");
             for k in [-1.0, 0.0, 0.5] {
                 assert!(along_u.eval(u + k).dist(s.eval(u + k, v)) < 1e-12, "{s}: u line");
                 assert!(along_v.eval(v + k).dist(s.eval(u, v + k)) < 1e-12, "{s}: v line");
             }
         }
         let sphere = Sphere::new(f, 2.0);
-        assert!(sphere.parameter_line(0, FRAC_PI_2).is_none(), "a pole");
+        assert!(sphere.parameter_line(ParameterAxis::U, FRAC_PI_2).is_none(), "a pole");
     }
 
     /// The feet on the parameter lines through the nearest point are that point: the closed forms agree with

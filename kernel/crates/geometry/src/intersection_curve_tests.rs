@@ -1,5 +1,5 @@
-//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped, transformed,
-//! the curves in the parameter planes).
+//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped,
+//! transformed, the curves in the parameter planes).
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::{DefaultHasher, Hasher};
@@ -10,8 +10,8 @@ use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3,
 use crate::test_support::{check_curve_derivatives, motion, reflection};
 use crate::{
     CORRECTOR_TARGET, Circle, Condition, Curve, CurveDomain, CurveEval, Cylinder, Direction, DomainLimit,
-    ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval, Plane,
-    Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
+    ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval,
+    ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -104,7 +104,7 @@ fn a_parameter_condition_on_the_implicit_side_solves_with_four_unknowns() {
             moved,
             Condition::Parameter {
                 side: Side::A,
-                axis: 1,
+                axis: ParameterAxis::V,
                 value,
             },
         )

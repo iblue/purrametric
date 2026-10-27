@@ -14,11 +14,11 @@
 //! turns by more than [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam
 //! of a periodic surface (unrolled).
 //!
-//! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the
-//! bound, with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]),
-//! at the critical point of the distance of both surfaces near the last node if Newton finds it within the step;
-//! beyond the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the
-//! seed than the next step width, after the branch had been further than two step widths away, with a tangent within
+//! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
+//! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
+//! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
+//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
+//! the next step width, after the branch had been further than two step widths away, with a tangent within
 //! [`MARCH_MAX_ANGLE`] of that at the seed): a closed branch then ends exactly on the seed at t = period, an open one
 //! with [`DomainLimit::Loop`].
 //!
@@ -36,7 +36,7 @@
 //! surface, and (u, v) on the implicit surface follows from the point in closed form, unrolled to the previous one.
 //! A condition on the parameters of the implicit surface (a side of its search region) is solved with all four.
 //!
-//! Deviations, where the documentation leaves the choice open:
+//! Decisions:
 //! - The end at the bound of the range of a surface is found where the predictor crosses it, not where Newton
 //!   shortens a step to it: Newton shortens a step only within its iterations and then often does not converge, which
 //!   the halving would take for a singular point.
@@ -59,19 +59,18 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Newton,
-    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, sin,
+    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, bernstein_to_power,
+    power_to_bernstein, sin,
 };
 
-use crate::bernstein::binomial;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
-use crate::domain::{CurveDomain, DomainLimit, SurfaceSide};
-use crate::ellipse::quadrature_length;
+use crate::domain::{CurveDomain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
-use crate::periodic::unroll;
+use crate::periodic::{periods_between, periods_up_to, representative_from, unroll};
 use crate::surface::Surface;
 
 /// The largest turn of the tangent per step of tracing, in rad. The predictor of second order then meets the branch
@@ -234,7 +233,7 @@ pub struct GuideNode {
     pub uv_a: Vec2,
     /// (u, v) on b, unrolled.
     pub uv_b: Vec2,
-    /// d(u, v)/dt on a. Deviation: kept with the node rather than computed again at every interpolation of the guide.
+    /// d(u, v)/dt on a. Decision: kept with the node rather than computed again at every interpolation of the guide.
     pub rate_a: Vec2,
     /// d(u, v)/dt on b.
     pub rate_b: Vec2,
@@ -259,8 +258,8 @@ impl GuideNode {
     /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
     /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
     /// (its parameter moved by its rate over the step); the corrector had chosen any value.
-    fn at_pole(self, previous: &GuideNode, side: Side, axis: usize) -> GuideNode {
-        let free = 1 - axis;
+    fn at_pole(self, previous: &GuideNode, side: Side, axis: ParameterAxis) -> GuideNode {
+        let free = axis.other().index();
         let rate = previous.rate(side).component(free);
         let value = previous.point().uv(side).component(free) + rate * (self.t - previous.t);
         let uv = self.point().uv(side).with_component(free, value);
@@ -327,12 +326,12 @@ pub enum Condition {
         /// Its normal, a unit vector.
         normal: Vec3,
     },
-    /// The parameter `axis` (0: u, 1: v) on the surface of `side` has `value`: a side of a range of parameters.
+    /// The parameter `axis` on the surface of `side` has `value`: a side of a range of parameters.
     Parameter {
         /// The surface.
         side: Side,
-        /// 0 for u, 1 for v.
-        axis: usize,
+        /// The parameter.
+        axis: ParameterAxis,
         /// The value.
         value: f64,
     },
@@ -409,14 +408,13 @@ impl SurfacePair {
             if domain.limit(s) != Some(DomainLimit::Pole) {
                 continue;
             }
-            let (axis, bound) = match s {
-                SurfaceSide::UMin => (0, r.min.x),
-                SurfaceSide::UMax => (0, r.max.x),
-                SurfaceSide::VMin => (1, r.min.y),
-                SurfaceSide::VMax => (1, r.max.y),
+            let axis = s.axis().index();
+            let bound = match s {
+                SurfaceSide::UMin | SurfaceSide::VMin => r.min.component(axis),
+                SurfaceSide::UMax | SurfaceSide::VMax => r.max.component(axis),
             };
             if (uv.component(axis) - bound).abs() <= PARAMETER_RESOLUTION {
-                let free = 1 - axis;
+                let free = s.axis().other().index();
                 return uv.with_component(free, guide.component(free));
             }
         }
@@ -424,8 +422,8 @@ impl SurfacePair {
     }
 
     /// (u, v) of the foot of `q` on the surface of `side` near `near`: in closed form on an analytic surface (unrolled
-    /// next to `near`), otherwise Newton on the gradient of ½ · |s(u, v) − q|² from `near`, to [`CORRECTOR_TARGET`]
-    /// along the surface.
+    /// next to `near`), otherwise by Newton from `near` ([`Surface::foot`]), to [`CORRECTOR_TARGET`] along the
+    /// surface.
     ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge.
@@ -434,29 +432,7 @@ impl SurfacePair {
         if let Some(uv) = s.uv_of(q, near) {
             return Ok(uv);
         }
-        let r = self.range(side);
-        let start = s.derivatives(near.x, near.y, 1);
-        let target = CORRECTOR_TARGET * start.at(1, 0).length().max(start.at(0, 1).length());
-        let x = Newton::solve(
-            |x: &[f64; 2]| {
-                let d = s.derivatives(x[0], x[1], 2);
-                let off = d.at(0, 0) - q;
-                let (su, sv) = (d.at(1, 0), d.at(0, 1));
-                let cross = su.dot(sv) + off.dot(d.at(1, 1));
-                (
-                    [off.dot(su), off.dot(sv)],
-                    [
-                        [su.dot(su) + off.dot(d.at(2, 0)), cross],
-                        [cross, sv.dot(sv) + off.dot(d.at(0, 2))],
-                    ],
-                )
-            },
-            [near.x.clamp(r.min.x, r.max.x), near.y.clamp(r.min.y, r.max.y)],
-            [r.min.x, r.min.y],
-            [r.max.x, r.max.y],
-            target,
-        )?;
-        Ok(Vec2::new(x[0], x[1]))
+        s.foot(q, near, self.range(side), CORRECTOR_TARGET)
     }
 
     /// The corrector: pulls `near` onto both surfaces in the plane through `near` perpendicular to `tangent`, from
@@ -493,7 +469,7 @@ impl SurfacePair {
     /// start values of `start`. With reduction where the condition concerns no parameter of the implicit surface.
     ///
     /// # Preconditions
-    /// The normal of a plane is a unit vector; the axis of a parameter is 0 or 1.
+    /// The normal of a plane is a unit vector.
     ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`].
@@ -510,11 +486,11 @@ impl SurfacePair {
     /// The target of the corrector from `start`: [`CORRECTOR_TARGET`] times the sine of the angle between the normals
     /// of both surfaces there, at least the rounding at the size of the coordinates ([`CORRECTOR_ROUNDING`]).
     ///
-    /// Deviation: the documentation sets the target to [`CORRECTOR_TARGET`]. But a point within r of both surfaces
-    /// lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small angle
-    /// (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points would
-    /// scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled, the
-    /// points are as accurate along the branch as across it.
+    /// Decision: the target is scaled rather than [`CORRECTOR_TARGET`] itself, because a point within r of both
+    /// surfaces lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small
+    /// angle (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points
+    /// would scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled,
+    /// the points are as accurate along the branch as across it.
     fn target(&self, start: GuidePoint) -> f64 {
         let na = self.a.normal(start.uv_a.x, start.uv_a.y);
         let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
@@ -595,8 +571,8 @@ impl SurfacePair {
                     Condition::Plane { point, normal } => ((p - point).dot(normal), [su.dot(normal), sv.dot(normal)]),
                     Condition::Parameter { axis, value, .. } => {
                         let mut row = [0.0; 2];
-                        row[axis] = 1.0;
-                        (x[axis] - value, row)
+                        row[axis.index()] = 1.0;
+                        (x[axis.index()] - value, row)
                     }
                 };
                 ([f, g], [[gradient.dot(su), gradient.dot(sv)], row])
@@ -775,7 +751,7 @@ impl SurfacePair {
 
     /// The first bound of the range of a parametric surface that `start` lies beyond: (side, axis, bound, side of
     /// the range). The implicit surface has no parameters of its own while tracing.
-    fn crossed_bound(&self, start: &GuidePoint) -> Option<(Side, usize, f64, SurfaceSide)> {
+    fn crossed_bound(&self, start: &GuidePoint) -> Option<(Side, ParameterAxis, f64, SurfaceSide)> {
         for side in [Side::A, Side::B] {
             if self.implicit == Some(side) {
                 continue;
@@ -783,13 +759,13 @@ impl SurfacePair {
             let r = self.range(side);
             let uv = start.uv(side);
             let sides = [
-                (0, uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
-                (0, uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
-                (1, uv.y < r.min.y, r.min.y, SurfaceSide::VMin),
-                (1, uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
+                (uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
+                (uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
+                (uv.y < r.min.y, r.min.y, SurfaceSide::VMin),
+                (uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
             ];
-            if let Some(&(axis, _, bound, s)) = sides.iter().find(|x| x.1) {
-                return Some((side, axis, bound, s));
+            if let Some(&(_, bound, s)) = sides.iter().find(|x| x.0) {
+                return Some((side, s.axis(), bound, s));
             }
         }
         None
@@ -804,7 +780,7 @@ impl SurfacePair {
             let start = self.predict(node, p);
             let next = match self.crossed_bound(&start) {
                 Some((side, axis, value, s)) => {
-                    let clamped = start.with_uv(side, start.uv(side).with_component(axis, value));
+                    let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
                     self.correct_with(clamped, condition).ok().and_then(|q| {
                         let along = (q.position - node.position).dot(direction);
@@ -883,10 +859,10 @@ impl SurfacePair {
 /// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
 /// circle that turns from the one tangent to the other, chord · (θ/2) / sin(θ/2) for the turn θ.
 ///
-/// Deviation: the documentation counts the chord (the length of the polygon of the nodes). Then the speed of the guide
+/// Decision: the arc, not the chord (the length of the polygon of the nodes). With the chord the speed of the guide
 /// would be 1 at its nodes and about 1 + θ²/24 between them, a ripple from node to node in the parameter of the exact
-/// points, which the pieces would have to follow with ever finer refinement; with the arc the guide runs at the speed 1 up to
-/// terms of the order θ⁴.
+/// points, which the pieces would have to follow with ever finer refinement; with the arc the guide runs at the speed 1
+/// up to terms of the order θ⁴.
 fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
     let chord = to.dist(from.position);
     let half = from.tangent.angle(tangent) / 2.0;
@@ -894,11 +870,10 @@ fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
 }
 
 /// The index of a parameter among the four unknowns (u_a, v_a, u_b, v_b).
-fn parameter_index(side: Side, axis: usize) -> usize {
-    assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
+fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
     match side {
-        Side::A => axis,
-        Side::B => 2 + axis,
+        Side::A => axis.index(),
+        Side::B => 2 + axis.index(),
     }
 }
 
@@ -946,11 +921,11 @@ impl GuideChunk {
 /// The zone of touch at a singular end of a branch: how far from its end only the foot of the guide counts as the
 /// exact point, and where the branch ends.
 ///
-/// Deviation: the documentation gives a zone only its length, and the last node of the guide is the critical point
-/// of the distance of both surfaces near the last node tracing reached. Where two branches cross, every point of the
-/// intersection is such a critical point, and the four branches would end apart, as far as tracing came before the
-/// corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common vertex.
-/// The creator therefore fixes the point of the crossing as the end of every branch there.
+/// Decision: a zone has an end besides its length. With its length alone, the last node of the guide would be the
+/// critical point of the distance of both surfaces near the last node tracing reached. Where two branches cross, every
+/// point of the intersection is such a critical point, and the four branches would end apart, as far as tracing came
+/// before the corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common
+/// vertex. The creator therefore fixes the point of the crossing as the end of every branch there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchZone {
     /// The length in t from the end of the guide.
@@ -1210,7 +1185,7 @@ impl TracedBranch {
     /// on b. At a pole the parameter that does not determine the point is that of the guide, the limit along the
     /// branch (see [`SurfacePair::off_pole`]).
     ///
-    /// Deviation: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
+    /// Decision: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
     /// unrolled next to its interpolated (u, v), not that interpolation itself. The position follows the branch in
     /// space more closely than (u, v) its image, which the nonlinear parametrization bends; where a step is long (a
     /// branch running straight off, e.g. a parabola on a cone) and the branches lie close in (u, v), the interpolated
@@ -1328,6 +1303,16 @@ impl TracedBranch {
         })
     }
 
+    /// On a closed branch: t on the first turn, in [0, period), and the whole number of turns from there to t.
+    ///
+    /// # Preconditions
+    /// The branch is closed.
+    fn first_turn(&self, t: f64) -> (f64, f64) {
+        let p = self.closure().period;
+        let local = representative_from(t, 0.0, p);
+        (local, periods_between(local, t, p))
+    }
+
     /// How far the branch reaches in `direction` towards `until`: `until` itself if it reaches it, otherwise the end
     /// of its guide (or of its pieces) with the reason. Traces and refines as far as needed.
     fn reach(&self, direction: Direction, until: f64) -> (f64, Option<DomainLimit>) {
@@ -1399,8 +1384,7 @@ impl TracedBranch {
         };
         if self.closed {
             let p = self.closure().period;
-            let first = (t0 / p).floor();
-            let mut m = first;
+            let mut m = periods_up_to(0.0, t0, p);
             while m * p <= t1 {
                 let offset = m * p;
                 add(Direction::Ahead, offset, m, t0 - offset, t1 - offset);
@@ -1425,9 +1409,8 @@ impl TracedBranch {
     /// t lies in the domain of the branch.
     fn locate(&self, t: f64) -> (&PieceChunk, f64, f64) {
         let (direction, local, turns) = if self.closed {
-            let p = self.closure().period;
-            let turns = (t / p).floor();
-            (Direction::Ahead, (t - turns * p).clamp(0.0, p), turns)
+            let (local, turns) = self.first_turn(t);
+            (Direction::Ahead, local, turns)
         } else {
             (self.direction_of(t), t, 0.0)
         };
@@ -1443,8 +1426,8 @@ impl TracedBranch {
         unreachable!("the loop over the chunks returns")
     }
 
-    /// The interpolated point and its derivatives up to `order` at t, in the space and order of the branch, (u, v) moved
-    /// by the winding of the periods on a closed branch.
+    /// The interpolated point and its derivatives up to `order` at t, in the space and order of the branch, (u, v)
+    /// moved by the winding of the periods on a closed branch.
     fn joint(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
         let (chunk, local, turns) = self.locate(t);
         let mut d = chunk.spline.derivatives_at(local, order);
@@ -1469,7 +1452,8 @@ struct Joint {
     b: Vec2,
 }
 
-impl Joint {
+/// The seven coordinates form a vector space, so that a piece converts between its Bézier points and the power basis.
+impl VectorSpace for Joint {
     /// The origin in all seven coordinates.
     const ZERO: Joint = Joint {
         xyz: Vec3::ZERO,
@@ -1560,29 +1544,17 @@ fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients {
     ]
 }
 
-/// The coefficients in the power basis of the piece with the Bézier points `points`: the coefficient of sʲ is
-/// binomial(n, j) · Δʲ B₀, the j-th forward difference of the points.
+/// The coefficients in the power basis of the piece with the Bézier points `points`.
 fn power_form(points: &Coefficients) -> Coefficients {
-    let mut differences = *points;
     let mut power = [Joint::ZERO; PIECE_DEGREE + 1];
-    for (j, c) in power.iter_mut().enumerate() {
-        *c = differences[0] * binomial(PIECE_DEGREE, j);
-        for i in 0..PIECE_DEGREE - j {
-            differences[i] = differences[i + 1] - differences[i];
-        }
-    }
+    bernstein_to_power(points, &mut power);
     power
 }
 
-/// The Bézier points of the piece with the coefficients `power` in the power basis: Bᵢ = Σ_{j ≤ i} binomial(i, j) /
-/// binomial(n, j) · cⱼ.
+/// The Bézier points of the piece with the coefficients `power` in the power basis.
 fn bezier_form(power: &Coefficients) -> Coefficients {
     let mut points = [Joint::ZERO; PIECE_DEGREE + 1];
-    for (i, b) in points.iter_mut().enumerate() {
-        for (j, &c) in power.iter().enumerate().take(i + 1) {
-            *b = *b + c * (binomial(i, j) / binomial(PIECE_DEGREE, j));
-        }
-    }
+    power_to_bernstein(power, &mut points);
     points
 }
 
@@ -1621,8 +1593,8 @@ fn polynomial(power: &Coefficients, s: f64, order: usize) -> [Joint; MAX_DERIVAT
 /// `breaks[i]` to `breaks[i + 1]` and lies in `boxes[i]`. Established by [`GuideSpline::new`].
 ///
 /// # Cost
-/// 8 bytes per node and 448 bytes per piece: its coefficients and its boxes, which the searches ask for far more often
-/// than they evaluate it.
+/// 8 bytes per node and 448 bytes per piece: 336 for its coefficients and 112 for its boxes, which the searches ask for
+/// far more often than they evaluate it.
 #[derive(Debug)]
 struct GuideSpline {
     breaks: Vec<f64>,
@@ -1722,8 +1694,8 @@ impl GuideSpline {
 ///
 /// # Cost
 /// Two surfaces, a pointer to the shared branch, a flag and a transform. The branch holds the guide (176 bytes per
-/// node, about 64 nodes per chunk) and the pieces (336 bytes per piece, about one per node); both are built once, on
-/// demand.
+/// node, about 64 nodes per chunk) and the pieces (448 bytes per piece with its boxes, about one per node); both are
+/// built once, on demand.
 #[derive(Clone, Debug)]
 pub struct IntersectionCurve {
     a: Surface,
@@ -1851,11 +1823,11 @@ impl IntersectionCurve {
     /// [`SolveError`] if the corrector does not converge.
     pub fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
         let branch = &self.branch;
-        let (direction, local) = if branch.closed {
-            let p = branch.closure().period;
-            (Direction::Ahead, t - p * (t / p).floor())
+        let (direction, local, turns) = if branch.closed {
+            let (local, turns) = branch.first_turn(t);
+            (Direction::Ahead, local, turns)
         } else {
-            (branch.direction_of(t), t)
+            (branch.direction_of(t), t, 0.0)
         };
         let sign = direction.sign();
         for k in 0.. {
@@ -1865,19 +1837,18 @@ impl IntersectionCurve {
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
             if sign * (end - local) >= 0.0 {
                 let point = branch.exact_on(&chunk.nodes, local)?;
-                return Ok(self.winded(point, t - local).placed(&self.placement, self.swapped));
+                return Ok(self.winded(point, turns).placed(&self.placement, self.swapped));
             }
         }
         unreachable!("the loop over the chunks returns")
     }
 
-    /// A point of the branch moved by the winding of `shift` / period periods on a closed branch.
-    fn winded(&self, point: GuidePoint, shift: f64) -> GuidePoint {
-        if shift == 0.0 {
+    /// A point of the branch moved by the winding of `turns` periods on a closed branch.
+    fn winded(&self, point: GuidePoint, turns: f64) -> GuidePoint {
+        if turns == 0.0 {
             return point;
         }
         let c = self.branch.closure();
-        let turns = (shift / c.period).round();
         GuidePoint {
             uv_a: point.uv_a + c.winding_a * turns,
             uv_b: point.uv_b + c.winding_b * turns,
@@ -1986,7 +1957,7 @@ impl CurveEval for IntersectionCurve {
             let points = piece.spline.influencing(piece.lo, piece.hi);
             for w in points.windows(2) {
                 if let Some(d) = self.placement.apply_vector(w[1].xyz - w[0].xyz).normalized() {
-                    let one = NormalCone::new(d, 0.0);
+                    let one = NormalCone::rounded(d, 0.0);
                     cone = Some(cone.map_or(one, |c| c.merged(&one)));
                 }
             }
@@ -2064,7 +2035,7 @@ impl CurveEval for IntersectionCurve {
 
     /// By the quadrature of the speed of the pieces.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// The same branch, the placement followed by `t` and both surfaces transformed.

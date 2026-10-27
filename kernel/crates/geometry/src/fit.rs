@@ -19,10 +19,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
+use pm_numerics::{InnerProductSpace, LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
 
-use crate::knots::KnotVector;
-use crate::nurbs::{ControlPoint, Nurbs};
+use crate::knots::{KnotVector, NurbsError};
+use crate::nurbs::Nurbs;
 
 /// The degree of every fit the kernel builds itself. Cubic is the lowest degree with continuous curvature (C2) and
 /// cheap to evaluate.
@@ -33,11 +33,11 @@ pub const FIT_DEGREE: usize = 3;
 /// places, which the margin of [`FIT_ACCURACY`] to the linear resolution (a factor of 10) carries.
 pub const FIT_SAMPLES_PER_SPAN: usize = 8;
 
-/// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular
-/// point of a surface). Sized by the largest smooth case of a span of the curve fitted, a full circle: one of radius R
-/// needs about 2π · (5R / (384 A))^(1/4) cubic spans for the accuracy A
-/// (the bound 5/384 · h⁴ · |C⁗| of cubic spline interpolation with |C⁗| = 1/R³). At the edge of the model space
-/// (R = 5·10⁵ mm) and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
+/// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular point
+/// of a surface). Sized by the largest smooth case of a span of the curve fitted, a full circle: one of radius R needs
+/// about 2π · (5R / (384 A))^(1/4) cubic spans for the accuracy A (the bound 5/384 · h⁴ · |C⁗| of cubic spline
+/// interpolation with |C⁗| = 1/R³). At the edge of the model space (R = [`MODEL_EXTENT`](pm_numerics::MODEL_EXTENT))
+/// and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
 pub const FIT_MAX_SPANS: usize = 4096;
 
 /// The largest deviation of a fit from the exact geometry, in mm. It enters the tolerance of an edge and therefore
@@ -46,7 +46,7 @@ pub const FIT_MAX_SPANS: usize = 4096;
 pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
 
 /// A point a fit approximates: a control point with numbered coordinates, which the least squares solve one by one.
-pub trait FitPoint: ControlPoint {
+pub trait FitPoint: InnerProductSpace {
     /// The number of coordinates.
     const COORDINATES: usize;
 
@@ -272,7 +272,7 @@ fn refine<P: FitPoint>(
                 let mut knots = vec![ts[0]; FIT_DEGREE];
                 knots.extend_from_slice(&ts);
                 knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
-                let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(|_| SolveError::NotConverged)?);
+                let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?);
                 let free = knots.count();
                 Some((knots, (0..free).map(Affine::free).collect(), 0, free))
             }
@@ -299,7 +299,7 @@ fn refine<P: FitPoint>(
             }
             Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
         }
-        .map_err(|_| SolveError::NotConverged)?;
+        .map_err(refinement_failed)?;
         let mut errors = Vec::with_capacity(n);
         for w in spans.windows(2) {
             let mut worst: f64 = 0.0;
@@ -323,6 +323,18 @@ fn refine<P: FitPoint>(
     }
 }
 
+/// The failure of a refinement whose spline cannot be built: the halving brought two knots within the parameter
+/// resolution ([`NurbsError::KnotsTooClose`]), or the least squares gave a spline that is not regular
+/// ([`NurbsError::Singular`]; the fit of a smooth curve is regular, so it would not converge either). Both mean that
+/// the refinement cannot reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
+/// fit builds its knots ascending without multiple knots, its control points by count and without weights.
+fn refinement_failed(error: NurbsError) -> SolveError {
+    match error {
+        NurbsError::KnotsTooClose(_) | NurbsError::Singular(_) => SolveError::NotConverged,
+        other => panic!("a fit builds valid knots and control points, got {other:?}"),
+    }
+}
+
 /// The periodic knot vector at the knots `ts` of one period and its control points: point i is the free point i
 /// modulo N, moved by the winding times the number of periods i lies off; indices from −degree on, so the offset is
 /// the degree. Empty while there are fewer knot intervals than a periodic cubic needs control points.
@@ -334,7 +346,7 @@ fn periodic_points<P: FitPoint>(ts: &[f64], winding: P) -> Result<Option<Laid<P>
     if n < FIT_DEGREE + 1 {
         return Ok(None);
     }
-    let knots = Arc::new(KnotVector::new(FIT_DEGREE, ts.to_vec(), true).map_err(|_| SolveError::NotConverged)?);
+    let knots = Arc::new(KnotVector::new(FIT_DEGREE, ts.to_vec(), true).map_err(refinement_failed)?);
     let p = FIT_DEGREE as isize;
     let points = (-p..n as isize)
         .map(|i| Affine::free(i.rem_euclid(n as isize) as usize).shifted(winding * i.div_euclid(n as isize) as f64))
@@ -352,8 +364,10 @@ impl<P: FitPoint> Nurbs<P> {
     /// `breaks` ascend (at least two) and differ by more than the parameter resolution.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed; the error of `exact` where
-    /// it fails; [`SolveError::Singular`] if the least squares have no unique solution.
+    /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
+    /// knots within the parameter resolution, or if a round gives a spline that is not regular: the refinement cannot
+    /// reach the accuracy, e.g. at a jump of `exact`; the error of `exact` where it fails; [`SolveError::Singular`] if
+    /// the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
@@ -407,7 +421,7 @@ fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> Vec<Place> {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
     use pm_numerics::{cos, sin};
 
@@ -424,6 +438,33 @@ mod tests {
 
     fn breaks(n: usize, t1: f64) -> Vec<f64> {
         (0..=n).map(|i| t1 * i as f64 / n as f64).collect()
+    }
+
+    #[test]
+    fn a_fit_across_a_jump_does_not_converge() {
+        // A jump at an irrational place: the spans around it are halved until their knots come within the parameter
+        // resolution, which the knot vector refuses.
+        let jump = |t: f64| Ok(Vec2::new(t, if t < FRAC_1_SQRT_2 { 0.0 } else { 1.0 }));
+        let fit = Nurbs::fit(breaks(4, 1.0), jump, |_, f: Vec2, e: Vec2| (f - e).length());
+        assert_eq!(fit.map(|(_, error)| error), Err(SolveError::NotConverged));
+    }
+
+    #[test]
+    fn a_spline_a_refinement_cannot_build_is_no_convergence() {
+        assert_eq!(
+            refinement_failed(NurbsError::KnotsTooClose(3)),
+            SolveError::NotConverged
+        );
+        assert_eq!(
+            refinement_failed(NurbsError::Singular(Vec2::ZERO)),
+            SolveError::NotConverged
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "valid knots and control points")]
+    fn other_errors_of_a_refinement_are_bugs() {
+        refinement_failed(NurbsError::Weight(0));
     }
 
     #[test]

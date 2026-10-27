@@ -22,28 +22,23 @@
 
 use std::fmt;
 use std::hash::Hasher;
-use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Transform, Vec2, Vec3, sqrt,
+    BitHash, Box2, Box3, InnerProductSpace, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Transform, Vec2, Vec3,
+    binomial, sqrt,
 };
 
 use crate::bernstein::{Segment, coefficient_cone, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
-use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval};
 use crate::knots::{KnotVector, NurbsError};
 use crate::normal_cone::NormalCone;
+use crate::nurbs_axis::{Axis, End, Kind, Place};
 use crate::pcurve::PCurve;
-
-/// The degree for which the constants per span are sized (the samples of distances, the steps of tracing, the
-/// samples of a fit). Almost everything the kernel evaluates is cubic. Equal to the degree of the fits, but a
-/// constant of its own because it means something else: if the degree of the fits changes, the constants per span
-/// stay valid.
-pub const SPAN_REFERENCE_DEGREE: usize = 3;
+use crate::periodic::periods_between;
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -56,37 +51,6 @@ pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 /// lies the bound of the regular range, and a NURBS is refused only where it is almost singular on a thousandth of an
 /// interval, where normals and tracing would be badly conditioned anyway. Depends only on the parametrization.
 pub const REGULARITY_MAX_DEPTH: usize = 10;
-
-/// What a control point of a NURBS needs: a vector space over `f64` with a scalar product, which reads the hull and
-/// the cone of directions of a piece off its coefficients.
-pub trait ControlPoint: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f64, Output = Self> {
-    /// The zero vector.
-    const ZERO: Self;
-    /// The scalar product.
-    fn dot(self, other: Self) -> f64;
-}
-
-impl ControlPoint for Vec3 {
-    const ZERO: Vec3 = Vec3::ZERO;
-    fn dot(self, other: Vec3) -> f64 {
-        Vec3::dot(self, other)
-    }
-}
-
-impl ControlPoint for Vec2 {
-    const ZERO: Vec2 = Vec2::ZERO;
-    fn dot(self, other: Vec2) -> f64 {
-        Vec2::dot(self, other)
-    }
-}
-
-/// Weights and the scalar coefficients of extraction are control points of dimension one.
-impl ControlPoint for f64 {
-    const ZERO: f64 = 0.0;
-    fn dot(self, other: f64) -> f64 {
-        self * other
-    }
-}
 
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
@@ -124,7 +88,7 @@ pub(crate) struct Extension<P> {
     pub(crate) reach: f64,
 }
 
-impl<P: ControlPoint> Extension<P> {
+impl<P: InnerProductSpace> Extension<P> {
     /// The extension with the data B, D, E at an end whose last knot interval has the width `width`. Regular while
     /// its derivative D + φ′(s) · E does not vanish: with φ′ growing from 0 to ℓ/2, (D + φ′ · E) · D = |D|² + φ′ · (E ·
     /// D) stays positive for every s if |D|² + ℓ/2 · min(E · D, 0) > 0, and otherwise up to φ′(s) = |D|² / (−E · D),
@@ -171,7 +135,7 @@ impl<P: ControlPoint> Extension<P> {
     }
 
     /// The same under a linear map of points `point` and of vectors `vector`.
-    fn mapped<Q: ControlPoint>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Extension<Q> {
+    fn mapped<Q: InnerProductSpace>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Extension<Q> {
         Extension {
             base: point(self.base),
             outward: vector(self.outward),
@@ -183,16 +147,16 @@ impl<P: ControlPoint> Extension<P> {
 }
 
 /// A rational B-spline curve with control points of type P: [`NurbsCurve`] in space, [`NurbsCurve2`] in the
-/// parameter plane, and the joint points of the fits.
+/// parameter plane.
 ///
 /// Invariants: those of [`KnotVector`]; as many control points as the knots count; no weights or one positive weight
 /// per control point; regular (the derivative vanishes nowhere in the range of the knots); a winding only in a
 /// periodic direction; open curves carry the extension at both ends. Established by [`Nurbs::new`] and
-/// [`Nurbs::wound`], kept by the maps.
+/// [`Nurbs::wound`], kept by the rigid motions and shifts, which map every control point affinely.
 ///
 /// # Cost
 /// The shared knots, 8 bytes per weight and the control points on the heap, plus two extensions; about 0.7 KB for a
-/// piece of a fit with 20 control points in space.
+/// fit with 20 control points in space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nurbs<P> {
     knots: Arc<KnotVector>,
@@ -217,7 +181,7 @@ pub(crate) enum Reach {
     Unbounded,
 }
 
-impl<P: ControlPoint> Nurbs<P> {
+impl<P: InnerProductSpace> Nurbs<P> {
     /// The curve with `knots`, `points` and `weights` (empty: not rational), checked.
     ///
     /// # Errors
@@ -267,11 +231,8 @@ impl<P: ControlPoint> Nurbs<P> {
     /// Checks regularity per knot interval: the coefficients of the numerator of the derivative lie in a cone below
     /// π/2, otherwise the piece is halved, down to [`REGULARITY_MAX_DEPTH`].
     fn check_regular(&self) -> Result<(), NurbsError> {
-        let breaks = self.knots.breaks();
-        for w in breaks.windows(2) {
-            let span = self.knots.span((w[0] + w[1]) / 2.0);
-            let segment = self.extracted(span);
-            prove_regular(&segment, 0)?;
+        for (span, _, _) in self.knots.intervals() {
+            prove_regular(&self.extracted(span), 0)?;
         }
         Ok(())
     }
@@ -281,20 +242,22 @@ impl<P: ControlPoint> Nurbs<P> {
         if self.knots.is_periodic() {
             return [None, None];
         }
-        let breaks = self.knots.breaks();
         let (lo, hi) = self.knots.range();
+        let (first, last) = self.knots.end_widths();
         let start = self.inside(lo, 2);
         let end = self.inside(hi, 2);
-        let n = breaks.len();
         [
-            Some(Extension::new(
-                start[0],
-                start[1] * -1.0,
-                start[2],
-                breaks[1] - breaks[0],
-            )),
-            Some(Extension::new(end[0], end[1], end[2], breaks[n - 1] - breaks[n - 2])),
+            Some(Extension::new(start[0], start[1] * -1.0, start[2], first)),
+            Some(Extension::new(end[0], end[1], end[2], last)),
         ]
+    }
+
+    /// The direction of the parameter with the transitions of the extension: none for a periodic curve.
+    fn axis(&self) -> Axis<'_> {
+        Axis {
+            knots: &self.knots,
+            transition: self.ends.map(|e| e.map(|e| e.length)),
+        }
     }
 
     /// The knots, shared.
@@ -370,7 +333,7 @@ impl<P: ControlPoint> Nurbs<P> {
         for k in 0..=order {
             let mut v = a[k];
             for i in 1..=k {
-                v = v - out[k - i] * (crate::bernstein::binomial(k, i) * w[i]);
+                v = v - out[k - i] * (binomial(k, i) * w[i]);
             }
             out[k] = v * (1.0 / w[0]);
         }
@@ -384,25 +347,21 @@ impl<P: ControlPoint> Nurbs<P> {
     /// # Preconditions
     /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
     pub fn derivatives_at(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
-        if let Some(period) = self.knots.period() {
-            let r = self.knots.reduce(t);
-            let mut out = self.inside(r, order);
-            out[0] = out[0] + self.winding * ((t - r) / period).round();
-            return out;
-        }
-        let (lo, hi) = self.knots.range();
-        let (side, s, sign) = if t > hi {
-            (1, t - hi, 1.0)
-        } else if t < lo {
-            (0, lo - t, -1.0)
-        } else {
-            return self.inside(t, order);
+        let (end, s) = match self.axis().place(t) {
+            Place::Inside(r) => {
+                let mut out = self.inside(r, order);
+                if let Some(period) = self.knots.period() {
+                    out[0] = out[0] + self.winding * periods_between(r, t, period);
+                }
+                return out;
+            }
+            Place::Beyond(end, s) => (end, s),
         };
-        let e = self.ends[side].expect("an open curve has its extensions");
+        let e = self.ends[end.index()].expect("an open curve has its extensions");
         let d = e.at(s);
         let mut out = [P::ZERO; MAX_DERIVATIVE_ORDER + 1];
         for k in 0..=order {
-            out[k] = if k % 2 == 1 { d[k] * sign } else { d[k] };
+            out[k] = if k % 2 == 1 { d[k] * end.sign() } else { d[k] };
         }
         out
     }
@@ -410,22 +369,6 @@ impl<P: ControlPoint> Nurbs<P> {
     /// The point at t.
     pub fn eval(&self, t: f64) -> P {
         self.derivatives_at(t, 0)[0]
-    }
-
-    /// The same curve with every control point mapped by `f`, the same knots and weights; the extensions follow.
-    ///
-    /// # Preconditions
-    /// `f` is linear and its image of the curve regular, e.g. one group of coordinates of a joint fit.
-    pub fn map<Q: ControlPoint>(&self, f: impl Fn(P) -> Q) -> Nurbs<Q> {
-        let mut out = Nurbs {
-            knots: Arc::clone(&self.knots),
-            points: self.points.iter().map(|&p| f(p)).collect(),
-            weights: self.weights.clone(),
-            winding: f(self.winding),
-            ends: [None, None],
-        };
-        out.ends = out.extensions();
-        out
     }
 
     /// The same curve under an affine map: points by `point`, the winding and the derivatives in the extensions by
@@ -439,21 +382,6 @@ impl<P: ControlPoint> Nurbs<P> {
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
         }
-    }
-
-    /// The control points that influence [t0, t1] within the range of an open curve: by the convex hull property the
-    /// curve there lies in their hull. For the pieces of fits, which are evaluated only in their range.
-    ///
-    /// # Preconditions
-    /// Open and not rational.
-    pub fn influencing(&self, t0: f64, t1: f64) -> &[P] {
-        assert!(
-            !self.knots.is_periodic() && self.weights.is_empty(),
-            "the influencing control points of an open curve without weights"
-        );
-        let (lo, hi) = self.knots.range();
-        let (a, b) = (self.knots.span(t0.clamp(lo, hi)), self.knots.span(t1.clamp(lo, hi)));
-        &self.points[a - self.knots.degree()..=b]
     }
 
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
@@ -473,190 +401,67 @@ impl<P: ControlPoint> Nurbs<P> {
         )
     }
 
-    /// Visits the pieces of the curve over [t0, t1] in Bernstein form, cut to the range, in the order of t, each with
-    /// the shift by which a wound curve moves it: open the ray and the transition at the start, the knot intervals,
-    /// the transition and the ray at the end; periodic the knot intervals of each period the range meets. A ray to
-    /// infinity is visited as its piece of length 1 at its finite end (its direction is all that is left to read) and
-    /// makes the result [`Reach::Unbounded`].
+    /// Visits the pieces of the curve over [t0, t1] in Bernstein form (see [`Axis::pieces`]), each with the shift by
+    /// which a wound curve moves it: the knot intervals extracted, a transition as the cubic of its extension, a ray
+    /// as a line. A ray to infinity is visited as its piece of length 1 at its finite end (its direction is all that
+    /// is left to read) and makes the result [`Reach::Unbounded`]. A closed curve over a period or more visits one
+    /// period, which holds all of it.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     pub(crate) fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<P>, P)) -> Reach {
-        assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
-        if let Some(period) = self.knots.period() {
-            assert!(
-                t0.is_finite() && t1.is_finite(),
-                "the pieces of a periodic curve over a finite range, got [{t0}, {t1}]"
-            );
-            let (k0, _) = self.knots.range();
-            let whole = self.winding.dot(self.winding) == 0.0 && t1 - t0 >= period;
-            let (first, last) = if whole {
-                (0.0, 0.0)
-            } else {
-                (((t0 - k0) / period).floor(), ((t1 - k0) / period).floor())
-            };
-            let mut turn = first;
-            while turn <= last {
-                let base = k0 + turn * period;
-                let (a, b) = if whole {
-                    (k0, k0 + period)
-                } else {
-                    (t0.max(base) - turn * period, t1.min(base + period) - turn * period)
-                };
-                self.intervals(a, b, &mut visit, self.winding * turn);
-                turn += 1.0;
+        let axis = self.axis();
+        let (t0, t1) = match self.period() {
+            Some(period) if t1 - t0 >= period => {
+                let (k0, _) = self.knots.range();
+                (k0, k0 + period)
             }
-            return Reach::Bounded;
-        }
-        let (lo, hi) = self.knots.range();
-        let [start, end] = self.ends.map(|e| e.expect("an open curve has its extensions"));
+            _ => (t0, t1),
+        };
         let mut reach = Reach::Bounded;
-        // The ray and the transition at the start, in the order of t.
-        let ray_start = lo - start.length;
-        if t0 < ray_start {
-            let b = t1.min(ray_start);
-            let a = if t0.is_finite() {
-                t0
-            } else {
-                reach = Reach::Unbounded;
-                b - 1.0
-            };
-            visit(&Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]), P::ZERO);
-        }
-        if t0 < lo && t1 > ray_start {
-            let q = start.transition();
-            let s = Segment::polynomial(ray_start, lo, &[q[3], q[2], q[1], q[0]]);
-            visit(&s.subdivided(t0.max(ray_start), t1.min(lo)), P::ZERO);
-        }
-        if t1 >= lo && t0 <= hi {
-            self.intervals(t0.max(lo), t1.min(hi), &mut visit, P::ZERO);
-        }
-        let ray_end = hi + end.length;
-        if t1 > hi && t0 < ray_end {
-            let s = Segment::polynomial(hi, ray_end, &end.transition());
-            visit(&s.subdivided(t0.max(hi), t1.min(ray_end)), P::ZERO);
-        }
-        if t1 > ray_end {
-            let a = t0.max(ray_end);
-            let b = if t1.is_finite() {
-                t1
-            } else {
-                reach = Reach::Unbounded;
-                a + 1.0
-            };
-            visit(&Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]), P::ZERO);
-        }
+        axis.pieces(t0, t1, |piece| {
+            let (a, b) = piece.part();
+            match piece.kind {
+                Kind::Interval(span) => {
+                    visit(&self.extracted(span).subdivided(a, b), self.winding * piece.turn);
+                }
+                Kind::Transition(end) => {
+                    let e = self.ends[end.index()].expect("an open curve has its extensions");
+                    let q = e.transition();
+                    let s = match end {
+                        End::Min => {
+                            Segment::polynomial(axis.end(end) - e.length, axis.end(end), &[q[3], q[2], q[1], q[0]])
+                        }
+                        End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
+                    };
+                    visit(&s.subdivided(a, b), P::ZERO);
+                }
+                Kind::Ray(_) => {
+                    if !piece.is_bounded() {
+                        reach = Reach::Unbounded;
+                    }
+                    let (a, b) = piece.representative().part();
+                    visit(&Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]), P::ZERO);
+                }
+            }
+        });
         reach
     }
 
-    /// Visits the knot intervals meeting [a, b] within the range of the knots, each cut to [a, b].
-    fn intervals(&self, a: f64, b: f64, visit: &mut impl FnMut(&Segment<P>, P), shift: P) {
-        let breaks = self.knots.breaks();
-        for w in breaks.windows(2) {
-            if w[1] < a || w[0] > b || (w[1] == a && a < b) {
-                continue;
-            }
-            let span = self.knots.span((w[0] + w[1]) / 2.0);
-            let (x, y) = (a.max(w[0]), b.min(w[1]));
-            visit(&self.extracted(span).subdivided(x, y), shift);
-            if y >= b {
-                break;
-            }
-        }
-    }
-
-    /// The number of equal parts a knot interval is divided into as spans: m = max(1, ⌈(p − 1) / (r − 1)⌉) with r =
-    /// [`SPAN_REFERENCE_DEGREE`], so that a span has on average no more extrema than a cubic one (a polynomial of
-    /// degree p has at most p − 1 extrema per coordinate).
-    fn parts(&self) -> usize {
-        let p = self.knots.degree();
-        (p.saturating_sub(1)).div_ceil(SPAN_REFERENCE_DEGREE - 1).max(1)
-    }
-
-    /// The boundaries of the spans of one range of the knots: the knot intervals, each divided into [`Nurbs::parts`]
-    /// equal parts.
-    fn divided_breaks(&self) -> Vec<f64> {
-        let m = self.parts();
-        let breaks = self.knots.breaks();
-        let mut out = vec![breaks[0]];
-        for w in breaks.windows(2) {
-            for k in 1..m {
-                out.push(w[0] + (w[1] - w[0]) * (k as f64 / m as f64));
-            }
-            out.push(w[1]);
-        }
-        out
-    }
-
-    /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into equal parts
-    /// (periodic in every period), the transitions and the rays of an open curve, each a span.
+    /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into
+    /// [`KnotVector::parts_per_interval`] equal parts (periodic in every period), the transitions and the rays of an
+    /// open curve, each a span.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     pub fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        assert!(t0 <= t1, "a range runs upwards, got [{t0}, {t1}]");
-        let mut inner: Vec<f64> = Vec::new();
-        let divided = self.divided_breaks();
-        match self.knots.period() {
-            Some(period) => {
-                assert!(
-                    t0.is_finite() && t1.is_finite(),
-                    "the spans of a periodic curve over a finite range, got [{t0}, {t1}]"
-                );
-                let k0 = divided[0];
-                let mut turn = ((t0 - k0) / period).floor();
-                while k0 + turn * period < t1 {
-                    for &b in &divided[..divided.len() - 1] {
-                        inner.push(b + turn * period);
-                    }
-                    turn += 1.0;
-                }
-            }
-            None => {
-                let [start, end] = self.ends.map(|e| e.expect("an open curve has its extensions"));
-                let (lo, hi) = self.knots.range();
-                inner.push(lo - start.length);
-                inner.extend_from_slice(&divided);
-                inner.push(hi + end.length);
-            }
-        }
-        let mut spans = vec![t0];
-        spans.extend(inner.into_iter().filter(|&b| b > t0 && b < t1));
-        if t1 > t0 {
-            spans.push(t1);
-        }
-        spans
+        self.axis().spans(t0, t1)
     }
 
     /// The span that contains t, as [`Nurbs::spans`] divides the curve; on the boundary of two the one that begins
     /// there; a ray reaches to ±∞.
     pub fn span_at(&self, t: f64) -> (f64, f64) {
-        let m = self.parts() as f64;
-        let part = |r: f64, shift: f64| {
-            let span = self.knots.span(r) as isize;
-            let (a, b) = (self.knots.knot(span), self.knots.knot(span + 1));
-            let w = (b - a) / m;
-            let k = ((r - a) / w).floor().clamp(0.0, m - 1.0);
-            let end = if k == m - 1.0 { b } else { a + w * (k + 1.0) };
-            (a + w * k + shift, end + shift)
-        };
-        if self.knots.is_periodic() {
-            let r = self.knots.reduce(t);
-            return part(r, t - r);
-        }
-        let [start, end] = self.ends.map(|e| e.expect("an open curve has its extensions"));
-        let (lo, hi) = self.knots.range();
-        if t >= hi + end.length {
-            (hi + end.length, f64::INFINITY)
-        } else if t >= hi {
-            (hi, hi + end.length)
-        } else if t >= lo {
-            part(t, 0.0)
-        } else if t >= lo - start.length {
-            (lo - start.length, lo)
-        } else {
-            (f64::NEG_INFINITY, lo - start.length)
-        }
+        self.axis().span_at(t)
     }
 
     /// The part of [t0, t1] in which the curve is defined and regular: periodic everything; open the range of the
@@ -689,7 +494,7 @@ impl<P: ControlPoint> Nurbs<P> {
 ///
 /// # Errors
 /// [`NurbsError::Singular`] at the middle of the first piece that stays unproven.
-fn prove_regular<P: ControlPoint>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
+fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
     let (coefficients, n) = segment.derivative_coefficients();
     let all_present = coefficients[..n].iter().all(|c| c.dot(*c) > 0.0);
     if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
@@ -778,7 +583,7 @@ impl CurveEval for NurbsCurve {
 
     /// The quadrature per span.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        quadrature_length(self, t0, t1)
+        self.quadrature_length(t0, t1)
     }
 
     /// Every control point moved, knots and weights unchanged.
@@ -845,7 +650,7 @@ impl PCurveEval for NurbsCurve2 {
     }
 }
 
-impl<P: ControlPoint + BitHash> BitHash for Nurbs<P> {
+impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         (self.knots.degree() as u64).bit_hash(state);
         self.knots.is_periodic().bit_hash(state);
@@ -1114,7 +919,8 @@ mod tests {
         // The general case (a curve in space) against its image (the curve of the images of its points): a linear
         // map of the control points maps the curve.
         let c = curve();
-        let flat: NurbsCurve2 = c.map(|p| Vec2::new(p.x, p.y));
+        let points = c.points().iter().map(|p| p.xy()).collect();
+        let flat = NurbsCurve2::new(Arc::clone(c.knots()), points, Vec::new()).expect("a regular image");
         for t in [0.0, 0.7, 2.5, 3.9, 4.0] {
             let (d3, d2) = (c.curve_derivatives(t, 2), PCurveEval::derivatives(&flat, t, 2));
             for k in 0..=2 {

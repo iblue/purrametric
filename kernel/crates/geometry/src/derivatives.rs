@@ -3,6 +3,8 @@
 
 use pm_numerics::{Vec2, Vec3};
 
+use crate::domain::ParameterAxis;
+
 /// The highest order of the derivatives that `derivatives` delivers. The second is needed everywhere (curvature,
 /// fundamental forms, Newton on critical points, fits joined C2), the third for the second derivative of an offset,
 /// which contains the derivative of the normal of its base, and for the constraint G3 in the sketch.
@@ -130,16 +132,43 @@ impl SurfaceDerivatives {
         Some(Vec2::new((g * a - f * b) / det, (e * b - f * a) / det))
     }
 
-    /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` 0, v fixed)
-    /// with the derivatives (k, 0), or the v line (`axis` 1, u fixed) with (0, k).
+    /// The gradient and the Hessian of D(u, v) = ½·|S(u, v) − p|² at the point: the gradient ((S − p) · S_u, (S − p) ·
+    /// S_v) and the Hessian with the entries S_i · S_j + (S − p) · S_ij for i, j in {u, v}. The gradient vanishes
+    /// where `p` projects onto the surface; the Hessian is the Jacobian Newton needs for that projection. The
+    /// counterpart of [`CurveDerivatives::squared_distance_derivatives`] on a surface.
     ///
     /// # Preconditions
-    /// `axis` is 0 or 1.
-    pub fn along(&self, axis: usize) -> CurveDerivatives {
-        assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
+    /// `order` ≥ 2.
+    pub fn squared_distance_derivatives(&self, p: Vec3) -> ([f64; 2], [[f64; 2]; 2]) {
+        assert!(
+            self.order >= 2,
+            "the derivatives of a distance need the order 2, got {}",
+            self.order
+        );
+        let offset = self.at(0, 0) - p;
+        let (su, sv) = (self.at(1, 0), self.at(0, 1));
+        let cross = su.dot(sv) + offset.dot(self.at(1, 1));
+        (
+            [offset.dot(su), offset.dot(sv)],
+            [
+                [su.dot(su) + offset.dot(self.at(2, 0)), cross],
+                [cross, sv.dot(sv) + offset.dot(self.at(0, 2))],
+            ],
+        )
+    }
+
+    /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` U, v fixed)
+    /// with the derivatives (k, 0), or the v line (`axis` V, u fixed) with (0, k).
+    pub fn along(&self, axis: ParameterAxis) -> CurveDerivatives {
         let mut line = CurveDerivatives::new(self.order);
         for k in 0..=self.order {
-            line.set(k, if axis == 0 { self.at(k, 0) } else { self.at(0, k) });
+            line.set(
+                k,
+                match axis {
+                    ParameterAxis::U => self.at(k, 0),
+                    ParameterAxis::V => self.at(0, k),
+                },
+            );
         }
         line
     }
@@ -470,18 +499,12 @@ mod tests {
         for (i, j) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
             d.set(i, j, value(i, j));
         }
-        let (u_line, v_line) = (d.along(0), d.along(1));
+        let (u_line, v_line) = (d.along(ParameterAxis::U), d.along(ParameterAxis::V));
         assert_eq!((u_line.order(), v_line.order()), (2, 2));
         for k in 0..=2 {
             assert_eq!(u_line.at(k), value(k, 0));
             assert_eq!(v_line.at(k), value(0, k));
         }
-    }
-
-    #[test]
-    #[should_panic(expected = "parameter axes")]
-    fn a_third_parameter_axis_is_a_bug() {
-        SurfaceDerivatives::new(1).along(2);
     }
 
     #[test]
@@ -494,6 +517,36 @@ mod tests {
         d.set(2, Vec3::new(-3.0, 0.0, 0.0));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(5.0, 0.0, 0.0)), (0.0, 15.0));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(3.0, 1.0, 0.0)).0, -3.0);
+    }
+
+    #[test]
+    fn the_squared_distance_on_a_surface_is_that_on_its_parameter_lines() {
+        // The general case (a surface) against the special one (each parameter line, a curve): the diagonal of the
+        // Hessian and the gradient are the derivatives along the lines.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(0, 0, Vec3::new(2.0, 0.0, 0.0));
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 0.5, 2.0));
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(1, 1, Vec3::new(0.0, 0.0, 1.0));
+        d.set(0, 2, Vec3::new(-2.0, 1.0, 0.0));
+        let p = Vec3::new(3.0, 1.0, -0.5);
+        let (gradient, hessian) = d.squared_distance_derivatives(p);
+        for axis in ParameterAxis::ALL {
+            let (slope, curvature) = d.along(axis).squared_distance_derivatives(p);
+            let i = axis.index();
+            assert_eq!(gradient[i], slope);
+            assert_eq!(hessian[i][i], curvature);
+        }
+        // S_u · S_v + (S − p) · S_uv = 1 + (−1, −1, 0.5) · (0, 0, 1).
+        assert_eq!(hessian[0][1], 1.5);
+        assert_eq!(hessian[1][0], hessian[0][1]);
+    }
+
+    #[test]
+    #[should_panic(expected = "need the order 2")]
+    fn the_derivatives_of_a_distance_on_a_surface_need_the_second_order() {
+        SurfaceDerivatives::new(1).squared_distance_derivatives(Vec3::ZERO);
     }
 
     #[test]

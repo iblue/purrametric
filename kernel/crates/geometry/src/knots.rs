@@ -10,6 +10,14 @@
 use pm_numerics::{PARAMETER_RESOLUTION, Vec2, same_parameter};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
+use crate::periodic::representative_from;
+
+/// The degree for which the constants per span are sized (the samples of distances, the steps of tracing, the
+/// samples of a fit), and by which a knot interval of a higher degree is divided into spans
+/// ([`KnotVector::parts_per_interval`]). Almost everything the kernel evaluates is cubic. Equal to the degree of the
+/// fits, but a constant of its own because it means something else: if the degree of the fits changes, the constants
+/// per span stay valid.
+pub const SPAN_REFERENCE_DEGREE: usize = 3;
 
 /// The highest degree of a NURBS per direction. Common tools produce up to 11; class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
 /// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
@@ -215,29 +223,46 @@ impl KnotVector {
         }
     }
 
-    /// Periodic: t − period · floor((t − k_0) / period), in [k_0, k_N). Open: t unchanged.
+    /// Periodic: the representative of t in [k_0, k_N) ([`representative_from`]). Open: t unchanged.
     pub fn reduce(&self, t: f64) -> f64 {
         match self.period() {
-            Some(p) => {
-                let lo = self.knots[0];
-                let r = t - p * ((t - lo) / p).floor();
-                // Rounding may land on k_N itself; that is k_0 of the next period.
-                if r >= lo + p { lo } else { r }
-            }
+            Some(p) => representative_from(t, self.knots[0], p),
             None => t,
         }
     }
 
-    /// The inner knots of the range and its ends, each once, ascending: the boundaries of the knot intervals of one
-    /// range.
-    pub fn breaks(&self) -> Vec<f64> {
-        let mut breaks: Vec<f64> = if self.periodic {
-            self.knots.clone()
+    /// The knot intervals of positive width of one range, ascending: per interval the index of its span (as
+    /// [`KnotVector::span`] gives it for a parameter inside) and its ends.
+    ///
+    /// # Cost
+    /// O(1) per interval, no allocation.
+    pub fn intervals(&self) -> impl DoubleEndedIterator<Item = (usize, f64, f64)> + '_ {
+        let (first, last) = if self.periodic {
+            (0, self.knots.len() - 2)
         } else {
-            self.knots[self.degree..=self.count()].to_vec()
+            (self.degree, self.count() - 1)
         };
-        breaks.dedup();
-        breaks
+        (first..=last)
+            .filter(|&i| self.knots[i] < self.knots[i + 1])
+            .map(|i| (i, self.knots[i], self.knots[i + 1]))
+    }
+
+    /// The widths of the first and the last knot interval of positive width: the lengths over which the geometry fixes
+    /// its shape at the ends of the range.
+    pub fn end_widths(&self) -> (f64, f64) {
+        let mut intervals = self.intervals();
+        let (_, a0, b0) = intervals.next().expect("the range of the knots is not empty");
+        let (_, a1, b1) = intervals.next_back().unwrap_or((0, a0, b0));
+        (b0 - a0, b1 - a1)
+    }
+
+    /// The number of equal parts a knot interval is divided into as spans: m = max(1, ⌈(p − 1) / (r − 1)⌉) with r =
+    /// [`SPAN_REFERENCE_DEGREE`], so that a span has on average no more extrema than a cubic one (a polynomial of
+    /// degree p has at most p − 1 extrema per coordinate).
+    pub fn parts_per_interval(&self) -> usize {
+        (self.degree.saturating_sub(1))
+            .div_ceil(SPAN_REFERENCE_DEGREE - 1)
+            .max(1)
     }
 
     /// The index i of the interval [knot(i), knot(i + 1)) of positive width that contains t (A2.1); at the end of an
@@ -428,23 +453,32 @@ impl KnotVector {
         }
     }
 
-    /// Checks `weights` against the invariant of the weights: empty (not rational) or one per control point, each
-    /// above zero.
+    /// Checks `weights` against the invariant of the weights of a curve with these knots: empty (not rational) or one
+    /// per control point, each above zero ([`check_weights`]).
     ///
     /// # Errors
-    /// [`NurbsError::WeightCount`] for a wrong number, [`NurbsError::Weight`] with the index of the first weight that
-    /// is not positive.
+    /// As for [`check_weights`].
     pub fn check_weights(&self, weights: &[f64]) -> Result<(), NurbsError> {
-        if weights.is_empty() {
-            return Ok(());
-        }
-        if weights.len() != self.count() {
-            return Err(NurbsError::WeightCount(self.count(), weights.len()));
-        }
-        match weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
-            Some(i) => Err(NurbsError::Weight(i)),
-            None => Ok(()),
-        }
+        check_weights(weights, self.count())
+    }
+}
+
+/// Checks `weights` against the invariant of the weights of a NURBS with `count` control points: empty (not
+/// rational) or one per control point, each above zero and finite.
+///
+/// # Errors
+/// [`NurbsError::WeightCount`] for a wrong number, [`NurbsError::Weight`] with the index of the first weight that is
+/// not positive.
+pub(crate) fn check_weights(weights: &[f64], count: usize) -> Result<(), NurbsError> {
+    if weights.is_empty() {
+        return Ok(());
+    }
+    if weights.len() != count {
+        return Err(NurbsError::WeightCount(count, weights.len()));
+    }
+    match weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
+        Some(i) => Err(NurbsError::Weight(i)),
+        None => Ok(()),
     }
 }
 
@@ -561,8 +595,41 @@ mod tests {
             -3,
             "the functions of the indices −3 to 0 reach into the first interval"
         );
-        assert_eq!(k.breaks(), vec![0.0, 1.0, 2.5, 3.0, 4.0]);
-        assert_eq!(open().breaks(), vec![0.0, 1.0, 2.5, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn the_intervals_are_those_of_positive_width_with_their_spans() {
+        let expected = [(0.0, 1.0), (1.0, 2.5), (2.5, 3.0), (3.0, 4.0)];
+        for k in [open(), periodic()] {
+            let intervals: Vec<(usize, f64, f64)> = k.intervals().collect();
+            assert_eq!(intervals.len(), expected.len());
+            for (&(span, a, b), &(x, y)) in intervals.iter().zip(&expected) {
+                assert_eq!((a, b), (x, y));
+                // The special case (the span of an interval) against the general one (the span of a parameter).
+                assert_eq!(span, k.span((a + b) / 2.0));
+            }
+            assert_eq!(k.end_widths(), (1.0, 1.0));
+        }
+        // A double inner knot leaves an interval of zero width out.
+        let double = KnotVector::new(
+            4,
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+            false,
+        )
+        .expect("valid knots");
+        let intervals: Vec<(usize, f64, f64)> = double.intervals().collect();
+        assert_eq!(intervals, vec![(4, 0.0, 1.0), (6, 1.0, 3.0)]);
+        assert_eq!(double.end_widths(), (1.0, 2.0));
+    }
+
+    #[test]
+    fn a_knot_interval_has_as_many_parts_as_a_cubic_has_extrema() {
+        assert_eq!(open().parts_per_interval(), 1);
+        let line = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots");
+        assert_eq!(line.parts_per_interval(), 1);
+        let high =
+            KnotVector::new(11, (0..24).map(|i| if i < 12 { 0.0 } else { 1.0 }).collect(), false).expect("valid knots");
+        assert_eq!(high.parts_per_interval(), 5);
     }
 
     #[test]
@@ -621,5 +688,9 @@ mod tests {
         let mut w = [1.0; 7];
         w[4] = 0.0;
         assert_eq!(k.check_weights(&w), Err(NurbsError::Weight(4)));
+        // The check of a curve is that of any count.
+        assert_eq!(check_weights(&w, 7), k.check_weights(&w));
+        assert_eq!(check_weights(&[1.0, f64::INFINITY], 2), Err(NurbsError::Weight(1)));
+        assert_eq!(check_weights(&[1.0; 6], 12), Err(NurbsError::WeightCount(12, 6)));
     }
 }

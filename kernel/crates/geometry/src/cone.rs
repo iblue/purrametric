@@ -10,7 +10,7 @@ use crate::analytic_box::{Range, box3, conic_box, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit};
+use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
@@ -154,14 +154,14 @@ impl SurfaceEval for Cone {
     }
 
     /// Axis the normal at the middle of [u0, u1], half angle the angle to the normals at the ends; from a width of π
-    /// on, the axis −σ·z with the half angle π/2 − α.
+    /// on, the axis −σ·z with the half angle π/2 − α. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
         if u1 - u0 >= PI {
-            return NormalCone::new(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
+            return NormalCone::rounded(self.frame.z() * -self.frame.sigma(), FRAC_PI_2 - self.half_angle);
         }
         let axis = self.normal((u0 + u1) / 2.0, 0.0);
-        NormalCone::new(axis, axis.angle(self.normal(u0, 0.0)))
+        NormalCone::rounded(axis, axis.angle(self.normal(u0, 0.0)))
     }
 
     /// Quarters of the period in u, one span in v.
@@ -178,11 +178,11 @@ impl SurfaceEval for Cone {
     }
 
     /// The circle at v (empty at the apex), the generator at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
         match axis {
-            0 => {
+            ParameterAxis::U => {
                 let rho = self.radius + at * s;
                 (rho > LINEAR_RESOLUTION).then(|| {
                     Curve::Circle(Circle::new(
@@ -191,11 +191,10 @@ impl SurfaceEval for Cone {
                     ))
                 })
             }
-            1 => {
+            ParameterAxis::V => {
                 let r = f.radial(at);
                 Some(Curve::Line(Line::new(f.origin() + r * self.radius, r * s + f.z() * c)))
             }
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
         }
     }
 

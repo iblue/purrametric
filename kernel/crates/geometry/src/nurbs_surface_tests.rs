@@ -9,7 +9,10 @@ use pm_numerics::{Box2, Vec2, Vec3, sin_cos, sqrt};
 use crate::test_support::{
     check_surface_bounds, check_surface_derivatives, check_surface_transform, motion, reflection,
 };
-use crate::{Curve, CurveEval, DomainLimit, KnotVector, NurbsError, NurbsSurface, Surface, SurfaceEval, SurfaceSide};
+use crate::{
+    Curve, CurveEval, DomainLimit, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Surface, SurfaceEval,
+    SurfaceSide,
+};
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
 fn clamped(degree: usize, inner: &[f64]) -> Arc<KnotVector> {
@@ -208,7 +211,10 @@ fn a_pole_has_the_limit_normal_and_ends_the_domain() {
     let d = s.domain(region(-1.0, 2.0, -1.0, 2.0));
     assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
     assert_eq!(d.range.min.y, 0.0);
-    assert!(s.parameter_line(0, 0.0).is_none(), "the line along the pole is a point");
+    assert!(
+        s.parameter_line(ParameterAxis::U, 0.0).is_none(),
+        "the line along the pole is a point"
+    );
     check_surface_derivatives(&s, 0.4, 0.3);
 }
 
@@ -255,7 +261,8 @@ fn a_surface_braking_hard_at_its_side_folds_in_its_extension() {
 #[test]
 fn parameter_lines_are_curves_of_the_surface() {
     let s = wave();
-    for (axis, at) in [(0, 0.3), (1, 0.6), (0, 1.4), (1, -0.5)] {
+    let (u, v) = (ParameterAxis::U, ParameterAxis::V);
+    for (axis, at) in [(u, 0.3), (v, 0.6), (u, 1.4), (v, -0.5)] {
         let line = s.parameter_line(axis, at).expect("not a pole");
         if (0.0..=1.0).contains(&at) {
             assert!(matches!(line, Curve::Nurbs(_)), "a NURBS curve inside the range");
@@ -266,10 +273,13 @@ fn parameter_lines_are_curves_of_the_surface() {
             );
         }
         for t in [-0.5, 0.0, 0.37, 1.0, 1.8] {
-            let p = if axis == 0 { s.eval(t, at) } else { s.eval(at, t) };
+            let p = match axis {
+                ParameterAxis::U => s.eval(t, at),
+                ParameterAxis::V => s.eval(at, t),
+            };
             assert!(
                 (line.eval(t) - p).length() < 1e-12,
-                "line {axis} at {at}, parameter {t}"
+                "line {axis:?} at {at}, parameter {t}"
             );
         }
     }
@@ -328,5 +338,5 @@ fn the_quarter_cylinder_has_its_normal_cone() {
         c.half_angle() >= FRAC_PI_2 / 2.0 - 1e-9 && c.half_angle() < FRAC_PI_2,
         "{c:?}"
     );
-    assert!(CurveEval::eval(&s.parameter_line(1, 0.5).expect("a line"), 0.5).z - 1.5 < 1e-12);
+    assert!(CurveEval::eval(&s.parameter_line(ParameterAxis::V, 0.5).expect("a line"), 0.5).z - 1.5 < 1e-12);
 }

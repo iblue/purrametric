@@ -120,7 +120,6 @@ mod tests {
     use std::f64::consts::PI;
 
     use super::*;
-    use crate::ellipse::quadrature_length;
     use crate::test_support::*;
 
     fn circle() -> Circle {
@@ -143,7 +142,7 @@ mod tests {
     #[test]
     fn the_length_in_closed_form_matches_the_quadrature() {
         let closed = circle().length(-0.3, 4.0).expect("closed form");
-        let quadrature = quadrature_length(&circle(), -0.3, 4.0).expect("converges");
+        let quadrature = circle().quadrature_length(-0.3, 4.0).expect("converges");
         assert!((closed - quadrature).abs() < 1e-11);
     }
 

@@ -9,7 +9,7 @@ use crate::analytic_box::{box3, conic_box, plus3, sweep3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::Domain;
+use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
@@ -102,13 +102,13 @@ impl SurfaceEval for Cylinder {
     }
 
     /// Axis σ·r(u_m) at the middle of [u0, u1], half angle (u1 − u0) / 2; from a width of π on, the axis z with the
-    /// half angle π/2, because every normal is perpendicular to z.
+    /// half angle π/2, because every normal is perpendicular to z. Grown by the angular resolution.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (u0, u1) = (region.min.x, region.max.x);
         if u1 - u0 >= PI {
-            return NormalCone::new(self.frame.z(), FRAC_PI_2);
+            return NormalCone::rounded(self.frame.z(), FRAC_PI_2);
         }
-        NormalCone::new(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)
+        NormalCone::rounded(self.normal((u0 + u1) / 2.0, 0.0), (u1 - u0) / 2.0)
     }
 
     /// Quarters of the period in u, one span in v.
@@ -125,15 +125,14 @@ impl SurfaceEval for Cylinder {
     }
 
     /// The circle at the height v, the line along the axis at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
-            0 => Curve::Circle(Circle::new(
+            ParameterAxis::U => Curve::Circle(Circle::new(
                 Frame::from_axes(f.origin() + f.z() * at, f.x(), f.y(), f.z()),
                 self.radius,
             )),
-            1 => Curve::Line(Line::new(f.origin() + f.radial(at) * self.radius, f.z())),
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+            ParameterAxis::V => Curve::Line(Line::new(f.origin() + f.radial(at) * self.radius, f.z())),
         })
     }
 

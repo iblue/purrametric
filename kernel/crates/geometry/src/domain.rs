@@ -32,6 +32,37 @@ pub enum DomainLimit {
     Loop,
 }
 
+/// A direction of the parameter plane of a surface: u or v. Names the parameter lines and the bounds of a range, so
+/// that no axis can be other than these two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParameterAxis {
+    /// The first parameter, u.
+    U,
+    /// The second parameter, v.
+    V,
+}
+
+impl ParameterAxis {
+    /// Both axes in their order.
+    pub const ALL: [ParameterAxis; 2] = [ParameterAxis::U, ParameterAxis::V];
+
+    /// The index of the coordinate in (u, v): 0 for u, 1 for v, e.g. for [`pm_numerics::Vec2::component`].
+    pub fn index(self) -> usize {
+        match self {
+            ParameterAxis::U => 0,
+            ParameterAxis::V => 1,
+        }
+    }
+
+    /// The other axis.
+    pub fn other(self) -> ParameterAxis {
+        match self {
+            ParameterAxis::U => ParameterAxis::V,
+            ParameterAxis::V => ParameterAxis::U,
+        }
+    }
+}
+
 /// A side of the parameter range of a surface, in the order of the limits of [`Domain`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceSide {
@@ -61,6 +92,14 @@ impl SurfaceSide {
             SurfaceSide::UMax => 1,
             SurfaceSide::VMin => 2,
             SurfaceSide::VMax => 3,
+        }
+    }
+
+    /// The axis whose parameter is bounded at the side.
+    pub fn axis(self) -> ParameterAxis {
+        match self {
+            SurfaceSide::UMin | SurfaceSide::UMax => ParameterAxis::U,
+            SurfaceSide::VMin | SurfaceSide::VMax => ParameterAxis::V,
         }
     }
 }
@@ -156,6 +195,24 @@ mod tests {
     use pm_numerics::Vec2;
 
     use super::*;
+
+    #[test]
+    fn the_axes_index_the_coordinates_of_u_and_v() {
+        let uv = Vec2::new(3.0, 4.0);
+        assert_eq!(uv.component(ParameterAxis::U.index()), uv.x);
+        assert_eq!(uv.component(ParameterAxis::V.index()), uv.y);
+        assert_eq!(ParameterAxis::U.other(), ParameterAxis::V);
+        assert_eq!(ParameterAxis::V.other(), ParameterAxis::U);
+        assert_eq!(ParameterAxis::ALL.map(ParameterAxis::index), [0, 1]);
+    }
+
+    #[test]
+    fn a_side_bounds_the_parameter_of_its_axis() {
+        assert_eq!(
+            SurfaceSide::ALL.map(SurfaceSide::axis),
+            [ParameterAxis::U, ParameterAxis::U, ParameterAxis::V, ParameterAxis::V]
+        );
+    }
 
     #[test]
     fn cut_in_v_reports_the_cut_sides_only() {
