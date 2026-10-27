@@ -37,8 +37,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pm_protocol::testing::{Snapshot, TestOutcome};
-use pm_trace::TopologyKind;
+use pm_protocol::testing::{BodySnapshot, Snapshot, TestOutcome};
 use serde::Deserialize;
 
 /// The extension of the part file of a test.
@@ -88,8 +87,8 @@ pub enum Expectation {
     Count {
         /// The text of the name of the body.
         body: String,
-        /// Shell, face, edge or vertex.
-        kind: TopologyKind,
+        /// What is counted.
+        kind: CountedKind,
         /// The number.
         count: u32,
     },
@@ -128,6 +127,49 @@ pub enum Expectation {
         /// The centroid.
         centroid: [f64; 3],
     },
+}
+
+/// A kind of object whose number in a body a test expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountedKind {
+    /// The shells.
+    Shell,
+    /// The faces.
+    Face,
+    /// The edges.
+    Edge,
+    /// The vertices.
+    Vertex,
+}
+
+impl CountedKind {
+    /// Every kind, in the order of the file of expectations.
+    pub const ALL: [CountedKind; 4] = [
+        CountedKind::Shell,
+        CountedKind::Face,
+        CountedKind::Edge,
+        CountedKind::Vertex,
+    ];
+
+    /// The number of objects of this kind in `body`.
+    pub fn count(self, body: &BodySnapshot) -> u32 {
+        match self {
+            CountedKind::Shell => body.shells,
+            CountedKind::Face => body.faces,
+            CountedKind::Edge => body.edges,
+            CountedKind::Vertex => body.vertices,
+        }
+    }
+
+    /// The plural of the kind, as the file of expectations and the messages of the runner write it, e.g. `faces`.
+    pub fn plural(self) -> &'static str {
+        match self {
+            CountedKind::Shell => "shells",
+            CountedKind::Face => "faces",
+            CountedKind::Edge => "edges",
+            CountedKind::Vertex => "vertices",
+        }
+    }
 }
 
 /// Why the tests cannot be read.
@@ -187,10 +229,10 @@ impl TestFile {
         }
         for b in self.bodies {
             let counts = [
-                (TopologyKind::Shell, b.shells),
-                (TopologyKind::Face, b.faces),
-                (TopologyKind::Edge, b.edges),
-                (TopologyKind::Vertex, b.vertices),
+                (CountedKind::Shell, b.shells),
+                (CountedKind::Face, b.faces),
+                (CountedKind::Edge, b.edges),
+                (CountedKind::Vertex, b.vertices),
             ];
             for (kind, count) in counts {
                 if let Some(count) = count {
@@ -416,12 +458,12 @@ mod tests {
                 },
                 Expectation::Count {
                     body: body(),
-                    kind: TopologyKind::Face,
+                    kind: CountedKind::Face,
                     count: 6
                 },
                 Expectation::Count {
                     body: body(),
-                    kind: TopologyKind::Vertex,
+                    kind: CountedKind::Vertex,
                     count: 8
                 },
                 Expectation::Genus { body: body(), genus: 0 },

@@ -25,7 +25,7 @@ use pm_protocol::testing::{
     Verdict,
 };
 use pm_topology::{BodyKind, BodyRef};
-use pm_trace::{Counter, TopologyKind};
+use pm_trace::Counter;
 
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -532,14 +532,8 @@ pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<S
     match expectation {
         Expectation::Fails { .. } => None,
         Expectation::Count { kind, count, .. } => {
-            let (word, got) = match kind {
-                TopologyKind::Shell => ("shells", b.shells),
-                TopologyKind::Face => ("faces", b.faces),
-                TopologyKind::Edge => ("edges", b.edges),
-                TopologyKind::Vertex => ("vertices", b.vertices),
-                other => unreachable!("the file of expectations counts no {other:?}"),
-            };
-            (got != *count).then(|| format!("{got} {word} instead of {count}"))
+            let got = kind.count(b);
+            (got != *count).then(|| format!("{got} {} instead of {count}", kind.plural()))
         }
         Expectation::Genus { genus, .. } => {
             (b.genus != *genus).then(|| format!("genus {} instead of {genus}", b.genus))
@@ -658,6 +652,7 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test::CountedKind;
 
     fn body() -> BodySnapshot {
         BodySnapshot {
@@ -796,7 +791,7 @@ mod tests {
         let test = &PartTest::discover(&parts).expect("reads")[0];
         assert!(test.expectations.contains(&Expectation::Count {
             body: "Extrude 1 · Body()".to_string(),
-            kind: TopologyKind::Face,
+            kind: CountedKind::Face,
             count: 6
         }));
         assert!(runner.create("extrude/copy", "", &content).is_err(), "exists");
@@ -841,10 +836,22 @@ mod tests {
             kind,
             count,
         };
-        assert_eq!(violation(&count(TopologyKind::Face, 6), &b), None);
+        assert_eq!(violation(&count(CountedKind::Face, 6), &b), None);
         assert_eq!(
-            violation(&count(TopologyKind::Edge, 11), &b).as_deref(),
+            violation(&count(CountedKind::Edge, 11), &b).as_deref(),
             Some("12 edges instead of 11")
+        );
+        for kind in CountedKind::ALL {
+            let got = kind.count(&b);
+            assert_eq!(violation(&count(kind, got), &b), None, "{kind:?}");
+            assert_eq!(
+                violation(&count(kind, got + 1), &b),
+                Some(format!("{got} {} instead of {}", kind.plural(), got + 1))
+            );
+        }
+        assert_eq!(
+            CountedKind::ALL.map(|k| k.count(&b)),
+            [b.shells, b.faces, b.edges, b.vertices]
         );
         let genus = Expectation::Genus {
             body: "B".to_string(),
