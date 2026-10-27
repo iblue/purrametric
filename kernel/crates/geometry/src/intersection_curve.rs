@@ -14,11 +14,11 @@
 //! turns by more than [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam
 //! of a periodic surface (unrolled).
 //!
-//! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the
-//! bound, with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]),
-//! at the critical point of the distance of both surfaces near the last node if Newton finds it within the step;
-//! beyond the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the
-//! seed than the next step width, after the branch had been further than two step widths away, with a tangent within
+//! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
+//! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
+//! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
+//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node nearer to the seed than
+//! the next step width, after the branch had been further than two step widths away, with a tangent within
 //! [`MARCH_MAX_ANGLE`] of that at the seed): a closed branch then ends exactly on the seed at t = period, an open one
 //! with [`DomainLimit::Loop`].
 //!
@@ -36,7 +36,7 @@
 //! surface, and (u, v) on the implicit surface follows from the point in closed form, unrolled to the previous one.
 //! A condition on the parameters of the implicit surface (a side of its search region) is solved with all four.
 //!
-//! Deviations, where the documentation leaves the choice open:
+//! Decisions:
 //! - The end at the bound of the range of a surface is found where the predictor crosses it, not where Newton
 //!   shortens a step to it: Newton shortens a step only within its iterations and then often does not converge, which
 //!   the halving would take for a singular point.
@@ -233,7 +233,7 @@ pub struct GuideNode {
     pub uv_a: Vec2,
     /// (u, v) on b, unrolled.
     pub uv_b: Vec2,
-    /// d(u, v)/dt on a. Deviation: kept with the node rather than computed again at every interpolation of the guide.
+    /// d(u, v)/dt on a. Decision: kept with the node rather than computed again at every interpolation of the guide.
     pub rate_a: Vec2,
     /// d(u, v)/dt on b.
     pub rate_b: Vec2,
@@ -487,11 +487,11 @@ impl SurfacePair {
     /// The target of the corrector from `start`: [`CORRECTOR_TARGET`] times the sine of the angle between the normals
     /// of both surfaces there, at least the rounding at the size of the coordinates ([`CORRECTOR_ROUNDING`]).
     ///
-    /// Deviation: the documentation sets the target to [`CORRECTOR_TARGET`]. But a point within r of both surfaces
-    /// lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small angle
-    /// (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points would
-    /// scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled, the
-    /// points are as accurate along the branch as across it.
+    /// Decision: the target is scaled rather than [`CORRECTOR_TARGET`] itself, because a point within r of both
+    /// surfaces lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small
+    /// angle (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points
+    /// would scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled,
+    /// the points are as accurate along the branch as across it.
     fn target(&self, start: GuidePoint) -> f64 {
         let na = self.a.normal(start.uv_a.x, start.uv_a.y);
         let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
@@ -860,10 +860,10 @@ impl SurfacePair {
 /// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
 /// circle that turns from the one tangent to the other, chord · (θ/2) / sin(θ/2) for the turn θ.
 ///
-/// Deviation: the documentation counts the chord (the length of the polygon of the nodes). Then the speed of the guide
+/// Decision: the arc, not the chord (the length of the polygon of the nodes). With the chord the speed of the guide
 /// would be 1 at its nodes and about 1 + θ²/24 between them, a ripple from node to node in the parameter of the exact
-/// points, which the pieces would have to follow with ever finer refinement; with the arc the guide runs at the speed 1 up to
-/// terms of the order θ⁴.
+/// points, which the pieces would have to follow with ever finer refinement; with the arc the guide runs at the speed 1
+/// up to terms of the order θ⁴.
 fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
     let chord = to.dist(from.position);
     let half = from.tangent.angle(tangent) / 2.0;
@@ -923,11 +923,11 @@ impl GuideChunk {
 /// The zone of touch at a singular end of a branch: how far from its end only the foot of the guide counts as the
 /// exact point, and where the branch ends.
 ///
-/// Deviation: the documentation gives a zone only its length, and the last node of the guide is the critical point
-/// of the distance of both surfaces near the last node tracing reached. Where two branches cross, every point of the
-/// intersection is such a critical point, and the four branches would end apart, as far as tracing came before the
-/// corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common vertex.
-/// The creator therefore fixes the point of the crossing as the end of every branch there.
+/// Decision: a zone has an end besides its length. With its length alone, the last node of the guide would be the
+/// critical point of the distance of both surfaces near the last node tracing reached. Where two branches cross, every
+/// point of the intersection is such a critical point, and the four branches would end apart, as far as tracing came
+/// before the corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common
+/// vertex. The creator therefore fixes the point of the crossing as the end of every branch there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchZone {
     /// The length in t from the end of the guide.
@@ -1187,7 +1187,7 @@ impl TracedBranch {
     /// on b. At a pole the parameter that does not determine the point is that of the guide, the limit along the
     /// branch (see [`SurfacePair::off_pole`]).
     ///
-    /// Deviation: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
+    /// Decision: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
     /// unrolled next to its interpolated (u, v), not that interpolation itself. The position follows the branch in
     /// space more closely than (u, v) its image, which the nonlinear parametrization bends; where a step is long (a
     /// branch running straight off, e.g. a parabola on a cone) and the branches lie close in (u, v), the interpolated
@@ -1428,8 +1428,8 @@ impl TracedBranch {
         unreachable!("the loop over the chunks returns")
     }
 
-    /// The interpolated point and its derivatives up to `order` at t, in the space and order of the branch, (u, v) moved
-    /// by the winding of the periods on a closed branch.
+    /// The interpolated point and its derivatives up to `order` at t, in the space and order of the branch, (u, v)
+    /// moved by the winding of the periods on a closed branch.
     fn joint(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
         let (chunk, local, turns) = self.locate(t);
         let mut d = chunk.spline.derivatives_at(local, order);
@@ -1595,8 +1595,8 @@ fn polynomial(power: &Coefficients, s: f64, order: usize) -> [Joint; MAX_DERIVAT
 /// `breaks[i]` to `breaks[i + 1]` and lies in `boxes[i]`. Established by [`GuideSpline::new`].
 ///
 /// # Cost
-/// 8 bytes per node and 448 bytes per piece: its coefficients and its boxes, which the searches ask for far more often
-/// than they evaluate it.
+/// 8 bytes per node and 448 bytes per piece: 336 for its coefficients and 112 for its boxes, which the searches ask for
+/// far more often than they evaluate it.
 #[derive(Debug)]
 struct GuideSpline {
     breaks: Vec<f64>,
@@ -1696,8 +1696,8 @@ impl GuideSpline {
 ///
 /// # Cost
 /// Two surfaces, a pointer to the shared branch, a flag and a transform. The branch holds the guide (176 bytes per
-/// node, about 64 nodes per chunk) and the pieces (336 bytes per piece, about one per node); both are built once, on
-/// demand.
+/// node, about 64 nodes per chunk) and the pieces (448 bytes per piece with its boxes, about one per node); both are
+/// built once, on demand.
 #[derive(Clone, Debug)]
 pub struct IntersectionCurve {
     a: Surface,

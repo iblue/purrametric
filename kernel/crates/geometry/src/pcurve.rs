@@ -91,8 +91,6 @@ impl PCurveEval for PCurve {
     }
 }
 
-/// A short description for developers (logs, traces, debuggers), e.g. `circle2 r=5`. Never shown to the user of the
-/// application.
 impl PCurve {
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
     /// E.g. the point of a lane on the surface of its face.
@@ -102,6 +100,8 @@ impl PCurve {
     }
 }
 
+/// A short description for developers (logs, traces, debuggers), e.g. `circle2 r=5`. Never shown to the user of the
+/// application.
 impl fmt::Display for PCurve {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

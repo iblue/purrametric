@@ -79,8 +79,8 @@ impl InnerProductSpace for Vec3 {
 /// longer forms asserts against it.
 pub const BERNSTEIN_CAPACITY: usize = 64;
 
-/// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product binom(n, i) · (n − i)
-/// stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
+/// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product
+/// binom(n, i) · (n − i) stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
 ///
 /// # Cost
 /// O(min(k, n − k)).

@@ -70,9 +70,9 @@ impl CurveEval for SurfaceCurve {
         self.surface.eval(uv.x, uv.y)
     }
 
-    /// The chain rule up to the order 3: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ + S_v v″;
-    /// C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) + S_vv v′ v″)
-    /// + S_u u‴ + S_v v‴.
+    /// The chain rule up to the order 3: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ +
+    /// S_v v″; C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) +
+    /// S_vv v′ v″) + S_u u‴ + S_v v‴.
     fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         let c = self.pcurve.derivatives(t, order);
         let uv = c.at(0);

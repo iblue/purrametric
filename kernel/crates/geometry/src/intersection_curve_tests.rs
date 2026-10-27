@@ -1,5 +1,5 @@
-//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped, transformed,
-//! the curves in the parameter planes).
+//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped,
+//! transformed, the curves in the parameter planes).
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::{DefaultHasher, Hasher};

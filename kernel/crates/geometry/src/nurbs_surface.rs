@@ -24,12 +24,12 @@
 //! every σ ≥ 0 if m · A > 0 and m · C ≥ 0, and otherwise up to σ = min(m · A) / max(−m · C). First the sides in u
 //! along the range of the knots in v, then the sides in v along the range in u already continued, corners included.
 //!
-//! Decision: the documentation leaves open how a corner is checked where both adjacent sides are unbounded. Here a
-//! piece unbounded along the side (a ray of the other direction reaching to infinity) is checked by the coefficients of
-//! its numerator, which is linear along the ray too: its base must be positive and its slope not negative against m;
-//! otherwise the side in v is not continued at all. This is conservative and needs no halving to infinity. The same
-//! linear test replaces the halving for the ray itself, which the documentation describes with |A|² and A · C: it
-//! needs only the coefficients of the normal, which the pieces have anyway, and is as conservative.
+//! Decision: at a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other
+//! direction reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too:
+//! its base must be positive and its slope not negative against m; otherwise the side in v is not continued at all.
+//! This is conservative and needs no halving to infinity. The same linear test checks the ray itself, instead of
+//! halving it by the squared length |A + σ · C|² with |A|² and A · C: it needs only the coefficients of the normal,
+//! which the pieces have anyway, and is as conservative.
 
 use std::fmt;
 use std::hash::Hasher;
@@ -397,8 +397,8 @@ impl NurbsSurface {
 
     /// The data of a side (B, D, E) as polynomials along a knot interval `span` of the other direction, in Bernstein
     /// form, with their common weight: not rational B = H, D = σ H_u, E = H_uu of degree q with weight 1; rational the
-    /// numerators over w³, B w³ = H w², D w³ = σ (w H_u − w_u H) w, E w³ = w² H_uu − w w_uu H − 2 w w_u H_u + 2 w_u² H, of
-    /// degree 3q, with the weight w³. H, H_u, H_uu and w, w_u, w_uu are the homogeneous point and its derivatives
+    /// numerators over w³, B w³ = H w², D w³ = σ (w H_u − w_u H) w, E w³ = w² H_uu − w w_uu H − 2 w w_u H_u + 2 w_u² H,
+    /// of degree 3q, with the weight w³. H, H_u, H_uu and w, w_u, w_uu are the homogeneous point and its derivatives
     /// across the side (`across` 0: the side is in u) at the side, as B-splines along it.
     fn side_data(
         &self,

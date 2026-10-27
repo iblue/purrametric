@@ -1,8 +1,8 @@
 //! The traits every type of geometry implements: [`SurfaceEval`], [`CurveEval`] and [`PCurveEval`], and
 //! [`AnalyticSurface`] for the analytic surfaces with a signed distance in closed form.
 //!
-//! The traits unify the methods that concern a single object. `box` of the documentation is called `bounding_box`
-//! here, because `box` is a reserved word of the language.
+//! The traits unify the methods that concern a single object. The box of an object is called `bounding_box`, because
+//! `box` is a reserved word of the language.
 
 use pm_numerics::{Box2, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
 

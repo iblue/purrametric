@@ -33,11 +33,11 @@ pub const FIT_DEGREE: usize = 3;
 /// places, which the margin of [`FIT_ACCURACY`] to the linear resolution (a factor of 10) carries.
 pub const FIT_SAMPLES_PER_SPAN: usize = 8;
 
-/// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular
-/// point of a surface). Sized by the largest smooth case of a span of the curve fitted, a full circle: one of radius R
-/// needs about 2π · (5R / (384 A))^(1/4) cubic spans for the accuracy A
-/// (the bound 5/384 · h⁴ · |C⁗| of cubic spline interpolation with |C⁗| = 1/R³). At the edge of the model space
-/// (R = 5·10⁵ mm) and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
+/// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular point
+/// of a surface). Sized by the largest smooth case of a span of the curve fitted, a full circle: one of radius R needs
+/// about 2π · (5R / (384 A))^(1/4) cubic spans for the accuracy A (the bound 5/384 · h⁴ · |C⁗| of cubic spline
+/// interpolation with |C⁗| = 1/R³). At the edge of the model space (R = [`MODEL_EXTENT`](pm_numerics::MODEL_EXTENT))
+/// and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
 pub const FIT_MAX_SPANS: usize = 4096;
 
 /// The largest deviation of a fit from the exact geometry, in mm. It enters the tolerance of an edge and therefore

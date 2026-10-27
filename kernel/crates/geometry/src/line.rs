@@ -16,7 +16,8 @@ use crate::periodic::{WHOLE_SPAN, single_span};
 /// The whole line through `origin` along the unit vector `direction`. Its parameter is free, so it is the arc length;
 /// a curve in the parameter plane, whose parameter is that of its edge, has a direction of any length instead.
 ///
-/// Invariant: `direction` is a unit vector within [`ANGULAR_RESOLUTION`](pm_numerics::ANGULAR_RESOLUTION). Established by [`Line::new`].
+/// Invariant: `direction` is a unit vector within [`ANGULAR_RESOLUTION`](pm_numerics::ANGULAR_RESOLUTION). Established
+/// by [`Line::new`].
 ///
 /// # Cost
 /// 48 bytes, `Copy`.

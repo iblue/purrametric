@@ -1,6 +1,6 @@
 //! Spans divided into equal parts: the boundaries of the parts and the part that holds a parameter, computed alike
-//! everywhere, so that the spans of a curve or a surface and the span at a point agree bit for bit. A knot interval of a
-//! NURBS of high degree is divided like this, and so is a span of a curve in the parameter plane that crosses many
+//! everywhere, so that the spans of a curve or a surface and the span at a point agree bit for bit. A knot interval of
+//! a NURBS of high degree is divided like this, and so is a span of a curve in the parameter plane that crosses many
 //! spans of its surface.
 
 /// Boundary k of the division of [a, b] into `parts` equal parts: a for k = 0, b for k = `parts`, a + (b − a) · k /
