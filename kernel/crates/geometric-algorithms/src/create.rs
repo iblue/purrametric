@@ -1,5 +1,6 @@
 //! Creating geometry where deciding the analytic type needs a tolerance: the extrusion of a curve, and the curve of a
-//! plane curve in the parameter plane of its plane and back.
+//! plane curve in the parameter plane of its plane and back; and the curve in the parameter plane of a curve on an
+//! analytic surface where it has no closed form, fitted (e.g. an ellipse on a cylinder, a wave in (u, v)).
 //!
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
 //! would be slower and only approximate.
@@ -8,9 +9,26 @@ use std::sync::Arc;
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Curve, CurveEval, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, Line,
-    Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
+    Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2};
+
+use crate::IntersectionError;
+
+/// The largest change of a coordinate between two neighbouring samples of the table that unrolls a curve into the
+/// parameter plane of a surface: an eighth of the period of an angle, well below half of it, so that the
+/// representative of a periodic coordinate nearest to the sample before is the right one. Where a curve passes close to
+/// a pole its longitude turns fast, and the table is refined there until the steps are this small.
+const UNROLL_MAX_STEP: f64 = std::f64::consts::FRAC_PI_4;
+
+/// Samples per span of the curve in the first round of the table that unrolls it; then refined by halving where a
+/// step changes a coordinate by more than [`UNROLL_MAX_STEP`]. As many as the fits sample per span.
+const UNROLL_SAMPLES_PER_SPAN: usize = pm_geometry::FIT_SAMPLES_PER_SPAN;
+
+/// How often a step of the table that unrolls a curve is halved at most: 2⁻³⁰ of a span is far below the parameter
+/// resolution of any span the kernel builds, so a curve that still turns faster passes through a pole, which is a
+/// precondition violated.
+const UNROLL_MAX_DEPTH: usize = 30;
 
 /// The surface a curve sweeps along a vector, with everything an extrude needs for a side face.
 ///
@@ -76,7 +94,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
                 swept(curve, direction, height)
             }
         }
-        Curve::Intersection(_) | Curve::Surface(_) => swept(curve, direction, height),
+        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => swept(curve, direction, height),
     };
     let (surface, start, end, side_direction) = extruded;
     let uv = start.eval(0.0);
@@ -161,12 +179,17 @@ fn frame_in(plane: &Plane, frame: &Frame) -> Frame2 {
 
 /// True if the curve lies in `plane` within the resolutions the exact conversion into its parameter plane needs: a
 /// line with its origin on the plane within the linear resolution and its direction in the plane within the angular
-/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise. Never an
-/// intersection curve or a curve on a surface: their images in the parameter plane are no exact line or conic.
+/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise, a NURBS curve with
+/// every control point on the plane within the linear resolution (it lies in their hull, its extension in their
+/// plane). Never an intersection curve or a curve on a surface: their images in the parameter plane are no exact
+/// curve of a type with control points or a closed form.
 pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     let f = plane.frame();
     let (height, tilt) = match curve {
         Curve::Intersection(_) | Curve::Surface(_) => return false,
+        Curve::Nurbs(n) => {
+            return n.points().iter().all(|&p| f.local(p).z.abs() <= LINEAR_RESOLUTION);
+        }
         Curve::Line(line) => (f.local(line.origin()).z, line.direction().dot(f.z()).abs()),
         Curve::Circle(circle) => (
             f.local(circle.frame().origin()).z,
@@ -180,7 +203,9 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     height.abs() <= LINEAR_RESOLUTION && tilt <= ANGULAR_RESOLUTION
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane.
+/// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane; a
+/// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
+/// the plane is affine.
 pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
     assert!(
         lies_in_plane(curve, plane),
@@ -197,10 +222,149 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
             ellipse.major(),
             ellipse.minor(),
         )),
+        Curve::Nurbs(n) => {
+            let points = n.points().iter().map(|&p| plane.uv_of(p, Vec2::ZERO)).collect();
+            let image = NurbsCurve2::wound(
+                Arc::clone(n.knots()),
+                points,
+                n.weights().to_vec(),
+                along(plane, n.winding()),
+            )
+            .expect("the image of a regular curve in its own plane is regular");
+            PCurve::Nurbs2(Arc::new(image))
+        }
         Curve::Intersection(_) | Curve::Surface(_) => {
             unreachable!("no intersection curve and no curve on a surface lies in a plane by lies_in_plane")
         }
     }
+}
+
+/// The longitude of a point at a pole of `surface` as the limit along a curve leaving the pole in `direction`: the
+/// azimuth of the direction about the axis of the surface. Empty where the point lies off the axis by more than the
+/// linear resolution, or on a surface without poles: there the inverse decides.
+fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
+    let frame = match surface {
+        Surface::Sphere(s) => s.frame(),
+        Surface::Cone(c) => c.frame(),
+        Surface::Torus(t) if t.is_spindle() => t.frame(),
+        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Torus(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+            return None;
+        }
+    };
+    if frame.local(p).radial_distance() > LINEAR_RESOLUTION {
+        return None;
+    }
+    let d = frame.local_vector(direction).xy();
+    (d.length() > 0.0).then(|| atan2(d.y, d.x))
+}
+
+/// (u, v) on an analytic `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along
+/// the curve into the range [t0, t1].
+fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Vec2) -> Vec2 {
+    let p = curve.eval(t);
+    let uv = surface
+        .uv_of(p, near)
+        .expect("the curve in the parameter plane is fitted on an analytic surface");
+    let inward = if t >= t1 && t > t0 {
+        -curve.derivative(t)
+    } else {
+        curve.derivative(t)
+    };
+    match pole_azimuth(surface, p, inward) {
+        Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, near.x, std::f64::consts::TAU), uv.y),
+        None => uv,
+    }
+}
+
+/// The curve unrolled into the parameter plane of `surface` at ascending parameters, refined until no step changes a
+/// coordinate by more than [`UNROLL_MAX_STEP`]: the reference for unrolling every point the fit asks for.
+fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f64, Vec2)>, IntersectionError> {
+    let spans = curve.spans(t0, t1);
+    let start = inverse_at(curve, surface, t0, t0, t1, Vec2::ZERO);
+    let mut table = vec![(t0, start)];
+    for w in spans.windows(2) {
+        for k in 1..=UNROLL_SAMPLES_PER_SPAN {
+            let t = w[0] + (w[1] - w[0]) * (k as f64 / UNROLL_SAMPLES_PER_SPAN as f64);
+            step_to(curve, surface, t0, t1, &mut table, t, 0)?;
+        }
+    }
+    Ok(table)
+}
+
+/// Appends the sample at t to the table, halving the step from the last sample while it turns too fast.
+fn step_to(
+    curve: &Curve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    table: &mut Vec<(f64, Vec2)>,
+    t: f64,
+    depth: usize,
+) -> Result<(), IntersectionError> {
+    let (last_t, last) = *table.last().expect("the table starts with the start");
+    let uv = inverse_at(curve, surface, t, t0, t1, last);
+    let step = uv - last;
+    if step.x.abs().max(step.y.abs()) <= UNROLL_MAX_STEP {
+        table.push((t, uv));
+        return Ok(());
+    }
+    if depth == UNROLL_MAX_DEPTH {
+        return Err(IntersectionError::NotConverged(curve.eval(t)));
+    }
+    let middle = (last_t + t) / 2.0;
+    step_to(curve, surface, t0, t1, table, middle, depth + 1)?;
+    step_to(curve, surface, t0, t1, table, t, depth + 1)
+}
+
+/// The reference of the table at t: linear between the samples around it.
+fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
+    let i = table.partition_point(|&(x, _)| x <= t);
+    if i == 0 {
+        return table[0].1;
+    }
+    if i == table.len() {
+        return table[i - 1].1;
+    }
+    let ((a, pa), (b, pb)) = (table[i - 1], table[i]);
+    pa + (pb - pa) * ((t - a) / (b - a))
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::pcurve_on`].
+pub(crate) fn pcurve_on(
+    curve: &Curve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    closed: bool,
+) -> Result<(PCurve, f64), IntersectionError> {
+    assert!(
+        t0 < t1 && t0.is_finite() && t1.is_finite(),
+        "a curve in the parameter plane is fitted over a finite range, got [{t0}, {t1}]"
+    );
+    if closed {
+        assert!(
+            curve.period().is_some_and(|p| (t1 - t0 - p).abs() <= 1e-9 * p),
+            "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve}"
+        );
+    }
+    let table = unrolled(curve, surface, t0, t1)?;
+    let exact =
+        |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, reference(&table, t))) };
+    let deviation =
+        |_: f64, fitted: Vec2, exact: Vec2| surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y));
+    let breaks = curve.spans(t0, t1);
+    let fitted = if closed {
+        let (_, first) = table[0];
+        let (_, last) = table[table.len() - 1];
+        let (pu, pv) = surface.periods();
+        let turns = |d: f64, period: Option<f64>| period.map_or(0.0, |p| (d / p).round() * p);
+        let winding = Vec2::new(turns(last.x - first.x, pu), turns(last.y - first.y, pv));
+        NurbsCurve2::fit_closed(breaks, winding, exact, deviation)
+    } else {
+        NurbsCurve2::fit(breaks, exact, deviation)
+    };
+    let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
+    Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
 }
 
 /// The frame in space of a frame in the plane of `plane`: the axes mapped by the plane, z = x × y (right-handed, so
@@ -232,17 +396,30 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
             ellipse.major(),
             ellipse.minor(),
         )),
+        PCurve::Nurbs2(n) => {
+            // The winding moves the curve per period by a vector of the plane.
+            let points = n.points().iter().map(|&p| plane.eval(p.x, p.y)).collect();
+            let image = NurbsCurve::wound(
+                Arc::clone(n.knots()),
+                points,
+                n.weights().to_vec(),
+                plane.frame().in_plane(n.winding()),
+            )
+            .expect("the image of a regular curve in the plane is regular");
+            Curve::Nurbs(Arc::new(image))
+        }
         PCurve::Intersection(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{FRAC_PI_2, TAU};
 
-    use pm_geometry::Cylinder;
+    use pm_geometry::{Cylinder, FIT_ACCURACY, Sphere};
 
     use super::*;
+    use crate::GeometricAlgorithmsCurve;
 
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
@@ -374,5 +551,75 @@ mod tests {
         };
         assert_eq!(*c, Cylinder::new(mirrored, 1.0));
         check(&circle, vector, &e, 1e-12);
+    }
+
+    /// The curve on the surface by its curve in the parameter plane lies on `curve` within the fit over [t0, t1].
+    fn follows(curve: &Curve, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) {
+        for i in 0..=40 {
+            let t = t0 + (t1 - t0) * i as f64 / 40.0;
+            let uv = pcurve.eval(t);
+            assert!(
+                surface.eval(uv.x, uv.y).dist(curve.eval(t)) < 2.0 * FIT_ACCURACY,
+                "at {t}: {:?} against {:?}",
+                surface.eval(uv.x, uv.y),
+                curve.eval(t)
+            );
+        }
+    }
+
+    #[test]
+    fn an_ellipse_on_a_cylinder_is_fitted_periodic_with_its_winding() {
+        // The plane y + z = 0 cuts the cylinder of radius 2 about z in an ellipse with the semi-axes 2√2 and 2.
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let major = Vec3::new(0.0, 1.0, -1.0).normalized().expect("not zero");
+        let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
+        let (closed, error) = ellipse.pcurve_on(&cylinder, 0.0, TAU, true).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY);
+        assert_eq!(closed.period(), None, "it winds once around the cylinder");
+        let PCurve::Nurbs2(n) = &closed else {
+            panic!("a fitted curve");
+        };
+        assert!((n.winding().x.abs() - TAU).abs() < 1e-12 && n.winding().y == 0.0);
+        follows(&ellipse, &cylinder, &closed, -1.0, 9.0);
+        let (open, _) = ellipse.pcurve_on(&cylinder, 0.5, 2.0, false).expect("a smooth curve");
+        follows(&ellipse, &cylinder, &open, 0.5, 2.0);
+    }
+
+    #[test]
+    fn a_circle_through_a_pole_takes_the_longitude_along_it_there() {
+        // A small circle on the unit sphere through its north pole: the arc from the pole round to it again.
+        let sphere = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let (s, c) = pm_numerics::sin_cos(0.6);
+        // The plane through the pole with the normal tilted by 0.6 from z: the circle's centre at its foot.
+        let normal = Vec3::new(s, 0.0, c);
+        let centre = normal * normal.dot(Vec3::Z);
+        let radius = (Vec3::Z - centre).length();
+        let x = (Vec3::Z - centre).normalized().expect("not zero");
+        let frame = Frame::from_axes(centre, x, normal.cross(x), normal);
+        let circle = Curve::Circle(Circle::new(frame, radius));
+        assert!(circle.eval(0.0).dist(Vec3::Z) < 1e-12, "the circle starts at the pole");
+        let (pcurve, _) = circle
+            .pcurve_on(&sphere, 0.0, TAU, false)
+            .expect("smooth between the poles");
+        follows(&circle, &sphere, &pcurve, 0.0, TAU);
+        let (start, end) = (pcurve.eval(0.0), pcurve.eval(TAU));
+        // At the pole the latitude is π/2 up to the fit, which the surface there does not feel in the longitude.
+        assert!(
+            (start.y - FRAC_PI_2).abs() < 1e-6 && (end.y - FRAC_PI_2).abs() < 1e-6,
+            "{start:?} {end:?}"
+        );
+        // Leaving the pole along −y (u = −π/2) and coming back along +y (u = π/2): the longitudes of the tangents.
+        assert!((start.x + FRAC_PI_2).abs() < 1e-6, "{start:?}");
+        assert!(
+            (pm_geometry::representative_from(end.x, -std::f64::consts::PI, TAU) - FRAC_PI_2).abs() < 1e-6,
+            "{end:?}"
+        );
     }
 }

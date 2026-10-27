@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
-use pm_protocol::feature::{BasePlane, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement};
+use pm_protocol::feature::{
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement,
+};
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
@@ -1640,4 +1642,83 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
     assert_eq!(bodies.len(), 1, "the block, cut at z = 2");
     assert_eq!(bodies[0].name, body, "it keeps its name");
     assert_eq!(bodies[0].faces.len(), 6);
+}
+
+#[test]
+fn a_boolean_feature_unites_bodies_and_survives_the_file() {
+    // The block of length 10, and the same region extruded by 5 as a second body inside it: the union of both is the
+    // block again, one body.
+    let mut ui = Ui::new();
+    let (region, _, _) = block(&mut ui, 10.0);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 5.0),
+        },
+    }));
+    let bodies: Vec<NameId> = views[0].bodies.iter().map(|b| b.name).collect();
+    assert_eq!(bodies.len(), 2);
+    let (united, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Boolean {
+                operation: BooleanOperation::Unite { bodies },
+            },
+        },
+    }));
+    assert_eq!(united.features.len(), 4);
+    assert_eq!(united.features[3].status, FeatureStatus::Ok);
+    assert!(matches!(
+        united.features[3].spec,
+        FeatureSpec::Boolean {
+            operation: BooleanOperation::Unite { ref bodies }
+        } if bodies.len() == 2
+    ));
+    assert_eq!(views[0].bodies.len(), 1);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content }));
+    assert_eq!(opened.features.len(), 4);
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+}
+
+#[test]
+fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
+    use crate::features::names_in_edit;
+    let n = NameId;
+    let extrude = FeatureEdit::Replace {
+        feature: n(1),
+        spec: FeatureSpec::Extrude {
+            regions: vec![n(2), n(3)],
+            extent: ExtrudeExtent::TwoSides {
+                first: EndCondition::UpToVertex { vertex: n(4) },
+                second: EndCondition::Blind { length: 5.0 },
+            },
+            flip: false,
+            operation: ExtrudeOperation::Remove {
+                scope: vec![n(5), n(2)],
+            },
+        },
+    };
+    assert_eq!(
+        names_in_edit(&extrude),
+        [1, 2, 3, 4, 5].map(n),
+        "each once, in the order of the fields"
+    );
+    let new_body = FeatureEdit::Insert {
+        spec: blind(vec![n(6)], 1.0),
+    };
+    assert_eq!(names_in_edit(&new_body), vec![n(6)]);
+    let subtract = FeatureEdit::Insert {
+        spec: FeatureSpec::Boolean {
+            operation: BooleanOperation::Subtract {
+                targets: vec![n(7)],
+                tools: vec![n(8), n(9)],
+                keep_tools: true,
+            },
+        },
+    };
+    assert_eq!(names_in_edit(&subtract), [7, 8, 9].map(n));
+    assert!(names_in_edit(&FeatureEdit::SetRollback { position: 0 }).is_empty());
 }

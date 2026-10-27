@@ -7,6 +7,10 @@
 //! | `Subtract` | outside | inside, reversed | removed | kept once (the target's) |
 //! | `Intersect` | inside | inside | kept once (the target's) | removed |
 //!
+//! A sheet counts as described in the module of the boolean: behind it is its inside, so the table holds for a sheet
+//! tool. A sheet target keeps no face of its solid tool, which has no faces to cap a sheet with, and every connected
+//! piece of a sheet becomes a body of its own (a sheet has one shell).
+//!
 //! A pair that would get more than two lanes stays apart, and so do groups at which no joined edge ends; whether such a
 //! touch is allowed decides the body the sides end in.
 
@@ -18,7 +22,7 @@ use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::SurfaceEval;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, ShellId, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, ShellId, VertexId, World};
 
 use crate::boolean::regions::{Class, Classes};
 use crate::boolean::stamp::Stamped;
@@ -44,7 +48,8 @@ fn kept(op: BoolOp, side: usize, class: Class) -> bool {
 /// Phase 7, see the module. Returns the bodies of the result.
 ///
 /// # Errors
-/// [`BooleanError::NotManifold`] if the two sides of a pair that could not be joined end in the same body;
+/// [`BooleanError::NotManifold`] if the two sides of a pair that could not be joined end in the same body, or the
+/// faces around a vertex where the operands were joined form more than one fan;
 /// [`BooleanError::Touching`] if two faces that touch without an imprinted edge end in the same body.
 pub(crate) fn assemble(
     world: &mut World,
@@ -55,7 +60,7 @@ pub(crate) fn assemble(
     op: BoolOp,
 ) -> Result<Vec<BodyId>, BooleanError> {
     for (&face, &(side, class)) in &classes.of_face {
-        if !kept(op, side, class) {
+        if !kept(op, side, class) || (ops.sheets[0] && side == 1) {
             world.remove_face(face);
         }
     }
@@ -66,7 +71,16 @@ pub(crate) fn assemble(
             world.reverse_shell(shell);
         }
     }
-    let unjoined = join(world, stamped);
+    let (unjoined, joined_at) = join(world, stamped);
+    for v in joined_at {
+        if world.vertices().try_get(v).is_some() && world.vertex(v).fans() > 1 {
+            // Cones of faces that touch at their tips: e.g. where two branches of an intersection cross and the
+            // material is left in opposite wedges only, a wall of no thickness.
+            return Err(BooleanError::NotManifold(
+                world.vertex(v).edges().map(|e| e.id()).collect(),
+            ));
+        }
+    }
     let pieces = arrange(world, ops, stamped);
     for [a, b] in unjoined {
         if body_of_edge(world, a).is_some() && body_of_edge(world, a) == body_of_edge(world, b) {
@@ -98,6 +112,28 @@ pub(crate) fn assemble(
     Ok(pieces)
 }
 
+/// [`arrange`] for sheets of the target, whose solid tool has lost every face: every target body regrouped by the
+/// connectivity of its faces, each piece after the first a new sheet named after it; the tool and target bodies left
+/// without faces removed.
+fn arrange_sheets(world: &mut World, ops: &Operands) -> Vec<BodyId> {
+    let mut result = Vec::new();
+    for &b in &ops.bodies {
+        if world.body(b).faces().next().is_none() {
+            world.remove_body(b);
+            continue;
+        }
+        let shells = world.regroup_shells(b);
+        result.push(b);
+        for &s in &shells[1..] {
+            let name = world.body(b).name().clone();
+            let piece = world.add_body(BodyKind::Sheet, name);
+            world.move_shell(s, piece);
+            result.push(piece);
+        }
+    }
+    result
+}
+
 /// The largest distance at which a surviving piece of a face counts as carrying a touch: the largest local
 /// tolerance, since the point of the touch lies within the tolerance of the surfaces of both faces.
 const MAX_TOUCH_TOL: f64 = pm_numerics::MAX_LOCAL_TOL;
@@ -109,9 +145,11 @@ fn body_of_edge(world: &World, edge: EdgeId) -> Option<BodyId> {
 }
 
 /// Joins every pair whose sides survive with two lanes together: the vertices at its ends (the target's kept, the
-/// tolerance enclosing both points), then the edges. Returns the pairs that would get more than two lanes.
-fn join(world: &mut World, stamped: &Stamped) -> Vec<[EdgeId; 2]> {
+/// tolerance enclosing both points), then the edges. Returns the pairs that would get more than two lanes, and the
+/// kept vertices at the ends of the joined pairs, where the faces of both operands now meet.
+fn join(world: &mut World, stamped: &Stamped) -> (Vec<[EdgeId; 2]>, BTreeSet<VertexId>) {
     let mut unjoined = Vec::new();
+    let mut joined_at = BTreeSet::new();
     for pair in &stamped.pairs {
         let [a, b] = pair.edges;
         if world.edges().try_get(a).is_none() || world.edges().try_get(b).is_none() {
@@ -131,6 +169,7 @@ fn join(world: &mut World, stamped: &Stamped) -> Vec<[EdgeId; 2]> {
         };
         if let (Some((sa, ta)), Some((sb, tb))) = (ends(a), ends(b)) {
             let (sb, tb) = if pair.opposite { (tb, sb) } else { (sb, tb) };
+            joined_at.extend([sa, ta]);
             for (keep, remove) in [(sa, sb), (ta, tb)] {
                 if keep == remove || world.vertices().try_get(remove).is_none() {
                     continue;
@@ -162,7 +201,7 @@ fn join(world: &mut World, stamped: &Stamped) -> Vec<[EdgeId; 2]> {
             world.edge_mut(a).set_smooth(true);
         }
     }
-    unjoined
+    (unjoined, joined_at)
 }
 
 /// Moves every face of the operands into one shell of the first body of the target, regroups its shells by the
@@ -171,6 +210,9 @@ fn join(world: &mut World, stamped: &Stamped) -> Vec<[EdgeId; 2]> {
 /// body keeps that body (the target first), further pieces become new bodies named after the first operand body
 /// (target, then tool) whose faces they contain. Bodies left without shells are removed.
 fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> {
+    if ops.sheets[0] {
+        return arrange_sheets(world, ops);
+    }
     let home = ops.bodies[0];
     for &b in &ops.bodies[1..] {
         let shells: Vec<ShellId> = world.body(b).shells().map(|s| s.id()).collect();
@@ -189,16 +231,21 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
     let mut outer: Vec<(ShellId, Vec<ShellId>)> = Vec::new();
     let mut cavities = Vec::new();
     for &s in &shells {
-        if world.shell(s).points_outward(None) {
+        // A single shell of a solid is its outer shell; only among several does the geometry decide.
+        if shells.len() == 1 || world.shell(s).points_outward(None) {
             outer.push((s, Vec::new()));
         } else {
             cavities.push(s);
         }
     }
-    let indices: Vec<FaceIndex> = outer
-        .iter()
-        .map(|(s, _)| FaceIndex::of_shell(world.shell(*s)))
-        .collect();
+    let indices: Vec<FaceIndex> = if cavities.is_empty() {
+        Vec::new()
+    } else {
+        outer
+            .iter()
+            .map(|(s, _)| FaceIndex::of_shell(world.shell(*s)))
+            .collect()
+    };
     for c in cavities {
         let face = world.shell(c).faces().next().expect("a shell has faces");
         let x = face.point(face.inner_point());

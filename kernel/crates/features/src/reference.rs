@@ -111,17 +111,20 @@ pub trait FeaturesReference {
 
     /// The objects of `state` that correspond to the reference: every candidate that shares a root with the name is
     /// related to it. A candidate that cannot be assigned reliably fails the whole resolution, because otherwise it
-    /// would stay open whether the result is complete. If the referenced object itself is among the hits (`Same`),
-    /// same-named newcomers (twins) are no pieces of it and are dropped, those that cannot be assigned reliably as
-    /// well: the object is there as it was, so nothing else is a piece of it (e.g. a region of a sketch that gained
-    /// regions after the reference was made, which the location alone cannot tell from it).
+    /// would stay open whether the result is complete. If the referenced object itself is among the hits (`Same`, with
+    /// exactly the name), same-named newcomers (twins) are no pieces of it and are dropped, those that matching relates
+    /// `Same` to it or that cannot be assigned reliably as well: the object is there as it was, so nothing else is a
+    /// piece of it (e.g. a region of a sketch that gained regions after the reference was made, which the location
+    /// alone cannot tell from it). Without the object itself, every `Same` hit stays. Found by one lookup and the same
+    /// without matching, the object itself is the result without relating the other candidates.
     ///
     /// # Errors
     /// [`ReferenceError::Unclear`] with all hits and unclear candidates; [`ReferenceError::Lost`] without a hit;
     /// [`ReferenceError::NotSingle`] for [`Need::One`] with hits of different geometry.
     ///
     /// # Cost
-    /// One lookup per root of the name plus one relation per candidate, usually O(1) candidates.
+    /// One lookup of the name; where it does not find the object itself, one lookup per root of the name plus one
+    /// relation per candidate.
     fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError>;
 
     /// The refreshed reference after a successful regeneration: the current name of the object, if the resolution has
@@ -148,6 +151,21 @@ impl FeaturesReference for Reference {
     }
 
     fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError> {
+        // The object that carries exactly the name and is the same without matching is the object itself; every other
+        // candidate would be dropped below. Found by one lookup, it spares relating the name to all of them (the
+        // regions of a sketch with thousands of holes all share one root).
+        if let Some(object) = state.locate(self.name())
+            && object.kind() == self.kind()
+        {
+            let related = self.name().relate(&state.name_of(object), state);
+            if related.relation == Relation::Same && !related.matched {
+                return Ok(Resolution {
+                    relations: vec![Relation::Same],
+                    hits: vec![object],
+                    matched: false,
+                });
+            }
+        }
         let mut hits: Vec<(Name, Located, Relation)> = Vec::new();
         let mut unclear: Vec<Name> = Vec::new();
         let mut matched = false;
@@ -163,7 +181,15 @@ impl FeaturesReference for Reference {
                 }
             }
         }
-        if hits.iter().any(|(_, _, r)| *r == Relation::Same) {
+        if let Some(own) = hits
+            .iter()
+            .position(|(n, _, r)| *r == Relation::Same && n == self.name())
+        {
+            // The object itself: newcomers that matching relates to it as well are no pieces of it.
+            let own = hits.swap_remove(own);
+            hits = vec![own];
+            unclear.clear();
+        } else if hits.iter().any(|(_, _, r)| *r == Relation::Same) {
             hits.retain(|(_, _, r)| *r == Relation::Same);
             unclear.clear();
         }

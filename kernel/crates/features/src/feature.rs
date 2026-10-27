@@ -2,6 +2,7 @@
 
 use pm_naming::{Name, Reference, Token};
 
+use crate::boolean_feature::BooleanFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::regeneration::Regeneration;
@@ -57,13 +58,15 @@ impl FeatureHeader {
 /// `Feature` with boxed implementations, which needs a registry of kinds and type-erased cloning to be saved, and a
 /// downcast wherever the application needs the parameters of a kind.
 ///
-/// Only the features that exist are present; Boolean and Fillet come with their operations.
+/// Only the features that exist are present; Fillet comes with its operation.
 #[derive(Clone, Debug)]
 pub enum Feature {
     /// A sketch in a plane.
     Sketch(SketchFeature),
     /// Regions of a sketch extruded.
     Extrude(ExtrudeFeature),
+    /// Bodies united, subtracted or intersected.
+    Boolean(BooleanFeature),
 }
 
 impl Feature {
@@ -72,6 +75,7 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.header(),
             Feature::Extrude(f) => f.header(),
+            Feature::Boolean(f) => f.header(),
         }
     }
 
@@ -85,6 +89,7 @@ impl Feature {
         match self {
             Feature::Sketch(_) => Token::Sketch,
             Feature::Extrude(_) => Token::Extrude,
+            Feature::Boolean(_) => Token::Boolean,
         }
     }
 
@@ -98,6 +103,7 @@ impl Feature {
         let header = match self {
             Feature::Sketch(f) => f.header_mut(),
             Feature::Extrude(f) => f.header_mut(),
+            Feature::Boolean(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -123,6 +129,7 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.references(),
             Feature::Extrude(f) => f.references(),
+            Feature::Boolean(f) => f.references(),
         }
     }
 
@@ -135,6 +142,7 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.set_reference(index, reference),
             Feature::Extrude(f) => f.set_reference(index, reference),
+            Feature::Boolean(f) => f.set_reference(index, reference),
         }
     }
 
@@ -159,6 +167,7 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.regenerate(ctx),
             Feature::Extrude(f) => f.regenerate(ctx),
+            Feature::Boolean(f) => f.regenerate(ctx),
         }
     }
 }

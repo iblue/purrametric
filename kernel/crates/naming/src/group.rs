@@ -12,22 +12,46 @@
 //! - **Safety margins:** a piece that lies almost as close to two pieces of back then is unclear, and the feature
 //!   fails. A visible error is better than a silent swap.
 
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use pm_cache::Cache;
 use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
-use crate::link::{Evidence, Key};
+use crate::link::{Element, Evidence, Key, jaccard};
 use crate::{FIRST_NUMBER, NAME_ANCHOR_MAX, NAME_ANCHOR_RATIO, NAME_MATCH_MARGIN, NO_RANK};
 
 /// The evidence of all members of a group of same-named objects: their keys and their bounding boxes in the
 /// coordinate system of their location.
 ///
 /// Invariant: `keys` and `boxes` have the same length, and the keys are distinct. Established by whoever builds the
-/// group (the naming at the end of a feature, the regions of a sketch).
+/// group (the naming at the end of a feature, the regions of a sketch) through [`SplitGroup::new`] or
+/// [`SplitGroup::ranked`]; the index only follows from them.
 #[derive(Clone, Debug)]
 pub struct SplitGroup {
     /// The key of every member.
-    pub keys: Vec<Key>,
+    keys: Vec<Key>,
     /// The bounding box of every member.
-    pub boxes: Vec<Box3>,
+    boxes: Vec<Box3>,
+    /// What matching looks up, built on first use.
+    index: Cache<GroupIndex>,
+}
+
+/// What matching looks up in a group, so that matching every member of a group of thousands (the regions of a sketch
+/// with as many holes) costs about linear time instead of quadratic.
+#[derive(Clone, Debug)]
+struct GroupIndex {
+    /// Per member: the elements of its evidence ([`Key::elements`]).
+    elements: Vec<Vec<Element>>,
+    /// Per hash of an element (its first part): the members whose evidence holds an element with it, ascending. A
+    /// hash shared by different elements only adds candidates, whose similarity is computed exactly.
+    by_element: BTreeMap<u64, Vec<u32>>,
+    /// The members by the hash of their keys ([`key_hash`]); equal hashes are told apart by `==`, which is fast for
+    /// names, unlike their structural order.
+    by_key: BTreeMap<u64, Vec<u32>>,
+    /// The origin and the scale that normalize the boxes: the minimum of their hull and its diagonal, at least the
+    /// linear resolution.
+    frame: (Vec3, f64),
 }
 
 /// Which member of a group from back then a member of today is.
@@ -53,6 +77,29 @@ pub enum Correspondence {
 }
 
 impl SplitGroup {
+    /// The group of the members with these keys and boxes.
+    ///
+    /// # Preconditions
+    /// One box per key; the keys are distinct.
+    pub fn new(keys: Vec<Key>, boxes: Vec<Box3>) -> SplitGroup {
+        assert_eq!(keys.len(), boxes.len(), "a split group has one box per member");
+        SplitGroup {
+            keys,
+            boxes,
+            index: Cache::new(),
+        }
+    }
+
+    /// The key of every member.
+    pub fn keys(&self) -> &[Key] {
+        &self.keys
+    }
+
+    /// The bounding box of every member.
+    pub fn boxes(&self) -> &[Box3] {
+        &self.boxes
+    }
+
     /// The group of members told apart by their `evidence`, located by their `boxes`, with one key per member: a
     /// member whose evidence no other shares is trusted ([`NO_RANK`]); members with equal evidence are ranked by their
     /// boxes ([`Box3::total_cmp`], equal boxes in the order of the members) from [`FIRST_NUMBER`], and a member is
@@ -63,59 +110,108 @@ impl SplitGroup {
     /// One box per evidence.
     ///
     /// # Cost
-    /// O(members²) comparisons of evidence, members · log members comparisons of boxes; the keys and one list per
-    /// member.
+    /// O(members · log members) comparisons of evidence to find the members of equal evidence, then per such set
+    /// O(n · log n) comparisons of boxes and O(n²) of their coincidence; the keys and one list.
     pub fn ranked(evidence: Vec<Evidence>, boxes: Vec<Box3>) -> SplitGroup {
         assert_eq!(evidence.len(), boxes.len(), "a split group has one box per member");
         let coincide = |a: &Box3, b: &Box3| {
             (a.min - b.min).max_norm() <= LINEAR_RESOLUTION && (a.max - b.max).max_norm() <= LINEAR_RESOLUTION
         };
-        let keys = (0..evidence.len())
-            .map(|i| {
-                let mut same: Vec<usize> = (0..evidence.len()).filter(|&j| evidence[j] == evidence[i]).collect();
-                if same.len() == 1 {
-                    return Key {
-                        evidence: evidence[i].clone(),
-                        rank: NO_RANK,
-                        ambiguous: false,
-                    };
-                }
-                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
-                let position = same.iter().position(|&j| j == i).expect("a member is in its own group");
-                Key {
+        let mut order: Vec<usize> = (0..evidence.len()).collect();
+        order.sort_by(|&a, &b| evidence[a].cmp(&evidence[b]).then(a.cmp(&b)));
+        let mut keys: Vec<Option<Key>> = vec![None; evidence.len()];
+        let mut start = 0;
+        while start < order.len() {
+            let mut end = start + 1;
+            while end < order.len() && evidence[order[end]] == evidence[order[start]] {
+                end += 1;
+            }
+            let mut same: Vec<usize> = order[start..end].to_vec();
+            if same.len() == 1 {
+                let i = same[0];
+                keys[i] = Some(Key {
                     evidence: evidence[i].clone(),
-                    rank: FIRST_NUMBER + index(position),
-                    ambiguous: same.iter().any(|&j| j != i && coincide(&boxes[i], &boxes[j])),
+                    rank: NO_RANK,
+                    ambiguous: false,
+                });
+            } else {
+                same.sort_by(|&a, &b| boxes[a].total_cmp(&boxes[b]).then(a.cmp(&b)));
+                for (position, &i) in same.iter().enumerate() {
+                    keys[i] = Some(Key {
+                        evidence: evidence[i].clone(),
+                        rank: FIRST_NUMBER + index(position),
+                        ambiguous: same.iter().any(|&j| j != i && coincide(&boxes[i], &boxes[j])),
+                    });
                 }
-            })
+            }
+            start = end;
+        }
+        let keys = keys
+            .into_iter()
+            .map(|k| k.expect("every member is in one set of equal evidence"))
             .collect();
-        SplitGroup { keys, boxes }
+        SplitGroup::new(keys, boxes)
     }
 
     /// A group of one member without key (an empty `Around`) and with this box, for an object without a link when a
     /// reference with a `Twin` link is resolved.
     pub fn single(bounds: Box3) -> SplitGroup {
-        SplitGroup {
-            keys: vec![Key {
+        SplitGroup::new(
+            vec![Key {
                 evidence: Evidence::Around(Vec::new()),
                 rank: NO_RANK,
                 ambiguous: false,
             }],
-            boxes: vec![bounds],
-        }
+            vec![bounds],
+        )
+    }
+
+    /// The index of the group, built on first use.
+    ///
+    /// # Cost
+    /// On the first call O(Σ |evidence| · log) for the elements and the maps; afterwards one atomic load.
+    fn index(&self) -> &GroupIndex {
+        self.index.get_or_build(|| {
+            let elements: Vec<Vec<Element>> = self.keys.iter().map(Key::elements).collect();
+            let mut by_element: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+            for (i, list) in elements.iter().enumerate() {
+                for e in list {
+                    let members = by_element.entry(e.0).or_default();
+                    if members.last() != Some(&index(i)) {
+                        members.push(index(i));
+                    }
+                }
+            }
+            let mut by_key: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+            for (i, k) in self.keys.iter().enumerate() {
+                by_key.entry(key_hash(k)).or_default().push(index(i));
+            }
+            let hull = self.boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
+            GroupIndex {
+                elements,
+                by_element,
+                by_key,
+                frame: (hull.min, hull.diagonal().max(LINEAR_RESOLUTION)),
+            }
+        })
     }
 
     /// The index of the member with this key.
     ///
     /// # Preconditions
     /// The key belongs to the group (keys are unique within a group).
+    ///
+    /// # Cost
+    /// O(log members) comparisons of keys once the index is built.
     pub fn member(&self, key: &Key) -> u32 {
-        let index = self
-            .keys
-            .iter()
-            .position(|k| k == key)
-            .unwrap_or_else(|| panic!("the key {key:?} is not in the group"));
-        u32::try_from(index).unwrap_or_else(|_| panic!("a group has at most u32::MAX members"))
+        self.find(key)
+            .unwrap_or_else(|| panic!("the key {key:?} is not in the group"))
+    }
+
+    /// The member with this key, if one has it.
+    fn find(&self, key: &Key) -> Option<u32> {
+        let bucket = self.index().by_key.get(&key_hash(key))?;
+        bucket.iter().copied().find(|&i| self.keys[i as usize] == *key)
     }
 
     /// True if the keys of member `i` of `self` and member `j` of `now` are equal and trusted: then they are the same
@@ -140,26 +236,54 @@ impl SplitGroup {
     /// `j` is a member of `now`.
     ///
     /// # Cost
-    /// O(members · evidence²), no allocation beyond the candidates.
+    /// With the indices of both groups built: O(evidence · log) to find the members that share an element of the
+    /// evidence and O(evidence) per such member for its similarity; O(members) only where none is clearly similar and
+    /// every member is a candidate. Lists of the candidates.
     pub fn choose(&self, now: &SplitGroup, j: u32) -> Choice {
         let key = &now.keys[j as usize];
         if let Evidence::Stored(_) = key.evidence {
-            return match self.keys.iter().position(|k| k == key) {
-                Some(i) => Choice::Member(index(i)),
+            return match self.find(key) {
+                Some(i) => Choice::Member(i),
                 None => Choice::None,
             };
         }
-        let similarity: Vec<f64> = self.keys.iter().map(|k| k.similarity(key)).collect();
-        let best = similarity.iter().fold(0.0, |m: f64, &s| m.max(s));
-        let mut tied: Vec<u32> = (0..self.keys.len())
-            .filter(|&i| similarity[i] >= best - NAME_MATCH_MARGIN)
-            .map(index)
+        // Only the members that share an element with the key can be similar; every other one has similarity 0.
+        let own = self.index();
+        let theirs = &now.index().elements[j as usize];
+        let mut sharing: Vec<u32> = theirs
+            .iter()
+            .filter_map(|e| own.by_element.get(&e.0))
+            .flatten()
+            .copied()
             .collect();
+        sharing.sort_unstable();
+        sharing.dedup();
+        let similar: Vec<(u32, f64)> = sharing
+            .into_iter()
+            .map(|i| {
+                let k = &self.keys[i as usize];
+                let s = if std::mem::discriminant(&k.evidence) == std::mem::discriminant(&key.evidence) {
+                    jaccard(&own.elements[i as usize], theirs)
+                } else {
+                    0.0
+                };
+                (i, s)
+            })
+            .collect();
+        let best = similar.iter().fold(0.0, |m: f64, &(_, s)| m.max(s));
+        // Within the margin of a best above it only similar members can tie; otherwise every member does, as the
+        // members without a shared element have similarity 0.
+        let tied: Vec<u32> = if best - NAME_MATCH_MARGIN > 0.0 {
+            similar
+                .iter()
+                .filter(|&&(_, s)| s >= best - NAME_MATCH_MARGIN)
+                .map(|&(i, _)| i)
+                .collect()
+        } else {
+            (0..self.keys.len()).map(index).collect()
+        };
         if best > 0.0 && tied.len() == 1 {
             return Choice::Member(tied[0]);
-        }
-        if best == 0.0 {
-            tied = (0..self.keys.len()).map(index).collect();
         }
         let mut nearest: Option<(u32, f64)> = None;
         let mut second = f64::INFINITY;
@@ -202,12 +326,8 @@ impl SplitGroup {
     /// group normalized to the bounding box of its members (origin at its minimum, divided by its diagonal, at least
     /// the linear resolution). If `now` has a single member, both are normalized to the box of `self`.
     fn distance(&self, i: u32, now: &SplitGroup, j: u32) -> f64 {
-        let frame = |group: &SplitGroup| {
-            let hull = group.boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
-            (hull.min, hull.diagonal().max(LINEAR_RESOLUTION))
-        };
-        let own = frame(self);
-        let other = if now.boxes.len() == 1 { own } else { frame(now) };
+        let own = self.index().frame;
+        let other = if now.boxes.len() == 1 { own } else { now.index().frame };
         let normalize = |p: Vec3, (origin, scale): (Vec3, f64)| (p - origin) * (1.0 / scale);
         let (a, b) = (&self.boxes[i as usize], &now.boxes[j as usize]);
         let pairs = [
@@ -216,6 +336,13 @@ impl SplitGroup {
         ];
         pairs.iter().fold(0.0, |m: f64, (p, q)| m.max((*p - *q).max_norm()))
     }
+}
+
+/// A hash of a key for the index of a group: equal keys have equal hashes. Only for finding, never for an order.
+fn key_hash(key: &Key) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// An index of a member as `u32`; groups have far fewer members.
@@ -272,28 +399,25 @@ mod tests {
 
     #[test]
     fn neighbourhood_decides_before_location() {
-        let then = SplitGroup {
-            keys: vec![key(vec![n(1)], NO_RANK), key(vec![n(2)], NO_RANK)],
-            boxes: vec![cube(0.0), cube(5.0)],
-        };
+        let then = SplitGroup::new(
+            vec![key(vec![n(1)], NO_RANK), key(vec![n(2)], NO_RANK)],
+            vec![cube(0.0), cube(5.0)],
+        );
         // Today the piece next to n(2) lies where the other one was: still member 1.
-        let now = SplitGroup {
-            keys: vec![key(vec![n(2), n(3)], NO_RANK)],
-            boxes: vec![cube(0.0)],
-        };
+        let now = SplitGroup::new(vec![key(vec![n(2), n(3)], NO_RANK)], vec![cube(0.0)]);
         assert_eq!(then.choose(&now, 0), Choice::Member(1));
     }
 
     #[test]
     fn location_decides_among_equal_neighbourhoods() {
-        let then = SplitGroup {
-            keys: vec![key(vec![], FIRST_NUMBER), key(vec![], FIRST_NUMBER + 1)],
-            boxes: vec![cube(0.0), cube(10.0)],
-        };
-        let now = SplitGroup {
-            keys: vec![key(vec![], FIRST_NUMBER), key(vec![], FIRST_NUMBER + 1)],
-            boxes: vec![cube(0.5), cube(10.5)],
-        };
+        let then = SplitGroup::new(
+            vec![key(vec![], FIRST_NUMBER), key(vec![], FIRST_NUMBER + 1)],
+            vec![cube(0.0), cube(10.0)],
+        );
+        let now = SplitGroup::new(
+            vec![key(vec![], FIRST_NUMBER), key(vec![], FIRST_NUMBER + 1)],
+            vec![cube(0.5), cube(10.5)],
+        );
         assert_eq!(then.choose(&now, 0), Choice::Member(0));
         assert_eq!(then.choose(&now, 1), Choice::Member(1));
         assert_eq!(then.correspond(1, &now, 1), Correspondence::Yes);
@@ -302,23 +426,14 @@ mod tests {
 
     #[test]
     fn a_group_that_moves_as_a_whole_matches_the_same() {
-        let then = SplitGroup {
-            keys: vec![key(vec![], 1), key(vec![], 2)],
-            boxes: vec![cube(0.0), cube(3.0)],
-        };
-        let now = SplitGroup {
-            keys: vec![key(vec![], 1), key(vec![], 2)],
-            boxes: vec![cube(100.0), cube(103.0)],
-        };
+        let then = SplitGroup::new(vec![key(vec![], 1), key(vec![], 2)], vec![cube(0.0), cube(3.0)]);
+        let now = SplitGroup::new(vec![key(vec![], 1), key(vec![], 2)], vec![cube(100.0), cube(103.0)]);
         assert_eq!(then.choose(&now, 1), Choice::Member(1));
     }
 
     #[test]
     fn halfway_between_is_unclear() {
-        let then = SplitGroup {
-            keys: vec![key(vec![], 1), key(vec![], 2)],
-            boxes: vec![cube(0.0), cube(2.0)],
-        };
+        let then = SplitGroup::new(vec![key(vec![], 1), key(vec![], 2)], vec![cube(0.0), cube(2.0)]);
         let now = SplitGroup::single(cube(1.0));
         assert_eq!(then.choose(&now, 0), Choice::Unclear(vec![0, 1]));
         assert_eq!(then.correspond(0, &now, 0), Correspondence::Unclear);
@@ -331,28 +446,16 @@ mod tests {
             rank: NO_RANK,
             ambiguous: false,
         };
-        let then = SplitGroup {
-            keys: vec![stored(1), stored(2)],
-            boxes: vec![cube(0.0), cube(1.0)],
-        };
-        let now = SplitGroup {
-            keys: vec![stored(2), stored(7)],
-            boxes: vec![cube(0.0), cube(1.0)],
-        };
+        let then = SplitGroup::new(vec![stored(1), stored(2)], vec![cube(0.0), cube(1.0)]);
+        let now = SplitGroup::new(vec![stored(2), stored(7)], vec![cube(0.0), cube(1.0)]);
         assert_eq!(then.choose(&now, 0), Choice::Member(1));
         assert_eq!(then.choose(&now, 1), Choice::None);
     }
 
     #[test]
     fn equal_trusted_keys_correspond_without_matching() {
-        let then = SplitGroup {
-            keys: vec![key(vec![n(1)], NO_RANK)],
-            boxes: vec![cube(0.0)],
-        };
-        let now = SplitGroup {
-            keys: vec![key(vec![n(1)], NO_RANK)],
-            boxes: vec![cube(1000.0)],
-        };
+        let then = SplitGroup::new(vec![key(vec![n(1)], NO_RANK)], vec![cube(0.0)]);
+        let now = SplitGroup::new(vec![key(vec![n(1)], NO_RANK)], vec![cube(1000.0)]);
         assert!(then.same_trusted_key(0, &now, 0));
         assert_eq!(then.correspond(0, &now, 0), Correspondence::Yes);
         assert_eq!(then.member(&key(vec![n(1)], NO_RANK)), 0);

@@ -22,6 +22,19 @@
 //! All results of phases 1 to 4 lie in one table. The phases that the documentation runs in parallel per pair run one
 //! after the other here, in the fixed order of the pairs; the result is the same, and the parallel form joins when a
 //! measurement asks for it.
+//!
+//! **Sheets.** Decision (the documentation leaves it open): a sheet has no inside; in its place stands the side behind
+//! it, from which its normals point away, locally at the seams and, for a region without one, at the nearest point of
+//! the sheet. With that the phases and the table of the selection stay as they are:
+//!
+//! | target | tool | `Subtract` | `Intersect` |
+//! |---|---|---|---|
+//! | solid | sheet | trims: the part in front of the sheet remains, closed by the pieces of the sheet within it | the part behind the sheet, closed the same way |
+//! | sheet | solid | the pieces of the sheet outside the solid: a sheet with a hole or trimmed | the pieces inside the solid |
+//!
+//! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
+//! ([`BooleanError::NotDividing`]). A union with a sheet and two sheets are no boolean of the kernel
+//! ([`BooleanError::SheetOperands`]): the union of a solid and a sheet is no solid, and joining sheets is stitching.
 
 mod assemble;
 mod regions;
@@ -31,7 +44,10 @@ mod table;
 use std::collections::BTreeMap;
 
 use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
+use pm_geometry::CurveEval;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
@@ -91,6 +107,10 @@ pub enum BooleanError {
     /// An intersection of a pair failed: it does not converge, two surfaces lie on each other without edges at the
     /// rim, they touch along an unknown curve, or the pair needs a curve the geometry does not have yet.
     IntersectionFailed(CandidatePair, IntersectionError),
+    /// A sheet in a combination the boolean does not join: in a union, or against another sheet.
+    SheetOperands(BodyId),
+    /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there.
+    NotDividing(BodyId),
 }
 
 /// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and one
@@ -102,6 +122,8 @@ pub enum BooleanError {
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
     pub(crate) bodies: Vec<BodyId>,
+    /// Per side whether its bodies are sheets.
+    pub(crate) sheets: [bool; 2],
     pub(crate) faces: [Vec<FaceId>; 2],
     pub(crate) edges: [Vec<EdgeId>; 2],
     pub(crate) vertices: [Vec<VertexId>; 2],
@@ -131,7 +153,9 @@ impl Operands {
             edges[side] = e;
             vertices[side] = v;
         }
+        let sheet = |b: BodyId| world.body(b).kind() == BodyKind::Sheet;
         Operands {
+            sheets: [sheet(bodies[0]), sheet(bodies[bodies.len() - 1])],
             bodies,
             faces,
             edges,
@@ -163,23 +187,32 @@ pub(crate) fn boolean(
     tools: &[BodyId],
     op: BoolOp,
 ) -> Result<BooleanResult, BooleanError> {
+    let sheets: BTreeMap<BodyId, bool> = [target]
+        .iter()
+        .chain(tools)
+        .map(|&b| (b, world.body(b).kind() == BodyKind::Sheet))
+        .collect();
+    let sheet = |b: BodyId| sheets[&b];
     for &body in [target].iter().chain(tools) {
-        assert!(
-            world.body(body).kind() == BodyKind::Solid,
-            "the operands of a boolean are solids, {:?} is a sheet",
-            world.body(body).name()
-        );
-        if world.body(body).shells().any(|s| s.closedness() == Closedness::Open) {
+        if !sheet(body) && world.body(body).shells().any(|s| s.closedness() == Closedness::Open) {
             return Err(BooleanError::OpenOperand(body));
+        }
+    }
+    for &tool in tools {
+        if (sheet(tool) || sheet(target)) && (op == BoolOp::Unite || sheet(tool) == sheet(target)) {
+            return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
         }
     }
     let mut bodies = vec![target];
     let mut overlaps = Vec::with_capacity(tools.len());
     for &tool in tools {
+        if sheet(tool) && rim_inside(world, &bodies, tool) {
+            return Err(BooleanError::NotDividing(tool));
+        }
         let operands = Operands::new(world, &bodies, tool);
         let table = table::Table::build(world, &operands)?;
-        let stamped = stamp::stamp(world, &operands, &table);
-        let classes = regions::classify(world, &operands, &table, &stamped);
+        let stamped = stamp::stamp(world, &operands, &table)?;
+        let classes = regions::classify(world, &operands, &table, &stamped)?;
         overlaps.push(classes.overlap);
         bodies = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
     }
@@ -193,6 +226,19 @@ pub(crate) fn boolean(
         );
     }
     Ok(BooleanResult { bodies, overlaps })
+}
+
+/// True if an edge of the rim of the sheet `tool` (an edge with one lane) lies inside one of the solids `target`, at
+/// its middle: the sheet then ends within the target and cannot divide it. Where the rim crosses the boundary of the
+/// target instead, imprinting finds the chain that ends in a face.
+fn rim_inside(world: &World, target: &[BodyId], tool: BodyId) -> bool {
+    let indices: Vec<(BodyId, FaceIndex)> = target.iter().map(|&b| (b, FaceIndex::new(world.body(b)))).collect();
+    world.body(tool).edges().filter(|e| e.lanes().count() == 1).any(|e| {
+        let p = e.curve().eval((e.t0() + e.t1()) / 2.0);
+        indices
+            .iter()
+            .any(|(b, index)| world.body(*b).classify(p, Some(index)) == Containment3::Inside)
+    })
 }
 
 /// Raises [`BugKind::Inconsistent`] from the boolean: two of its answers contradict each other.

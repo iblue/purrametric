@@ -1,0 +1,14 @@
+description = "The boss of boss-on-a-slanted-face extruded symmetrically by 60 (30 each way along the normal of the slanted top), added: it runs through the wedge and out of its bottom, cut obliquely there."
+
+# Checked by hand: 32000 + 25π · (30 + 30 − 10√5) = 34956.1852976, the part above the top and the part below the bottom.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 16
+vertices = 8
+genus = 0
+volume = 34956.18529759579
+area = 7762.058133234134
+centroid = [-2.7931732618693683, 1.9895535930581292e-15, 12.109374191693167]

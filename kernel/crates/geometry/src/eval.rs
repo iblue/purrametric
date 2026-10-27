@@ -114,6 +114,13 @@ pub trait CurveEval {
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;
 
+    /// The parameter length after which the curve repeats its shape, moved by a constant vector: the period of a
+    /// closed curve, and of a wound one (the image of a closed curve in a parameter plane carried into space), which
+    /// has no period. For bounding the neighbourhood of a point on a curve that runs on without end.
+    fn repeat(&self) -> Option<f64> {
+        self.period()
+    }
+
     /// A cone that surely contains every direction of C′ over [t0, t1]: conservative and deterministic. For the
     /// normal cones of extrusions, whose normals follow from the tangents of their profile.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone;
@@ -184,6 +191,13 @@ pub trait PCurveEval {
 
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;
+
+    /// The parameter length after which the curve repeats its shape, moved by a constant vector: the period of a
+    /// closed curve, and of a wound one (the unrolled image of a closed curve on a periodic surface), which has no
+    /// period.
+    fn repeat(&self) -> Option<f64> {
+        self.period()
+    }
 
     /// The part of [t0, t1] in which the curve is defined.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain;

@@ -1097,3 +1097,38 @@ fn merging_edges_with_different_ends_or_three_lanes_is_a_bug() {
         Bug::guard(move || world.merge_edges(ea, eb, false, Vec::new(), LINEAR_RESOLUTION)).expect_err("four lanes");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
 }
+
+#[test]
+fn faces_around_a_vertex_form_one_fan_on_a_solid_and_two_where_cubes_touch_at_a_corner() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::new(1.0, 1.0, 1.0));
+    let tip = |world: &World, body: BodyId, at: Vec3| {
+        world
+            .body(body)
+            .vertices()
+            .find(|v| v.point() == at)
+            .expect("a corner there")
+            .id()
+    };
+    let shared = Vec3::new(1.0, 1.0, 1.0);
+    let (va, vb) = (tip(&world, a, shared), tip(&world, b, shared));
+    for v in world.body(a).vertices() {
+        assert_eq!(v.fans(), 1, "every corner of a cube is a manifold vertex");
+    }
+    world.merge_vertices(va, vb, LINEAR_RESOLUTION);
+    assert_eq!(world.vertex(va).fans(), 2, "two cubes touching at a corner");
+    // Without a face the fan around a corner of it stays open, still one.
+    let open = cube_at(&mut world, 3, Vec3::new(5.0, 0.0, 0.0));
+    let face = world.body(open).faces().next().expect("faces").id();
+    let corner = world
+        .face(face)
+        .lanes()
+        .next()
+        .expect("lanes")
+        .start_vertex()
+        .expect("vertex")
+        .id();
+    world.remove_face(face);
+    assert_eq!(world.vertex(corner).fans(), 1);
+}

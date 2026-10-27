@@ -84,7 +84,7 @@ impl SketchSegment {
                     let f = e.frame();
                     conic(f.origin(), f.x(), f.y(), e.major() * e.minor())
                 }
-                Curve::Intersection(_) | Curve::Surface(_) => {
+                Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
                     unreachable!("the curves of a sketch are those of its entities: lines, circles and ellipses")
                 }
             };

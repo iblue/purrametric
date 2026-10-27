@@ -1,0 +1,15 @@
+description = "Two cylinders of radius 10, one about z, one about the x-parallel axis at y = 3, added: equal radii whose axes do not meet, so the intersection is traced and does not cross itself."
+
+# Checked by hand: 2 · π · 10² · 40 − 4834.1112919 = 20298.6299369, the common part
+# ∫ 2√(100 − y²) · 2√(100 − (y − 3)²) dy over [−7, 10] by quadrature.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 20298.629936830945
+area = 4751.416005924302
+centroid = [2.436822829859571e-10, 1.4999999999567823, -1.4807813222020336e-10]

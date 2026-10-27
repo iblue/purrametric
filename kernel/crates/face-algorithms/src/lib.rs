@@ -24,6 +24,7 @@ mod classify;
 mod convexity;
 mod crossings;
 mod face_face;
+mod lanes;
 mod lower;
 mod source;
 
@@ -31,6 +32,7 @@ mod source;
 mod tests;
 
 pub use body::FaceIndex;
+pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation,
@@ -220,6 +222,16 @@ pub trait FaceAlgorithmsFaceRef {
     /// the intersections.
     fn classify(self, uv: Vec2) -> Containment;
 
+    /// As [`FaceAlgorithmsFaceRef::classify`], with the lanes near the point and the paths found through `index`, for
+    /// classifying many points in a face with many loops.
+    ///
+    /// # Preconditions
+    /// `index` is built over this face, which has not changed since.
+    ///
+    /// # Cost
+    /// Per path a query of the trees and the intersections with the lanes near it.
+    fn classify_with(self, uv: Vec2, index: &LaneIndex) -> Containment;
+
     /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the
     /// surface of this face with its facing, instead of its own loops. Used before a face is split: which loops fall
     /// into which piece.
@@ -288,13 +300,22 @@ pub trait FaceAlgorithmsFaceRef {
     ) -> Result<FaceIntersection, IntersectionError>;
 
     /// Whether this face and `other` lie on each other in their common region: the largest distance of the surface of
-    /// this face from that of `other`, over the points inside this face whose projection lies inside `other`, within
-    /// the tolerance of the largest edge of both faces. `Same` if their normals point the same way at the first such
-    /// point, otherwise `Opposite`; empty if the distance exceeds the tolerance or the faces have no common point.
+    /// the smaller face from that of the other, over the points inside it whose projection lies inside the other,
+    /// within the tolerance of the largest edge of both faces (from the other face if the samples of the smaller find
+    /// no common point). `Same` if their normals point the same way at the first such point, otherwise `Opposite`;
+    /// empty if the distance exceeds the tolerance or the faces have no common point. `indices`: of this face and of
+    /// `other`, built before, for classifying the samples; empty, then without.
     ///
     /// # Errors
     /// None yet; the result type leaves room for the largest distance on surfaces where it needs a solver.
-    fn coincidence(self, other: FaceRef<'_>) -> Result<Option<Orientation>, IntersectionError>;
+    ///
+    /// # Cost
+    /// Per sample of the largest distance over the smaller face a classification in both faces.
+    fn coincidence(
+        self,
+        other: FaceRef<'_>,
+        indices: [Option<&LaneIndex>; 2],
+    ) -> Result<Option<Orientation>, IntersectionError>;
 }
 
 /// The extension of [`VertexRef`].
@@ -355,6 +376,22 @@ pub trait FaceAlgorithmsBodyRef {
     /// An inner point and the intersections of the segment with the faces its box meets, per face tried; usually
     /// one.
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
+
+    /// On which side of the sheet `p` lies: `Inside` behind it (on the side its normals point away from), `Outside`
+    /// in front of it, `OnFace` on it; decided by the nearest hit as [`FaceAlgorithmsBodyRef::classify`] decides
+    /// for a solid, but without the shortcut for a point outside the box, which a sheet does not bound. Meaningful
+    /// where the sheet divides the space around `p` (a point beyond its rim gets the side of the face it is tried
+    /// against).
+    ///
+    /// # Preconditions
+    /// The body is a sheet.
+    ///
+    /// # Errors
+    /// None; if every face is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// As [`FaceAlgorithmsBodyRef::classify`].
+    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
 }
 
 /// The extension of [`ShellRef`].
@@ -415,6 +452,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         classify::classify(self, uv)
     }
 
+    fn classify_with(self, uv: Vec2, index: &LaneIndex) -> Containment {
+        classify::classify_in(self, uv, Some(index))
+    }
+
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment {
         classify::classify(Against::new(self, loops), uv)
     }
@@ -443,8 +484,12 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         face_face::intersect(self, other, through, known)
     }
 
-    fn coincidence(self, other: FaceRef<'_>) -> Result<Option<Orientation>, IntersectionError> {
-        face_face::coincidence(self, other)
+    fn coincidence(
+        self,
+        other: FaceRef<'_>,
+        indices: [Option<&LaneIndex>; 2],
+    ) -> Result<Option<Orientation>, IntersectionError> {
+        face_face::coincidence(self, other, indices)
     }
 }
 
@@ -477,6 +522,13 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
         match index {
             Some(index) => body::classify(self, p, index),
             None => body::classify(self, p, &FaceIndex::new(self)),
+        }
+    }
+
+    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
+        match index {
+            Some(index) => body::side(self, p, index),
+            None => body::side(self, p, &FaceIndex::new(self)),
         }
     }
 }

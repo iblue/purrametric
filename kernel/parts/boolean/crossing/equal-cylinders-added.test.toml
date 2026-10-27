@@ -1,0 +1,15 @@
+description = "Two cylinders of radius 10, one about z from z = −20 to 20, one about x from x = −20 to 20, added. Their surfaces meet in two ellipses that cross each other at (0, ±10, 0): closed forms with points Junction, vertices with four edges."
+
+# Checked by hand: 2 · π · 10² · 40 − 16/3 · 10³ = 19799.4078954 (the common part is the Steinmetz solid). The two
+# vertices are the junctions.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 2
+genus = 0
+volume = 19799.407899293066
+area = 4683.185308352004
+centroid = [4.4374433620222487e-17, 1.7488365202416301e-15, 2.4153286994277744e-18]

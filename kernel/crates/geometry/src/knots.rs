@@ -1,0 +1,625 @@
+//! The knots of one direction of a NURBS with its degree, and the basis functions they define (Piegl–Tiller, The
+//! NURBS Book, A2.1 to A2.3).
+//!
+//! A direction is open or periodic. An open direction is clamped: both end knots have the multiplicity degree + 1. A
+//! periodic direction stores the knots of one period k_0 … k_N, continued periodically (k_{i+N} = k_i + k_N − k_0), and
+//! its control points run around: after the last comes the first again. Every inner knot has a multiplicity of at most
+//! degree − 2, in a periodic direction every knot, also k_0 joined with k_N, so that every NURBS is C2 in its
+//! parametrization, at the seam too.
+
+use pm_numerics::{PARAMETER_RESOLUTION, Vec2, same_parameter};
+
+use crate::derivatives::MAX_DERIVATIVE_ORDER;
+
+/// The highest degree of a NURBS per direction. Common tools produce up to 11; class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
+/// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
+pub const MAX_NURBS_DEGREE: usize = 11;
+
+/// The width of the tables of the basis functions for the degrees up to 3: cubic is the degree of every fit, so almost
+/// every NURBS the kernel evaluates. Degree + 1 functions need degree + 1 entries per row.
+const SMALL_TABLE: usize = 4;
+
+/// The number of entries of a [`Basis`]: (`MAX_DERIVATIVE_ORDER` + 1) derivatives of (`MAX_NURBS_DEGREE` + 1)
+/// functions. Follows from both.
+pub const BASIS_SLOTS: usize = (MAX_DERIVATIVE_ORDER + 1) * (MAX_NURBS_DEGREE + 1);
+
+/// The knots around a span that its basis functions read: 2 · degree of them, from knot(span − degree + 1) to
+/// knot(span + degree). Follows from [`MAX_NURBS_DEGREE`].
+const WINDOW: usize = 2 * MAX_NURBS_DEGREE;
+
+/// Why a knot vector or a NURBS cannot be built: the invariant it violates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NurbsError {
+    /// The degree is 0 or above [`MAX_NURBS_DEGREE`].
+    Degree(usize),
+    /// The knot at this index is smaller than the one before.
+    KnotOrder(usize),
+    /// Open: an end knot does not have the multiplicity degree + 1.
+    NotClamped,
+    /// The range of the knots has the length 0.
+    EmptyRange,
+    /// A knot with a multiplicity above degree − 2: a jump of curvature or a kink.
+    Multiplicity(f64, usize),
+    /// The knots at this index and the next differ, but within the parameter resolution.
+    KnotsTooClose(usize),
+    /// Fewer than degree + 1 control points.
+    TooFewPoints(usize),
+    /// The number of control points does not fit the knots: (expected, actual).
+    PointCount(usize, usize),
+    /// The number of weights is neither 0 nor that of the control points: (expected, actual).
+    WeightCount(usize, usize),
+    /// The weight at this index is not positive.
+    Weight(usize),
+    /// Regularity cannot be proven, at (u, v); for curves at (t, 0).
+    Singular(Vec2),
+}
+
+/// The knots of one direction of a NURBS with its degree.
+///
+/// Invariants: 1 ≤ degree ≤ [`MAX_NURBS_DEGREE`]; the knots do not fall; open: both end knots have the multiplicity
+/// degree + 1, periodic: k_0 < k_N; the range is not empty; every inner knot (periodic: every knot, k_0 joined with
+/// k_N) has a multiplicity of at most degree − 2; different knots differ by more than the parameter resolution; there
+/// are at least degree + 1 control points. Established by [`KnotVector::new`].
+///
+/// # Cost
+/// The knots on the heap, 8 bytes each, plus 32 bytes; shared between the curves of a fit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnotVector {
+    degree: usize,
+    knots: Vec<f64>,
+    periodic: bool,
+}
+
+/// The basis functions that do not vanish at a parameter, with their derivatives.
+///
+/// # Cost
+/// 400 bytes, `Copy`, on the stack.
+#[derive(Clone, Copy, Debug)]
+pub struct Basis {
+    first: isize,
+    order: usize,
+    values: [f64; BASIS_SLOTS],
+}
+
+impl Basis {
+    /// The index of the first control point whose function does not vanish. In a periodic direction it may lie
+    /// outside [0, count): the control point of index i is that of i modulo count, and a NURBS with a winding moves it
+    /// by the winding times the number of periods i lies off.
+    pub fn first(&self) -> isize {
+        self.first
+    }
+
+    /// The k-th derivative of the basis function `first + r`.
+    ///
+    /// # Preconditions
+    /// k ≤ the order the basis was computed with; r ≤ the degree.
+    pub fn at(&self, k: usize, r: usize) -> f64 {
+        assert!(
+            k <= self.order,
+            "a derivative of order {k} of a basis of order {}",
+            self.order
+        );
+        self.values[k * (MAX_NURBS_DEGREE + 1) + r]
+    }
+}
+
+impl KnotVector {
+    /// The knot vector of degree `degree` with `knots`: open (complete and clamped) or periodic (one period k_0 …
+    /// k_N), checked.
+    ///
+    /// # Errors
+    /// The first violated invariant as a [`NurbsError`], in the order degree, order of the knots, ends, range,
+    /// multiplicities, distances, number of control points.
+    pub fn new(degree: usize, knots: Vec<f64>, periodic: bool) -> Result<KnotVector, NurbsError> {
+        if degree == 0 || degree > MAX_NURBS_DEGREE {
+            return Err(NurbsError::Degree(degree));
+        }
+        if let Some(i) = (1..knots.len()).find(|&i| knots[i] < knots[i - 1]) {
+            return Err(NurbsError::KnotOrder(i));
+        }
+        let n = knots.len();
+        let count = if periodic {
+            n.saturating_sub(1)
+        } else {
+            n.saturating_sub(degree + 1)
+        };
+        if count < degree + 1 {
+            return Err(NurbsError::TooFewPoints(count));
+        }
+        if periodic {
+            if knots[n - 1] <= knots[0] {
+                return Err(NurbsError::EmptyRange);
+            }
+        } else {
+            // Clamped: exactly degree + 1 equal knots at each end.
+            let clamped = knots[..=degree].iter().all(|&k| k == knots[0])
+                && knots[n - degree - 1..].iter().all(|&k| k == knots[n - 1])
+                && knots[degree + 1] != knots[0]
+                && knots[n - degree - 2] != knots[n - 1];
+            if !clamped {
+                return Err(NurbsError::NotClamped);
+            }
+            if knots[n - 1] <= knots[0] {
+                return Err(NurbsError::EmptyRange);
+            }
+        }
+        check_multiplicities(degree, &knots, periodic)?;
+        if let Some(i) = (0..n - 1).find(|&i| knots[i] != knots[i + 1] && same_parameter(knots[i], knots[i + 1])) {
+            return Err(NurbsError::KnotsTooClose(i));
+        }
+        Ok(KnotVector {
+            degree,
+            knots,
+            periodic,
+        })
+    }
+
+    /// The degree.
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+
+    /// The knots as given: open complete and clamped, periodic one period.
+    pub fn knots(&self) -> &[f64] {
+        &self.knots
+    }
+
+    /// True for a periodic direction.
+    pub fn is_periodic(&self) -> bool {
+        self.periodic
+    }
+
+    /// The number of control points: open the number of knots minus degree + 1, periodic the number of knots minus
+    /// one.
+    pub fn count(&self) -> usize {
+        if self.periodic {
+            self.knots.len() - 1
+        } else {
+            self.knots.len() - self.degree - 1
+        }
+    }
+
+    /// The range of the knots: open (knot(degree), knot(count)), periodic (k_0, k_N).
+    pub fn range(&self) -> (f64, f64) {
+        if self.periodic {
+            (self.knots[0], self.knots[self.knots.len() - 1])
+        } else {
+            (self.knots[self.degree], self.knots[self.count()])
+        }
+    }
+
+    /// k_N − k_0 if periodic, otherwise empty.
+    pub fn period(&self) -> Option<f64> {
+        self.periodic.then(|| {
+            let (lo, hi) = self.range();
+            hi - lo
+        })
+    }
+
+    /// The knot of index i. Periodic for every i, continued with knot(i + N) = knot(i) + period.
+    ///
+    /// # Preconditions
+    /// Open: 0 ≤ i < the number of knots.
+    pub fn knot(&self, i: isize) -> f64 {
+        if self.periodic {
+            let n = (self.knots.len() - 1) as isize;
+            let (lo, hi) = self.range();
+            self.knots[i.rem_euclid(n) as usize] + (hi - lo) * i.div_euclid(n) as f64
+        } else {
+            assert!(
+                i >= 0 && (i as usize) < self.knots.len(),
+                "an open knot vector has the knots 0 to {}, not {i}",
+                self.knots.len() - 1
+            );
+            self.knots[i as usize]
+        }
+    }
+
+    /// Periodic: t − period · floor((t − k_0) / period), in [k_0, k_N). Open: t unchanged.
+    pub fn reduce(&self, t: f64) -> f64 {
+        match self.period() {
+            Some(p) => {
+                let lo = self.knots[0];
+                let r = t - p * ((t - lo) / p).floor();
+                // Rounding may land on k_N itself; that is k_0 of the next period.
+                if r >= lo + p { lo } else { r }
+            }
+            None => t,
+        }
+    }
+
+    /// The inner knots of the range and its ends, each once, ascending: the boundaries of the knot intervals of one
+    /// range.
+    pub fn breaks(&self) -> Vec<f64> {
+        let mut breaks: Vec<f64> = if self.periodic {
+            self.knots.clone()
+        } else {
+            self.knots[self.degree..=self.count()].to_vec()
+        };
+        breaks.dedup();
+        breaks
+    }
+
+    /// The index i of the interval [knot(i), knot(i + 1)) of positive width that contains t (A2.1); at the end of an
+    /// open range the last interval. Periodic in [0, N).
+    ///
+    /// # Preconditions
+    /// t lies in the range within the parameter resolution; periodic: already reduced.
+    pub fn span(&self, t: f64) -> usize {
+        let (lo, hi) = self.range();
+        let slack = PARAMETER_RESOLUTION * (1.0 + lo.abs().max(hi.abs()));
+        assert!(
+            t >= lo - slack && t <= hi + slack,
+            "a NURBS is evaluated in its range [{lo}, {hi}], got {t}"
+        );
+        let (first, last) = if self.periodic {
+            (0, self.knots.len() - 2)
+        } else {
+            (self.degree, self.count() - 1)
+        };
+        if t >= self.knots[last + 1] {
+            return self.last_interval(last);
+        }
+        if t <= self.knots[first] {
+            return self.first_interval(first);
+        }
+        let (mut low, mut high) = (first, last + 1);
+        while high - low > 1 {
+            let mid = (low + high) / 2;
+            if t < self.knots[mid] {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        low
+    }
+
+    /// The last interval of positive width at or before `last`: a periodic period may end with knots of
+    /// multiplicity above one.
+    fn last_interval(&self, last: usize) -> usize {
+        let mut i = last;
+        while self.knots[i] == self.knots[i + 1] {
+            i -= 1;
+        }
+        i
+    }
+
+    /// The first interval of positive width at or after `first`.
+    fn first_interval(&self, first: usize) -> usize {
+        let mut i = first;
+        while self.knots[i] == self.knots[i + 1] {
+            i += 1;
+        }
+        i
+    }
+
+    /// The 2 · degree knots that the basis functions of the interval `span` read: knot(span − degree + 1) to
+    /// knot(span + degree).
+    fn window(&self, span: usize) -> [f64; WINDOW] {
+        let p = self.degree as isize;
+        let mut w = [0.0; WINDOW];
+        for (k, slot) in w.iter_mut().enumerate().take(2 * self.degree) {
+            *slot = self.knot(span as isize - p + 1 + k as isize);
+        }
+        w
+    }
+
+    /// The degree + 1 basis functions that do not vanish at t, with their derivatives up to `order` (A2.3), without
+    /// allocation.
+    ///
+    /// # Preconditions
+    /// As for [`KnotVector::span`]; `order` ≤ `MAX_DERIVATIVE_ORDER`.
+    pub fn basis(&self, t: f64, order: usize) -> Basis {
+        assert!(
+            order <= MAX_DERIVATIVE_ORDER,
+            "derivatives up to order {MAX_DERIVATIVE_ORDER}, got {order}"
+        );
+        if order == 0 {
+            return self.values(t);
+        }
+        if self.degree < SMALL_TABLE {
+            self.derivatives::<SMALL_TABLE>(t, order)
+        } else {
+            self.derivatives::<{ MAX_NURBS_DEGREE + 1 }>(t, order)
+        }
+    }
+
+    /// [`KnotVector::basis`] with derivatives, with tables of width `W` (at least degree + 1), so that a NURBS of low
+    /// degree does not set up the tables of the highest; the same arithmetic for every width.
+    fn derivatives<const W: usize>(&self, t: f64, order: usize) -> Basis {
+        const STRIDE: usize = MAX_NURBS_DEGREE + 1;
+        let p = self.degree;
+        let span = self.span(t);
+        // u[span + 1 − j] is w[p − j], u[span + j] is w[p − 1 + j].
+        let w = self.window(span);
+        let mut ndu = [[0.0; W]; W];
+        let mut left = [0.0; W];
+        let mut right = [0.0; W];
+        ndu[0][0] = 1.0;
+        for j in 1..=p {
+            left[j] = t - w[p - j];
+            right[j] = w[p - 1 + j] - t;
+            let mut saved = 0.0;
+            for r in 0..j {
+                ndu[j][r] = right[r + 1] + left[j - r];
+                let temp = ndu[r][j - 1] / ndu[j][r];
+                ndu[r][j] = saved + right[r + 1] * temp;
+                saved = left[j - r] * temp;
+            }
+            ndu[j][j] = saved;
+        }
+        let mut values = [0.0; BASIS_SLOTS];
+        for j in 0..=p {
+            values[j] = ndu[j][p];
+        }
+        // The derivatives: for each function r the coefficients a of its k-th derivative as a combination of the
+        // functions of degree p − k, two rows that alternate as k grows.
+        let pi = p as isize;
+        for r in 0..=pi {
+            let mut a = [[0.0; W]; 2];
+            let (mut s1, mut s2) = (0, 1);
+            a[s1][0] = 1.0;
+            for k in 1..=order.min(p) as isize {
+                let (rk, pk) = (r - k, pi - k);
+                let mut d = 0.0;
+                if r >= k {
+                    a[s2][0] = a[s1][0] / ndu[(pk + 1) as usize][rk as usize];
+                    d = a[s2][0] * ndu[rk as usize][pk as usize];
+                }
+                let j1 = if rk >= -1 { 1 } else { -rk };
+                let j2 = if r - 1 <= pk { k - 1 } else { pi - r };
+                for j in j1..=j2 {
+                    let i = (rk + j) as usize;
+                    a[s2][j as usize] = (a[s1][j as usize] - a[s1][(j - 1) as usize]) / ndu[(pk + 1) as usize][i];
+                    d += a[s2][j as usize] * ndu[i][pk as usize];
+                }
+                if r <= pk {
+                    a[s2][k as usize] = -a[s1][(k - 1) as usize] / ndu[(pk + 1) as usize][r as usize];
+                    d += a[s2][k as usize] * ndu[r as usize][pk as usize];
+                }
+                values[k as usize * STRIDE + r as usize] = d;
+                std::mem::swap(&mut s1, &mut s2);
+            }
+        }
+        // The factors p!/(p − k)! of the k-th derivative.
+        let mut factor = p as f64;
+        for k in 1..=order.min(p) {
+            for r in 0..=p {
+                values[k * STRIDE + r] *= factor;
+            }
+            factor *= (p - k) as f64;
+        }
+        Basis {
+            first: span as isize - p as isize,
+            order,
+            values,
+        }
+    }
+
+    /// The values of the degree + 1 basis functions that do not vanish at t, without derivatives (A2.2): the triangle
+    /// of [`KnotVector::basis`] without the table its derivatives need, with the same arithmetic, so the same bits.
+    fn values(&self, t: f64) -> Basis {
+        let p = self.degree;
+        let span = self.span(t);
+        let w = self.window(span);
+        const W: usize = MAX_NURBS_DEGREE + 1;
+        let mut n = [0.0; W];
+        let mut left = [0.0; W];
+        let mut right = [0.0; W];
+        n[0] = 1.0;
+        for j in 1..=p {
+            left[j] = t - w[p - j];
+            right[j] = w[p - 1 + j] - t;
+            let mut saved = 0.0;
+            for r in 0..j {
+                let temp = n[r] / (right[r + 1] + left[j - r]);
+                n[r] = saved + right[r + 1] * temp;
+                saved = left[j - r] * temp;
+            }
+            n[j] = saved;
+        }
+        let mut values = [0.0; BASIS_SLOTS];
+        values[..=p].copy_from_slice(&n[..=p]);
+        Basis {
+            first: span as isize - p as isize,
+            order: 0,
+            values,
+        }
+    }
+
+    /// Checks `weights` against the invariant of the weights: empty (not rational) or one per control point, each
+    /// above zero.
+    ///
+    /// # Errors
+    /// [`NurbsError::WeightCount`] for a wrong number, [`NurbsError::Weight`] with the index of the first weight that
+    /// is not positive.
+    pub fn check_weights(&self, weights: &[f64]) -> Result<(), NurbsError> {
+        if weights.is_empty() {
+            return Ok(());
+        }
+        if weights.len() != self.count() {
+            return Err(NurbsError::WeightCount(self.count(), weights.len()));
+        }
+        match weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
+            Some(i) => Err(NurbsError::Weight(i)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Checks that no knot has a multiplicity above degree − 2: open the inner knots, periodic every knot, k_0 joined with
+/// k_N.
+fn check_multiplicities(degree: usize, knots: &[f64], periodic: bool) -> Result<(), NurbsError> {
+    let n = knots.len();
+    let (from, to) = if periodic {
+        (0, n - 1)
+    } else {
+        (degree + 1, n - degree - 1)
+    };
+    let mut i = from;
+    while i < to {
+        let mut m = 1;
+        while i + m < to && knots[i + m] == knots[i] {
+            m += 1;
+        }
+        let mut total = m;
+        if periodic && i == 0 {
+            // k_0 joins the knots equal to k_N at the end of the period.
+            total += knots.iter().rev().take_while(|&&k| k == knots[n - 1]).count() - 1;
+        }
+        if total + 2 > degree {
+            return Err(NurbsError::Multiplicity(knots[i], total));
+        }
+        i += m;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cubic with the inner knots 1, 2.5 and 3 over [0, 4].
+    fn open() -> KnotVector {
+        let k = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.5, 3.0, 4.0, 4.0, 4.0, 4.0];
+        KnotVector::new(3, k, false).expect("valid knots")
+    }
+
+    /// A periodic cubic with the knots 0, 1, 2.5, 3, 4 over one period: four control points.
+    fn periodic() -> KnotVector {
+        KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0], true).expect("valid knots")
+    }
+
+    #[test]
+    fn the_values_alone_are_those_of_the_basis_with_derivatives() {
+        // The special case (order 0, A2.2) against the general one (A2.3): the same bits.
+        for k in [open(), periodic()] {
+            for i in 0..40 {
+                let t = i as f64 * 0.1;
+                let (alone, full) = (k.basis(t, 0), k.basis(t, 2));
+                assert_eq!(alone.first(), full.first());
+                for r in 0..=3 {
+                    assert_eq!(
+                        alone.at(0, r).to_bits(),
+                        full.at(0, r).to_bits(),
+                        "at {t}, function {r}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_basis_sums_to_one_and_its_derivatives_to_zero() {
+        for k in [open(), periodic()] {
+            for i in 0..40 {
+                let t = i as f64 * 0.1;
+                let b = k.basis(t, 3);
+                let sums: Vec<f64> = (0..=3).map(|d| (0..=3).map(|r| b.at(d, r)).sum()).collect();
+                assert!((sums[0] - 1.0).abs() < 1e-14, "at {t}: {sums:?}");
+                assert!(sums[1..].iter().all(|s| s.abs() < 1e-11), "at {t}: {sums:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_basis_derivatives_match_differences() {
+        let h = 1e-6;
+        for k in [open(), periodic()] {
+            for t in [0.3, 1.2, 1.7, 2.7, 3.6] {
+                let b = k.basis(t, 3);
+                let (lo, hi) = (k.basis(t - h, 3), k.basis(t + h, 3));
+                assert_eq!(lo.first(), b.first());
+                for d in 0..3 {
+                    for r in 0..=3 {
+                        let difference = (hi.at(d, r) - lo.at(d, r)) / (2.0 * h);
+                        assert!(
+                            (difference - b.at(d + 1, r)).abs() < 1e-5 * (1.0 + b.at(d + 1, r).abs()),
+                            "order {} of function {r} at {t}",
+                            d + 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_periodic_vector_continues_its_knots_and_wraps_its_first_index() {
+        let k = periodic();
+        assert_eq!(k.count(), 4);
+        assert_eq!(k.range(), (0.0, 4.0));
+        assert_eq!(k.period(), Some(4.0));
+        assert_eq!(k.knot(-1), 3.0 - 4.0);
+        assert_eq!(k.knot(6), 2.5 + 4.0);
+        assert_eq!(k.reduce(-0.5), 3.5);
+        assert_eq!(k.reduce(9.0), 1.0);
+        assert_eq!(k.span(0.5), 0);
+        assert_eq!(
+            k.basis(0.5, 0).first(),
+            -3,
+            "the functions of the indices −3 to 0 reach into the first interval"
+        );
+        assert_eq!(k.breaks(), vec![0.0, 1.0, 2.5, 3.0, 4.0]);
+        assert_eq!(open().breaks(), vec![0.0, 1.0, 2.5, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_periodic_basis_repeats_with_its_period() {
+        // The functions at t + period are those at t, with indices shifted by the number of control points.
+        let k = periodic();
+        for t in [0.2, 1.4, 3.9] {
+            let (a, b) = (k.basis(t, 2), k.basis(k.reduce(t + 4.0), 2));
+            assert_eq!(a.first(), b.first());
+            for d in 0..=2 {
+                for r in 0..=3 {
+                    assert!((a.at(d, r) - b.at(d, r)).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_knots_are_refused() {
+        assert_eq!(KnotVector::new(0, vec![0.0, 1.0], false), Err(NurbsError::Degree(0)));
+        assert_eq!(KnotVector::new(12, vec![0.0, 1.0], false), Err(NurbsError::Degree(12)));
+        let unclamped = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0];
+        assert_eq!(KnotVector::new(3, unclamped, false), Err(NurbsError::NotClamped));
+        let kinked = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        assert_eq!(KnotVector::new(3, kinked, false), Err(NurbsError::Multiplicity(1.0, 2)));
+        let falling = vec![0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 3.0, 3.0, 3.0, 3.0];
+        assert_eq!(KnotVector::new(3, falling, false), Err(NurbsError::KnotOrder(5)));
+        let close = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0 + 1e-14, 3.0, 3.0, 3.0, 3.0];
+        assert_eq!(KnotVector::new(3, close, false), Err(NurbsError::KnotsTooClose(4)));
+        assert_eq!(
+            KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+            Err(NurbsError::TooFewPoints(3))
+        );
+        assert_eq!(
+            KnotVector::new(3, vec![1.0, 1.0, 1.0, 1.0, 1.0], true),
+            Err(NurbsError::EmptyRange)
+        );
+        // k_0 joined with k_N: a double knot at the seam of a cubic.
+        assert_eq!(
+            KnotVector::new(3, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0], true),
+            Err(NurbsError::Multiplicity(0.0, 2))
+        );
+        assert_eq!(
+            KnotVector::new(2, vec![0.0, 1.0, 2.0, 3.0], true),
+            Err(NurbsError::Multiplicity(0.0, 1)),
+            "a periodic quadratic is not C2 at its knots"
+        );
+    }
+
+    #[test]
+    fn weights_are_none_or_positive_ones_per_control_point() {
+        let k = open();
+        assert_eq!(k.check_weights(&[]), Ok(()));
+        assert_eq!(k.check_weights(&[1.0; 7]), Ok(()));
+        assert_eq!(k.check_weights(&[1.0; 3]), Err(NurbsError::WeightCount(7, 3)));
+        let mut w = [1.0; 7];
+        w[4] = 0.0;
+        assert_eq!(k.check_weights(&w), Err(NurbsError::Weight(4)));
+    }
+}

@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation, PointKind};
@@ -118,6 +119,10 @@ pub(crate) struct Table {
     pub(crate) groups: PointGroups,
     /// Per group whether a section or an imprinted piece ends at it.
     pub(crate) used: Vec<bool>,
+    /// The lane indices of the faces tested for lying on each other, built when first needed: the faces do not
+    /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
+    /// a pattern of holes on a plate).
+    lane_indices: BTreeMap<FaceId, LaneIndex>,
 }
 
 impl Table {
@@ -139,6 +144,7 @@ impl Table {
                 group_of: Vec::new(),
             },
             used: Vec::new(),
+            lane_indices: BTreeMap::new(),
         };
         let mut faces = Vec::new();
         for &pair in &pairs {
@@ -379,15 +385,20 @@ impl Table {
     fn cut(&mut self, world: &World, a: FaceId, b: FaceId) -> Result<(), IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
         let on_pair = self.sections_on(world, a, b);
-        if !on_pair.is_empty()
-            && self.has_ring(&on_pair)
-            && let Some(orientation) = fa.coincidence(fb)?
-        {
-            self.coincident.push(CoincidentFaces {
-                faces: [a, b],
-                orientation,
-            });
-            return Ok(());
+        if !on_pair.is_empty() && self.has_ring(&on_pair) {
+            for f in [a, b] {
+                self.lane_indices
+                    .entry(f)
+                    .or_insert_with(|| LaneIndex::new(world.face(f)));
+            }
+            let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
+            if let Some(orientation) = fa.coincidence(fb, indices)? {
+                self.coincident.push(CoincidentFaces {
+                    faces: [a, b],
+                    orientation,
+                });
+                return Ok(());
+            }
         }
         let mut through: Vec<usize> = (0..self.events.len())
             .filter(|&i| {

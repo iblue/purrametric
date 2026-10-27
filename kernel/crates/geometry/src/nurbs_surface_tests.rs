@@ -1,0 +1,332 @@
+//! Tests of the NURBS surface: evaluation against independent shapes, the extension, poles, periodic directions,
+//! boxes and cones over every kind of piece, the regular range and the checks of the constructor.
+
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+use std::sync::Arc;
+
+use pm_numerics::{Box2, Vec2, Vec3, sin_cos, sqrt};
+
+use crate::test_support::{
+    check_surface_bounds, check_surface_derivatives, check_surface_transform, motion, reflection,
+};
+use crate::{Curve, CurveEval, DomainLimit, KnotVector, NurbsError, NurbsSurface, Surface, SurfaceEval, SurfaceSide};
+
+/// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
+fn clamped(degree: usize, inner: &[f64]) -> Arc<KnotVector> {
+    let mut k = vec![0.0; degree + 1];
+    k.extend_from_slice(inner);
+    k.extend(std::iter::repeat_n(1.0, degree + 1));
+    Arc::new(KnotVector::new(degree, k, false).expect("valid knots"))
+}
+
+/// A bicubic wave over [0, 3] × [0, 2] with two spans in u and one in v.
+fn wave() -> NurbsSurface {
+    let (u, v) = (clamped(3, &[0.5]), clamped(3, &[]));
+    let mut points = Vec::new();
+    for i in 0..5 {
+        for j in 0..4 {
+            let (x, y) = (i as f64 * 0.75, j as f64 * 2.0 / 3.0);
+            points.push(Vec3::new(x, y, 0.3 * ((i * 7 + j * 3) % 5) as f64 - 0.4));
+        }
+    }
+    NurbsSurface::new(u, v, points, Vec::new()).expect("a regular wave")
+}
+
+/// A quarter of the cylinder of radius 2 about z, rational of degree 2 in u (the arc from x to y) and 1 in v (z from 0
+/// to 3).
+fn quarter_cylinder() -> NurbsSurface {
+    let (u, v) = (clamped(2, &[]), clamped(1, &[]));
+    let arc = [
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
+    ];
+    let mut points = Vec::new();
+    let mut weights = Vec::new();
+    for (i, p) in arc.iter().enumerate() {
+        for z in [0.0, 3.0] {
+            points.push(*p + Vec3::new(0.0, 0.0, z));
+            weights.push(if i == 1 { FRAC_1_SQRT_2 } else { 1.0 });
+        }
+    }
+    NurbsSurface::new(u, v, points, weights).expect("a regular cylinder")
+}
+
+/// A bicubic cap whose row at v = 0 is one point (a pole), like a cone towards its apex. The apex is the same point
+/// bit for bit; 0 · sin of a negative angle would be −0.
+fn cap() -> NurbsSurface {
+    let (u, v) = (clamped(3, &[]), clamped(3, &[]));
+    let mut points = Vec::new();
+    for i in 0..4 {
+        points.push(Vec3::new(0.0, 0.0, 2.0));
+        for j in 1..4 {
+            let r = j as f64;
+            let (sin, cos) = sin_cos(i as f64 * 0.4 - 0.6);
+            points.push(Vec3::new(r * cos, r * sin, 2.0 - 0.5 * r));
+        }
+    }
+    NurbsSurface::new(u, v, points, Vec::new()).expect("a regular cap with a pole")
+}
+
+/// A tube periodic in u (four control points around) and open, cubic, in v.
+fn tube() -> NurbsSurface {
+    let u = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true).expect("periodic"));
+    let v = clamped(3, &[]);
+    let ring = [(3.0, 0.0), (1.0, 2.5), (-2.0, 1.5), (-2.5, -1.5), (1.0, -3.0)];
+    let mut points = Vec::new();
+    for (x, y) in ring {
+        for j in 0..4 {
+            let z = j as f64;
+            points.push(Vec3::new(x * (1.0 + 0.1 * z), y, z));
+        }
+    }
+    NurbsSurface::new(u, v, points, Vec::new()).expect("a regular tube")
+}
+
+fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
+    Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+}
+
+#[test]
+fn a_rational_surface_of_degree_two_is_the_cylinder() {
+    // The rational case against the analytic surface: every point lies at radius 2.
+    let s = quarter_cylinder();
+    for i in 0..=8 {
+        for j in 0..=4 {
+            let (u, v) = (i as f64 / 8.0, j as f64 / 4.0);
+            let p = s.eval(u, v);
+            assert!((sqrt(p.x * p.x + p.y * p.y) - 2.0).abs() < 1e-14, "at ({u}, {v})");
+            assert!((p.z - 3.0 * v).abs() < 1e-14);
+            let n = s.normal(u, v);
+            assert!(
+                (n - Vec3::new(p.x, p.y, 0.0) * 0.5).length() < 1e-12
+                    || (n + Vec3::new(p.x, p.y, 0.0) * 0.5).length() < 1e-12
+            );
+        }
+    }
+    for (u, v) in [(0.3, 0.4), (0.71, 0.2)] {
+        check_surface_derivatives(&s, u, v);
+    }
+}
+
+#[test]
+fn derivatives_match_differences_inside_and_in_the_extension() {
+    let s = wave();
+    for (u, v) in [
+        (0.2, 0.3),
+        (0.7, 0.9),
+        (1.3, 0.5),
+        (1.6, -0.4),
+        (-0.3, 0.6),
+        (-1.7, 0.2),
+        (0.4, 1.4),
+        (1.3, -0.8),
+        (-0.4, 2.7),
+    ] {
+        check_surface_derivatives(&s, u, v);
+    }
+    let r = quarter_cylinder();
+    for (u, v) in [(1.2, 0.5), (-0.3, 0.5), (0.5, 1.6), (1.4, -0.7)] {
+        check_surface_derivatives(&r, u, v);
+    }
+}
+
+#[test]
+fn the_extension_is_c2_at_the_sides_and_at_a_corner() {
+    let s = wave();
+    let h = 1e-8;
+    for (u, v, du, dv) in [
+        (1.0, 0.4, h, 0.0),
+        (0.0, 0.4, -h, 0.0),
+        (0.6, 1.0, 0.0, h),
+        (1.0, 1.0, h, h),
+    ] {
+        let (a, b) = (s.derivatives(u, v, 2), s.derivatives(u + du, v + dv, 2));
+        for k in 0..=2 {
+            for i in 0..=k {
+                let (x, y) = (a.at(i, k - i), b.at(i, k - i));
+                assert!(
+                    (x - y).length() < 1e-5 * (1.0 + x.length()),
+                    "({i}, {}) at ({u}, {v})",
+                    k - i
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn boxes_and_cones_hold_every_kind_of_piece() {
+    let s = wave();
+    for r in [
+        region(0.0, 1.0, 0.0, 1.0),
+        region(0.2, 0.45, 0.1, 0.3),
+        region(-2.5, 0.3, 0.2, 0.8),
+        region(0.4, 3.0, -1.5, 0.5),
+        region(-1.5, -0.2, 1.1, 2.6),
+        region(0.9, 2.2, 0.9, 2.5),
+    ] {
+        check_surface_bounds(&s, r);
+    }
+    check_surface_bounds(&quarter_cylinder(), region(0.0, 1.0, 0.0, 1.0));
+    check_surface_bounds(&quarter_cylinder(), region(-0.5, 1.5, -0.5, 0.2));
+    check_surface_bounds(&cap(), region(0.0, 1.0, 0.0, 0.3));
+    check_surface_bounds(&tube(), region(-1.0, 6.5, 0.2, 1.4));
+    let unbounded = s.bounding_box(region(0.0, f64::INFINITY, 0.0, 1.0));
+    assert!(!unbounded.is_finite());
+    let cone = s.normal_cone(region(0.5, f64::INFINITY, 0.2, 0.4));
+    for u in [0.5, 2.0, 10.0, 100.0] {
+        assert!(
+            cone.is_all() || cone.contains(s.normal(u, 0.3)),
+            "the normal at u = {u}"
+        );
+    }
+}
+
+#[test]
+fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
+    let (u, v) = (clamped(3, &[0.4]), clamped(2, &[]));
+    let mut points = Vec::new();
+    for i in 0..5 {
+        for j in 0..3 {
+            points.push(Vec3::new(i as f64 + 0.1 * (j * j) as f64, j as f64, 1.0));
+        }
+    }
+    let flat = NurbsSurface::new(u, v, points, Vec::new()).expect("a regular plane");
+    let c = flat.normal_cone(region(0.0, 1.0, 0.0, 1.0));
+    assert!(c.half_angle() < 1e-9, "{c:?}");
+    assert!((c.axis() - Vec3::Z).length() < 1e-12);
+}
+
+#[test]
+fn a_pole_has_the_limit_normal_and_ends_the_domain() {
+    let s = cap();
+    assert_eq!(s.poles(), [false, false, true, false]);
+    let at_pole = s.normal(0.5, 0.0);
+    let near = s.normal(0.5, 1e-6);
+    assert!(at_pole.angle(near) < 1e-4, "{at_pole:?} against {near:?}");
+    let d = s.domain(region(-1.0, 2.0, -1.0, 2.0));
+    assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Pole));
+    assert_eq!(d.range.min.y, 0.0);
+    assert!(s.parameter_line(0, 0.0).is_none(), "the line along the pole is a point");
+    check_surface_derivatives(&s, 0.4, 0.3);
+}
+
+#[test]
+fn a_periodic_direction_repeats_and_is_not_continued() {
+    let s = tube();
+    assert_eq!(s.periods(), (Some(5.0), None));
+    for (u, v) in [(0.3, 0.2), (4.9, 0.7)] {
+        assert!((s.eval(u, v) - s.eval(u + 5.0, v)).length() < 1e-12);
+        check_surface_derivatives(&s, u, v);
+    }
+    let d = s.domain(region(-10.0, 10.0, -0.5, 1.5));
+    assert_eq!((d.range.min.x, d.range.max.x), (-10.0, 10.0));
+    assert_eq!(d.limits[0], None);
+}
+
+#[test]
+fn a_surface_braking_hard_at_its_side_folds_in_its_extension() {
+    // In u the profile x = 0, 1, 2, 2.1 of a cubic with one span: D = 0.3, E = −5.4 along x at u = 1; along v a line.
+    // The derivative across the side D + φ′ · E reverses at φ′ = 1/18, s = 1 − √(1 − 1/9).
+    let (u, v) = (clamped(3, &[]), clamped(1, &[]));
+    let mut points = Vec::new();
+    for x in [0.0, 1.0, 2.0, 2.1] {
+        for y in [0.0, 1.0] {
+            points.push(Vec3::new(x, y, 0.0));
+        }
+    }
+    let s = NurbsSurface::new(u, v, points, Vec::new()).expect("regular in its range");
+    let d = s.domain(region(-5.0, 5.0, -5.0, 5.0));
+    let fold = 1.0 - sqrt(1.0 - 1.0 / 9.0);
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Folds));
+    let end = d.range.max.x - 1.0;
+    assert!(
+        end <= fold && end > fold - 2e-3,
+        "the side ends before the fold, close to it: {end} against {fold}"
+    );
+    assert_eq!(d.limit(SurfaceSide::UMin), None, "the other side runs straight on");
+    assert!(
+        d.range.max.y == 5.0 && d.range.min.y == -5.0,
+        "a ruled direction never folds"
+    );
+}
+
+#[test]
+fn parameter_lines_are_curves_of_the_surface() {
+    let s = wave();
+    for (axis, at) in [(0, 0.3), (1, 0.6), (0, 1.4), (1, -0.5)] {
+        let line = s.parameter_line(axis, at).expect("not a pole");
+        if (0.0..=1.0).contains(&at) {
+            assert!(matches!(line, Curve::Nurbs(_)), "a NURBS curve inside the range");
+        } else {
+            assert!(
+                matches!(line, Curve::Surface(_)),
+                "a curve on the surface in the extension"
+            );
+        }
+        for t in [-0.5, 0.0, 0.37, 1.0, 1.8] {
+            let p = if axis == 0 { s.eval(t, at) } else { s.eval(at, t) };
+            assert!(
+                (line.eval(t) - p).length() < 1e-12,
+                "line {axis} at {at}, parameter {t}"
+            );
+        }
+    }
+}
+
+#[test]
+fn spans_are_the_knot_intervals_and_the_pieces_of_the_extension() {
+    let s = wave();
+    let (us, vs) = s.spans(region(-2.0, 0.7, 0.0, 1.0));
+    assert_eq!(us, vec![-2.0, -0.5, 0.0, 0.5, 0.7]);
+    assert_eq!(vs, vec![0.0, 1.0]);
+    assert_eq!(s.span_widths(0.2, 0.5), Vec2::new(0.5, 1.0));
+    assert_eq!(s.span_widths(-3.0, 1.5), Vec2::new(f64::INFINITY, 1.0));
+}
+
+#[test]
+fn a_moved_surface_is_the_image() {
+    for t in [motion(), reflection()] {
+        check_surface_transform(&wave(), &t, 0.3, 0.7);
+        check_surface_transform(&quarter_cylinder(), &t, 0.6, 0.2);
+        check_surface_transform(&wave(), &t, -0.6, 1.4);
+    }
+    let moved = Surface::Nurbs(Arc::new(wave())).transformed(&motion());
+    assert!(matches!(moved, Surface::Nurbs(_)));
+}
+
+#[test]
+fn the_constructor_names_what_is_wrong() {
+    let (u, v) = (clamped(1, &[]), clamped(1, &[]));
+    let square = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 0.0)];
+    assert_eq!(
+        NurbsSurface::new(Arc::clone(&u), Arc::clone(&v), square[..3].to_vec(), Vec::new()),
+        Err(NurbsError::PointCount(4, 3))
+    );
+    assert_eq!(
+        NurbsSurface::new(Arc::clone(&u), Arc::clone(&v), square.clone(), vec![1.0]),
+        Err(NurbsError::WeightCount(4, 1))
+    );
+    assert_eq!(
+        NurbsSurface::new(Arc::clone(&u), Arc::clone(&v), square, vec![1.0, 1.0, 0.0, 1.0]),
+        Err(NurbsError::Weight(2))
+    );
+    // A bilinear patch twisted through itself: its normal turns over and vanishes inside.
+    let twisted = vec![Vec3::ZERO, Vec3::Y, Vec3::new(1.0, 1.0, 0.0), Vec3::X];
+    assert!(matches!(
+        NurbsSurface::new(u, v, twisted, Vec::new()),
+        Err(NurbsError::Singular(_))
+    ));
+}
+
+#[test]
+fn the_quarter_cylinder_has_its_normal_cone() {
+    let s = quarter_cylinder();
+    let c = s.normal_cone(region(0.0, 1.0, 0.0, 1.0));
+    assert!(
+        c.half_angle() >= FRAC_PI_2 / 2.0 - 1e-9 && c.half_angle() < FRAC_PI_2,
+        "{c:?}"
+    );
+    assert!(CurveEval::eval(&s.parameter_line(1, 0.5).expect("a line"), 0.5).z - 1.5 < 1e-12);
+}

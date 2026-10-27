@@ -4,6 +4,7 @@ import type { DerivationKindSpec, FeatureView, Revived } from '@purrametric/prot
 import { type AppState, isReady, type Op, viewObjects } from '@purrametric/store';
 
 import { newExtrude } from '../features/extrude-feature';
+import { newBoolean } from '../features/boolean-feature';
 import { newFillet } from '../features/fillet-feature';
 import { openFeaturePage } from '../features/pages';
 import { newSketch } from '../features/sketch-feature';
@@ -172,6 +173,14 @@ const FEATURE_COMMANDS: readonly Command[] = [
     tip: 'tip.cut',
     enabled: (context) => inModel(context) && hasBody(context.state),
     run: ({ app, ui, state }) => openFeaturePage(app, ui, newExtrude(state, 'remove'), null),
+  }),
+  command({
+    id: 'boolean',
+    icon: 'boolean',
+    label: 'command.boolean',
+    tip: 'tip.boolean',
+    enabled: (context) => inModel(context) && hasBody(context.state),
+    run: ({ app, ui, state }) => openFeaturePage(app, ui, newBoolean(state), null),
   }),
   command({
     id: 'fillet',
@@ -661,7 +670,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tests.save',
     'tests.approve',
   ],
-  features: ['sketch', SEPARATOR, 'extrude', 'cut', 'fillet'],
+  features: ['sketch', SEPARATOR, 'extrude', 'cut', 'boolean', 'fillet'],
   sketch: [
     'finishSketch',
     SEPARATOR,

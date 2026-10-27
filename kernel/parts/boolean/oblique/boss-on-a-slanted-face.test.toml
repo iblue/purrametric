@@ -1,0 +1,14 @@
+description = "The wedge of hole-through-a-slanted-face with a boss of radius 5, 15 high, sketched on its slanted top and added: the boss stands on the face it was sketched on."
+
+# Checked by hand: 32000 + 25π · 15 = 33178.0972451.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 33178.09724509618
+area = 7060.093280038303
+centroid = [-3.095873992461633, 1.6689337776018977e-15, 11.397022720972947]

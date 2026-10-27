@@ -4,4 +4,4 @@
  * The kind of curve an edge or a curve of a sketch lies on, so that the UI can tell what a sketch can do with it
  * (e.g. which constraints it allows), as the kernel decides it.
  */
-export type CurveKind = "line" | "circle" | "ellipse" | "intersection" | "onSurface";
+export type CurveKind = "line" | "circle" | "ellipse" | "nurbs" | "intersection" | "onSurface";

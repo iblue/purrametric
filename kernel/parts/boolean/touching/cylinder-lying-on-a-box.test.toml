@@ -1,0 +1,18 @@
+description = "A box of 40 × 40 × 20 and a cylinder of radius 10 about the x-parallel axis at z = 30 lying on its top face, added: they touch along a line only and share no volume."
+
+# Expected to fail: the bodies share no volume.
+
+[fails]
+feature = "Extrude 2"
+error = "Parameter.NoContact"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 31999.999999999996
+area = 6400.000000000006
+centroid = [0.0, 0.0, 10.0]

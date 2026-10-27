@@ -2,7 +2,7 @@
 //! for the cut curves and for the edges of the other operand lying on its faces, and its faces are split along them.
 //! The boolean remembers for every new edge its counterpart in the other operand.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
@@ -10,7 +10,7 @@ use pm_topology::{EdgeId, FaceId, VertexId, World};
 
 use crate::OperationsWorld;
 use crate::boolean::table::{Carrier, SectionPartner, Table};
-use crate::boolean::{Operands, inconsistent};
+use crate::boolean::{BooleanError, Operands, inconsistent};
 use crate::imprint::{EdgeSplit, ImprintEdge};
 
 /// An edge of the target and its counterpart in the tool: the same cut piece, or an edge and the section on it.
@@ -36,11 +36,28 @@ pub(crate) struct Stamped {
     pub(crate) root: BTreeMap<FaceId, FaceId>,
     /// Per side the vertex of every used group.
     pub(crate) group_vertex: [BTreeMap<usize, VertexId>; 2],
+    /// The cut edges of a sheet target, which have no counterpart on its solid tool: seams that do not decide.
+    pub(crate) lonely: BTreeSet<EdgeId>,
 }
 
 /// Phase 5 for both operands: vertices, split edges, cut edges, edges from sections, split faces.
-pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped {
-    let group_vertex = [group_vertices(world, table, 0), group_vertices(world, table, 1)];
+///
+/// # Errors
+/// [`BooleanError::NotDividing`] if a chain of cut edges ends in a face of the target, against a sheet tool: the rim
+/// of the sheet crosses the target, so the sheet does not divide it (against a solid the chains close, and a loose end
+/// is a bug of the imprinting).
+pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<Stamped, BooleanError> {
+    // A sheet target keeps no face of its solid tool (see below): the tool gets vertices only where its edges are
+    // split, so that none is left without edges.
+    let on_tool_edge: BTreeSet<usize> = (0..table.events.len())
+        .filter(|&i| matches!(table.events[i].on[1], Carrier::OnEdge(..)))
+        .map(|i| table.group_of_event(i))
+        .collect();
+    let tool_needs = |g: usize| !ops.sheets[0] || on_tool_edge.contains(&g);
+    let group_vertex = [
+        group_vertices(world, table, 0, |_| true),
+        group_vertices(world, table, 1, tool_needs),
+    ];
     let group_at: [BTreeMap<VertexId, usize>; 2] =
         [0, 1].map(|s| group_vertex[s].iter().map(|(&g, &v)| (v, g)).collect());
     let pieces = split(world, table, &group_vertex);
@@ -48,14 +65,18 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped
         pairs: Vec::new(),
         root: ops.faces.iter().flatten().map(|&f| (f, f)).collect(),
         group_vertex,
+        lonely: BTreeSet::new(),
     };
     let mut imprints: [BTreeMap<FaceId, Vec<ImprintEdge>>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    // A sheet target keeps no face of its solid tool: the tool is not imprinted, and the pieces of the sheet have no
+    // counterparts on it (the point in body classifies them).
+    let sides = if ops.sheets[0] { 1 } else { 2 };
     for piece in table.pieces.iter().filter(|p| p.imprinted) {
         let ends = piece
             .ends
             .map(|(s, e)| (table.group_of_event(s), table.group_of_event(e)));
         let mut created = Vec::with_capacity(2);
-        for (side, imprint) in imprints.iter_mut().enumerate() {
+        for (side, imprint) in imprints.iter_mut().enumerate().take(sides) {
             let (start, end) = match ends {
                 Some((s, e)) => (
                     Some(stamped.group_vertex[side][&s]),
@@ -78,17 +99,25 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped
                 pcurve: piece.pcurves[side].clone(),
             });
         }
-        stamped.pairs.push(EdgePair {
-            edges: [created[0], created[1]],
-            opposite: false,
-            pcurves: Vec::new(),
-            tangential: piece.contact == Contact::Tangential,
-        });
+        if sides == 2 {
+            stamped.pairs.push(EdgePair {
+                edges: [created[0], created[1]],
+                opposite: false,
+                pcurves: Vec::new(),
+                tangential: piece.contact == Contact::Tangential,
+            });
+        } else {
+            stamped.lonely.insert(created[0]);
+        }
     }
     for s in &table.sections {
         let own = ops
             .side_of_edge(s.edge)
             .expect("a section lies on an edge of the operands");
+        if sides == 1 && (own == 0 || matches!(s.partner, SectionPartner::OnEdge { .. })) {
+            // Only an edge of the solid tool lying on the sheet imprints it, without a counterpart.
+            continue;
+        }
         let own_pieces = within(world, &pieces, s.edge, s.t0, s.t1);
         match &s.partner {
             SectionPartner::OnFace { face, pcurve } => {
@@ -121,12 +150,16 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped
                     if own == 1 {
                         edges.swap(0, 1);
                     }
-                    stamped.pairs.push(EdgePair {
-                        edges,
-                        opposite: false,
-                        pcurves: Vec::new(),
-                        tangential: false,
-                    });
+                    if sides == 2 {
+                        stamped.pairs.push(EdgePair {
+                            edges,
+                            opposite: false,
+                            pcurves: Vec::new(),
+                            tangential: false,
+                        });
+                    } else {
+                        stamped.lonely.insert(new);
+                    }
                 }
             }
             SectionPartner::OnEdge {
@@ -169,6 +202,13 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped
             }
         }
     }
+    if ops.sheets[1] {
+        for (&face, edges) in &imprints[0] {
+            if loose_end(world, face, edges) {
+                return Err(BooleanError::NotDividing(ops.bodies[ops.bodies.len() - 1]));
+            }
+        }
+    }
     for faces in imprints {
         for (face, edges) in faces {
             for piece in world.imprint_face(face, &edges) {
@@ -176,12 +216,35 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Stamped
             }
         }
     }
-    stamped
+    Ok(stamped)
+}
+
+/// True if a chain of the cut edges `edges` ends in the interior of `face`: at a vertex with one of them that lies on
+/// no loop of the face.
+fn loose_end(world: &World, face: FaceId, edges: &[ImprintEdge]) -> bool {
+    let on_loop: BTreeSet<VertexId> = world
+        .face(face)
+        .lanes()
+        .flat_map(|l| l.edge().vertices().map(|v| v.id()).collect::<Vec<_>>())
+        .collect();
+    let mut count: BTreeMap<VertexId, usize> = BTreeMap::new();
+    for e in edges {
+        let edge = world.edge(e.edge);
+        for v in [edge.start(), edge.end()].into_iter().flatten() {
+            *count.entry(v.id()).or_default() += 1;
+        }
+    }
+    count.iter().any(|(v, &n)| n == 1 && !on_loop.contains(v))
 }
 
 /// The vertex of every used group on `side`: the vertex of that side in the group, its tolerance grown to that of
-/// the group, or a new vertex at the position of the group with its tolerance.
-fn group_vertices(world: &mut World, table: &Table, side: usize) -> BTreeMap<usize, VertexId> {
+/// the group, or a new vertex at the position of the group with its tolerance where `needed` holds for the group.
+fn group_vertices(
+    world: &mut World,
+    table: &Table,
+    side: usize,
+    needed: impl Fn(usize) -> bool,
+) -> BTreeMap<usize, VertexId> {
     let mut vertices = BTreeMap::new();
     for (g, group) in table.groups.groups.iter().enumerate() {
         if !table.used[g] {
@@ -200,7 +263,8 @@ fn group_vertices(world: &mut World, table: &Table, side: usize) -> BTreeMap<usi
                 }
                 v
             }
-            None => world.add_vertex(group.position, Some(group.tol), None),
+            None if needed(g) => world.add_vertex(group.position, Some(group.tol), None),
+            None => continue,
         };
         vertices.insert(g, vertex);
     }

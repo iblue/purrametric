@@ -75,7 +75,7 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
             }
         }
         Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-        Curve::Intersection(_) | Curve::Surface(_) => return None,
+        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
     })
 }
 

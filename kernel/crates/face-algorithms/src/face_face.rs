@@ -10,11 +10,12 @@ use std::cell::Cell;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
-use crate::classify::classify;
+use crate::classify::{classify, classify_in};
+use crate::lanes::LaneIndex;
 use crate::{Containment, FaceIntersection, FacePiece};
 
 /// The largest tolerance of the edges of the face, at least the linear resolution.
@@ -91,31 +92,84 @@ pub(crate) fn intersect(
     })
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::coincidence`].
-pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<Option<Orientation>, IntersectionError> {
+/// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
+/// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
+/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways, and the samples of the
+/// smaller face land in the larger: those of a large face miss a small one lying on it, and classifying them in a
+/// face with many loops (a plate with thousands of holes) costs as many lanes each.
+pub(crate) fn coincidence(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    indices: [Option<&LaneIndex>; 2],
+) -> Result<Option<Orientation>, IntersectionError> {
     let tol = tolerance(a).max(tolerance(b));
-    let (uv_a, uv_b) = (a.uv_box(), b.uv_box());
+    let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
+    let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
+        ((b, indices[1]), (a, indices[0]))
+    } else {
+        ((a, indices[0]), (b, indices[1]))
+    };
+    for (from, onto) in [(small, large), (large, small)] {
+        match lying_on(from, onto, tol) {
+            Lying::Apart => return Ok(None),
+            Lying::On(p, q) => {
+                return Ok(Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
+                    Orientation::Same
+                } else {
+                    Orientation::Opposite
+                }));
+            }
+            Lying::NoCommonPoint => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,
+/// without computing them again).
+fn uv_box(face: FaceRef<'_>, index: Option<&LaneIndex>) -> Box2 {
+    match index {
+        Some(ix) if face.loops().next().is_some() => ix.range(),
+        _ => face.uv_box(),
+    }
+}
+
+/// How a face lies on another, measured from its samples: farther apart than the tolerance, within it with the first
+/// common point found (on both faces), or no sample inside both.
+enum Lying {
+    Apart,
+    On(Vec2, Vec2),
+    NoCommonPoint,
+}
+
+/// See [`coincidence`]: the largest distance of the surface of `from` from that of `onto` over the samples inside
+/// `from` whose projection lies inside `onto`; each face with its index, if any.
+fn lying_on(
+    (from, from_index): (FaceRef<'_>, Option<&LaneIndex>),
+    (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
+    tol: f64,
+) -> Lying {
+    let (uv_from, uv_onto) = (uv_box(from, from_index), uv_box(onto, onto_index));
     let first: Cell<Option<(Vec2, Vec2)>> = Cell::new(None);
     let common = |uv: Vec2| {
-        if classify(a, uv) != Containment::Inside {
+        if classify_in(from, uv, from_index) != Containment::Inside {
             return false;
         }
-        let (on_b, _) = b.surface().project(a.surface().eval(uv.x, uv.y), uv_b);
-        let inside = classify(b, on_b) == Containment::Inside;
+        let (on, _) = onto.surface().project(from.surface().eval(uv.x, uv.y), uv_onto);
+        let inside = classify_in(onto, on, onto_index) == Containment::Inside;
         if inside && first.get().is_none() {
-            first.set(Some((uv, on_b)));
+            first.set(Some((uv, on)));
         }
         inside
     };
-    if let DistanceCheck::Exceeds(..) = a.surface().max_distance(b.surface(), uv_a, uv_b, common, tol) {
-        return Ok(None);
+    if let DistanceCheck::Exceeds(..) = from
+        .surface()
+        .max_distance(onto.surface(), uv_from, uv_onto, common, tol)
+    {
+        return Lying::Apart;
     }
-    let Some((on_a, on_b)) = first.get() else {
-        return Ok(None);
-    };
-    Ok(Some(if a.normal(on_a).dot(b.normal(on_b)) > 0.0 {
-        Orientation::Same
-    } else {
-        Orientation::Opposite
-    }))
+    match first.get() {
+        Some((p, q)) => Lying::On(p, q),
+        None => Lying::NoCommonPoint,
+    }
 }

@@ -1,0 +1,84 @@
+{
+  "test": "boolean/oblique/boss-through-the-wedge",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "4b0231e4a9fa7e0b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 16,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 34956.18529759579,
+      "area": 7762.058133234134,
+      "centroid": [
+        -2.7931732618693683,
+        1.9895535930581292e-15,
+        12.109374191693167
+      ],
+      "min": [
+        -20.000000000000014,
+        -20.000000000000036,
+        -9.068883707497264
+      ],
+      "max": [
+        20.0,
+        20.0,
+        49.06888370749728
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 42655,
+        "LeafCopies": 4,
+        "NewtonSolves": 2408,
+        "NewtonSteps": 5434,
+        "NotConverged": 762,
+        "Projections": 941,
+        "QuadratureIntervals": 12,
+        "RootSteps": 160,
+        "SurfaceEvaluations": 3004
+      }
+    }
+  ]
+}

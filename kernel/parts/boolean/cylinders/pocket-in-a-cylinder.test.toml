@@ -1,0 +1,14 @@
+description = "A cylinder of radius 10 about x, 60 long, and a rectangle of 20 × 10 on Top extruded 20 up and 5 down, removed: a pocket whose sides cut the cylinder in lines and arcs."
+
+# Checked by hand: π · 10² · 60 − 20 · (∫ √(100 − y²) dy over [−5, 5] + 50) = 15936.3329666.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 15936.33296655772
+area = 5226.522661798268
+centroid = [6.585628608340156e-17, 1.975688582502047e-16, -0.4183312861658081]

@@ -44,8 +44,9 @@ pub enum LinkKind {
     Twin = 2,
 }
 
-/// What tells a member of a group from the others.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What tells a member of a group from the others. Ordered by evidence, rank and ambiguity, for finding the members
+/// of equal evidence; hashed for the index of a group.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     /// The evidence: neighbourhood, bounds or stored numbers.
     pub evidence: Evidence,
@@ -67,7 +68,8 @@ impl Key {
     /// empty or the kinds of evidence differ.
     ///
     /// # Cost
-    /// O(|A| · |B|) comparisons of roots, no allocation beyond the cached roots.
+    /// O((|A| + |B|) · log) comparisons of roots, sorted once per side ([`Key::elements`]): a region with thousands of
+    /// holes has as many bounds, and comparing every pair would take seconds. One list per side.
     pub fn similarity(&self, other: &Key) -> f64 {
         match (&self.evidence, &other.evidence) {
             (Evidence::Stored(a), Evidence::Stored(b)) => {
@@ -77,33 +79,70 @@ impl Key {
                     0.0
                 }
             }
-            (Evidence::Around(a), Evidence::Around(b)) => jaccard(a, b, |x, y| x.root() == y.root()),
-            (Evidence::Bounded(a), Evidence::Bounded(b)) => {
-                jaccard(a, b, |x, y| x.side == y.side && x.entity.root() == y.entity.root())
-            }
-            _ => 0.0,
+            (a, b) if std::mem::discriminant(a) != std::mem::discriminant(b) => 0.0,
+            _ => jaccard(&self.elements(), &other.elements()),
         }
+    }
+
+    /// The elements of the evidence as [`Key::similarity`] compares them, sorted and without duplicates: the roots of
+    /// the names of `Around`, the roots of the entities with their sides of `Bounded`; none for `Stored`, which
+    /// compares as a whole.
+    ///
+    /// # Cost
+    /// O(|evidence| · log) comparisons, almost all of hashes; one list.
+    pub(crate) fn elements(&self) -> Vec<Element> {
+        let mut out: Vec<Element> = match &self.evidence {
+            Evidence::Stored(_) => Vec::new(),
+            Evidence::Around(names) => names.iter().map(|n| element(n.root(), None)).collect(),
+            Evidence::Bounded(bounds) => bounds.iter().map(|b| element(b.entity.root(), Some(b.side))).collect(),
+        };
+        out.sort();
+        out.dedup();
+        out
     }
 }
 
-/// |A ∩ B| / |A ∪ B| with elements equal under `same`; each side is taken as a set (duplicates count once).
-fn jaccard<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> f64 {
-    let distinct = |s: &[T]| (0..s.len()).filter(|&i| !(0..i).any(|j| same(&s[j], &s[i]))).count();
-    let (na, nb) = (distinct(a), distinct(b));
-    let common = (0..a.len())
-        .filter(|&i| !(0..i).any(|j| same(&a[j], &a[i])))
-        .filter(|&i| b.iter().any(|y| same(&a[i], y)))
-        .count();
-    let union = na + nb - common;
+/// An element of the evidence of a key as similarity compares it: the root of a name, with the side for a bound; first
+/// a hash of both, by which lists of elements are sorted (on equal hashes by the structural order of the names), so
+/// that sorting and merging them compares numbers almost always. The order of the elements decides nothing: only
+/// which are common.
+pub(crate) type Element = (u64, Name, Option<RegionSide>);
+
+/// The element of a root and a side.
+fn element(root: Name, side: Option<RegionSide>) -> Element {
+    (root.hash() ^ side.map_or(0, |s| s as u64), root, side)
+}
+
+/// |A ∩ B| / |A ∪ B| of two lists of elements, each sorted and without duplicates; 0 if both are empty.
+///
+/// # Preconditions
+/// Both lists are sorted and free of duplicates ([`Key::elements`]).
+///
+/// # Cost
+/// O(|A| + |B|) comparisons, no allocation.
+pub(crate) fn jaccard(a: &[Element], b: &[Element]) -> f64 {
+    let (mut i, mut j, mut common) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                common += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let union = a.len() + b.len() - common;
     if union == 0 { 0.0 } else { common as f64 / union as f64 }
 }
 
-/// The evidence of a key.
+/// The evidence of a key. Ordered by variant, then contents, for the index of a group.
 ///
 /// Invariant: `Bounded` is sorted by entity (name order) then side, without duplicates; `Around` is sorted by name
 /// order, without duplicates, at most [`NAME_AROUND_LIMIT`] names. Established by [`Evidence::bounded`] and
 /// [`Evidence::around`]; whoever builds a variant directly keeps it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Evidence {
     /// Stored numbers: a piece in a sketch, an instance of a pattern, an index in a file.
     Stored(Vec<u32>),
@@ -141,8 +180,8 @@ impl Evidence {
     }
 }
 
-/// A bounding entity of a region with the side the region lies on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A bounding entity of a region with the side the region lies on. Ordered by entity, then side.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Bound {
     /// The entity of the sketch.
     pub entity: Name,

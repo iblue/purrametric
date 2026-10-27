@@ -1,0 +1,14 @@
+description = "The cylinder of radius 6 of smaller-across-added removed: a hole across the cylinder of radius 10."
+
+# Checked by hand: π · 10² · 40 − 2154.9626202 = 10411.4079941 (see smaller-across-added); a hole through, genus 1.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 10411.40799432615
+area = 3584.1919143852965
+centroid = [4.56421011825036e-11, -4.698512406810519e-11, 3.821137437676912e-11]

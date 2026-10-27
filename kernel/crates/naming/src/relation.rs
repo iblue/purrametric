@@ -376,10 +376,7 @@ mod tests {
                 Vec3::new(10.0 * i as f64 + 1.0, 1.0, 1.0),
             )
         });
-        Arc::new(SplitGroup {
-            keys: keys.collect(),
-            boxes: boxes.collect(),
-        })
+        Arc::new(SplitGroup::new(keys.collect(), boxes.collect()))
     }
 
     fn piece(base: &Name, by: u32, rank: u32, group: &Arc<SplitGroup>) -> Name {
@@ -461,10 +458,10 @@ mod tests {
             rank: NO_RANK,
             ambiguous: false,
         };
-        let g = Arc::new(SplitGroup {
-            keys: vec![around(&x), around(&y)],
-            boxes: vec![Box3::from_point(Vec3::ZERO); 2],
-        });
+        let g = Arc::new(SplitGroup::new(
+            vec![around(&x), around(&y)],
+            vec![Box3::from_point(Vec3::ZERO); 2],
+        ));
         let link = |n: &Name| Link {
             kind: LinkKind::Piece,
             feature: feature(5),
@@ -567,14 +564,13 @@ mod tests {
     fn twins_with_moved_boxes_are_matched() {
         let base = face(Token::Blend);
         let then = group(2);
-        let moved = Arc::new(SplitGroup {
-            keys: then.keys.clone(),
-            boxes: then
-                .boxes
+        let moved = Arc::new(SplitGroup::new(
+            then.keys().to_vec(),
+            then.boxes()
                 .iter()
                 .map(|b| Box3::new(b.min + Vec3::X, b.max + Vec3::X))
                 .collect(),
-        });
+        ));
         let r = twin(&base, 3, FIRST_NUMBER, &then).relate(&twin(&base, 3, FIRST_NUMBER, &moved), &Nowhere);
         assert_eq!(
             r,

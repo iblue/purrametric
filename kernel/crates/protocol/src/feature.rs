@@ -32,6 +32,11 @@ pub enum FeatureSpec {
         /// What happens to the extruded bodies.
         operation: ExtrudeOperation,
     },
+    /// Bodies united, subtracted or intersected.
+    Boolean {
+        /// What happens to which bodies.
+        operation: BooleanOperation,
+    },
     /// Rounded edges.
     Fillet {
         /// The sets of edges with their radius; at least one.
@@ -132,6 +137,32 @@ pub enum ExtrudeOperation {
     Intersect {
         /// The bodies.
         scope: Vec<NameId>,
+    },
+}
+
+/// What a boolean feature does with which bodies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum BooleanOperation {
+    /// All bodies united; at least two.
+    Unite {
+        /// The bodies.
+        bodies: Vec<NameId>,
+    },
+    /// The tools subtracted from every target.
+    Subtract {
+        /// The bodies material is removed from.
+        targets: Vec<NameId>,
+        /// The bodies removed from every target.
+        tools: Vec<NameId>,
+        /// The tools stay as bodies.
+        keep_tools: bool,
+    },
+    /// What lies in all bodies; at least two.
+    Intersect {
+        /// The bodies.
+        bodies: Vec<NameId>,
     },
 }
 

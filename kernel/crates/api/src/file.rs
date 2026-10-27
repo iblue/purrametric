@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    BasePlane, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, Part, SketchFeature,
-    SketchPlacement,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation,
+    Feature, Part, SketchFeature, SketchPlacement,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -205,6 +205,33 @@ enum FeatureFile {
         extent: ExtentFile,
         flip: bool,
         operation: OperationFile,
+    },
+    Boolean {
+        name: NameIndex,
+        suppressed: bool,
+        spec: BooleanFile,
+    },
+}
+
+/// What a boolean feature does with which bodies.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum BooleanFile {
+    Unite {
+        bodies: Vec<ReferenceFile>,
+    },
+    Subtract {
+        targets: Vec<ReferenceFile>,
+        tools: Vec<ReferenceFile>,
+        keep_tools: bool,
+    },
+    Intersect {
+        bodies: Vec<ReferenceFile>,
     },
 }
 
@@ -700,9 +727,9 @@ impl NameWriter {
             return i;
         }
         let file = GroupFile {
-            keys: group.keys.iter().map(|k| self.key(k)).collect(),
+            keys: group.keys().iter().map(|k| self.key(k)).collect(),
             boxes: group
-                .boxes
+                .boxes()
                 .iter()
                 .map(|b| (!b.is_empty()).then(|| [b.min.into(), b.max.into()]))
                 .collect(),
@@ -766,6 +793,27 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                         ExtrudeOperation::Intersect(refs) => OperationFile::Intersect(scope(refs)),
                     }
                 },
+            }
+        }
+        Feature::Boolean(f) => {
+            let mut list = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect::<Vec<_>>();
+            let spec = match f.spec() {
+                BooleanSpec::Unite(bodies) => BooleanFile::Unite { bodies: list(bodies) },
+                BooleanSpec::Subtract {
+                    targets,
+                    tools,
+                    keep_tools,
+                } => BooleanFile::Subtract {
+                    targets: list(targets),
+                    tools: list(tools),
+                    keep_tools: *keep_tools,
+                },
+                BooleanSpec::Intersect(bodies) => BooleanFile::Intersect { bodies: list(bodies) },
+            };
+            FeatureFile::Boolean {
+                name: table.name(f.header().name()),
+                suppressed: f.header().is_suppressed(),
+                spec,
             }
         }
     }
@@ -1191,7 +1239,7 @@ impl NameReader<'_> {
                 }
             });
         }
-        let group = Arc::new(SplitGroup { keys, boxes });
+        let group = Arc::new(SplitGroup::new(keys, boxes));
         self.built_groups[i] = Some(group.clone());
         Ok(group)
     }
@@ -1274,8 +1322,28 @@ impl NameReader<'_> {
                 };
                 Feature::Extrude(ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, operation))
             }
+            FeatureFile::Boolean { name, spec, .. } => {
+                let list =
+                    |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
+                let spec = match spec {
+                    BooleanFile::Unite { bodies } => BooleanSpec::Unite(list(bodies)?),
+                    BooleanFile::Subtract {
+                        targets,
+                        tools,
+                        keep_tools,
+                    } => BooleanSpec::Subtract {
+                        targets: list(targets)?,
+                        tools: list(tools)?,
+                        keep_tools: *keep_tools,
+                    },
+                    BooleanFile::Intersect { bodies } => BooleanSpec::Intersect(list(bodies)?),
+                };
+                Feature::Boolean(BooleanFeature::new(self.at(*name)?, spec))
+            }
         };
-        let (FeatureFile::Sketch { suppressed, .. } | FeatureFile::Extrude { suppressed, .. }) = feature;
+        let (FeatureFile::Sketch { suppressed, .. }
+        | FeatureFile::Extrude { suppressed, .. }
+        | FeatureFile::Boolean { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)
     }

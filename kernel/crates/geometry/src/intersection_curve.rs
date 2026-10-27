@@ -40,14 +40,15 @@
 //! - Zones where the surfaces touch near an end of a branch are not part of the definition: they join with the
 //!   crossings of branches, which the intersection of surfaces does not resolve yet.
 
+use std::cell::Cell;
 use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Newton, SolveError,
-    TARGET_DIVISOR, Transform, Vec2, Vec3, sin,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Newton,
+    PARAMETER_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, sin,
 };
 
 use crate::curve::Curve;
@@ -57,7 +58,7 @@ use crate::ellipse::quadrature_length;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::{End, FIT_ACCURACY, Joint, fit, joint_at};
 use crate::normal_cone::NormalCone;
-use crate::nurbs::Spline;
+use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
 use crate::periodic::unroll;
 use crate::surface::Surface;
@@ -92,6 +93,10 @@ const RETURN_DISTANCE_STEPS: f64 = 2.0;
 /// accurate enough; two above the spacing of `f64` numbers at the edge of the model space (about 10⁻¹⁰ mm), so that
 /// Newton reaches it.
 pub const CORRECTOR_TARGET: f64 = FIT_ACCURACY / TARGET_DIVISOR;
+
+/// The residual a solved point reaches at least, in units of the spacing of `f64` numbers at the size of its
+/// coordinates: the sums of the residual round each by about one unit in the last place, and a few of them add up.
+const CORRECTOR_ROUNDING: f64 = 16.0;
 
 /// One of the two surfaces of an intersection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,6 +137,22 @@ impl Direction {
         match self {
             Direction::Ahead => 1.0,
             Direction::Behind => -1.0,
+        }
+    }
+
+    /// The other direction.
+    fn opposite(self) -> Direction {
+        match self {
+            Direction::Ahead => Direction::Behind,
+            Direction::Behind => Direction::Ahead,
+        }
+    }
+
+    /// The index of the end of a branch in this direction: 0 behind (the start of its range), 1 ahead.
+    fn index(self) -> usize {
+        match self {
+            Direction::Behind => 0,
+            Direction::Ahead => 1,
         }
     }
 }
@@ -215,6 +236,30 @@ impl GuideNode {
             position: self.position,
             uv_a: self.uv_a,
             uv_b: self.uv_b,
+        }
+    }
+
+    /// The node at a pole of the surface of `side`, where its parameter `axis` is at its bound, reached by a step from
+    /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
+    /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
+    /// (its parameter moved by its rate over the step); the corrector had chosen any value.
+    fn at_pole(self, previous: &GuideNode, side: Side, axis: usize) -> GuideNode {
+        let free = 1 - axis;
+        let rate = previous.rate(side).component(free);
+        let value = previous.point().uv(side).component(free) + rate * (self.t - previous.t);
+        let uv = self.point().uv(side).with_component(free, value);
+        let rate = self.rate(side).with_component(free, rate);
+        let (uv_a, uv_b, rate_a, rate_b) = match side {
+            Side::A => (uv, self.uv_b, rate, self.rate_b),
+            Side::B => (self.uv_a, uv, self.rate_a, rate),
+        };
+        GuideNode {
+            uv_a,
+            uv_b,
+            rate_a,
+            rate_b,
+            curvature: previous.curvature,
+            ..self
         }
     }
 
@@ -330,6 +375,66 @@ impl SurfacePair {
         self.surface(side).domain(Box2::unbounded()).range
     }
 
+    /// `uv` on the surface of `side`, with the parameter that does not determine the point taken from `guide` where
+    /// `uv` lies at a pole (within the parameter resolution of a bound with the reason [`DomainLimit::Pole`]): there
+    /// the corrector returns any value, the curve in the parameter plane needs the limit along the branch.
+    fn off_pole(&self, side: Side, uv: Vec2, guide: Vec2) -> Vec2 {
+        let domain = self.surface(side).domain(Box2::unbounded());
+        let r = domain.range;
+        for s in SurfaceSide::ALL {
+            if domain.limit(s) != Some(DomainLimit::Pole) {
+                continue;
+            }
+            let (axis, bound) = match s {
+                SurfaceSide::UMin => (0, r.min.x),
+                SurfaceSide::UMax => (0, r.max.x),
+                SurfaceSide::VMin => (1, r.min.y),
+                SurfaceSide::VMax => (1, r.max.y),
+            };
+            if (uv.component(axis) - bound).abs() <= PARAMETER_RESOLUTION {
+                let free = 1 - axis;
+                return uv.with_component(free, guide.component(free));
+            }
+        }
+        uv
+    }
+
+    /// (u, v) of the foot of `q` on the surface of `side` near `near`: in closed form on an analytic surface (unrolled
+    /// next to `near`), otherwise Newton on the gradient of ½ · |s(u, v) − q|² from `near`, to [`CORRECTOR_TARGET`]
+    /// along the surface.
+    ///
+    /// # Errors
+    /// [`SolveError`] if Newton does not converge.
+    pub fn foot(&self, side: Side, q: Vec3, near: Vec2) -> Result<Vec2, SolveError> {
+        let s = self.surface(side);
+        if let Some(uv) = s.uv_of(q, near) {
+            return Ok(uv);
+        }
+        let r = self.range(side);
+        let start = s.derivatives(near.x, near.y, 1);
+        let target = CORRECTOR_TARGET * start.at(1, 0).length().max(start.at(0, 1).length());
+        let x = Newton::solve(
+            |x: &[f64; 2]| {
+                let d = s.derivatives(x[0], x[1], 2);
+                let off = d.at(0, 0) - q;
+                let (su, sv) = (d.at(1, 0), d.at(0, 1));
+                let cross = su.dot(sv) + off.dot(d.at(1, 1));
+                (
+                    [off.dot(su), off.dot(sv)],
+                    [
+                        [su.dot(su) + off.dot(d.at(2, 0)), cross],
+                        [cross, sv.dot(sv) + off.dot(d.at(0, 2))],
+                    ],
+                )
+            },
+            [near.x.clamp(r.min.x, r.max.x), near.y.clamp(r.min.y, r.max.y)],
+            [r.min.x, r.min.y],
+            [r.max.x, r.max.y],
+            target,
+        )?;
+        Ok(Vec2::new(x[0], x[1]))
+    }
+
     /// The corrector: pulls `near` onto both surfaces in the plane through `near` perpendicular to `tangent`, from
     /// the start values `uv_a` and `uv_b`.
     ///
@@ -378,9 +483,26 @@ impl SurfacePair {
         }
     }
 
+    /// The target of the corrector from `start`: [`CORRECTOR_TARGET`] times the sine of the angle between the normals
+    /// of both surfaces there, at least the rounding at the size of the coordinates ([`CORRECTOR_ROUNDING`]).
+    ///
+    /// Deviation: the documentation sets the target to [`CORRECTOR_TARGET`]. But a point within r of both surfaces
+    /// lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small angle
+    /// (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points would
+    /// scatter across the branch by far more than the accuracy of the fit, which then cannot converge. Scaled, the
+    /// points are as accurate along the branch as across it.
+    fn target(&self, start: GuidePoint) -> f64 {
+        let na = self.a.normal(start.uv_a.x, start.uv_a.y);
+        let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
+        let sine = na.cross(nb).length().min(1.0);
+        let rounding = CORRECTOR_ROUNDING * f64::EPSILON * (1.0 + start.position.max_norm());
+        (CORRECTOR_TARGET * sine).max(rounding)
+    }
+
     /// The corrector with four unknowns (u_a, v_a, u_b, v_b): a(u_a, v_a) − b(u_b, v_b) = 0 and the condition. The
     /// point is that on a.
     fn full(&self, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
+        let target = self.target(start);
         let (ra, rb) = (self.range(Side::A), self.range(Side::B));
         let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
@@ -415,7 +537,7 @@ impl SurfacePair {
             x0,
             lower,
             upper,
-            CORRECTOR_TARGET,
+            target,
         )?;
         Ok(GuidePoint {
             position: self.a.eval(x[0], x[1]),
@@ -428,6 +550,7 @@ impl SurfacePair {
     /// distance of the implicit surface, and the condition. The point is that on s; (u, v) on the implicit surface
     /// its inverse, unrolled to the start.
     fn reduced(&self, implicit: Side, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
+        let target = self.target(start);
         let distance = self
             .surface(implicit)
             .implicit()
@@ -457,7 +580,7 @@ impl SurfacePair {
             x0,
             lower,
             upper,
-            CORRECTOR_TARGET,
+            target,
         )?;
         let position = s.eval(x[0], x[1]);
         let point = GuidePoint {
@@ -658,7 +781,7 @@ impl SurfacePair {
                             .domain(Box2::unbounded())
                             .limit(s)
                             .expect("a finite bound of the range of a surface has a reason");
-                        (along > 0.0 && near).then_some((q, Some(limit)))
+                        (along > 0.0 && near).then_some((q, Some((limit, side, axis))))
                     })
                 }
                 None => self
@@ -682,7 +805,10 @@ impl SurfacePair {
                     ..n
                 };
                 return match limit {
-                    Some(limit) => Step::Bound(n, limit),
+                    Some((DomainLimit::Pole, side, axis)) => {
+                        Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole)
+                    }
+                    Some((limit, ..)) => Step::Bound(n, limit),
                     None => Step::Node(n),
                 };
             }
@@ -784,6 +910,23 @@ impl GuideChunk {
     }
 }
 
+/// The zone of touch at a singular end of a branch: how far from its end only the foot of the guide counts as the
+/// exact point, and where the branch ends.
+///
+/// Deviation: the documentation gives a zone only its length, and the last node of the guide is the critical point
+/// of the distance of both surfaces near the last node tracing reached. Where two branches cross, every point of the
+/// intersection is such a critical point, and the four branches would end apart, as far as tracing came before the
+/// corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common vertex.
+/// The creator therefore fixes the point of the crossing as the end of every branch there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchZone {
+    /// The length in t from the end of the guide.
+    pub length: f64,
+    /// The point at which the guide ends, if the creator fixed it: the last node, with the tangent and the curvature
+    /// of the node before it. Empty: the guide ends where tracing ran into the singular point.
+    pub end: Option<GuidePoint>,
+}
+
 /// The period of a closed branch and how far (u, v) wind on each surface over it.
 #[derive(Clone, Copy, Debug)]
 struct Closure {
@@ -802,32 +945,36 @@ struct TracedBranch {
     pair: SurfacePair,
     seed: GuideNode,
     closed: bool,
+    /// Per end of the branch (behind, ahead): the length in t of the zone at a singular end in which the surfaces
+    /// only touch within the tolerance; empty where they cut across up to the end.
+    zones: [Option<TouchZone>; 2],
     ahead: ChainCache<GuideChunk>,
     behind: ChainCache<GuideChunk>,
     fit_ahead: ChainCache<FitChunk>,
     fit_behind: ChainCache<FitChunk>,
     closure: Cache<Closure>,
+    zone_ranges: Cache<[Option<(f64, f64)>; 2]>,
 }
 
 /// A chunk of the fit: the spline over the range of chunk `index` of the guide and its measured deviation.
 #[derive(Debug)]
 struct FitChunk {
     index: usize,
-    spline: Spline<Joint>,
+    spline: Nurbs<Joint>,
     error: f64,
 }
 
 impl PartialEq for TracedBranch {
     /// Equal definitions: the caches follow from them.
     fn eq(&self, other: &TracedBranch) -> bool {
-        self.pair == other.pair && self.seed == other.seed && self.closed == other.closed
+        self.pair == other.pair && self.seed == other.seed && self.closed == other.closed && self.zones == other.zones
     }
 }
 
 /// A piece of the fit within a range of the curve: the spline of a chunk over [lo, hi] in its own parameter, which
 /// is the parameter of the curve minus `offset`; on a closed branch `turns` periods on.
 struct Piece<'b> {
-    spline: &'b Spline<Joint>,
+    spline: &'b Nurbs<Joint>,
     error: f64,
     lo: f64,
     hi: f64,
@@ -836,6 +983,32 @@ struct Piece<'b> {
 }
 
 impl TracedBranch {
+    /// Ends the nodes of the last chunk in `direction` (`sign`) at `end`, the point fixed for its zone of touch: the
+    /// nodes it does not lie ahead of give way, except the first of the chunk, which it shares with the chunk before;
+    /// the end gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that node.
+    fn end_at(&self, nodes: &mut Vec<GuideNode>, end: GuidePoint, sign: f64) {
+        while nodes.len() > 1 {
+            let last = nodes[nodes.len() - 1];
+            if (end.position - last.position).dot(last.tangent) * sign > 0.0 {
+                break;
+            }
+            nodes.pop();
+        }
+        let last = *nodes.last().expect("a chunk has a node");
+        let at = self.pair.unrolled(end, &last.point());
+        let length = at.position.dist(last.position);
+        if length == 0.0 {
+            return;
+        }
+        nodes.push(GuideNode {
+            t: last.t + sign * length,
+            position: at.position,
+            uv_a: at.uv_a,
+            uv_b: at.uv_b,
+            ..last
+        });
+    }
+
     /// Chunk `k` of the guide in `direction`, traced if it is not yet. Empty beyond the end of the branch.
     fn chunk(&self, direction: Direction, k: usize) -> Option<&GuideChunk> {
         let chain = match direction {
@@ -870,6 +1043,9 @@ impl TracedBranch {
                 }
                 Step::Singular(next) => {
                     nodes.extend(next);
+                    if let Some(end) = self.zones[direction.index()].and_then(|z| z.end) {
+                        self.end_at(&mut nodes, end, sign);
+                    }
                     limit = Some(DomainLimit::Singular);
                     break;
                 }
@@ -972,23 +1148,109 @@ impl TracedBranch {
         (point, tangent)
     }
 
-    /// The exact point at t between two of `nodes`: the point of the guide pulled onto both surfaces in the plane
-    /// perpendicular to the tangent of the guide.
-    fn exact_on(&self, nodes: &[GuideNode], t: f64) -> Result<GuidePoint, SolveError> {
-        let (near, tangent) = TracedBranch::guide_at(nodes, t);
-        self.pair.correct(near.position, tangent, near.uv_a, near.uv_b)
+    /// The direction from the seed in which t lies on an open branch: ahead for t > 0, behind for t < 0; the seed
+    /// itself ahead, unless the branch ends there ahead (it starts at a singular point).
+    fn direction_of(&self, t: f64) -> Direction {
+        let ahead = t > 0.0 || (t == 0.0 && self.chunk(Direction::Ahead, 0).is_some_and(|c| c.nodes.len() >= 2));
+        if ahead { Direction::Ahead } else { Direction::Behind }
     }
 
-    /// The deviation of a fitted point from the exact one: the largest distance of the curve, a ∘ pcurve_a and b ∘
-    /// pcurve_b from the exact point.
+    /// True if t lies in a zone of touch, see [`TracedBranch::zone_ranges`].
+    fn in_zone(&self, t: f64) -> bool {
+        self.zone_ranges().iter().flatten().any(|&(lo, hi)| lo <= t && t <= hi)
+    }
+
+    /// The ranges in t of the zones of touch (behind, ahead): from the end of the guide to its first node at least
+    /// the length of the zone away, towards the other end (the other end itself if there is none). Ending at a node,
+    /// the exact points are continuous where the zone begins: the foot of the guide there is its node, which the
+    /// corrector gave; with a zone of the plain length the foot and the corrector would differ by as much as the
+    /// intersection is undefined across the branch (up to the tolerance over the angle of the surfaces), and the fit
+    /// could not converge across that jump.
+    fn zone_ranges(&self) -> [Option<(f64, f64)>; 2] {
+        *self.zone_ranges.get_or_build(|| {
+            [Direction::Behind, Direction::Ahead].map(|direction| {
+                let zone = self.zones[direction.index()]?.length;
+                let nodes = self.nodes_from_end(direction);
+                let end = nodes[0];
+                let border = nodes
+                    .iter()
+                    .copied()
+                    .find(|t| (t - end).abs() >= zone)
+                    .unwrap_or(nodes[nodes.len() - 1]);
+                Some((end.min(border), end.max(border)))
+            })
+        })
+    }
+
+    /// t of the nodes of the guide of an open branch from its end in `direction` to its other end.
+    ///
+    /// # Cost
+    /// One pass over the guide, which it traces as far as it is not yet.
+    fn nodes_from_end(&self, direction: Direction) -> Vec<f64> {
+        let mut out = Vec::new();
+        for first in [direction, direction.opposite()] {
+            let mut chain = Vec::new();
+            for k in 0.. {
+                let Some(chunk) = self.chunk(first, k) else {
+                    break;
+                };
+                chain.extend(chunk.nodes.iter().map(|n| n.t));
+                if chunk.limit.is_some() {
+                    break;
+                }
+            }
+            if first == direction {
+                out.extend(chain.into_iter().rev());
+            } else {
+                // The seed is the first node of both chains.
+                out.extend(chain.into_iter().skip(1));
+            }
+        }
+        out
+    }
+
+    /// The exact point at t within `chunk`: the point of the guide pulled onto both surfaces in the plane
+    /// perpendicular to the tangent of the guide; in a zone of touch the foot of the guide on a and the foot of that
+    /// on b. At a pole the parameter that does not determine the point is that of the guide, the limit along the
+    /// branch (see [`SurfacePair::off_pole`]).
+    ///
+    /// Deviation: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
+    /// unrolled next to its interpolated (u, v), not that interpolation itself. The interpolation of (u, v) is cubic,
+    /// that of the position quintic; where a step is long (a branch running straight off, e.g. a parabola on a cone)
+    /// and the branches lie close in (u, v), the cubic one can start the corrector on the other branch, and the exact
+    /// points jump.
+    fn exact_on(&self, chunk: &GuideChunk, t: f64) -> Result<GuidePoint, SolveError> {
+        let (near, tangent) = TracedBranch::guide_at(&chunk.nodes, t);
+        if self.in_zone(t) {
+            // In the zone of touch: the foot of the guide on a, and its foot on b.
+            let uv_a = self.pair.foot(Side::A, near.position, near.uv_a)?;
+            let position = self.pair.a.eval(uv_a.x, uv_a.y);
+            let uv_b = self.pair.foot(Side::B, position, near.uv_b)?;
+            return Ok(GuidePoint { position, uv_a, uv_b });
+        }
+        let inverse = |s: &Surface, uv: Vec2| s.uv_of(near.position, uv).unwrap_or(uv);
+        let (uv_a, uv_b) = (inverse(&self.pair.a, near.uv_a), inverse(&self.pair.b, near.uv_b));
+        let exact = self.pair.correct(near.position, tangent, uv_a, uv_b)?;
+        Ok(GuidePoint {
+            uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
+            uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
+            ..exact
+        })
+    }
+
+    /// The deviation of a fitted point from the exact one, by which the fit converges: the largest distance of the
+    /// curve and of a ∘ pcurve_a from the exact point, and of b ∘ pcurve_b from the exact point on b. Outside a zone
+    /// of touch the exact points on a and b are the same within the corrector; within it they lie up to the tolerance
+    /// apart, which the fit cannot and need not reach, see [`TracedBranch::build_fit`].
     fn deviation(&self, fitted: Joint, exact: Joint) -> f64 {
         let on_a = self.pair.a.eval(fitted.a.x, fitted.a.y);
         let on_b = self.pair.b.eval(fitted.b.x, fitted.b.y);
+        let exact_b = self.pair.b.eval(exact.b.x, exact.b.y);
         fitted
             .xyz
             .dist(exact.xyz)
             .max(on_a.dist(exact.xyz))
-            .max(on_b.dist(exact.xyz))
+            .max(on_b.dist(exact_b))
     }
 
     /// Chunk `k` of the fit in `direction`, built if it is not yet; empty beyond the end of the branch or where the
@@ -1007,14 +1269,14 @@ impl TracedBranch {
 
     /// The fit of chunk `k` from its predecessor, see the module of the fit: ahead the first chunk is free at its
     /// start and every further one joins its predecessor; behind every chunk joins at its end (towards the seed) the
-    /// chunk before it, the first the first chunk ahead; the chunk that closes a closed branch joins the start of the
+    /// chunk before it, the first the first chunk ahead if the branch goes on ahead of its seed; the chunk that closes a closed branch joins the start of the
     /// first chunk, one period on.
     fn build_fit(
         &self,
         direction: Direction,
         k: usize,
-        previous: Option<&Spline<Joint>>,
-    ) -> Option<(Spline<Joint>, f64)> {
+        previous: Option<&Nurbs<Joint>>,
+    ) -> Option<(Nurbs<Joint>, f64)> {
         let chunk = self.chunk(direction, k)?;
         if chunk.nodes.len() < 2 {
             return None;
@@ -1048,28 +1310,37 @@ impl TracedBranch {
             Direction::Behind => {
                 breaks.reverse();
                 let next = match previous {
-                    None => &self.fitted(Direction::Ahead, 0)?.spline,
-                    Some(p) => p,
+                    // A branch that ends at its seed ahead (it starts at a singular point) has no fit there to join.
+                    None if self.chunk(Direction::Ahead, 0)?.nodes.len() < 2 => None,
+                    None => Some(&self.fitted(Direction::Ahead, 0)?.spline),
+                    Some(p) => Some(p),
                 };
-                (End::Free, End::Joined(joint_at(next, next.knots().range().0)))
+                let end = next.map_or(End::Free, |n| End::Joined(joint_at(n, n.knots().range().0)));
+                (End::Free, end)
             }
         };
-        let nodes = &chunk.nodes;
+        // The largest distance of the exact points on a and b, which the error adds: within a zone of touch up to the
+        // tolerance.
+        let gap = Cell::new(0.0_f64);
         let fitted = fit(
             breaks,
             start,
             end,
             |t| {
-                self.exact_on(nodes, t).map(|p| Joint {
-                    xyz: p.position,
-                    a: p.uv_a,
-                    b: p.uv_b,
+                self.exact_on(chunk, t).map(|p| {
+                    let on_b = self.pair.b.eval(p.uv_b.x, p.uv_b.y);
+                    gap.set(gap.get().max(on_b.dist(p.position)));
+                    Joint {
+                        xyz: p.position,
+                        a: p.uv_a,
+                        b: p.uv_b,
+                    }
                 })
             },
             |_, f, e| self.deviation(f, e),
         )
         .ok()?;
-        Some((fitted.spline, fitted.error))
+        Some((fitted.spline, fitted.error + gap.get()))
     }
 
     /// The period of a closed branch and the winding of (u, v) over it.
@@ -1183,10 +1454,8 @@ impl TracedBranch {
             let p = self.closure().period;
             let turns = (t / p).floor();
             (Direction::Ahead, (t - turns * p).clamp(0.0, p), turns)
-        } else if t >= 0.0 {
-            (Direction::Ahead, t, 0.0)
         } else {
-            (Direction::Behind, t, 0.0)
+            (self.direction_of(t), t, 0.0)
         };
         for k in 0.. {
             let chunk = self
@@ -1252,6 +1521,11 @@ impl IntersectionCurve {
         let seed = pair
             .node(seed, 0.0)
             .unwrap_or_else(|| panic!("the surfaces of an intersection curve cut across at its seed {seed:?}"));
+        IntersectionCurve::defined(pair, seed, closed, [None, None])
+    }
+
+    /// The curve of the definition, unplaced.
+    fn defined(pair: SurfacePair, seed: GuideNode, closed: bool, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
         let (a, b) = (pair.a.clone(), pair.b.clone());
         IntersectionCurve {
             a,
@@ -1260,15 +1534,40 @@ impl IntersectionCurve {
                 pair,
                 seed,
                 closed,
+                zones,
                 ahead: ChainCache::new(),
                 behind: ChainCache::new(),
                 fit_ahead: ChainCache::new(),
                 fit_behind: ChainCache::new(),
                 closure: Cache::new(),
+                zone_ranges: Cache::new(),
             }),
             swapped: false,
             placement: Transform::IDENTITY,
         }
+    }
+
+    /// The same branch with zones of touch at its singular ends (behind, ahead), see [`TouchZone`]: the length in t
+    /// from the end of the guide in which the surfaces only touch within the tolerance (where two branches cross, the
+    /// root of the tolerance over the rate at which their normals turn apart), and the point where the branch ends.
+    /// There the exact point is the foot of the guide on a, because the intersection is not defined more precisely
+    /// than the tolerance; the corrector would be badly conditioned. Its creator knows the zones only after it has
+    /// classified the singular points, and builds the curve again with them; the guide is the same up to its end.
+    ///
+    /// # Preconditions
+    /// The branch is open, unplaced and not swapped; a zone only at an end where it runs into a singular point, its
+    /// end (if fixed) within the zone of that end and on both surfaces within the tolerance.
+    pub fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
+        assert!(
+            !self.branch.closed && !self.swapped && self.placement == Transform::IDENTITY,
+            "zones of touch belong to an open branch as it was traced"
+        );
+        IntersectionCurve::defined(self.branch.pair.clone(), self.branch.seed, false, zones)
+    }
+
+    /// The zones of touch at the ends (behind, ahead), see [`IntersectionCurve::with_touch_zones`].
+    pub fn touch_zones(&self) -> [Option<TouchZone>; 2] {
+        self.branch.zones
     }
 
     /// The first surface, in the space of the curve.
@@ -1324,10 +1623,8 @@ impl IntersectionCurve {
         let (direction, local) = if branch.closed {
             let p = branch.closure().period;
             (Direction::Ahead, t - p * (t / p).floor())
-        } else if t >= 0.0 {
-            (Direction::Ahead, t)
         } else {
-            (Direction::Behind, t)
+            (branch.direction_of(t), t)
         };
         let sign = direction.sign();
         for k in 0.. {
@@ -1336,7 +1633,7 @@ impl IntersectionCurve {
                 .unwrap_or_else(|| panic!("t = {t} lies beyond the reach of the intersection curve"));
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
             if sign * (end - local) >= 0.0 {
-                let point = branch.exact_on(&chunk.nodes, local)?;
+                let point = branch.exact_on(chunk, local)?;
                 return Ok(self.winded(point, t - local).placed(&self.placement, self.swapped));
             }
         }
@@ -1562,6 +1859,18 @@ impl BitHash for IntersectionCurve {
         seed.uv_a.bit_hash(state);
         seed.uv_b.bit_hash(state);
         branch.closed.bit_hash(state);
+        for zone in branch.zones {
+            zone.is_some().bit_hash(state);
+            if let Some(z) = zone {
+                z.length.bit_hash(state);
+                z.end.is_some().bit_hash(state);
+                if let Some(end) = z.end {
+                    end.position.bit_hash(state);
+                    end.uv_a.bit_hash(state);
+                    end.uv_b.bit_hash(state);
+                }
+            }
+        }
         let implicit: Option<u32> = branch.pair.implicit.map(|s| match s {
             Side::A => 0,
             Side::B => 1,
@@ -1636,6 +1945,11 @@ impl PCurveEval for IntersectionPCurve {
         self.curve
             .period()
             .filter(|_| self.curve.winding(self.side) == Vec2::ZERO)
+    }
+
+    /// The period of a closed branch, also where (u, v) wind over it.
+    fn repeat(&self) -> Option<f64> {
+        self.curve.period()
     }
 
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {

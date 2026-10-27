@@ -97,6 +97,8 @@ pub enum CurveKind {
     Circle,
     /// An ellipse, or an arc of it.
     Ellipse,
+    /// A NURBS curve, or a piece of it.
+    Nurbs,
     /// A piece of the intersection curve of two surfaces.
     Intersection,
     /// A curve on a surface, given by a curve in its parameter plane.

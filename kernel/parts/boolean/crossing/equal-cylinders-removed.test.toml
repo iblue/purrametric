@@ -1,0 +1,18 @@
+description = "The cylinder about x of equal-cylinders-added removed from the one about z: what remains falls into a top and a bottom part that touch only at the two junctions (0, ±10, 0), which is not a manifold."
+
+# Expected to fail: the parts above and below the cylinder about x touch only at the junctions.
+
+[fails]
+feature = "Extrude 2"
+error = "Operation.Boolean.NotManifold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 12566.37061435918
+area = 3141.592653589789
+centroid = [-4.969616689786742e-16, 4.130993873385229e-16, 0.0]

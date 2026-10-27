@@ -1,0 +1,14 @@
+description = "A box of 40 × 40 × 20 with a hole of radius 5 along z through its middle, then a bore of radius 5 along x at the height z = 10: equal radii whose axes cross, the bores meet in two ellipses with junctions at (0, ±5, 10)."
+
+# Checked by hand: 40 · 40 · 20 − (π · 5² · 20 + π · 5² · 40 − 16/3 · 5³) = 27954.2776863; two holes that cross, genus 3.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 10
+genus = 3
+volume = 27954.277686239926
+area = 7570.796326820134
+centroid = [-1.6098391229545335e-15, -9.368726059949085e-17, 10.0]

@@ -1,0 +1,308 @@
+{
+  "test": "perf/hole-pattern-in-ten-rows",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "87916ec98d9c2df4",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 106,
+      "edges": 212,
+      "vertices": 8,
+      "genus": 100,
+      "volume": 5858.407346410213,
+      "area": 8654.866776461688,
+      "centroid": [
+        15.0,
+        15.0,
+        4.999999999999999
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        30.0,
+        30.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 10 · Side(Sketch 10 / Circle 1)",
+        "Extrude 10 · Side(Sketch 10 / Circle 10)",
+        "Extrude 10 · Side(Sketch 10 / Circle 2)",
+        "Extrude 10 · Side(Sketch 10 / Circle 3)",
+        "Extrude 10 · Side(Sketch 10 / Circle 4)",
+        "Extrude 10 · Side(Sketch 10 / Circle 5)",
+        "Extrude 10 · Side(Sketch 10 / Circle 6)",
+        "Extrude 10 · Side(Sketch 10 / Circle 7)",
+        "Extrude 10 · Side(Sketch 10 / Circle 8)",
+        "Extrude 10 · Side(Sketch 10 / Circle 9)",
+        "Extrude 11 · Side(Sketch 11 / Circle 1)",
+        "Extrude 11 · Side(Sketch 11 / Circle 10)",
+        "Extrude 11 · Side(Sketch 11 / Circle 2)",
+        "Extrude 11 · Side(Sketch 11 / Circle 3)",
+        "Extrude 11 · Side(Sketch 11 / Circle 4)",
+        "Extrude 11 · Side(Sketch 11 / Circle 5)",
+        "Extrude 11 · Side(Sketch 11 / Circle 6)",
+        "Extrude 11 · Side(Sketch 11 / Circle 7)",
+        "Extrude 11 · Side(Sketch 11 / Circle 8)",
+        "Extrude 11 · Side(Sketch 11 / Circle 9)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Side(Sketch 2 / Circle 10)",
+        "Extrude 2 · Side(Sketch 2 / Circle 2)",
+        "Extrude 2 · Side(Sketch 2 / Circle 3)",
+        "Extrude 2 · Side(Sketch 2 / Circle 4)",
+        "Extrude 2 · Side(Sketch 2 / Circle 5)",
+        "Extrude 2 · Side(Sketch 2 / Circle 6)",
+        "Extrude 2 · Side(Sketch 2 / Circle 7)",
+        "Extrude 2 · Side(Sketch 2 / Circle 8)",
+        "Extrude 2 · Side(Sketch 2 / Circle 9)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1)",
+        "Extrude 3 · Side(Sketch 3 / Circle 10)",
+        "Extrude 3 · Side(Sketch 3 / Circle 2)",
+        "Extrude 3 · Side(Sketch 3 / Circle 3)",
+        "Extrude 3 · Side(Sketch 3 / Circle 4)",
+        "Extrude 3 · Side(Sketch 3 / Circle 5)",
+        "Extrude 3 · Side(Sketch 3 / Circle 6)",
+        "Extrude 3 · Side(Sketch 3 / Circle 7)",
+        "Extrude 3 · Side(Sketch 3 / Circle 8)",
+        "Extrude 3 · Side(Sketch 3 / Circle 9)",
+        "Extrude 4 · Side(Sketch 4 / Circle 1)",
+        "Extrude 4 · Side(Sketch 4 / Circle 10)",
+        "Extrude 4 · Side(Sketch 4 / Circle 2)",
+        "Extrude 4 · Side(Sketch 4 / Circle 3)",
+        "Extrude 4 · Side(Sketch 4 / Circle 4)",
+        "Extrude 4 · Side(Sketch 4 / Circle 5)",
+        "Extrude 4 · Side(Sketch 4 / Circle 6)",
+        "Extrude 4 · Side(Sketch 4 / Circle 7)",
+        "Extrude 4 · Side(Sketch 4 / Circle 8)",
+        "Extrude 4 · Side(Sketch 4 / Circle 9)",
+        "Extrude 5 · Side(Sketch 5 / Circle 1)",
+        "Extrude 5 · Side(Sketch 5 / Circle 10)",
+        "Extrude 5 · Side(Sketch 5 / Circle 2)",
+        "Extrude 5 · Side(Sketch 5 / Circle 3)",
+        "Extrude 5 · Side(Sketch 5 / Circle 4)",
+        "Extrude 5 · Side(Sketch 5 / Circle 5)",
+        "Extrude 5 · Side(Sketch 5 / Circle 6)",
+        "Extrude 5 · Side(Sketch 5 / Circle 7)",
+        "Extrude 5 · Side(Sketch 5 / Circle 8)",
+        "Extrude 5 · Side(Sketch 5 / Circle 9)",
+        "Extrude 6 · Side(Sketch 6 / Circle 1)",
+        "Extrude 6 · Side(Sketch 6 / Circle 10)",
+        "Extrude 6 · Side(Sketch 6 / Circle 2)",
+        "Extrude 6 · Side(Sketch 6 / Circle 3)",
+        "Extrude 6 · Side(Sketch 6 / Circle 4)",
+        "Extrude 6 · Side(Sketch 6 / Circle 5)",
+        "Extrude 6 · Side(Sketch 6 / Circle 6)",
+        "Extrude 6 · Side(Sketch 6 / Circle 7)",
+        "Extrude 6 · Side(Sketch 6 / Circle 8)",
+        "Extrude 6 · Side(Sketch 6 / Circle 9)",
+        "Extrude 7 · Side(Sketch 7 / Circle 1)",
+        "Extrude 7 · Side(Sketch 7 / Circle 10)",
+        "Extrude 7 · Side(Sketch 7 / Circle 2)",
+        "Extrude 7 · Side(Sketch 7 / Circle 3)",
+        "Extrude 7 · Side(Sketch 7 / Circle 4)",
+        "Extrude 7 · Side(Sketch 7 / Circle 5)",
+        "Extrude 7 · Side(Sketch 7 / Circle 6)",
+        "Extrude 7 · Side(Sketch 7 / Circle 7)",
+        "Extrude 7 · Side(Sketch 7 / Circle 8)",
+        "Extrude 7 · Side(Sketch 7 / Circle 9)",
+        "Extrude 8 · Side(Sketch 8 / Circle 1)",
+        "Extrude 8 · Side(Sketch 8 / Circle 10)",
+        "Extrude 8 · Side(Sketch 8 / Circle 2)",
+        "Extrude 8 · Side(Sketch 8 / Circle 3)",
+        "Extrude 8 · Side(Sketch 8 / Circle 4)",
+        "Extrude 8 · Side(Sketch 8 / Circle 5)",
+        "Extrude 8 · Side(Sketch 8 / Circle 6)",
+        "Extrude 8 · Side(Sketch 8 / Circle 7)",
+        "Extrude 8 · Side(Sketch 8 / Circle 8)",
+        "Extrude 8 · Side(Sketch 8 / Circle 9)",
+        "Extrude 9 · Side(Sketch 9 / Circle 1)",
+        "Extrude 9 · Side(Sketch 9 / Circle 10)",
+        "Extrude 9 · Side(Sketch 9 / Circle 2)",
+        "Extrude 9 · Side(Sketch 9 / Circle 3)",
+        "Extrude 9 · Side(Sketch 9 / Circle 4)",
+        "Extrude 9 · Side(Sketch 9 / Circle 5)",
+        "Extrude 9 · Side(Sketch 9 / Circle 6)",
+        "Extrude 9 · Side(Sketch 9 / Circle 7)",
+        "Extrude 9 · Side(Sketch 9 / Circle 8)",
+        "Extrude 9 · Side(Sketch 9 / Circle 9)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 20880,
+        "LeafCopies": 4,
+        "Projections": 7100,
+        "SurfaceEvaluations": 6269
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 23612,
+        "LeafCopies": 11,
+        "Projections": 7666,
+        "SurfaceEvaluations": 7689
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 25840,
+        "LeafCopies": 17,
+        "Projections": 7932,
+        "SurfaceEvaluations": 9109
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 28112,
+        "LeafCopies": 23,
+        "Projections": 8206,
+        "SurfaceEvaluations": 10529
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 6",
+      "counters": {
+        "CurveEvaluations": 30544,
+        "LeafCopies": 29,
+        "Projections": 8424,
+        "SurfaceEvaluations": 11949
+      }
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 7",
+      "counters": {
+        "CurveEvaluations": 32426,
+        "LeafCopies": 35,
+        "Projections": 8650,
+        "SurfaceEvaluations": 13369
+      }
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 8",
+      "counters": {
+        "CurveEvaluations": 35114,
+        "LeafCopies": 41,
+        "Projections": 8854,
+        "SurfaceEvaluations": 14789
+      }
+    },
+    {
+      "feature": "Sketch 9",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 9",
+      "counters": {
+        "CurveEvaluations": 37670,
+        "LeafCopies": 47,
+        "Projections": 9076,
+        "SurfaceEvaluations": 16209
+      }
+    },
+    {
+      "feature": "Sketch 10",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 10",
+      "counters": {
+        "CurveEvaluations": 40496,
+        "LeafCopies": 53,
+        "Projections": 9304,
+        "SurfaceEvaluations": 17629
+      }
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "CurveEvaluations": 130
+      }
+    },
+    {
+      "feature": "Extrude 11",
+      "counters": {
+        "CurveEvaluations": 41712,
+        "LeafCopies": 59,
+        "Projections": 9152,
+        "SurfaceEvaluations": 19049
+      }
+    }
+  ]
+}

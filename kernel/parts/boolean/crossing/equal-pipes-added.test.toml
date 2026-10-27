@@ -1,0 +1,16 @@
+description = "Two pipes of outer radius 10 and inner radius 8, one about z, one about x (both 40 long), added: outer and inner cylinders of equal radii cross, so both meet in ellipses with junctions."
+
+# Checked by hand: 2 · 1440π − 731.1738302 = 8316.6130121, the common part C₁₀ ∩ D₁₀ − C₈ ∩ D₁₀ − C₁₀ ∩ D₈ + C₈ ∩ D₈ of
+# the cylinders C about z and D about x (Steinmetz solids, the unequal ones by quadrature). The wall of each pipe crosses
+# the bore of the other, so the space inside both bores is a cavity: two shells.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 20
+edges = 20
+vertices = 4
+genus = 0
+volume = 8316.613016087489
+area = 8183.3137691510365
+centroid = [-1.4782520582897605e-9, 9.307822397498688e-11, 3.4630863441690745e-11]

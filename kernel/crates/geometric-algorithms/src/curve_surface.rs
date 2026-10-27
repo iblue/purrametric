@@ -76,9 +76,9 @@ pub(crate) fn intersect_surface(
         }
         (
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
-            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
+            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_),
         )
-        | (Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
+        | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
     }
 }
 
@@ -334,7 +334,7 @@ impl Job<'_> {
             Curve::Circle(_) | Curve::Ellipse(_) => {
                 conic_frame(c).is_some_and(|f| f.z().cross(d).length() * size <= self.tol)
             }
-            Curve::Intersection(_) | Curve::Surface(_) => false,
+            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
         };
         if !self.uv.min.x.is_finite() || !self.uv.max.x.is_finite() || !perpendicular(profile, profile_size) {
             return self.general();
@@ -567,7 +567,7 @@ fn atan2_of(p: Vec2) -> f64 {
 /// The frame of a conic, empty for every other curve.
 fn conic_frame(curve: &Curve) -> Option<&Frame> {
     match curve {
-        Curve::Line(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+        Curve::Line(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
         Curve::Circle(c) => Some(c.frame()),
         Curve::Ellipse(e) => Some(e.frame()),
     }

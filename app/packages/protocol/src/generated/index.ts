@@ -3,6 +3,7 @@ export * from './BasePlane';
 export * from './BasePlaneView';
 export * from './BodySnapshot';
 export * from './BodyView';
+export * from './BooleanOperation';
 export * from './CapturedName';
 export * from './CapturedObject';
 export * from './ConstraintSpec';

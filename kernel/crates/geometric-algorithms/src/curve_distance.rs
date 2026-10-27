@@ -45,7 +45,9 @@ impl<'c> Onto<'c> {
                 spans: Vec::new(),
                 boxes: Vec::new(),
             },
-            Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => Onto::general(curve, t0, t1),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
+                Onto::general(curve, t0, t1)
+            }
         }
     }
 
@@ -75,7 +77,9 @@ impl<'c> Onto<'c> {
         match self.curve {
             Curve::Line(line) => project_line(line, point, self.t0, self.t1),
             Curve::Circle(circle) => project_circle(circle, point, self.t0, self.t1),
-            Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => self.project_general(point),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
+                self.project_general(point)
+            }
         }
     }
 }

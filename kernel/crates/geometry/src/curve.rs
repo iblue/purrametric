@@ -15,6 +15,7 @@ use crate::eval::CurveEval;
 use crate::intersection_curve::IntersectionCurve;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
+use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
 
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
@@ -31,6 +32,8 @@ pub enum Curve {
     Circle(Circle),
     /// An ellipse.
     Ellipse(Ellipse),
+    /// A NURBS curve, shared.
+    Nurbs(Arc<NurbsCurve>),
     /// The intersection curve of two surfaces, shared.
     Intersection(Arc<IntersectionCurve>),
     /// A curve on a surface, given by a curve in its parameter plane, shared.
@@ -44,6 +47,7 @@ macro_rules! each {
             Curve::Line($c) => $body,
             Curve::Circle($c) => $body,
             Curve::Ellipse($c) => $body,
+            Curve::Nurbs($c) => $body,
             Curve::Intersection($c) => $body,
             Curve::Surface($c) => $body,
         }
@@ -63,6 +67,10 @@ impl CurveEval for Curve {
 
     fn period(&self) -> Option<f64> {
         each!(self, c => c.period())
+    }
+
+    fn repeat(&self) -> Option<f64> {
+        each!(self, c => c.repeat())
     }
 
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
@@ -102,6 +110,7 @@ impl fmt::Display for Curve {
             Curve::Line(_) => write!(f, "line"),
             Curve::Circle(c) => write!(f, "circle r={}", c.radius()),
             Curve::Ellipse(e) => write!(f, "ellipse a={} b={}", e.major(), e.minor()),
+            Curve::Nurbs(c) => write!(f, "{c}"),
             Curve::Intersection(c) => write!(f, "{c}"),
             Curve::Surface(c) => write!(f, "{c}"),
         }
@@ -115,8 +124,9 @@ impl BitHash for Curve {
             Curve::Line(_) => 0,
             Curve::Circle(_) => 1,
             Curve::Ellipse(_) => 2,
-            Curve::Intersection(_) => 3,
-            Curve::Surface(_) => 4,
+            Curve::Nurbs(_) => 3,
+            Curve::Intersection(_) => 4,
+            Curve::Surface(_) => 5,
         };
         variant.bit_hash(state);
         each!(self, x => x.bit_hash(state));

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
@@ -586,6 +586,34 @@ impl<'w> VertexRef<'w> {
     /// The name; empty only inside the feature that creates the vertex.
     pub fn name(self) -> Option<&'w Name> {
         self.data().name.as_ref()
+    }
+
+    /// The number of fans of faces around the vertex: its corners (a lane that ends here and the next lane of its
+    /// loop, which begins here) linked across the edges (from the lane that leaves a corner to its partner, which ends
+    /// here in the next corner). At a vertex where the boundary of a solid is a manifold the corners form one cycle;
+    /// two or more, e.g. where two cones of faces touch at their tips, make the vertex non-manifold. At the boundary of
+    /// a sheet a fan ends without closing.
+    ///
+    /// # Cost
+    /// O(lanes at the vertex · their loops) for the positions in the loops; one allocation per list.
+    pub fn fans(self) -> usize {
+        let mut incoming: Vec<LaneRef<'w>> = Vec::new();
+        for edge in self.edges() {
+            for lane in edge.lanes() {
+                if lane.end_vertex().is_some_and(|v| v.id == self.id) && incoming.iter().all(|l| l.id() != lane.id()) {
+                    incoming.push(lane);
+                }
+            }
+        }
+        let mut sets = DisjointSets::new(incoming.len());
+        for (i, lane) in incoming.iter().enumerate() {
+            if let Some(partner) = lane.next().partner()
+                && let Some(j) = incoming.iter().position(|l| l.id() == partner.id())
+            {
+                sets.union(i, j);
+            }
+        }
+        (0..incoming.len()).filter(|&i| sets.find(i) == i).count()
     }
 }
 

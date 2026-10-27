@@ -1,0 +1,15 @@
+description = "Three cylinders of radius 10 about z, x and y (40 long), each a new body, intersected by one boolean feature: the tricylinder."
+
+# Checked by hand: volume 8 (2 − √2) · 10³ = 4686.2915, area 24 (2 − √2) · 10² = 1405.8874; 12 faces, 24 edges and
+# 14 vertices (8 where three cylinders meet, 6 where two), Euler 14 − 24 + 12 = 2.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 14
+genus = 0
+volume = 4686.291484870757
+area = 1405.8874454612267
+centroid = [-1.199350078907835e-15, -7.329361593325658e-16, 1.3326111987864832e-15]

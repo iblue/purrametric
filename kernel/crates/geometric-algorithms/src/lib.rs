@@ -38,8 +38,14 @@ mod plane_crossing;
 mod predicates;
 mod result;
 mod sample;
+mod surface_axial;
 mod surface_distance;
+mod surface_lift;
+mod surface_special;
+mod surface_straight;
 mod surface_surface;
+#[cfg(test)]
+mod surface_test_support;
 mod surface_traced;
 mod traced;
 mod triangulation;
@@ -100,6 +106,25 @@ pub trait GeometricAlgorithmsCurve {
     /// # Preconditions
     /// The curve lies in the plane within the linear resolution.
     fn on_plane(&self, plane: &Plane) -> PCurve;
+
+    /// The curve in the parameter plane of the analytic `surface` on which the curve lies, over [t0, t1], with the same
+    /// parameter, where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at the
+    /// points of the curve, unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
+    /// within [`pm_geometry::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit
+    /// along the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of
+    /// the unrolled coordinates over it. With the largest deviation of the fit, measured in space.
+    ///
+    /// # Preconditions
+    /// The surface is analytic; the curve lies on it within the linear resolution over the range and passes through
+    /// no pole of it inside the range; the range is finite, and one period of the curve if `closed`.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A table of the inverse at [`pm_geometry::FIT_SAMPLES_PER_SPAN`] places per span of the curve, refined where it
+    /// turns fast, and the fit: a few rounds of least squares with the inverse at twice as many places per span.
+    fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
 
     /// The nearest point of the curve over [t0, t1] to `point`: (t, distance). Analytic types in closed form; in
     /// general [`DISTANCE_SAMPLES`] start values per span and Newton on the derivative of the squared distance from
@@ -274,7 +299,7 @@ pub trait GeometricAlgorithmsSurface {
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the intersection of the sections fails, or tracing finds no point;
     /// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] where traced surfaces lie on each other
-    /// or touch along a curve nobody knows; [`IntersectionError::Unsupported`] where traced branches cross.
+    /// or touch along a curve nobody knows.
     ///
     /// # Cost
     /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting; traced, that of
@@ -377,6 +402,10 @@ pub trait GeometricAlgorithmsPCurve {
 impl GeometricAlgorithmsCurve for Curve {
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
         create::extrude(self, vector, tol)
+    }
+
+    fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {
+        create::pcurve_on(self, surface, t0, t1, closed)
     }
 
     fn on_plane(&self, plane: &Plane) -> PCurve {

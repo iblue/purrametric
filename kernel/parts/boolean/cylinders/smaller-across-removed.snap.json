@@ -1,0 +1,76 @@
+{
+  "test": "boolean/cylinders/smaller-across-removed",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "8847594b53cc56df",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 10411.40799432615,
+      "area": 3584.1919143852965,
+      "centroid": [
+        4.56421011825036e-11,
+        -4.698512406810519e-11,
+        3.821137437676912e-11
+      ],
+      "min": [
+        -10.000399461711545,
+        -10.0,
+        -20.0
+      ],
+      "max": [
+        10.000164667734154,
+        10.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1040123,
+        "LeafCopies": 3,
+        "NewtonSolves": 38006,
+        "NewtonSteps": 66543,
+        "NotConverged": 27816,
+        "Projections": 16158,
+        "QuadratureIntervals": 288,
+        "RootSteps": 4450,
+        "SurfaceEvaluations": 1025128
+      }
+    }
+  ]
+}

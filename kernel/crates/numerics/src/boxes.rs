@@ -92,6 +92,15 @@ impl Box2 {
         d.x * d.y
     }
 
+    /// The centre.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn center(&self) -> Vec2 {
+        assert!(!self.is_empty(), "the empty box has no centre");
+        (self.min + self.max) * 0.5
+    }
+
     /// The smallest box containing both.
     pub fn union(&self, other: &Box2) -> Box2 {
         Box2 {
@@ -103,6 +112,16 @@ impl Box2 {
     /// True if `p` lies in the box or on its boundary.
     pub fn contains(&self, p: Vec2) -> bool {
         self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
+    }
+
+    /// The distance of `p` from the box: 0 inside or on it, otherwise to the nearest point of the box.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn distance_to(&self, p: Vec2) -> f64 {
+        assert!(!self.is_empty(), "the empty box has no distance");
+        let gap = |lo: f64, x: f64, hi: f64| (lo - x).max(x - hi).max(0.0);
+        Vec2::new(gap(self.min.x, p.x, self.max.x), gap(self.min.y, p.y, self.max.y)).length()
     }
 
     /// True if the boxes share at least one point.
@@ -401,6 +420,20 @@ mod tests {
     }
 
     #[test]
+    fn the_distance_to_a_box2_is_zero_inside_and_to_the_nearest_point_outside() {
+        let b = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 1.0));
+        assert_eq!(b.distance_to(Vec2::new(1.0, 0.5)), 0.0);
+        assert_eq!(b.distance_to(Vec2::new(2.0, 1.0)), 0.0);
+        assert_eq!(b.distance_to(Vec2::new(5.0, 0.5)), 3.0);
+        assert_eq!(b.distance_to(Vec2::new(5.0, 5.0)), 5.0);
+        // The special case of the plane against the general one in space.
+        let lifted = Box3::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 0.0));
+        for p in [Vec2::new(-1.5, 3.0), Vec2::new(0.3, -2.0), Vec2::new(7.0, 0.5)] {
+            assert_eq!(b.distance_to(p), lifted.distance_to(Vec3::new(p.x, p.y, 0.0)));
+        }
+    }
+
+    #[test]
     fn boxes_compare_by_min_then_max() {
         let wide = Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
         assert_eq!(unit3().total_cmp(&wide), Ordering::Less);
@@ -409,6 +442,15 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(unit3().total_cmp(&unit3()), Ordering::Equal);
+    }
+
+    #[test]
+    fn the_centre_of_a_box_is_the_middle_of_its_corners() {
+        assert_eq!(unit2().center(), Vec2::new(0.5, 0.5));
+        assert_eq!(
+            Box2::new(Vec2::new(-2.0, 1.0), Vec2::new(4.0, 2.0)).center(),
+            Vec2::new(1.0, 1.5)
+        );
     }
 
     #[test]

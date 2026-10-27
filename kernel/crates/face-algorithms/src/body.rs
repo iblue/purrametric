@@ -91,6 +91,22 @@ pub(crate) fn classify(body: BodyRef<'_>, p: Vec3, index: &FaceIndex) -> Contain
     classify_faces(body.world(), p, index, body.name())
 }
 
+/// See [`crate::FaceAlgorithmsBodyRef::side`].
+pub(crate) fn side(body: BodyRef<'_>, p: Vec3, index: &FaceIndex) -> Containment3 {
+    assert!(
+        body.kind() == BodyKind::Sheet,
+        "only a sheet has sides instead of an inside"
+    );
+    nearest_decision(body.world(), p, index).unwrap_or_else(|| {
+        Bug::raise(
+            BugKind::Inconsistent,
+            Module::FaceAlgorithms,
+            vec![body.name().clone()],
+            format!("every segment from {p:?} to a face of the sheet is degenerate"),
+        )
+    })
+}
+
 /// Whether `p` lies in the region the faces of `index` enclose, the normals pointing out of it: outside the hull of
 /// their boxes grown by `MAX_LOCAL_TOL` it is outside; otherwise the decision of the first face that is not
 /// degenerate. `owner` names the body in a bug.

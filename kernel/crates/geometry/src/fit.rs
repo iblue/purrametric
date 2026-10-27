@@ -27,7 +27,8 @@ use std::sync::Arc;
 use pm_numerics::{LINEAR_RESOLUTION, Matrix, SolveError, TENTH, Vec2, Vec3, Vector};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
-use crate::nurbs::{ControlPoint, KnotVector, Spline};
+use crate::knots::KnotVector;
+use crate::nurbs::{ControlPoint, Nurbs};
 
 /// The degree of every fit the kernel builds itself. Cubic is the lowest degree with continuous curvature (C2) and
 /// cheap to evaluate.
@@ -63,8 +64,46 @@ pub(crate) struct Joint {
     pub(crate) b: Vec2,
 }
 
-impl Joint {
+/// A point a fit approximates: a control point with numbered coordinates, which the least squares solve one by one.
+pub trait FitPoint: ControlPoint {
     /// The number of coordinates.
+    const COORDINATES: usize;
+
+    /// Coordinate i, below [`FitPoint::COORDINATES`].
+    fn coordinate(&self, i: usize) -> f64;
+
+    /// The point with the coordinates `c` in the order of [`FitPoint::coordinate`].
+    ///
+    /// # Preconditions
+    /// `c` has [`FitPoint::COORDINATES`] entries.
+    fn from_coordinates(c: &[f64]) -> Self;
+}
+
+impl FitPoint for Vec2 {
+    const COORDINATES: usize = 2;
+
+    fn coordinate(&self, i: usize) -> f64 {
+        self.component(i)
+    }
+
+    fn from_coordinates(c: &[f64]) -> Vec2 {
+        Vec2::new(c[0], c[1])
+    }
+}
+
+impl FitPoint for Vec3 {
+    const COORDINATES: usize = 3;
+
+    fn coordinate(&self, i: usize) -> f64 {
+        self.component(i)
+    }
+
+    fn from_coordinates(c: &[f64]) -> Vec3 {
+        Vec3::new(c[0], c[1], c[2])
+    }
+}
+
+impl FitPoint for Joint {
     const COORDINATES: usize = 7;
 
     /// Coordinate i in the order x, y, z, u_a, v_a, u_b, v_b.
@@ -81,8 +120,7 @@ impl Joint {
         }
     }
 
-    /// The point with the coordinates in the order of [`Joint::coordinate`].
-    fn from_coordinates(c: [f64; Joint::COORDINATES]) -> Joint {
+    fn from_coordinates(c: &[f64]) -> Joint {
         Joint {
             xyz: Vec3::new(c[0], c[1], c[2]),
             a: Vec2::new(c[3], c[4]),
@@ -133,45 +171,50 @@ impl ControlPoint for Joint {
         a: Vec2::ZERO,
         b: Vec2::ZERO,
     };
+
+    /// The scalar product over all seven coordinates.
+    fn dot(self, other: Joint) -> f64 {
+        self.xyz.dot(other.xyz) + self.a.dot(other.a) + self.b.dot(other.b)
+    }
 }
 
 /// What an end of a chunk of a fit has to meet.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum End {
+pub(crate) enum End<P> {
     /// Nothing: the least squares decide.
     Free,
     /// The value and the first and second derivative there: the end joins C2 to the neighbouring chunk.
-    Joined([Joint; 3]),
+    Joined([P; 3]),
     /// Only at the end of the range: value and derivatives equal those at its start, the value moved by the shift
     /// (the winding of a closed curve in a periodic parameter plane). The start must be free.
-    Periodic(Joint),
+    Periodic(P),
 }
 
 /// A built chunk of a fit: the B-spline and the largest deviation measured.
 #[derive(Clone, Debug)]
-pub(crate) struct Fitted {
-    pub(crate) spline: Spline<Joint>,
+pub(crate) struct Fitted<P> {
+    pub(crate) spline: Nurbs<P>,
     pub(crate) error: f64,
 }
 
 /// A control point as an affine combination of the free control points: Σ coefficient · free[index] + constant.
 #[derive(Clone, Debug)]
-struct Affine {
+struct Affine<P> {
     terms: Vec<(usize, f64)>,
-    constant: Joint,
+    constant: P,
 }
 
-impl Affine {
+impl<P: FitPoint> Affine<P> {
     /// The free control point with this index.
-    fn free(index: usize) -> Affine {
+    fn free(index: usize) -> Affine<P> {
         Affine {
             terms: vec![(index, 1.0)],
-            constant: Joint::ZERO,
+            constant: P::ZERO,
         }
     }
 
     /// A fixed control point.
-    fn fixed(value: Joint) -> Affine {
+    fn fixed(value: P) -> Affine<P> {
         Affine {
             terms: Vec::new(),
             constant: value,
@@ -179,7 +222,7 @@ impl Affine {
     }
 
     /// self + s · other, terms with the same index combined.
-    fn plus(&self, other: &Affine, s: f64) -> Affine {
+    fn plus(&self, other: &Affine<P>, s: f64) -> Affine<P> {
         let mut terms = self.terms.clone();
         for &(i, c) in &other.terms {
             match terms.iter_mut().find(|(j, _)| *j == i) {
@@ -194,7 +237,7 @@ impl Affine {
     }
 
     /// s · self.
-    fn scaled(&self, s: f64) -> Affine {
+    fn scaled(&self, s: f64) -> Affine<P> {
         Affine {
             terms: self.terms.iter().map(|&(i, c)| (i, s * c)).collect(),
             constant: self.constant * s,
@@ -202,7 +245,7 @@ impl Affine {
     }
 
     /// self moved by a constant.
-    fn shifted(&self, d: Joint) -> Affine {
+    fn shifted(&self, d: P) -> Affine<P> {
         Affine {
             terms: self.terms.clone(),
             constant: self.constant + d,
@@ -210,7 +253,7 @@ impl Affine {
     }
 
     /// The value for the free control points `free`.
-    fn value(&self, free: &[Joint]) -> Joint {
+    fn value(&self, free: &[P]) -> P {
         self.terms.iter().fold(self.constant, |sum, &(i, c)| sum + free[i] * c)
     }
 }
@@ -241,7 +284,7 @@ fn end_steps(knots: &[f64], p: usize, m: usize) -> (f64, f64, f64) {
 
 /// The control points of a chunk as affine combinations of the free ones, by the conditions at both ends, and the
 /// number of free control points. Empty if there are too few control points for both conditions.
-fn control_points(knots: &KnotVector, start: End, end: End) -> Option<(Vec<Affine>, usize)> {
+fn control_points<P: FitPoint>(knots: &KnotVector, start: End<P>, end: End<P>) -> Option<(Vec<Affine<P>>, usize)> {
     let p = knots.degree();
     let m = knots.count();
     let k = knots.knots();
@@ -251,7 +294,7 @@ fn control_points(knots: &KnotVector, start: End, end: End) -> Option<(Vec<Affin
     if m < needed {
         return None;
     }
-    let mut points: Vec<Option<Affine>> = vec![None; m];
+    let mut points: Vec<Option<Affine<P>>> = vec![None; m];
     let (h1, h2, g) = start_steps(k, p);
     if let End::Joined([d0, d1, d2]) = start {
         points[0] = Some(Affine::fixed(d0));
@@ -309,13 +352,13 @@ struct Place {
 }
 
 /// The places and parameters of a chunk with its exact points, computed once per place.
-struct Places<'f, F> {
+struct Places<'f, F, P> {
     breaks: &'f [f64],
     exact: F,
-    known: BTreeMap<(usize, u64), Joint>,
+    known: BTreeMap<(usize, u64), P>,
 }
 
-impl<F: Fn(f64) -> Result<Joint, SolveError>> Places<'_, F> {
+impl<P: FitPoint, F: Fn(f64) -> Result<P, SolveError>> Places<'_, F, P> {
     /// The parameter of a place; at the start of an interval its break itself.
     fn t(&self, p: Place) -> f64 {
         if p.fraction == 0.0 {
@@ -327,7 +370,7 @@ impl<F: Fn(f64) -> Result<Joint, SolveError>> Places<'_, F> {
     }
 
     /// The exact point at a place.
-    fn exact(&mut self, p: Place) -> Result<Joint, SolveError> {
+    fn exact(&mut self, p: Place) -> Result<P, SolveError> {
         let key = (p.interval, p.fraction.to_bits());
         if let Some(&x) = self.known.get(&key) {
             return Ok(x);
@@ -350,21 +393,22 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 }
 
 /// The control points of the free part by least squares on the exact points `samples` (parameter and point), with the
-/// normal equations, see the module.
+/// normal equations, see the module. The control point of index i is `points[i + offset]`.
 ///
 /// # Errors
 /// [`SolveError::Singular`] if the normal equations are singular.
-fn least_squares(
+fn least_squares<P: FitPoint>(
     knots: &KnotVector,
-    points: &[Affine],
+    points: &[Affine<P>],
+    offset: isize,
     free: usize,
-    samples: &[(f64, Joint)],
-) -> Result<Vec<Joint>, SolveError> {
+    samples: &[(f64, P)],
+) -> Result<Vec<P>, SolveError> {
     if free == 0 {
         return Ok(Vec::new());
     }
     let mut normal = Matrix::zeros(free, free);
-    let mut rhs = vec![Vector::zeros(free); Joint::COORDINATES];
+    let mut rhs = vec![Vector::zeros(free); P::COORDINATES];
     let mut row: Vec<(usize, f64)> = Vec::new();
     for &(t, exact) in samples {
         let basis = knots.basis(t, 0);
@@ -372,7 +416,7 @@ fn least_squares(
         row.clear();
         for r in 0..=knots.degree() {
             let n = basis.at(0, r);
-            let point = &points[basis.first() + r];
+            let point = &points[(basis.first() + r as isize + offset) as usize];
             target = target - point.constant * n;
             for &(i, c) in &point.terms {
                 match row.iter_mut().find(|(j, _)| *j == i) {
@@ -393,8 +437,25 @@ fn least_squares(
     let cholesky = normal.cholesky()?;
     let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
     Ok((0..free)
-        .map(|i| Joint::from_coordinates(std::array::from_fn(|k| solved[k][i])))
+        .map(|i| {
+            let c: Vec<f64> = solved.iter().map(|x| x[i]).collect();
+            P::from_coordinates(&c)
+        })
         .collect())
+}
+
+/// The knots of a round of a fit with its control points as affine combinations of the free ones, the offset of the
+/// index of the first control point in them and the number of free ones.
+type Laid<P> = (Arc<KnotVector>, Vec<Affine<P>>, isize, usize);
+
+/// How the control points of a fit hang on its knots.
+#[derive(Clone, Copy, Debug)]
+enum Layout<P> {
+    /// Clamped knots, with the conditions at both ends.
+    Open(End<P>, End<P>),
+    /// A periodic knot vector over one period, the control points running around and moving by the winding per
+    /// period (see [`Nurbs::wound`]).
+    Periodic(P),
 }
 
 /// The fit of a chunk over the range of `breaks` (ascending, at least two): start knots at the breaks, conditions
@@ -413,20 +474,30 @@ fn least_squares(
 /// an earlier round: [`FIT_SAMPLES_PER_SPAN`] samples and as many places of measurement per span in the first round,
 /// in later ones only the places of measurement of the halved spans. A few rounds, each halving the spans that are
 /// too far off.
-pub(crate) fn fit(
+pub(crate) fn fit<P: FitPoint>(
     breaks: Vec<f64>,
-    start: End,
-    end: End,
-    exact: impl Fn(f64) -> Result<Joint, SolveError>,
-    deviation: impl Fn(f64, Joint, Joint) -> f64,
-) -> Result<Fitted, SolveError> {
-    assert!(
-        breaks.len() >= 2 && breaks.windows(2).all(|w| w[0] < w[1]),
-        "a fit needs ascending breaks, got {breaks:?}"
-    );
+    start: End<P>,
+    end: End<P>,
+    exact: impl Fn(f64) -> Result<P, SolveError>,
+    deviation: impl Fn(f64, P, P) -> f64,
+) -> Result<Fitted<P>, SolveError> {
     assert!(
         !matches!(start, End::Periodic(_)),
         "only the end of a fit can be periodic"
+    );
+    refine(breaks, Layout::Open(start, end), exact, deviation)
+}
+
+/// The fit of [`fit`] for both layouts: start knots at `breaks`, refined until it meets [`FIT_ACCURACY`].
+fn refine<P: FitPoint>(
+    breaks: Vec<f64>,
+    layout: Layout<P>,
+    exact: impl Fn(f64) -> Result<P, SolveError>,
+    deviation: impl Fn(f64, P, P) -> f64,
+) -> Result<Fitted<P>, SolveError> {
+    assert!(
+        breaks.len() >= 2 && breaks.windows(2).all(|w| w[0] < w[1]),
+        "a fit needs ascending breaks, got {breaks:?}"
     );
     let last = breaks.len() - 1;
     let mut places = Places {
@@ -446,11 +517,17 @@ pub(crate) fn fit(
             return Err(SolveError::NotConverged);
         }
         let ts: Vec<f64> = spans.iter().map(|&p| places.t(p)).collect();
-        let mut knots = vec![ts[0]; FIT_DEGREE];
-        knots.extend_from_slice(&ts);
-        knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
-        let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots).map_err(|_| SolveError::NotConverged)?);
-        let Some((points, free)) = control_points(&knots, start, end) else {
+        let laid = match layout {
+            Layout::Open(start, end) => {
+                let mut knots = vec![ts[0]; FIT_DEGREE];
+                knots.extend_from_slice(&ts);
+                knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
+                let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(|_| SolveError::NotConverged)?);
+                control_points(&knots, start, end).map(|(points, free)| (knots, points, 0, free))
+            }
+            Layout::Periodic(winding) => periodic_points(&ts, winding)?,
+        };
+        let Some((knots, points, offset, free)) = laid else {
             spans = halved(&spans, |_| true);
             continue;
         };
@@ -462,9 +539,16 @@ pub(crate) fn fit(
             }
         }
         samples.push((ts[n], places.exact(spans[n])?));
-        let solved = least_squares(&knots, &points, free, &samples)?;
-        let control: Vec<Joint> = points.iter().map(|p| p.value(&solved)).collect();
-        let spline = Spline::new(knots, control).expect("one control point per basis function");
+        let solved = least_squares(&knots, &points, offset, free, &samples)?;
+        // A fit of a smooth curve is regular; one that is not would not converge either.
+        let spline = match layout {
+            Layout::Open(..) => {
+                let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
+                Nurbs::new(knots, control, Vec::new())
+            }
+            Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
+        }
+        .map_err(|_| SolveError::NotConverged)?;
         let mut errors = Vec::with_capacity(n);
         for w in spans.windows(2) {
             let mut worst: f64 = 0.0;
@@ -485,6 +569,69 @@ pub(crate) fn fit(
             span += 1;
             bad
         });
+    }
+}
+
+/// The periodic knot vector at the knots `ts` of one period and its control points: point i is the free point i
+/// modulo N, moved by the winding times the number of periods i lies off; indices from −degree on, so the offset is
+/// the degree. Empty while there are fewer knot intervals than a periodic cubic needs control points.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
+fn periodic_points<P: FitPoint>(ts: &[f64], winding: P) -> Result<Option<Laid<P>>, SolveError> {
+    let n = ts.len() - 1;
+    if n < FIT_DEGREE + 1 {
+        return Ok(None);
+    }
+    let knots = Arc::new(KnotVector::new(FIT_DEGREE, ts.to_vec(), true).map_err(|_| SolveError::NotConverged)?);
+    let p = FIT_DEGREE as isize;
+    let points = (-p..n as isize)
+        .map(|i| Affine::free(i.rem_euclid(n as isize) as usize).shifted(winding * i.div_euclid(n as isize) as f64))
+        .collect();
+    Ok(Some((knots, points, p, n)))
+}
+
+impl<P: FitPoint> Nurbs<P> {
+    /// The cubic B-spline of a fit to `exact` over the range of `breaks`, with clamped ends: start knots at the
+    /// breaks, refined until `deviation(t, fitted, exact)` is at most [`FIT_ACCURACY`] at every place of measurement.
+    /// With the largest deviation measured. E.g. the curve in the parameter plane of a surface on which a curve in
+    /// space lies, measured in space.
+    ///
+    /// # Preconditions
+    /// `breaks` ascend (at least two) and differ by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed; the error of `exact` where
+    /// it fails; [`SolveError::Singular`] if the least squares have no unique solution.
+    ///
+    /// # Cost
+    /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
+    /// 2 · [`FIT_SAMPLES_PER_SPAN`] places per span.
+    pub fn fit(
+        breaks: Vec<f64>,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        let f = refine(breaks, Layout::Open(End::Free, End::Free), exact, deviation)?;
+        Ok((f.spline, f.error))
+    }
+
+    /// The same for a closed curve over one period, the range of `breaks`: a periodic B-spline that moves by
+    /// `winding` per period, so that exact(t + period) must be exact(t) + winding.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`].
+    pub fn fit_closed(
+        breaks: Vec<f64>,
+        winding: P,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        let f = refine(breaks, Layout::Periodic(winding), exact, deviation)?;
+        Ok((f.spline, f.error))
     }
 }
 
@@ -510,7 +657,7 @@ fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> Vec<Place> {
 }
 
 /// The value and the first two derivatives of a fitted spline at t: what a neighbouring chunk joins to.
-pub(crate) fn joint_at(spline: &Spline<Joint>, t: f64) -> [Joint; 3] {
+pub(crate) fn joint_at<P: FitPoint>(spline: &Nurbs<P>, t: f64) -> [P; 3] {
     const { assert!(MAX_DERIVATIVE_ORDER >= 2, "a C2 join needs the second derivative") };
     let d = spline.derivatives_at(t, 2);
     [d[0], d[1], d[2]]
@@ -608,6 +755,24 @@ mod tests {
         assert!(distance(0.0, e[1], s[1]) < 1e-9);
         assert!(distance(0.0, e[2], s[2]) < 1e-9);
         assert!(f.error <= FIT_ACCURACY);
+    }
+
+    #[test]
+    fn a_closed_curve_is_fitted_periodic_with_its_winding() {
+        // The angle and the height of the helix as a curve in a plane: it winds by (2π, 3) per period.
+        let plane = |t: f64| Vec2::new(t, 3.0 * t / TAU + 0.4 * sin(2.0 * t));
+        let winding = plane(TAU) - plane(0.0);
+        let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
+        let (c, error) = Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure).expect("smooth");
+        assert!(c.knots().is_periodic());
+        assert!(error <= FIT_ACCURACY);
+        for i in -20..=60 {
+            let t = TAU * i as f64 / 40.0;
+            assert!((c.eval(t) - plane(t)).length() < 2.0 * FIT_ACCURACY, "at {t}");
+        }
+        let (open, error) = Nurbs::fit(breaks(3, 2.0), |t| Ok(plane(t)), measure).expect("smooth");
+        assert!(!open.knots().is_periodic() && error <= FIT_ACCURACY);
+        assert!((open.eval(1.3) - plane(1.3)).length() < 2.0 * FIT_ACCURACY);
     }
 
     #[test]

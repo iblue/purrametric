@@ -137,7 +137,7 @@ impl Namer {
             .map(|&m| state.box_of(m, &frame).expect("objects of the topology have a box"))
             .collect();
         let group = Arc::new(SplitGroup::ranked(evidence, boxes));
-        let keys = group.keys.clone();
+        let keys = group.keys().to_vec();
         let existed = ctx.input().locate(base).is_some_and(|l| l.kind() == members[0].kind());
         let kind = if !kept.iter().any(|&k| k) && existed {
             LinkKind::Piece

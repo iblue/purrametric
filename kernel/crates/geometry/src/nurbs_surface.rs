@@ -1,0 +1,1397 @@
+//! The NURBS surface: a rational tensor-product B-spline up to the degree [`MAX_NURBS_DEGREE`] per direction, each
+//! direction open or periodic.
+//!
+//! **Extension.** An open direction is continued beyond its range of knots like a NURBS curve: for the side UMax with
+//! s = u − u_max ≥ 0 and the data at the side, B(v) = S(u_max, v), D(v) = S_u(u_max, v), E(v) = S_uu(u_max, v),
+//! S(u_max + s, v) = B(v) + s · D(v) + φ(s) · E(v), with the transition over s ≤ ℓ and the ray beyond (see
+//! [`crate::nurbs`]); the other sides likewise, with D pointing outwards. At a corner both extensions apply, first in
+//! u, then in v; they commute, being linear in different variables. Rational surfaces are continued in space, with the
+//! derivatives of the rational function, so that no weight can become zero. A side with a pole and a periodic direction
+//! are not continued.
+//!
+//! **Pieces.** Boxes, normal cones and the checks of regularity work on pieces in Bernstein form ([`Patch`]): the
+//! products of the pieces of both directions (ray, transition, knot intervals, transition, ray). A pair of knot
+//! intervals is extracted; a piece of the extension along a knot interval of the other direction is built from the
+//! data of the side as curves along it, for a rational surface over the common denominator w³ (degree 3q along the
+//! side); a corner of two extensions is a polynomial in (s, σ) with the derivatives at the corner as fixed vectors.
+//!
+//! **Regular range.** How far each side of the extension is surely regular, computed once and cached: per side the
+//! transition and the ray of each piece along it, with the normal m of the surface at the side in the middle of the
+//! piece. A piece is regular where m · c > 0 for every coefficient c of the numerator of its normal (then the normal
+//! lies within π/2 of m and does not vanish); otherwise it is halved in both directions down to
+//! [`REGULARITY_MAX_DEPTH`], and the side ends at the start of the first piece left unproven. The numerator of the
+//! normal of a ray is linear in its parameter σ, A + σ · C; with the coefficients of A and C, m · (A + σ · C) > 0 for
+//! every σ ≥ 0 if m · A > 0 and m · C ≥ 0, and otherwise up to σ = min(m · A) / max(−m · C). First the sides in u
+//! along the range of the knots in v, then the sides in v along the range in u already continued, corners included.
+//!
+//! Decision: the documentation leaves open how a corner is checked where both adjacent sides are unbounded. Here a
+//! piece unbounded along the side (a ray of the other direction reaching to infinity) is checked by the coefficients of
+//! its numerator, which is linear along the ray too: its base must be positive and its slope not negative against m;
+//! otherwise the side in v is not continued at all. This is conservative and needs no halving to infinity. The same
+//! linear test replaces the halving for the ray itself, which the documentation describes with |A|² and A · C: it
+//! needs only the coefficients of the normal, which the pieces have anyway, and is as conservative.
+
+use std::fmt;
+use std::hash::Hasher;
+use std::sync::Arc;
+
+use pm_cache::Cache;
+use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3};
+
+use crate::bernstein::{NormalBuffer, Patch, Segment, bernstein_product, binomial, cone_of};
+use crate::curve::Curve;
+use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::domain::{Domain, DomainLimit, SurfaceSide};
+use crate::eval::SurfaceEval;
+use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError};
+use crate::line2::Line2;
+use crate::normal_cone::NormalCone;
+use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, SPAN_REFERENCE_DEGREE, fade};
+use crate::pcurve::PCurve;
+use crate::surface::Surface;
+use crate::surface_curve::SurfaceCurve;
+
+/// The places of a table of derivatives ∂u^i ∂v^j for i, j ≤ [`MAX_DERIVATIVE_ORDER`].
+const TABLE: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// The places of a polynomial along a side over the common denominator w³: degree 3q, so 3 · [`MAX_NURBS_DEGREE`] + 1.
+const SIDE_CAPACITY: usize = 3 * MAX_NURBS_DEGREE + 1;
+
+/// A table of partial derivatives, `[i][j]` = ∂u^i ∂v^j S.
+type Table = [[Vec3; TABLE]; TABLE];
+
+/// How far each side of the extension of a surface is surely regular.
+///
+/// Invariant: per side in the order of [`SurfaceSide`] a length in s from the range of the knots, ∞ for a ray without
+/// bound, 0 at a pole and in a periodic direction. Established by the surface that computes it.
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegularRange {
+    /// The length per side.
+    pub length: [f64; 4],
+}
+
+/// A NURBS surface.
+///
+/// Invariants: those of [`KnotVector`] in both directions; u_knots.count · v_knots.count control points, row by row
+/// (P(i, j) = points[i · v_count + j], i in u); no weights or one positive weight per control point; regular (S_u ×
+/// S_v vanishes nowhere in the range of the knots except at a pole); `poles` tells exactly which sides of an open
+/// direction have a row of control points that is one point, bit for bit. Established by [`NurbsSurface::new`].
+///
+/// # Cost
+/// 24 bytes per control point, 8 per weight, both knot vectors and the cache of the regular range: about 2.7 KB for a
+/// bicubic surface with 10 × 10 control points, 3.5 KB rational. Behind the `Arc` of [`Surface::Nurbs`].
+#[derive(Clone, Debug)]
+pub struct NurbsSurface {
+    u_knots: Arc<KnotVector>,
+    v_knots: Arc<KnotVector>,
+    points: Vec<Vec3>,
+    weights: Vec<f64>,
+    poles: [bool; 4],
+    regular: Cache<RegularRange>,
+}
+
+/// The cache of the regular range is derived; it does not enter equality.
+impl PartialEq for NurbsSurface {
+    fn eq(&self, o: &NurbsSurface) -> bool {
+        self.u_knots == o.u_knots && self.v_knots == o.v_knots && self.points == o.points && self.weights == o.weights
+    }
+}
+
+/// An end of a direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Min,
+    Max,
+}
+
+impl End {
+    /// +1 at the end Max, −1 at Min: the sign of s against the parameter.
+    fn sign(self) -> f64 {
+        match self {
+            End::Min => -1.0,
+            End::Max => 1.0,
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            End::Min => 0,
+            End::Max => 1,
+        }
+    }
+}
+
+/// The kind of a piece of one direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// A knot interval of the range, by the index of its span.
+    Interval(usize),
+    /// The transition of the extension at an end.
+    Transition(End),
+    /// The ray of the extension at an end.
+    Ray(End),
+}
+
+/// A piece of one direction over a part [lo, hi] of the parameter (a ray may reach to ±∞), with the shift by whole
+/// periods that brings the part into the range of the knots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Piece {
+    kind: Kind,
+    lo: f64,
+    hi: f64,
+    shift: f64,
+}
+
+impl Piece {
+    fn is_bounded(&self) -> bool {
+        self.lo.is_finite() && self.hi.is_finite()
+    }
+
+    /// The part in the range of the knots (moved back by the shift).
+    fn part(&self) -> (f64, f64) {
+        (self.lo - self.shift, self.hi - self.shift)
+    }
+
+    /// The same piece over a representative part of unit length at the finite end of an unbounded ray: the
+    /// numerator of the normal is linear along a ray, so this part tells everything.
+    fn representative(&self) -> Piece {
+        match (self.lo.is_finite(), self.hi.is_finite()) {
+            (true, false) => Piece {
+                hi: self.lo + 1.0,
+                ..*self
+            },
+            (false, true) => Piece {
+                lo: self.hi - 1.0,
+                ..*self
+            },
+            _ => *self,
+        }
+    }
+}
+
+/// One direction of the surface: its knots and per end the length ℓ of the transition, empty where the direction is
+/// not continued (periodic, or a pole).
+struct Axis<'a> {
+    knots: &'a KnotVector,
+    transition: [Option<f64>; 2],
+}
+
+/// Where a parameter lies in its direction.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// In the range of the knots (periodic: reduced).
+    Inside(f64),
+    /// In the extension at `end`, s beyond the end of the range.
+    Beyond(End, f64),
+}
+
+impl Axis<'_> {
+    fn range(&self) -> (f64, f64) {
+        self.knots.range()
+    }
+
+    /// The parameter at an end of the range.
+    fn end(&self, end: End) -> f64 {
+        let (lo, hi) = self.range();
+        match end {
+            End::Min => lo,
+            End::Max => hi,
+        }
+    }
+
+    fn ell(&self, end: End) -> f64 {
+        self.transition[end.index()].expect("the end is continued")
+    }
+
+    /// Where t lies.
+    ///
+    /// # Preconditions
+    /// t lies in the range or on a side that is continued.
+    fn place(&self, t: f64) -> Place {
+        if self.knots.is_periodic() {
+            return Place::Inside(self.knots.reduce(t));
+        }
+        let (lo, hi) = self.range();
+        let (end, s) = if t > hi {
+            (End::Max, t - hi)
+        } else if t < lo {
+            (End::Min, lo - t)
+        } else {
+            return Place::Inside(t);
+        };
+        assert!(
+            self.transition[end.index()].is_some(),
+            "a NURBS surface is not continued beyond a pole, got the parameter {t} outside [{lo}, {hi}]"
+        );
+        Place::Beyond(end, s)
+    }
+
+    /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
+    /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
+    /// end, each where the end is continued.
+    fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
+        if let Some(period) = self.knots.period() {
+            let (k0, _) = self.range();
+            let mut turn = ((t0 - k0) / period).floor();
+            loop {
+                let base = k0 + turn * period;
+                let (a, b) = (t0.max(base), t1.min(base + period));
+                if a <= b {
+                    self.intervals(a, b, turn * period, &mut visit);
+                }
+                turn += 1.0;
+                if k0 + turn * period >= t1 {
+                    break;
+                }
+            }
+            return;
+        }
+        let (lo, hi) = self.range();
+        if let Some(l) = self.transition[0] {
+            if t0 < lo - l {
+                visit(Piece {
+                    kind: Kind::Ray(End::Min),
+                    lo: t0,
+                    hi: t1.min(lo - l),
+                    shift: 0.0,
+                });
+            }
+            if t0 < lo && t1 > lo - l {
+                visit(Piece {
+                    kind: Kind::Transition(End::Min),
+                    lo: t0.max(lo - l),
+                    hi: t1.min(lo),
+                    shift: 0.0,
+                });
+            }
+        }
+        if t1 >= lo && t0 <= hi {
+            self.intervals(t0.max(lo), t1.min(hi), 0.0, &mut visit);
+        }
+        if let Some(l) = self.transition[1] {
+            if t1 > hi && t0 < hi + l {
+                visit(Piece {
+                    kind: Kind::Transition(End::Max),
+                    lo: t0.max(hi),
+                    hi: t1.min(hi + l),
+                    shift: 0.0,
+                });
+            }
+            if t1 > hi + l {
+                visit(Piece {
+                    kind: Kind::Ray(End::Max),
+                    lo: t0.max(hi + l),
+                    hi: t1,
+                    shift: 0.0,
+                });
+            }
+        }
+    }
+
+    /// Visits the knot intervals meeting [a, b] (shifted by `shift` from the range of the knots), each cut to it.
+    fn intervals(&self, a: f64, b: f64, shift: f64, visit: &mut impl FnMut(Piece)) {
+        let breaks = self.knots.breaks();
+        for w in breaks.windows(2) {
+            let (x, y) = (w[0] + shift, w[1] + shift);
+            if y < a || x > b || (y == a && a < b) {
+                continue;
+            }
+            visit(Piece {
+                kind: Kind::Interval(self.knots.span((w[0] + w[1]) / 2.0)),
+                lo: a.max(x),
+                hi: b.min(y),
+                shift,
+            });
+            if y >= b {
+                break;
+            }
+        }
+    }
+
+    /// The number of equal parts a knot interval is divided into as spans, as for curves.
+    fn parts(&self) -> usize {
+        (self.knots.degree().saturating_sub(1))
+            .div_ceil(SPAN_REFERENCE_DEGREE - 1)
+            .max(1)
+    }
+
+    /// The boundaries of the spans in [t0, t1], with t0 and t1: the knot intervals divided into equal parts, each
+    /// transition and each ray one span.
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        let m = self.parts();
+        let mut inner = Vec::new();
+        self.pieces(t0, t1, |p| match p.kind {
+            Kind::Interval(span) => {
+                let (a, b) = (
+                    self.knots.knot(span as isize) + p.shift,
+                    self.knots.knot(span as isize + 1) + p.shift,
+                );
+                for k in 0..m {
+                    inner.push(a + (b - a) * (k as f64 / m as f64));
+                }
+                inner.push(b);
+            }
+            Kind::Transition(end) => {
+                let (e, l) = (self.end(end), self.ell(end));
+                inner.push(e);
+                inner.push(e + end.sign() * l);
+            }
+            Kind::Ray(_) => {}
+        });
+        let mut spans = vec![t0];
+        inner.sort_by(f64::total_cmp);
+        spans.extend(inner.into_iter().filter(|&b| b > t0 && b < t1));
+        if t1 > t0 {
+            spans.push(t1);
+        }
+        spans.dedup();
+        spans
+    }
+
+    /// The width of the span that contains t; ∞ on a ray.
+    fn span_width(&self, t: f64) -> f64 {
+        match self.place(t) {
+            Place::Inside(r) => {
+                let span = self.knots.span(r) as isize;
+                (self.knots.knot(span + 1) - self.knots.knot(span)) / self.parts() as f64
+            }
+            Place::Beyond(end, s) => {
+                let l = self.ell(end);
+                if s < l { l } else { f64::INFINITY }
+            }
+        }
+    }
+}
+
+/// The coefficients of the rows of a piece of the extension in the data (B, D, E) of its side: a transition has four
+/// rows, the Bernstein coefficients of 1, s and φ(s) over [0, ℓ]; a ray over [s_a, s_b] two, the values [1, s, φ(s)] at
+/// its ends. In the order of the parameter of the surface, so reversed at the end Min.
+fn extension_rows(kind: Kind, piece: &Piece, axis: &Axis) -> ([[f64; 3]; 4], usize) {
+    let mut rows = [[0.0; 3]; 4];
+    let count = match kind {
+        Kind::Transition(end) => {
+            let l = axis.ell(end);
+            let q = [
+                [1.0, 0.0, 0.0],
+                [1.0, l / 3.0, 0.0],
+                [1.0, 2.0 * l / 3.0, l * l / 6.0],
+                [1.0, l, l * l / 3.0],
+            ];
+            for k in 0..4 {
+                rows[k] = if end == End::Max { q[k] } else { q[3 - k] };
+            }
+            4
+        }
+        Kind::Ray(end) => {
+            let l = axis.ell(end);
+            let (a, b) = piece.part();
+            let e = axis.end(end);
+            for (k, t) in [a, b].into_iter().enumerate() {
+                let s = (t - e) * end.sign();
+                rows[k] = [1.0, s, fade(s, l)[0]];
+            }
+            2
+        }
+        Kind::Interval(_) => unreachable!("the rows of the extension belong to its pieces"),
+    };
+    (rows, count)
+}
+
+impl NurbsSurface {
+    /// The surface with the knots `u_knots` and `v_knots`, the control points row by row and the weights (empty: not
+    /// rational), checked: numbers, weights, poles and regularity.
+    ///
+    /// # Errors
+    /// [`NurbsError::PointCount`], [`NurbsError::WeightCount`] or [`NurbsError::Weight`] for data that do not fit the
+    /// knots; [`NurbsError::Singular`] at the middle of the first piece whose regularity cannot be proven.
+    ///
+    /// # Cost
+    /// One extraction to Bernstein form and the coefficients of the normal per pair of knot intervals: for a bicubic
+    /// surface 36 coefficients from about 144 cross products each, halving only where the normal turns by almost π/2
+    /// within an interval.
+    pub fn new(
+        u_knots: Arc<KnotVector>,
+        v_knots: Arc<KnotVector>,
+        points: Vec<Vec3>,
+        weights: Vec<f64>,
+    ) -> Result<NurbsSurface, NurbsError> {
+        let (nu, nv) = (u_knots.count(), v_knots.count());
+        if points.len() != nu * nv {
+            return Err(NurbsError::PointCount(nu * nv, points.len()));
+        }
+        if !weights.is_empty() && weights.len() != nu * nv {
+            return Err(NurbsError::WeightCount(nu * nv, weights.len()));
+        }
+        if let Some(i) = weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
+            return Err(NurbsError::Weight(i));
+        }
+        let mut poles = [false; 4];
+        if !u_knots.is_periodic() {
+            poles[SurfaceSide::UMin.index()] = one_point(&points, 0..nv);
+            poles[SurfaceSide::UMax.index()] = one_point(&points, (nu - 1) * nv..nu * nv);
+        }
+        if !v_knots.is_periodic() {
+            poles[SurfaceSide::VMin.index()] = one_point(&points, (0..nu).map(|i| i * nv));
+            poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
+        }
+        let surface = NurbsSurface {
+            u_knots,
+            v_knots,
+            points,
+            weights,
+            poles,
+            regular: Cache::new(),
+        };
+        surface.check_regular()?;
+        Ok(surface)
+    }
+
+    /// The knots in u.
+    pub fn u_knots(&self) -> &Arc<KnotVector> {
+        &self.u_knots
+    }
+
+    /// The knots in v.
+    pub fn v_knots(&self) -> &Arc<KnotVector> {
+        &self.v_knots
+    }
+
+    /// The control points, row by row.
+    pub fn points(&self) -> &[Vec3] {
+        &self.points
+    }
+
+    /// The weights; empty if not rational.
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+
+    /// True if the surface has weights.
+    pub fn is_rational(&self) -> bool {
+        !self.weights.is_empty()
+    }
+
+    /// Per side in the order of [`SurfaceSide`]: the row of control points there is one point.
+    pub fn poles(&self) -> [bool; 4] {
+        self.poles
+    }
+
+    /// The control point (i, j), indices of periodic directions taken modulo the count.
+    fn point(&self, i: isize, j: isize) -> Vec3 {
+        self.points[self.index(i, j)]
+    }
+
+    fn weight(&self, i: isize, j: isize) -> f64 {
+        if self.weights.is_empty() {
+            1.0
+        } else {
+            self.weights[self.index(i, j)]
+        }
+    }
+
+    /// The homogeneous control point w · P (P itself if not rational).
+    fn homogeneous(&self, i: isize, j: isize) -> Vec3 {
+        if self.weights.is_empty() {
+            self.point(i, j)
+        } else {
+            self.point(i, j) * self.weight(i, j)
+        }
+    }
+
+    fn index(&self, i: isize, j: isize) -> usize {
+        let (nu, nv) = (self.u_knots.count() as isize, self.v_knots.count() as isize);
+        (i.rem_euclid(nu) * nv + j.rem_euclid(nv)) as usize
+    }
+
+    /// The two directions.
+    fn axes(&self) -> [Axis<'_>; 2] {
+        [
+            self.axis(&self.u_knots, SurfaceSide::UMin, SurfaceSide::UMax),
+            self.axis(&self.v_knots, SurfaceSide::VMin, SurfaceSide::VMax),
+        ]
+    }
+
+    /// The direction with `knots` and the sides `min` and `max`: continued at a side unless periodic or a pole, with
+    /// the transition [`EXTENSION_TRANSITION_SPANS`] widths of the knot interval at that end.
+    fn axis<'a>(&self, knots: &'a KnotVector, min: SurfaceSide, max: SurfaceSide) -> Axis<'a> {
+        let breaks = knots.breaks();
+        let n = breaks.len();
+        let open = !knots.is_periodic();
+        let ell = |pole: bool, width: f64| (open && !pole).then_some(EXTENSION_TRANSITION_SPANS * width);
+        Axis {
+            knots,
+            transition: [
+                ell(self.poles[min.index()], breaks[1] - breaks[0]),
+                ell(self.poles[max.index()], breaks[n - 1] - breaks[n - 2]),
+            ],
+        }
+    }
+
+    /// ∂u^i ∂v^j S for i ≤ `iu`, j ≤ `jv` at (u, v) in the range of the knots (periodic: reduced), by the basis
+    /// functions: not rational S^(k,l) = Σ_r N_r^(k)(u) · (Σ_c N_c^(l)(v) · P_rc), inner over c, outer over r; rational
+    /// first the homogeneous A^(k,l) and w^(k,l), then S^(k,l) = (A^(k,l) − Σ_{i=1..k} binom(k, i) w^(i,0) S^(k−i,l) −
+    /// Σ_{j=1..l} binom(l, j) w^(0,j) S^(k,l−j) − Σ_{i=1..k} binom(k, i) Σ_{j=1..l} binom(l, j) w^(i,j) S^(k−i,l−j)) /
+    /// w^(0,0) (Piegl–Tiller A4.4), in a fixed order.
+    fn inside(&self, u: f64, v: f64, iu: usize, jv: usize) -> Table {
+        let bu = self.u_knots.basis(u, iu);
+        let bv = self.v_knots.basis(v, jv);
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let mut a = [[Vec3::ZERO; TABLE]; TABLE];
+        let mut w = [[0.0; TABLE]; TABLE];
+        let rational = !self.weights.is_empty();
+        for k in 0..=iu {
+            for l in 0..=jv {
+                for r in 0..=p {
+                    let i = bu.first() + r as isize;
+                    let mut inner = Vec3::ZERO;
+                    let mut inner_w = 0.0;
+                    for c in 0..=q {
+                        let j = bv.first() + c as isize;
+                        let n = bv.at(l, c);
+                        inner = inner + self.homogeneous(i, j) * n;
+                        if rational {
+                            inner_w += self.weight(i, j) * n;
+                        }
+                    }
+                    a[k][l] = a[k][l] + inner * bu.at(k, r);
+                    w[k][l] += inner_w * bu.at(k, r);
+                }
+            }
+        }
+        if !rational {
+            return a;
+        }
+        let mut s = [[Vec3::ZERO; TABLE]; TABLE];
+        for k in 0..=iu {
+            for l in 0..=jv {
+                let mut x = a[k][l];
+                for i in 1..=k {
+                    x = x - s[k - i][l] * (binomial(k, i) * w[i][0]);
+                }
+                for j in 1..=l {
+                    x = x - s[k][l - j] * (binomial(l, j) * w[0][j]);
+                }
+                for i in 1..=k {
+                    for j in 1..=l {
+                        x = x - s[k - i][l - j] * (binomial(k, i) * binomial(l, j) * w[i][j]);
+                    }
+                }
+                s[k][l] = x * (1.0 / w[0][0]);
+            }
+        }
+        s
+    }
+
+    /// The derivatives up to `order` at any (u, v) of the domain: in the range from the basis functions, beyond it by
+    /// the extension in u, then in v. With σ the sign of s against the parameter and T the table at the end:
+    /// S = T_0 + σ s T_1 + φ T_2, ∂ = T_1 + σ φ′ T_2, ∂² = φ″ T_2, ∂³ = σ φ‴ T_2. At the end of the range the piece
+    /// nearer the knots holds.
+    fn table(&self, u: f64, v: f64, order: usize) -> Table {
+        let [au, av] = self.axes();
+        let (pu, pv) = (au.place(u), av.place(v));
+        let (cu, iu) = match pu {
+            Place::Inside(r) => (r, order),
+            Place::Beyond(end, _) => (au.end(end), 2),
+        };
+        let (cv, jv) = match pv {
+            Place::Inside(r) => (r, order),
+            Place::Beyond(end, _) => (av.end(end), 2),
+        };
+        let mut t = self.inside(cu, cv, iu.min(MAX_DERIVATIVE_ORDER), jv.min(MAX_DERIVATIVE_ORDER));
+        if let Place::Beyond(end, s) = pu {
+            let f = fade(s, au.ell(end));
+            let sigma = end.sign();
+            let old = t;
+            for j in 0..=jv {
+                t[0][j] = old[0][j] + old[1][j] * (sigma * s) + old[2][j] * f[0];
+                t[1][j] = old[1][j] + old[2][j] * (sigma * f[1]);
+                t[2][j] = old[2][j] * f[2];
+                t[3][j] = old[2][j] * (sigma * f[3]);
+            }
+        }
+        if let Place::Beyond(end, s) = pv {
+            let f = fade(s, av.ell(end));
+            let sigma = end.sign();
+            let old = t;
+            for row in t.iter_mut().zip(old.iter()).take(order + 1) {
+                let (new, old) = row;
+                new[0] = old[0] + old[1] * (sigma * s) + old[2] * f[0];
+                new[1] = old[1] + old[2] * (sigma * f[1]);
+                new[2] = old[2] * f[2];
+                new[3] = old[2] * (sigma * f[3]);
+            }
+        }
+        t
+    }
+
+    /// The pieces of the knot intervals `su` × `sv` in Bernstein form: first in v for each of the p + 1 rows of
+    /// control points, then in u for each of the q + 1 results; homogeneous if rational.
+    fn interval_patch(&self, su: usize, sv: usize) -> Patch {
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let rational = self.is_rational();
+        let region = Box2::new(
+            Vec2::new(self.u_knots.knot(su as isize), self.v_knots.knot(sv as isize)),
+            Vec2::new(self.u_knots.knot(su as isize + 1), self.v_knots.knot(sv as isize + 1)),
+        );
+        let mut patch = Patch::new(p, q, region, rational);
+        let first = su as isize - p as isize;
+        let rows: [Segment<Vec3>; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|r| {
+            let i = first + r as isize;
+            if r <= p {
+                Segment::extracted(
+                    &self.v_knots,
+                    sv,
+                    |j| self.homogeneous(i, j),
+                    |j| self.weight(i, j),
+                    rational,
+                )
+            } else {
+                Segment::empty(0, 0.0, 0.0, false)
+            }
+        });
+        for l in 0..=q {
+            let row = |i: isize| &rows[(i - first) as usize];
+            let column = Segment::extracted(&self.u_knots, su, |i| row(i).points[l], |i| row(i).weights[l], rational);
+            for k in 0..=p {
+                let at = patch.index(k, l);
+                patch.points[at] = column.points[k];
+                patch.weights[at] = column.weights[k];
+            }
+        }
+        patch
+    }
+
+    /// The data of a side (B, D, E) as polynomials along a knot interval `span` of the other direction, in Bernstein
+    /// form, with their common weight: not rational B = H, D = σ H_u, E = H_uu of degree q with weight 1; rational the
+    /// numerators over w³, B w³ = H w², D w³ = σ (w H_u − w_u H) w, E w³ = w² H_uu − w w_uu H − 2 w w_u H_u + 2 w_u² H, of
+    /// degree 3q, with the weight w³. H, H_u, H_uu and w, w_u, w_uu are the homogeneous point and its derivatives
+    /// across the side (`across` 0: the side is in u) at the side, as B-splines along it.
+    fn side_data(
+        &self,
+        across: usize,
+        end: End,
+        span: usize,
+    ) -> ([[Vec3; SIDE_CAPACITY]; 3], [f64; SIDE_CAPACITY], usize) {
+        let (cross_knots, along_knots) = if across == 0 {
+            (&self.u_knots, &self.v_knots)
+        } else {
+            (&self.v_knots, &self.u_knots)
+        };
+        let (lo, hi) = cross_knots.range();
+        let at = if end == End::Max { hi } else { lo };
+        let basis = cross_knots.basis(at, 2);
+        let p = cross_knots.degree();
+        let rational = self.is_rational();
+        let sigma = end.sign();
+        let flip = |r: isize, c: isize| if across == 0 { (r, c) } else { (c, r) };
+        let combine = |k: usize, c: isize| {
+            let mut h = Vec3::ZERO;
+            for r in 0..=p {
+                let (i, j) = flip(basis.first() + r as isize, c);
+                h = h + self.homogeneous(i, j) * basis.at(k, r);
+            }
+            h
+        };
+        let combine_w = |k: usize, c: isize| {
+            let mut w = 0.0;
+            for r in 0..=p {
+                let (i, j) = flip(basis.first() + r as isize, c);
+                w += self.weight(i, j) * basis.at(k, r);
+            }
+            w
+        };
+        let h: [Segment<Vec3>; 3] =
+            std::array::from_fn(|k| Segment::extracted(along_knots, span, |c| combine(k, c), |_| 1.0, false));
+        let q = along_knots.degree();
+        let mut out = [[Vec3::ZERO; SIDE_CAPACITY]; 3];
+        let mut weight = [1.0; SIDE_CAPACITY];
+        if !rational {
+            out[0][..=q].copy_from_slice(&h[0].points[..=q]);
+            out[2][..=q].copy_from_slice(&h[2].points[..=q]);
+            for (slot, &p) in out[1].iter_mut().zip(&h[1].points[..=q]) {
+                *slot = p * sigma;
+            }
+            return (out, weight, q);
+        }
+        let w: [Segment<f64>; 3] =
+            std::array::from_fn(|k| Segment::extracted(along_knots, span, |c| combine_w(k, c), |_| 1.0, false));
+        let n = q + 1;
+        let (h0, h1, h2) = (&h[0].points[..n], &h[1].points[..n], &h[2].points[..n]);
+        let (w0, w1, w2) = (&w[0].points[..n], &w[1].points[..n], &w[2].points[..n]);
+        // Products of two factors of degree q (2q), then with the third (3q).
+        let mut ww = [0.0; SIDE_CAPACITY];
+        bernstein_product(w0, w0, &mut ww);
+        let mut w0w1 = [0.0; SIDE_CAPACITY];
+        bernstein_product(w0, w1, &mut w0w1);
+        let mut w0w2 = [0.0; SIDE_CAPACITY];
+        bernstein_product(w0, w2, &mut w0w2);
+        let mut w1w1 = [0.0; SIDE_CAPACITY];
+        bernstein_product(w1, w1, &mut w1w1);
+        let m = 2 * q + 1;
+        bernstein_product(&ww[..m], w0, &mut weight);
+        let mut term = [Vec3::ZERO; SIDE_CAPACITY];
+        // B w³ = H w².
+        bernstein_product(&ww[..m], h0, &mut out[0]);
+        // D w³ = σ (w H_u − w_u H) w = σ (w² H_u − w w_u H).
+        bernstein_product(&ww[..m], h1, &mut out[1]);
+        bernstein_product(&w0w1[..m], h0, &mut term);
+        for l in 0..=3 * q {
+            out[1][l] = (out[1][l] - term[l]) * sigma;
+        }
+        // E w³ = w² H_uu − w w_uu H − 2 w w_u H_u + 2 w_u² H.
+        bernstein_product(&ww[..m], h2, &mut out[2]);
+        bernstein_product(&w0w2[..m], h0, &mut term);
+        for l in 0..=3 * q {
+            out[2][l] = out[2][l] - term[l];
+        }
+        bernstein_product(&w0w1[..m], h1, &mut term);
+        for l in 0..=3 * q {
+            out[2][l] = out[2][l] - term[l] * 2.0;
+        }
+        bernstein_product(&w1w1[..m], h0, &mut term);
+        for l in 0..=3 * q {
+            out[2][l] = out[2][l] + term[l] * 2.0;
+        }
+        (out, weight, 3 * q)
+    }
+
+    /// A piece of the extension across one direction (`across` 0: in u) along the knot interval `span` of the other:
+    /// the rows of the extension applied to the data of the side.
+    fn edge_patch(&self, across: usize, piece: &Piece, span: usize) -> Patch {
+        let axes = self.axes();
+        let axis = &axes[across];
+        let end = match piece.kind {
+            Kind::Transition(e) | Kind::Ray(e) => e,
+            Kind::Interval(_) => unreachable!("an edge piece lies in the extension"),
+        };
+        let (rows, count) = extension_rows(piece.kind, piece, axis);
+        let (data, weight, degree) = self.side_data(across, end, span);
+        let along_knots = if across == 0 { &self.v_knots } else { &self.u_knots };
+        let (a0, a1) = (along_knots.knot(span as isize), along_knots.knot(span as isize + 1));
+        let (c0, c1) = match piece.kind {
+            Kind::Transition(e) => {
+                let x = axis.end(e);
+                let y = x + e.sign() * axis.ell(e);
+                (x.min(y), x.max(y))
+            }
+            _ => piece.part(),
+        };
+        let rational = self.is_rational();
+        let (du, dv, region) = if across == 0 {
+            (count - 1, degree, Box2::new(Vec2::new(c0, a0), Vec2::new(c1, a1)))
+        } else {
+            (degree, count - 1, Box2::new(Vec2::new(a0, c0), Vec2::new(a1, c1)))
+        };
+        let mut patch = Patch::new(du, dv, region, rational);
+        for (k, row) in rows.iter().enumerate().take(count) {
+            for l in 0..=degree {
+                let value = data[0][l] * row[0] + data[1][l] * row[1] + data[2][l] * row[2];
+                let at = if across == 0 {
+                    patch.index(k, l)
+                } else {
+                    patch.index(l, k)
+                };
+                patch.points[at] = value;
+                patch.weights[at] = weight[l];
+            }
+        }
+        patch
+    }
+
+    /// A corner of two extensions: a polynomial in both parameters with the derivatives T_ij (i, j ≤ 2) at the corner
+    /// as fixed vectors, the rows of each extension applied to (T_0j, σ T_1j, T_2j) and (T_i0, σ T_i1, T_i2). Not
+    /// rational, even for a rational surface.
+    fn corner_patch(&self, pu: &Piece, pv: &Piece) -> Patch {
+        let [au, av] = self.axes();
+        let (eu, ev) = match (pu.kind, pv.kind) {
+            (Kind::Transition(a) | Kind::Ray(a), Kind::Transition(b) | Kind::Ray(b)) => (a, b),
+            _ => unreachable!("a corner lies in both extensions"),
+        };
+        let t = self.inside(au.end(eu), av.end(ev), 2, 2);
+        let (ru, nu) = extension_rows(pu.kind, pu, &au);
+        let (rv, nv) = extension_rows(pv.kind, pv, &av);
+        let span = |kind: Kind, piece: &Piece, axis: &Axis| match kind {
+            Kind::Transition(e) => {
+                let x = axis.end(e);
+                let y = x + e.sign() * axis.ell(e);
+                (x.min(y), x.max(y))
+            }
+            _ => piece.part(),
+        };
+        let (u0, u1) = span(pu.kind, pu, &au);
+        let (v0, v1) = span(pv.kind, pv, &av);
+        let mut patch = Patch::new(nu - 1, nv - 1, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), false);
+        let (su, sv) = (eu.sign(), ev.sign());
+        let signed = |row: &[f64; 3], sign: f64| [row[0], row[1] * sign, row[2]];
+        for (k, row_u) in ru.iter().enumerate().take(nu) {
+            let fu = signed(row_u, su);
+            for (l, row_v) in rv.iter().enumerate().take(nv) {
+                let fv = signed(row_v, sv);
+                let mut x = Vec3::ZERO;
+                for (i, t_i) in t.iter().enumerate().take(3) {
+                    for (j, &t_ij) in t_i.iter().enumerate().take(3) {
+                        x = x + t_ij * (fu[i] * fv[j]);
+                    }
+                }
+                let at = patch.index(k, l);
+                patch.points[at] = x;
+            }
+        }
+        patch
+    }
+
+    /// The piece of the surface over the pieces `pu` × `pv` in Bernstein form, cut to their parts.
+    ///
+    /// # Preconditions
+    /// Both pieces are bounded.
+    fn patch(&self, pu: &Piece, pv: &Piece) -> Patch {
+        assert!(
+            pu.is_bounded() && pv.is_bounded(),
+            "a patch of bounded pieces, got {pu:?} × {pv:?}"
+        );
+        let whole = match (pu.kind, pv.kind) {
+            (Kind::Interval(su), Kind::Interval(sv)) => self.interval_patch(su, sv),
+            (Kind::Interval(su), _) => self.edge_patch(1, pv, su),
+            (_, Kind::Interval(sv)) => self.edge_patch(0, pu, sv),
+            _ => self.corner_patch(pu, pv),
+        };
+        let (u0, u1) = pu.part();
+        let (v0, v1) = pv.part();
+        whole.subdivided(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
+    }
+
+    /// The sides with a pole that the patch touches, for dividing out the factor of the pole.
+    fn touched_poles(&self, patch: &Patch) -> [bool; 4] {
+        let (ulo, uhi) = self.u_knots.range();
+        let (vlo, vhi) = self.v_knots.range();
+        let r = patch.region;
+        [
+            self.poles[0] && r.min.x == ulo,
+            self.poles[1] && r.max.x == uhi,
+            self.poles[2] && r.min.y == vlo,
+            self.poles[3] && r.max.y == vhi,
+        ]
+    }
+
+    /// The coefficients of the numerator of the normal over the pieces.
+    fn normals(&self, patch: &Patch) -> NormalBuffer {
+        patch.normal_coefficients(self.touched_poles(patch))
+    }
+
+    /// Checks the regularity of every pair of knot intervals, halving where unproven.
+    fn check_regular(&self) -> Result<(), NurbsError> {
+        let (ub, vb) = (self.u_knots.breaks(), self.v_knots.breaks());
+        for wu in ub.windows(2) {
+            let su = self.u_knots.span((wu[0] + wu[1]) / 2.0);
+            for wv in vb.windows(2) {
+                let sv = self.v_knots.span((wv[0] + wv[1]) / 2.0);
+                self.prove_regular(&self.interval_patch(su, sv), 0)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Proves a patch regular: the coefficients of the numerator of its normal are non-zero and lie in a cone below
+    /// π/2, or its four quarters are regular, down to [`REGULARITY_MAX_DEPTH`].
+    fn prove_regular(&self, patch: &Patch, depth: usize) -> Result<(), NurbsError> {
+        let normals = self.normals(patch);
+        let present = normals.coefficients().all(|c| c.dot(c) > 0.0);
+        if present && !normals.cone().is_all() {
+            return Ok(());
+        }
+        let middle = patch.region.center();
+        if depth == REGULARITY_MAX_DEPTH {
+            return Err(NurbsError::Singular(middle));
+        }
+        for quarter in quarters(patch.region) {
+            self.prove_regular(&patch.subdivided(quarter), depth + 1)?;
+        }
+        Ok(())
+    }
+
+    /// The regular range, computed once (see the module).
+    pub fn regular_range(&self) -> RegularRange {
+        *self.regular.get_or_build(|| self.compute_regular_range())
+    }
+
+    fn compute_regular_range(&self) -> RegularRange {
+        let mut length = [0.0; 4];
+        let axes = self.axes();
+        // First the sides in u along the range of the knots in v.
+        let (vlo, vhi) = axes[1].range();
+        for end in [End::Min, End::Max] {
+            if axes[0].transition[end.index()].is_none() {
+                continue;
+            }
+            let mut along = Vec::new();
+            axes[1].intervals(vlo, vhi, 0.0, &mut |p| along.push(p));
+            length[end.index()] = self.side_length(0, end, &along);
+        }
+        // Then the sides in v along the range in u already continued, corners included.
+        let (ulo, uhi) = axes[0].range();
+        let (u0, u1) = if axes[0].knots.is_periodic() {
+            (ulo, uhi)
+        } else {
+            (ulo - length[0], uhi + length[1])
+        };
+        for end in [End::Min, End::Max] {
+            if axes[1].transition[end.index()].is_none() {
+                continue;
+            }
+            let mut along = Vec::new();
+            axes[0].pieces(u0, u1, |p| along.push(p));
+            length[2 + end.index()] = self.side_length(1, end, &along);
+        }
+        RegularRange { length }
+    }
+
+    /// How far the extension across one direction (`across` 0: in u) at `end` is regular along the pieces `along` of
+    /// the other direction, in s from the end of the range.
+    fn side_length(&self, across: usize, end: End, along: &[Piece]) -> f64 {
+        let axes = self.axes();
+        let axis = &axes[across];
+        let e = axis.end(end);
+        let l = axis.ell(end);
+        let sigma = end.sign();
+        let mut length = f64::INFINITY;
+        for piece in along {
+            let bounded = piece.is_bounded();
+            let rep = piece.representative();
+            // The normal at the side, in the middle of the piece (at its finite end if it is unbounded).
+            let middle = if bounded {
+                (piece.lo + piece.hi) / 2.0
+            } else if piece.lo.is_finite() {
+                piece.lo
+            } else {
+                piece.hi
+            };
+            let at = |s: f64| {
+                if across == 0 {
+                    (e + sigma * s, middle)
+                } else {
+                    (middle, e + sigma * s)
+                }
+            };
+            let (mu, mv) = at(0.0);
+            let m = self.normal(mu, mv);
+            let transition = Piece {
+                kind: Kind::Transition(end),
+                lo: e.min(e + sigma * l),
+                hi: e.max(e + sigma * l),
+                shift: 0.0,
+            };
+            let pair = |across_piece: &Piece| {
+                if across == 0 {
+                    (*across_piece, rep)
+                } else {
+                    (rep, *across_piece)
+                }
+            };
+            let (pu, pv) = pair(&transition);
+            let patch = self.patch(&pu, &pv);
+            let start = |patch: &Patch| {
+                let (a, b) = if across == 0 {
+                    (patch.region.min.x, patch.region.max.x)
+                } else {
+                    (patch.region.min.y, patch.region.max.y)
+                };
+                if end == End::Max { a - e } else { e - b }
+            };
+            if bounded {
+                if let Some(s) = self.unproven(&patch, m, &start) {
+                    length = length.min(s);
+                    continue;
+                }
+            } else if !self.linear_positive(&patch, m, 1 - across, piece) {
+                return 0.0;
+            }
+            // The ray, over one unit of s after the transition: linear in s.
+            let ray = Piece {
+                kind: Kind::Ray(end),
+                lo: (e + sigma * l).min(e + sigma * (l + 1.0)),
+                hi: (e + sigma * l).max(e + sigma * (l + 1.0)),
+                shift: 0.0,
+            };
+            let (pu, pv) = pair(&ray);
+            let patch = self.patch(&pu, &pv);
+            if !bounded && !self.linear_positive(&patch, m, 1 - across, piece) {
+                return 0.0;
+            }
+            let normals = self.normals(&patch);
+            let (base, slope) = linear_parts(&normals, across, end);
+            let positive = base.iter().all(|&b| b.dot(m) > 0.0);
+            if !positive {
+                length = length.min(l);
+                continue;
+            }
+            let lowest = base.iter().map(|&b| b.dot(m)).fold(f64::INFINITY, f64::min);
+            let steepest = slope.iter().map(|&c| -c.dot(m)).fold(0.0, f64::max);
+            if steepest > 0.0 {
+                length = length.min(l + lowest / steepest);
+            }
+        }
+        length
+    }
+
+    /// The start in s of the first piece of `patch` whose normal is not proven against m, halving in both directions
+    /// down to [`REGULARITY_MAX_DEPTH`]; empty if all of it is proven. Pieces are visited in the order of their start
+    /// in s, and a piece that starts no earlier than the earliest unproven one found so far is not looked at: only the
+    /// line along which the extension begins to fold is halved to the bottom.
+    fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(&Patch) -> f64) -> Option<f64> {
+        let mut earliest = f64::INFINITY;
+        self.search_unproven(patch, m, 0, start, &mut earliest);
+        earliest.is_finite().then_some(earliest)
+    }
+
+    fn search_unproven(
+        &self,
+        patch: &Patch,
+        m: Vec3,
+        depth: usize,
+        start: &impl Fn(&Patch) -> f64,
+        earliest: &mut f64,
+    ) {
+        if start(patch) >= *earliest {
+            return;
+        }
+        let normals = self.normals(patch);
+        if normals.coefficients().all(|c| c.dot(m) > 0.0) {
+            return;
+        }
+        if depth == REGULARITY_MAX_DEPTH {
+            *earliest = start(patch);
+            return;
+        }
+        let mut children = quarters(patch.region).map(|q| patch.subdivided(q));
+        children.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        for child in &children {
+            self.search_unproven(child, m, depth + 1, start, earliest);
+        }
+    }
+
+    /// For a patch over the representative part of a ray of the other direction (`along` 0: the ray runs in u): the
+    /// numerator of the normal is linear along it, and it stays positive against m along the whole ray if its base
+    /// (the coefficients at the finite end) is positive and its slope not negative.
+    fn linear_positive(&self, patch: &Patch, m: Vec3, along: usize, piece: &Piece) -> bool {
+        let end = if piece.lo.is_finite() { End::Max } else { End::Min };
+        let normals = self.normals(patch);
+        let (base, slope) = linear_parts(&normals, along, end);
+        base.iter().all(|&b| b.dot(m) > 0.0) && slope.iter().all(|&c| c.dot(m) >= 0.0)
+    }
+}
+
+/// True if the control points at `indices` are one point, bit for bit.
+fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool {
+    let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let first = bits(points[indices.next().expect("a row has control points")]);
+    indices.all(|i| bits(points[i]) == first)
+}
+
+/// The four quarters of a rectangle.
+fn quarters(r: Box2) -> [Box2; 4] {
+    let c = r.center();
+    [
+        Box2::new(r.min, c),
+        Box2::new(Vec2::new(c.x, r.min.y), Vec2::new(r.max.x, c.y)),
+        Box2::new(Vec2::new(r.min.x, c.y), Vec2::new(c.x, r.max.y)),
+        Box2::new(c, r.max),
+    ]
+}
+
+/// The base and slope coefficients of a numerator of the normal along a ray to infinity (`along` 0: in u): for σ ≥ 0
+/// the numerator A + σ · C lies in the cone of the coefficients of A and C.
+fn linear_directions(normals: &NormalBuffer, along: usize, piece: &Piece) -> Vec<Vec3> {
+    let end = if piece.lo.is_finite() { End::Max } else { End::Min };
+    let (base, slope) = linear_parts(normals, along, end);
+    base.into_iter().chain(slope).collect()
+}
+
+/// The coefficients of a numerator of the normal that is linear in one direction (`along` 0: u) over a part of unit
+/// length, split into base (at the end nearer the range: the start for `End::Max`) and slope per unit, for each index
+/// of the other direction. The coefficients of a linear function in Bernstein form are its values at evenly spaced
+/// places, so base and slope are the first and last coefficient and their difference.
+fn linear_parts(normals: &NormalBuffer, along: usize, end: End) -> (Vec<Vec3>, Vec<Vec3>) {
+    let (du, dv) = normals.degrees();
+    let (n_along, n_other) = if along == 0 { (du, dv) } else { (dv, du) };
+    let at = |a: usize, o: usize| if along == 0 { normals.at(a, o) } else { normals.at(o, a) };
+    let (near, far) = if end == End::Max { (0, n_along) } else { (n_along, 0) };
+    let mut base = Vec::with_capacity(n_other + 1);
+    let mut slope = Vec::with_capacity(n_other + 1);
+    for o in 0..=n_other {
+        let b = at(near, o);
+        base.push(b);
+        slope.push(at(far, o) - b);
+    }
+    (base, slope)
+}
+
+impl SurfaceEval for NurbsSurface {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.table(u, v, 0)[0][0]
+    }
+
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let t = self.table(u, v, order);
+        let mut d = SurfaceDerivatives::new(order);
+        for k in 0..=order {
+            for i in 0..=k {
+                d.set(i, k - i, t[i][k - i]);
+            }
+        }
+        d
+    }
+
+    /// S_u × S_v normalized; on a side with a pole, where it vanishes (up to the rounding of the sum of the basis
+    /// functions, so decided by the parameter, not by the length), the limit along the parameter line into the pole:
+    /// VMin S_uv × S_v, VMax −(S_uv × S_v), UMin S_u × S_uv, UMax −(S_u × S_uv).
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        let (ulo, uhi) = self.u_knots.range();
+        let (vlo, vhi) = self.v_knots.range();
+        let pole = |side: SurfaceSide, at: bool| self.poles[side.index()] && at;
+        let on_pole = [
+            pole(SurfaceSide::UMin, u <= ulo),
+            pole(SurfaceSide::UMax, u >= uhi),
+            pole(SurfaceSide::VMin, v <= vlo),
+            pole(SurfaceSide::VMax, v >= vhi),
+        ];
+        if !on_pole.contains(&true) {
+            return self
+                .derivatives(u, v, 1)
+                .normal()
+                .expect("a NURBS surface is regular off its poles");
+        }
+        let d = self.derivatives(u, v, 2);
+        let limit = if on_pole[2] {
+            d.at(1, 1).cross(d.at(0, 1))
+        } else if on_pole[3] {
+            d.at(0, 1).cross(d.at(1, 1))
+        } else if on_pole[0] {
+            d.at(1, 0).cross(d.at(1, 1))
+        } else {
+            d.at(1, 1).cross(d.at(1, 0))
+        };
+        limit
+            .normalized()
+            .expect("a NURBS surface is regular at its poles in the limit")
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        (self.u_knots.period(), self.v_knots.period())
+    }
+
+    /// The range of the knots and the extension as far as it is regular (`Folds` beyond); a side with a pole ends at
+    /// the range (`Pole`); periodic directions are periodic.
+    fn domain(&self, within: Box2) -> Domain {
+        let RegularRange { length } = self.regular_range();
+        let mut range = within;
+        let mut limits = [None; 4];
+        for (axis, knots) in [(0, &self.u_knots), (1, &self.v_knots)] {
+            if knots.is_periodic() {
+                continue;
+            }
+            let (lo, hi) = knots.range();
+            let (min_side, max_side) = (2 * axis, 2 * axis + 1);
+            let (from, to) = (lo - length[min_side], hi + length[max_side]);
+            let reason = |side: usize| {
+                if self.poles[side] {
+                    DomainLimit::Pole
+                } else {
+                    DomainLimit::Folds
+                }
+            };
+            if within.min.component(axis) < from {
+                range.min = range.min.with_component(axis, from);
+                limits[min_side] = Some(reason(min_side));
+            }
+            if within.max.component(axis) > to {
+                range.max = range.max.with_component(axis, to);
+                limits[max_side] = Some(reason(max_side));
+            }
+        }
+        if range.min.x > range.max.x || range.min.y > range.max.y {
+            range = Box2::empty();
+        }
+        Domain { range, limits }
+    }
+
+    /// The hulls of the pieces over `region`, united and grown by the linear resolution for the rounding of the
+    /// extraction; unbounded where a ray reaches to infinity.
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let [au, av] = self.axes();
+        let mut b = Box3::empty();
+        let mut unbounded = false;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                b = b.union(&Box3::from_points(self.patch(&pu, &pv).hull()));
+            });
+        });
+        if unbounded {
+            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            return Box3::new(inf * -1.0, inf);
+        }
+        b.expanded(LINEAR_RESOLUTION)
+    }
+
+    /// The cones of the coefficients of the numerator of the normal of every piece, merged in their order; a ray to
+    /// infinity by the coefficients of its base and slope, between which its normals lie.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let [au, av] = self.axes();
+        let mut cone: Option<NormalCone> = None;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                let normals = self.normals(&self.patch(&pu.representative(), &pv.representative()));
+                let piece = match (pu.is_bounded(), pv.is_bounded()) {
+                    (true, true) => normals.cone(),
+                    (false, true) => cone_of(linear_directions(&normals, 0, &pu).into_iter()),
+                    (true, false) => cone_of(linear_directions(&normals, 1, &pv).into_iter()),
+                    (false, false) => {
+                        let (du, dv) = normals.degrees();
+                        let near = |p: &Piece, n: usize| if p.lo.is_finite() { 0 } else { n };
+                        let far = |p: &Piece, n: usize| if p.lo.is_finite() { n } else { 0 };
+                        let base = normals.at(near(&pu, du), near(&pv, dv));
+                        let directions = [
+                            base,
+                            normals.at(far(&pu, du), near(&pv, dv)) - base,
+                            normals.at(near(&pu, du), far(&pv, dv)) - base,
+                        ];
+                        cone_of(directions.into_iter())
+                    }
+                };
+                cone = Some(match cone {
+                    Some(c) => c.merged(&piece),
+                    None => piece,
+                });
+            });
+        });
+        cone.unwrap_or_else(NormalCone::all)
+    }
+
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        let [au, av] = self.axes();
+        (
+            au.spans(region.min.x, region.max.x),
+            av.spans(region.min.y, region.max.y),
+        )
+    }
+
+    fn span_widths(&self, u: f64, v: f64) -> Vec2 {
+        let [au, av] = self.axes();
+        Vec2::new(au.span_width(u), av.span_width(v))
+    }
+
+    /// In the range of the knots of the other direction (or periodic there) the NURBS curve of the line: its control
+    /// points the homogeneous combinations of the rows by the basis functions at `at`, its extension that of the
+    /// surface; beyond the range, or where that curve is not regular, the curve on the surface along a line of the
+    /// parameter plane. Empty along a pole.
+    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+        assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
+        let (along, across) = if axis == 0 {
+            (&self.u_knots, &self.v_knots)
+        } else {
+            (&self.v_knots, &self.u_knots)
+        };
+        let (lo, hi) = across.range();
+        let sides = if axis == 0 { (2, 3) } else { (0, 1) };
+        if (self.poles[sides.0] && at == lo) || (self.poles[sides.1] && at == hi) {
+            return None;
+        }
+        let surface_line = || {
+            let (origin, direction) = if axis == 0 {
+                (Vec2::new(0.0, at), Vec2::new(1.0, 0.0))
+            } else {
+                (Vec2::new(at, 0.0), Vec2::new(0.0, 1.0))
+            };
+            let line = PCurve::Line2(Line2::new(origin, direction));
+            Curve::Surface(Arc::new(SurfaceCurve::new(
+                Surface::Nurbs(Arc::new(self.clone())),
+                line,
+            )))
+        };
+        let inside = across.is_periodic() || (at >= lo && at <= hi);
+        if !inside {
+            return Some(surface_line());
+        }
+        let r = across.reduce(at);
+        let basis = across.basis(r, 0);
+        let q = across.degree();
+        let n = along.count();
+        let rational = self.is_rational();
+        let mut points = Vec::with_capacity(n);
+        let mut weights = Vec::with_capacity(if rational { n } else { 0 });
+        for i in 0..n as isize {
+            let mut h = Vec3::ZERO;
+            let mut w = 0.0;
+            for c in 0..=q {
+                let j = basis.first() + c as isize;
+                let (pi, pj) = if axis == 0 { (i, j) } else { (j, i) };
+                h = h + self.homogeneous(pi, pj) * basis.at(0, c);
+                w += self.weight(pi, pj) * basis.at(0, c);
+            }
+            if rational {
+                points.push(h * (1.0 / w));
+                weights.push(w);
+            } else {
+                points.push(h);
+            }
+        }
+        Some(match NurbsCurve::new(Arc::clone(along), points, weights) {
+            Ok(curve) => Curve::Nurbs(Arc::new(curve)),
+            Err(_) => surface_line(),
+        })
+    }
+
+    /// Every control point moved, knots and weights unchanged; the regular range is kept, so the moved surface has
+    /// the same bits for its domain.
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Nurbs(Arc::new(NurbsSurface {
+            u_knots: Arc::clone(&self.u_knots),
+            v_knots: Arc::clone(&self.v_knots),
+            points: self.points.iter().map(|&p| t.apply_point(p)).collect(),
+            weights: self.weights.clone(),
+            poles: self.poles,
+            regular: match self.regular.get() {
+                Some(&r) => Cache::with_value(r),
+                None => Cache::new(),
+            },
+        }))
+    }
+}
+
+impl BitHash for NurbsSurface {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        for knots in [&self.u_knots, &self.v_knots] {
+            (knots.degree() as u64).bit_hash(state);
+            knots.is_periodic().bit_hash(state);
+            for k in knots.knots() {
+                k.bit_hash(state);
+            }
+        }
+        for p in &self.points {
+            p.bit_hash(state);
+        }
+        for w in &self.weights {
+            w.bit_hash(state);
+        }
+    }
+}
+
+impl fmt::Display for NurbsSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "nurbs surface degree ({}, {}) with {} × {} points{}",
+            self.u_knots.degree(),
+            self.v_knots.degree(),
+            self.u_knots.count(),
+            self.v_knots.count(),
+            if self.weights.is_empty() { "" } else { ", rational" }
+        )
+    }
+}

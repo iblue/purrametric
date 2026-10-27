@@ -1,0 +1,15 @@
+description = "An elliptic cylinder (semi-axes 12 in x and 6 in y, z in [−20, 20]) and a round one of radius 6 about x (x in [−20, 20]), added: the round one touches the flat sides of the ellipse from inside at (0, ±6, 0), where the traced intersection crosses itself."
+
+# Checked by hand: π · 12 · 6 · 40 + π · 6² · 40 − 2304 = 11267.6802635, the common part ∫ 24√(1 − y²/36) · 2√(36 − y²) dy
+# = 8 ∫ (36 − y²) dy over [−6, 6]. The vertices are the crossings.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 2
+genus = 0
+volume = 11267.680257735952
+area = 3538.2862334438
+centroid = [4.322367223927437e-10, 4.554482156126617e-9, 2.0902437686413425e-11]

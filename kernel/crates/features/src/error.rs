@@ -84,11 +84,24 @@ pub enum ParameterError {
     /// Extrude with `Add`: a tool touches no body of the scope, or only in an edge or a point, and would stay a body
     /// of its own. The regions of the profiles whose tools stay separate, sorted.
     NoContact(Vec<Name>),
-    /// Extrude with `Remove`: no tool shares volume with a body of the scope, e.g. because the direction points away
-    /// from the part.
+    /// Extrude with `Remove`, Boolean with `Subtract`: no tool shares volume with a body of the scope or a target,
+    /// e.g. because the direction points away from the part.
     NothingRemoved,
-    /// Extrude with `Intersect`: a body of the scope shares no volume with the extrusion and would be removed.
+    /// Extrude with `Intersect`: a body of the scope shares no volume with the extrusion and would be removed. Boolean
+    /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
+    /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
+    TooFewBodies {
+        /// The bodies the short list resolved to.
+        count: usize,
+    },
+    /// Boolean with `Subtract`: a body is target and tool.
+    BodyInBothRoles {
+        /// The body.
+        body: Name,
+    },
+    /// Boolean with `Unite`: no two bodies touch or overlap, nothing merged; the bodies.
+    NothingMerged(Vec<Name>),
     /// Sketch: the silhouette of a face whose surface the kernel cannot outline yet (every curved surface but a
     /// cylinder).
     SilhouetteUnsupported {

@@ -3,6 +3,7 @@
 import type { NameId } from '@purrametric/protocol';
 import type { Spec, SpecNames } from '@purrametric/store';
 
+import { BOOLEAN_FEATURE } from './boolean-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import { type FeatureKind, type FeatureModule, itemName, type SpecOf } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
@@ -12,6 +13,7 @@ import { SKETCH_FEATURE } from './sketch-feature';
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sketch: SKETCH_FEATURE,
   extrude: EXTRUDE_FEATURE,
+  boolean: BOOLEAN_FEATURE,
   fillet: FILLET_FEATURE,
 };
 
@@ -30,6 +32,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.sketch, spec);
     case 'extrude':
       return apply(FEATURES.extrude, spec);
+    case 'boolean':
+      return apply(FEATURES.boolean, spec);
     case 'fillet':
       return apply(FEATURES.fillet, spec);
   }

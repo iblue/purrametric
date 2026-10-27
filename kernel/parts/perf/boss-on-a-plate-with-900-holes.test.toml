@@ -1,0 +1,15 @@
+description = "A plate of 90 × 90 × 10 with 900 holes of radius 1, 3 apart, from one sketch, and a boss of radius 0.4 between four holes added: a small tool against a body of about 900 faces, whose top and bottom have 901 loops each."
+
+# Checked by hand: 90 · 90 · 10 − 900 · π · 10 + π · 0.4² · 5 = 52728.1793918, the boss standing 5 above the top;
+# 900 holes through, genus 900.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 909
+edges = 1815
+vertices = 8
+genus = 900
+volume = 52728.17939180973
+area = 70706.36735876695
+centroid = [44.997998081587916, 44.99799808158791, 5.000357485429529]

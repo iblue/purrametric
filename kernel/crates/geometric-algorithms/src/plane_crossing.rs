@@ -39,8 +39,8 @@ pub(crate) enum Height {
 }
 
 impl Height {
-    /// The height of `curve` above the plane z = 0 of `frame`; empty for an intersection curve or a curve on a surface,
-    /// whose height has no closed form.
+    /// The height of `curve` above the plane z = 0 of `frame`; empty for a NURBS curve, an intersection curve or a curve
+    /// on a surface, whose height has no closed form.
     pub(crate) fn of(curve: &Curve, frame: &Frame) -> Option<Height> {
         let normal = frame.z();
         let conic = |f: &Frame, a: f64, b: f64| {
@@ -58,7 +58,7 @@ impl Height {
             },
             Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
             Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-            Curve::Intersection(_) | Curve::Surface(_) => return None,
+            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
         })
     }
 
@@ -73,12 +73,12 @@ impl Height {
 
 /// True if the piece of `curve` of size `size` (the diagonal of its box) lies parallel to the plane z = 0 of `frame`
 /// by the rule for directions of the tolerance model: the sine of the angle between its direction (a line) or the
-/// normal of its plane (a conic) and the plane, times `size`, is at most `tol`. Never an intersection curve or a curve
-/// on a surface: they have no single direction or plane.
+/// normal of its plane (a conic) and the plane, times `size`, is at most `tol`. Never a NURBS curve, an intersection
+/// curve or a curve on a surface: they have no single direction or plane.
 pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> bool {
     let normal = frame.z();
     match curve {
-        Curve::Intersection(_) | Curve::Surface(_) => false,
+        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
         Curve::Line(line) => line.direction().dot(normal).abs() * size <= tol,
         Curve::Circle(circle) => circle.frame().z().cross(normal).length() * size <= tol,
         Curve::Ellipse(ellipse) => ellipse.frame().z().cross(normal).length() * size <= tol,

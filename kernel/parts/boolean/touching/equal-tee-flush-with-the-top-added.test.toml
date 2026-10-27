@@ -1,0 +1,15 @@
+description = "A cylinder of radius 10 about z from z = 0 to 30 and one of radius 10 about the x-parallel axis at z = 20 (x in [−30, 30]), added: a tee of equal radii whose cross piece touches the top face along the line y = 0, where the ellipses of the cylinders end on the top circle."
+
+# Checked by hand: π · 10² · 30 + π · 10² · 60 − 16/3 · 10³ = 22941.0005490, the cross piece lying wholly within the height
+# of the upright one.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 12
+vertices = 4
+genus = 0
+volume = 22941.00055288286
+area = 5311.503839069963
+centroid = [1.198555888753069e-16, -9.5980549455703e-16, 17.945865974592337]

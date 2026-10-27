@@ -174,7 +174,7 @@ impl Sketch {
         let evidence = regions.iter().map(|r| Evidence::Bounded(r.0.clone())).collect();
         let boxes = regions.iter().map(|r| r.2).collect();
         let group = Arc::new(SplitGroup::ranked(evidence, boxes));
-        let keys = group.keys.clone();
+        let keys = group.keys().to_vec();
         let mut named: Vec<Region> = regions
             .into_iter()
             .zip(keys)

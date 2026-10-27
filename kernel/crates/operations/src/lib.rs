@@ -170,7 +170,10 @@ pub trait OperationsWorld {
     /// three chains.
     fn imprint_face(&mut self, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId>;
 
-    /// Unites, subtracts or intersects the solids `tools` with the solid `target`, all in this world. The tools are
+    /// Unites, subtracts or intersects the solids `tools` with the solid `target`, all in this world; or trims with
+    /// sheets (see the module of the boolean): a sheet tool subtracted from a solid leaves what lies in front of it,
+    /// intersected what lies behind it; a solid subtracted from a sheet target leaves the pieces of the sheet outside
+    /// it, intersected those inside. The tools are
     /// processed one after the other in their order, each against all bodies the previous one left. Per tool: the
     /// candidate pairs of objects of both operands by their boxes; the events and sections of the pairs below faces
     /// against faces; the cut pieces of the pairs of faces, or that they lie on each other; the groups of all points;
@@ -184,13 +187,16 @@ pub trait OperationsWorld {
     /// so the feature names them at its end.
     ///
     /// # Preconditions
-    /// The target and the tools are solids of this world, different from each other.
+    /// The target and the tools are bodies of this world, different from each other.
     ///
     /// # Errors
-    /// [`BooleanError::OpenOperand`] for an operand with an open shell; [`BooleanError::ToleranceExceeded`] and
+    /// [`BooleanError::OpenOperand`] for a solid operand with an open shell; [`BooleanError::SheetOperands`] for a
+    /// union with a sheet or two sheets; [`BooleanError::NotDividing`] for a sheet tool whose rim lies in the target;
+    /// [`BooleanError::ToleranceExceeded`] and
     /// [`BooleanError::BelowMinimumSize`] from grouping the points; [`BooleanError::IntersectionFailed`] for a pair
     /// whose intersection fails or is not supported yet; [`BooleanError::NotManifold`] and [`BooleanError::Touching`]
-    /// for touches within one body of the result. An empty result is no error.
+    /// for touches within one body of the result (also a vertex where faces meet in more than one fan). An empty
+    /// result is no error.
     ///
     /// # Cost
     /// Per tool the boxes of all objects of both operands, O(n log n) for the candidates, an intersection per

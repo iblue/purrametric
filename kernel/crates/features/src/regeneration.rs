@@ -2,15 +2,19 @@
 //! references, and the end of every feature (naming and the check of the result).
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_errors::{Bug, BugKind};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_topology::{BodyId, World};
+use pm_numerics::Vec3;
+use pm_operations::prelude::*;
+use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
+use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
 
-use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationKind};
+use crate::error::{CheckError, CheckFailure, FeatureError, OperationError, OperationFailure, OperationKind};
 use crate::feature::Feature;
 use crate::namer::Namer;
 use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
@@ -105,6 +109,79 @@ impl<'a> Regeneration<'a> {
         let result = call(self.state.world_mut());
         self.operation.set(None);
         result
+    }
+
+    /// The bodies the references at `indices` resolve to, each with [`Need::Many`], double hits removed, ordered by
+    /// their names (not by the order of the references: the first is e.g. the target of a union and keeps its name,
+    /// which must not depend on the order the user clicked).
+    ///
+    /// # Preconditions
+    /// The references at `indices` are references to bodies.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a reference that does not resolve.
+    pub(crate) fn resolve_bodies(&mut self, indices: Range<usize>) -> Result<Vec<(Name, BodyId)>, FeatureError> {
+        let mut bodies: Vec<(Name, BodyId)> = Vec::new();
+        for index in indices {
+            for hit in self.resolve(index, EntityKind::Body, Need::Many)?.hits {
+                let Located::Body(body) = hit else {
+                    panic!("a reference to a body resolves to bodies");
+                };
+                if !bodies.iter().any(|&(_, b)| b == body) {
+                    bodies.push((self.input().name_of(hit), body));
+                }
+            }
+        }
+        bodies.sort();
+        Ok(bodies)
+    }
+
+    /// A boolean on the world of the state, its error translated into the error of the feature: the IDs it names
+    /// become names where the objects have one (objects new in this feature, such as the edges of a tool, have none
+    /// yet), and the place it names becomes the position.
+    ///
+    /// # Errors
+    /// [`FeatureError::Operation`] with the error of the boolean.
+    pub(crate) fn boolean(
+        &mut self,
+        target: BodyId,
+        tools: &[BodyId],
+        op: BoolOp,
+    ) -> Result<BooleanResult, FeatureError> {
+        let result = self.operation(OperationKind::Boolean, |world| world.boolean(target, tools, op));
+        result.map_err(|error| {
+            let world = self.state().world();
+            let face = |f: FaceId| world.faces().try_get(f).map(|x| x.name().clone());
+            let edge = |e: EdgeId| world.edges().try_get(e).and_then(|x| x.name().cloned());
+            let vertex = |v: VertexId| world.vertices().try_get(v).and_then(|x| x.name().cloned());
+            let body = |b: BodyId| world.bodies().try_get(b).map(|x| x.name().clone());
+            let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
+                BooleanError::OpenOperand(b) | BooleanError::SheetOperands(b) | BooleanError::NotDividing(b) => {
+                    (vec![body(*b)], None)
+                }
+                BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
+                BooleanError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
+                BooleanError::NotManifold(edges) => (edges.iter().map(|&e| edge(e)).collect(), None),
+                BooleanError::Touching(a, b) => (vec![face(*a), face(*b)], None),
+                BooleanError::IntersectionFailed(pair, why) => {
+                    let objects = match *pair {
+                        CandidatePair::VertexVertex(a, b) => vec![vertex(a), vertex(b)],
+                        CandidatePair::VertexEdge(v, e) => vec![vertex(v), edge(e)],
+                        CandidatePair::EdgeEdge(a, b) => vec![edge(a), edge(b)],
+                        CandidatePair::VertexFace(v, f) => vec![vertex(v), face(f)],
+                        CandidatePair::EdgeFace(e, f) => vec![edge(e), face(f)],
+                        CandidatePair::FaceFace(a, b) => vec![face(a), face(b)],
+                    };
+                    (objects, Some(why.near()))
+                }
+            };
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Boolean,
+                error: OperationError::Boolean(Box::new(error)),
+                objects: objects.into_iter().flatten().collect(),
+                position,
+            })
+        })
     }
 
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature

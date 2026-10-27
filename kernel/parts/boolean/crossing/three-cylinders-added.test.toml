@@ -1,0 +1,14 @@
+description = "The three cylinders of three-cylinders-intersected added."
+
+# Checked by hand: 3 · π · 10² · 40 − 3 · 16/3 · 10³ + 8 (2 − √2) · 10³ = 26385.4033441 by inclusion and exclusion.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 18
+vertices = 8
+genus = 0
+volume = 26385.403339672423
+area = 6030.665409747863
+centroid = [-3.2946814751082174e-16, -2.462906872911588e-17, -1.308985380774619e-16]

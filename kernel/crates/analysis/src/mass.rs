@@ -197,7 +197,6 @@ fn face_integral<T: Integrand>(
             share,
         )?);
     }
-    let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
     for side in &sides {
         let pcurve = side.lane.pcurve();
         let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
@@ -209,7 +208,17 @@ fn face_integral<T: Integrand>(
             let along = chord + (d.at(1) * dt - chord) * s;
             at(line + across * s).times(across.cross(along))
         };
-        sum = sum.plus(Quadrature::integrate_2d(between, square, share)?);
+        // The sides are sampled on the curve of the edge; the curve of the lane may have spans of its own inside a
+        // side (a fitted one), where a derivative jumps. The strips between them are smooth, and the rule converges
+        // on each.
+        let (lo, hi) = (side.t.0.min(side.t.1), side.t.0.max(side.t.1));
+        let mut taus: Vec<f64> = pcurve.spans(lo, hi).into_iter().map(|t| (t - t0) / dt).collect();
+        taus.sort_by(f64::total_cmp);
+        let strips = (taus.len() - 1).max(1);
+        for w in taus.windows(2) {
+            let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));
+            sum = sum.plus(Quadrature::integrate_2d(between, strip, share / strips as f64)?);
+        }
     }
     Ok(sum)
 }

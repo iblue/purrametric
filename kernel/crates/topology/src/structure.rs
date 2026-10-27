@@ -40,7 +40,10 @@ impl World {
     /// O(1).
     pub fn move_face(&mut self, face: FaceId, to: ShellId) {
         self.shells.get(to);
-        self.faces.get_mut(face).shell = to;
+        // Written only where it changes: a write copies the leaf of the arena.
+        if self.faces.get(face).shell != to {
+            self.faces.get_mut(face).shell = to;
+        }
     }
 
     /// Regroups the shells of the body from the connectivity of its faces: faces connected over edges form a shell.
@@ -105,7 +108,10 @@ impl World {
             .collect();
         for (i, &face) in faces.iter().enumerate() {
             let c = components.binary_search(&roots[i]).expect("every root is a component");
-            self.faces.get_mut(face).shell = shells[c];
+            // Written only where it changes: a write copies the leaf of the arena, and most faces keep their shell.
+            if self.faces.get(face).shell != shells[c] {
+                self.faces.get_mut(face).shell = shells[c];
+            }
         }
         for shell in unused {
             self.unlist_shell(body, shell);

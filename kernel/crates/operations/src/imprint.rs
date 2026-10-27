@@ -562,22 +562,105 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 }
 
 /// The loops of `piece` other than `except` whose middle of the first lane lies inside the region `planned` would
-/// bound: they fall into the new piece.
+/// bound: they fall into the new piece. On a surface without periods, if the region lies within the box of its loop
+/// (a point beyond the box is outside it), a middle outside that box is outside the region without classifying it:
+/// a new hole in a plate with thousands of holes then classifies only the loops near it.
+///
+/// # Cost
+/// A classification per loop whose middle the box does not decide, plus one for the point beyond the box.
 fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
     let region = [LoopSpec {
         lanes: planned.to_vec(),
     }];
     let face = world.face(piece);
+    let reach = face.spec_uv_box(&region);
+    // A loop bounds an area, so its box has width and height, and this point lies beyond it.
+    let beyond = reach.max + (reach.max - reach.min);
+    let bounded = face.surface().periods() == (None, None)
+        && reach.is_finite()
+        && face.classify_against(&region, beyond) == Containment::Outside;
     face.loops()
         .filter(|l| Some(l.id()) != except)
         .filter(|l| {
             let lane = l.lanes().next().expect("a loop has a lane");
             let e = lane.edge();
             let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
+            if bounded && !reach.contains(probe) {
+                return false;
+            }
             face.classify_against(&region, probe) == Containment::Inside
         })
         .map(|l| l.id())
         .collect()
+}
+
+/// What to insert of a net of chains that touches a loop of the piece but has no chain from a loop to a loop.
+enum NetPart {
+    /// A path from a loop to a loop through nodes of the net, inserted as one chain.
+    Path(Vec<LaneSpec>, Vec<usize>),
+    /// A ring of the net that touches no loop, cut as a ring.
+    Ring(Vec<LaneSpec>, Vec<usize>),
+}
+
+/// The next part of a net of chains that touches a loop of `piece`, where no chain alone runs from a loop to a loop:
+/// from the first chain with one end on a loop, run away from it, at every node the chain that turns most to the
+/// left. Reaching a loop, the path splits the piece or joins two of its loops as a chain would, and the chains that
+/// remain reach loops at its nodes. Coming back to a node it passed, the part since then is a ring that touches no
+/// loop (e.g. a loop hanging from a chain from the boundary). Empty if no chain touches a loop (the net closes rings
+/// of its own, see [`leftmost_ring`]). The lanes and the indices of the chains.
+fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> Option<NetPart> {
+    let on_loop = |v: Option<VertexId>| v.is_some_and(|v| !loops_at(world, piece, v).is_empty());
+    let (first, start) = pending.iter().find_map(|&c| {
+        let chain = &chains[c];
+        if chain.closed {
+            return None;
+        }
+        [chain.clone(), chain.reversed()]
+            .into_iter()
+            .find(|candidate| on_loop(spec_start(world, &candidate.lanes[0])))
+            .map(|candidate| (c, candidate))
+    })?;
+    let face = world.face(piece);
+    let mut path: Vec<LaneSpec> = start.lanes.clone();
+    let mut used = vec![first];
+    // The free nodes passed, with the length of the path and the number of chains there.
+    let mut passed: Vec<(VertexId, usize, usize)> = Vec::new();
+    let mut current = start;
+    for _ in 0..pending.len() {
+        let last = &current.lanes[current.lanes.len() - 1];
+        let v = spec_end(world, last);
+        if on_loop(v) {
+            return Some(NetPart::Path(path, used));
+        }
+        let node = v.expect("a chain of a net ends at a node");
+        if let Some(&(_, lanes, count)) = passed.iter().find(|(x, _, _)| *x == node) {
+            return Some(NetPart::Ring(path[lanes..].to_vec(), used[count..].to_vec()));
+        }
+        passed.push((node, path.len(), used.len()));
+        let incoming = face.spec_uv_tangent(last, spec_range(world, last).1);
+        let mut best: Option<(f64, usize, Chain)> = None;
+        for &c in pending.iter().filter(|c| !used.contains(c)) {
+            for candidate in [chains[c].clone(), chains[c].reversed()] {
+                let lane = &candidate.lanes[0];
+                if spec_start(world, lane) != v {
+                    continue;
+                }
+                let outgoing = face.spec_uv_tangent(lane, spec_range(world, lane).0);
+                // The turn from the incoming direction, positive to the left, in (−π, π].
+                let left = atan2(incoming.cross(outgoing), incoming.dot(outgoing));
+                if best.as_ref().is_none_or(|(b, _, _)| left > *b) {
+                    best = Some((left, c, candidate));
+                }
+            }
+        }
+        let Some((_, c, chain)) = best else {
+            break;
+        };
+        path.extend(chain.lanes.iter().cloned());
+        used.push(c);
+        current = chain;
+    }
+    inconsistent(world, piece, "a path of chains from a loop reaches no loop")
 }
 
 /// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
@@ -641,20 +724,34 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
             None => {
                 let piece = piece_of[pending[0]];
                 let in_piece: Vec<usize> = pending.iter().copied().filter(|&c| piece_of[c] == piece).collect();
-                let (ring, used) = leftmost_ring(world, piece, &chains, &in_piece);
-                pending.retain(|c| !used.contains(c));
-                let ring = attached(
-                    world,
-                    piece,
-                    &Chain {
-                        lanes: ring,
-                        closed: true,
-                    },
-                    None,
-                )
-                .lanes;
-                let loops = loops_inside(world, piece, &ring, None);
-                (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+                let part = leftmost_path(world, piece, &chains, &in_piece);
+                if let Some(NetPart::Path(path, used)) = part {
+                    pending.retain(|c| !used.contains(c));
+                    let chain = Chain {
+                        lanes: path,
+                        closed: false,
+                    };
+                    let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
+                    (piece, insert(world, piece, &chain, kind))
+                } else {
+                    let (ring, used) = match part {
+                        Some(NetPart::Ring(ring, used)) => (ring, used),
+                        _ => leftmost_ring(world, piece, &chains, &in_piece),
+                    };
+                    pending.retain(|c| !used.contains(c));
+                    let ring = attached(
+                        world,
+                        piece,
+                        &Chain {
+                            lanes: ring,
+                            closed: true,
+                        },
+                        None,
+                    )
+                    .lanes;
+                    let loops = loops_inside(world, piece, &ring, None);
+                    (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+                }
             }
         };
         if let Some(new) = new {

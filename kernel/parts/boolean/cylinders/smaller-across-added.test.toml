@@ -1,0 +1,15 @@
+description = "A cylinder of radius 10 about z (z in [−20, 20]) and one of radius 6 about x (x in [−20, 20]), added: two closed loops of intersection, traced."
+
+# Checked by hand: π · 10² · 40 + π · 6² · 40 − 2154.9626202 = 14935.3014153, the common part
+# ∫ 2√(100 − y²) · 2√(36 − y²) dy over [−6, 6] by quadrature.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 14935.30141549544
+area = 3956.9910006600935
+centroid = [3.1817959007574775e-11, -3.275421768995573e-11, 2.6637165306272685e-11]

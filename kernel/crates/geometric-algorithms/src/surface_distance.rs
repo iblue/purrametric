@@ -17,6 +17,9 @@ use crate::curve_distance::distance_samples;
 use crate::{DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
+///
+/// # Preconditions
+/// `uv` is finite for a NURBS surface, which has no closed form.
 pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
     Trace::count(Counter::Projections, 1);
@@ -26,6 +29,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
+        Surface::Nurbs(_) => project_general(surface, point, uv),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
 }

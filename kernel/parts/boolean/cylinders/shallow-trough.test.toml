@@ -1,0 +1,15 @@
+description = "A box of 40 × 40 × 20 and a cylinder of radius 10 about the x-parallel axis at z = 29 removed: a trough 1 deep, two lines of intersection on the top face."
+
+# Checked by hand: 40 · 40 · 20 − 40 · (100 acos(0.9) − 9 √19) = 31765.0963725, the box less the circular segment of
+# height 1 over the length 40.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 31765.09637248959
+area = 6400.364352578241
+centroid = [0.0, 1.987114866237338e-17, 9.929020831600884]

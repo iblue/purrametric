@@ -11,11 +11,9 @@ use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{
-    BoolOp, BooleanError, BooleanResult, CandidatePair, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError,
-};
+use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError};
 use pm_sketch::{SketchLoop, SketchProfile};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -281,18 +279,7 @@ impl ExtrudeFeature {
             return Err(FeatureError::Parameter(ParameterError::EmptyScope));
         }
         let first = self.references().len() - scope.len();
-        let mut bodies: Vec<(Name, BodyId)> = Vec::new();
-        for index in first..first + scope.len() {
-            for hit in ctx.resolve(index, EntityKind::Body, Need::Many)?.hits {
-                let Located::Body(body) = hit else {
-                    panic!("a reference to a body resolves to bodies");
-                };
-                if !bodies.iter().any(|&(_, b)| b == body) {
-                    bodies.push((ctx.input().name_of(hit), body));
-                }
-            }
-        }
-        bodies.sort();
+        let bodies = ctx.resolve_bodies(first..first + scope.len())?;
         for (name, body) in &bodies {
             if ctx.input().world().body(*body).kind() != BodyKind::Solid {
                 return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
@@ -462,49 +449,6 @@ fn tool(
     Ok(solid)
 }
 
-/// A boolean on the world of the state, its error translated into the error of the feature: the IDs it names become
-/// names where the objects have one (objects new in this feature, such as the edges of a tool, have none yet), and
-/// the place it names becomes the position.
-fn boolean(
-    ctx: &mut Regeneration<'_>,
-    target: BodyId,
-    tools: &[BodyId],
-    op: BoolOp,
-) -> Result<BooleanResult, FeatureError> {
-    let result = ctx.operation(OperationKind::Boolean, |world| world.boolean(target, tools, op));
-    result.map_err(|error| {
-        let world = ctx.state().world();
-        let face = |f: FaceId| world.faces().try_get(f).map(|x| x.name().clone());
-        let edge = |e: EdgeId| world.edges().try_get(e).and_then(|x| x.name().cloned());
-        let vertex = |v: VertexId| world.vertices().try_get(v).and_then(|x| x.name().cloned());
-        let body = |b: BodyId| world.bodies().try_get(b).map(|x| x.name().clone());
-        let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
-            BooleanError::OpenOperand(b) => (vec![body(*b)], None),
-            BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
-            BooleanError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
-            BooleanError::NotManifold(edges) => (edges.iter().map(|&e| edge(e)).collect(), None),
-            BooleanError::Touching(a, b) => (vec![face(*a), face(*b)], None),
-            BooleanError::IntersectionFailed(pair, why) => {
-                let objects = match *pair {
-                    CandidatePair::VertexVertex(a, b) => vec![vertex(a), vertex(b)],
-                    CandidatePair::VertexEdge(v, e) => vec![vertex(v), edge(e)],
-                    CandidatePair::EdgeEdge(a, b) => vec![edge(a), edge(b)],
-                    CandidatePair::VertexFace(v, f) => vec![vertex(v), face(f)],
-                    CandidatePair::EdgeFace(e, f) => vec![edge(e), face(f)],
-                    CandidatePair::FaceFace(a, b) => vec![face(a), face(b)],
-                };
-                (objects, Some(why.near()))
-            }
-        };
-        FeatureError::Operation(OperationFailure {
-            operation: OperationKind::Boolean,
-            error: OperationError::Boolean(Box::new(error)),
-            objects: objects.into_iter().flatten().collect(),
-            position,
-        })
-    })
-}
-
 /// `Add`: one union of the first body of the scope with the other bodies and the tools. A tool that stays a body of
 /// its own carries the name `Body()` of this feature after it, and the regions of its profile are named by its cap
 /// `Start(regions)`: a tool is connected, so its cap lies in exactly one separate body.
@@ -519,7 +463,7 @@ fn add(
     profiles: &[SketchProfile],
 ) -> Result<(), FeatureError> {
     let others: Vec<BodyId> = targets[1..].iter().chain(tools).copied().collect();
-    let result = boolean(ctx, targets[0], &others, BoolOp::Unite)?;
+    let result = ctx.boolean(targets[0], &others, BoolOp::Unite)?;
     let new = ctx.created(Token::Body, Vec::new());
     let world = ctx.state().world();
     let mut regions: Vec<Name> = Vec::new();
@@ -556,7 +500,7 @@ fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> R
                 .map(|&w| ctx.state_mut().world_mut().copy_body(w))
                 .collect()
         };
-        overlap |= boolean(ctx, t, &ts, BoolOp::Subtract)?.overlaps.iter().any(|&o| o);
+        overlap |= ctx.boolean(t, &ts, BoolOp::Subtract)?.overlaps.iter().any(|&o| o);
     }
     if overlap {
         Ok(())
@@ -586,7 +530,7 @@ fn intersect(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -
             } else {
                 ctx.state_mut().world_mut().copy_body(w)
             };
-            left += boolean(ctx, target, &[tool], BoolOp::Intersect)?.bodies.len();
+            left += ctx.boolean(target, &[tool], BoolOp::Intersect)?.bodies.len();
         }
         if left == 0 {
             return Err(FeatureError::Parameter(ParameterError::NoOverlap(vec![name])));

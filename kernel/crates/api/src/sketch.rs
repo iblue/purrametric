@@ -988,6 +988,7 @@ pub fn curve_kind(curve: &Curve) -> CurveKind {
         Curve::Line(_) => CurveKind::Line,
         Curve::Circle(_) => CurveKind::Circle,
         Curve::Ellipse(_) => CurveKind::Ellipse,
+        Curve::Nurbs(_) => CurveKind::Nurbs,
         Curve::Intersection(_) => CurveKind::Intersection,
         Curve::Surface(_) => CurveKind::OnSurface,
     }

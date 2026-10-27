@@ -1,0 +1,15 @@
+description = "A cylinder of radius 10 about y (sketched on Front, y in [−30, 30]) cut by a prism whose side y = −25 + x/2 touches the circle at the end y = −30 at (−10, −30, 0): the ellipse of the cut touches the edge, and the side of the cylinder that remains narrows to a point there."
+
+# Checked by hand: ∫∫ (5 + x/2) over the disc of radius 10 = 500π = 1570.7963268. The vertex is where the ellipse touches
+# the circle.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 1
+genus = 0
+volume = 1570.7963270247526
+area = 979.5592673389522
+centroid = [2.499999997321045, -26.87499999972563, -9.890270007990589e-16]

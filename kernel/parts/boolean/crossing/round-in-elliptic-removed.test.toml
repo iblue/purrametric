@@ -1,0 +1,18 @@
+description = "The round cylinder of round-in-elliptic-added removed: at both crossings the material is left in opposite wedges that touch at their tips, which is not a manifold."
+
+# Expected to fail: walls of no thickness at both crossings.
+
+[fails]
+feature = "Extrude 2"
+error = "Operation.Boolean.NotManifold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 9047.7868423386
+area = 2777.616915048373
+centroid = [3.2248824352705663e-16, 2.186873401417853e-16, 0.0]

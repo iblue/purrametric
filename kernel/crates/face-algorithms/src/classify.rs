@@ -14,28 +14,39 @@ use pm_numerics::{ANGULAR_RESOLUTION, Box2, Vec2};
 use pm_topology::LanePos;
 use pm_trace::Module;
 
+use crate::lanes::LaneIndex;
 use crate::source::FaceSource;
 use crate::{CLASSIFY_MAX_RETRIES, CLASSIFY_RETRY_FRACTION, Containment, UV_CROSSING_TOL};
 
 /// See [`crate::FaceAlgorithmsFaceRef::classify`].
 pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containment {
+    classify_in(source, uv, None)
+}
+
+/// [`classify`], with the lanes near the point and the paths found through `index` (built over `source`) instead of
+/// testing the box of every lane.
+pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Containment {
     if source.loop_count() == 0 {
         return Containment::Inside;
     }
-    if let Some(boundary) = boundary_in_space(source, uv) {
+    if let Some(boundary) = boundary_in_space(source, uv, index) {
         return boundary;
     }
     // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
     // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
-    // extension of that lane could not be classified from there.
-    for reference in source.lanes() {
+    // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
+    // first: any lane serves as the reference, and a short path crosses few lanes (in a plate with thousands of holes
+    // the path from the first lane would cross dozens).
+    let nearest = index.map_or_else(Vec::new, |ix| ix.nearest(uv));
+    let rest = source.lanes().filter(|l| !nearest.contains(l));
+    for reference in nearest.iter().copied().chain(rest) {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
         for attempt in 0..=CLASSIFY_MAX_RETRIES {
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
             let start = source.lane_pcurve(reference).eval(t);
-            match crossing_sum(source, start, uv, reference) {
+            match crossing_sum(source, start, uv, reference, index) {
                 Some(0) => return Containment::Inside,
                 Some(-1) => return Containment::Outside,
                 Some(sum) => inconsistent(
@@ -62,10 +73,14 @@ fn retry_steps(attempt: usize) -> f64 {
 /// `Boundary` with the nearest lane if the point x = surface(uv) lies within the tolerance of the edge of a lane:
 /// candidates are the lanes whose edge has a box, grown by its tolerance, that contains x; for those the projection of
 /// x onto the curve. The smallest distance wins, on equal distances the first lane.
-fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<Containment> {
+fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
     let x = source.surface().eval(uv.x, uv.y);
     let mut best: Option<(f64, LanePos, f64)> = None;
-    for lane in source.lanes() {
+    let lanes: Vec<LanePos> = match index {
+        Some(ix) => ix.near_in_space(x).collect(),
+        None => source.lanes().collect(),
+    };
+    for lane in lanes {
         let edge = source.lane_edge(lane);
         let tol = edge.tolerance();
         if !edge
@@ -88,7 +103,13 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<Conta
 /// if the path is degenerate: through a vertex, touching or along a lane, or ending on a lane in (u, v). The path
 /// begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only if
 /// the path leaves to its right, the partner on a slit only if it leaves to its left.
-fn crossing_sum<'w, S: FaceSource<'w>>(source: S, start: Vec2, end: Vec2, reference: LanePos) -> Option<i32> {
+fn crossing_sum<'w, S: FaceSource<'w>>(
+    source: S,
+    start: Vec2,
+    end: Vec2,
+    reference: LanePos,
+    index: Option<&LaneIndex>,
+) -> Option<i32> {
     let path = end - start;
     let length = path.length();
     if length <= UV_CROSSING_TOL {
@@ -97,7 +118,7 @@ fn crossing_sum<'w, S: FaceSource<'w>>(source: S, start: Vec2, end: Vec2, refere
     let direction = path * (1.0 / length);
     let reference_edge = source.lane_edge(reference).id();
     let mut sum = 0;
-    for hit in segment_hits(source, start, direction, length)? {
+    for hit in segment_hits(source, start, direction, length, index)? {
         let tangent = source.uv_tangent(hit.lane, hit.s);
         let turn = tangent.cross(direction);
         if turn.abs() <= ANGULAR_RESOLUTION * tangent.length() {
@@ -105,6 +126,10 @@ fn crossing_sum<'w, S: FaceSource<'w>>(source: S, start: Vec2, end: Vec2, refere
         }
         let to_left = turn > 0.0;
         if !hit.shifted && hit.t <= UV_CROSSING_TOL && source.lane_edge(hit.lane).id() == reference_edge {
+            if hit.contact == Contact::Tangential {
+                // The path leaves along the lane: which side it takes is not decided by the tangents.
+                return None;
+            }
             // The path starts on the left of the reference lane, so on the right of its partner on a slit; only a
             // change of side counts.
             let from_left = hit.lane == reference;
@@ -138,52 +163,79 @@ pub(crate) struct UvHit {
 
 /// The hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop shifted by
 /// the multiples of the periods of the surface at which its range can reach the segment; empty if the segment runs
-/// along a lane or an intersection fails.
+/// along a lane or an intersection fails. With `index` (built over `source`), the lanes whose box, shifted by a
+/// multiple of the periods at which the range of all lanes can reach the segment, meets it: the same lanes and shifts.
 pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
     source: S,
     start: Vec2,
     direction: Vec2,
     length: f64,
+    index: Option<&LaneIndex>,
 ) -> Option<Vec<UvHit>> {
     let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
     let (pu, pv) = source.surface().periods();
     let mut hits = Vec::new();
-    for r#loop in 0..source.loop_count() {
-        let range = source.loop_uv_box(r#loop);
-        for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
-            for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
-                let shift = Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
-                for index in 0..source.lane_count(r#loop) {
-                    let lane = LanePos { r#loop, index };
-                    let edge = source.lane_edge(lane);
-                    let (t0, t1) = (edge.t0(), edge.t1());
-                    let base = source.lane_pcurve(lane);
-                    let pcurve = if shift == Vec2::ZERO {
-                        base.clone()
-                    } else {
-                        base.shifted(shift)
-                    };
-                    if !pcurve.bounding_box(t0, t1).intersects(&reach) {
-                        continue;
+    let lane_hits = |lane: LanePos, shift: Vec2, hits: &mut Vec<UvHit>| -> Option<()> {
+        let edge = source.lane_edge(lane);
+        let (t0, t1) = (edge.t0(), edge.t1());
+        let base = source.lane_pcurve(lane);
+        let pcurve = if shift == Vec2::ZERO {
+            base.clone()
+        } else {
+            base.shifted(shift)
+        };
+        if !pcurve.bounding_box(t0, t1).intersects(&reach) {
+            return Some(());
+        }
+        let x = segment
+            .intersect_pcurve(&pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
+            .ok()?;
+        if !x.overlaps.is_empty() {
+            return None;
+        }
+        // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
+        // start of the next copy, which reports the same hit.
+        let wound = edge.is_ring() && (pcurve.eval(t1) - pcurve.eval(t0)).length() > UV_CROSSING_TOL;
+        for p in &x.points {
+            let at = p.position.xy();
+            let near = |t: f64| (pcurve.eval(t) - at).length() <= UV_CROSSING_TOL;
+            if wound && near(t1) {
+                continue;
+            }
+            hits.push(UvHit {
+                t: p.t,
+                lane,
+                s: p.s,
+                contact: p.contact,
+                at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
+                shifted: shift != Vec2::ZERO,
+            });
+        }
+        Some(())
+    };
+    let shift_of = |ku: i64, kv: i64| Vec2::new(ku as f64 * pu.unwrap_or(0.0), kv as f64 * pv.unwrap_or(0.0));
+    match index {
+        Some(ix) => {
+            let range = ix.range();
+            for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
+                for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
+                    let shift = shift_of(ku, kv);
+                    for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
+                        lane_hits(lane, shift, &mut hits)?;
                     }
-                    let x = segment
-                        .intersect_pcurve(&pcurve, 0.0, length, t0, t1, UV_CROSSING_TOL)
-                        .ok()?;
-                    if !x.overlaps.is_empty() {
-                        return None;
-                    }
-                    for p in &x.points {
-                        let at = p.position.xy();
-                        let near = |t: f64| (pcurve.eval(t) - at).length() <= UV_CROSSING_TOL;
-                        hits.push(UvHit {
-                            t: p.t,
-                            lane,
-                            s: p.s,
-                            contact: p.contact,
-                            at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
-                            shifted: shift != Vec2::ZERO,
-                        });
+                }
+            }
+        }
+        None => {
+            for r#loop in 0..source.loop_count() {
+                let range = source.loop_uv_box(r#loop);
+                for ku in shifts(pu, (reach.min.x, reach.max.x), (range.min.x, range.max.x)) {
+                    for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
+                        let shift = shift_of(ku, kv);
+                        for index in 0..source.lane_count(r#loop) {
+                            lane_hits(LanePos { r#loop, index }, shift, &mut hits)?;
+                        }
                     }
                 }
             }
@@ -220,7 +272,7 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
     }));
     for v in levels {
         let start = Vec2::new(range.min.x, v);
-        let Some(hits) = segment_hits(source, start, Vec2::new(1.0, 0.0), width) else {
+        let Some(hits) = segment_hits(source, start, Vec2::new(1.0, 0.0), width, None) else {
             continue;
         };
         let mut cuts: Vec<f64> = hits.iter().map(|h| h.t).chain([0.0, width]).collect();

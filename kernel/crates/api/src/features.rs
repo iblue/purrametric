@@ -3,13 +3,15 @@
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane as KernelPlane, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeOperation as KernelOperation, Feature, FeatureFailure, Part, ReferenceError, SketchFeature,
+    BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
+    ExtrudeFeature, ExtrudeOperation as KernelOperation, Feature, FeatureFailure, Part, ReferenceError, SketchFeature,
     SketchPlacement as KernelPlacement, State,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
-use pm_protocol::feature::{BasePlane, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement};
+use pm_protocol::feature::{
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, ExtrudeOperation, FeatureSpec, SketchPlacement,
+};
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
 
@@ -130,6 +132,24 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 }
             },
         },
+        Feature::Boolean(f) => {
+            let mut ids = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
+            FeatureSpec::Boolean {
+                operation: match f.spec() {
+                    BooleanSpec::Unite(bodies) => BooleanOperation::Unite { bodies: ids(bodies) },
+                    BooleanSpec::Subtract {
+                        targets,
+                        tools,
+                        keep_tools,
+                    } => BooleanOperation::Subtract {
+                        targets: ids(targets),
+                        tools: ids(tools),
+                        keep_tools: *keep_tools,
+                    },
+                    BooleanSpec::Intersect(bodies) => BooleanOperation::Intersect { bodies: ids(bodies) },
+                },
+            }
+        }
     }
 }
 
@@ -151,6 +171,7 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
     match spec {
         FeatureSpec::Sketch { .. } => Ok(Token::Sketch),
         FeatureSpec::Extrude { .. } => Ok(Token::Extrude),
+        FeatureSpec::Boolean { .. } => Ok(Token::Boolean),
         FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
     }
 }
@@ -227,6 +248,25 @@ pub fn build_feature(
                 name, regions, extent, *flip, operation,
             )))
         }
+        FeatureSpec::Boolean { operation } => {
+            let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
+                ids.iter().map(|&id| reference(id, input, names)).collect()
+            };
+            let spec = match operation {
+                BooleanOperation::Unite { bodies } => BooleanSpec::Unite(list(bodies)?),
+                BooleanOperation::Subtract {
+                    targets,
+                    tools,
+                    keep_tools,
+                } => BooleanSpec::Subtract {
+                    targets: list(targets)?,
+                    tools: list(tools)?,
+                    keep_tools: *keep_tools,
+                },
+                BooleanOperation::Intersect { bodies } => BooleanSpec::Intersect(list(bodies)?),
+            };
+            Ok(Feature::Boolean(BooleanFeature::new(name, spec)))
+        }
         FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
     }
 }
@@ -274,7 +314,12 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             ..
         }) => found.push(*face),
         Some(FeatureSpec::Sketch { .. }) => {}
-        Some(FeatureSpec::Extrude { regions, extent, .. }) => {
+        Some(FeatureSpec::Extrude {
+            regions,
+            extent,
+            operation,
+            ..
+        }) => {
             found.extend(regions);
             let ends = match extent {
                 ExtrudeExtent::OneSide { end } => vec![end],
@@ -286,7 +331,17 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                     found.push(*vertex);
                 }
             }
+            match operation {
+                ExtrudeOperation::NewBody => {}
+                ExtrudeOperation::Add { scope }
+                | ExtrudeOperation::Remove { scope }
+                | ExtrudeOperation::Intersect { scope } => found.extend(scope),
+            }
         }
+        Some(FeatureSpec::Boolean { operation }) => match operation {
+            BooleanOperation::Unite { bodies } | BooleanOperation::Intersect { bodies } => found.extend(bodies),
+            BooleanOperation::Subtract { targets, tools, .. } => found.extend(targets.iter().chain(tools)),
+        },
         Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         None => {}
     }

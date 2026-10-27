@@ -2,15 +2,16 @@
 //! the curves in the parameter planes).
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, cbrt, sqrt};
+use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, cbrt, sqrt};
 
 use crate::test_support::{check_curve_derivatives, motion, reflection};
 use crate::{
-    CORRECTOR_TARGET, Condition, Curve, CurveDomain, CurveEval, Cylinder, Direction, DomainLimit, FIT_ACCURACY, Frame,
-    GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval, Plane, Side, Sphere, Surface, SurfaceEval,
-    SurfacePair,
+    CORRECTOR_TARGET, Circle, Condition, Curve, CurveDomain, CurveEval, Cylinder, Direction, DomainLimit,
+    ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval, Plane,
+    Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -201,6 +202,86 @@ fn a_branch_through_the_pole_of_a_sphere_ends_there() {
         (curve.eval(d.t1).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
             != (curve.eval(d.t0).dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-6)
     );
+    // At the poles u of the sphere, which does not determine the point there, is that of the meridian: the limit
+    // along the branch, not any value the corrector found.
+    let step = (d.t1 - d.t0) / 1000.0;
+    for (end, inner) in [(d.t0, d.t0 + step), (d.t1, d.t1 - step)] {
+        let (at, near) = (curve.uv(Side::B, end), curve.uv(Side::B, inner));
+        assert!(
+            (at.x - near.x).abs() < 1e-6,
+            "u {} at the pole, {} beside it",
+            at.x,
+            near.x
+        );
+        assert!((curve.exact(end).expect("at the pole").uv_b.x - near.x).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn the_foot_on_a_surface_is_its_nearest_point() {
+    // The closed form (a cylinder) against Newton (the same cylinder as the extrusion of its circle).
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+        Curve::Circle(Circle::new(frame, 2.0)),
+        Vec3::Z,
+    )));
+    let pair = SurfacePair::new(cylinder, extrusion, None);
+    let q = Vec3::new(3.0, 1.0, 5.0);
+    let nearest = Vec3::new(3.0, 1.0, 0.0).normalized().expect("not zero") * 2.0 + Vec3::new(0.0, 0.0, 5.0);
+    for side in [Side::A, Side::B] {
+        let uv = pair.foot(side, q, Vec2::new(0.5, 4.0)).expect("Newton converges");
+        let p = pair.surface(side).eval(uv.x, uv.y);
+        assert!(p.dist(nearest) < CORRECTOR_TARGET, "{side:?}: {p:?}");
+    }
+}
+
+#[test]
+fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let open = IntersectionCurve::new(pair, start, false);
+    assert_eq!(open.touch_zones(), [None, None]);
+    let zones = [
+        Some(TouchZone { length: 0.5, end: None }),
+        Some(TouchZone {
+            length: 0.25,
+            end: None,
+        }),
+    ];
+    let zoned = open.with_touch_zones(zones);
+    assert_eq!(zoned.touch_zones(), zones);
+    let hash = |c: &IntersectionCurve| {
+        let mut h = DefaultHasher::new();
+        c.bit_hash(&mut h);
+        h.finish()
+    };
+    assert_ne!(hash(&open), hash(&zoned), "the zones belong to the definition");
+    // The surfaces cut across here, so the foot of the guide lies on the intersection within the fit as well: the
+    // special case (the foot) against the general one (the corrector).
+    let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
+    for t in [d.t0, d.t0 + 0.1, d.t0 + 0.4, d.t1 - 0.2, d.t1] {
+        assert!(zoned.eval(t).dist(open.eval(t)) < 1e-6, "at {t}");
+        let exact = zoned.exact(t).expect("the foot converges");
+        assert!(
+            zoned
+                .surface(Side::A)
+                .eval(exact.uv_a.x, exact.uv_a.y)
+                .dist(exact.position)
+                < 1e-9
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "zones of touch belong to an open branch")]
+fn a_closed_branch_has_no_zones_of_touch() {
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let zone = TouchZone { length: 1.0, end: None };
+    let _ = IntersectionCurve::new(pair, start, true).with_touch_zones([Some(zone), None]);
 }
 
 #[test]

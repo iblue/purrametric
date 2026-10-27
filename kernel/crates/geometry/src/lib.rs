@@ -44,6 +44,7 @@
 //! `panic!` and a message explaining the violation; the boundary at the feature reports it as an unspecified bug.
 
 mod analytic_box;
+mod bernstein;
 mod circle;
 mod circle2;
 mod cone;
@@ -60,10 +61,14 @@ mod frame;
 mod intersection_curve;
 #[cfg(test)]
 mod intersection_curve_tests;
+mod knots;
 mod line;
 mod line2;
 mod normal_cone;
 mod nurbs;
+mod nurbs_surface;
+#[cfg(test)]
+mod nurbs_surface_tests;
 mod pcurve;
 mod periodic;
 mod plane;
@@ -75,6 +80,7 @@ mod torus;
 #[cfg(test)]
 mod test_support;
 
+pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
 pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;
@@ -88,18 +94,21 @@ pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 pub use extrusion::ExtrusionSurface;
-pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN};
+pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FitPoint};
 pub use frame::{Frame, Frame2};
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GuideChunk, GuideNode, GuidePoint, IntersectionCurve,
-    IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair,
+    IntersectionPCurve, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, Side, SurfacePair, TouchZone,
 };
+pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError};
 pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
 pub use nurbs::{
-    BASIS_SLOTS, Basis, ControlPoint, KnotVector, MAX_NURBS_DEGREE, NurbsCurve, NurbsCurve2, NurbsError, Spline,
+    ControlPoint, EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH,
+    SPAN_REFERENCE_DEGREE,
 };
+pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
 pub use periodic::{
     contains_angle, periods_between, periods_from, periods_up_to, representative_from, representative_in,

@@ -1,0 +1,14 @@
+description = "A cylinder of radius 10 from z = 0 to 20 and one of radius 5 from z = 0 to 40 on the same axis, added: the bottoms lie on each other, the step is a circle."
+
+# Checked by hand: π · 10² · 20 + π · 5² · 20 = 2500π = 7853.9816340.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 7853.981633974486
+area = 2513.2741228718323
+centroid = [-4.472655020808069e-16, 3.717894486046707e-16, 14.000000000000002]

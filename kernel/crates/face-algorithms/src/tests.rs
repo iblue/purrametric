@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::prelude::*;
-use crate::{Containment, Containment3, Convexity, FaceIndex, Transition};
+use crate::{Containment, Containment3, Convexity, FaceIndex, LaneIndex, Transition};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -242,6 +242,39 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     assert_eq!(world.face(top).classify(inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
+}
+
+#[test]
+fn classifying_with_the_index_of_the_lanes_gives_the_same_answers() {
+    // The special case (only the lanes the index finds near the point and the paths) against the general one (every
+    // lane), in a face with a hole and on the periodic mantle of a cylinder, also outside its range in u.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    let round = cylinder(&mut world);
+    let mantle = world.body(round).faces().next().expect("faces").id();
+    for face in [top, disk, mantle] {
+        let f = world.face(face);
+        let index = LaneIndex::new(f);
+        let range = f.uv_box();
+        let (lo, hi) = if range.is_finite() {
+            (range.min, range.max)
+        } else {
+            (Vec2::new(-1.0, -1.0), Vec2::new(8.0, 3.0))
+        };
+        let steps = 23;
+        for i in 0..=steps {
+            for j in 0..=steps {
+                let uv = Vec2::new(
+                    lo.x - 0.1 + (hi.x - lo.x + 0.2) * i as f64 / steps as f64,
+                    lo.y - 0.1 + (hi.y - lo.y + 0.2) * j as f64 / steps as f64,
+                );
+                assert_eq!(f.classify_with(uv, &index), f.classify(uv), "at {uv:?} on {face:?}");
+            }
+        }
+        let shifted = Vec2::new(3.0 + 2.0 * TAU, 1.0);
+        assert_eq!(f.classify_with(shifted, &index), f.classify(shifted));
+    }
 }
 
 #[test]
@@ -549,17 +582,41 @@ fn stacked_boxes_lie_on_each_other_oppositely() {
     let top_a = box_face(&world, a, 1);
     let bottom_b = box_face(&world, b, 0);
     assert_eq!(
-        world.face(top_a).coincidence(world.face(bottom_b)),
+        world.face(top_a).coincidence(world.face(bottom_b), [None, None]),
         Ok(Some(Orientation::Opposite))
     );
     let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
     let top_c = box_face(&world, c, 1);
     assert_eq!(
-        world.face(top_a).coincidence(world.face(top_c)),
+        world.face(top_a).coincidence(world.face(top_c), [None, None]),
         Ok(Some(Orientation::Same))
     );
     let side = box_face(&world, b, 4);
-    assert_eq!(world.face(top_a).coincidence(world.face(side)), Ok(None));
+    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), Ok(None));
+}
+
+#[test]
+fn a_small_face_lying_on_a_large_one_is_found_from_either() {
+    // A small box standing on a large one: the samples of the large top miss the small bottom, so the test measures
+    // from the small face as well; either order gives the same answer.
+    let mut world = World::new();
+    let large = cuboid(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 1.0));
+    let small = cuboid(&mut world, 2, Vec3::new(37.3, 61.7, 1.0), Vec3::new(37.4, 61.8, 1.5));
+    let (top, bottom) = (box_face(&world, large, 1), box_face(&world, small, 0));
+    let indices = [LaneIndex::new(world.face(top)), LaneIndex::new(world.face(bottom))];
+    for (a, b) in [(top, bottom), (bottom, top)] {
+        assert_eq!(
+            world.face(a).coincidence(world.face(b), [None, None]),
+            Ok(Some(Orientation::Opposite))
+        );
+    }
+    // With the indices of the faces the same.
+    assert_eq!(
+        world
+            .face(top)
+            .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
+        Ok(Some(Orientation::Opposite))
+    );
 }
 
 #[test]

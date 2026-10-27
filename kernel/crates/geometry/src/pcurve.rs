@@ -13,6 +13,7 @@ use crate::ellipse2::Ellipse2;
 use crate::eval::{PCurveEval, SurfaceEval};
 use crate::intersection_curve::IntersectionPCurve;
 use crate::line2::Line2;
+use crate::nurbs::NurbsCurve2;
 use crate::surface::Surface;
 
 /// A curve in the parameter plane of a surface. Only the variants of the types that exist are present.
@@ -29,6 +30,8 @@ pub enum PCurve {
     Circle2(Circle2),
     /// An ellipse.
     Ellipse2(Ellipse2),
+    /// A NURBS curve, shared.
+    Nurbs2(std::sync::Arc<NurbsCurve2>),
     /// A side of an intersection curve.
     Intersection(IntersectionPCurve),
 }
@@ -40,6 +43,7 @@ macro_rules! each {
             PCurve::Line2($c) => $body,
             PCurve::Circle2($c) => $body,
             PCurve::Ellipse2($c) => $body,
+            PCurve::Nurbs2($c) => $body,
             PCurve::Intersection($c) => $body,
         }
     };
@@ -56,6 +60,10 @@ impl PCurveEval for PCurve {
 
     fn period(&self) -> Option<f64> {
         each!(self, c => c.period())
+    }
+
+    fn repeat(&self) -> Option<f64> {
+        each!(self, c => c.repeat())
     }
 
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
@@ -96,6 +104,7 @@ impl fmt::Display for PCurve {
             PCurve::Line2(_) => write!(f, "line2"),
             PCurve::Circle2(c) => write!(f, "circle2 r={}", c.radius()),
             PCurve::Ellipse2(e) => write!(f, "ellipse2 a={} b={}", e.major(), e.minor()),
+            PCurve::Nurbs2(c) => write!(f, "{c}"),
             PCurve::Intersection(c) => write!(f, "side {:?} of the {}", c.side(), c.curve()),
         }
     }
@@ -108,7 +117,8 @@ impl BitHash for PCurve {
             PCurve::Line2(_) => 0,
             PCurve::Circle2(_) => 1,
             PCurve::Ellipse2(_) => 2,
-            PCurve::Intersection(_) => 3,
+            PCurve::Nurbs2(_) => 3,
+            PCurve::Intersection(_) => 4,
         };
         variant.bit_hash(state);
         each!(self, x => x.bit_hash(state));

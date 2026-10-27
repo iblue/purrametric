@@ -1,0 +1,14 @@
+description = "A cylinder of radius 10 about z from z = 0 to 40 and one of radius 10 about the x-parallel axis at z = 20 (x in [−30, 30]), added: a tee of equal radii, two half ellipses meeting at the junctions (0, ±10, 20)."
+
+# Checked by hand: π · 10² · 40 + π · 10² · 60 − 16/3 · 10³ = 26082.5932026.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 2
+genus = 0
+volume = 26082.593206472648
+area = 5939.822369787919
+centroid = [-1.8797538828859267e-17, 1.4884640101063075e-15, 20.0]

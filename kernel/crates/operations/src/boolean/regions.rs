@@ -12,6 +12,10 @@
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
 //! classified by the point in body at the inner point of their first face; a region of pieces lying on the other
 //! operand is `On` with the orientation of the faces lying on each other.
+//!
+//! **Against a sheet** inside means behind it (see the module of the boolean): the seams decide the same way, a region
+//! without one by the side of the sheet at its inner point. A region of the target that is inside at one seam and
+//! outside at another reaches around the rim of the sheet: the sheet does not divide the target.
 
 use std::collections::BTreeMap;
 
@@ -22,11 +26,11 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, LaneRef, World};
+use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
 use crate::boolean::stamp::Stamped;
 use crate::boolean::table::Table;
-use crate::boolean::{Operands, inconsistent};
+use crate::boolean::{BooleanError, Operands, inconsistent};
 
 /// The class of a region relative to the other operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +55,15 @@ pub(crate) struct Classes {
 }
 
 /// Phase 6, see the module.
-pub(crate) fn classify(world: &World, ops: &Operands, table: &Table, stamped: &Stamped) -> Classes {
+///
+/// # Errors
+/// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool.
+pub(crate) fn classify(
+    world: &World,
+    ops: &Operands,
+    table: &Table,
+    stamped: &Stamped,
+) -> Result<Classes, BooleanError> {
     let mut counterparts: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
     for p in &stamped.pairs {
         counterparts.entry(p.edges[0]).or_default().push(p.edges[1]);
@@ -70,7 +82,8 @@ pub(crate) fn classify(world: &World, ops: &Operands, table: &Table, stamped: &S
         let mut sets = DisjointSets::new(faces.len());
         for (i, &f) in faces.iter().enumerate() {
             for lane in world.face(f).lanes() {
-                if counterparts.contains_key(&lane.edge().id()) {
+                let e = lane.edge().id();
+                if counterparts.contains_key(&e) || stamped.lonely.contains(&e) {
                     continue;
                 }
                 if let Some(partner) = lane.partner()
@@ -84,17 +97,33 @@ pub(crate) fn classify(world: &World, ops: &Operands, table: &Table, stamped: &S
         for (i, &f) in faces.iter().enumerate() {
             regions.entry(sets.find(i)).or_default().push(f);
         }
+        if ops.sheets[0] && side == 1 {
+            // The faces of the solid tool of a sheet target all go; nothing decides about them.
+            for region in regions.values() {
+                for &f in region {
+                    of_face.insert(f, (side, Class::Outside));
+                }
+            }
+            continue;
+        }
         let others = other_indices(world, ops, side);
+        let sheet = ops.sheets[1 - side].then(|| ops.bodies[ops.bodies.len() - 1]);
         for region in regions.values() {
-            let class =
-                region_class(world, region, &counterparts, &on).unwrap_or_else(|| by_point(world, region, &others));
+            let class = match region_class(world, region, &counterparts, &on) {
+                Ok(Some(class)) => class,
+                Ok(None) => by_point(world, region, &others),
+                Err(contradiction) => match sheet {
+                    Some(tool) => return Err(BooleanError::NotDividing(tool)),
+                    None => inconsistent(contradiction),
+                },
+            };
             overlap |= matches!(class, Class::Inside | Class::On(Orientation::Same));
             for &f in region {
                 of_face.insert(f, (side, class));
             }
         }
     }
-    Classes { of_face, overlap }
+    Ok(Classes { of_face, overlap })
 }
 
 /// The pieces of faces lying on each other, with their orientation: a piece of one face of a coincident pair whose
@@ -137,18 +166,22 @@ fn tolerance(face: pm_topology::FaceRef<'_>) -> f64 {
 }
 
 /// The class of a region from its pieces lying on the other operand or from its seams; empty if neither decides.
+///
+/// # Errors
+/// The description of two seams that contradict each other: a bug against a solid, a sheet that does not divide the
+/// target against a sheet.
 fn region_class(
     world: &World,
     region: &[FaceId],
     counterparts: &BTreeMap<EdgeId, Vec<EdgeId>>,
     on: &BTreeMap<FaceId, Orientation>,
-) -> Option<Class> {
+) -> Result<Option<Class>, String> {
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
     if let Some(&orientation) = on_faces.first() {
         if on_faces.len() != region.len() || on_faces.iter().any(|&o| o != orientation) {
             inconsistent("a region mixes pieces lying on the other operand with others".to_string());
         }
-        return Some(Class::On(orientation));
+        return Ok(Some(Class::On(orientation)));
     }
     let mut found: Option<Class> = None;
     for &f in region {
@@ -161,7 +194,7 @@ fn region_class(
                     match found {
                         None => found = Some(class),
                         Some(known) if known != class => {
-                            inconsistent(format!("a region is {known:?} at one seam and {class:?} at another"))
+                            return Err(format!("a region is {known:?} at one seam and {class:?} at another"));
                         }
                         Some(_) => {}
                     }
@@ -169,7 +202,7 @@ fn region_class(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// The class of the piece of `lane` at the middle of its seam against the counterpart edge `other`: against the
@@ -222,14 +255,20 @@ fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology
 }
 
 /// The class of a region without a deciding seam: the point in body of the other operand at the inner point of its
-/// first face (by ID) for which it is not on the boundary.
+/// first face (by ID) for which it is not on the boundary; against a sheet its side.
 fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, FaceIndex)]) -> Class {
     for &f in region {
         let face = world.face(f);
         let x = face.point(face.inner_point());
         let mut on_boundary = false;
         for (body, index) in others {
-            match world.body(*body).classify(x, Some(index)) {
+            let b = world.body(*body);
+            let class = if b.kind() == BodyKind::Sheet {
+                b.side(x, Some(index))
+            } else {
+                b.classify(x, Some(index))
+            };
+            match class {
                 Containment3::Inside => return Class::Inside,
                 Containment3::OnFace(..) => on_boundary = true,
                 Containment3::Outside => {}

@@ -15,9 +15,11 @@ use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::prelude::*;
 use crate::{
-    BasePlane, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeOperation, Feature, FeatureError,
-    Located, Need, ParameterError, Part, ReferenceError, ReorderError, SketchFeature, SketchPlacement, State,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature,
+    ExtrudeOperation, Feature, FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError,
+    SketchFeature, SketchPlacement, State,
 };
+use pm_analysis::prelude::*;
 
 /// Collects the reproduction files and numbers them from 1.
 #[derive(Default)]
@@ -1503,4 +1505,135 @@ fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
     .expect("two cylinders of the block remain");
     let state = block.part.state_after(at).expect("computed");
     assert_eq!(state.bodies().len(), 2, "two pieces of the block, told apart");
+}
+
+/// A part with one box per rectangle (x, y, width, depth), each 5 high from a sketch of its own on Top, as new bodies;
+/// the names of the bodies in their order.
+fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut names = Vec::new();
+    for &(x, y, w, d) in rects {
+        let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &rectangle(x, y, w, d));
+        let at = extrude_into(
+            &mut part,
+            sketch,
+            &[0],
+            ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+            false,
+            ExtrudeOperation::NewBody,
+        )
+        .expect("the box extrudes");
+        let state = part.state_after(at).expect("computed");
+        let body = *state.bodies().last().expect("a new body");
+        names.push(state.world().body(body).name().clone());
+    }
+    (part, names)
+}
+
+/// Inserts a boolean with `spec` built from references to the bodies named in the current state, regenerates it and
+/// returns the volumes of the bodies of the result, sorted, or the error.
+fn boolean_of(
+    part: &mut Part,
+    spec: impl FnOnce(&dyn Fn(&Name) -> Reference) -> BooleanSpec,
+) -> Result<Vec<f64>, FeatureError> {
+    let state = part.current().clone();
+    let reference = |n: &Name| Reference::new(&state, n.clone()).expect("the body exists");
+    let spec = spec(&reference);
+    let name = part.new_feature_name(Token::Boolean);
+    let at = part.insert(Feature::Boolean(BooleanFeature::new(name, spec)));
+    part.regenerate(at).map_err(|f| f.error)?;
+    let state = part.current();
+    let mut volumes: Vec<f64> = state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            state
+                .world()
+                .body(b)
+                .mass_properties(LINEAR_RESOLUTION)
+                .expect("converges")
+                .volume
+        })
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    Ok(volumes)
+}
+
+/// Asserts that the volumes match within the target of the mass properties.
+fn assert_volumes(got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{got:?} against {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-6 * w.max(1.0), "{got:?} against {want:?}");
+    }
+}
+
+#[test]
+fn a_boolean_unites_subtracts_and_intersects_overlapping_boxes() {
+    // Two boxes 10 × 10 × 5 overlapping by half in x.
+    let rects = [(0.0, 0.0, 10.0, 10.0), (5.0, 0.0, 10.0, 10.0)];
+    let (mut part, names) = boxes(&rects);
+    let united = boolean_of(&mut part, |r| BooleanSpec::Unite(vec![r(&names[1]), r(&names[0])])).expect("unites");
+    assert_volumes(&united, &[750.0]);
+
+    let (mut part, names) = boxes(&rects);
+    let subtracted = boolean_of(&mut part, |r| BooleanSpec::Subtract {
+        targets: vec![r(&names[0])],
+        tools: vec![r(&names[1])],
+        keep_tools: false,
+    })
+    .expect("subtracts");
+    assert_volumes(&subtracted, &[250.0]);
+
+    let (mut part, names) = boxes(&rects);
+    let kept = boolean_of(&mut part, |r| BooleanSpec::Subtract {
+        targets: vec![r(&names[0])],
+        tools: vec![r(&names[1])],
+        keep_tools: true,
+    })
+    .expect("subtracts a copy");
+    assert_volumes(&kept, &[250.0, 500.0]);
+
+    let (mut part, names) = boxes(&rects);
+    let common = boolean_of(&mut part, |r| BooleanSpec::Intersect(vec![r(&names[0]), r(&names[1])])).expect("meets");
+    assert_volumes(&common, &[250.0]);
+}
+
+#[test]
+fn a_boolean_without_effect_or_with_too_few_bodies_fails() {
+    let apart = [(0.0, 0.0, 10.0, 10.0), (20.0, 0.0, 10.0, 10.0)];
+    let parameter = |result: Result<Vec<f64>, FeatureError>| match result {
+        Err(FeatureError::Parameter(p)) => p,
+        other => panic!("a parameter error, got {other:?}"),
+    };
+    let (mut part, names) = boxes(&apart);
+    let one = parameter(boolean_of(&mut part, |r| BooleanSpec::Unite(vec![r(&names[0])])));
+    assert_eq!(one, ParameterError::TooFewBodies { count: 1 });
+
+    let (mut part, names) = boxes(&apart);
+    let both = parameter(boolean_of(&mut part, |r| BooleanSpec::Subtract {
+        targets: vec![r(&names[0])],
+        tools: vec![r(&names[0]), r(&names[1])],
+        keep_tools: false,
+    }));
+    assert_eq!(both, ParameterError::BodyInBothRoles { body: names[0].clone() });
+
+    let (mut part, names) = boxes(&apart);
+    let merged = parameter(boolean_of(&mut part, |r| {
+        BooleanSpec::Unite(vec![r(&names[0]), r(&names[1])])
+    }));
+    assert_eq!(merged, ParameterError::NothingMerged(sorted(names.clone())));
+
+    let (mut part, names) = boxes(&apart);
+    let removed = parameter(boolean_of(&mut part, |r| BooleanSpec::Subtract {
+        targets: vec![r(&names[0])],
+        tools: vec![r(&names[1])],
+        keep_tools: false,
+    }));
+    assert_eq!(removed, ParameterError::NothingRemoved);
+
+    let (mut part, names) = boxes(&apart);
+    let overlap = parameter(boolean_of(&mut part, |r| {
+        BooleanSpec::Intersect(vec![r(&names[0]), r(&names[1])])
+    }));
+    assert_eq!(overlap, ParameterError::NoOverlap(sorted(names)));
 }

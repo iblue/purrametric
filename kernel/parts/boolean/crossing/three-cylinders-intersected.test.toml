@@ -1,0 +1,14 @@
+description = "Three cylinders of radius 10 about z, x and y, each 40 long, intersected one after the other: the tricylinder, whose twelve faces meet in six vertices of four edges (the junctions of the first pair) and eight of three."
+
+# Checked by hand: 8 (2 − √2) · 10³ = 4686.2915010; the faces, edges and vertices are those of the tricylinder.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 14
+genus = 0
+volume = 4686.291484870757
+area = 1405.8874454612267
+centroid = [-1.199350078907835e-15, -7.329361593325658e-16, 1.3326111987864832e-15]

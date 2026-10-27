@@ -111,6 +111,11 @@ impl CurveEval for SurfaceCurve {
         self.pcurve.period()
     }
 
+    /// That of the curve in the parameter plane: a wound one repeats on a periodic surface.
+    fn repeat(&self) -> Option<f64> {
+        self.pcurve.repeat()
+    }
+
     /// No statement: C′ mixes the directions of the surface with those of the curve in its parameter plane, and the
     /// traits give no bounds for the derivatives of a surface over a region. A curve on a surface is therefore no
     /// profile of an extrusion.

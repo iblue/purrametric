@@ -1,0 +1,15 @@
+description = "A cylinder of radius 10 about z (z in [−20, 20]) and one of radius 5 about the x-parallel axis at y = 5 (x in [−20, 20]), added: the small one touches the wall of the large one from inside at (0, 10, 0), where their intersection, traced, crosses itself in a figure eight."
+
+# Checked by hand: π · 10² · 40 + π · 5² · 40 − 1270.6644838 = 14437.2987841, the common part
+# ∫ 2√(100 − y²) · 2√(25 − (y − 5)²) dy over [0, 10] by quadrature. The vertex is the crossing.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 1
+genus = 0
+volume = 14437.298764722778
+area = 3883.0559217498176
+centroid = [6.0402195054511736e-12, 0.6940316098359767, -8.081489054777662e-12]

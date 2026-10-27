@@ -151,6 +151,15 @@ impl Coded for ParameterError {
             ParameterError::NoOverlap(bodies) => {
                 data.segment("NoOverlap").objects(bodies);
             }
+            ParameterError::TooFewBodies { count } => {
+                data.segment("TooFewBodies").number(*count as f64);
+            }
+            ParameterError::BodyInBothRoles { body } => {
+                data.segment("BodyInBothRoles").objects([body]);
+            }
+            ParameterError::NothingMerged(bodies) => {
+                data.segment("NothingMerged").objects(bodies);
+            }
         }
     }
 }
@@ -248,6 +257,12 @@ impl Coded for BooleanError {
             }
             BooleanError::Touching(..) => {
                 data.segment("Touching");
+            }
+            BooleanError::SheetOperands(_) => {
+                data.segment("SheetOperands");
+            }
+            BooleanError::NotDividing(_) => {
+                data.segment("NotDividing");
             }
             BooleanError::IntersectionFailed(_, why) => {
                 data.segment("IntersectionFailed");

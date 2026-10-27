@@ -16,6 +16,7 @@ use crate::domain::Domain;
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::normal_cone::NormalCone;
+use crate::nurbs_surface::NurbsSurface;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::torus::Torus;
@@ -40,6 +41,8 @@ pub enum Surface {
     Sphere(Sphere),
     /// A torus, also apple and lemon.
     Torus(Torus),
+    /// A NURBS surface, shared.
+    Nurbs(Arc<NurbsSurface>),
     /// A profile curve swept along a direction.
     Extrusion(Arc<ExtrusionSurface>),
 }
@@ -53,6 +56,7 @@ macro_rules! each {
             Surface::Cone($s) => $body,
             Surface::Sphere($s) => $body,
             Surface::Torus($s) => $body,
+            Surface::Nurbs($s) => $body,
             Surface::Extrusion($s) => $body,
         }
     };
@@ -116,8 +120,22 @@ impl Surface {
             Surface::Cone(_) => 2,
             Surface::Sphere(_) => 3,
             Surface::Torus(_) => 4,
-            Surface::Extrusion(_) => 5,
+            Surface::Nurbs(_) => 5,
+            Surface::Extrusion(_) => 6,
         }
+    }
+
+    /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
+    /// directions unrolled to lie nearest to `near`. Empty for every other surface, which has no closed form.
+    pub fn uv_of(&self, p: Vec3, near: Vec2) -> Option<Vec2> {
+        Some(match self {
+            Surface::Plane(s) => s.uv_of(p, near),
+            Surface::Cylinder(s) => s.uv_of(p, near),
+            Surface::Cone(s) => s.uv_of(p, near),
+            Surface::Sphere(s) => s.uv_of(p, near),
+            Surface::Torus(s) => s.uv_of(p, near),
+            Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
+        })
     }
 
     /// The surface as an analytic one whose signed distance is a distance near the whole surface
@@ -130,7 +148,7 @@ impl Surface {
             Surface::Cone(s) => Implicit::Cone(s),
             Surface::Sphere(s) => Implicit::Sphere(s),
             Surface::Torus(s) => Implicit::Torus(s),
-            Surface::Extrusion(_) => return None,
+            Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
         };
         implicit.is_implicit().then_some(implicit)
     }
@@ -194,6 +212,7 @@ impl fmt::Display for Surface {
             Surface::Cone(c) => write!(f, "cone r={} half angle={}", c.radius(), c.half_angle()),
             Surface::Sphere(s) => write!(f, "sphere r={}", s.radius()),
             Surface::Torus(t) => write!(f, "torus R={} r={}", t.major(), t.minor()),
+            Surface::Nurbs(n) => write!(f, "{n}"),
             Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
         }
     }
@@ -280,6 +299,19 @@ mod tests {
                 .implicit()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn analytic_surfaces_invert_in_closed_form() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(crate::Sphere::new(frame, 2.0));
+        let uv = sphere
+            .uv_of(sphere.eval(7.0, 0.5), Vec2::new(6.5, 0.0))
+            .expect("analytic");
+        assert!((uv - Vec2::new(7.0, 0.5)).length() < 1e-14, "unrolled near 6.5: {uv:?}");
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        assert_eq!(extrusion.uv_of(Vec3::ZERO, Vec2::ZERO), None);
     }
 
     #[test]

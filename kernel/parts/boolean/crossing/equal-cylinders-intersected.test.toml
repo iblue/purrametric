@@ -1,0 +1,14 @@
+description = "The two cylinders of equal-cylinders-added intersected: the Steinmetz solid of volume 16/3 · 10³, bounded by four pieces of each cylinder that meet at the two junctions."
+
+# Checked by hand: the Steinmetz solid 16/3 · 10³ = 5333.33333.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 2
+genus = 0
+volume = 5333.3333294252725
+area = 1599.9999988275833
+centroid = [-7.643917613620846e-17, -5.022227862627169e-16, 4.4050845097456903e-16]

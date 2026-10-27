@@ -227,7 +227,11 @@ impl State {
             let cylinder = match face.surface() {
                 Surface::Plane(_) => continue,
                 Surface::Cylinder(cylinder) => cylinder,
-                Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Extrusion(_) => {
+                Surface::Cone(_)
+                | Surface::Sphere(_)
+                | Surface::Torus(_)
+                | Surface::Nurbs(_)
+                | Surface::Extrusion(_) => {
                     return Err(ParameterError::SilhouetteUnsupported { face: name });
                 }
             };

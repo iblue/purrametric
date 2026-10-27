@@ -23,6 +23,7 @@
 //! Present are the features Sketch and Extrude, with every result kind (a new body, or added to, removed from or
 //! intersected with the bodies of a scope); the boolean feature and fillets come later.
 
+mod boolean_feature;
 mod derive;
 mod error;
 mod extrude;
@@ -35,6 +36,7 @@ mod regeneration;
 mod sketch_feature;
 mod state;
 
+pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, OperationError,
     OperationFailure, OperationKind, ParameterError,

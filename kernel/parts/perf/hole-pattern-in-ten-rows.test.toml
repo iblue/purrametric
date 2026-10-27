@@ -1,0 +1,14 @@
+description = "A plate of 30 × 30 × 10 and ten features, each removing a row of ten holes of radius 1 through it, 3 apart: a pattern of holes as a part grows it; every feature subtracts ten tools from a plate with ever more holes, whose ends lie in its top and bottom."
+
+# Checked by hand: 30 · 30 · 10 − 100 · π · 1² · 10 = 9000 − 1000π = 5858.4073464; a hundred holes through, genus 100.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 106
+edges = 212
+vertices = 8
+genus = 100
+volume = 5858.407346410213
+area = 8654.866776461688
+centroid = [15.0, 15.0, 4.999999999999999]

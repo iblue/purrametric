@@ -509,3 +509,315 @@ fn bars_through_the_cup_at_angles() {
         );
     }
 }
+
+/// A prism about z whose cross section is the polygon `corners` in the plane z = −30, 60 high.
+fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId {
+    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, -30.0)).collect();
+    let count = points.len();
+    let loops = [ProfileLoop {
+        segments: (0..count)
+            .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+            .collect(),
+        corners: points,
+    }];
+    extruded(world, n, -30.0, &loops, 60.0)
+}
+
+#[test]
+fn a_slanted_plane_cuts_a_cylinder_in_a_whole_ellipse() {
+    // A cylinder of radius 10 about y from y = −30 to 30, and a prism whose side y = −20 + x / 2 crosses it
+    // obliquely: the ellipse lies wholly in the side of the cylinder, a ring. What remains below the plane has the
+    // volume ∫∫ (10 + x / 2) over the disc, 1000π. In every frame of the cylinder: with its axis along −y (as a sketch
+    // on Front gives it), the curve of the ellipse in the parameter plane winds backwards, and a path of the
+    // classification met its start in one copy and its end in the next, counting the crossing twice.
+    for axis in [
+        Frame::new(Vec3::new(0.0, -30.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel"),
+        Frame::new(Vec3::new(0.0, 30.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel"),
+        Frame::new(Vec3::new(0.0, 30.0, 0.0), -Vec3::Y, Vec3::Z).expect("not parallel"),
+        Frame::new(Vec3::new(0.0, -30.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel"),
+    ] {
+        let mut world = World::new();
+        let cylinder = column_on(&mut world, 1, axis, 10.0, 60.0);
+        let tool = prism(
+            &mut world,
+            2,
+            &[(-30.0, -35.0), (30.0, -5.0), (30.0, 40.0), (-30.0, 40.0)],
+        );
+        run(&mut world, cylinder, &[tool], BoolOp::Subtract, &[1000.0 * PI]);
+    }
+}
+
+#[test]
+fn a_bore_touching_the_wall_from_inside_crosses_its_own_intersection() {
+    // A cylinder of radius 10 about z from z = −20 to 20 and one of radius 5 about the x-parallel axis at y = 5 from
+    // x = −20 to 20: the small one touches the wall of the large one from inside at (0, 10, 0), where their
+    // intersection, a figure eight, crosses itself. United, the boundary there is the upper of both surfaces, a
+    // vertex with four edges; the common part is ∫ 2√(100 − y²) · 2√(25 − (y − 5)²) dy over [0, 10] =
+    // 1270.66448382136 (computed separately). Removed, the material is left in two opposite wedges at the crossing,
+    // which touch at their tips: a wall of no thickness.
+    let common = 1270.6644838213647;
+    let bodies = |world: &mut World| {
+        let big = column(world, 1, 0.0, 0.0, 10.0, -20.0, 40.0);
+        let axis = Frame::new(Vec3::new(-20.0, 5.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        (big, column_on(world, 2, axis, 5.0, 40.0))
+    };
+    let mut world = World::new();
+    let (big, small) = bodies(&mut world);
+    run(
+        &mut world,
+        big,
+        &[small],
+        BoolOp::Unite,
+        &[PI * 100.0 * 40.0 + PI * 25.0 * 40.0 - common],
+    );
+    let mut world = World::new();
+    let (big, small) = bodies(&mut world);
+    let error = world
+        .boolean(big, &[small], BoolOp::Subtract)
+        .expect_err("the wall would have no thickness at the crossing");
+    assert!(matches!(error, crate::BooleanError::NotManifold(..)), "{error:?}");
+}
+
+/// A pipe of radii `outer` and `inner` about the z axis of `frame`, from its origin `height` along that axis.
+fn pipe_on(world: &mut World, n: u32, frame: Frame, outer: f64, inner: f64, height: f64) -> BodyId {
+    let ring = |r: f64, direction: Direction, k: u32| ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: 0.0,
+            t1: TAU,
+            direction,
+            name: Name::numbered(None, Token::Circle, k),
+        }],
+        corners: vec![],
+    };
+    let loops = [
+        ring(outer, Direction::Along, 2 * n),
+        ring(inner, Direction::Against, 2 * n + 1),
+    ];
+    extruded_from(world, n, frame, &loops, height)
+}
+
+#[test]
+fn two_pipes_of_equal_radii_crossing_enclose_a_cavity() {
+    // Pipes of outer radius 10 and inner radius 8, about z and about x, 40 long, added: the outer cylinders cross in
+    // two ellipses with junctions, and so do the inner ones. The wall of each pipe runs across the bore of the other,
+    // so the four bores end blind at the walls, and the space inside both bores is closed all round: a cavity, the
+    // second shell, bounded by four pieces of the inner cylinders that meet at the junctions of the inner ellipses.
+    // The volume 2 · 1440π − 731.173830190161 is the union of the annular solids, the common part from the Steinmetz
+    // solids C₁₀ ∩ D₁₀ − C₈ ∩ D₁₀ − C₁₀ ∩ D₈ + C₈ ∩ D₈ (computed separately).
+    let mut world = World::new();
+    let z = Frame::new(Vec3::new(0.0, 0.0, -20.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let x = Frame::new(Vec3::new(-20.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let a = pipe_on(&mut world, 1, z, 10.0, 8.0, 40.0);
+    let b = pipe_on(&mut world, 2, x, 10.0, 8.0, 40.0);
+    let result = run(
+        &mut world,
+        a,
+        &[b],
+        BoolOp::Unite,
+        &[2.0 * 1440.0 * PI - 731.173830190161],
+    );
+    let body = world.body(result.bodies[0]);
+    let faces: Vec<usize> = body.shells().map(|s| s.faces().count()).collect();
+    assert_eq!(faces.len(), 2, "the outer shell and the cavity");
+    assert!(faces.contains(&4), "the cavity has four faces: {faces:?}");
+}
+
+#[test]
+fn a_slanted_cut_touching_the_end_of_a_cylinder() {
+    // As in a_slanted_plane_cuts_a_cylinder_in_a_whole_ellipse, with the side y = −25 + x / 2: the ellipse touches the
+    // circle at the end y = −30 at (−10, −30, 0), where the side of the cylinder that remains narrows to a point. The
+    // volume ∫∫ (5 + x / 2) over the disc is 500π.
+    let mut world = World::new();
+    let axis = Frame::new(Vec3::new(0.0, 30.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let cylinder = column_on(&mut world, 1, axis, 10.0, 60.0);
+    let tool = prism(
+        &mut world,
+        2,
+        &[(-30.0, -40.0), (30.0, -10.0), (30.0, 40.0), (-30.0, 40.0)],
+    );
+    run(&mut world, cylinder, &[tool], BoolOp::Subtract, &[500.0 * PI]);
+}
+
+#[test]
+fn a_tee_of_equal_cylinders_flush_with_the_top() {
+    // A cylinder of radius 10 about z from z = 0 to 30, and one of radius 10 about the x-parallel axis at z = 20 from
+    // x = −30 to 30, added: the axes cross, the radii are equal, and the top of the second touches the top face of the
+    // first along the line y = 0, z = 30; the two ellipses of the cylinders end on that line at (±10, 0, 30). The
+    // common part is the half of the Steinmetz solid below its middle plus the part above it: of the solid of
+    // 16/3 · 10³ all but nothing (the second reaches only up to the top face), so the volume is
+    // π · 10² · 30 + π · 10² · 60 − 16/3 · 10³.
+    let mut world = World::new();
+    let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+    let axis = Frame::new(Vec3::new(-30.0, 0.0, 20.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let across = column_on(&mut world, 2, axis, 10.0, 60.0);
+    run(
+        &mut world,
+        upright,
+        &[across],
+        BoolOp::Unite,
+        &[PI * 100.0 * 30.0 + PI * 100.0 * 60.0 - 16000.0 / 3.0],
+    );
+}
+
+#[test]
+fn holes_flush_with_both_faces_of_a_plate() {
+    // A plate 30 × 30 × 10 and a row of cylinders of radius 1 from z = 0 to 10, removed: their ends lie in the top and
+    // the bottom of the plate.
+    for count in [1, 2, 10] {
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(30.0, 30.0, 10.0));
+        let tools: Vec<BodyId> = (0..count)
+            .map(|j| column(&mut world, 2 + j as u32, 1.5, 1.5 + 3.0 * j as f64, 1.0, 0.0, 10.0))
+            .collect();
+        let hole = PI * 10.0;
+        run(
+            &mut world,
+            plate,
+            &tools,
+            BoolOp::Subtract,
+            &[9000.0 - count as f64 * hole],
+        );
+    }
+}
+
+/// A square sheet of side `size` in the plane z = `z`, centred on the z axis, its normal +z; `down`: its normal −z.
+fn square_sheet(world: &mut World, n: u32, z: f64, size: f64, down: bool) -> BodyId {
+    let h = size / 2.0;
+    let mut corners = vec![
+        Vec3::new(-h, -h, z),
+        Vec3::new(h, -h, z),
+        Vec3::new(h, h, z),
+        Vec3::new(-h, h, z),
+    ];
+    if down {
+        corners.reverse();
+    }
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], 10 * n + i as u32))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    let frame =
+        Frame::new(Vec3::new(0.0, 0.0, z), if down { -Vec3::Z } else { Vec3::Z }, Vec3::X).expect("not parallel");
+    world
+        .planar_sheet(Plane::new(frame), &loops, name(Token::Region, n), name(Token::Body, n))
+        .expect("a valid profile")
+}
+
+/// The checks of [`run`] for a result of sheets: valid topology and geometry, and their areas.
+fn run_sheets(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, areas: &[f64]) -> BooleanResult {
+    let result = world.boolean(target, tools, op).expect("the boolean succeeds");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_all(world);
+    let mut got: Vec<f64> = result
+        .bodies
+        .iter()
+        .map(|&b| {
+            assert_eq!(world.deep_check(Some(b)), vec![], "the full check of {b:?}");
+            assert_eq!(world.body(b).kind(), pm_topology::BodyKind::Sheet);
+            world.body(b).area(VOLUME_TARGET).expect("converges")
+        })
+        .collect();
+    got.sort_by(f64::total_cmp);
+    let mut want = areas.to_vec();
+    want.sort_by(f64::total_cmp);
+    assert_eq!(got.len(), want.len(), "sheets: {got:?} against {want:?}");
+    for (g, w) in got.iter().zip(&want) {
+        assert!((g - w).abs() <= 1e-6 * w.max(1.0), "area {g} against {w}");
+    }
+    result
+}
+
+#[test]
+fn a_sheet_through_a_box_trims_it_on_either_side() {
+    // The cube of edge 10 and a square sheet of side 30 at z = 4, its normal up. Subtracting the sheet removes what
+    // lies behind it (below), intersecting keeps that; with the normal down the sides swap.
+    for (op, down, volume) in [
+        (BoolOp::Subtract, false, 600.0),
+        (BoolOp::Intersect, false, 400.0),
+        (BoolOp::Subtract, true, 400.0),
+        (BoolOp::Intersect, true, 600.0),
+    ] {
+        let mut world = World::new();
+        let target = cube(&mut world);
+        let sheet = square_sheet(&mut world, 2, 4.0, 30.0, down);
+        let result = run(&mut world, target, &[sheet], op, &[volume]);
+        assert_eq!(result.bodies, vec![target]);
+        assert_eq!(
+            world.body(target).faces().count(),
+            6,
+            "the cap is the piece of the sheet in the cube"
+        );
+    }
+}
+
+#[test]
+fn a_sheet_through_a_cylinder_trims_it() {
+    // The surfaces of the target are curved: the sheet cuts the side of a cylinder of radius 5 about z in a circle.
+    let mut world = World::new();
+    let target = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+    let sheet = square_sheet(&mut world, 2, 3.0, 30.0, false);
+    run(&mut world, target, &[sheet], BoolOp::Subtract, &[PI * 25.0 * 7.0]);
+}
+
+#[test]
+fn a_solid_cuts_a_hole_into_a_sheet_or_keeps_what_lies_in_it() {
+    // A square sheet of side 30 at z = 4 and the cube of edge 10: subtracted, the sheet keeps a square hole;
+    // intersected, the square inside the cube remains. A sheet without its solid tool's faces stays a sheet.
+    for (op, area) in [(BoolOp::Subtract, 900.0 - 100.0), (BoolOp::Intersect, 100.0)] {
+        let mut world = World::new();
+        let sheet = square_sheet(&mut world, 1, 4.0, 30.0, false);
+        let tool = cube(&mut world);
+        let result = run_sheets(&mut world, sheet, &[tool], op, &[area]);
+        assert_eq!(result.bodies, vec![sheet], "the sheet keeps its ID");
+    }
+}
+
+#[test]
+fn a_solid_across_a_sheet_cuts_it_into_two_sheets() {
+    // A strip 30 × 4 at z = 0 and a box across its middle, subtracted: two sheets remain.
+    let mut world = World::new();
+    let strip = {
+        let c = [
+            Vec3::new(-15.0, -2.0, 0.0),
+            Vec3::new(15.0, -2.0, 0.0),
+            Vec3::new(15.0, 2.0, 0.0),
+            Vec3::new(-15.0, 2.0, 0.0),
+        ];
+        let loops = [ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        }];
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        world
+            .planar_sheet(Plane::new(frame), &loops, name(Token::Region, 1), name(Token::Body, 1))
+            .expect("a valid profile")
+    };
+    let tool = block(&mut world, 2, Vec3::new(-3.0, -5.0, -1.0), Vec3::new(3.0, 5.0, 1.0));
+    let result = run_sheets(&mut world, strip, &[tool], BoolOp::Subtract, &[48.0, 48.0]);
+    assert_eq!(result.bodies.len(), 2);
+}
+
+#[test]
+fn sheets_cannot_be_united_or_combined_with_sheets_and_must_divide() {
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let sheet = square_sheet(&mut world, 2, 4.0, 30.0, false);
+    assert!(matches!(
+        world.boolean(target, &[sheet], BoolOp::Unite),
+        Err(crate::BooleanError::SheetOperands(s)) if s == sheet
+    ));
+    let other = square_sheet(&mut world, 3, 6.0, 30.0, false);
+    assert!(matches!(
+        world.boolean(sheet, &[other], BoolOp::Subtract),
+        Err(crate::BooleanError::SheetOperands(_))
+    ));
+    // A sheet that ends inside the cube: its rim lies in it.
+    let small = square_sheet(&mut world, 4, 5.0, 4.0, false);
+    assert!(matches!(
+        world.boolean(target, &[small], BoolOp::Subtract),
+        Err(crate::BooleanError::NotDividing(s)) if s == small
+    ));
+}

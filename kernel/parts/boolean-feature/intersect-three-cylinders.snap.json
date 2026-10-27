@@ -1,0 +1,104 @@
+{
+  "test": "boolean-feature/intersect-three-cylinders",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "2094ea43dab2fcd6",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 24,
+      "vertices": 14,
+      "genus": 0,
+      "volume": 4686.291484870757,
+      "area": 1405.8874454612267,
+      "centroid": [
+        -1.199350078907835e-15,
+        -7.329361593325658e-16,
+        1.3326111987864832e-15
+      ],
+      "min": [
+        -10.0,
+        -10.0,
+        -10.0
+      ],
+      "max": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Boolean 1: Piece, Rank 1›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Boolean 1: Piece, Rank 2›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Boolean 1: Piece, Rank 3›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Boolean 1: Piece, Rank 4›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Boolean 1: Piece, Rank 1›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Boolean 1: Piece, Rank 2›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Boolean 1: Piece, Rank 3›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Boolean 1: Piece, Rank 4›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Boolean 1: Piece, Rank 1›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Boolean 1: Piece, Rank 2›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Boolean 1: Piece, Rank 3›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Boolean 1: Piece, Rank 4›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CurveEvaluations": 1601178,
+        "LeafCopies": 19,
+        "NewtonSolves": 73720,
+        "NewtonSteps": 155778,
+        "NotConverged": 35114,
+        "Projections": 22465,
+        "QuadratureIntervals": 24,
+        "RootSteps": 4079,
+        "SurfaceEvaluations": 134420
+      }
+    }
+  ]
+}

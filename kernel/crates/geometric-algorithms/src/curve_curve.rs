@@ -35,6 +35,12 @@ use crate::{
 /// probe from a step of one tolerance in about log₂(length / tolerance) steps and overshoots it at most twofold.
 pub(crate) const PROBE_GROWTH: f64 = 2.0;
 
+/// Factor by which the window of b in which a probe of a is projected exceeds the step on a converted by the ratio of
+/// the speeds: where the curves meet they run alike to first order, so the foot moves about the converted step; twice
+/// that holds the foot also where their speeds change over the step, and keeps the projection finite on a curve that
+/// reaches to infinity (a NURBS with its straight extension).
+const PROBE_WINDOW: f64 = 2.0;
+
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve`]. Every unordered pair once, the earlier variant first.
 pub(crate) fn intersect_curve(
     a: &Curve,
@@ -70,15 +76,26 @@ pub(crate) fn intersect_curve(
         (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => {
             Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
         }
-        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_), Curve::Intersection(_))
+        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_), Curve::Nurbs(_))
         | (
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
+            Curve::Intersection(_),
+        )
+        | (
+            Curve::Line(_)
+            | Curve::Circle(_)
+            | Curve::Ellipse(_)
+            | Curve::Nurbs(_)
+            | Curve::Intersection(_)
+            | Curve::Surface(_),
             Curve::Surface(_),
         ) => pair.general(),
-        (Curve::Intersection(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_))
-        | (Curve::Surface(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_)) => {
-            Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped())
-        }
+        (Curve::Nurbs(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_))
+        | (Curve::Intersection(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_))
+        | (
+            Curve::Surface(_),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
+        ) => Ok(intersect_curve(b, a, s0, s1, t0, t1, tol)?.swapped()),
     }
 }
 
@@ -109,10 +126,10 @@ fn into_range(curve: &Curve, t: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-/// The range around t that the probe of the contact may follow: half a period to each side of a closed curve,
-/// otherwise the domain.
+/// The range around t that the probe of the contact may follow: half a repeat to each side of a closed or a wound
+/// curve, otherwise the domain.
 fn local_range(curve: &Curve, t: f64) -> (f64, f64) {
-    match curve.period() {
+    match curve.repeat() {
         Some(p) => (t - p / 2.0, t + p / 2.0),
         None => curve.principal_range(f64::NEG_INFINITY, f64::INFINITY),
     }
@@ -152,11 +169,13 @@ impl Pair<'_> {
     /// The contact at a common point (t, s): both curves followed from it to each side until they lie
     /// [`CONTACT_PROBE_FACTOR`] tolerances apart, along their whole extension (contact is a property of the curves at
     /// the point, not of the ranges). Touching if the separations on both sides point to the same side, otherwise
-    /// crossing; also crossing if one side never separates within the model space.
+    /// crossing; also crossing if one side never separates within the model space. Each probe of a is projected onto b
+    /// within a window around s (see [`PROBE_WINDOW`]).
     fn classify(&self, t: f64, s: f64) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.a.derivative(t).length();
-        if speed == 0.0 {
+        let speed_b = self.b.derivative(s).length();
+        if speed == 0.0 || speed_b == 0.0 {
             return Contact::Transversal;
         }
         let (la, ha) = local_range(self.a, t);
@@ -170,7 +189,8 @@ impl Pair<'_> {
                     break;
                 }
                 let q = self.a.eval(x);
-                let (y, d) = project(self.b, q, lb, hb);
+                let window = PROBE_WINDOW * step * speed / speed_b;
+                let (y, d) = project(self.b, q, lb.max(s - window), hb.min(s + window));
                 if d >= probe {
                     *side = Some(q - self.b.eval(y));
                     break;

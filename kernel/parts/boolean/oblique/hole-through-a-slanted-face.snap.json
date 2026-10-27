@@ -1,0 +1,81 @@
+{
+  "test": "boolean/oblique/hole-through-a-slanted-face",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "546b6735d18a9c46",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 14,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 30243.796317231023,
+      "area": 7124.985854643392,
+      "centroid": [
+        -3.2283871074269634,
+        -2.4016034154252627e-17,
+        10.879908891830079
+      ],
+      "min": [
+        -20.000000000000014,
+        -20.000000000000036,
+        -4.472136244119039
+      ],
+      "max": [
+        20.0,
+        20.0,
+        30.000000000000007
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 30363,
+        "LeafCopies": 4,
+        "NewtonSolves": 1912,
+        "NewtonSteps": 4455,
+        "NotConverged": 426,
+        "Projections": 1231,
+        "QuadratureIntervals": 12,
+        "RootSteps": 160,
+        "SurfaceEvaluations": 3277
+      }
+    }
+  ]
+}

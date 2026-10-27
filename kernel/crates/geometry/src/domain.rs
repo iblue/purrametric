@@ -12,13 +12,15 @@ use pm_numerics::Box2;
 
 /// Why the range of a surface or a curve ends at a side.
 ///
-/// Only the reasons of the types that exist are variants; the reasons of further types (the fold of the extension
-/// of a NURBS, the focal distance of an offset, the end of the cross sections of a blend) join with those types.
+/// Only the reasons of the types that exist are variants; the reasons of further types (the focal distance of an
+/// offset, the end of the cross sections of a blend) join with those types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DomainLimit {
     /// The surface contracts to a point: the apex of a cone, the poles of a sphere, the points of a spindle torus on
     /// its axis.
     Pole,
+    /// The extension of a NURBS beyond its range of knots is no longer surely regular there: it would fold.
+    Folds,
     /// A branch of an intersection curve runs into a point where the surfaces touch or cross, or come so close to it
     /// that tracing cannot go on.
     Singular,
