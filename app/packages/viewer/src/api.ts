@@ -215,4 +215,5 @@ export interface ViewerCanvases {
 export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
 
 export { fillArrowHead, originAxisEnd, paintOriginMark } from './marks';
+export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
 export { debugCssColor, emphasisCssColor, ORIGIN_AXIS_PIXELS, ORIGIN_COLOR } from './render/palette';

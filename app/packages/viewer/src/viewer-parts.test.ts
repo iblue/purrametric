@@ -13,7 +13,7 @@ import {
   entryFor,
   resolveEmphasis,
 } from './emphasis';
-import { dragZoomFactor, gestureFor, wheelZoomFactor } from './navigation';
+import { CLICK_TOLERANCE_PX, dragZoomFactor, gestureFor, staysClick, wheelZoomFactor } from './navigation';
 import { paintTriad, projectForOverlay, type TriadContext } from './overlay';
 import {
   DEBUG_ARROW_HEAD_ANGLE,
@@ -41,6 +41,16 @@ describe('gestureFor', () => {
     expect(gestureFor(2, NONE)).toBe('pan');
     expect(gestureFor(0, NONE)).toBeNull();
     expect(gestureFor(0, { ...NONE, ctrl: true })).toBeNull();
+  });
+});
+
+describe('staysClick', () => {
+  it('takes a press as a click up to the tolerance, in any direction, and as a drag beyond it', () => {
+    const at = { x: 10, y: 10 };
+    expect(staysClick(at, at)).toBe(true);
+    expect(staysClick(at, { x: 10 + CLICK_TOLERANCE_PX, y: 10 })).toBe(true);
+    expect(staysClick(at, { x: 10, y: 10 - CLICK_TOLERANCE_PX - 1 })).toBe(false);
+    expect(staysClick(at, { x: 13, y: 13 })).toBe(false);
   });
 });
 

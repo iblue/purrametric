@@ -2,7 +2,7 @@
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
 import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
-import type { EmphasisSet, PickKind, Viewer } from '@purrametric/viewer/api';
+import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -309,12 +309,6 @@ function Hud() {
   );
 }
 
-/**
- * How far in pixels the pointer may move between pressing and releasing the right button for the release to open the
- * context menu; farther, the right button pans the view. As far as a press on a point may shake before it drags.
- */
-export const MENU_CLICK_PX = 3;
-
 /** The right mouse button, which pans the view and opens the context menu. */
 const SECONDARY_BUTTON = 2;
 
@@ -339,7 +333,8 @@ function useContextMenu(viewer: Viewer | null) {
         return;
       }
       pressed.current = null;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > MENU_CLICK_PX) {
+      // Farther, the right button panned the view instead.
+      if (!staysClick(start, { x: event.clientX, y: event.clientY })) {
         return;
       }
       const state = app.store.getState();

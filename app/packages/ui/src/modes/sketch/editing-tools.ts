@@ -1,7 +1,7 @@
 // The tools that work on what exists: selecting and dragging, trimming, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
 import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { type ScreenPoint, staysClick } from '@purrametric/viewer/api';
 
 import {
   type Candidate,
@@ -15,12 +15,6 @@ import {
 import type { SketchLookup } from './sketch-model';
 import type { SketchHit } from './snap';
 import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
-
-/**
- * How far in pixels the pointer must move with the button held before a press on a point becomes a drag, so that a
- * slightly shaky click still selects instead of moving the point.
- */
-export const DRAG_START_PX = 3;
 
 /**
  * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
@@ -128,7 +122,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         if (!pressed || !position) {
           return { state, effects: [] };
         }
-        const dragging = state.dragging || Math.hypot(screen.x - pressed.at.x, screen.y - pressed.at.y) > DRAG_START_PX;
+        // A slightly shaky click on a point still selects it instead of moving it.
+        const dragging = state.dragging || !staysClick(pressed.at, screen);
         const next = { pressed, dragging, label: null };
         switch (pressed.kind) {
           case 'label':
