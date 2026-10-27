@@ -22,8 +22,8 @@
 // Rejected: a WebSocket server of its own next to Vite's, which needs a port and a dependency; a debug adapter in the
 // browser, which cannot start gdb.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import {
   DAP_EVENT,
@@ -39,6 +39,8 @@ import {
 } from '@purrametric/kernel-client/debug-bridge';
 import type { DebugProtocol } from '@purrametric/kernel-client';
 import type { Plugin, ViteDevServer } from 'vite';
+
+import { fileInside, serveFile } from './http';
 
 /** The extension of the files the bridge serves: the kernel's Rust sources, nothing else of the machine. */
 const SOURCE_EXTENSION = '.rs';
@@ -76,9 +78,6 @@ const CALL_TIMEOUT_SECONDS = 10;
 
 /** The indentation of the file of saved breakpoints, in spaces: so that a developer can read and compare it. */
 const SAVED_INDENT = 2;
-
-/** HTTP status of a source the bridge does not serve. */
-const STATUS_NOT_FOUND = 404;
 
 /** Writes a DAP message with its header. */
 export function frame(message: DebugProtocol.ProtocolMessage): Buffer {
@@ -420,12 +419,8 @@ function response(
  * Rejects when the file does not exist.
  */
 export async function servedSource(root: string, path: string): Promise<string | null> {
-  const real = await realpath(resolve(root, path));
-  const inside = relative(await realpath(root), real);
-  if (inside.startsWith('..') || inside.startsWith(sep) || !real.endsWith(SOURCE_EXTENSION)) {
-    return null;
-  }
-  return real;
+  const file = await fileInside(root, path);
+  return file?.endsWith(SOURCE_EXTENSION) === true ? file : null;
 }
 
 /** What the plugin needs: the program gdb runs, or none, and where the kernel's sources lie. */
@@ -568,21 +563,13 @@ export function debugBridge(options: DebugBridgeOptions): Plugin {
         }
         bridge.fromPage(page, data);
       });
-      server.middlewares.use(SOURCE_PATH, (request, reply) => {
-        const path = new URL(request.url ?? '', 'http://localhost').searchParams.get(SOURCE_PARAMETER) ?? '';
-        servedSource(options.kernel, path)
-          .then(async (file) => {
-            if (file === null) {
-              throw new Error(`not a source of the kernel: ${path}`);
-            }
-            reply.setHeader('Content-Type', 'text/plain; charset=utf-8');
-            reply.end(await readFile(file, 'utf8'));
-          })
-          .catch(() => {
-            reply.statusCode = STATUS_NOT_FOUND;
-            reply.end();
-          });
-      });
+      server.middlewares.use(SOURCE_PATH, (request, reply) =>
+        serveFile(request, reply, {
+          parameter: SOURCE_PARAMETER,
+          find: (path) => servedSource(options.kernel, path),
+          contentType: 'text/plain; charset=utf-8',
+        }),
+      );
     },
   };
 }
