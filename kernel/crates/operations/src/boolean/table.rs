@@ -123,6 +123,9 @@ pub(crate) struct Table {
     /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
     /// a pattern of holes on a plate).
     lane_indices: BTreeMap<FaceId, LaneIndex>,
+    /// The sections that can lie on a pair with a face, built once the sections are complete (after phase 2): a
+    /// section on a face under that face, a section on an edge under the faces at its own edge. Ascending.
+    sections_by_face: BTreeMap<FaceId, Vec<usize>>,
 }
 
 impl Table {
@@ -145,6 +148,7 @@ impl Table {
             },
             used: Vec::new(),
             lane_indices: BTreeMap::new(),
+            sections_by_face: BTreeMap::new(),
         };
         let mut faces = Vec::new();
         for &pair in &pairs {
@@ -155,6 +159,7 @@ impl Table {
             }
         }
         table.check_partner_curves(world);
+        table.index_sections(world);
         for (a, b) in faces {
             table
                 .cut(world, a, b)
@@ -321,22 +326,50 @@ impl Table {
         }
     }
 
-    /// The sections that lie on the pair of faces (a of the target, b of the tool): edges of one on the other face,
-    /// and edges of a on edges of b.
+    /// Indexes the sections by face for [`Table::sections_on`]: a section on a face under that face, a section on an
+    /// edge under the faces at its own edge.
+    ///
+    /// # Cost
+    /// O(sections · log faces).
+    fn index_sections(&mut self, world: &World) {
+        let mut by_face: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        for (i, s) in self.sections.iter().enumerate() {
+            match &s.partner {
+                SectionPartner::OnFace { face, .. } => by_face.entry(*face).or_default().push(i),
+                SectionPartner::OnEdge { .. } => {
+                    for lane in world.edge(s.edge).lanes() {
+                        let list = by_face.entry(lane.face().id()).or_default();
+                        if list.last() != Some(&i) {
+                            list.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        self.sections_by_face = by_face;
+    }
+
+    /// The sections that lie on the pair of faces (a of the target, b of the tool), ascending: edges of one on the
+    /// other face, and edges of a on edges of b. Taken from the sections indexed under a and b, so that phase 3 costs
+    /// O(sections at the faces of a pair) per pair instead of O(sections).
     fn sections_on(&self, world: &World, a: FaceId, b: FaceId) -> Vec<usize> {
-        let edges = |f: FaceId| -> BTreeSet<EdgeId> { world.face(f).lanes().map(|l| l.edge().id()).collect() };
-        let (ea, eb) = (edges(a), edges(b));
-        (0..self.sections.len())
+        let at = |edge: EdgeId, face: FaceId| world.edge(edge).lanes().any(|l| l.face().id() == face);
+        let under = |f: FaceId| self.sections_by_face.get(&f).into_iter().flatten().copied();
+        let mut found: Vec<usize> = under(a)
+            .chain(under(b))
             .filter(|&i| {
                 let s = &self.sections[i];
                 match &s.partner {
                     SectionPartner::OnFace { face, .. } => {
-                        (ea.contains(&s.edge) && *face == b) || (eb.contains(&s.edge) && *face == a)
+                        (*face == b && at(s.edge, a)) || (*face == a && at(s.edge, b))
                     }
-                    SectionPartner::OnEdge { edge, .. } => ea.contains(&s.edge) && eb.contains(edge),
+                    SectionPartner::OnEdge { edge, .. } => at(s.edge, a) && at(*edge, b),
                 }
             })
-            .collect()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// True if the sections form at least one closed ring: a whole ring edge, or a cycle in the graph whose nodes are

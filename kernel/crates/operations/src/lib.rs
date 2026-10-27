@@ -209,7 +209,8 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// Per tool the boxes of all objects of both operands, O(n log n) for the candidates, an intersection per
-    /// candidate pair, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
+    /// candidate pair, the sections indexed by face once (O(s log n) for s sections) and per pair of faces only those
+    /// at its faces, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
     /// plus O(faces of the world) for regrouping the shells.
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
 
