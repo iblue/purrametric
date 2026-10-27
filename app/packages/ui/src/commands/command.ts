@@ -125,9 +125,9 @@ export function matches(shortcut: Shortcut, press: KeyPress): boolean {
 /** The key that deletes, the one shortcut that is no letter. */
 export const DELETE_KEY = 'delete';
 
-/** The text of a shortcut, e.g. `Ctrl+Z`. */
+/** The text of a shortcut in the language of `t`, e.g. `Ctrl+Z`: each modifier combined with the rest. */
 export function shortcutText(shortcut: Shortcut, t: Translate): string {
-  const parts = [shortcut.ctrl ? t('key.ctrl') : null, shortcut.shift ? t('key.shift') : null];
   const name = shortcut.key === DELETE_KEY ? t('key.delete') : shortcut.key.toUpperCase();
-  return [...parts.filter((part) => part !== null), name].join('+');
+  const shifted = shortcut.shift ? t('key.combination', { modifier: t('key.shift'), key: name }) : name;
+  return shortcut.ctrl ? t('key.combination', { modifier: t('key.ctrl'), key: shifted }) : shifted;
 }

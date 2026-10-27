@@ -1,8 +1,9 @@
 // The left column while the Debug tab is open: where the kernel stands under the debugger, its call stack, the
 // variables of the chosen frame with their types (sequences of bytes also as text), and the variables drawn in the 3D
 // view. While the kernel runs, the stop before stays, dimmed and inert, until the next one replaces it, so that the
-// column keeps its place through a step. Names, values, types and paths come from gdb and are shown as they are; they
-// are for developers (see the rules of the debug tools).
+// column keeps its place through a step. Names, values, types and paths come from gdb and are shown as they are: debug
+// tools are for developers and show what the kernel or the debugger delivers raw; only their frame (titles, buttons,
+// tooltips) comes from the i18n.
 import {
   type DebugProtocol,
   type DebuggerState,

@@ -8,7 +8,7 @@ import { useAppState, useNameText, useTranslate, useUi, useUiContext } from '../
 import { changeDraft, draftComplete } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { errorText, requestErrorText } from '../i18n/errors';
-import { formatNumber } from '../i18n/i18n';
+import { formatNumber, listText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { DimensionEditing } from '../ui-store';
 import { CONSTRAINT_KINDS } from '../modes/sketch/constraints';
@@ -135,7 +135,7 @@ function SketchPage() {
         <div className={`pm-note status-${status}`}>{t(`sketch.status.${status}`)}</div>
         {status === 'over' && (
           <div className="pm-note">
-            {t('sketch.conflicting', { constraints: sketch.conflicting.map(nameText).join(', ') })}
+            {t('sketch.conflicting', { constraints: listText(locale, sketch.conflicting.map(nameText)) })}
           </div>
         )}
       </Section>
@@ -205,8 +205,9 @@ function SketchPage() {
             {constraintsOfSelection.map((constraint) => (
               <li key={constraint.name}>
                 <span>
-                  {isDimension(constraint.constraint) ? t('sketch.dimension') : t('sketch.relation')}{' '}
-                  {nameText(constraint.name)}
+                  {t(isDimension(constraint.constraint) ? 'sketch.dimensionNamed' : 'sketch.relationNamed', {
+                    name: nameText(constraint.name),
+                  })}
                 </span>
                 <button
                   className="pm-x"

@@ -1,7 +1,8 @@
 // The inspector of the X-Ray and the Debug tab: what the kernel knows about the selected face, edge or vertex of the
 // model (its fields as the kernel writes them, with its tessellation), while the 3D view shows the object as it is
 // meshed. It asks the kernel when the selection changes (the store asks anew when the part changes), and ends when it
-// closes. The fields are shown as they come, for developers (see the rules of the debug tools).
+// closes. The fields are shown as they come: debug tools are for developers and show what the kernel delivers raw;
+// only their frame (titles, buttons, tooltips) comes from the i18n.
 import { useEffect } from 'react';
 
 import { useAppState, useTranslate, useUiContext } from '../context';

@@ -39,6 +39,8 @@ export const en = {
   'feature.fillet': 'Fillet',
   'feature.boolean': 'Boolean',
 
+  'command.tooltip': '{label}\n{tip}',
+  'command.tooltipWithShortcut': '{label} ({shortcut})\n{tip}',
   'command.newPart': 'New',
   'command.openPart': 'Open…',
   'command.savePart': 'Save',
@@ -185,6 +187,7 @@ export const en = {
   'key.ctrl': 'Ctrl',
   'key.shift': 'Shift',
   'key.delete': 'Del',
+  'key.combination': '{modifier}+{key}',
 
   'confirm.newPart': 'Start a new part? The current part is replaced.',
   'file.defaultName': 'part',
@@ -203,8 +206,8 @@ export const en = {
   'sketch.offsetDistance': 'distance {distance} mm',
   'sketch.editOffset': 'Change the distance',
   'sketch.constraints': 'Constraints of the selection',
-  'sketch.dimension': 'Dimension',
-  'sketch.relation': 'Relation',
+  'sketch.dimensionNamed': 'Dimension {name}',
+  'sketch.relationNamed': 'Relation {name}',
   'sketch.removeConstraint': 'Delete constraint',
 
   'extrude.regionsSection': 'Profile',

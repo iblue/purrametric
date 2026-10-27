@@ -7,11 +7,16 @@ import { matches, shortcutText } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById, SEPARATOR } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
-import { translate } from '../i18n/i18n';
+import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 
 import { awaitedEnds, endKind, extentKind, withExtentKind } from './extrude-feature';
 import { FEATURES, SPEC_NAMES } from './registry';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
+
+/** The German texts. */
+function t(key: MessageKey, params?: MessageParams): string {
+  return translate('de', key, params);
+}
 
 describe('withExtentKind', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
@@ -125,7 +130,11 @@ describe('the commands', () => {
     const press = { key: 'Z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
     expect(undo && matches(undo, press)).toBe(true);
     expect(undo && matches(undo, { ...press, ctrlKey: false })).toBe(false);
-    expect(undo && shortcutText(undo, (key) => translate('de', key))).toBe(`${translate('de', 'key.ctrl')}+Z`);
+    expect(undo && shortcutText(undo, t)).toBe(`${translate('de', 'key.ctrl')}+Z`);
+    expect(shortcutText({ key: 'f11', ctrl: false, shift: true }, t)).toBe(`${translate('de', 'key.shift')}+F11`);
+    expect(shortcutText({ key: 'delete', ctrl: true, shift: true }, t)).toBe(
+      `${translate('de', 'key.ctrl')}+${translate('de', 'key.shift')}+${translate('de', 'key.delete')}`,
+    );
   });
 });
 

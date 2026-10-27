@@ -41,6 +41,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'feature.fillet': 'Verrundung',
   'feature.boolean': 'Boolean',
 
+  'command.tooltip': '{label}\n{tip}',
+  'command.tooltipWithShortcut': '{label} ({shortcut})\n{tip}',
   'command.newPart': 'Neu',
   'command.openPart': 'Öffnen…',
   'command.savePart': 'Speichern',
@@ -189,6 +191,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'key.ctrl': 'Strg',
   'key.shift': 'Umschalt',
   'key.delete': 'Entf',
+  'key.combination': '{modifier}+{key}',
 
   'confirm.newPart': 'Ein neues Bauteil beginnen? Das aktuelle Bauteil wird ersetzt.',
   'file.defaultName': 'bauteil',
@@ -207,8 +210,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.offsetDistance': 'Abstand {distance} mm',
   'sketch.editOffset': 'Abstand ändern',
   'sketch.constraints': 'Constraints der Auswahl',
-  'sketch.dimension': 'Bemaßung',
-  'sketch.relation': 'Beziehung',
+  'sketch.dimensionNamed': 'Bemaßung {name}',
+  'sketch.relationNamed': 'Beziehung {name}',
   'sketch.removeConstraint': 'Constraint löschen',
 
   'extrude.regionsSection': 'Profil',

@@ -80,7 +80,7 @@ export function BugReportDialog() {
                       aria-label={t('bug.unmark')}
                       onClick={() => reporter.actions.toggleObject(object.name, object.kind)}
                     >
-                      ×
+                      {t('pm.removeSymbol')}
                     </button>
                   </div>
                   <input

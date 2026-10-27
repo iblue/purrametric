@@ -1,8 +1,8 @@
 // The part tests on the Debug tab: a button that runs every part test of the kernel (the first time on its own when
 // the tests are shown), the form that keeps the open part as a new test, the tests grouped by their directory with
 // verdict and time, and the details of the chosen test with the buttons that open its part and approve it. What the
-// runner reports (names, descriptions, outcomes, failures, changes, figures) is shown as it is; it is for developers
-// (see the rules of the debug tools).
+// runner reports (names, descriptions, outcomes, failures, changes, figures) is shown as it is: debug tools are for
+// developers and show what the kernel delivers raw; only their frame (titles, buttons, tooltips) comes from the i18n.
 import type { PartTests, PartTestsError, PartTestsState } from '@purrametric/store';
 import type { PartTestResult, TestOutcome, Verdict } from '@purrametric/protocol';
 import { type ReactNode, useEffect, useState } from 'react';
