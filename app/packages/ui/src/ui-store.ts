@@ -1,11 +1,11 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
-import type { Held } from '@purrametric/store';
+import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, PickHit, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import { type Locale, preferredLocale } from './i18n/i18n';
+import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { SketchToolId } from './modes/sketch/tools';
 
@@ -105,11 +105,8 @@ export interface Restoring {
 /** The key under which the chosen language is stored. */
 export const LOCALE_KEY = 'purrametric.locale';
 
-/** Where the UI keeps preferences across reloads, e.g. `localStorage`. */
-export interface Preferences {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
+/** Where the UI keeps preferences across reloads, e.g. `localStorage` made safe; it never throws. */
+export type Preferences = SafeStorage;
 
 /**
  * Sizes of panels the user can drag, in CSS pixels; none where the user has not dragged it, so that the style's default
@@ -130,17 +127,11 @@ export const PANEL_KEYS: Readonly<Record<keyof PanelSizes, string>> = {
  * The stored sizes of the panels; a size not stored, or stored as anything but a positive number, is none.
  *
  * # Preconditions
- * None; a storage that throws (e.g. disabled) counts as empty.
+ * None.
  */
 export function initialPanelSizes(preferences: Preferences | null): PanelSizes {
   const stored = (key: string): number | null => {
-    let text: string | null = null;
-    try {
-      text = preferences?.getItem(key) ?? null;
-    } catch {
-      text = null;
-    }
-    const size = Number(text ?? Number.NaN);
+    const size = Number(preferences?.read(key) ?? Number.NaN);
     return Number.isFinite(size) && size > 0 ? size : null;
   };
   return { leftWidth: stored(PANEL_KEYS.leftWidth), sourceHeight: stored(PANEL_KEYS.sourceHeight) };
@@ -159,27 +150,19 @@ export function resizePanel(
   size: number,
 ): void {
   ui.setState({ panels: { ...ui.getState().panels, [panel]: size } });
-  try {
-    preferences?.setItem(PANEL_KEYS[panel], String(size));
-  } catch {
-    // A disabled storage keeps the size for this page only.
-  }
+  // A storage that refuses it keeps the size for this page only.
+  preferences?.write(PANEL_KEYS[panel], String(size));
 }
 
 /**
- * The stored language, or the one the browser prefers.
+ * The stored language, or the one the browser prefers if none of ours is stored.
  *
  * # Preconditions
- * None; a storage that throws (e.g. disabled) counts as empty.
+ * None.
  */
 export function initialLocale(preferences: Preferences | null, languages: readonly string[]): Locale {
-  let stored: string | null = null;
-  try {
-    stored = preferences?.getItem(LOCALE_KEY) ?? null;
-  } catch {
-    stored = null;
-  }
-  return stored === 'de' || stored === 'en' ? stored : preferredLocale(languages);
+  const stored = preferences?.read(LOCALE_KEY) ?? null;
+  return LOCALES.find((locale) => locale === stored) ?? preferredLocale(languages);
 }
 
 /** The sizes of panels nobody dragged: the style's defaults. */

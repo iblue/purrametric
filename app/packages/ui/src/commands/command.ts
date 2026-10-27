@@ -18,13 +18,23 @@ import type { UiState } from '../ui-store';
 
 /** What the browser provides for files and questions; replaced in tests. */
 export interface UiEnvironment {
-  /** Lets the user choose a part file and resolves with its content, or none if the user cancelled. */
-  openFile(): Promise<string | null>;
+  /**
+   * Lets the user choose a part file and resolves with its content, or with why there is none: the user cancelled, or
+   * the file could not be read.
+   */
+  openFile(): Promise<OpenedFile>;
   /** Offers content as a file to download. */
   saveFile(content: string, fileName: string): void;
   /** Asks the user to confirm something that cannot be undone. */
   confirm(question: string): boolean;
 }
+
+/** What came of letting the user choose a file. */
+export type OpenedFile =
+  | { readonly kind: 'read'; readonly content: string }
+  | { readonly kind: 'cancelled' }
+  /** The browser could not read the chosen file, e.g. because it was removed or is not readable. */
+  | { readonly kind: 'unreadable' };
 
 /** What a command reads and works with. */
 export interface CommandContext {

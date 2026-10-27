@@ -214,6 +214,11 @@ export interface AppActions {
   finishSketch(): Promise<void>;
   /** Closes the open sketch and drops its changes. */
   cancelSketch(): Promise<void>;
+  /**
+   * Tells the user something the UI found out itself, e.g. that a file could not be read; the same message is told
+   * once while it is shown.
+   */
+  notify(level: Notice['level'], message: NoticeMessage): void;
   /** Removes a notice. */
   dismissNotice(id: number): void;
 }
@@ -778,6 +783,8 @@ export function createApp(dependencies: AppDependencies): App {
     cancelSketch() {
       return closeSketch({ type: 'cancelSketch' });
     },
+
+    notify,
 
     dismissNotice(id) {
       store.setState((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) }));

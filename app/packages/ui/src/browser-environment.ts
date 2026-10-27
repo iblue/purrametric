@@ -17,12 +17,15 @@ export function browserEnvironment(accept: string): UiEnvironment {
         input.addEventListener('change', () => {
           const file = input.files?.[0];
           if (!file) {
-            resolve(null);
+            resolve({ kind: 'cancelled' });
             return;
           }
-          file.text().then(resolve, () => resolve(null));
+          file.text().then(
+            (content) => resolve({ kind: 'read', content }),
+            () => resolve({ kind: 'unreadable' }),
+          );
         });
-        input.addEventListener('cancel', () => resolve(null));
+        input.addEventListener('cancel', () => resolve({ kind: 'cancelled' }));
         input.click();
       });
     },

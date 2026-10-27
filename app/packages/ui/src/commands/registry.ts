@@ -27,6 +27,12 @@ const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
  */
 export const PART_FILE_EXTENSION = '.purr';
 
+/** The standard views of the view menu and the HUD, in this order. */
+const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
+
+/** The commands that turn the view to a standard view, in the order of `STANDARD_VIEWS`. */
+export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
+
 /** A command with defaults for what it leaves out. */
 function command(
   definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
@@ -89,7 +95,17 @@ const FILE_COMMANDS: readonly Command[] = [
     shortcut: ctrl('o'),
     enabled: inModel,
     run({ app, environment }) {
-      void environment.openFile().then((content) => (content === null ? undefined : app.actions.openPart(content)));
+      void environment.openFile().then((opened) => {
+        switch (opened.kind) {
+          case 'read':
+            return app.actions.openPart(opened.content);
+          case 'unreadable':
+            app.actions.notify('error', { kind: 'fileUnreadable' });
+            return undefined;
+          case 'cancelled':
+            return undefined;
+        }
+      });
     },
   }),
   command({
@@ -501,7 +517,7 @@ const VIEW_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.originShown,
     run: ({ ui, uiState }) => ui.setState({ originShown: !uiState.originShown }),
   }),
-  ...(['front', 'top', 'right', 'isometric'] as const).map((view) =>
+  ...STANDARD_VIEWS.map((view) =>
     command({
       id: `view.${view}`,
       icon: 'views',
@@ -730,7 +746,7 @@ export const FEATURE_MENU: readonly string[] = [
 ];
 
 /** The commands of the context menu of the 3D view, by mode. */
-export const VIEW_MENU: readonly string[] = ['fit', 'view.front', 'view.top', 'view.right', 'view.isometric'];
+export const VIEW_MENU: readonly string[] = ['fit', ...STANDARD_VIEW_COMMANDS];
 
 /** The commands of the context menu of the 3D view opened on a base plane or a planar face of the model. */
 export const PLANE_MENU: readonly string[] = ['sketch', SEPARATOR, ...VIEW_MENU];

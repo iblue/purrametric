@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUTOSAVE_KEY, type KeyValueStorage, keyValueAutosave } from './autosave';
+import { AUTOSAVE_KEY, type KeyValueStorage, keyValueAutosave, safeStorage } from './autosave';
 import { deferred } from './deferred';
 import { LOG_LIMIT, RequestLog, type RequestLogEntry } from './request-log';
 
@@ -24,22 +24,46 @@ function storage(throwsOn: 'read' | 'write' | null = null): KeyValueStorage & { 
   };
 }
 
+describe('safeStorage', () => {
+  it('reads and writes the storage it opens', () => {
+    const kept = storage();
+    const safe = safeStorage(() => kept);
+    expect(safe.read('a')).toBeNull();
+    expect(safe.write('a', 'b')).toBe(true);
+    expect(kept.items.get('a')).toBe('b');
+    expect(safe.read('a')).toBe('b');
+  });
+
+  it('reads nothing from a storage that throws on read', () => {
+    expect(safeStorage(() => storage('read')).read('a')).toBeNull();
+  });
+
+  it('reports a write the storage refused by throwing', () => {
+    expect(safeStorage(() => storage('write')).write('a', 'b')).toBe(false);
+  });
+
+  it('keeps nothing where opening the storage throws', () => {
+    const disabled = safeStorage(() => {
+      throw new Error('storage disabled');
+    });
+    expect(disabled.read('a')).toBeNull();
+    expect(disabled.write('a', 'b')).toBe(false);
+  });
+});
+
 describe('keyValueAutosave', () => {
   it('saves the content under its key and loads it again', () => {
     const kept = storage();
-    const autosave = keyValueAutosave(kept);
+    const autosave = keyValueAutosave(safeStorage(() => kept));
     expect(autosave.load()).toBeNull();
     expect(autosave.save('part')).toBe(true);
     expect(kept.items.get(AUTOSAVE_KEY)).toBe('part');
     expect(autosave.load()).toBe('part');
   });
 
-  it('loads nothing from a storage that throws on read', () => {
-    expect(keyValueAutosave(storage('read')).load()).toBeNull();
-  });
-
-  it('reports a write the storage refused by throwing', () => {
-    expect(keyValueAutosave(storage('write')).save('part')).toBe(false);
+  it('loads nothing from a storage that cannot be read, and reports a refused save', () => {
+    expect(keyValueAutosave(safeStorage(() => storage('read'))).load()).toBeNull();
+    expect(keyValueAutosave(safeStorage(() => storage('write'))).save('part')).toBe(false);
   });
 });
 

@@ -14,7 +14,7 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { PLANE_MENU, VIEW_MENU } from '../commands/registry';
+import { PLANE_MENU, STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { draftComplete } from '../features/pages';
@@ -298,7 +298,7 @@ function Hud() {
         <Icon name="views" />
       </button>
       {views &&
-        VIEW_MENU.filter((id) => id.startsWith('view.')).map((id) => (
+        STANDARD_VIEW_COMMANDS.map((id) => (
           <span key={id} onClick={() => setViews(false)}>
             <CommandButton id={id} context={context} look="hud" />
           </span>

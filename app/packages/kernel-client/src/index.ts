@@ -3,7 +3,14 @@
 // the debug endpoints of the development server.
 export type { DebugProtocol } from '@vscode/debugprotocol';
 
-export { AUTOSAVE_KEY, type AutosaveStorage, type KeyValueStorage, keyValueAutosave } from './autosave';
+export {
+  AUTOSAVE_KEY,
+  type AutosaveStorage,
+  type KeyValueStorage,
+  keyValueAutosave,
+  type SafeStorage,
+  safeStorage,
+} from './autosave';
 export { createKernelWorker } from './create-worker';
 export {
   type BytesText,

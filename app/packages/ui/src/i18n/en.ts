@@ -435,6 +435,7 @@ export const en = {
   'notice.unreachable': 'The kernel cannot be reached.',
   'notice.unavailable': 'The kernel did not answer usably.',
   'notice.opened': 'Part opened.',
+  'notice.fileUnreadable': 'The file could not be read.',
 
   'requestError.badRequest': 'The kernel did not understand a request (an error of the application).',
   'requestError.unsupported': 'The kernel cannot do this yet ({code}).',

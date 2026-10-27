@@ -47,11 +47,8 @@ export function TitleBar({ preferences }: TitleBarProps) {
           const locale = LOCALES.find((candidate) => candidate === event.target.value);
           if (locale) {
             ui.setState({ locale });
-            try {
-              preferences?.setItem(LOCALE_KEY, locale);
-            } catch {
-              // A disabled storage keeps the language for this page only.
-            }
+            // A storage that refuses it keeps the language for this page only.
+            preferences?.write(LOCALE_KEY, locale);
           }
         }}
       >

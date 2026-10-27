@@ -8,6 +8,7 @@ import { encodeEnvelope, type PartTestResult } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import type { Preferences } from '../ui-store';
 import { keepView, recallView } from '../view-memory';
 import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
@@ -168,6 +169,17 @@ describe('Shell', () => {
     await waitFor(() =>
       expect(environment.saved).toEqual([{ content: 'saved', fileName: `${t('file.defaultName')}.purr` }]),
     );
+  });
+
+  it('opens a chosen part file, and says so when the file cannot be read', async () => {
+    const { environment, transport } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['opened file']));
+    environment.opened = { kind: 'unreadable' };
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    expect(await screen.findByText(t('notice.fileUnreadable'))).toBeDefined();
+    expect(transport.requestsOf('openPart')).toHaveLength(1);
   });
 
   it('shows that no 3D view is available without a viewer', () => {
@@ -827,11 +839,14 @@ describe('Shell with part tests', () => {
 });
 
 /** A storage of this tab in memory. */
-function tabStorage() {
+function tabStorage(): Preferences {
   const items = new Map<string, string>();
   return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
+    read: (key) => items.get(key) ?? null,
+    write: (key, value) => {
+      items.set(key, value);
+      return true;
+    },
   };
 }
 

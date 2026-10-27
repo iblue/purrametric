@@ -91,5 +91,7 @@ export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameT
       return translate(locale, 'notice.unavailable');
     case 'opened':
       return translate(locale, 'notice.opened');
+    case 'fileUnreadable':
+      return translate(locale, 'notice.fileUnreadable');
   }
 }

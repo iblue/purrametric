@@ -17,7 +17,9 @@ export type NoticeMessage =
   /** A request could not be answered (no kernel, or a broken reply). */
   | { readonly kind: 'unavailable' }
   /** The part was opened from a file. */
-  | { readonly kind: 'opened' };
+  | { readonly kind: 'opened' }
+  /** The file the user chose could not be read. */
+  | { readonly kind: 'fileUnreadable' };
 
 /** A message for the user. */
 export interface Notice {

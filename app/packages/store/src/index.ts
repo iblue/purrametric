@@ -7,6 +7,7 @@ export type {
   DebugProtocol,
   RequestLogEntry,
   RequestStatus,
+  SafeStorage,
   Transport,
 } from '@purrametric/kernel-client';
 export {

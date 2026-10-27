@@ -452,6 +452,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
+  'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
 
   'requestError.badRequest': 'Der Kernel hat eine Anfrage nicht verstanden (ein Fehler der Anwendung).',
   'requestError.unsupported': 'Das kann der Kernel noch nicht ({code}).',

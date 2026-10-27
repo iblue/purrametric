@@ -24,7 +24,7 @@ import type {
 } from '@purrametric/viewer/api';
 import { render } from '@testing-library/react';
 
-import type { UiEnvironment } from '../commands/command';
+import type { OpenedFile, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { SPEC_NAMES } from '../features/registry';
 import type { Preferences } from '../ui-store';
@@ -315,8 +315,10 @@ export class ViewerDouble implements Viewer {
 /** An environment that confirms everything and records saved files. */
 export class EnvironmentDouble implements UiEnvironment {
   readonly saved: { content: string; fileName: string }[] = [];
-  openFile(): Promise<string | null> {
-    return Promise.resolve('opened file');
+  /** What choosing a file brings. */
+  opened: OpenedFile = { kind: 'read', content: 'opened file' };
+  openFile(): Promise<OpenedFile> {
+    return Promise.resolve(this.opened);
   }
   saveFile(content: string, fileName: string): void {
     this.saved.push({ content, fileName });

@@ -68,7 +68,7 @@ function isHeld(value: unknown): value is Held {
 export function recallView(storage: Preferences | null): ViewMemory | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(storage?.getItem(VIEW_MEMORY_KEY) ?? 'null');
+    parsed = JSON.parse(storage?.read(VIEW_MEMORY_KEY) ?? 'null');
   } catch {
     return null;
   }
@@ -117,18 +117,15 @@ export function currentView(ui: UiState, app: App): ViewMemory {
 }
 
 /**
- * Keeps the view for this tab.
+ * Keeps the view for this tab; a storage that refuses it keeps nothing, and the next start begins with the default
+ * view.
  *
  * # Preconditions
- * None; a storage that throws (e.g. disabled or full) keeps nothing.
+ * None.
  */
 export function keepView(storage: Preferences | null, view: ViewMemory): void {
   const kept: KeptView = { protocol: PROTOCOL_VERSION, view };
-  try {
-    storage?.setItem(VIEW_MEMORY_KEY, JSON.stringify(kept));
-  } catch {
-    // Without a storage the next start begins with the default view.
-  }
+  storage?.write(VIEW_MEMORY_KEY, JSON.stringify(kept));
 }
 
 /**
