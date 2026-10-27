@@ -94,7 +94,7 @@ fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<[Lift; 2],
 fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, z) = (plane.frame().z(), cylinder.frame().z());
     let s = size(pair.region);
-    if n.dot(z).abs() * s <= tol || n.cross(z).length() * s <= tol {
+    if n.is_perpendicular_within(z, s, tol) || n.is_parallel_within(z, s, tol) {
         return Ok(None);
     }
     let Some(ellipse) = ellipse_of(plane, cylinder) else {
@@ -218,7 +218,7 @@ fn plane_cone(
 ) -> Result<Option<Geometry>, Unclosed> {
     let (n, z) = (plane.frame().z(), cone.frame().z());
     let s = size(pair.region);
-    if n.cross(z).length() * s <= tol {
+    if n.is_parallel_within(z, s, tol) {
         return Ok(None);
     }
     let top = apex(cone);
@@ -318,7 +318,7 @@ fn cone_ellipse(top: Vec3, z: Vec3, sin: f64, cos: f64, q: Vec3, m: Vec3, n: Vec
 fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, f) = (plane.frame().z(), torus.frame());
     let s = size(pair.region);
-    if n.dot(f.z()).abs() * s > tol || (f.origin() - plane.frame().origin()).dot(n).abs() > tol {
+    if !n.is_perpendicular_within(f.z(), s, tol) || (f.origin() - plane.frame().origin()).dot(n).abs() > tol {
         return Ok(None);
     }
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
@@ -376,7 +376,7 @@ fn torus_point(torus: &Torus, u: f64, v: f64) -> Vec3 {
 /// Two cones with a common apex, not about a common axis: their common generators.
 fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (zx, zy) = (x.frame().z(), y.frame().z());
-    if apex(x).dist(apex(y)) > tol || zx.cross(zy).length() * size(pair.region) <= tol {
+    if apex(x).dist(apex(y)) > tol || zx.is_parallel_within(zy, size(pair.region), tol) {
         return Ok(None);
     }
     let (_, cx) = sin_cos(x.half_angle());

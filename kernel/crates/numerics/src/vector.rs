@@ -289,6 +289,44 @@ impl Vec3 {
         self - unit * self.dot(unit)
     }
 
+    /// True if the directions `self` and `other` are parallel (or opposite) within the tolerance `tol` over the extent
+    /// `size`: |self × other| · size ≤ tol, the sine of the angle between them times the extent over which the
+    /// deviation shows. The rule of the tolerance model for directions: two directions are the same if what they
+    /// differ by over the size that matters (e.g. the diagonal of a search region or of a face) stays within the
+    /// tolerance, not by an angle alone.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_parallel_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        self.cross(other).length() * size <= tol
+    }
+
+    /// True if the directions `self` and `other` are perpendicular within the tolerance `tol` over the extent `size`:
+    /// |self · other| · size ≤ tol, the sine of the angle by which they miss the right angle times the extent, by the
+    /// same rule as [`Vec3::is_parallel_within`], e.g. a line that lies in a plane with this normal.
+    ///
+    /// # Preconditions
+    /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn is_perpendicular_within(self, other: Vec3, size: f64, tol: f64) -> bool {
+        assert!(
+            self.is_unit() && other.is_unit(),
+            "directions are compared as unit vectors, got {self:?} and {other:?}"
+        );
+        self.dot(other).abs() * size <= tol
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -606,6 +644,37 @@ mod tests {
         assert!(Vec2::new(1.0, -2.0).is_finite() && Vec3::new(1.0, -2.0, 3.0).is_finite());
         assert!(!Vec2::new(f64::INFINITY, 0.0).is_finite() && !Vec2::new(0.0, f64::NAN).is_finite());
         assert!(!Vec3::new(0.0, 0.0, f64::NEG_INFINITY).is_finite() && !Vec3::new(f64::NAN, 0.0, 0.0).is_finite());
+    }
+
+    #[test]
+    fn directions_are_parallel_or_perpendicular_within_a_tolerance_over_a_size() {
+        let tilt = 1e-6;
+        let d = Vec3::new(1.0, tilt, 0.0).normalized().expect("not zero");
+        // Over 1 mm the tilt deviates by about 1e-6 mm, over 100 mm by about 1e-4 mm.
+        assert!(Vec3::X.is_parallel_within(d, 1.0, 2e-6) && !Vec3::X.is_parallel_within(d, 100.0, 2e-6));
+        assert!(
+            Vec3::X.is_parallel_within(-d, 1.0, 2e-6),
+            "opposite directions are parallel"
+        );
+        assert!(Vec3::Y.is_perpendicular_within(d, 1.0, 2e-6) && !Vec3::Y.is_perpendicular_within(d, 100.0, 2e-6));
+        assert!(
+            Vec3::X.is_parallel_within(Vec3::Y, 0.0, 0.0),
+            "over no extent everything is parallel"
+        );
+        assert!(!Vec3::X.is_parallel_within(Vec3::Y, 1.0, 0.5) && Vec3::X.is_perpendicular_within(Vec3::Y, 1.0, 0.0));
+        // The deviation over the size is the sine of the angle times the size.
+        let (size, tol) = (50.0, 1e-3);
+        for angle in [0.0, 1e-6, 1.9e-5, 2.1e-5, 1e-3] {
+            let (sine, cosine) = crate::math::sin_cos(angle);
+            let e = Vec3::new(cosine, sine, 0.0);
+            assert_eq!(Vec3::X.is_parallel_within(e, size, tol), sine * size <= tol, "{angle}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vectors")]
+    fn comparing_directions_that_are_no_units_is_a_bug() {
+        let _ = Vec3::X.is_parallel_within(Vec3::new(2.0, 0.0, 0.0), 1.0, 1e-5);
     }
 
     #[test]

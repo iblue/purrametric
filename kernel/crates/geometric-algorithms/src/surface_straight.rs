@@ -55,11 +55,11 @@ pub(crate) fn parallel(
     }
     let d = direction_of(b).expect("b is a cylinder or an extrusion");
     let size = region.space.diagonal();
-    let along_d = |u: Vec3| u.cross(d).length() * size <= tol;
+    let along_d = |u: Vec3| u.is_parallel_within(d, size, tol);
     match a {
         Surface::Plane(p) => {
             let n = p.frame().z();
-            if n.dot(d).abs() * size <= tol {
+            if n.is_perpendicular_within(d, size, tol) {
                 along_direction(a, b, d, region, tol).map(Some)
             } else if along_d(n) && matches!(b, Surface::Extrusion(_)) {
                 across_plane(p, b, region, tol).map(Some)
@@ -166,9 +166,9 @@ fn moved_profile(e: &ExtrusionSurface, origin: Vec3, region: &SearchRegion, tol:
     let d = e.direction();
     let size = region.space.diagonal();
     let flat = match e.profile() {
-        Curve::Line(l) => l.direction().dot(d).abs() * size <= tol,
-        Curve::Circle(c) => c.frame().z().cross(d).length() * size <= tol,
-        Curve::Ellipse(el) => el.frame().z().cross(d).length() * size <= tol,
+        Curve::Line(l) => l.direction().is_perpendicular_within(d, size, tol),
+        Curve::Circle(c) => c.frame().z().is_parallel_within(d, size, tol),
+        Curve::Ellipse(el) => el.frame().z().is_parallel_within(d, size, tol),
         Curve::Nurbs(n) => {
             let base = n.points()[0];
             n.points().iter().all(|&p| (p - base).dot(d).abs() <= tol)

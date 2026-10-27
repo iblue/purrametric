@@ -89,7 +89,7 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
 /// The common axis of the pair if it has one, see the module.
 fn common_axis(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Axis> {
     let size = region.space.diagonal();
-    let parallel = |d: Vec3, e: Vec3| d.cross(e).length() * size <= tol;
+    let parallel = |d: Vec3, e: Vec3| d.is_parallel_within(e, size, tol);
     let off_axis = |p: Vec3, o: Vec3, z: Vec3| (p - o).perpendicular_to(z).length();
     let fixed = |s: &Surface, other: &Surface| -> Option<Axis> {
         let (o, z, x) = fixed_axis(s)?;
