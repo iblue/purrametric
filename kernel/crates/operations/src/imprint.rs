@@ -467,8 +467,8 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
 /// counterclockwise of the other. Decision: two departures count as tangent when their angle Δθ is within what the
-/// tolerance leaves open, as two directions are equal in the tolerance model if they part by at most the tolerance over
-/// the length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
+/// tolerance leaves open, as two directions are equal in the kernel if they part by at most the tolerance over the
+/// length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
 /// by the tolerance: tangent if |Δθ| · d ≤ tol, i.e. |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution. The
 /// tangent of a fitted curve (an intersection) at its end is good to about 10⁻⁴ only, while its curvature tells the
 /// side clearly. Rejected: comparing at the angular resolution, where that error decides; comparing chords at a fixed

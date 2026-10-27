@@ -92,9 +92,10 @@ pub trait OperationsWorld {
     ///   plus where the lane runs along its curve. So the side face is `Outward` if (lane along its edge) = `up`,
     ///   switched if the swept surface has its normal reversed.
     /// - **Smooth side edges.** If the two edges of the profile at a vertex join tangentially, their side faces join
-    ///   tangentially along the side edge, recorded as `smooth`. Tangential by the rule for directions of the
-    ///   tolerance model: the angle between the tangents of the two edges at the vertex times the length of the
-    ///   shorter one is at most the tolerance of the vertex. A sketch with a tangency solves to the sketch resolution,
+    ///   tangentially along the side edge, recorded as `smooth`. Tangential as every comparison of directions in the
+    ///   kernel decides it, by the distance their angle opens over the length that matters: the angle between the
+    ///   tangents of the two edges at the vertex times the length of the shorter one is at most the tolerance of the
+    ///   vertex. A sketch with a tangency solves to the sketch resolution,
     ///   so the product stays a tenth of the linear resolution however long the pieces are; pieces drawn only nearly
     ///   tangent by hand stay sharp.
     ///

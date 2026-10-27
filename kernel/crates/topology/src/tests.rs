@@ -839,6 +839,91 @@ fn the_check_finds_broken_relations_and_unreachable_objects() {
 }
 
 #[test]
+fn the_check_finds_lanes_of_an_edge_in_the_same_direction_and_the_gap_in_their_loop() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let lane = world
+        .body(body)
+        .faces()
+        .next()
+        .expect("faces")
+        .lanes()
+        .next()
+        .expect("lanes");
+    let (lane, edge, r#loop) = (lane.id(), lane.edge().id(), lane.r#loop().id());
+    // Turn one lane directly in the arena: both lanes of its edge run the same way, and its loop breaks there.
+    let turned = world.lanes.get(lane).direction.reversed();
+    world.lanes.get_mut(lane).direction = turned;
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::SameDirection { edge }), "{errors:?}");
+    assert!(errors.contains(&CheckError::LoopGap { r#loop }), "{errors:?}");
+}
+
+#[test]
+fn the_check_finds_a_vertex_without_edges() {
+    let mut world = World::new();
+    cube(&mut world, 1);
+    let vertex = world.add_vertex(Vec3::new(5.0, 5.0, 5.0), None, None);
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(
+        errors.contains(&CheckError::VertexWithoutEdges { vertex }),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_check_finds_an_edge_between_two_shells() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces");
+    let (face, edge) = (face.id(), face.lanes().next().expect("lanes").edge().id());
+    let second = world.add_shell(body);
+    world.faces.get_mut(face).shell = second;
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(errors.contains(&CheckError::CrossShell { edge }), "{errors:?}");
+}
+
+#[test]
+fn the_check_finds_a_shell_against_the_formula_of_euler_and_poincare() {
+    // A disc bounded by a ring edge added to the shell of the cube: one more face, its boundary a chain of its own,
+    // and no vertex or edge with vertices, so the reduced characteristic rises from 2 to 4.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let shell = world.body(body).outer_shell().expect("a shell").id();
+    let ring = world.add_edge(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        )),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(
+        pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+        1.0,
+    ));
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve,
+    }];
+    world.add_face(shell, plane(), Facing::Outward, name(9), None, vec![LoopSpec { lanes }]);
+    let errors = world.check_topology(CheckScope::Operation);
+    assert!(
+        errors.contains(&CheckError::EulerPoincare {
+            shell,
+            characteristic: 4,
+            doubly_periodic: 0,
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_sheet_with_a_boundary_satisfies_the_formula() {
     let mut world = World::new();
     let body = world.add_body(BodyKind::Sheet, name(1));

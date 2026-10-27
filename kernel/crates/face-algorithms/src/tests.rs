@@ -750,3 +750,68 @@ fn an_outer_shell_points_outwards_and_a_reversed_one_inwards() {
         Containment3::Outside
     );
 }
+
+/// A sheet of one square face in the plane z = 0 from (0, 0) to (1, 1), its normal up (+z).
+fn square_sheet(world: &mut World) -> BodyId {
+    let body = world.add_body(BodyKind::Sheet, name(7));
+    let shell = world.add_shell(body);
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let vertices: Vec<VertexId> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let lanes = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let line = Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")));
+            let edge = world.add_edge(
+                line,
+                0.0,
+                1.0,
+                Some(vertices[i]),
+                Some(vertices[(i + 1) % 4]),
+                None,
+                None,
+            );
+            LaneSpec {
+                edge,
+                direction: Direction::Along,
+                pcurve: world.edge(edge).curve().on_plane(&plane),
+            }
+        })
+        .collect();
+    world.add_face(
+        shell,
+        Surface::Plane(plane),
+        Facing::Outward,
+        name(70),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    body
+}
+
+#[test]
+fn a_point_lies_in_front_of_behind_or_on_a_sheet() {
+    let mut world = World::new();
+    let sheet = square_sheet(&mut world);
+    let index = FaceIndex::new(world.body(sheet));
+    let s = world.body(sheet);
+    for index in [None, Some(&index)] {
+        // In front: the side the normal points to.
+        assert_eq!(s.side(Vec3::new(0.5, 0.5, 1.0), index), Containment3::Outside);
+        assert_eq!(s.side(Vec3::new(0.2, 0.7, -2.0), index), Containment3::Inside);
+        assert!(matches!(
+            s.side(Vec3::new(0.5, 0.5, 0.0), index),
+            Containment3::OnFace(..)
+        ));
+        // Beyond the rim the side of the face it is tried against: a sheet has no box that would bound it.
+        assert_eq!(s.side(Vec3::new(5.0, 5.0, -1.0), index), Containment3::Inside);
+    }
+}
+
+#[test]
+#[should_panic(expected = "only a sheet has sides")]
+fn a_solid_has_no_sides() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    world.body(body).side(Vec3::new(0.5, 0.5, 0.5), None);
+}
