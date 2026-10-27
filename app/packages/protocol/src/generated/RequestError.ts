@@ -17,7 +17,15 @@ code: string, } | { "type": "wrongState",
 /**
  * The code of the state the request needs, e.g. `"SketchOpen"`.
  */
-code: string, } | { "type": "sketch", 
+code: string, } | { "type": "protocolVersion", 
+/**
+ * The kernel's [`crate::PROTOCOL_VERSION`].
+ */
+kernel: number, } | { "type": "refused", 
+/**
+ * Why, with the objects involved.
+ */
+error: ErrorView, } | { "type": "sketch", 
 /**
  * The sketch's error.
  */

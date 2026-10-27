@@ -177,14 +177,14 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
 }
 
 /// The feature named `name` with the parameters `spec`; its references are made in `input`, the state the feature
-/// regenerates on, which is only computed if the parameters have references. A sketch keeps the content of `previous` (applying the spec to an existing sketch feature changes
-/// only where it lies); a new sketch is empty.
+/// regenerates on, which is only computed if the parameters have references. A sketch keeps the content of
+/// `previous` (applying the spec to an existing sketch feature changes only where it lies); a new sketch is empty.
 ///
 /// # Errors
-/// [`Refusal::Unsupported`] for fillets and for extrusions that unite, subtract or intersect
-/// (`Feature.Extrude.Add`, `.Remove`, `.Intersect`), which need the boolean; [`Refusal::BadRequest`] for an
-/// extrusion without regions, a name the session did not give, or one whose object is not in `input`;
-/// [`Refusal::Reference`] for an object that cannot be found again reliably.
+/// [`Refusal::Unsupported`] for fillets (`Feature.Fillet`); [`Refusal::BadRequest`] for an extrusion without regions
+/// or a name the session did not give; [`Refusal::NotInInput`] for an object that is not in `input`;
+/// [`Refusal::Reference`] for an object that cannot be found again reliably; [`Refusal::WrongState`] with
+/// `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
     spec: &FeatureSpec,
     name: pm_naming::Name,
@@ -271,21 +271,16 @@ pub fn build_feature(
     }
 }
 
-/// The code of the refusal of a reference to an object the session knows but the input of the feature does not: one
-/// the feature itself creates (e.g. a vertex of its own preview) or a later feature. A choice of the user, not an
-/// error of the application, so a code of its own instead of a bad request.
-pub const NOT_IN_INPUT: &str = "Reference.NotInInput";
-
 /// The reference to the object named `id` in `input`.
 ///
 /// # Errors
-/// [`Refusal::WrongState`] with [`NOT_IN_INPUT`] if the object is not in the input of the feature;
+/// [`Refusal::NotInInput`] if the object is not in the input of the feature;
 /// [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a number the session never
 /// gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
     Reference::new(input.state()?, name.clone()).map_err(|error| match error {
-        ReferenceError::Lost => Refusal::WrongState(NOT_IN_INPUT),
+        ReferenceError::Lost => Refusal::NotInInput(name.clone()),
         other => Refusal::Reference(other),
     })
 }

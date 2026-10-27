@@ -15,5 +15,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 pm-api = { path = "../api" }
 
+[dev-dependencies]
+pm-protocol = { path = "../protocol" }
+
 [lints]
 workspace = true

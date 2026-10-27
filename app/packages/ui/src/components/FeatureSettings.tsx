@@ -129,11 +129,6 @@ function SketchPage() {
       />
       <Section title="sketch.status" icon="sketch">
         <div className={`pm-note status-${status}`}>{t(`sketch.status.${status}`)}</div>
-        {status === 'over' && (
-          <div className="pm-note">
-            {t('sketch.conflicting', { constraints: sketch.conflicting.map(nameText).join(', ') })}
-          </div>
-        )}
       </Section>
       <Section title={`tool.${tool}`} icon={commandById(`tool.${tool}`).icon}>
         <div className="pm-note">{t(`hint.tool.${tool}`)}</div>

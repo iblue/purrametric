@@ -21,14 +21,14 @@ import type { Inference } from './snap';
 import type { PreviewArc, ToolPreview } from './tools';
 
 /**
- * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, red in conflict, purple
- * taken from the model (it follows the model and is defined by it).
+ * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
+ * model (it follows the model and is defined by it). There is no colour of conflict: the kernel refuses contradicting
+ * constraints, so a sketch never has any.
  */
 export const SKETCH_COLORS = {
   under: '#1d5fd1',
   full: '#111418',
   derived: '#8a3fd1',
-  conflict: '#d1242f',
   hover: '#ff8a00',
   selected: '#00a2ff',
   preview: '#1d5fd1',
@@ -102,7 +102,6 @@ export interface SketchPaint {
 export function paintSketch(overlay: OverlayContext, paint: SketchPaint): ScreenIndex {
   const { context } = overlay;
   const project = (position: SketchPosition) => overlay.project(position, paint.frame);
-  const conflicting = new Set(paint.sketch.conflicting);
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
@@ -195,13 +194,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         dimension,
         text: paint.labels.dimension(constraint.constraint),
         label,
-        color: conflicting.has(constraint.name)
-          ? DIMENSION_COLORS.conflict
-          : hovered
-            ? DIMENSION_COLORS.hover
-            : selected
-              ? DIMENSION_COLORS.selected
-              : DIMENSION_COLORS.normal,
+        color: hovered ? DIMENSION_COLORS.hover : selected ? DIMENSION_COLORS.selected : DIMENSION_COLORS.normal,
         selected,
         outlined: hovered || selected,
         opposite: constraint.constraint.type === 'angle',
@@ -218,9 +211,8 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     if (text === null || !at) {
       continue;
     }
-    const color = conflicting.has(constraint.name)
-      ? SKETCH_COLORS.conflict
-      : paint.selection.has(constraint.name) || constraint.name === paint.hover
+    const color =
+      paint.selection.has(constraint.name) || constraint.name === paint.hover
         ? SKETCH_COLORS.selected
         : SKETCH_COLORS.label;
     labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color) });

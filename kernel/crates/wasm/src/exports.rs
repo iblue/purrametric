@@ -1,5 +1,5 @@
-//! The exports and the import of the module. The only unsafe code of the kernel lives here, in two kinds, each
-//! allowed where it occurs:
+//! The exports and the import of the module. The unsafe code of the WebAssembly kernel lives here, in two kinds, each
+//! allowed where it occurs (the native debug server has its own, for the debugger):
 //!
 //! - `#[unsafe(no_mangle)]` on the exports: the host finds them by their plain names, and an unmangled name could
 //!   clash with another symbol of the same name; the names carry the prefix `pm_` and are unique in the module.

@@ -20,11 +20,11 @@ use pm_features::{
     ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
-use pm_naming::Name;
+use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{BooleanError, ProfileError, SweepError};
-use pm_protocol::ErrorView;
 use pm_protocol::error::RequestError;
+use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::SketchError;
 
 use crate::names::NameTable;
@@ -364,7 +364,7 @@ impl Coded for BugPayload {
 
 /// `Internal` and the kind of a bug, with the objects it names: the code of a bug, as a report or as caught.
 fn describe_bug(kind: BugKind, objects: &[Name], data: &mut ErrorData) {
-    data.segment("Internal").segment(bug_kind(kind)).objects(objects);
+    data.segment("Internal").segment(kind.name()).objects(objects);
 }
 
 impl Coded for ReorderError {
@@ -375,20 +375,6 @@ impl Coded for ReorderError {
                 data.segment("DependsOn").objects([feature]);
             }
         }
-    }
-}
-
-/// The identifier of a kind of bug.
-fn bug_kind(kind: BugKind) -> &'static str {
-    match kind {
-        BugKind::InvalidId => "InvalidId",
-        BugKind::LocalInvariant => "LocalInvariant",
-        BugKind::Check => "Check",
-        BugKind::Unnamed => "Unnamed",
-        BugKind::DuplicateName => "DuplicateName",
-        BugKind::ImpossibleFailure => "ImpossibleFailure",
-        BugKind::Inconsistent => "Inconsistent",
-        BugKind::Unspecified => "Unspecified",
     }
 }
 
@@ -404,21 +390,33 @@ pub enum Refusal {
     WrongState(&'static str),
     /// A sketch operation failed.
     Sketch(SketchError),
-    /// A feature cannot move. The protocol has no request error with data for a failed edit yet, so it goes as a
-    /// wrong state with the code of the error (`Reorder.DependsOn`); the object it names is lost on the way.
+    /// The handshake names another protocol version than the kernel's.
+    ProtocolVersion,
+    /// A feature cannot move.
     Reorder(ReorderError),
-    /// A reference of a new parameter cannot be made: the object cannot be found again reliably. Goes as a wrong
-    /// state with the code `Reference.<variant>`, for the reason given at [`Refusal::Reorder`].
+    /// A reference of a new parameter cannot be made: the object cannot be found again reliably. Its code is
+    /// `Reference.<variant>`.
     Reference(ReferenceError),
-    /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline.
-    /// Goes as a wrong state with the code `Parameter.<variant>`, for the reason given at [`Refusal::Reorder`].
+    /// A reference of a new parameter names an object the session knows but the input of the feature does not: one
+    /// the feature itself creates (e.g. a vertex of its own preview) or a later feature. A choice of the user, not an
+    /// error of the application, so not a bad request. Its code is `Reference.NotInInput`, with the object.
+    NotInInput(Name),
+    /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline. Its code
+    /// is `Parameter.<variant>`, as the feature would report it.
     Parameter(ParameterError),
 }
 
-/// The wire form of a refusal.
+/// Names from a message or a file that do not form a name are a request that does not decode.
+impl From<NameError> for Refusal {
+    fn from(error: NameError) -> Refusal {
+        Refusal::BadRequest(error.to_string())
+    }
+}
+
+/// The wire form of a refusal: the errors of the model as [`RequestError::Refused`] with their objects.
 ///
 /// # Cost
-/// That of [`error_view`] for a sketch error, O(1) otherwise.
+/// That of [`error_view`] for an error of the model, O(1) otherwise.
 pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
     match refusal {
         Refusal::BadRequest(detail) => RequestError::BadRequest { detail: detail.clone() },
@@ -427,19 +425,22 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Sketch(error) => RequestError::Sketch {
             error: error_view(error, names),
         },
-        Refusal::Reorder(error) => RequestError::WrongState { code: code_of(error) },
-        Refusal::Reference(error) => RequestError::WrongState {
-            code: code_of(&MadeReference(error)),
+        Refusal::ProtocolVersion => RequestError::ProtocolVersion {
+            kernel: PROTOCOL_VERSION,
         },
-        Refusal::Parameter(error) => RequestError::WrongState {
-            code: code_of(&FeatureError::Parameter(error.clone())),
+        Refusal::Reorder(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+        Refusal::Reference(error) => RequestError::Refused {
+            error: error_view(&MadeReference(error), names),
+        },
+        Refusal::NotInInput(object) => RequestError::Refused {
+            error: error_view(&NotInInput(object), names),
+        },
+        Refusal::Parameter(error) => RequestError::Refused {
+            error: error_view(&FeatureError::Parameter(error.clone()), names),
         },
     }
-}
-
-/// The code of an error, without its data.
-fn code_of(error: &impl Coded) -> String {
-    ErrorData::of(error).segments.join(".")
 }
 
 /// A reference that could not be made: `Reference.<variant>`.
@@ -449,6 +450,15 @@ impl Coded for MadeReference<'_> {
     fn describe(&self, data: &mut ErrorData) {
         data.segment("Reference");
         self.0.describe(data);
+    }
+}
+
+/// An object that is not in the input of the feature that refers to it: `Reference.NotInInput` with the object.
+struct NotInInput<'a>(&'a Name);
+
+impl Coded for NotInInput<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Reference").segment("NotInInput").objects([self.0]);
     }
 }
 
@@ -572,16 +582,37 @@ mod tests {
                 code: "Feature.Fillet".to_string()
             }
         );
+        let RequestError::Refused { error } =
+            request_error(&Refusal::Reorder(ReorderError::DependsOn(face())), &mut names)
+        else {
+            panic!("a refused change of the model")
+        };
+        assert_eq!(error.code, "Reorder.DependsOn");
+        assert_eq!(error.objects, vec![names.id(&face())], "the feature it depends on");
+        let RequestError::Refused { error } =
+            request_error(&Refusal::Reference(ReferenceError::NotSingle(vec![face()])), &mut names)
+        else {
+            panic!("a refused change of the model")
+        };
+        assert_eq!(error.code, "Reference.NotSingle");
+        assert_eq!(error.objects, vec![names.id(&face())]);
+        assert!(error.numbers.is_empty(), "a reference being made has no index");
+        let RequestError::Refused { error } = request_error(&Refusal::NotInInput(face()), &mut names) else {
+            panic!("a refused change of the model")
+        };
+        assert_eq!(error.code, "Reference.NotInInput");
+        assert_eq!(error.objects, vec![names.id(&face())]);
+        let RequestError::Refused { error } = request_error(
+            &Refusal::Parameter(ParameterError::NotPlanarFace { face: face() }),
+            &mut names,
+        ) else {
+            panic!("a refused change of the model")
+        };
+        assert_eq!(error.code, "Parameter.NotPlanarFace");
         assert_eq!(
-            request_error(&Refusal::Reorder(ReorderError::DependsOn(face())), &mut names),
-            RequestError::WrongState {
-                code: "Reorder.DependsOn".to_string()
-            }
-        );
-        assert_eq!(
-            request_error(&Refusal::Reference(ReferenceError::Ambiguous), &mut names),
-            RequestError::WrongState {
-                code: "Reference.Ambiguous".to_string()
+            request_error(&Refusal::ProtocolVersion, &mut names),
+            RequestError::ProtocolVersion {
+                kernel: PROTOCOL_VERSION
             }
         );
         let RequestError::Sketch { error } =

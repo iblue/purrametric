@@ -133,6 +133,31 @@ impl EnvelopeWriter {
     }
 }
 
+/// An envelope split into its parts: the reverse of [`EnvelopeWriter::finish`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvelopeParts<'a> {
+    /// The header, UTF-8 JSON.
+    pub header: &'a [u8],
+    /// The buffers, back to back; the offsets of the header count from the first byte of this slice.
+    pub buffers: &'a [u8],
+}
+
+/// The parts of `envelope`: its header and its buffers. For a reader of replies in Rust, e.g. the tests of a transport;
+/// the UI reads envelopes with its own reader.
+///
+/// # Errors
+/// None if the envelope is shorter than the length it starts with or than the header that length announces.
+///
+/// # Cost
+/// O(1), no copy.
+pub fn split_envelope(envelope: &[u8]) -> Option<EnvelopeParts<'_>> {
+    let length: [u8; HEADER_LENGTH_SIZE] = envelope.get(..HEADER_LENGTH_SIZE)?.try_into().ok()?;
+    let end = HEADER_LENGTH_SIZE.checked_add(usize::try_from(u32::from_le_bytes(length)).ok()?)?;
+    let header = envelope.get(HEADER_LENGTH_SIZE..end)?;
+    let buffers = envelope.get(padded(end).min(envelope.len())..)?;
+    Some(EnvelopeParts { header, buffers })
+}
+
 /// `n` rounded up to a multiple of [`BUFFER_ALIGNMENT`].
 fn padded(n: usize) -> usize {
     n.div_ceil(BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT
@@ -156,10 +181,9 @@ mod tests {
         b: U32Buffer,
     }
 
-    fn header_of(envelope: &[u8]) -> (serde_json::Value, usize) {
-        let n = u32::from_le_bytes(envelope[..HEADER_LENGTH_SIZE].try_into().unwrap()) as usize;
-        let json = serde_json::from_slice(&envelope[HEADER_LENGTH_SIZE..HEADER_LENGTH_SIZE + n]).unwrap();
-        (json, padded(HEADER_LENGTH_SIZE + n))
+    fn header_of(envelope: &[u8]) -> (serde_json::Value, &[u8]) {
+        let parts = split_envelope(envelope).expect("an envelope");
+        (serde_json::from_slice(parts.header).expect("JSON"), parts.buffers)
     }
 
     #[test]
@@ -168,20 +192,19 @@ mod tests {
         let a = writer.push_f32(&[1.0, 2.0, 3.0]);
         let b = writer.push_u32(&[7, 8]);
         let envelope = writer.finish(&Header { a, b });
-        let (header, base) = header_of(&envelope);
+        let (header, buffers) = header_of(&envelope);
 
-        assert_eq!(base % BUFFER_ALIGNMENT, 0);
+        assert_eq!((envelope.len() - buffers.len()) % BUFFER_ALIGNMENT, 0);
         assert_eq!(header["a"]["$buffer"], "f32");
         assert_eq!(header["a"]["offset"], 0);
         assert_eq!(header["a"]["len"], 3);
         let b_offset = header["b"]["offset"].as_u64().unwrap() as usize;
         assert_eq!(b_offset % BUFFER_ALIGNMENT, 0);
         assert_eq!(header["b"]["$buffer"], "u32");
-        let at = base + b_offset;
-        assert_eq!(u32::from_le_bytes(envelope[at..at + 4].try_into().unwrap()), 7);
-        assert_eq!(u32::from_le_bytes(envelope[at + 4..at + 8].try_into().unwrap()), 8);
-        let first = f32::from_le_bytes(envelope[base..base + 4].try_into().unwrap());
-        assert_eq!(first, 1.0);
+        let element = |at: usize| -> [u8; 4] { buffers[at..at + 4].try_into().unwrap() };
+        assert_eq!(u32::from_le_bytes(element(b_offset)), 7);
+        assert_eq!(u32::from_le_bytes(element(b_offset + 4)), 8);
+        assert_eq!(f32::from_le_bytes(element(0)), 1.0);
     }
 
     #[test]
@@ -190,9 +213,23 @@ mod tests {
         let a = writer.push_f32(&[]);
         let b = writer.push_u32(&[]);
         let envelope = writer.finish(&Header { a, b });
-        let (header, base) = header_of(&envelope);
+        let (header, buffers) = header_of(&envelope);
         assert_eq!(header["a"]["len"], 0);
         assert_eq!(header["b"]["len"], 0);
-        assert_eq!(envelope.len(), base);
+        assert!(buffers.is_empty());
+    }
+
+    #[test]
+    fn an_envelope_shorter_than_it_announces_does_not_split() {
+        let envelope = EnvelopeWriter::new().finish(&"header");
+        let header_end = HEADER_LENGTH_SIZE + "\"header\"".len();
+        assert_eq!(split_envelope(&envelope).map(|p| p.header), Some(&b"\"header\""[..]));
+        assert_eq!(
+            split_envelope(&envelope[..header_end]).map(|p| p.buffers.len()),
+            Some(0)
+        );
+        assert_eq!(split_envelope(&envelope[..header_end - 1]), None);
+        assert_eq!(split_envelope(&envelope[..HEADER_LENGTH_SIZE - 1]), None);
+        assert_eq!(split_envelope(&[]), None);
     }
 }

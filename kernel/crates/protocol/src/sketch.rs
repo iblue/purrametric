@@ -439,8 +439,6 @@ pub struct SketchView {
     /// The names the last request created, per operation of its batch and in the order of creation within each
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
-    /// The constraints that contradict each other, if the last structural operation found any.
-    pub conflicting: Vec<NameId>,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,
     /// Whether the open sketch has a state to go back to.
@@ -579,8 +577,8 @@ pub enum DimensionGeometryView {
     },
 }
 
-/// A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the value
-/// it measures now, so that adding it changes no geometry, and where it lies.
+/// A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the
+/// value it measures now, so that adding it changes no geometry, and where it lies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

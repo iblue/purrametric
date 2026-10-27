@@ -560,7 +560,7 @@ struct BugFileJson {
     version: u32,
     kernel: String,
     feature: usize,
-    kind: String,
+    kind: &'static str,
     module: Option<&'static str>,
     objects: Vec<String>,
     detail: String,
@@ -594,7 +594,7 @@ pub fn write_bug(file: &BugFile) -> String {
         version: FILE_VERSION,
         kernel: file.version.clone(),
         feature: file.feature,
-        kind: format!("{:?}", file.payload.kind),
+        kind: file.payload.kind.name(),
         module: file.payload.module.map(|m| m.name()),
         objects: file.payload.objects.iter().map(Name::to_text).collect(),
         detail: file.payload.detail.clone(),
@@ -1150,29 +1150,9 @@ impl NameReader<'_> {
             NodeFile::Created { creator, role, sources } => {
                 Name::created(self.at(*creator)?, token(*role)?, self.all(sources)?)
             }
-            NodeFile::Edge { faces } => {
-                if !(1..=2).contains(&faces.len()) {
-                    return Err(bad(format!("an edge between {} faces", faces.len())));
-                }
-                Name::edge(self.all(faces)?)
-            }
-            NodeFile::Vertex { around } => {
-                if around.is_empty() {
-                    return Err(bad("a vertex with nothing around it".to_string()));
-                }
-                Name::vertex(self.all(around)?)
-            }
-            NodeFile::Merged { parts } => {
-                let mut parts = self.all(parts)?;
-                parts.sort();
-                parts.dedup();
-                if parts.len() < 2 || parts.iter().any(|p| matches!(p.body(), NameBody::Merged { .. })) {
-                    return Err(bad(
-                        "a merged name of fewer than two distinct unmerged parts".to_string()
-                    ));
-                }
-                Name::merged(parts)
-            }
+            NodeFile::Edge { faces } => Name::try_edge(self.all(faces)?)?,
+            NodeFile::Vertex { around } => Name::try_vertex(self.all(around)?)?,
+            NodeFile::Merged { parts } => Name::try_merged(self.all(parts)?)?,
             NodeFile::Linked { base, link } => Name::linked(
                 self.at(*base)?,
                 Link {
@@ -1443,19 +1423,17 @@ impl NameReader<'_> {
                 if d.sources.is_empty() {
                     return Err(bad("a derivation without sources".to_string()));
                 }
+                let kind = match d.kind {
+                    DerivationKindFile::Convert => DerivationKind::Convert,
+                    DerivationKindFile::Offset { distance } => {
+                        DerivationKind::offset(distance).ok_or_else(|| bad(format!("an offset by {distance}")))?
+                    }
+                    DerivationKindFile::Intersection => DerivationKind::Intersection,
+                    DerivationKindFile::Silhouette => DerivationKind::Silhouette,
+                };
                 Ok(ContentDerivation {
                     name: unique(self.at(d.name)?)?,
-                    kind: match d.kind {
-                        DerivationKindFile::Convert => DerivationKind::Convert,
-                        DerivationKindFile::Offset { distance } => {
-                            if !distance.is_finite() || distance == 0.0 {
-                                return Err(bad(format!("an offset by {distance}")));
-                            }
-                            DerivationKind::Offset { distance }
-                        }
-                        DerivationKindFile::Intersection => DerivationKind::Intersection,
-                        DerivationKindFile::Silhouette => DerivationKind::Silhouette,
-                    },
+                    kind,
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
                 })

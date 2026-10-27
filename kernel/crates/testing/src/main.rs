@@ -15,16 +15,18 @@
 //! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
-//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what failed and what changed; with
-//! `--json` it writes the report as JSON instead, for the development server of the UI. It ends with status 1 if a
-//! test failed. Without `--parts` the tests are those of the repository.
+//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what
+//! failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
+//! are those of the repository.
 //!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
-//! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts, or at most `--limit` of them spread
-//! evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all, which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the files of their chunks
-//! in `--out` (by default the library of the repository) and writes and prints the report. The worker is the hidden
-//! command `library worker`.
+//! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts,
+//! or at most `--limit` of them spread evenly (by default [`library_run::DEFAULT_LIMIT`]), or with `--unlimited` all,
+//! which takes very long; in `--jobs` worker processes (by default one per processor), merges the results into the
+//! files of their chunks in `--out` (by default the library of the repository) and writes and prints the report. The
+//! worker is the hidden command `library worker`.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -34,6 +36,11 @@ use pm_protocol::testing::{PartTestReport, Verdict};
 use pm_testing::{Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner, repository_library, repository_parts};
 
 mod library_run;
+
+/// The exit status of a command that could not run: a wrong command line, or tests, a part or archives that cannot be
+/// read. Two, as tools such as `grep` and `diff` use it for trouble, so that a script tells it from the status 1 of a
+/// run in which a test or a part failed.
+const NOT_RUN: u8 = 2;
 
 /// What the command line asks for.
 enum Command {
@@ -201,7 +208,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");
-                ExitCode::from(2)
+                ExitCode::from(NOT_RUN)
             }
         };
     }
@@ -209,18 +216,18 @@ fn main() -> ExitCode {
         Ok(options) => options,
         Err(message) => {
             eprintln!("{message}");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
     };
     if let Command::New = options.command {
         let [name] = options.filters.as_slice() else {
             eprintln!("new needs the name of the test");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         };
         let mut content = String::new();
         if let Err(error) = std::io::stdin().read_to_string(&mut content) {
             eprintln!("cannot read the part from standard input: {error}");
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
         return match TestRunner::new(options.parts.clone()).create(name, &options.description, &content) {
             Ok(result) => {
@@ -237,7 +244,7 @@ fn main() -> ExitCode {
         Ok(tests) => tests,
         Err(error) => {
             eprintln!("cannot read the tests in {}: {error:?}", options.parts.display());
-            return ExitCode::from(2);
+            return ExitCode::from(NOT_RUN);
         }
     };
     if let Command::List = options.command {

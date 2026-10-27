@@ -4,8 +4,8 @@ import type { DimensionView } from "./DimensionView";
 import type { NameId } from "./NameId";
 
 /**
- * A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the value
- * it measures now, so that adding it changes no geometry, and where it lies.
+ * A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the
+ * value it measures now, so that adding it changes no geometry, and where it lies.
  */
 export type DimensionCandidate = { 
 /**

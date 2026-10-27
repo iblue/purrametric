@@ -64,7 +64,7 @@ impl Kernel {
     /// A kernel with a new session.
     pub fn new() -> Kernel {
         Kernel {
-            session: Session::new(SessionConfig::untraced(Arc::new(Uncaught::default()))),
+            session: Session::new(SessionConfig::new(Arc::new(Uncaught::default()))),
             request: Vec::new(),
             reply: Vec::new(),
         }
@@ -116,9 +116,14 @@ impl Kernel {
 
 #[cfg(test)]
 mod tests {
+    use pm_protocol::PROTOCOL_VERSION;
+
     use super::*;
 
-    const HELLO: &[u8] = br#"{"id":1,"body":{"type":"hello","version":2}}"#;
+    /// The handshake of a UI of this protocol version.
+    fn hello() -> Vec<u8> {
+        format!(r#"{{"id":1,"body":{{"type":"hello","version":{PROTOCOL_VERSION}}}}}"#).into_bytes()
+    }
 
     fn send(kernel: &mut Kernel, request: &[u8]) -> serde_header::Header {
         let address = kernel.alloc(request.len()) as usize;
@@ -128,21 +133,21 @@ mod tests {
         serde_header::read(kernel.reply_bytes())
     }
 
-    /// Reads the JSON header of an envelope without the protocol crate's types: what the host sees.
+    /// Reads the JSON header of an envelope as text, without the protocol crate's types: what the host sees.
     mod serde_header {
         /// The text of the header.
         pub struct Header(pub String);
 
         pub fn read(envelope: &[u8]) -> Header {
-            let n = u32::from_le_bytes(envelope[..4].try_into().expect("a length")) as usize;
-            Header(String::from_utf8(envelope[4..4 + n].to_vec()).expect("UTF-8"))
+            let parts = pm_protocol::split_envelope(envelope).expect("an envelope");
+            Header(String::from_utf8(parts.header.to_vec()).expect("UTF-8"))
         }
     }
 
     #[test]
     fn a_request_written_into_the_buffer_is_answered() {
         let mut kernel = Kernel::new();
-        let header = send(&mut kernel, HELLO);
+        let header = send(&mut kernel, &hello());
         assert!(header.0.contains(r#""type":"hello""#), "{}", header.0);
         assert!(header.0.contains(pm_api::KERNEL_VERSION));
         let header = send(&mut kernel, br#"{"id":2,"body":{"type":"newPart"}}"#);
@@ -154,14 +159,15 @@ mod tests {
     #[should_panic(expected = "a request lies in the buffer pm_alloc handed out")]
     fn a_request_elsewhere_is_a_bug_of_the_host() {
         let mut kernel = Kernel::new();
-        let address = kernel.alloc(HELLO.len()) as usize;
-        kernel.request(address + 1, HELLO.len());
+        let hello = hello();
+        let address = kernel.alloc(hello.len()) as usize;
+        kernel.request(address + 1, hello.len());
     }
 
     #[test]
     fn a_new_buffer_drops_the_reply() {
         let mut kernel = Kernel::new();
-        send(&mut kernel, HELLO);
+        send(&mut kernel, &hello());
         kernel.alloc(1);
         assert!(kernel.reply_bytes().is_empty());
     }

@@ -73,6 +73,16 @@ describe('KernelClient', () => {
     expect((await client.request({ type: 'undo' })).kind).toBe('unavailable');
   });
 
+  it('refuses every request after a kernel refused the handshake for another version', async () => {
+    const { client, events } = setup(() => ({
+      kind: 'failed',
+      error: { type: 'protocolVersion', kernel: PROTOCOL_VERSION + 1 },
+    }));
+    expect((await client.connect()).kind).toBe('unavailable');
+    expect(events).toContainEqual({ type: 'incompatible', kernelVersion: PROTOCOL_VERSION + 1 });
+    expect((await client.request({ type: 'undo' })).kind).toBe('unavailable');
+  });
+
   it('sends one request at a time, in order', async () => {
     const { client, transport } = setup((request) =>
       request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),

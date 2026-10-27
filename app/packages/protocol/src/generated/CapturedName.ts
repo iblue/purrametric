@@ -10,6 +10,7 @@ export type CapturedName = {
  */
 id: NameId, 
 /**
- * Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`.
+ * Its text as the logs of the kernel write it, e.g. `Extrude 1 · End(…)`; none for a number the session never
+ * gave, which the capture keeps because it reports what it was asked about.
  */
-text: string, };
+text: string | null, };

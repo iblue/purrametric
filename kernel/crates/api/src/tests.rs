@@ -2,7 +2,6 @@
 //! its region, a new length with a preview, undo and redo, saving and opening, refused requests and a caught bug.
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
@@ -16,7 +15,7 @@ use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, 
 use pm_protocol::sketch::{ConstraintSpec, EntitySpec, SketchOp, SketchRef, SketchView};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 
-use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceConfig, TraceLevel, TraceRecord, TraceSink};
+use crate::{BugFile, BugId, BugSink, Session, SessionConfig};
 
 /// Counts the reproduction files.
 #[derive(Default)]
@@ -27,16 +26,6 @@ impl BugSink for Count {
         BugId {
             number: self.0.fetch_add(1, Ordering::Relaxed) + 1,
         }
-    }
-}
-
-/// Collects the names of the recorded features.
-#[derive(Default)]
-struct Records(Vec<String>);
-
-impl TraceSink for Records {
-    fn write(&mut self, record: TraceRecord) {
-        self.0.push(record.feature);
     }
 }
 
@@ -53,7 +42,6 @@ impl Ui {
         let session = Session::new(SessionConfig {
             sink: Arc::new(Count::default()),
             build: "test".to_string(),
-            trace: None,
         });
         Ui {
             session,
@@ -132,8 +120,7 @@ impl Ui {
 
 /// The reply and the header of an envelope.
 fn decode(envelope: &[u8]) -> (Reply, serde_json::Value) {
-    let n = u32::from_le_bytes(envelope[..4].try_into().expect("a length")) as usize;
-    let header = &envelope[4..4 + n];
+    let header = pm_protocol::split_envelope(envelope).expect("an envelope").header;
     (
         serde_json::from_slice(header).expect("a reply"),
         serde_json::from_slice(header).expect("JSON"),
@@ -280,6 +267,19 @@ fn the_handshake_tells_the_version_and_the_base_planes() {
 }
 
 #[test]
+fn the_handshake_of_another_protocol_version_is_refused() {
+    let mut ui = Ui::new();
+    for version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        assert_eq!(
+            ui.refused(RequestBody::Hello { version }),
+            RequestError::ProtocolVersion {
+                kernel: PROTOCOL_VERSION
+            }
+        );
+    }
+}
+
+#[test]
 fn a_rectangle_extrudes_into_a_block_of_six_faces() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
@@ -405,6 +405,45 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
     assert_eq!(views[0].faces.len(), 6);
     let (redone, _) = part(ui.send(RequestBody::Redo));
     assert_eq!(redone.features[1].spec, blind(vec![region], 20.0));
+}
+
+#[test]
+fn a_feature_cannot_move_before_one_it_depends_on_and_the_refusal_names_it() {
+    let mut ui = Ui::new();
+    let (_, extrude, _) = block(&mut ui, 10.0);
+    let (before, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch = before.features[0].name;
+    // The extrusion before the sketch it extrudes, the sketch behind the extrusion: either names the other feature.
+    for (feature, to, other) in [(extrude, 0, sketch), (sketch, 1, extrude)] {
+        let error = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Move { feature, to },
+        });
+        let RequestError::Refused { error } = &error else {
+            panic!("a refused move, got {error:?}")
+        };
+        assert_eq!(error.code, "Reorder.DependsOn");
+        assert_eq!(error.objects, [other]);
+    }
+    let (after, _) = part(ui.send(RequestBody::EndPreview));
+    assert_eq!(after, before, "the part is unchanged");
+}
+
+#[test]
+fn a_removed_feature_leaves_the_part_and_its_body_the_view_and_undo_brings_both_back() {
+    let mut ui = Ui::new();
+    let (_, extrude, views) = block(&mut ui, 10.0);
+    let faces = views[0].bodies[0].faces.clone();
+    let (removed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: extrude },
+    }));
+    assert_eq!(removed.features.len(), 1);
+    assert_ne!(removed.features[0].name, extrude);
+    assert!(views[0].bodies.is_empty());
+    assert_eq!(views[0].removed_faces.len(), faces.len());
+    let (undone, views) = part(ui.send(RequestBody::Undo));
+    assert_eq!(undone.features.len(), 2);
+    assert_eq!(undone.features[1].name, extrude);
+    assert_eq!(views[0].bodies[0].faces, faces);
 }
 
 #[test]
@@ -765,32 +804,9 @@ fn a_transport_without_the_session_answers_session_lost() {
 }
 
 #[test]
-fn an_untraced_session_reports_the_build_of_the_kernel() {
-    let config = SessionConfig::untraced(Arc::new(Count::default()));
+fn a_configuration_reports_the_build_of_the_kernel() {
+    let config = SessionConfig::new(Arc::new(Count::default()));
     assert_eq!(config.build, crate::KERNEL_VERSION);
-    assert!(config.trace.is_none());
-}
-
-#[test]
-fn a_trace_records_every_feature() {
-    let records = Arc::new(Mutex::new(Records::default()));
-    let session = Session::new(SessionConfig {
-        sink: Arc::new(Count::default()),
-        build: "test".to_string(),
-        trace: Some(TraceConfig {
-            level: TraceLevel::Spans,
-            sink: records.clone(),
-            clock: crate::monotonic_clock,
-        }),
-    });
-    let mut ui = Ui {
-        session,
-        next: 1,
-        nodes: Vec::new(),
-    };
-    block(&mut ui, 10.0);
-    let recorded = records.lock().expect("not poisoned").0.clone();
-    assert!(recorded.contains(&"Extrude 1".to_string()), "{recorded:?}");
 }
 
 #[test]
@@ -991,6 +1007,10 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     let json: serde_json::Value = serde_json::from_str(&crate::file::write_bug(&file)).expect("JSON");
     assert_eq!(json["format"], crate::file::BUG_FORMAT);
     assert_eq!(json["detail"], "index out of bounds");
+    assert_eq!(
+        json["kind"], "Unspecified",
+        "the identifier of the kind, as the format has always written it"
+    );
     assert_eq!(json["part"]["rollback"], 1);
     let part = crate::file::read_part(&json["part"].to_string()).expect("the part of a bug file opens");
     assert_eq!(part.features.len(), 2);
@@ -1132,12 +1152,11 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
         spec: two_sides(region, vertex),
     };
     let error = ui.refused(RequestBody::Preview { edit: edit.clone() });
-    assert_eq!(
-        error,
-        RequestError::WrongState {
-            code: "Reference.NotInInput".to_string()
-        }
-    );
+    let RequestError::Refused { error: view } = &error else {
+        panic!("a refused choice, got {error:?}")
+    };
+    assert_eq!(view.code, "Reference.NotInInput");
+    assert_eq!(view.objects, [vertex], "the chosen object");
     let ReplyBody::BugCapture {
         part,
         attempted,
@@ -1159,8 +1178,9 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
     assert_eq!(refused, Some(error));
     let ids: Vec<NameId> = names.iter().map(|n| n.id).collect();
     assert_eq!(ids, [extrude, region, vertex]);
-    assert!(names[0].text.starts_with("Extrude 1"));
-    assert!(names[2].text.starts_with("Vertex("), "{}", names[2].text);
+    let text = |i: usize| names[i].text.as_deref().expect("a name of the session");
+    assert!(text(0).starts_with("Extrude 1"));
+    assert!(text(2).starts_with("Vertex("), "{}", text(2));
 }
 
 #[test]
@@ -1193,9 +1213,9 @@ fn a_bug_capture_tells_what_the_kernel_knows_about_the_marked_objects() {
     );
     assert!(field(1, "surface").is_some_and(|s| s.starts_with("plane")));
     assert!(field(2, "point").is_some());
-    assert!(objects[0].name.text.starts_with("Edge("));
+    assert!(objects[0].name.text.as_deref().is_some_and(|t| t.starts_with("Edge(")));
     assert!(
-        objects[3].fields.is_empty(),
+        objects[3].fields.is_empty() && objects[3].name.text.is_none(),
         "nothing is known about a name the session never gave"
     );
 }

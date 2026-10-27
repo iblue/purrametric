@@ -1,7 +1,7 @@
 // The texts of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
 // by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the names of the objects in order,
 // `{objects}` all of them, `{n0}`, `{n1}`, … the numbers.
-import type { NameId, Revived, ErrorView, RequestError } from '@purrametric/protocol';
+import { PROTOCOL_VERSION, type NameId, type Revived, type ErrorView, type RequestError } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
 import { isMessageKey, type Locale, type MessageParams, translate } from './i18n';
@@ -52,14 +52,14 @@ export function requestErrorText(locale: Locale, error: Revived<RequestError>, n
         ? translate(locale, key)
         : translate(locale, 'requestError.unsupported', { code: error.code });
     }
-    case 'wrongState': {
-      // A refusal of a choice of the user carries the code of an error of the kernel (e.g. `Reference.NotInInput`),
-      // which has its text among the errors.
-      const key = `error.${error.code}`;
-      return isMessageKey(key)
-        ? translate(locale, key)
-        : translate(locale, 'requestError.wrongState', { code: error.code });
-    }
+    case 'wrongState':
+      return translate(locale, 'requestError.wrongState', { code: error.code });
+    case 'protocolVersion':
+      return translate(locale, 'connection.incompatible', {
+        kernel: String(error.kernel),
+        ui: String(PROTOCOL_VERSION),
+      });
+    case 'refused':
     case 'sketch':
       return errorText(locale, error.error, nameOf);
     case 'sessionLost':

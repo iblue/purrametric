@@ -421,8 +421,10 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         }
         {
             var Q0;
-            {var subQ2=sQuery(id+"F0.wireOp",EDGE,"E0.top");Q0=makeQuery(id+"F0.imprint","IMPRINT",FACE,{"disambiguationData":[TD([[makeQuery(id+"F0.imprint","IMPRINT",EDGE,{"derivedFrom":subQ2}),-1.0]])]});}
-            extrude(context, id + "F1", {"entities" : qUnion([Q0]), "operationType" : NewBodyOperationType.REMOVE, "depth" : -25 * mm});
+            {var subQ2=sQuery(id+"F0.wireOp",EDGE,"E0.top");Q0=makeQuery(id+"F0.imprint","IMPRINT",FACE,
+                {"disambiguationData":[TD([[makeQuery(id+"F0.imprint","IMPRINT",EDGE,{"derivedFrom":subQ2}),-1.0]])]});}
+            extrude(context, id + "F1",
+                {"entities" : qUnion([Q0]), "operationType" : NewBodyOperationType.REMOVE, "depth" : -25 * mm});
         }
     });
 "#;
@@ -472,9 +474,11 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         let Expr::List(queries) = &union[0] else {
             panic!("a list");
         };
-        assert!(
-            matches!(&queries[0], Expr::Call(f, args) if f == "makeQuery" && args[0].feature_id() == Some(("F0", "imprint")))
-        );
+        let Expr::Call(function, args) = &queries[0] else {
+            panic!("a call");
+        };
+        assert_eq!(function, "makeQuery");
+        assert_eq!(args[0].feature_id(), Some(("F0", "imprint")));
     }
 
     #[test]
@@ -502,9 +506,14 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         assert_eq!(map.get("depth").and_then(Expr::number), Some(5.5));
         assert_eq!(map.get("a").and_then(Expr::number), Some(0.25));
         assert_eq!(map.get("b").and_then(Expr::number), None);
-        assert!(
-            matches!(map.get("b"), Some(Expr::Mul(v, _)) if matches!(v.as_ref(), Expr::Call(f, a) if f == "getVariable" && a[1] == Expr::String("h1".into())))
-        );
+        let Some(Expr::Mul(variable, _)) = map.get("b") else {
+            panic!("a product");
+        };
+        let Expr::Call(function, args) = variable.as_ref() else {
+            panic!("a call");
+        };
+        assert_eq!(function, "getVariable");
+        assert_eq!(args[1], Expr::String("h1".into()));
     }
 
     #[test]

@@ -39,6 +39,10 @@ pub enum SketchRef {
     },
 }
 
+/// The index of the first object a derivation yields among the names its `AddDerivation` creates: the derivation
+/// itself comes first, at 0, then what it yields (see [`SketchEdit`]).
+pub const FIRST_YIELDED: usize = 1;
+
 /// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
 /// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
 /// the pieces in the order along the entity, then the new points, then the new constraints; `Extend` the constraint

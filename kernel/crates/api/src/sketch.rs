@@ -23,8 +23,8 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity,
-    EllipticalArcEntity, EntityGeometry, EntityId, GeometricConstraint as G, LineEntity, MeasuredDimension,
-    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
+    EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
+    MeasuredDimension, PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
 };
 
 use crate::errors::Refusal;
@@ -290,7 +290,10 @@ impl<'a> Translation<'a> {
             .iter()
             .position(|(n, _)| *n == name)
             .expect("every name outside the sketch has its reference geometry or an implicit derivation");
-        Ok(SketchRef::Created { edit, index: 1 })
+        Ok(SketchRef::Created {
+            edit,
+            index: FIRST_YIELDED,
+        })
     }
 }
 
@@ -371,10 +374,7 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
     Ok(match kind {
         DerivationKindSpec::Convert => DerivationKind::Convert,
         DerivationKindSpec::Offset { distance } => {
-            if !distance.is_finite() || distance == 0.0 {
-                return Err(Refusal::BadRequest(format!("an offset by {distance}")));
-            }
-            DerivationKind::Offset { distance }
+            DerivationKind::offset(distance).ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
         }
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
@@ -457,7 +457,7 @@ pub fn dimension_candidates(
             .implicit
             .iter()
             .zip(&created)
-            .map(|((pick, _), names)| (names[1].clone(), pick.clone()))
+            .map(|((pick, _), names)| (names[FIRST_YIELDED].clone(), pick.clone()))
             .collect();
         let objects = picked
             .iter()
@@ -845,8 +845,7 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
 }
 
-/// The open sketch as the UI draws it, in the sketch's coordinates. `conflicting` is always empty: the kernel refuses
-/// an operation whose constraints contradict each other, so a sketch of the session never has such constraints.
+/// The open sketch as the UI draws it, in the sketch's coordinates.
 ///
 /// # Preconditions
 /// The protocol can express every constraint of the sketch ([`inexpressible`] is empty); the session refuses to open
@@ -904,7 +903,6 @@ pub fn sketch_view(
         constraints,
         regions,
         created: parts.created.iter().map(|c| names.ids(c)).collect(),
-        conflicting: Vec::new(),
         derivations: sketch
             .derivations()
             .map(|(_, d)| SketchDerivationView {

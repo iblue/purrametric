@@ -28,7 +28,9 @@ pub use library::{
     build, chunk, operations, panic_text, report, repository_library,
 };
 pub use runner::{AREA_TOLERANCE, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, TestRunner};
-pub use test::{DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION};
+pub use test::{
+    CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
+};
 pub use translator::{FeatureScriptTranslator, Translation, TranslationError};
 
 /// The directory of the parts of the repository, `kernel/parts`, as this crate was compiled from it.

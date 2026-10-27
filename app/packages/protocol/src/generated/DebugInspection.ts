@@ -4,8 +4,8 @@ import type { DebugObject } from "./DebugObject";
 import type { DebugValue } from "./DebugValue";
 
 /**
- * What the kernel knows about an object of the model, for the inspectors of the UI (X-Ray, the debug tools): its fields
- * as the kernel writes them, with its tessellation, and the object drawn as the model view tessellates it.
+ * What the kernel knows about an object of the model, for the inspectors of the UI (X-Ray, the debug tools): its
+ * fields as the kernel writes them, with its tessellation, and the object drawn as the model view tessellates it.
  */
 export type DebugInspection = { 
 /**

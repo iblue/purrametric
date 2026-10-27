@@ -73,7 +73,7 @@ pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPo
 pub use curve::EntityCurve;
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
-pub use edit::{SketchEdit, SketchRef};
+pub use edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 pub use entity::{
     ArcEntity, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry, LineEntity, PointEntity,
     RoundEntity, SketchPoint,

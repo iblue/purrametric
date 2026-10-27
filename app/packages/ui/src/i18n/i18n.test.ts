@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { errorText, noticeText, requestErrorText } from './errors';
@@ -97,9 +98,18 @@ describe('errorText', () => {
     expect(noticeText('en', { kind: 'opened' }, nameOf)).toBe(DICTIONARIES.en['notice.opened']);
   });
 
-  it('writes a refused choice by the text of its error', () => {
-    expect(requestErrorText('en', { type: 'wrongState', code: 'Reference.NotInInput' }, nameOf)).toBe(
-      DICTIONARIES.en['error.Reference.NotInInput'],
+  it('writes a refused change of the model by the text of its error, with its objects', () => {
+    const error = { code: 'Reorder.DependsOn', objects: [5], numbers: [], position: null };
+    expect(requestErrorText('en', { type: 'refused', error }, nameOf)).toBe(
+      DICTIONARIES.en['error.Reorder.DependsOn'].replace('{o0}', '#5'),
+    );
+  });
+
+  it('writes a handshake of another protocol version with both versions', () => {
+    expect(requestErrorText('de', { type: 'protocolVersion', kernel: PROTOCOL_VERSION + 1 }, nameOf)).toBe(
+      DICTIONARIES.de['connection.incompatible']
+        .replace('{kernel}', String(PROTOCOL_VERSION + 1))
+        .replace('{ui}', String(PROTOCOL_VERSION)),
     );
   });
 });

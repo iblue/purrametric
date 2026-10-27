@@ -388,6 +388,7 @@ name = "pm-server"
 version = "0.1.0"
 dependencies = [
  "pm-api",
+ "pm-protocol",
  "tiny_http",
 ]
 
@@ -410,6 +411,7 @@ dependencies = [
  "pm-analysis",
  "pm-api",
  "pm-arena",
+ "pm-errors",
  "pm-exchange",
  "pm-features",
  "pm-naming",
@@ -446,6 +448,7 @@ name = "pm-wasm"
 version = "0.1.0"
 dependencies = [
  "pm-api",
+ "pm-protocol",
 ]
 
 [[package]]

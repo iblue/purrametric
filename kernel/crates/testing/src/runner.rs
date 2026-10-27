@@ -25,7 +25,7 @@ use pm_protocol::testing::{
     Verdict,
 };
 use pm_topology::{BodyKind, BodyRef};
-use pm_trace::{Counter, TopologyKind};
+use pm_trace::Counter;
 
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -352,24 +352,55 @@ fn failure(reason: String) -> TestFailure {
     }
 }
 
+/// A failed feature as the part tests and the library report it: a bug of the kernel or a failure, each with the index
+/// of the feature, the text of its name and the full code of its error.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FailedFeature {
+    /// The index of the feature in the list of the part.
+    pub feature: u32,
+    /// The text of its name, e.g. `Extrude 2`.
+    pub name: String,
+    /// The code of the error as the UI receives it, e.g. `Parameter.LengthNotPositive` or `Internal.InvalidId`.
+    pub code: String,
+    /// True for a bug of the kernel (`FeatureError::Internal`), false for any other failure.
+    pub bug: bool,
+}
+
+impl FailedFeature {
+    /// The report of `failure`.
+    pub(crate) fn of(failure: &FeatureFailure) -> FailedFeature {
+        FailedFeature {
+            feature: failure.feature as u32,
+            name: failure.feature_name.to_text(),
+            code: error_view(&failure.error, &mut NameTable::new()).code,
+            bug: matches!(failure.error, FeatureError::Internal(_)),
+        }
+    }
+}
+
 /// How the regeneration ended.
 fn outcome(result: &Result<(), FeatureFailure>) -> TestOutcome {
-    let Err(f) = result else {
+    let Err(failure) = result else {
         return TestOutcome::Built;
     };
-    let code = error_view(&f.error, &mut NameTable::new()).code;
-    let (feature, name) = (f.feature as u32, f.feature_name.to_text());
-    match &f.error {
-        FeatureError::Internal(_) => TestOutcome::Bug {
+    let FailedFeature {
+        feature,
+        name,
+        code,
+        bug,
+    } = FailedFeature::of(failure);
+    if bug {
+        TestOutcome::Bug {
             feature,
             name,
             kind: code,
-        },
-        _ => TestOutcome::FeatureFailed {
+        }
+    } else {
+        TestOutcome::FeatureFailed {
             feature,
             name,
             error: code,
-        },
+        }
     }
 }
 
@@ -501,14 +532,8 @@ pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<S
     match expectation {
         Expectation::Fails { .. } => None,
         Expectation::Count { kind, count, .. } => {
-            let (word, got) = match kind {
-                TopologyKind::Shell => ("shells", b.shells),
-                TopologyKind::Face => ("faces", b.faces),
-                TopologyKind::Edge => ("edges", b.edges),
-                TopologyKind::Vertex => ("vertices", b.vertices),
-                other => unreachable!("the file of expectations counts no {other:?}"),
-            };
-            (got != *count).then(|| format!("{got} {word} instead of {count}"))
+            let got = kind.count(b);
+            (got != *count).then(|| format!("{got} {} instead of {count}", kind.plural()))
         }
         Expectation::Genus { genus, .. } => {
             (b.genus != *genus).then(|| format!("genus {} instead of {genus}", b.genus))
@@ -627,6 +652,7 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test::CountedKind;
 
     fn body() -> BodySnapshot {
         BodySnapshot {
@@ -657,6 +683,58 @@ mod tests {
                 counters: BTreeMap::from([("NewtonSteps".to_string(), 100)]),
             }],
         }
+    }
+
+    #[test]
+    fn a_failed_feature_is_a_bug_exactly_for_an_internal_error_and_carries_its_full_code() {
+        use pm_errors::{BugId, BugKind};
+        use pm_features::{BugReport, ParameterError};
+        use pm_naming::{Name, Token};
+        let extrude = Name::numbered(None, Token::Extrude, 2);
+        let failure = |error| FeatureFailure {
+            feature: 1,
+            feature_name: extrude.clone(),
+            error,
+        };
+        let parameter = failure(FeatureError::Parameter(ParameterError::LengthNotPositive {
+            length: 0.0,
+        }));
+        assert_eq!(
+            FailedFeature::of(&parameter),
+            FailedFeature {
+                feature: 1,
+                name: "Extrude 2".to_string(),
+                code: "Parameter.LengthNotPositive".to_string(),
+                bug: false,
+            }
+        );
+        assert_eq!(
+            outcome(&Err(parameter)),
+            TestOutcome::FeatureFailed {
+                feature: 1,
+                name: "Extrude 2".to_string(),
+                error: "Parameter.LengthNotPositive".to_string(),
+            }
+        );
+        let bug = failure(FeatureError::Internal(BugReport {
+            id: BugId { number: 1 },
+            version: String::new(),
+            kind: BugKind::InvalidId,
+            module: None,
+            feature: 1,
+            operation: None,
+            objects: Vec::new(),
+        }));
+        assert!(FailedFeature::of(&bug).bug);
+        assert_eq!(
+            outcome(&Err(bug)),
+            TestOutcome::Bug {
+                feature: 1,
+                name: "Extrude 2".to_string(),
+                kind: "Internal.InvalidId".to_string(),
+            }
+        );
+        assert_eq!(outcome(&Ok(())), TestOutcome::Built);
     }
 
     #[test]
@@ -713,7 +791,7 @@ mod tests {
         let test = &PartTest::discover(&parts).expect("reads")[0];
         assert!(test.expectations.contains(&Expectation::Count {
             body: "Extrude 1 · Body()".to_string(),
-            kind: TopologyKind::Face,
+            kind: CountedKind::Face,
             count: 6
         }));
         assert!(runner.create("extrude/copy", "", &content).is_err(), "exists");
@@ -758,10 +836,22 @@ mod tests {
             kind,
             count,
         };
-        assert_eq!(violation(&count(TopologyKind::Face, 6), &b), None);
+        assert_eq!(violation(&count(CountedKind::Face, 6), &b), None);
         assert_eq!(
-            violation(&count(TopologyKind::Edge, 11), &b).as_deref(),
+            violation(&count(CountedKind::Edge, 11), &b).as_deref(),
             Some("12 edges instead of 11")
+        );
+        for kind in CountedKind::ALL {
+            let got = kind.count(&b);
+            assert_eq!(violation(&count(kind, got), &b), None, "{kind:?}");
+            assert_eq!(
+                violation(&count(kind, got + 1), &b),
+                Some(format!("{got} {} instead of {}", kind.plural(), got + 1))
+            );
+        }
+        assert_eq!(
+            CountedKind::ALL.map(|k| k.count(&b)),
+            [b.shells, b.faces, b.edges, b.vertices]
         );
         let genus = Expectation::Genus {
             body: "B".to_string(),

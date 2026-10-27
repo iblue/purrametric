@@ -48,19 +48,16 @@ export function viewChoice(mode: Mode): ViewChoice {
 }
 
 /** How far the constraints determine the open sketch. */
-export type SketchStatus = 'under' | 'full' | 'over';
+export type SketchStatus = 'under' | 'full';
 
 /**
- * The status of a sketch: over-constrained if the kernel found contradicting constraints, fully defined if every
- * point and entity is, under-defined otherwise.
+ * The status of a sketch: fully defined if every point and entity is, under-defined otherwise. A sketch is never
+ * over-constrained: the kernel refuses an operation whose constraints contradict each other.
  *
  * # Cost
  * O(points + entities).
  */
 export function sketchStatus(sketch: Revived<SketchView>): SketchStatus {
-  if (sketch.conflicting.length > 0) {
-    return 'over';
-  }
   const defined = sketch.points.every((point) => point.defined) && sketch.entities.every((entity) => entity.defined);
   return defined ? 'full' : 'under';
 }

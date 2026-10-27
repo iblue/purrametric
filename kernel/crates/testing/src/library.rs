@@ -21,10 +21,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pm_analysis::prelude::*;
-use pm_api::errors::error_view;
-use pm_api::names::NameTable;
 use pm_exchange::read_step;
-use pm_features::{FeatureError, FeatureFailure};
+use pm_features::FeatureFailure;
 use pm_numerics::Vec3;
 use pm_protocol::testing::BodySnapshot;
 use pm_topology::World;
@@ -32,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::runner::{BugFiles, figures, violation};
+use crate::runner::{BugFiles, FailedFeature, figures, violation};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, TranslationError};
 
@@ -212,9 +210,14 @@ impl Library {
     }
 }
 
-/// The chunk of a part: the first four digits of its id, as the archives group the parts.
+/// The number of leading digits of the id of a part that name its chunk: the data set groups its parts in directories
+/// by them, e.g. `0085` for `00850215`. Given by the layout of the data set.
+pub const CHUNK_DIGITS: usize = 4;
+
+/// The chunk of a part: the first [`CHUNK_DIGITS`] digits of its id, as the archives group the parts; an id that short
+/// or shorter is its own chunk.
 pub fn chunk(id: &str) -> &str {
-    id.get(..4).unwrap_or(id)
+    id.get(..CHUNK_DIGITS).unwrap_or(id)
 }
 
 /// How the build of a part of the library ended.
@@ -402,19 +405,24 @@ fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOut
 
 /// The outcome of a feature that failed.
 fn failed(failure: &FeatureFailure) -> LibraryOutcome {
-    let code = error_view(&failure.error, &mut NameTable::new()).code;
-    let (feature, name) = (failure.feature as u32, failure.feature_name.to_text());
-    match failure.error {
-        FeatureError::Internal(_) => LibraryOutcome::Bug {
+    let FailedFeature {
+        feature,
+        name,
+        code,
+        bug,
+    } = FailedFeature::of(failure);
+    if bug {
+        LibraryOutcome::Bug {
             feature,
             name,
             kind: code,
-        },
-        _ => LibraryOutcome::FeatureFailed {
+        }
+    } else {
+        LibraryOutcome::FeatureFailed {
             feature,
             name,
             error: code,
-        },
+        }
     }
 }
 
@@ -620,6 +628,160 @@ mod tests {
             max: [10.0; 3],
             face_names: vec![],
         }
+    }
+
+    /// A program of a rectangle of 20 × 10 on Top extruded by `depth` mm, the extrude written with `options`.
+    fn block(depth: f64, options: &str) -> String {
+        let line = |e: &str, (x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+            format!(
+                "skLineSegment(sketch, \"{e}\", \
+                 {{\"start\": v({x0:?}, {y0:?}) * mm, \"end\": v({x1:?}, {y1:?}) * mm}});\n"
+            )
+        };
+        let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)];
+        let lines: String = (0..4)
+            .map(|i| line(&format!("E{i}"), corners[i], corners[(i + 1) % 4]))
+            .collect();
+        format!(
+            "precondition{{}}\n{{\n\
+             var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);\n\
+             extrude(context, id + \"F1\", {{\"entities\" : qUnion([qSketchRegion(id + \"F0\", false)]), \
+             \"depth\" : {depth:?} * mm{options}}});\n}}"
+        )
+    }
+
+    /// A box of 20 × 10 × 5 mm from the origin as a STEP file, the shape [`block`] builds with a depth of 5.
+    const BOX: &[u8] = include_bytes!("../testdata/box-20x10x5.step");
+
+    /// A fresh empty directory below the temporary directory of the system, unique per test and process.
+    fn directory(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pm-library-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("the temporary directory can be created");
+        dir
+    }
+
+    #[test]
+    fn a_part_is_correct_built_or_failed_by_how_it_compares_with_its_reference() {
+        let bugs = directory("build");
+        let outcome = |program: &str, reference: &[u8]| build("00010001", program, reference, &bugs).outcome;
+        assert_eq!(outcome(&block(5.0, ""), BOX), LibraryOutcome::Correct);
+        assert!(
+            matches!(outcome(&block(6.0, ""), BOX), LibraryOutcome::Built { reason } if reason.starts_with("volume")),
+            "a box too high"
+        );
+        assert!(matches!(
+            outcome(&block(5.0, ""), b"no STEP"),
+            LibraryOutcome::ReferenceFailed { .. }
+        ));
+        assert_eq!(
+            outcome(&block(0.0, ""), BOX),
+            LibraryOutcome::FeatureFailed {
+                feature: 1,
+                name: "Extrude 1".to_string(),
+                error: "Parameter.LengthNotPositive".to_string(),
+            }
+        );
+        assert!(matches!(
+            outcome(&block(5.0, ", \"hasDraft\" : true"), BOX),
+            LibraryOutcome::Unsupported { reason } if reason == "extrude hasDraft true"
+        ));
+        let unknown = block(5.0, "").replace("qSketchRegion(id + \"F0\"", "qSketchRegion(id + \"F7\"");
+        assert_eq!(
+            outcome(&unknown, BOX),
+            LibraryOutcome::TranslationFailed {
+                reason: "no feature F7".to_string()
+            }
+        );
+        let result = build("00010001", &block(5.0, ""), BOX, &bugs);
+        assert_eq!(result.id, "00010001");
+        assert!(result.time >= 0.0);
+        let _ = fs::remove_dir_all(&bugs);
+    }
+
+    /// A zip archive at `path` with the files `(name, content)`, stored without compression.
+    fn archive(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(File::create(path).expect("creates"));
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in files {
+            zip.start_file(*name, options).expect("starts a file");
+            zip.write_all(content).expect("writes");
+        }
+        zip.finish().expect("finishes");
+    }
+
+    /// The SHA-256 of `bytes` in hexadecimal, as the manifest writes it.
+    fn sha256(bytes: &[u8]) -> String {
+        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// A data set in `data` of the parts `00010001` and `00020001` and its manifest.
+    fn data_set(data: &Path) -> LibraryManifest {
+        let program = block(5.0, "");
+        archive(
+            &data.join("programs.zip"),
+            &[
+                ("featurescript_fp/0001/00010001.txt", program.as_bytes()),
+                ("featurescript_fp/0002/00020001.txt", b"no program"),
+            ],
+        );
+        archive(&data.join("references.zip"), &[("step/0001/00010001.step", BOX)]);
+        fs::write(data.join("unique.json"), r#"["00020001", "00010001"]"#).expect("writes");
+        let file = |path: &str| LibraryFile {
+            path: path.to_string(),
+            sha256: sha256(&fs::read(data.join(path)).expect("reads")),
+        };
+        LibraryManifest {
+            dataset: "owner/set".to_string(),
+            revision: "abc".to_string(),
+            programs: file("programs.zip"),
+            references: file("references.zip"),
+            unique: file("unique.json"),
+        }
+    }
+
+    #[test]
+    fn the_files_of_the_manifest_are_verified_by_their_checksums() {
+        let data = directory("verify");
+        let manifest = data_set(&data);
+        assert_eq!(manifest.verify(&data), Ok(()));
+        let mut changed = manifest.clone();
+        changed.references.sha256 = sha256(b"other");
+        let error = changed.verify(&data).expect_err("differs");
+        assert!(error.contains("references.zip has the checksum"), "{error}");
+        fs::remove_file(data.join("unique.json")).expect("removes");
+        let error = manifest.verify(&data).expect_err("missing");
+        assert!(error.starts_with("cannot open"), "{error}");
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_opened_library_reads_its_sorted_ids_programs_and_references() {
+        let data = directory("open");
+        let manifest = data_set(&data);
+        let mut library = Library::open(&manifest, &data).expect("opens");
+        assert_eq!(library.ids(), ["00010001", "00020001"]);
+        assert_eq!(library.program("00010001"), Ok(block(5.0, "")));
+        assert_eq!(library.reference("00010001"), Ok(BOX.to_vec()));
+        assert!(
+            library
+                .program("00030001")
+                .expect_err("missing")
+                .starts_with("no program 00030001")
+        );
+        assert!(
+            library
+                .reference("00020001")
+                .expect_err("missing")
+                .starts_with("no reference 00020001")
+        );
+        fs::write(data.join("unique.json"), "{}").expect("writes");
+        assert!(Library::open(&manifest, &data).is_err(), "no list of ids");
+        fs::remove_file(data.join("programs.zip")).expect("removes");
+        assert!(Library::open(&manifest, &data).is_err(), "no archive");
+        let _ = fs::remove_dir_all(&data);
     }
 
     #[test]

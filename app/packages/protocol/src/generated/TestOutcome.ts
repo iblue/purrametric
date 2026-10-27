@@ -26,6 +26,6 @@ feature: number,
  */
 name: string, 
 /**
- * The kind of the bug, e.g. `InvalidId`.
+ * The code of the bug, `Internal` and its kind, e.g. `Internal.InvalidId`.
  */
 kind: string, };

@@ -257,7 +257,8 @@ pub fn write(out: &Path, results: &[LibraryResult]) -> Result<String, String> {
                 .into_iter()
                 .map(|r| (r.id.clone(), r))
                 .collect(),
-            Err(_) => BTreeMap::new(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
         for r in new {
             if let Some(old) = merged.insert(r.id.clone(), r.clone()) {
@@ -295,5 +296,63 @@ mod tests {
         assert_eq!(select(&all, &[], None), all);
         let given = vec!["00000007".to_string()];
         assert_eq!(select(&all, &given, Some(2)), given);
+    }
+
+    /// A fresh empty directory below the temporary directory of the system, unique per test and process.
+    fn directory(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pm-library-run-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("the temporary directory can be created");
+        dir
+    }
+
+    fn result(id: &str, outcome: LibraryOutcome) -> LibraryResult {
+        LibraryResult {
+            id: id.to_string(),
+            outcome,
+            time: 1.0,
+        }
+    }
+
+    fn stored(out: &Path, chunk: &str) -> Vec<LibraryResult> {
+        let text = fs::read_to_string(out.join(RESULTS).join(format!("{chunk}.json"))).expect("the chunk exists");
+        serde_json::from_str(&text).expect("the chunk holds results")
+    }
+
+    #[test]
+    fn writing_creates_the_chunks_merges_into_them_and_reports_against_the_stored_results() {
+        let out = directory("merge");
+        let first = [
+            result("00010001", LibraryOutcome::Correct),
+            result("00010002", LibraryOutcome::Timeout),
+            result("00020001", LibraryOutcome::Correct),
+        ];
+        write(&out, &first).expect("writes");
+        assert_eq!(stored(&out, "0001"), first[..2]);
+        assert_eq!(stored(&out, "0002"), first[2..]);
+        let second = [result("00010001", LibraryOutcome::Timeout)];
+        let text = write(&out, &second).expect("writes");
+        assert!(text.contains("1 regressions, 0 improvements."), "{text}");
+        assert_eq!(fs::read_to_string(out.join(REPORT)).expect("the report exists"), text);
+        assert_eq!(stored(&out, "0001"), [second[0].clone(), first[1].clone()]);
+        assert_eq!(stored(&out, "0002"), first[2..]);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_chunk_that_cannot_be_read_is_an_error_and_stays_as_it_was() {
+        let out = directory("unreadable");
+        fs::create_dir_all(out.join(RESULTS)).expect("creates");
+        let path = out.join(RESULTS).join("0001.json");
+        let invalid_utf8 = [0xff, 0xfe, 0xfd];
+        fs::write(&path, invalid_utf8).expect("writes");
+        let error = write(&out, &[result("00010001", LibraryOutcome::Correct)]).expect_err("refuses");
+        assert!(error.starts_with("cannot read"), "{error}");
+        assert_eq!(fs::read(&path).expect("still there"), invalid_utf8);
+        fs::write(&path, "no json").expect("writes");
+        let error = write(&out, &[result("00010001", LibraryOutcome::Correct)]).expect_err("refuses");
+        assert!(error.contains("holds no results"), "{error}");
+        assert_eq!(fs::read_to_string(&path).expect("still there"), "no json");
+        let _ = fs::remove_dir_all(&out);
     }
 }

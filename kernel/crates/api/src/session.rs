@@ -1,7 +1,7 @@
 //! The session: one part, its history for undo and redo, the open sketch with its own history, the names and views
 //! sent so far, and the handling of one request from its JSON to the envelope of its reply.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pm_errors::Bug;
 use pm_features::{
@@ -16,7 +16,7 @@ use pm_protocol::part::{
 use pm_protocol::sketch::SketchOp;
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory};
-use pm_trace::{Clock, TraceLevel, TraceObject, TraceSink};
+use pm_trace::TraceObject;
 use serde::Deserialize;
 
 use crate::debug::{inspection, inspection_fields};
@@ -39,38 +39,28 @@ pub const UNKNOWN_REQUEST_ID: u32 = 0;
 /// accumulate the states of every edit.
 pub const HISTORY_DEPTH: usize = 100;
 
-/// How the parts of a session record their features. The protocol has no request for traces yet, so only a transport
-/// that keeps them itself (e.g. the native debug server, which logs them) sets one.
-#[derive(Clone)]
-pub struct TraceConfig {
-    /// How much is recorded.
-    pub level: TraceLevel,
-    /// Where the recordings go.
-    pub sink: Arc<Mutex<dyn TraceSink>>,
-    /// The clock of the platform.
-    pub clock: Clock,
-}
-
-/// What the transport gives the session: where reproduction files go, the version of the build, and the trace.
+/// What the transport gives the session: where reproduction files go and the version of the build.
+///
+/// A session records no trace of its features: the protocol has no request that delivers recordings, so nothing
+/// would read them, and without a trace the kernel reads no clock, which WebAssembly without a host does not have.
+/// Rejected: a trace set by the transport. No transport keeps one (a sink of the debug server would need the file
+/// format of a recording, which is not decided), and once the debug tools ask for recordings, the request that asks
+/// sets the trace on the part, not the transport.
 #[derive(Clone)]
 pub struct SessionConfig {
     /// Writes the reproduction file of a bug in a feature.
     pub sink: Arc<dyn BugSink>,
     /// The version of the build, for the handshake and bug reports.
     pub build: String,
-    /// The trace of the features, if the transport keeps one. Without, nothing is recorded and no clock is read, so a
-    /// platform without a clock (WebAssembly without a host) needs none.
-    pub trace: Option<TraceConfig>,
 }
 
 impl SessionConfig {
-    /// The configuration of a transport that keeps no recordings: the build of this kernel ([`KERNEL_VERSION`]) and
-    /// no trace.
-    pub fn untraced(sink: Arc<dyn BugSink>) -> SessionConfig {
+    /// The configuration of a transport: its sink of reproduction files and the build of this kernel
+    /// ([`KERNEL_VERSION`]).
+    pub fn new(sink: Arc<dyn BugSink>) -> SessionConfig {
         SessionConfig {
             sink,
             build: KERNEL_VERSION.to_string(),
-            trace: None,
         }
     }
 }
@@ -126,6 +116,24 @@ impl History {
     /// True if there is a step to go forward to.
     fn can_redo(&self) -> bool {
         self.current + 1 < self.steps.len()
+    }
+
+    /// Makes the step before the current one current; false, and nothing changes, if there is none.
+    fn undo(&mut self) -> bool {
+        let can = self.can_undo();
+        if can {
+            self.current -= 1;
+        }
+        can
+    }
+
+    /// Makes the step after the current one current; false, and nothing changes, if there is none.
+    fn redo(&mut self) -> bool {
+        let can = self.can_redo();
+        if can {
+            self.current += 1;
+        }
+        can
     }
 }
 
@@ -286,18 +294,9 @@ fn failure(id: u32, names: Vec<pm_protocol::NameNode>, error: RequestError) -> V
     })
 }
 
-/// An empty part with the session's sink and trace.
+/// An empty part with the session's sink.
 fn new_part(config: &SessionConfig) -> Part {
-    let mut part = Part::new(config.sink.clone());
-    configure(&mut part, config);
-    part
-}
-
-/// Sets the session's trace on a part.
-fn configure(part: &mut Part, config: &SessionConfig) {
-    if let Some(trace) = &config.trace {
-        part.set_trace(trace.level, Some(trace.sink.clone()), trace.clock);
-    }
+    Part::new(config.sink.clone())
 }
 
 /// A step as the feature tree shows it, with what undo and redo can do from `history`: the applied step or the step of
@@ -334,6 +333,7 @@ impl SessionState {
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         match body {
+            RequestBody::Hello { version } if *version != PROTOCOL_VERSION => Err(Refusal::ProtocolVersion),
             RequestBody::Hello { .. } => Ok(ReplyBody::Hello {
                 version: PROTOCOL_VERSION,
                 build: config.build.clone(),
@@ -360,7 +360,6 @@ impl SessionState {
                     }
                 }
                 let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
-                configure(&mut part, config);
                 let failure = regenerate(&mut part);
                 self.sketch = None;
                 self.history = History::new(Step { part, failure });
@@ -379,18 +378,16 @@ impl SessionState {
             RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
             RequestBody::Undo => {
                 self.closed()?;
-                if !self.history.can_undo() {
+                if !self.history.undo() {
                     return Err(Refusal::WrongState("CanUndo"));
                 }
-                self.history.current -= 1;
                 Ok(self.part_changed(writer))
             }
             RequestBody::Redo => {
                 self.closed()?;
-                if !self.history.can_redo() {
+                if !self.history.redo() {
                     return Err(Refusal::WrongState("CanRedo"));
                 }
-                self.history.current += 1;
                 Ok(self.part_changed(writer))
             }
             RequestBody::OpenSketch { feature } => self.open_sketch(*feature, writer),
@@ -545,15 +542,11 @@ impl SessionState {
         Ok(ReplyBody::Inspection { inspection })
     }
 
-    /// A name of the session with its text, for a bug report; a number the session never gave keeps a text that says
-    /// so, because the capture reports what it was asked about.
+    /// A name of the session with its text, for a bug report; a number the session never gave has no text.
     fn captured(&self, id: NameId) -> CapturedName {
         CapturedName {
             id,
-            text: self
-                .names
-                .name(id)
-                .map_or_else(|| "(not a name of the session)".to_string(), Name::to_text),
+            text: self.names.name(id).map(Name::to_text),
         }
     }
 
@@ -750,5 +743,79 @@ fn traced_object(state: &State, name: &Name) -> Option<TraceObject> {
         Located::Edge(e) => Some(TraceObject::from(e)),
         Located::Vertex(v) => Some(TraceObject::from(v)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_features::{FeatureError, ParameterError};
+    use pm_naming::Token;
+
+    use super::*;
+    use crate::{BugFile, BugId};
+
+    /// A sink for parts that never fail with a bug.
+    struct Unused;
+
+    impl BugSink for Unused {
+        fn write(&self, _file: BugFile) -> BugId {
+            panic!("no bug in these tests")
+        }
+    }
+
+    /// A step told apart by the index of the feature its failure names.
+    fn step(index: usize) -> Step {
+        Step {
+            part: Part::new(Arc::new(Unused)),
+            failure: Some(FeatureFailure {
+                feature: index,
+                feature_name: Name::numbered(None, Token::Extrude, 1),
+                error: FeatureError::Parameter(ParameterError::LengthNotPositive { length: 0.0 }),
+            }),
+        }
+    }
+
+    /// The index the current step of `history` was made with.
+    fn current(history: &History) -> usize {
+        history.current().failure.as_ref().expect("made by step").feature
+    }
+
+    #[test]
+    fn undo_and_redo_move_between_the_steps_and_refuse_at_the_ends() {
+        let mut history = History::new(step(0));
+        assert!(!history.undo() && !history.redo());
+        history.push(step(1));
+        history.push(step(2));
+        assert!(history.undo());
+        assert_eq!(current(&history), 1);
+        assert!(history.undo());
+        assert!(!history.undo(), "the first step");
+        assert_eq!(current(&history), 0);
+        assert!(history.redo() && history.redo());
+        assert!(!history.redo(), "the last step");
+        assert_eq!(current(&history), 2);
+        // A new step after an undo drops the steps that were undone.
+        assert!(history.undo());
+        history.push(step(3));
+        assert!(!history.can_redo());
+        assert!(history.undo());
+        assert_eq!(current(&history), 1);
+    }
+
+    #[test]
+    fn the_oldest_step_goes_beyond_the_depth_of_the_history() {
+        let mut history = History::new(step(0));
+        let pushed = HISTORY_DEPTH + 3;
+        for i in 1..=pushed {
+            history.push(step(i));
+        }
+        assert_eq!(history.steps.len(), HISTORY_DEPTH + 1);
+        assert_eq!(current(&history), pushed);
+        let mut undone = 0;
+        while history.undo() {
+            undone += 1;
+        }
+        assert_eq!(undone, HISTORY_DEPTH);
+        assert_eq!(current(&history), pushed - HISTORY_DEPTH, "the oldest step kept");
     }
 }

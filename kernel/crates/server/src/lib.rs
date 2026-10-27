@@ -127,7 +127,7 @@ impl Sessions {
             if !Session::opens_session(request) {
                 return Session::lost(request);
             }
-            let session = Session::new(SessionConfig::untraced(self.sink.clone()));
+            let session = Session::new(SessionConfig::new(self.sink.clone()));
             self.sessions.insert(id.to_string(), session);
         }
         self.sessions
@@ -149,6 +149,8 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
+    use pm_protocol::{PROTOCOL_VERSION, split_envelope};
+
     use super::*;
 
     /// Counts nothing; the tests cause no bug in a feature.
@@ -160,12 +162,16 @@ mod tests {
         }
     }
 
-    const HELLO: &[u8] = br#"{"id":1,"body":{"type":"hello","version":3}}"#;
     const NEW_PART: &[u8] = br#"{"id":2,"body":{"type":"newPart"}}"#;
 
+    /// The handshake of a UI of this protocol version.
+    fn hello() -> Vec<u8> {
+        format!(r#"{{"id":1,"body":{{"type":"hello","version":{PROTOCOL_VERSION}}}}}"#).into_bytes()
+    }
+
     fn header(envelope: &[u8]) -> String {
-        let n = u32::from_le_bytes(envelope[..4].try_into().expect("a length")) as usize;
-        String::from_utf8(envelope[4..4 + n].to_vec()).expect("UTF-8")
+        let parts = split_envelope(envelope).expect("an envelope");
+        String::from_utf8(parts.header.to_vec()).expect("UTF-8")
     }
 
     #[test]
@@ -173,10 +179,10 @@ mod tests {
         let mut sessions = Sessions::new(Arc::new(Unused));
         assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"sessionLost""#));
         assert!(sessions.is_empty());
-        assert!(header(&sessions.handle("a", HELLO)).contains(r#""type":"hello""#));
+        assert!(header(&sessions.handle("a", &hello())).contains(r#""type":"hello""#));
         assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"part""#));
         assert!(header(&sessions.handle("b", NEW_PART)).contains(r#""type":"sessionLost""#));
-        sessions.handle("b", HELLO);
+        sessions.handle("b", &hello());
         assert_eq!(sessions.len(), 2);
     }
 

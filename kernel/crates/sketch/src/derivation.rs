@@ -38,8 +38,11 @@ pub enum DerivationKind {
     Convert,
     /// The projection moved sideways by a distance (Offset Entities, see [`Derived::offset`]): positive outward of a
     /// closed chain and to the left of an open one.
+    ///
+    /// Invariant: `distance` is finite and not zero. Established by whoever builds the variant; a distance from
+    /// outside (a request, a file) goes through [`DerivationKind::offset`], which checks it.
     Offset {
-        /// The distance with the side as its sign, not zero.
+        /// The distance with the side as its sign, finite and not zero.
         distance: f64,
     },
     /// The points where the curves of the sources cross the plane of the sketch, e.g. where the path of a sweep
@@ -51,6 +54,15 @@ pub enum DerivationKind {
 }
 
 impl DerivationKind {
+    /// The offset by `distance`, the side as its sign.
+    ///
+    /// # Errors
+    /// None if `distance` is zero or not finite: an offset by zero is the projection, and an infinite distance has no
+    /// curve.
+    pub fn offset(distance: f64) -> Option<DerivationKind> {
+        (distance.is_finite() && distance != 0.0).then_some(DerivationKind::Offset { distance })
+    }
+
     /// The token of the kind, which names a derivation (Sketch 2 / Convert 1).
     pub fn token(self) -> Token {
         match self {
@@ -561,11 +573,30 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_is_made_only_by_a_finite_distance_other_than_zero() {
+        assert_eq!(
+            DerivationKind::offset(-2.5),
+            Some(DerivationKind::Offset { distance: -2.5 })
+        );
+        assert_eq!(
+            DerivationKind::offset(2.5),
+            Some(DerivationKind::Offset { distance: 2.5 })
+        );
+        for distance in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(DerivationKind::offset(distance), None, "{distance}");
+        }
+    }
+
+    #[test]
     fn a_derivation_names_what_it_yields_after_its_sources() {
         let (s, created) = build(&[convert(diagonal())]);
         let names: Vec<String> = created[0].iter().map(|n| n.to_text()).collect();
         assert_eq!(names[0], "Sketch 1 / Convert 1");
-        assert_eq!(names[1], "Sketch 1 / Convert 1 · Projected(Import 3)");
+        assert_eq!(
+            names[crate::FIRST_YIELDED],
+            "Sketch 1 / Convert 1 · Projected(Import 3)",
+            "the first object the derivation yields"
+        );
         assert_eq!(names[2], "Sketch 1 / Convert 1 · Projected(Import 1)");
         assert_eq!(names.len(), 4);
         let (id, derivation) = s.derivations().next().expect("a derivation");

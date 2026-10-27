@@ -46,10 +46,6 @@ regions: Array<RegionView>,
  */
 created: Array<Array<NameId>>, 
 /**
- * The constraints that contradict each other, if the last structural operation found any.
- */
-conflicting: Array<NameId>, 
-/**
  * The derivations: geometry taken from outside the sketch.
  */
 derivations: Array<SketchDerivationView>, 

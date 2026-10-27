@@ -506,8 +506,8 @@ mod tests {
 
     /// The header of an envelope.
     fn header(envelope: &[u8]) -> DebugView {
-        let n = u32::from_le_bytes(envelope[..4].try_into().expect("a length")) as usize;
-        serde_json::from_slice(&envelope[4..4 + n]).expect("a debug view")
+        let parts = pm_protocol::split_envelope(envelope).expect("an envelope");
+        serde_json::from_slice(parts.header).expect("a debug view")
     }
 
     /// A value that draws one shape of every kind, the frame for a vertex.

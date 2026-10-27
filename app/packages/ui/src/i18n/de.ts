@@ -194,8 +194,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.status': 'Status',
   'sketch.status.under': 'Unterbestimmt',
   'sketch.status.full': 'Vollständig bestimmt',
-  'sketch.status.over': 'Überbestimmt',
-  'sketch.conflicting': 'Im Widerspruch: {constraints}',
   'sketch.selection': 'Auswahl',
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
