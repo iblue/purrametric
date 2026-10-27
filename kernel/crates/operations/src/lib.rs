@@ -232,6 +232,9 @@ pub trait OperationsWorld {
     ///
     /// The description is not checked for validity beyond that; the caller runs the full check on the result.
     ///
+    /// # Preconditions
+    /// `name` names every body and every face, otherwise [`pm_errors::BugKind::Unnamed`].
+    ///
     /// # Errors
     /// See [`ImportError`]; the world may then hold the objects created before the failure.
     ///
