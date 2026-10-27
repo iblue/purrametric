@@ -374,8 +374,8 @@ impl<'s> Search<'s> {
             if box_a.diagonal() < min_size && box_b.diagonal() < min_size {
                 let start = GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
-                    uv_a: center(p.a),
-                    uv_b: center(p.b),
+                    uv_a: p.a.center(),
+                    uv_b: p.b.center(),
                 };
                 if let Ok(c) = self.pair.critical_point(start)
                     && self.gap(&c) <= self.tol
@@ -999,7 +999,7 @@ impl<'s> Search<'s> {
             db.fundamental_forms()?,
         );
         let sigma = if na.dot(nb) >= 0.0 { 1.0 } else { -1.0 };
-        let e1 = any_perpendicular(na);
+        let e1 = na.any_perpendicular();
         let e2 = na.cross(e1);
         let q = |x: Vec3, y: Vec3| {
             let (Some(xa), Some(ya), Some(xb), Some(yb)) = (
@@ -1038,20 +1038,6 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
     }
 }
 
-/// A unit vector perpendicular to the unit vector `n`.
-fn any_perpendicular(n: Vec3) -> Vec3 {
-    let helper = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vec3::X
-    } else if n.y.abs() <= n.z.abs() {
-        Vec3::Y
-    } else {
-        Vec3::Z
-    };
-    n.cross(helper)
-        .normalized()
-        .expect("a unit vector is not parallel to its smallest axis")
-}
-
 /// The side that enters by its signed distance: the surface with one, of both the one with the earlier variant, on
 /// equal variants a.
 fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
@@ -1061,11 +1047,6 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
         (false, true) => Some(Side::B),
         (false, false) => None,
     }
-}
-
-/// The middle of a box.
-fn center(b: Box2) -> Vec2 {
-    (b.min + b.max) * 0.5
 }
 
 /// A point with its parameters on a and b swapped.
@@ -1080,7 +1061,7 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// The halves of a piece of `surface`, split in its longer direction: the one whose sides through its middle are
 /// longer in space (|S_u| · Δu against |S_v| · Δv).
 fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
-    let m = center(piece);
+    let m = piece.center();
     let d = surface.derivatives(m.x, m.y, 1);
     let size = piece.max - piece.min;
     let axis = if d.at(1, 0).length() * size.x >= d.at(0, 1).length() * size.y {

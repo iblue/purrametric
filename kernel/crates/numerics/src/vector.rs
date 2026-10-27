@@ -327,6 +327,34 @@ impl Vec3 {
         self.dot(other).abs() * size <= tol
     }
 
+    /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
+    /// `self`: `self` × the coordinate axis along which `self` is smallest (the first of equals), normalized. That axis
+    /// makes an angle of at least about 55° with `self`, so the cross product never comes close to zero. Deterministic,
+    /// but otherwise arbitrary: callers that need a particular direction choose it themselves.
+    ///
+    /// # Preconditions
+    /// `self` has length 1 ([`Vec3::is_unit`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn any_perpendicular(self) -> Vec3 {
+        assert!(
+            self.is_unit(),
+            "a perpendicular is found to a unit vector, got {self:?}"
+        );
+        let (x, y, z) = (self.x.abs(), self.y.abs(), self.z.abs());
+        let axis = if x <= y && x <= z {
+            Vec3::X
+        } else if y <= z {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
+        self.cross(axis)
+            .normalized()
+            .expect("a unit vector is not parallel to the axis along which it is smallest")
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -675,6 +703,30 @@ mod tests {
     #[should_panic(expected = "unit vectors")]
     fn comparing_directions_that_are_no_units_is_a_bug() {
         let _ = Vec3::X.is_parallel_within(Vec3::new(2.0, 0.0, 0.0), 1.0, 1e-5);
+    }
+
+    #[test]
+    fn any_perpendicular_is_a_unit_perpendicular() {
+        let directions = [
+            Vec3::X,
+            -Vec3::Y,
+            Vec3::Z,
+            Vec3::new(1.0, 1.0, 1.0).normalized().expect("not zero"),
+            Vec3::new(-0.3, 0.9, 0.1).normalized().expect("not zero"),
+        ];
+        for d in directions {
+            let p = d.any_perpendicular();
+            assert!(p.is_unit() && p.dot(d).abs() <= 4.0 * f64::EPSILON, "{d:?}");
+        }
+        // Along an axis: the cross product with the first other axis.
+        assert_eq!(Vec3::Z.any_perpendicular(), Vec3::Z.cross(Vec3::X));
+        assert_eq!(Vec3::X.any_perpendicular(), Vec3::X.cross(Vec3::Y));
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vector")]
+    fn a_perpendicular_to_a_vector_that_is_no_unit_is_a_bug() {
+        let _ = Vec3::new(0.0, 0.0, 3.0).any_perpendicular();
     }
 
     #[test]
