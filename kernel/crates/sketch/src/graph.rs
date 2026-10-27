@@ -158,21 +158,9 @@ impl Sketch {
                 end: false,
             });
         }
+        // Two positions within the linear resolution are one node: their balls of half the resolution meet.
         let mut sets = DisjointSets::new(positions.len());
-        if !positions.is_empty() {
-            let boxes: Vec<Box3> = positions
-                .iter()
-                .map(|&p| Box3::from_point(p).expanded(LINEAR_RESOLUTION))
-                .collect();
-            let tree = BoxTree::new(boxes.clone());
-            for (i, b) in boxes.iter().enumerate() {
-                for j in tree.query(b) {
-                    if j > i && positions[i].dist(positions[j]) <= LINEAR_RESOLUTION {
-                        sets.union(i, j);
-                    }
-                }
-            }
-        }
+        sets.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
         let mut node_of = vec![0; positions.len()];
         let mut nodes = Vec::new();
         for i in 0..positions.len() {
