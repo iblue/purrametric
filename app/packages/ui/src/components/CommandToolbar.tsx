@@ -10,7 +10,7 @@ import { CommandButton } from './CommandButton';
 import { useCommandContext } from './use-commands';
 
 /** The tabs without a debugger. */
-const TABS: readonly CommandTab[] = ['features', 'sketch'];
+const TABS: readonly CommandTab[] = ['features', 'sketch', 'evaluate'];
 
 /** The tabs with a debugger. */
 const DEBUG_TABS: readonly CommandTab[] = [...TABS, 'debug'];

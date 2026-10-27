@@ -23,6 +23,7 @@ const VIEW: ViewMemory = {
   originShown: true,
   commandTab: 'debug',
   debugColumn: 'tests',
+  xrayOpen: true,
   activeField: 'regions',
   held: {
     mode: { kind: 'sketch', feature: 4 },

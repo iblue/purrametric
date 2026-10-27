@@ -12,6 +12,7 @@ export const en = {
 
   'tab.features': 'Features',
   'tab.sketch': 'Sketch',
+  'tab.evaluate': 'Evaluate',
   'tab.debug': 'Debug',
   'left.tree': 'Feature tree',
   'left.pm': 'Feature settings',
@@ -56,6 +57,7 @@ export const en = {
   'command.extrude': 'Extrude',
   'command.cut': 'Cut',
   'command.fillet': 'Fillet',
+  'command.xray': 'X-Ray',
   'command.boolean': 'Boolean',
   'command.finishSketch': 'Exit sketch',
   'command.cancelSketch': 'Discard sketch changes',
@@ -98,6 +100,7 @@ export const en = {
   'tip.extrude': 'Extrude regions of a sketch into a body.',
   'tip.cut': 'Remove material by extruding regions of a sketch.',
   'tip.fillet': 'Round edges with a radius.',
+  'tip.xray': 'See inside the kernel: name, geometry and mesh of a face, an edge or a vertex.',
   'tip.boolean': 'Unite, subtract or intersect bodies.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
@@ -307,6 +310,11 @@ export const en = {
   'debug.drawFailure.noWorld': 'No World among the variables of this frame',
   'debug.drawFailure.noDrawingFunction': 'No function of the kernel draws {type}',
   'debug.drawFailure.unreadableMemory': 'The memory at {address} cannot be read',
+  'xray.title': 'X-Ray',
+  'xray.fields': 'Kernel data',
+  'xray.hint':
+    'Click a face, an edge or a vertex. The 3D view shows its mesh: the triangles, their sides and points, or the ' +
+    'samples of an edge.',
   'debug.inspector': 'Inspector',
   'debug.inspectHint': 'Select a face, an edge or a vertex of the model to see what the kernel knows about it.',
   'debug.showText': 'Show the bytes as text',
