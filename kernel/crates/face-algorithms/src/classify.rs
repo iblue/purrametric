@@ -37,30 +37,33 @@ pub(crate) fn classify_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opt
     // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
     // first: any lane serves as the reference, and a short path crosses few lanes (in a plate with thousands of holes
     // the path from the first lane would cross dozens).
-    let nearest = index.map_or_else(Vec::new, |ix| ix.nearest(uv));
-    let rest = source.lanes().filter(|l| !nearest.contains(l));
-    for reference in nearest.iter().copied().chain(rest) {
+    let from = |reference: LanePos| -> Option<Containment> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
-        for attempt in 0..=CLASSIFY_MAX_RETRIES {
+        (0..=CLASSIFY_MAX_RETRIES).find_map(|attempt| {
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
             let start = source.lane_pcurve(reference).eval(t);
-            match crossing_sum(source, start, uv, reference, index) {
-                Some(0) => return Containment::Inside,
-                Some(-1) => return Containment::Outside,
-                Some(sum) => inconsistent(
+            match crossing_sum(source, start, uv, reference, index)? {
+                0 => Some(Containment::Inside),
+                -1 => Some(Containment::Outside),
+                sum => inconsistent(
                     source,
                     format!("the crossings of the path to {uv:?} in a face sum to {sum}, neither 0 nor -1"),
                 ),
-                None => continue,
             }
-        }
-    }
-    inconsistent(
-        source,
-        format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
-    )
+        })
+    };
+    let decided = match index {
+        Some(ix) => ix.nearest_first(uv).find_map(from),
+        None => source.lanes().find_map(from),
+    };
+    decided.unwrap_or_else(|| {
+        inconsistent(
+            source,
+            format!("every path to {uv:?} in a face is degenerate from every lane after {CLASSIFY_MAX_RETRIES} moves"),
+        )
+    })
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -76,11 +79,7 @@ fn retry_steps(attempt: usize) -> f64 {
 fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
     let x = source.surface().eval(uv.x, uv.y);
     let mut best: Option<(f64, LanePos, f64)> = None;
-    let lanes: Vec<LanePos> = match index {
-        Some(ix) => ix.near_in_space(x).collect(),
-        None => source.lanes().collect(),
-    };
-    for lane in lanes {
+    let mut consider = |lane: LanePos| {
         let edge = source.lane_edge(lane);
         let tol = edge.tolerance();
         if !edge
@@ -89,12 +88,16 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
             .expanded(tol)
             .contains(x)
         {
-            continue;
+            return;
         }
         let (t, distance) = edge.curve().project(x, edge.t0(), edge.t1());
         if distance <= tol && best.is_none_or(|(d, _, _)| distance < d) {
             best = Some((distance, lane, t));
         }
+    };
+    match index {
+        Some(ix) => ix.near_in_space(x).for_each(&mut consider),
+        None => source.lanes().for_each(&mut consider),
     }
     best.map(|(_, lane, t)| Containment::Boundary(lane, t))
 }
@@ -118,7 +121,7 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
     let direction = path * (1.0 / length);
     let reference_edge = source.lane_edge(reference).id();
     let mut sum = 0;
-    for hit in segment_hits(source, start, direction, length, index)? {
+    for_each_hit(source, start, direction, length, index, |hit| {
         let tangent = source.uv_tangent(hit.lane, hit.s);
         let turn = tangent.cross(direction);
         if turn.abs() <= ANGULAR_RESOLUTION * tangent.length() {
@@ -134,13 +137,14 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             // change of side counts.
             let from_left = hit.lane == reference;
             sum += i32::from(to_left) - i32::from(from_left);
-            continue;
+            return Some(());
         }
         if hit.contact == Contact::Tangential || hit.at_vertex || hit.t >= length - UV_CROSSING_TOL {
             return None;
         }
         sum += if to_left { 1 } else { -1 };
-    }
+        Some(())
+    })?;
     Some(sum)
 }
 
@@ -161,22 +165,27 @@ pub(crate) struct UvHit {
     pub(crate) shifted: bool,
 }
 
-/// The hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop shifted by
-/// the multiples of the periods of the surface at which its range can reach the segment; empty if the segment runs
-/// along a lane or an intersection fails. With `index` (built over `source`), the lanes whose box, shifted by a
-/// multiple of the periods at which the range of all lanes can reach the segment, meets it: the same lanes and shifts.
-pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
+/// Visits the hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop
+/// shifted by the multiples of the periods of the surface at which its range can reach the segment; empty if the
+/// segment runs along a lane, an intersection fails or `visit` returns empty, which ends the visit. With `index`
+/// (built over `source`), the lanes whose box, shifted by a multiple of the periods at which the range of all lanes
+/// can reach the segment, meets it: the same lanes and shifts.
+///
+/// # Cost
+/// An intersection per lane and shift whose box meets the segment; no allocation besides the results of the
+/// intersections (and the queries of the trees of `index`).
+pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
     source: S,
     start: Vec2,
     direction: Vec2,
     length: f64,
     index: Option<&LaneIndex>,
-) -> Option<Vec<UvHit>> {
+    mut visit: impl FnMut(UvHit) -> Option<()>,
+) -> Option<()> {
     let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
     let (pu, pv) = source.surface().periods();
-    let mut hits = Vec::new();
-    let lane_hits = |lane: LanePos, shift: Vec2, hits: &mut Vec<UvHit>| -> Option<()> {
+    let mut lane_hits = |lane: LanePos, shift: Vec2| -> Option<()> {
         let edge = source.lane_edge(lane);
         let (t0, t1) = (edge.t0(), edge.t1());
         let base = source.lane_pcurve(lane);
@@ -203,14 +212,14 @@ pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
             if wound && near(t1) {
                 continue;
             }
-            hits.push(UvHit {
+            visit(UvHit {
                 t: p.t,
                 lane,
                 s: p.s,
                 contact: p.contact,
                 at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
                 shifted: shift != Vec2::ZERO,
-            });
+            })?;
         }
         Some(())
     };
@@ -222,7 +231,7 @@ pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
                 for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
                     let shift = shift_of(ku, kv);
                     for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
-                        lane_hits(lane, shift, &mut hits)?;
+                        lane_hits(lane, shift)?;
                     }
                 }
             }
@@ -234,14 +243,14 @@ pub(crate) fn segment_hits<'w, S: FaceSource<'w>>(
                     for kv in shifts(pv, (reach.min.y, reach.max.y), (range.min.y, range.max.y)) {
                         let shift = shift_of(ku, kv);
                         for index in 0..source.lane_count(r#loop) {
-                            lane_hits(LanePos { r#loop, index }, shift, &mut hits)?;
+                            lane_hits(LanePos { r#loop, index }, shift)?;
                         }
                     }
                 }
             }
         }
     }
-    Some(hits)
+    Some(())
 }
 
 /// The multiples k of the period at which the range [lo, hi] of a loop, shifted by k periods, can meet the range
@@ -272,10 +281,14 @@ pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
     }));
     for v in levels {
         let start = Vec2::new(range.min.x, v);
-        let Some(hits) = segment_hits(source, start, Vec2::X, width, None) else {
+        let mut cuts: Vec<f64> = vec![0.0, width];
+        let hits = for_each_hit(source, start, Vec2::X, width, None, |hit| {
+            cuts.push(hit.t);
+            Some(())
+        });
+        if hits.is_none() {
             continue;
-        };
-        let mut cuts: Vec<f64> = hits.iter().map(|h| h.t).chain([0.0, width]).collect();
+        }
         cuts.sort_by(f64::total_cmp);
         let mut best: Option<(f64, Vec2)> = None;
         for w in cuts.windows(2) {

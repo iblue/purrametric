@@ -9,23 +9,16 @@ use pm_topology::{FaceRef, LanePos};
 
 use crate::source::FaceSource;
 
-/// The size of the first square around a point in which [`LaneIndex::nearest`] looks for lanes, as a fraction of the
-/// size of the range of all lanes: a sixty-fourth holds only the lanes next to a point of a plate with a few thousand
-/// holes, and each doubling costs a query.
-pub const NEAREST_START_FRACTION: f64 = 1.0 / 64.0;
-
 /// The lanes of a face with their boxes.
 ///
-/// Invariant: `lanes`, `boxes`, the boxes of `plane` and those of `space` correspond by index; `range` holds every box of
+/// Invariant: `lanes`, the boxes of `plane` and those of `space` correspond by index; `range` holds every box of
 /// `plane`. Established by [`LaneIndex::new`]; the face does not change while the index is used.
 ///
 /// # Cost
-/// Three boxes (32, 48 and 48 bytes) and a place per lane, plus the trees.
+/// Two boxes (48 bytes each) and a place per lane, plus the trees.
 #[derive(Clone, Debug)]
 pub struct LaneIndex {
     lanes: Vec<LanePos>,
-    /// The boxes of the curves of the lanes in the parameter plane over the ranges of their edges.
-    boxes: Vec<Box2>,
     /// The boxes of the curves of the lanes in the parameter plane over the ranges of their edges, at z = 0.
     plane: BoxTree,
     /// The boxes of the edges in space, grown by their tolerances.
@@ -47,7 +40,6 @@ impl LaneIndex {
     pub(crate) fn of<'w, S: FaceSource<'w>>(source: S) -> LaneIndex {
         let lanes: Vec<LanePos> = source.lanes().collect();
         let mut range = Box2::empty();
-        let mut boxes = Vec::with_capacity(lanes.len());
         let mut plane = Vec::with_capacity(lanes.len());
         let mut space = Vec::with_capacity(lanes.len());
         for &lane in &lanes {
@@ -55,7 +47,6 @@ impl LaneIndex {
             let (t0, t1) = (edge.t0(), edge.t1());
             let b = source.lane_pcurve(lane).bounding_box(t0, t1);
             range = range.union(&b);
-            boxes.push(b);
             plane.push(Box3::new(
                 Vec3::new(b.min.x, b.min.y, 0.0),
                 Vec3::new(b.max.x, b.max.y, 0.0),
@@ -64,7 +55,6 @@ impl LaneIndex {
         }
         LaneIndex {
             lanes,
-            boxes,
             plane: BoxTree::new(plane),
             space: BoxTree::new(space),
             range,
@@ -88,33 +78,15 @@ impl LaneIndex {
             .map(|i| self.lanes[i])
     }
 
-    /// The lanes nearest to `uv` in the parameter plane, by the distance of their boxes (on equal distances in the order
-    /// of the face): those within a square around `uv` that doubles from [`NEAREST_START_FRACTION`] of the size of
-    /// the range until it holds a lane. Empty without lanes.
+    /// All lanes, nearest to `uv` in the parameter plane first, by the distance of their boxes (on equal distances in
+    /// the order of the face), produced lazily ([`pm_numerics::BoxTree::nearest_first`]).
     ///
     /// # Cost
-    /// O(log(range / start)) queries of the tree, and a sort of the lanes found.
-    pub(crate) fn nearest(&self, uv: Vec2) -> Vec<LanePos> {
-        if self.lanes.is_empty() {
-            return Vec::new();
-        }
-        let size = (self.range.max - self.range.min).length();
-        let far = size + self.range.distance_to(uv);
-        let mut half = size * NEAREST_START_FRACTION;
-        loop {
-            let square = Box2::new(uv - Vec2::new(half, half), uv + Vec2::new(half, half));
-            let lifted = Box3::new(
-                Vec3::new(square.min.x, square.min.y, 0.0),
-                Vec3::new(square.max.x, square.max.y, 0.0),
-            );
-            let mut found = self.plane.query(&lifted);
-            if !found.is_empty() || half >= far {
-                let distance = |i: usize| self.boxes[i].distance_to(uv);
-                found.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)).then(a.cmp(&b)));
-                return found.into_iter().map(|i| self.lanes[i]).collect();
-            }
-            half *= 2.0;
-        }
+    /// O(log lanes) per lane taken while the nearest lie in few leaves; one allocation for the walk.
+    pub(crate) fn nearest_first(&self, uv: Vec2) -> impl Iterator<Item = LanePos> + '_ {
+        self.plane
+            .nearest_first(Vec3::new(uv.x, uv.y, 0.0))
+            .map(|i| self.lanes[i])
     }
 
     /// The union of the boxes of the lanes in the parameter plane.

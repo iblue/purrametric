@@ -229,7 +229,8 @@ pub trait FaceAlgorithmsFaceRef {
     /// `index` is built over this face, which has not changed since.
     ///
     /// # Cost
-    /// Per path a query of the trees and the intersections with the lanes near it.
+    /// Per path a query of the trees and the intersections with the lanes near it; one allocation per query and for
+    /// the walk over the lanes nearest to the point.
     fn classify_with(self, uv: Vec2, index: &LaneIndex) -> Containment;
 
     /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the
@@ -368,7 +369,7 @@ pub trait FaceAlgorithmsBodyRef {
     ///
     /// # Cost
     /// An inner point and the intersections of the segment with the faces its box meets, per face tried; usually
-    /// one.
+    /// one, taken nearest first from the index in O(log faces) (without an index, building one first).
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
 
     /// On which side of the sheet `p` lies: `Inside` behind it (on the side its normals point away from), `Outside`

@@ -17,15 +17,14 @@ use crate::{Containment, Containment3};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
 ///
-/// Invariant: `faces` ascend by ID; `boxes` and the boxes of `tree` have the same index; `hull` is their union.
-/// Established by [`FaceIndex::new`].
+/// Invariant: `faces` ascend by ID; the boxes of `tree` are those of the faces, with the same index; `hull` is their
+/// union. Established by [`FaceIndex::new`].
 ///
 /// # Cost
-/// A box of 48 bytes and an ID per face, plus the tree.
+/// An ID per face, plus the tree with a box of 48 bytes per face.
 #[derive(Clone, Debug)]
 pub struct FaceIndex {
     faces: Vec<FaceId>,
-    boxes: Vec<Box3>,
     tree: BoxTree,
     hull: Box3,
 }
@@ -55,9 +54,8 @@ impl FaceIndex {
         let boxes: Vec<Box3> = faces.iter().map(|&f| world.face(f).space_box()).collect();
         let hull = boxes.iter().fold(Box3::empty(), |h, b| h.union(b));
         FaceIndex {
-            tree: BoxTree::new(boxes.clone()),
+            tree: BoxTree::new(boxes),
             faces,
-            boxes,
             hull,
         }
     }
@@ -137,14 +135,13 @@ pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
 }
 
 /// The decision by the first face, in the order of the distance of its box from `p` and then of the IDs, whose
-/// segment from `p` to its inner point is not degenerate; empty if every one is.
+/// segment from `p` to its inner point is not degenerate; empty if every one is. The faces come from the tree nearest
+/// first ([`BoxTree::nearest_first`]), so a decision by the nearest face opens only the nodes on the way to it.
+///
+/// # Cost
+/// Per face tried an inner point and the intersections of the segment; O(log faces) per face taken from the tree.
 fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Containment3> {
-    let mut order: Vec<usize> = (0..index.faces.len()).collect();
-    order.sort_by(|&i, &j| {
-        let (di, dj) = (index.boxes[i].distance_to(p), index.boxes[j].distance_to(p));
-        di.total_cmp(&dj).then(index.faces[i].cmp(&index.faces[j]))
-    });
-    order.into_iter().find_map(|i| {
+    index.tree.nearest_first(p).find_map(|i| {
         let target = world.face(index.faces[i]);
         decide(world, p, target, inner_point(target), index)
     })
