@@ -11,7 +11,7 @@
 use std::f64::consts::PI;
 
 use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, contains_angle};
-use pm_numerics::{Vec2, Vec3, atan2, sin_cos, sqrt};
+use pm_numerics::{SymmetricEigen2, Vec2, Vec3, atan2, sqrt};
 
 /// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,14 +82,10 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
 /// The ellipse o + cos t·u + sin t·v given by the conjugate semi-diameters u and v: its semi-axes are the square
 /// roots of the eigenvalues of u·uᵀ + v·vᵀ, along its eigenvectors, and it runs counterclockwise if u × v is positive.
 fn ellipse_of(center: Vec2, u: Vec2, v: Vec2) -> Ellipse2 {
-    let (xx, xy, yy) = (u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y);
-    let half_trace = (xx + yy) / 2.0;
-    let half_difference = (xx - yy) / 2.0;
-    let spread = sqrt(half_difference * half_difference + xy * xy);
-    let major = sqrt(half_trace + spread);
-    let minor = sqrt((half_trace - spread).max(0.0)).min(major);
-    let (sin, cos) = sin_cos(atan2(xy, half_difference) / 2.0);
-    let axis = Vec2::new(cos, sin);
+    let eigen = SymmetricEigen2::new(u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y);
+    let major = sqrt(eigen.larger());
+    let minor = sqrt(eigen.smaller().max(0.0)).min(major);
+    let axis = eigen.axis();
     let turn = if u.cross(v) >= 0.0 { 1.0 } else { -1.0 };
     Ellipse2::new(Frame2::new(center, axis, axis.perpendicular() * turn), major, minor)
 }

@@ -68,8 +68,8 @@ use pm_geometry::{
     Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, acos, atan2, sin_cos,
-    sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, Vec2, Vec3, acos,
+    sin_cos, sqrt,
 };
 
 use crate::curve_distance::{project, project_from};
@@ -797,13 +797,12 @@ impl<'s> Search<'s> {
         let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
             return Vec::new();
         };
-        let mean = (q11 + q22) / 2.0;
-        let half_difference = (q11 - q22) / 2.0;
-        let radius = sqrt(half_difference * half_difference + q12 * q12);
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let (mean, radius) = (eigen.mean(), eigen.radius());
         if mean.abs() >= radius {
             return Vec::new();
         }
-        let axis = atan2(q12, half_difference) / 2.0;
+        let axis = eigen.angle();
         let tilt = acos(-mean / radius) / 2.0;
         let mut out = Vec::with_capacity(4);
         for angle in [axis + tilt, axis - tilt] {
@@ -1022,9 +1021,8 @@ impl<'s> Search<'s> {
         let Some((_, [q11, q12, q22])) = self.second_order(p) else {
             return (0.0, 0.0);
         };
-        let mean = (q11 + q22) / 2.0;
-        let radius = sqrt(((q11 - q22) / 2.0) * ((q11 - q22) / 2.0) + q12 * q12);
-        let (x, y) = (mean - radius, mean + radius);
+        let eigen = SymmetricEigen2::new(q11, q12, q22);
+        let (x, y) = (eigen.smaller(), eigen.larger());
         if x.abs() <= y.abs() { (x, y) } else { (y, x) }
     }
 }

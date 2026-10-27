@@ -57,7 +57,7 @@ pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use hasher::StableHasher;
-pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, Vector, max_abs};
+pub use linalg::{Cholesky, Matrix, QR, SINGULAR_PIVOT, SymmetricEigen2, Vector, max_abs};
 pub use math::{
     acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };

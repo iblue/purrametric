@@ -1,12 +1,14 @@
-//! Dense linear algebra of any size: vectors, matrices, the Cholesky and the QR decomposition.
+//! Dense linear algebra of any size: vectors, matrices, the Cholesky and the QR decomposition; and the
+//! eigen-decomposition of a symmetric 2×2 matrix in closed form.
 //!
 //! Every loop runs in a fixed order and every sum is accumulated in index order, so that the bits do not depend on
 //! the platform. There is no sparse matrix yet: systems are solved densely (see [`crate::GaussNewton`]).
 
 use std::ops::{Index, IndexMut};
 
-use crate::math::sqrt;
+use crate::math::{atan2, sin_cos, sqrt};
 use crate::solve::SolveError;
+use crate::vector::Vec2;
 
 /// Margin, in units of the rounding of `f64`, below which a pivot counts as zero relative to the largest pivot.
 /// Rounding errors of a factorization grow with the size of the system (about with √n for random rounding, n for the
@@ -555,9 +557,114 @@ impl QR {
     }
 }
 
+/// The eigen-decomposition of the symmetric 2×2 matrix [[a, b], [b, c]] in closed form: its eigenvalues are
+/// m ± r with the mean m = (a + c) / 2 and the radius r = √(((a − c) / 2)² + b²), and the eigenvector of m + r lies at
+/// the angle atan2(b, (a − c) / 2) / 2 from the x axis, the one of m − r perpendicular to it. E.g. the principal
+/// curvatures of a quadratic form, or the semi-axes of an ellipse from two conjugate semi-diameters.
+///
+/// Invariant: `radius` = √(`half_difference`² + `off_diagonal`²) ≥ 0. Established by [`SymmetricEigen2::new`].
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SymmetricEigen2 {
+    mean: f64,
+    half_difference: f64,
+    off_diagonal: f64,
+    radius: f64,
+}
+
+impl SymmetricEigen2 {
+    /// The decomposition of [[a, b], [b, c]].
+    ///
+    /// # Cost
+    /// One square root; the angle is computed only when asked for.
+    pub fn new(a: f64, b: f64, c: f64) -> SymmetricEigen2 {
+        let half_difference = (a - c) / 2.0;
+        SymmetricEigen2 {
+            mean: (a + c) / 2.0,
+            half_difference,
+            off_diagonal: b,
+            radius: sqrt(half_difference * half_difference + b * b),
+        }
+    }
+
+    /// The mean of the eigenvalues, half the trace.
+    pub fn mean(&self) -> f64 {
+        self.mean
+    }
+
+    /// Half the difference of the eigenvalues, ≥ 0.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The larger eigenvalue, mean + radius.
+    pub fn larger(&self) -> f64 {
+        self.mean + self.radius
+    }
+
+    /// The smaller eigenvalue, mean − radius.
+    pub fn smaller(&self) -> f64 {
+        self.mean - self.radius
+    }
+
+    /// The angle of the eigenvector of the larger eigenvalue from the x axis, atan2(b, (a − c) / 2) / 2, in
+    /// [−π/2, π/2]; 0 for a multiple of the identity, where every direction is an eigenvector.
+    ///
+    /// # Cost
+    /// One arctangent.
+    pub fn angle(&self) -> f64 {
+        atan2(self.off_diagonal, self.half_difference) / 2.0
+    }
+
+    /// The unit eigenvector of the larger eigenvalue, at [`SymmetricEigen2::angle`]; the one of the smaller is its
+    /// [`Vec2::perpendicular`].
+    ///
+    /// # Cost
+    /// One arctangent, one sine and cosine.
+    pub fn axis(&self) -> Vec2 {
+        let (sin, cos) = sin_cos(self.angle());
+        Vec2::new(cos, sin)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_eigenvectors_of_a_symmetric_2x2_matrix_take_their_eigenvalues() {
+        for (a, b, c) in [(3.0, 1.0, -2.0), (1.0, -4.0, 1.0), (-2.0, 0.5, -7.0), (5.0, 0.0, 1.0)] {
+            let e = SymmetricEigen2::new(a, b, c);
+            let apply = |v: Vec2| Vec2::new(a * v.x + b * v.y, b * v.x + c * v.y);
+            let (major, minor) = (e.axis(), e.axis().perpendicular());
+            assert!(
+                (apply(major) - major * e.larger()).length() <= 1e-14 * e.radius().max(1.0),
+                "{a} {b} {c}"
+            );
+            assert!(
+                (apply(minor) - minor * e.smaller()).length() <= 1e-14 * e.radius().max(1.0),
+                "{a} {b} {c}"
+            );
+            assert!(e.larger() >= e.smaller() && e.radius() >= 0.0);
+            assert_eq!(e.mean(), (a + c) / 2.0);
+            assert!((e.larger() + e.smaller() - (a + c)).abs() <= 1e-14 * (a + c).abs().max(1.0));
+            assert!((e.larger() * e.smaller() - (a * c - b * b)).abs() <= 1e-13 * (a * c - b * b).abs().max(1.0));
+        }
+    }
+
+    #[test]
+    fn a_diagonal_matrix_has_the_axes_as_eigenvectors() {
+        let e = SymmetricEigen2::new(5.0, 0.0, 1.0);
+        assert_eq!((e.larger(), e.smaller(), e.angle()), (5.0, 1.0, 0.0));
+        assert_eq!(e.axis(), Vec2::X);
+        let swapped = SymmetricEigen2::new(1.0, 0.0, 5.0);
+        assert_eq!((swapped.larger(), swapped.smaller()), (5.0, 1.0));
+        assert!((swapped.angle() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
+        let identity = SymmetricEigen2::new(2.0, 0.0, 2.0);
+        assert_eq!((identity.radius(), identity.angle()), (0.0, 0.0));
+    }
 
     fn residual(a: &Matrix, x: &Vector, b: &Vector) -> f64 {
         let ax = a.mul_vector(x);
