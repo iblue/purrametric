@@ -43,12 +43,12 @@ use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, SurfaceSide};
 use crate::eval::SurfaceEval;
-use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError};
+use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, SPAN_REFERENCE_DEGREE, fade};
+use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
+use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
-use crate::periodic::periods_up_to;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
@@ -81,9 +81,14 @@ pub struct RegularRange {
 /// S_v vanishes nowhere in the range of the knots except at a pole); `poles` tells exactly which sides of an open
 /// direction have a row of control points that is one point, bit for bit. Established by [`NurbsSurface::new`].
 ///
+/// `transitions` holds per direction and end the length ℓ of the transition of the extension, empty where the
+/// direction is not continued (periodic or a pole), as [`EXTENSION_TRANSITION_SPANS`] widths of the knot interval at
+/// that end; established by [`NurbsSurface::new`], so that evaluating a point needs no look at the knots.
+///
 /// # Cost
-/// 24 bytes per control point, 8 per weight, both knot vectors and the cache of the regular range: about 2.7 KB for a
-/// bicubic surface with 10 × 10 control points, 3.5 KB rational. Behind the `Arc` of [`Surface::Nurbs`].
+/// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
+/// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Behind the `Arc` of
+/// [`Surface::Nurbs`].
 #[derive(Clone, Debug)]
 pub struct NurbsSurface {
     u_knots: Arc<KnotVector>,
@@ -91,6 +96,7 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     poles: [bool; 4],
+    transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
 }
 
@@ -98,272 +104,6 @@ pub struct NurbsSurface {
 impl PartialEq for NurbsSurface {
     fn eq(&self, o: &NurbsSurface) -> bool {
         self.u_knots == o.u_knots && self.v_knots == o.v_knots && self.points == o.points && self.weights == o.weights
-    }
-}
-
-/// An end of a direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum End {
-    Min,
-    Max,
-}
-
-impl End {
-    /// +1 at the end Max, −1 at Min: the sign of s against the parameter.
-    fn sign(self) -> f64 {
-        match self {
-            End::Min => -1.0,
-            End::Max => 1.0,
-        }
-    }
-
-    fn index(self) -> usize {
-        match self {
-            End::Min => 0,
-            End::Max => 1,
-        }
-    }
-}
-
-/// The kind of a piece of one direction.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    /// A knot interval of the range, by the index of its span.
-    Interval(usize),
-    /// The transition of the extension at an end.
-    Transition(End),
-    /// The ray of the extension at an end.
-    Ray(End),
-}
-
-/// A piece of one direction over a part [lo, hi] of the parameter (a ray may reach to ±∞), with the shift by whole
-/// periods that brings the part into the range of the knots.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Piece {
-    kind: Kind,
-    lo: f64,
-    hi: f64,
-    shift: f64,
-}
-
-impl Piece {
-    fn is_bounded(&self) -> bool {
-        self.lo.is_finite() && self.hi.is_finite()
-    }
-
-    /// The part in the range of the knots (moved back by the shift).
-    fn part(&self) -> (f64, f64) {
-        (self.lo - self.shift, self.hi - self.shift)
-    }
-
-    /// The same piece over a representative part of unit length at the finite end of an unbounded ray: the
-    /// numerator of the normal is linear along a ray, so this part tells everything.
-    fn representative(&self) -> Piece {
-        match (self.lo.is_finite(), self.hi.is_finite()) {
-            (true, false) => Piece {
-                hi: self.lo + 1.0,
-                ..*self
-            },
-            (false, true) => Piece {
-                lo: self.hi - 1.0,
-                ..*self
-            },
-            _ => *self,
-        }
-    }
-}
-
-/// One direction of the surface: its knots and per end the length ℓ of the transition, empty where the direction is
-/// not continued (periodic, or a pole).
-struct Axis<'a> {
-    knots: &'a KnotVector,
-    transition: [Option<f64>; 2],
-}
-
-/// Where a parameter lies in its direction.
-#[derive(Clone, Copy, Debug)]
-enum Place {
-    /// In the range of the knots (periodic: reduced).
-    Inside(f64),
-    /// In the extension at `end`, s beyond the end of the range.
-    Beyond(End, f64),
-}
-
-impl Axis<'_> {
-    fn range(&self) -> (f64, f64) {
-        self.knots.range()
-    }
-
-    /// The parameter at an end of the range.
-    fn end(&self, end: End) -> f64 {
-        let (lo, hi) = self.range();
-        match end {
-            End::Min => lo,
-            End::Max => hi,
-        }
-    }
-
-    fn ell(&self, end: End) -> f64 {
-        self.transition[end.index()].expect("the end is continued")
-    }
-
-    /// Where t lies.
-    ///
-    /// # Preconditions
-    /// t lies in the range or on a side that is continued.
-    fn place(&self, t: f64) -> Place {
-        if self.knots.is_periodic() {
-            return Place::Inside(self.knots.reduce(t));
-        }
-        let (lo, hi) = self.range();
-        let (end, s) = if t > hi {
-            (End::Max, t - hi)
-        } else if t < lo {
-            (End::Min, lo - t)
-        } else {
-            return Place::Inside(t);
-        };
-        assert!(
-            self.transition[end.index()].is_some(),
-            "a NURBS surface is not continued beyond a pole, got the parameter {t} outside [{lo}, {hi}]"
-        );
-        Place::Beyond(end, s)
-    }
-
-    /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
-    /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
-    /// end, each where the end is continued.
-    fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
-        if let Some(period) = self.knots.period() {
-            let (k0, _) = self.range();
-            let mut turn = periods_up_to(k0, t0, period);
-            loop {
-                let base = k0 + turn * period;
-                let (a, b) = (t0.max(base), t1.min(base + period));
-                if a <= b {
-                    self.intervals(a, b, turn * period, &mut visit);
-                }
-                turn += 1.0;
-                if k0 + turn * period >= t1 {
-                    break;
-                }
-            }
-            return;
-        }
-        let (lo, hi) = self.range();
-        if let Some(l) = self.transition[0] {
-            if t0 < lo - l {
-                visit(Piece {
-                    kind: Kind::Ray(End::Min),
-                    lo: t0,
-                    hi: t1.min(lo - l),
-                    shift: 0.0,
-                });
-            }
-            if t0 < lo && t1 > lo - l {
-                visit(Piece {
-                    kind: Kind::Transition(End::Min),
-                    lo: t0.max(lo - l),
-                    hi: t1.min(lo),
-                    shift: 0.0,
-                });
-            }
-        }
-        if t1 >= lo && t0 <= hi {
-            self.intervals(t0.max(lo), t1.min(hi), 0.0, &mut visit);
-        }
-        if let Some(l) = self.transition[1] {
-            if t1 > hi && t0 < hi + l {
-                visit(Piece {
-                    kind: Kind::Transition(End::Max),
-                    lo: t0.max(hi),
-                    hi: t1.min(hi + l),
-                    shift: 0.0,
-                });
-            }
-            if t1 > hi + l {
-                visit(Piece {
-                    kind: Kind::Ray(End::Max),
-                    lo: t0.max(hi + l),
-                    hi: t1,
-                    shift: 0.0,
-                });
-            }
-        }
-    }
-
-    /// Visits the knot intervals meeting [a, b] (shifted by `shift` from the range of the knots), each cut to it.
-    fn intervals(&self, a: f64, b: f64, shift: f64, visit: &mut impl FnMut(Piece)) {
-        let breaks = self.knots.breaks();
-        for w in breaks.windows(2) {
-            let (x, y) = (w[0] + shift, w[1] + shift);
-            if y < a || x > b || (y == a && a < b) {
-                continue;
-            }
-            visit(Piece {
-                kind: Kind::Interval(self.knots.span((w[0] + w[1]) / 2.0)),
-                lo: a.max(x),
-                hi: b.min(y),
-                shift,
-            });
-            if y >= b {
-                break;
-            }
-        }
-    }
-
-    /// The number of equal parts a knot interval is divided into as spans, as for curves.
-    fn parts(&self) -> usize {
-        (self.knots.degree().saturating_sub(1))
-            .div_ceil(SPAN_REFERENCE_DEGREE - 1)
-            .max(1)
-    }
-
-    /// The boundaries of the spans in [t0, t1], with t0 and t1: the knot intervals divided into equal parts, each
-    /// transition and each ray one span.
-    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let m = self.parts();
-        let mut inner = Vec::new();
-        self.pieces(t0, t1, |p| match p.kind {
-            Kind::Interval(span) => {
-                let (a, b) = (
-                    self.knots.knot(span as isize) + p.shift,
-                    self.knots.knot(span as isize + 1) + p.shift,
-                );
-                for k in 0..m {
-                    inner.push(a + (b - a) * (k as f64 / m as f64));
-                }
-                inner.push(b);
-            }
-            Kind::Transition(end) => {
-                let (e, l) = (self.end(end), self.ell(end));
-                inner.push(e);
-                inner.push(e + end.sign() * l);
-            }
-            Kind::Ray(_) => {}
-        });
-        let mut spans = vec![t0];
-        inner.sort_by(f64::total_cmp);
-        spans.extend(inner.into_iter().filter(|&b| b > t0 && b < t1));
-        if t1 > t0 {
-            spans.push(t1);
-        }
-        spans.dedup();
-        spans
-    }
-
-    /// The width of the span that contains t; ∞ on a ray.
-    fn span_width(&self, t: f64) -> f64 {
-        match self.place(t) {
-            Place::Inside(r) => {
-                let span = self.knots.span(r) as isize;
-                (self.knots.knot(span + 1) - self.knots.knot(span)) / self.parts() as f64
-            }
-            Place::Beyond(end, s) => {
-                let l = self.ell(end);
-                if s < l { l } else { f64::INFINITY }
-            }
-        }
     }
 }
 
@@ -423,12 +163,7 @@ impl NurbsSurface {
         if points.len() != nu * nv {
             return Err(NurbsError::PointCount(nu * nv, points.len()));
         }
-        if !weights.is_empty() && weights.len() != nu * nv {
-            return Err(NurbsError::WeightCount(nu * nv, weights.len()));
-        }
-        if let Some(i) = weights.iter().position(|&w| !(w > 0.0 && w.is_finite())) {
-            return Err(NurbsError::Weight(i));
-        }
+        check_weights(&weights, nu * nv)?;
         let mut poles = [false; 4];
         if !u_knots.is_periodic() {
             poles[SurfaceSide::UMin.index()] = one_point(&points, 0..nv);
@@ -438,12 +173,17 @@ impl NurbsSurface {
             poles[SurfaceSide::VMin.index()] = one_point(&points, (0..nu).map(|i| i * nv));
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
+        let transitions = [
+            transitions(&u_knots, [poles[0], poles[1]]),
+            transitions(&v_knots, [poles[2], poles[3]]),
+        ];
         let surface = NurbsSurface {
             u_knots,
             v_knots,
             points,
             weights,
             poles,
+            transitions,
             regular: Cache::new(),
         };
         surface.check_regular()?;
@@ -507,28 +247,18 @@ impl NurbsSurface {
         (i.rem_euclid(nu) * nv + j.rem_euclid(nv)) as usize
     }
 
-    /// The two directions.
+    /// The two directions with the transitions of the extension, without allocation.
     fn axes(&self) -> [Axis<'_>; 2] {
         [
-            self.axis(&self.u_knots, SurfaceSide::UMin, SurfaceSide::UMax),
-            self.axis(&self.v_knots, SurfaceSide::VMin, SurfaceSide::VMax),
+            Axis {
+                knots: &self.u_knots,
+                transition: self.transitions[0],
+            },
+            Axis {
+                knots: &self.v_knots,
+                transition: self.transitions[1],
+            },
         ]
-    }
-
-    /// The direction with `knots` and the sides `min` and `max`: continued at a side unless periodic or a pole, with
-    /// the transition [`EXTENSION_TRANSITION_SPANS`] widths of the knot interval at that end.
-    fn axis<'a>(&self, knots: &'a KnotVector, min: SurfaceSide, max: SurfaceSide) -> Axis<'a> {
-        let breaks = knots.breaks();
-        let n = breaks.len();
-        let open = !knots.is_periodic();
-        let ell = |pole: bool, width: f64| (open && !pole).then_some(EXTENSION_TRANSITION_SPANS * width);
-        Axis {
-            knots,
-            transition: [
-                ell(self.poles[min.index()], breaks[1] - breaks[0]),
-                ell(self.poles[max.index()], breaks[n - 1] - breaks[n - 2]),
-            ],
-        }
     }
 
     /// ∂u^i ∂v^j S for i ≤ `iu`, j ≤ `jv` at (u, v) in the range of the knots (periodic: reduced), by the basis
@@ -884,11 +614,8 @@ impl NurbsSurface {
 
     /// Checks the regularity of every pair of knot intervals, halving where unproven.
     fn check_regular(&self) -> Result<(), NurbsError> {
-        let (ub, vb) = (self.u_knots.breaks(), self.v_knots.breaks());
-        for wu in ub.windows(2) {
-            let su = self.u_knots.span((wu[0] + wu[1]) / 2.0);
-            for wv in vb.windows(2) {
-                let sv = self.v_knots.span((wv[0] + wv[1]) / 2.0);
+        for (su, _, _) in self.u_knots.intervals() {
+            for (sv, _, _) in self.v_knots.intervals() {
                 self.prove_regular(&self.interval_patch(su, sv), 0)?;
             }
         }
@@ -928,7 +655,7 @@ impl NurbsSurface {
                 continue;
             }
             let mut along = Vec::new();
-            axes[1].intervals(vlo, vhi, 0.0, &mut |p| along.push(p));
+            axes[1].intervals(vlo, vhi, 0.0, 0.0, &mut |p| along.push(p));
             length[end.index()] = self.side_length(0, end, &along);
         }
         // Then the sides in v along the range in u already continued, corners included.
@@ -982,6 +709,7 @@ impl NurbsSurface {
                 kind: Kind::Transition(end),
                 lo: e.min(e + sigma * l),
                 hi: e.max(e + sigma * l),
+                turn: 0.0,
                 shift: 0.0,
             };
             let pair = |across_piece: &Piece| {
@@ -1014,6 +742,7 @@ impl NurbsSurface {
                 kind: Kind::Ray(end),
                 lo: (e + sigma * l).min(e + sigma * (l + 1.0)),
                 hi: (e + sigma * l).max(e + sigma * (l + 1.0)),
+                turn: 0.0,
                 shift: 0.0,
             };
             let (pu, pv) = pair(&ray);
@@ -1082,6 +811,15 @@ impl NurbsSurface {
         let (base, slope) = linear_parts(&normals, along, end);
         base.iter().all(|&b| b.dot(m) > 0.0) && slope.iter().all(|&c| c.dot(m) >= 0.0)
     }
+}
+
+/// The lengths of the transitions at both ends of the direction with `knots` (see [`NurbsSurface`]): continued at an
+/// end unless the direction is periodic or `poles` says the end is a pole.
+fn transitions(knots: &KnotVector, poles: [bool; 2]) -> [Option<f64>; 2] {
+    let open = !knots.is_periodic();
+    let (first, last) = knots.end_widths();
+    let ell = |pole: bool, width: f64| (open && !pole).then_some(EXTENSION_TRANSITION_SPANS * width);
+    [ell(poles[0], first), ell(poles[1], last)]
 }
 
 /// True if the control points at `indices` are one point, bit for bit.
@@ -1282,9 +1020,11 @@ impl SurfaceEval for NurbsSurface {
         )
     }
 
+    /// The widths of the spans that [`Axis::span_at`] gives, without allocating.
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
         let [au, av] = self.axes();
-        Vec2::new(au.span_width(u), av.span_width(v))
+        let width = |(lo, hi): (f64, f64)| hi - lo;
+        Vec2::new(width(au.span_at(u)), width(av.span_at(v)))
     }
 
     /// In the range of the knots of the other direction (or periodic there) the NURBS curve of the line: its control
@@ -1357,6 +1097,7 @@ impl SurfaceEval for NurbsSurface {
             points: self.points.iter().map(|&p| t.apply_point(p)).collect(),
             weights: self.weights.clone(),
             poles: self.poles,
+            transitions: self.transitions,
             regular: match self.regular.get() {
                 Some(&r) => Cache::with_value(r),
                 None => Cache::new(),
