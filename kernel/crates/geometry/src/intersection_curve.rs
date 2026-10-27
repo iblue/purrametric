@@ -424,8 +424,8 @@ impl SurfacePair {
     }
 
     /// (u, v) of the foot of `q` on the surface of `side` near `near`: in closed form on an analytic surface (unrolled
-    /// next to `near`), otherwise Newton on the gradient of ½ · |s(u, v) − q|² from `near`, to [`CORRECTOR_TARGET`]
-    /// along the surface.
+    /// next to `near`), otherwise by Newton from `near` ([`Surface::foot`]), to [`CORRECTOR_TARGET`] along the
+    /// surface.
     ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge.
@@ -434,29 +434,7 @@ impl SurfacePair {
         if let Some(uv) = s.uv_of(q, near) {
             return Ok(uv);
         }
-        let r = self.range(side);
-        let start = s.derivatives(near.x, near.y, 1);
-        let target = CORRECTOR_TARGET * start.at(1, 0).length().max(start.at(0, 1).length());
-        let x = Newton::solve(
-            |x: &[f64; 2]| {
-                let d = s.derivatives(x[0], x[1], 2);
-                let off = d.at(0, 0) - q;
-                let (su, sv) = (d.at(1, 0), d.at(0, 1));
-                let cross = su.dot(sv) + off.dot(d.at(1, 1));
-                (
-                    [off.dot(su), off.dot(sv)],
-                    [
-                        [su.dot(su) + off.dot(d.at(2, 0)), cross],
-                        [cross, sv.dot(sv) + off.dot(d.at(0, 2))],
-                    ],
-                )
-            },
-            [near.x.clamp(r.min.x, r.max.x), near.y.clamp(r.min.y, r.max.y)],
-            [r.min.x, r.min.y],
-            [r.max.x, r.max.y],
-            target,
-        )?;
-        Ok(Vec2::new(x[0], x[1]))
+        s.foot(q, near, self.range(side), CORRECTOR_TARGET)
     }
 
     /// The corrector: pulls `near` onto both surfaces in the plane through `near` perpendicular to `tangent`, from

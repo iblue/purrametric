@@ -202,7 +202,6 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// # Cost
 /// O(span areas · [`crate::DISTANCE_SAMPLES`]²) Newton solves; allocations for the spans.
 pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
-    let (u0, u1, v0, v1) = (uv.min.x, uv.max.x, uv.min.y, uv.max.y);
     assert!(
         uv.is_finite(),
         "the general projection onto a surface needs a finite range, got {uv:?}"
@@ -238,25 +237,8 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     for &u in su {
         for &v in sv {
             consider(Vec2::new(u, v));
-            let start = s.derivatives(u, v, 1);
-            let target = PROJECTION_TARGET * start.at(1, 0).length().max(start.at(0, 1).length());
-            let gradient = |x: &[f64; 2]| {
-                let d = s.derivatives(x[0], x[1], 2);
-                let offset = d.at(0, 0) - p;
-                let (su, sv) = (d.at(1, 0), d.at(0, 1));
-                let cross = su.dot(sv) + offset.dot(d.at(1, 1));
-                (
-                    [offset.dot(su), offset.dot(sv)],
-                    [
-                        [su.dot(su) + offset.dot(d.at(2, 0)), cross],
-                        [cross, sv.dot(sv) + offset.dot(d.at(0, 2))],
-                    ],
-                )
-            };
-            if target > 0.0
-                && let Ok([a, b]) = Newton::solve(gradient, [u, v], [u0, v0], [u1, v1], target)
-            {
-                consider(Vec2::new(a, b));
+            if let Ok(foot) = s.foot(p, Vec2::new(u, v), uv, PROJECTION_TARGET) {
+                consider(foot);
             }
         }
     }
