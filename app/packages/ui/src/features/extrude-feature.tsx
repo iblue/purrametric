@@ -155,6 +155,18 @@ function operationOf(kind: OperationKind, scope: readonly NameId[]): Operation {
   return kind === 'newBody' ? { type: 'newBody' } : { type: kind, scope };
 }
 
+/**
+ * The operation after the user chose another kind: it keeps its scope, and an empty scope (a new body has none) is
+ * filled with `bodies`, every body of the part, so that the operation acts on all of them until the user narrows it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withOperationKind(operation: Operation, kind: OperationKind, bodies: readonly NameId[]): Operation {
+  const scope = scopeOf(operation);
+  return operationOf(kind, scope.length > 0 ? scope : bodies);
+}
+
 const REGIONS: SelectionField<'extrude'> = {
   id: 'regions',
   label: 'extrude.regions',
@@ -258,8 +270,9 @@ function complete(spec: ExtrudeSpec): boolean {
 
 /**
  * The parameters of a new extrusion: the selected regions, one side blind by the default length, and either a new
- * body or (for a cut) removing from every body of the part. A scope is never filled implicitly elsewhere: which
- * bodies are affected is always explicit.
+ * body or (for a cut) removing from every body of the part. The scope is always an explicit list of bodies in the
+ * parameters, never "all bodies" by convention: a new cut lists every body, as does a change to an operation with a
+ * scope while the scope is empty (see `withOperationKind`), and the user narrows it.
  *
  * # Preconditions
  * None.
@@ -376,11 +389,9 @@ function OperationSection({ spec, change }: FeaturePageProps<'extrude'>) {
         label="extrude.operation"
         value={operation.type}
         options={OPERATION_OPTIONS}
-        change={(kind) => {
-          const scope = scopeOf(operation);
-          const filled = scope.length > 0 ? scope : bodyNames(app.store.getState());
-          change({ ...spec, operation: operationOf(kind, filled) });
-        }}
+        change={(kind) =>
+          change({ ...spec, operation: withOperationKind(operation, kind, bodyNames(app.store.getState())) })
+        }
       />
       {operation.type !== 'newBody' && <SelectionBox field={SCOPE} spec={spec} change={change} />}
     </Section>

@@ -9,7 +9,7 @@ import { dimensionBatch } from '../components/DimensionEditor';
 import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 
-import { awaitedEnds, endKind, extentKind, withExtentKind } from './extrude-feature';
+import { awaitedEnds, endKind, extentKind, withExtentKind, withOperationKind } from './extrude-feature';
 import { FEATURES, SPEC_NAMES } from './registry';
 import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
 
@@ -36,6 +36,18 @@ describe('withExtentKind', () => {
 
   it('keeps the extent until a vertex is picked', () => {
     expect(withExtentKind(blind, 'upToVertex')).toBe(blind);
+  });
+});
+
+describe('withOperationKind', () => {
+  it('keeps the scope, and fills an empty one with every body', () => {
+    expect(withOperationKind({ type: 'remove', scope: [3] }, 'add', [3, 4])).toEqual({ type: 'add', scope: [3] });
+    expect(withOperationKind({ type: 'newBody' }, 'remove', [3, 4])).toEqual({ type: 'remove', scope: [3, 4] });
+    expect(withOperationKind({ type: 'intersect', scope: [] }, 'add', [5])).toEqual({ type: 'add', scope: [5] });
+  });
+
+  it('drops the scope for a new body', () => {
+    expect(withOperationKind({ type: 'remove', scope: [3] }, 'newBody', [3, 4])).toEqual({ type: 'newBody' });
   });
 });
 
