@@ -1,0 +1,104 @@
+{
+  "test": "bugs/three-crossed-cylinders-of-nearly-equal-radii",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e5724ffa8ec7d95e",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 18,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 3368859.3840067824,
+      "area": 153594.02815577263,
+      "centroid": [
+        -1.0818003102023985e-10,
+        2.205337841485254e-12,
+        -1.0782566523193192e-10
+      ],
+      "min": [
+        -104.5,
+        -100.0,
+        -100.0
+      ],
+      "max": [
+        104.5,
+        100.0,
+        100.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 5: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 5: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Extrude 3 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 5 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)",
+        "Extrude 5 · Side(Sketch 5 / Circle 1) ‹Extrude 5: Twin, Around(Extrude 5 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))›",
+        "Extrude 5 · Side(Sketch 5 / Circle 1) ‹Extrude 5: Twin, Around(Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))›",
+        "Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 139,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 23818,
+        "LeafCopies": 3,
+        "NewtonSolves": 1846,
+        "NewtonSteps": 2329,
+        "NotConverged": 19,
+        "Projections": 10247,
+        "QuadratureIntervals": 348,
+        "RootSteps": 7637,
+        "SurfaceEvaluations": 32535
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 78388,
+        "LeafCopies": 11,
+        "NewtonSolves": 2904,
+        "NewtonSteps": 3510,
+        "NotConverged": 361,
+        "Projections": 23669,
+        "QuadratureIntervals": 260,
+        "RootSteps": 16728,
+        "SurfaceEvaluations": 66540
+      }
+    }
+  ]
+}

@@ -1,9 +1,9 @@
-//! Splitting: an edge at a vertex, a face along a chain of new edges, a closed chain cut into a face, and two loops
-//! of a face joined by a chain. Operations that imprint curves into faces (boolean, blend) insert their chains with
-//! these methods; which of the three, the order of the chains and the geometric decisions (where a chain attaches to
-//! a loop, which loops fall into which piece) are the caller's.
+//! Splitting: an edge at a vertex, a face along a chain of new edges, a closed chain cut into a face, two loops of a
+//! face joined by a chain, and a chain from a loop that ends inside the face. Operations that imprint curves into
+//! faces (boolean, blend) insert their chains with these methods; which of them, the order of the chains and the
+//! geometric decisions (where a chain attaches to a loop, which loops fall into which piece) are the caller's.
 //!
-//! All four are combinatorial: the parameter and the vertex of a split, the lanes where a chain attaches and the
+//! All of them are combinatorial: the parameter and the vertex of a split, the lanes where a chain attaches and the
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
 
@@ -224,6 +224,53 @@ impl World {
         }
     }
 
+    /// Inserts a chain of edges (created, without lanes) that begins at a vertex of a loop K of the face and ends
+    /// inside the face, at a vertex on no lane of K, e.g. a curve imprinted into a face that ends in its interior.
+    /// `at_start` is the lane of K that begins at the start of `path`; the caller chooses it, because a vertex can
+    /// occur more than once in a loop. K becomes: itself from `at_start` all the way round, `path`, `path` reversed; a
+    /// slit with both lanes of every new edge in the same loop. The face stays one, and no loop moves.
+    ///
+    /// Euler–Poincaré stays satisfied: a chain of k edges brings k vertices (its end and the k − 1 inside), so
+    /// V − E does not change, nor do the faces and loops.
+    ///
+    /// Addition: [`World::join_loops`] runs a chain into another loop and [`World::split_face`] back to the same
+    /// one; a chain that ends inside the face has neither. The slit it leaves is the one that joining two loops leaves,
+    /// without the second loop.
+    ///
+    /// # Preconditions
+    /// `at_start` lies in a loop K of `face` and begins at the start of `path`; `path` is not empty, chained, its
+    /// edges have no lanes, and it ends at a vertex that begins no lane of K. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of K + length of `path`); two lanes per edge of `path`.
+    pub fn insert_slit(&mut self, face: FaceId, at_start: LaneId, path: Vec<LaneSpec>) {
+        let k = self.lanes.get(at_start).r#loop;
+        let fail =
+            |world: &World, detail: &str| -> ! { local_invariant([&world.faces.get(face).name], detail.to_string()) };
+        if !self.faces.get(face).loops.contains(k) {
+            fail(self, "a chain attaches to lanes of the face it is inserted into");
+        }
+        let (first, last) = self.check_chain(face, &path);
+        if self.lane_start(at_start) != self.spec_start_vertex(first) {
+            fail(self, "a chain begins where the lane at its start begins");
+        }
+        let end = self.spec_end_vertex(last);
+        if end.is_none() || self.loops.get(k).lanes.iter().any(|l| self.lane_start(l) == end) {
+            fail(self, "a slit ends at a vertex inside the face, on no lane of its loop");
+        }
+        let (_, round) = self.arcs(k, at_start, at_start);
+        let after_round = round.len();
+        self.loops.get_mut(k).lanes = SmallList::from_slice(&round);
+        for (i, spec) in path.iter().enumerate() {
+            self.new_lane(k, after_round + i, spec.clone());
+        }
+        for spec in reversed(&path) {
+            let at = self.loops.get(k).lanes.len();
+            self.new_lane(k, at, spec);
+        }
+    }
+
     /// The position of the lane in its loop, searched.
     ///
     /// # Cost
@@ -273,6 +320,19 @@ impl World {
                 "a chain that joins loops begins and ends on two different loops"
             });
         }
+        let (first, last) = self.check_chain(face, path);
+        if self.lane_start(at_start) != self.spec_start_vertex(first) {
+            fail("a chain begins where the lane at its start begins");
+        }
+        if self.lane_start(at_end) != self.spec_end_vertex(last) {
+            fail("a chain ends where the lane at its end begins");
+        }
+    }
+
+    /// Checks that `path`, to be inserted into `face`, is a chain: not empty, each edge ending at the vertex at which
+    /// the next begins, and without lanes. Returns its first and its last lane.
+    fn check_chain<'p>(&self, face: FaceId, path: &'p [LaneSpec]) -> (&'p LaneSpec, &'p LaneSpec) {
+        let fail = |detail: &str| -> ! { local_invariant([&self.faces.get(face).name], detail.to_string()) };
         let (Some(first), Some(last)) = (path.first(), path.last()) else {
             fail("a chain has at least one edge");
         };
@@ -286,12 +346,7 @@ impl World {
                 fail("in a chain each edge ends at the vertex at which the next begins");
             }
         }
-        if self.lane_start(at_start) != self.spec_start_vertex(first) {
-            fail("a chain begins where the lane at its start begins");
-        }
-        if self.lane_start(at_end) != self.spec_end_vertex(last) {
-            fail("a chain ends where the lane at its end begins");
-        }
+        (first, last)
     }
 
     /// The vertex at the start of a created lane, in its direction of travel.

@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-27-164120: three cylinders of radius 50 about z, x and y (the one about x of radius 49.99995), each extruded symmetrically 200 long (the one about x 209), added. Their intersections nearly are pairs of ellipses, whose rings on a mantle have tips of curvature about 35000 in the parameter plane. Classifying a cut piece on a mantle, the path from the middle of a ring, at such a tip, left it almost along its tangent; the lane crossed back 4 · 10⁻⁶ behind the start, that crossing gave the tangent of the hit, and a piece outside the face counted inside. The third add aborted with a path of chains that reaches no loop."
+
+# Checked by hand: with r_z = 50.00000000176211 (z in [−100, 100]), r_x = 49.999949999999004 (x in [−104.5, 104.5])
+# and r_y = 50.000000002018034 (y in [−100, 100]), inclusion–exclusion: the three cylinders π r² · length, minus the
+# common parts of the pairs, ∫ 4√(a² − w²)√(b² − w²) dw over [−min, min] (666665.6667, 666666.6667, 666665.6667), plus
+# the common part of all three, ∫ over z of the area of [−√(r_y² − z²), √(r_y² − z²)] × [−√(r_x² − z²), √(r_x² − z²)]
+# within the disc of r_z (585785.8519; 8 (2 − √2) r³ = 585786.4376 for equal radii); Simpson over z = r sin θ:
+# 3368859.3841. The centroid is the origin by symmetry.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 18
+vertices = 8
+genus = 0
+volume = 3368859.3840067824
+area = 153594.02815577263
+centroid = [-1.0818003102023985e-10, 2.205337841485254e-12, -1.0782566523193192e-10]

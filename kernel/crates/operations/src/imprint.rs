@@ -13,7 +13,7 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, sqrt,
+    Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, is_tangent_within,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
@@ -472,6 +472,8 @@ enum Insertion {
     Split,
     /// Closed, touching no loop.
     Ring,
+    /// From a loop into the piece, ending where no other chain goes on (found by [`leftmost_path`]).
+    Slit,
 }
 
 /// The loops of `piece` on which `v` lies (the loops of the lanes that begin there).
@@ -508,8 +510,8 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
 /// counterclockwise of the other. Decision: two departures count as tangent when their angle Δθ is within what the
 /// tolerance leaves open, as two directions are equal in the tolerance model if they part by at most the tolerance over
-/// the length that matters. At a vertex that is the distance d = √(2·tol / |Δκ|) at which their curvatures part them
-/// by the tolerance: tangent if |Δθ| · d ≤ tol, i.e. |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution. The
+/// the length that matters: at a vertex the distance at which their curvatures part them by the tolerance
+/// ([`is_tangent_within`], |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution). The
 /// tangent of a fitted curve (an intersection) at its end is good to about 10⁻⁴ only, while its curvature tells the
 /// side clearly. Rejected: comparing at the angular resolution, where that error decides; comparing chords at a fixed
 /// distance, which no length of the model fixes.
@@ -569,11 +571,13 @@ impl Departure {
         atan2(self.tangent.cross(other.tangent), self.tangent.dot(other.tangent))
     }
 
-    /// True if the two leave along the same tangent within the tolerance (see the type).
+    /// True if the two leave along the same tangent within the tolerance (see the type and [`is_tangent_within`]).
     fn is_tangent_to(self, other: Departure) -> bool {
-        let tol = self.across.max(other.across);
-        let open = sqrt((self.curvature - other.curvature).abs() * tol / 2.0);
-        self.angle_to(other).abs() <= open.max(ANGULAR_RESOLUTION)
+        is_tangent_within(
+            self.angle_to(other),
+            self.curvature - other.curvature,
+            self.across.max(other.across),
+        )
     }
 
     /// The angle from `self` to `other` counterclockwise, in [0, 2π). Tangent to `self` it is 0 if `other` bends at
@@ -723,14 +727,18 @@ enum NetPart {
     Path(Vec<LaneSpec>, Vec<usize>),
     /// A ring of the net that touches no loop, cut as a ring.
     Ring(Vec<LaneSpec>, Vec<usize>),
+    /// A path from a loop to a node where no other chain goes on, inserted as a slit.
+    Slit(Vec<LaneSpec>, Vec<usize>),
 }
 
 /// The next part of a net of chains that touches a loop of `piece`, where no chain alone runs from a loop to a loop:
 /// from the first chain with one end on a loop, run away from it, at every node the chain that turns most to the
 /// left. Reaching a loop, the path splits the piece or joins two of its loops as a chain would, and the chains that
 /// remain reach loops at its nodes. Coming back to a node it passed, the part since then is a ring that touches no
-/// loop (e.g. a loop hanging from a chain from the boundary). Empty if no chain touches a loop (the net closes rings
-/// of its own, see [`leftmost_ring`]). The lanes and the indices of the chains.
+/// loop (e.g. a loop hanging from a chain from the boundary). Reaching a node where no other chain goes on, the path
+/// ends inside the piece and becomes a slit; the chains that branch off it reach a loop at its nodes then (e.g. an
+/// intersection that touches the face along a curve ending inside it, see [`World::insert_slit`]). Empty if no chain
+/// touches a loop (the net closes rings of its own, see [`leftmost_ring`]). The lanes and the indices of the chains.
 fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> Option<NetPart> {
     let on_loop = |v: Option<VertexId>| v.is_some_and(|v| !loops_at(world, piece, v).is_empty());
     let (first, start) = pending.iter().find_map(|&c| {
@@ -776,7 +784,7 @@ fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usiz
             }
         }
         let Some((_, c, chain)) = best else {
-            break;
+            return Some(NetPart::Slit(path, used));
         };
         path.extend(chain.lanes.iter().cloned());
         used.push(c);
@@ -845,33 +853,37 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
             None => {
                 let piece = piece_of[pending[0]];
                 let in_piece: Vec<usize> = pending.iter().copied().filter(|&c| piece_of[c] == piece).collect();
-                let part = leftmost_path(world, piece, &chains, &in_piece);
-                if let Some(NetPart::Path(path, used)) = part {
-                    pending.retain(|c| !used.contains(c));
-                    let chain = Chain {
-                        lanes: path,
-                        closed: false,
-                    };
-                    let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
-                    (piece, insert(world, piece, &chain, kind))
-                } else {
-                    let (ring, used) = match part {
-                        Some(NetPart::Ring(ring, used)) => (ring, used),
-                        _ => leftmost_ring(world, piece, &chains, &in_piece),
-                    };
-                    pending.retain(|c| !used.contains(c));
-                    let ring = attached(
-                        world,
-                        piece,
-                        &Chain {
-                            lanes: ring,
-                            closed: true,
-                        },
-                        None,
-                    )
-                    .lanes;
-                    let loops = loops_inside(world, piece, &ring, None);
-                    (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+                match leftmost_path(world, piece, &chains, &in_piece) {
+                    Some(NetPart::Path(lanes, used)) => {
+                        pending.retain(|c| !used.contains(c));
+                        let chain = Chain { lanes, closed: false };
+                        let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
+                        (piece, insert(world, piece, &chain, kind))
+                    }
+                    Some(NetPart::Slit(lanes, used)) => {
+                        pending.retain(|c| !used.contains(c));
+                        let chain = Chain { lanes, closed: false };
+                        (piece, insert(world, piece, &chain, Insertion::Slit))
+                    }
+                    part => {
+                        let (ring, used) = match part {
+                            Some(NetPart::Ring(ring, used)) => (ring, used),
+                            _ => leftmost_ring(world, piece, &chains, &in_piece),
+                        };
+                        pending.retain(|c| !used.contains(c));
+                        let ring = attached(
+                            world,
+                            piece,
+                            &Chain {
+                                lanes: ring,
+                                closed: true,
+                            },
+                            None,
+                        )
+                        .lanes;
+                        let loops = loops_inside(world, piece, &ring, None);
+                        (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops))
+                    }
                 }
             }
         };
@@ -900,6 +912,14 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
         let ring = attached(world, piece, chain, None).lanes;
         let loops = loops_inside(world, piece, &ring, None);
         return world.cut_ring(piece, LoopSpec { lanes: ring }, &loops);
+    }
+    if kind == Insertion::Slit {
+        let first = &chain.lanes[0];
+        let s = spec_start(world, first).expect("a slit begins at a vertex of a loop");
+        let at_start = attachment(world, piece, s, Departure::of_spec(face, world, first, false));
+        let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
+        world.insert_slit(piece, at_start, attached.lanes);
+        return None;
     }
     let ends = |chain: &Chain| {
         let first = &chain.lanes[0];
@@ -943,7 +963,7 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
             let inner = loops_inside(world, piece, &planned, Some(k));
             Some(world.split_face(piece, at_start, at_end, chain.lanes.clone(), &inner))
         }
-        Insertion::Ring => unreachable!("rings are cut above"),
+        Insertion::Ring | Insertion::Slit => unreachable!("rings and slits are inserted above"),
     }
 }
 
@@ -1225,6 +1245,84 @@ mod tests {
         for e in [ring, first, second] {
             assert_eq!(world.edge(e).lanes().count(), 2);
         }
+    }
+
+    #[test]
+    fn chains_that_end_inside_a_face_are_imprinted_as_slits() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let face = top(&world, body);
+        let Surface::Plane(plane) = world.face(face).surface().clone() else {
+            panic!("a planar top");
+        };
+        // A spur from the edge y = 2 at x = 1, and a tree from the edge y = 0 at x = 3: a chain to a node with two
+        // branches that end inside the face.
+        let edge_at = |w: &World, y: f64| {
+            w.face(face)
+                .lanes()
+                .find(|l| l.edge().vertices().all(|v| v.point().y == y))
+                .expect("a side")
+                .edge()
+                .id()
+        };
+        let mut splits = Vec::new();
+        let mut on_rim = Vec::new();
+        for (y, x) in [(2.0, 1.0), (0.0, 3.0)] {
+            let edge = edge_at(&world, y);
+            let p = Vec3::new(x, y, 3.0);
+            let vertex = world.add_vertex(p, None, None);
+            let e = world.edge(edge);
+            let t = e.curve().project(p, e.t0(), e.t1()).0;
+            splits.push(EdgeSplit { edge, t, vertex });
+            on_rim.push(vertex);
+        }
+        world.split_edges(&splits);
+        let point = |w: &mut World, x: f64, y: f64| w.add_vertex(Vec3::new(x, y, 3.0), None, None);
+        let (spur_end, node) = (point(&mut world, 1.0, 1.0), point(&mut world, 3.0, 1.0));
+        let (left, right) = (point(&mut world, 2.5, 1.5), point(&mut world, 3.5, 1.5));
+        let mut edges = Vec::new();
+        for (a, b) in [(on_rim[0], spur_end), (on_rim[1], node), (node, left), (node, right)] {
+            let (p, q) = (world.vertex(a).point(), world.vertex(b).point());
+            let line = Curve::Line(Line::new(p, (q - p).normalized().expect("apart")));
+            let edge = world.add_edge(line.clone(), 0.0, p.dist(q), Some(a), Some(b), None, None);
+            edges.push(ImprintEdge {
+                edge,
+                pcurve: line.on_plane(&plane),
+            });
+        }
+        let pieces = world.imprint_face(face, &edges);
+        assert_eq!(pieces, vec![face], "slits split nothing");
+        assert_eq!(world.face(face).loops().count(), 1);
+        for e in &edges {
+            let faces: Vec<FaceId> = world.edge(e.edge).lanes().map(|l| l.face().id()).collect();
+            assert_eq!(faces, vec![face, face], "both sides of every edge in the face");
+        }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+        // With the face on its left, the loop comes up the chain from the rim, runs round the branch on the left,
+        // then round the one on the right, and goes back down.
+        let order: Vec<(EdgeId, Direction)> = world
+            .face(face)
+            .lanes()
+            .map(|l| (l.edge().id(), l.direction()))
+            .collect();
+        let (stem, to_left, to_right) = (edges[1].edge, edges[2].edge, edges[3].edge);
+        let up = order
+            .iter()
+            .position(|&lane| lane == (stem, Direction::Along))
+            .expect("the chain from the rim");
+        let round: Vec<(EdgeId, Direction)> = (0..6).map(|k| order[(up + k) % order.len()]).collect();
+        assert_eq!(
+            round,
+            vec![
+                (stem, Direction::Along),
+                (to_left, Direction::Along),
+                (to_left, Direction::Against),
+                (to_right, Direction::Along),
+                (to_right, Direction::Against),
+                (stem, Direction::Against),
+            ]
+        );
     }
 
     /// A cylinder of radius 2 about z from z = 0 to 3: its mantle, with the loops of the bottom and of the top.
