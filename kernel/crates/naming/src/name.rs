@@ -94,16 +94,45 @@ pub enum NameBody {
     },
 }
 
+/// The variant of a [`NameBody`] without its data, with its fixed value.
+///
+/// The value orders names of different variants ([`Name::cmp`]) and enters the hash of a node. Every stored set of
+/// names is sorted by that order, so a value is never changed and never reused; a new variant takes the next value.
+/// A test checks the values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum NameKind {
+    /// [`NameBody::Numbered`].
+    Numbered = 1,
+    /// [`NameBody::Created`].
+    Created = 2,
+    /// [`NameBody::Edge`].
+    Edge = 3,
+    /// [`NameBody::Vertex`].
+    Vertex = 4,
+    /// [`NameBody::Merged`].
+    Merged = 5,
+    /// [`NameBody::Linked`].
+    Linked = 6,
+}
+
+impl NameKind {
+    /// The fixed value.
+    pub(crate) fn value(self) -> u8 {
+        self as u8
+    }
+}
+
 impl NameBody {
-    /// The fixed value of the variant, for the order and the file.
-    pub(crate) fn tag(&self) -> u8 {
+    /// The variant, with its fixed value.
+    pub(crate) fn kind(&self) -> NameKind {
         match self {
-            NameBody::Numbered { .. } => 1,
-            NameBody::Created { .. } => 2,
-            NameBody::Edge { .. } => 3,
-            NameBody::Vertex { .. } => 4,
-            NameBody::Merged { .. } => 5,
-            NameBody::Linked { .. } => 6,
+            NameBody::Numbered { .. } => NameKind::Numbered,
+            NameBody::Created { .. } => NameKind::Created,
+            NameBody::Edge { .. } => NameKind::Edge,
+            NameBody::Vertex { .. } => NameKind::Vertex,
+            NameBody::Merged { .. } => NameKind::Merged,
+            NameBody::Linked { .. } => NameKind::Linked,
         }
     }
 }
@@ -523,7 +552,7 @@ fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
 /// O(attributes), from the hashes of the embedded names already computed.
 fn hash_body(body: &NameBody) -> u64 {
     let mut h = StableHasher::new();
-    h.add(u64::from(body.tag()));
+    h.add(u64::from(body.kind().value()));
     let names = |h: &mut StableHasher, names: &[Name]| {
         h.add(names.len() as u64);
         for n in names {
@@ -554,7 +583,7 @@ fn hash_body(body: &NameBody) -> u64 {
             h.add(base.hash());
             h.add(link.kind() as u64);
             h.add(link.feature().hash());
-            h.add(u64::from(link.key().evidence.tag()));
+            h.add(u64::from(link.key().evidence.kind().value()));
             match &link.key().evidence {
                 Evidence::Stored(numbers) => {
                     h.add(numbers.len() as u64);
@@ -659,6 +688,23 @@ mod tests {
         };
         let group = Arc::new(SplitGroup::new(vec![key.clone()], vec![Box3::empty()]));
         Name::linked(base.clone(), Link::new(LinkKind::Piece, by, key, Some(group)))
+    }
+
+    #[test]
+    fn the_values_of_the_variants_are_never_changed() {
+        let sketch = feature(Token::Sketch, 1);
+        let line = entity(1, Token::Line, 1);
+        let stored = [
+            (sketch.clone(), 1),
+            (side(line.clone()), 2),
+            (Name::edge(vec![side(line.clone())]), 3),
+            (Name::vertex(vec![side(line.clone())]), 4),
+            (Name::merged(vec![sketch.clone(), side(line.clone())]), 5),
+            (piece(&side(line), sketch, NO_RANK, false), 6),
+        ];
+        for (name, value) in stored {
+            assert_eq!(name.body().kind().value(), value, "{}", name.to_text());
+        }
     }
 
     #[test]

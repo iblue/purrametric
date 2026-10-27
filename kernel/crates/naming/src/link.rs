@@ -251,13 +251,36 @@ impl Evidence {
         Evidence::Around(names)
     }
 
-    /// The fixed value of the variant, for the order and the file.
-    pub(crate) fn tag(&self) -> u8 {
+    /// The variant, with its fixed value.
+    pub(crate) fn kind(&self) -> EvidenceKind {
         match self {
-            Evidence::Stored(_) => 1,
-            Evidence::Bounded(_) => 2,
-            Evidence::Around(_) => 3,
+            Evidence::Stored(_) => EvidenceKind::Stored,
+            Evidence::Bounded(_) => EvidenceKind::Bounded,
+            Evidence::Around(_) => EvidenceKind::Around,
         }
+    }
+}
+
+/// The variant of an [`Evidence`] without its data, with its fixed value.
+///
+/// The value orders keys of different evidence, and with them names, and enters the hash of a node. Every stored set of
+/// names is sorted by that order, so a value is never changed and never reused; a new variant takes the next value.
+/// A test checks the values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum EvidenceKind {
+    /// [`Evidence::Stored`].
+    Stored = 1,
+    /// [`Evidence::Bounded`].
+    Bounded = 2,
+    /// [`Evidence::Around`].
+    Around = 3,
+}
+
+impl EvidenceKind {
+    /// The fixed value.
+    pub(crate) fn value(self) -> u8 {
+        self as u8
     }
 }
 
@@ -381,6 +404,18 @@ mod tests {
     fn group_of(keys: Vec<Key>) -> Arc<SplitGroup> {
         let boxes = vec![pm_numerics::Box3::empty(); keys.len()];
         Arc::new(SplitGroup::new(keys, boxes))
+    }
+
+    #[test]
+    fn the_values_of_the_evidence_are_never_changed() {
+        let stored = [
+            (Evidence::Stored(vec![1]), 1),
+            (Evidence::Bounded(Vec::new()), 2),
+            (Evidence::Around(Vec::new()), 3),
+        ];
+        for (evidence, value) in stored {
+            assert_eq!(evidence.kind().value(), value, "{evidence:?}");
+        }
     }
 
     #[test]

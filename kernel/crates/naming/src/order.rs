@@ -89,7 +89,7 @@ impl Memo {
                 }
                 self.links(la, lb)
             }
-            _ => a.tag().cmp(&b.tag()),
+            _ => a.kind().value().cmp(&b.kind().value()),
         }
     }
 
@@ -135,7 +135,7 @@ impl Memo {
             (Evidence::Stored(a), Evidence::Stored(b)) => a.cmp(b),
             (Evidence::Bounded(a), Evidence::Bounded(b)) => self.bounds(a, b),
             (Evidence::Around(a), Evidence::Around(b)) => self.lists(a, b),
-            _ => a.tag().cmp(&b.tag()),
+            _ => a.kind().value().cmp(&b.kind().value()),
         }
     }
 
