@@ -1215,12 +1215,7 @@ impl Known {
                 near.chunk_by(|x, y| y.0 == x.0 + 1).any(|run| {
                     let (nearest, _) = run.iter().fold(run[0], |m, &x| if x.1 < m.1 { x } else { m });
                     let c = &chords[nearest];
-                    let along = c.b - c.a;
-                    let share = if along.dot(along) > 0.0 {
-                        ((p - c.a).dot(along) / along.dot(along)).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    let share = p.segment_parameter(c.a, c.b);
                     let start = c.t.0 + (c.t.1 - c.t.0) * share;
                     let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
                     project_from(&raw.curve, p, lo, hi, start).1 <= limit

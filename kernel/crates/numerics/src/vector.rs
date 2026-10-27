@@ -223,16 +223,27 @@ impl Vec3 {
         (self - other).length()
     }
 
-    /// Distance to the segment from `a` to `b`: to its nearest point, an end where the foot on its line lies beyond
-    /// it; to `a` if the segment has no length.
-    pub fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
+    /// The parameter s ∈ [0, 1] of the point a + s·(b − a) of the segment from `a` to `b` nearest to `self`: the foot
+    /// on its line, clamped to the segment where it lies beyond an end; 0 if the segment has no length.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn segment_parameter(self, a: Vec3, b: Vec3) -> f64 {
         let d = b - a;
         let len2 = d.dot(d);
         if len2 == 0.0 {
-            return self.dist(a);
+            return 0.0;
         }
-        let s = ((self - a).dot(d) / len2).clamp(0.0, 1.0);
-        self.dist(a + d * s)
+        ((self - a).dot(d) / len2).clamp(0.0, 1.0)
+    }
+
+    /// Distance to the segment from `a` to `b`: to its nearest point ([`Vec3::segment_parameter`]), an end where the
+    /// foot on its line lies beyond it; to `a` if the segment has no length.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
+        self.dist(a + (b - a) * self.segment_parameter(a, b))
     }
 
     /// The vector scaled to length 1. Empty if the length is 0.
@@ -416,6 +427,24 @@ mod tests {
         assert_eq!(Vec3::new(7.0, 4.0, 0.0).dist_to_segment(a, b), 5.0);
         assert_eq!(Vec3::new(-3.0, 0.0, 4.0).dist_to_segment(a, b), 5.0);
         assert_eq!(Vec3::new(0.0, 3.0, 4.0).dist_to_segment(a, a), 5.0);
+    }
+
+    #[test]
+    fn the_segment_parameter_is_the_clamped_foot() {
+        let (a, b) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(Vec3::new(2.0, 7.0, 0.0).segment_parameter(a, b), 0.25);
+        assert_eq!(Vec3::new(-3.0, 1.0, 0.0).segment_parameter(a, b), 0.0);
+        assert_eq!(Vec3::new(9.0, 0.0, 1.0).segment_parameter(a, b), 1.0);
+        assert_eq!(Vec3::new(3.0, 3.0, 3.0).segment_parameter(a, a), 0.0);
+        // The distance to the segment is the distance to the point at the parameter.
+        for p in [
+            Vec3::new(2.0, 7.0, 0.0),
+            Vec3::new(-3.0, 1.0, 0.0),
+            Vec3::new(9.0, 0.0, 1.0),
+        ] {
+            let s = p.segment_parameter(a, b);
+            assert_eq!(p.dist_to_segment(a, b), p.dist(a + (b - a) * s));
+        }
     }
 
     #[test]
