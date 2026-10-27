@@ -380,7 +380,7 @@ impl World {
     }
 
     /// A new loop of `face` holding the existing lanes `lanes`, which move into it.
-    fn new_loop(&mut self, face: FaceId, lanes: &[LaneId]) -> LoopId {
+    pub(crate) fn new_loop(&mut self, face: FaceId, lanes: &[LaneId]) -> LoopId {
         let r#loop = self.loops.insert(Loop {
             face,
             lanes: SmallList::from_slice(lanes),

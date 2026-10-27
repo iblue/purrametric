@@ -937,9 +937,9 @@ fn a_ring_cut_into_a_plane_separates_the_disk_left_of_it() {
     assert_eq!(world.edge(ring).lanes().next().map(|l| l.face().id()), Some(disk));
 }
 
-#[test]
-fn a_winding_ring_on_a_whole_torus_leaves_one_band() {
-    let mut world = World::new();
+/// A whole torus (major radius 3, minor 1) as a solid of one face, with a meridian cut into it: one band whose two
+/// loops are the meridian in both directions. Returns the body, the face and the meridian.
+fn torus_with_meridian(world: &mut World) -> (BodyId, FaceId, EdgeId) {
     let body = world.add_body(BodyKind::Solid, name(1));
     let shell = world.add_shell(body);
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
@@ -969,16 +969,24 @@ fn a_winding_ring_on_a_whole_torus_leaves_one_band() {
         }],
     };
     assert_eq!(world.cut_ring(face, spec, &[]), None);
+    (body, face, meridian)
+}
+
+#[test]
+fn a_winding_ring_on_a_whole_torus_leaves_one_band() {
+    let mut world = World::new();
+    let (body, face, _) = torus_with_meridian(&mut world);
     assert_eq!(world.face(face).loops().count(), 2);
     assert_valid(&world, body, 1);
 }
 
-#[test]
-fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
-    let mut world = World::new();
-    let body = cube(&mut world, 1);
-    let top = face_at_height(&world, body, 1.0);
-    let ring = ring_on_top(&mut world);
+/// The top of a cube with a hole cut into it (a ring of radius 0.2 about its middle, closed at its vertex at (0.3,
+/// 0.5, 1)) and a bridge without lanes from corner 4 to that vertex. Returns the body, the top, the ring and the
+/// bridge.
+fn rim_and_hole(world: &mut World) -> (BodyId, FaceId, EdgeId, EdgeId) {
+    let body = cube(world, 1);
+    let top = face_at_height(world, body, 1.0);
+    let ring = ring_on_top(world);
     let hole = world.add_vertex(Vec3::new(0.3, 0.5, 1.0), None, None);
     world.split_edge(ring, std::f64::consts::PI, hole);
     let spec = LoopSpec {
@@ -1001,9 +1009,13 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
     ));
     let length = corner(4).dist(Vec3::new(0.3, 0.5, 1.0));
     let bridge = world.add_edge(line, 0.0, length, Some(rim), Some(hole), None, None);
+    (body, top, ring, bridge)
+}
+
+/// Joins the rim of the top of [`rim_and_hole`] with its hole along the bridge.
+fn join_rim_and_hole(world: &mut World, top: FaceId, ring: EdgeId, bridge: EdgeId) {
     // The ring ran clockwise into the top (against its curve), so the outside of the disk is the top's side.
-    let outer = world.face(top).loops().map(|l| l.id()).collect::<Vec<_>>();
-    let at_start = lane_from(&world, top, corner(4));
+    let at_start = lane_from(world, top, corner(4));
     let at_end = world
         .face(top)
         .lanes()
@@ -1020,7 +1032,14 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
             pcurve: pcurve(),
         }],
     );
-    assert_eq!(outer.len(), 2);
+}
+
+#[test]
+fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
+    let mut world = World::new();
+    let (body, top, ring, bridge) = rim_and_hole(&mut world);
+    assert_eq!(world.face(top).loops().count(), 2);
+    join_rim_and_hole(&mut world, top, ring, bridge);
     assert_eq!(world.face(top).loops().count(), 1);
     assert_eq!(
         world.face(top).lanes().count(),
@@ -1113,6 +1132,198 @@ fn a_slit_that_ends_on_its_loop_is_a_bug() {
         pcurve: pcurve(),
     }];
     let payload = Bug::guard(move || world.insert_slit(top, at_start, path)).expect_err("a split, not a slit");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
+/// The loops of the face as cycles of (edge, direction), each turned to begin at its smallest edge, ordered: equal
+/// for two faces with the same boundaries, wherever their loops begin.
+fn cycles(world: &World, face: FaceId) -> Vec<Vec<(EdgeId, bool)>> {
+    let mut cycles: Vec<Vec<(EdgeId, bool)>> = world
+        .face(face)
+        .loops()
+        .map(|l| {
+            let mut lanes: Vec<(EdgeId, bool)> = l
+                .lanes()
+                .map(|l| (l.edge().id(), l.direction() == Direction::Along))
+                .collect();
+            let first = (0..lanes.len()).min_by_key(|&i| lanes[i]).expect("a loop has lanes");
+            lanes.rotate_left(first);
+            lanes
+        })
+        .collect();
+    cycles.sort();
+    cycles
+}
+
+/// Inserts a chain from corner 4 of the top of the cube through `points` (on the top, the last inside it) as a slit
+/// and returns its edges in order.
+fn slit_into_top(world: &mut World, body: BodyId, at: LaneId, from: VertexId, points: &[Vec3]) -> Vec<EdgeId> {
+    let top = face_at_height(world, body, 1.0);
+    let mut start = from;
+    let mut edges = Vec::new();
+    for &p in points {
+        let end = world.add_vertex(p, None, None);
+        let a = world.vertex(start).point();
+        let line = Curve::Line(Line::new(a, (p - a).normalized().expect("not zero")));
+        edges.push(world.add_edge(line, 0.0, a.dist(p), Some(start), Some(end), None, None));
+        start = end;
+    }
+    let path = edges
+        .iter()
+        .map(|&edge| LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        })
+        .collect();
+    world.insert_slit(top, at, path);
+    edges
+}
+
+#[test]
+fn only_an_edge_with_both_lanes_in_one_loop_is_a_slit() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let side = world.body(body).edges().next().expect("edges").id();
+    assert!(!world.edge(side).is_slit(), "an edge between two faces");
+    let inside = world.add_vertex(Vec3::new(0.5, 0.5, 1.0), None, None);
+    let (top, edge) = chain_into_top(&mut world, body, inside);
+    assert!(!world.edge(edge).is_slit(), "an edge without lanes");
+    let at_start = lane_from(&world, top, corner(4));
+    world.insert_slit(
+        top,
+        at_start,
+        vec![LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }],
+    );
+    assert!(world.edge(edge).is_slit(), "a chain that ends inside the face");
+    let mut joined = World::new();
+    let (_, top, ring, bridge) = rim_and_hole(&mut joined);
+    join_rim_and_hole(&mut joined, top, ring, bridge);
+    assert!(joined.edge(bridge).is_slit(), "a bridge from the rim to a hole");
+    assert!(!joined.edge(ring).is_slit(), "the hole");
+    let mut band = World::new();
+    let (_, _, meridian) = torus_with_meridian(&mut band);
+    assert!(
+        !band.edge(meridian).is_slit(),
+        "a ring with its lanes in the two loops of a band"
+    );
+}
+
+#[test]
+fn removing_a_slit_that_ends_inside_the_face_removes_its_tip() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let before = cycles(&world, top);
+    let rim = world
+        .lane(lane_from(&world, top, corner(4)))
+        .start_vertex()
+        .expect("a corner")
+        .id();
+    let at = lane_from(&world, top, corner(4));
+    let slit = slit_into_top(&mut world, body, at, rim, &[Vec3::new(0.5, 0.5, 1.0)]);
+    let tip = world.edge(slit[0]).end().expect("a vertex").id();
+    world.remove_slit(slit[0]);
+    assert_valid(&world, body, 0);
+    assert_eq!(cycles(&world, top), before);
+    assert!(world.edges().try_get(slit[0]).is_none());
+    assert!(world.vertices().try_get(tip).is_none(), "the tip goes with the slit");
+    assert!(world.vertices().try_get(rim).is_some(), "the corner keeps its edges");
+    assert_eq!(
+        (world.edges().live(), world.vertices().live(), world.lanes().live()),
+        (12, 8, 24)
+    );
+}
+
+#[test]
+fn removing_a_bridge_leaves_the_rim_and_the_hole() {
+    let mut world = World::new();
+    let (body, top, ring, bridge) = rim_and_hole(&mut world);
+    let before = cycles(&world, top);
+    join_rim_and_hole(&mut world, top, ring, bridge);
+    let (rim, hole) = {
+        let e = world.edge(bridge);
+        (e.start().expect("a vertex").id(), e.end().expect("a vertex").id())
+    };
+    world.remove_slit(bridge);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+    assert_eq!(cycles(&world, top), before, "two loops again, the rim and the hole");
+    assert!(world.edges().try_get(bridge).is_none());
+    assert!(
+        world.vertices().try_get(rim).is_some() && world.vertices().try_get(hole).is_some(),
+        "both ends lie on boundaries that stay"
+    );
+}
+
+#[test]
+fn a_tree_of_slits_is_removed_in_any_order_to_the_same_face() {
+    // A chain from corner 4 to (0.3, 0.3) and on to (0.5, 0.5), and a branch from (0.3, 0.3) to (0.3, 0.6). Removed
+    // tips first, every step is the special case of a slit ending inside the face; removed from the corner first,
+    // the first step bridges the rim and the rest of the tree, which floats as a loop of its own and goes last as a
+    // loop of one slit. Both give the top of the cube back.
+    let build = || {
+        let mut world = World::new();
+        let body = cube(&mut world, 1);
+        let top = face_at_height(&world, body, 1.0);
+        let before = cycles(&world, top);
+        let at = lane_from(&world, top, corner(4));
+        let rim = world.lane(at).start_vertex().expect("a corner").id();
+        let chain = slit_into_top(
+            &mut world,
+            body,
+            at,
+            rim,
+            &[Vec3::new(0.3, 0.3, 1.0), Vec3::new(0.5, 0.5, 1.0)],
+        );
+        let fork = world.edge(chain[0]).end().expect("a vertex").id();
+        let at_fork = world
+            .face(top)
+            .lanes()
+            .find(|l| l.edge().id() == chain[1] && l.direction() == Direction::Along)
+            .expect("the chain on")
+            .id();
+        let branch = slit_into_top(&mut world, body, at_fork, fork, &[Vec3::new(0.3, 0.6, 1.0)]);
+        assert_valid(&world, body, 0);
+        (world, body, top, before, [chain[0], chain[1], branch[0]])
+    };
+    for order in [[1, 2, 0], [2, 1, 0], [0, 1, 2], [0, 2, 1]] {
+        let (mut world, body, top, before, edges) = build();
+        for (step, i) in order.into_iter().enumerate() {
+            assert!(world.edge(edges[i]).is_slit());
+            world.remove_slit(edges[i]);
+            assert_valid(&world, body, 0);
+            if step == 0 {
+                let floating = usize::from(i == 0);
+                assert_eq!(
+                    world.face(top).loops().count(),
+                    1 + floating,
+                    "a floating rest of the tree"
+                );
+            }
+        }
+        assert_eq!(cycles(&world, top), before, "removed in the order {order:?}");
+        assert_eq!(
+            (world.edges().live(), world.vertices().live(), world.loops().live()),
+            (12, 8, 6)
+        );
+    }
+}
+
+#[test]
+fn removing_an_edge_that_is_no_slit_is_a_bug() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let side = world.body(body).edges().next().expect("edges").id();
+    let payload = Bug::guard(move || world.remove_slit(side)).expect_err("an edge between two faces");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    let mut band = World::new();
+    let (_, _, meridian) = torus_with_meridian(&mut band);
+    let payload = Bug::guard(move || band.remove_slit(meridian)).expect_err("a ring between two loops");
     assert_eq!(payload.kind, BugKind::LocalInvariant);
 }
 

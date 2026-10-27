@@ -562,6 +562,20 @@ impl<'w> EdgeRef<'w> {
         self.data().is_ring()
     }
 
+    /// True for a slit: an edge whose two lanes lie in the same loop, which runs along one side of the edge and back
+    /// along the other, as imprinting leaves a chain that ends inside a face ([`World::insert_slit`]) or that joins
+    /// two loops ([`World::join_loops`]). The face lies on both sides, so the edge bounds nothing; an operation
+    /// removes it with [`World::remove_slit`] before it returns.
+    ///
+    /// Not a slit is an edge whose two lanes lie in two different loops of the same face: a winding ring that does
+    /// not separate a face on a surface periodic in both directions ([`World::cut_ring`]), e.g. a meridian of a
+    /// torus. Its face meets it from two different copies of the parameter plane, and it bounds two boundaries of
+    /// the face, like the seam that kernels with seam edges keep. Combinatorial: the loops of the lanes are compared.
+    pub fn is_slit(self) -> bool {
+        let mut loops = self.data().lanes().map(|l| self.world.lanes.get(l).r#loop);
+        matches!((loops.next(), loops.next()), (Some(a), Some(b)) if a == b)
+    }
+
     /// The name; empty only inside the feature that creates the edge.
     pub fn name(self) -> Option<&'w Name> {
         self.data().name.as_ref()
