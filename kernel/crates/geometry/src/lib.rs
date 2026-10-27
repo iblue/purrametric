@@ -92,7 +92,7 @@ pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,
 };
-pub use domain::{CurveDomain, Domain, DomainLimit, SurfaceSide};
+pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
 pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval};

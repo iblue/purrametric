@@ -7,7 +7,7 @@ use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3};
 use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::Domain;
+use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
@@ -95,12 +95,11 @@ impl SurfaceEval for Plane {
     }
 
     /// Lines along x and y.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
-            0 => Curve::Line(Line::new(f.origin() + f.y() * at, f.x())),
-            1 => Curve::Line(Line::new(f.origin() + f.x() * at, f.y())),
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
+            ParameterAxis::U => Curve::Line(Line::new(f.origin() + f.y() * at, f.x())),
+            ParameterAxis::V => Curve::Line(Line::new(f.origin() + f.x() * at, f.y())),
         })
     }
 

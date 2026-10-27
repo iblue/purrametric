@@ -12,7 +12,7 @@ use crate::analytic_box::{box3, conic_box, conic_range, plus3, sweep3, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit};
+use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
@@ -182,10 +182,10 @@ impl SurfaceEval for Torus {
     }
 
     /// The circle about the axis at v (empty where it shrinks to the axis), the circle of the tube at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
-            0 => {
+            ParameterAxis::U => {
                 let (s, c) = sin_cos(at);
                 let rho = self.major + self.minor * c;
                 (rho > LINEAR_RESOLUTION).then(|| {
@@ -195,12 +195,11 @@ impl SurfaceEval for Torus {
                     ))
                 })
             }
-            1 => {
+            ParameterAxis::V => {
                 let r = f.radial(at);
                 let tube = Frame::from_axes(f.origin() + r * self.major, r, f.z(), r.cross(f.z()));
                 Some(Curve::Circle(Circle::new(tube, self.minor)))
             }
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
         }
     }
 
@@ -325,7 +324,7 @@ mod tests {
         assert_eq!(horn.spindle_end(), PI);
         assert!(horn.eval(0.3, PI).dist(horn.frame().origin()) < 1e-14);
         assert!(
-            horn.parameter_line(0, PI).is_none(),
+            horn.parameter_line(ParameterAxis::U, PI).is_none(),
             "the u line through the pole is a point"
         );
         for spindle in [horn, apple, lemon] {

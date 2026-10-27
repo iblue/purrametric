@@ -9,7 +9,7 @@ use crate::analytic_box::{Range, box3, conic_box, conic_range, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit};
+use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
@@ -170,10 +170,10 @@ impl SurfaceEval for Sphere {
     }
 
     /// The circle of latitude v (empty at the poles), the meridian at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
-            0 => {
+            ParameterAxis::U => {
                 let (s, c) = sin_cos(at);
                 let rho = self.radius * c;
                 (rho > LINEAR_RESOLUTION).then(|| {
@@ -183,12 +183,11 @@ impl SurfaceEval for Sphere {
                     ))
                 })
             }
-            1 => {
+            ParameterAxis::V => {
                 let r = f.radial(at);
                 let meridian = Frame::from_axes(f.origin(), r, f.z(), r.cross(f.z()));
                 Some(Curve::Circle(Circle::new(meridian, self.radius)))
             }
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
         }
     }
 

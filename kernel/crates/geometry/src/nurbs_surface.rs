@@ -41,7 +41,7 @@ use pm_numerics::{BitHash, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3,
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
-use crate::domain::{Domain, DomainLimit, SurfaceSide};
+use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::SurfaceEval;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
 use crate::line2::Line2;
@@ -1031,24 +1031,18 @@ impl SurfaceEval for NurbsSurface {
     /// points the homogeneous combinations of the rows by the basis functions at `at`, its extension that of the
     /// surface; beyond the range, or where that curve is not regular, the curve on the surface along a line of the
     /// parameter plane. Empty along a pole.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
-        assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
-        let (along, across) = if axis == 0 {
-            (&self.u_knots, &self.v_knots)
-        } else {
-            (&self.v_knots, &self.u_knots)
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
+        let (along, across, sides) = match axis {
+            ParameterAxis::U => (&self.u_knots, &self.v_knots, (SurfaceSide::VMin, SurfaceSide::VMax)),
+            ParameterAxis::V => (&self.v_knots, &self.u_knots, (SurfaceSide::UMin, SurfaceSide::UMax)),
         };
         let (lo, hi) = across.range();
-        let sides = if axis == 0 { (2, 3) } else { (0, 1) };
-        if (self.poles[sides.0] && at == lo) || (self.poles[sides.1] && at == hi) {
+        if (self.poles[sides.0.index()] && at == lo) || (self.poles[sides.1.index()] && at == hi) {
             return None;
         }
         let surface_line = || {
-            let (origin, direction) = if axis == 0 {
-                (Vec2::new(0.0, at), Vec2::new(1.0, 0.0))
-            } else {
-                (Vec2::new(at, 0.0), Vec2::new(0.0, 1.0))
-            };
+            let origin = Vec2::ZERO.with_component(axis.other().index(), at);
+            let direction = Vec2::ZERO.with_component(axis.index(), 1.0);
             let line = PCurve::Line2(Line2::new(origin, direction));
             Curve::Surface(Arc::new(SurfaceCurve::new(
                 Surface::Nurbs(Arc::new(self.clone())),
@@ -1071,7 +1065,10 @@ impl SurfaceEval for NurbsSurface {
             let mut w = 0.0;
             for c in 0..=q {
                 let j = basis.first() + c as isize;
-                let (pi, pj) = if axis == 0 { (i, j) } else { (j, i) };
+                let (pi, pj) = match axis {
+                    ParameterAxis::U => (i, j),
+                    ParameterAxis::V => (j, i),
+                };
                 h = h + self.homogeneous(pi, pj) * basis.at(0, c);
                 w += self.weight(pi, pj) * basis.at(0, c);
             }

@@ -12,7 +12,7 @@ use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::Domain;
+use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::assert_rigid;
@@ -102,7 +102,7 @@ impl SurfaceEval for Surface {
         each!(self, s => s.span_widths(u, v))
     }
 
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         each!(self, s => s.parameter_line(axis, at))
     }
 

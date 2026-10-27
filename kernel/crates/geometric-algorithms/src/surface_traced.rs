@@ -65,7 +65,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, PCurve, PCurveEval,
-    Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, acos, atan2, sin_cos,
@@ -86,12 +86,12 @@ use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, Interse
 /// pair of faces, more than a realistic pair has.
 pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
 
-/// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` (0 for u, 1 for v)
-/// at the value `at` of the other parameter.
+/// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` at the value `at`
+/// of the other parameter.
 #[derive(Clone, Copy, Debug)]
 struct RimLine {
     side: Side,
-    axis: usize,
+    axis: ParameterAxis,
     at: f64,
 }
 
@@ -102,7 +102,7 @@ impl RimLine {
             Side::A => 0,
             Side::B => 1,
         };
-        (side, self.axis, self.at.to_bits())
+        (side, self.axis.index(), self.at.to_bits())
     }
 }
 
@@ -122,11 +122,11 @@ fn rims_of(p: &Pieces) -> impl Iterator<Item = Rim> + use<> {
     [(Side::A, p.a, p.b), (Side::B, p.b, p.a)]
         .into_iter()
         .flat_map(|(side, own, other)| {
-            (0..2).flat_map(move |axis| {
-                let across = 1 - axis;
+            ParameterAxis::ALL.into_iter().flat_map(move |line| {
+                let (axis, across) = (line.index(), line.other().index());
                 let (t0, t1) = (own.min.component(axis), own.max.component(axis));
                 [own.min.component(across), own.max.component(across)].map(|at| Rim {
-                    line: RimLine { side, axis, at },
+                    line: RimLine { side, axis: line, at },
                     t0,
                     t1,
                     other,
@@ -417,15 +417,15 @@ impl<'s> Search<'s> {
     /// # Preconditions
     /// `rims` is not empty and lies on one line.
     fn line_starts(&self, rims: &[Rim], starts: &mut Vec<GuidePoint>) -> Result<(), IntersectionError> {
-        let RimLine { side, axis, at } = rims[0].line;
+        let RimLine { side, axis: line, at } = rims[0].line;
         let (own, other_range) = match side {
             Side::A => (self.region.uv_a, self.region.uv_b),
             Side::B => (self.region.uv_b, self.region.uv_a),
         };
         let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
-        let across = 1 - axis;
+        let (axis, across) = (line.index(), line.other().index());
         let (t0, t1) = (own.min.component(axis), own.max.component(axis));
-        let Some(curve) = surface.parameter_line(axis, at) else {
+        let Some(curve) = surface.parameter_line(line, at) else {
             return Ok(());
         };
         let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {
@@ -634,11 +634,12 @@ impl<'s> Search<'s> {
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the corrector finds no point on the bound.
     fn exit(&self, curve: &Curve, from: &GuideNode, to: &GuideNode) -> Result<Option<Stop>, IntersectionError> {
-        let mut first: Option<(f64, Side, usize, f64, usize)> = None;
+        let mut first: Option<(f64, Side, ParameterAxis, f64, usize)> = None;
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let uv = self.uv(side);
             let (x0, x1) = (from.point().uv(side), to.point().uv(side));
-            for axis in 0..2 {
+            for line in ParameterAxis::ALL {
+                let axis = line.index();
                 if !self.bounded[i][axis] {
                     continue;
                 }
@@ -651,7 +652,7 @@ impl<'s> Search<'s> {
                     if outside {
                         let f = ((bound - c0) / (c1 - c0)).clamp(0.0, 1.0);
                         if first.is_none_or(|x| f < x.0) {
-                            first = Some((f, side, axis, bound, index));
+                            first = Some((f, side, line, bound, index));
                         }
                     }
                 }

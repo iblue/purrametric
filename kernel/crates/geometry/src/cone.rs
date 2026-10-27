@@ -10,7 +10,7 @@ use crate::analytic_box::{Range, box3, conic_box, union3};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit};
+use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
@@ -178,11 +178,11 @@ impl SurfaceEval for Cone {
     }
 
     /// The circle at v (empty at the apex), the generator at the angle u.
-    fn parameter_line(&self, axis: usize, at: f64) -> Option<Curve> {
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
         match axis {
-            0 => {
+            ParameterAxis::U => {
                 let rho = self.radius + at * s;
                 (rho > LINEAR_RESOLUTION).then(|| {
                     Curve::Circle(Circle::new(
@@ -191,11 +191,10 @@ impl SurfaceEval for Cone {
                     ))
                 })
             }
-            1 => {
+            ParameterAxis::V => {
                 let r = f.radial(at);
                 Some(Curve::Line(Line::new(f.origin() + r * self.radius, r * s + f.z() * c)))
             }
-            _ => panic!("a surface has the parameter axes 0 and 1, not {axis}"),
         }
     }
 

@@ -65,7 +65,7 @@ use pm_numerics::{
 
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
-use crate::domain::{CurveDomain, DomainLimit, SurfaceSide};
+use crate::domain::{CurveDomain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::fit::FIT_ACCURACY;
 use crate::normal_cone::NormalCone;
@@ -258,8 +258,8 @@ impl GuideNode {
     /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
     /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
     /// (its parameter moved by its rate over the step); the corrector had chosen any value.
-    fn at_pole(self, previous: &GuideNode, side: Side, axis: usize) -> GuideNode {
-        let free = 1 - axis;
+    fn at_pole(self, previous: &GuideNode, side: Side, axis: ParameterAxis) -> GuideNode {
+        let free = axis.other().index();
         let rate = previous.rate(side).component(free);
         let value = previous.point().uv(side).component(free) + rate * (self.t - previous.t);
         let uv = self.point().uv(side).with_component(free, value);
@@ -326,12 +326,12 @@ pub enum Condition {
         /// Its normal, a unit vector.
         normal: Vec3,
     },
-    /// The parameter `axis` (0: u, 1: v) on the surface of `side` has `value`: a side of a range of parameters.
+    /// The parameter `axis` on the surface of `side` has `value`: a side of a range of parameters.
     Parameter {
         /// The surface.
         side: Side,
-        /// 0 for u, 1 for v.
-        axis: usize,
+        /// The parameter.
+        axis: ParameterAxis,
         /// The value.
         value: f64,
     },
@@ -408,14 +408,13 @@ impl SurfacePair {
             if domain.limit(s) != Some(DomainLimit::Pole) {
                 continue;
             }
-            let (axis, bound) = match s {
-                SurfaceSide::UMin => (0, r.min.x),
-                SurfaceSide::UMax => (0, r.max.x),
-                SurfaceSide::VMin => (1, r.min.y),
-                SurfaceSide::VMax => (1, r.max.y),
+            let axis = s.axis().index();
+            let bound = match s {
+                SurfaceSide::UMin | SurfaceSide::VMin => r.min.component(axis),
+                SurfaceSide::UMax | SurfaceSide::VMax => r.max.component(axis),
             };
             if (uv.component(axis) - bound).abs() <= PARAMETER_RESOLUTION {
-                let free = 1 - axis;
+                let free = s.axis().other().index();
                 return uv.with_component(free, guide.component(free));
             }
         }
@@ -470,7 +469,7 @@ impl SurfacePair {
     /// start values of `start`. With reduction where the condition concerns no parameter of the implicit surface.
     ///
     /// # Preconditions
-    /// The normal of a plane is a unit vector; the axis of a parameter is 0 or 1.
+    /// The normal of a plane is a unit vector.
     ///
     /// # Errors
     /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`].
@@ -572,8 +571,8 @@ impl SurfacePair {
                     Condition::Plane { point, normal } => ((p - point).dot(normal), [su.dot(normal), sv.dot(normal)]),
                     Condition::Parameter { axis, value, .. } => {
                         let mut row = [0.0; 2];
-                        row[axis] = 1.0;
-                        (x[axis] - value, row)
+                        row[axis.index()] = 1.0;
+                        (x[axis.index()] - value, row)
                     }
                 };
                 ([f, g], [[gradient.dot(su), gradient.dot(sv)], row])
@@ -752,7 +751,7 @@ impl SurfacePair {
 
     /// The first bound of the range of a parametric surface that `start` lies beyond: (side, axis, bound, side of
     /// the range). The implicit surface has no parameters of its own while tracing.
-    fn crossed_bound(&self, start: &GuidePoint) -> Option<(Side, usize, f64, SurfaceSide)> {
+    fn crossed_bound(&self, start: &GuidePoint) -> Option<(Side, ParameterAxis, f64, SurfaceSide)> {
         for side in [Side::A, Side::B] {
             if self.implicit == Some(side) {
                 continue;
@@ -760,13 +759,13 @@ impl SurfacePair {
             let r = self.range(side);
             let uv = start.uv(side);
             let sides = [
-                (0, uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
-                (0, uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
-                (1, uv.y < r.min.y, r.min.y, SurfaceSide::VMin),
-                (1, uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
+                (uv.x < r.min.x, r.min.x, SurfaceSide::UMin),
+                (uv.x > r.max.x, r.max.x, SurfaceSide::UMax),
+                (uv.y < r.min.y, r.min.y, SurfaceSide::VMin),
+                (uv.y > r.max.y, r.max.y, SurfaceSide::VMax),
             ];
-            if let Some(&(axis, _, bound, s)) = sides.iter().find(|x| x.1) {
-                return Some((side, axis, bound, s));
+            if let Some(&(_, bound, s)) = sides.iter().find(|x| x.0) {
+                return Some((side, s.axis(), bound, s));
             }
         }
         None
@@ -781,7 +780,7 @@ impl SurfacePair {
             let start = self.predict(node, p);
             let next = match self.crossed_bound(&start) {
                 Some((side, axis, value, s)) => {
-                    let clamped = start.with_uv(side, start.uv(side).with_component(axis, value));
+                    let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
                     self.correct_with(clamped, condition).ok().and_then(|q| {
                         let along = (q.position - node.position).dot(direction);
@@ -871,11 +870,10 @@ fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
 }
 
 /// The index of a parameter among the four unknowns (u_a, v_a, u_b, v_b).
-fn parameter_index(side: Side, axis: usize) -> usize {
-    assert!(axis <= 1, "a surface has the parameter axes 0 and 1, not {axis}");
+fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
     match side {
-        Side::A => axis,
-        Side::B => 2 + axis,
+        Side::A => axis.index(),
+        Side::B => 2 + axis.index(),
     }
 }
 
