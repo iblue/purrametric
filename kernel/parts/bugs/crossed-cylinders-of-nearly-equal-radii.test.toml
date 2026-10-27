@@ -1,0 +1,15 @@
+description = "A cylinder of radius 50 about z and one of radius 49.995 about x, both 200 long, united. With radii this close the intersection, traced, nearly is the two ellipses of equal radii, and its branches come within hundredths of a millimetre of each other at four places. Slow: every start of the tracing was projected onto every traced branch as a whole; now only near the chords of a branch's guide."
+
+# Checked by hand: π r₁² · 200 + π r₂² · 200 − ∫ 2√(r₁² − y²) · 2√(r₂² − y²) dy over [−r₂, r₂] with r₁ = 50.00000000176211
+# and r₂ = 49.995000000000445, the common part 666566.6447 (Simpson over y = r₂ sin θ): 2474711.8654.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 2474711.8654222703
+area = 117074.20855048558
+centroid = [2.739037216326746e-11, -4.147453987740811e-12, 1.4460695584809145e-11]

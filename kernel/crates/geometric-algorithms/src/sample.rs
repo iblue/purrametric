@@ -78,24 +78,13 @@ impl Sampled for OnSurface<'_> {
     }
 }
 
-/// The distance of `p` from the segment from `a` to `b`.
-fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
-    let d = b - a;
-    let len2 = d.dot(d);
-    if len2 == 0.0 {
-        return p.dist(a);
-    }
-    let s = ((p - a).dot(d) / len2).clamp(0.0, 1.0);
-    p.dist(a + d * s)
-}
-
 /// True if the piece over [x, y] needs no further point: every probe lies within `chord` of the chord, and the
 /// tangents at the ends lie within `angle`.
 fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) -> bool {
     let (px, py) = (c.point(x), c.point(y));
     if PROBES
         .iter()
-        .any(|&s| distance_to_segment(c.point(x + (y - x) * s), px, py) > chord)
+        .any(|&s| c.point(x + (y - x) * s).dist_to_segment(px, py) > chord)
     {
         return false;
     }
@@ -178,7 +167,7 @@ mod tests {
         for w in ts.windows(2) {
             for k in 1..16 {
                 let t = w[0] + (w[1] - w[0]) * k as f64 / 16.0;
-                d = d.max(distance_to_segment(c.eval(t), c.eval(w[0]), c.eval(w[1])));
+                d = d.max(c.eval(t).dist_to_segment(c.eval(w[0]), c.eval(w[1])));
             }
         }
         d

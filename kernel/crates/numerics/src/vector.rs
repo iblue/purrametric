@@ -223,6 +223,18 @@ impl Vec3 {
         (self - other).length()
     }
 
+    /// Distance to the segment from `a` to `b`: to its nearest point, an end where the foot on its line lies beyond
+    /// it; to `a` if the segment has no length.
+    pub fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
+        let d = b - a;
+        let len2 = d.dot(d);
+        if len2 == 0.0 {
+            return self.dist(a);
+        }
+        let s = ((self - a).dot(d) / len2).clamp(0.0, 1.0);
+        self.dist(a + d * s)
+    }
+
     /// The vector scaled to length 1. Empty if the length is 0.
     #[inline]
     pub fn normalized(self) -> Option<Vec3> {
@@ -394,6 +406,16 @@ mod tests {
         assert!(x.cross(Vec2::new(0.0, 1.0)) > 0.0);
         assert!(x.cross(Vec2::new(0.0, -1.0)) < 0.0);
         assert_eq!(x.cross(x), 0.0);
+    }
+
+    #[test]
+    fn the_distance_to_a_segment_is_to_its_nearest_point() {
+        let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0));
+        // Beside the segment, to the foot; beyond an end, to the end; a segment without length is its point.
+        assert_eq!(Vec3::new(1.0, 3.0, 0.0).dist_to_segment(a, b), 3.0);
+        assert_eq!(Vec3::new(7.0, 4.0, 0.0).dist_to_segment(a, b), 5.0);
+        assert_eq!(Vec3::new(-3.0, 0.0, 4.0).dist_to_segment(a, b), 5.0);
+        assert_eq!(Vec3::new(0.0, 3.0, 4.0).dist_to_segment(a, a), 5.0);
     }
 
     #[test]

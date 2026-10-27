@@ -62,10 +62,11 @@ use pm_geometry::{
     Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, acos, atan2, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, acos, atan2, sin_cos,
+    sqrt,
 };
 
-use crate::curve_distance::project;
+use crate::curve_distance::{project, project_from};
 use crate::surface_distance;
 use crate::surface_surface::{Geometry, Raw};
 use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind, SearchRegion};
@@ -237,12 +238,10 @@ impl<'s> Search<'s> {
         starts.extend(hints.through.iter().map(|&p| self.through(p)));
         let starts = self.cleaned(starts, hints);
         let mut branches: Vec<Raw> = Vec::new();
+        let mut known: Vec<Known> = Vec::new();
         for start in starts {
-            let on_known = |p: Vec3, branches: &[Raw]| {
-                branches
-                    .iter()
-                    .any(|r| project(&r.curve, p, r.t0, r.t1).1 <= self.tol + r.deviation)
-            };
+            let on_known =
+                |p: Vec3, branches: &[Raw]| branches.iter().zip(&known).any(|(r, k)| k.holds(r, p, self.tol));
             if on_known(start.position, &branches) {
                 continue;
             }
@@ -273,6 +272,7 @@ impl<'s> Search<'s> {
                     ends: vec![(branches.len(), end)],
                 });
             }
+            known.push(Known::of(&raw, self.tol));
             branches.push(raw);
         }
         let points = self.singular_points(candidates, &mut branches)?;
@@ -1053,6 +1053,122 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         limits,
         ends: [None, None],
         deviation: curve.deviation(t0, t1).max(LINEAR_RESOLUTION),
+    }
+}
+
+/// A traced branch prepared for the question whether a point lies on it, within the tolerance and the deviation of its
+/// fit, as the projection onto it decides. A branch traced here keeps the chords between the nodes of its guide over its
+/// range, each with the parameters of its ends, in a tree of their boxes: a point within `tol + deviation` of the
+/// branch between two nodes lies within Δt / 2 + `tol + deviation` of their chord (Δt the length of the guide between
+/// them, so every point of it lies within Δt / 2 of a node), and only there is it projected: once per run of
+/// neighbouring chords within reach, onto the branch along the run, from the parameter of its foot on the nearest
+/// chord. A branch of a closed form is projected onto as a whole, which is cheap.
+///
+/// Rejected: projecting onto the whole branch for every start, which runs Newton on the fit in every span near the
+/// point, and a point far off (on another branch) comes near many spans; and deciding by the distance from the chords
+/// alone with a threshold relative to the step (as kernels with marched branches do), which gives a start to a branch
+/// passing beside it closer than that threshold, e.g. where branches nearly cross.
+///
+/// # Cost
+/// Per chord two points, its parameters and a box; the guide is traced over the range of the branch already.
+enum Known {
+    /// The branch is projected onto as a whole.
+    Whole,
+    /// The chords of the guide.
+    Chords { chords: Vec<Chord>, tree: BoxTree },
+}
+
+/// A chord of the guide of a branch: its ends and their parameters.
+struct Chord {
+    a: Vec3,
+    b: Vec3,
+    t: (f64, f64),
+}
+
+impl Known {
+    /// The branch `raw` prepared for points within `tol` of it.
+    fn of(raw: &Raw, tol: f64) -> Known {
+        let Curve::Intersection(curve) = &raw.curve else {
+            return Known::Whole;
+        };
+        let mut nodes: Vec<GuideNode> = Vec::new();
+        for (direction, beyond) in [(Direction::Ahead, raw.t1), (Direction::Behind, raw.t0)] {
+            let past = |t: f64| match direction {
+                Direction::Ahead => t >= beyond,
+                Direction::Behind => t <= beyond,
+            };
+            let mut k = 0;
+            while let Some(chunk) = curve.guide_chunk(direction, k) {
+                nodes.extend_from_slice(chunk.nodes());
+                // A chunk that reaches beyond the end of the range in its direction is the last one needed.
+                if chunk.nodes().iter().any(|n| past(n.t)) {
+                    break;
+                }
+                k += 1;
+            }
+        }
+        nodes.sort_by(|x, y| x.t.total_cmp(&y.t));
+        nodes.dedup_by(|x, y| x.t == y.t);
+        let limit = tol + raw.deviation;
+        let chords: Vec<Chord> = nodes
+            .windows(2)
+            .filter(|w| w[1].t > raw.t0 && w[0].t < raw.t1)
+            .map(|w| Chord {
+                a: w[0].position,
+                b: w[1].position,
+                t: (w[0].t.max(raw.t0), w[1].t.min(raw.t1)),
+            })
+            .collect();
+        if chords.is_empty() {
+            return Known::Whole;
+        }
+        let boxes = chords
+            .iter()
+            .map(|c| Box3::from_points([c.a, c.b]).expanded(Known::reach(c, limit)))
+            .collect();
+        Known::Chords {
+            tree: BoxTree::new(boxes),
+            chords,
+        }
+    }
+
+    /// How far a point within `limit` of the branch between the ends of `chord` can lie from the chord.
+    fn reach(chord: &Chord, limit: f64) -> f64 {
+        (chord.t.1 - chord.t.0) / 2.0 + limit
+    }
+
+    /// True if `p` lies within `tol` and the deviation of its fit of the branch `raw`, which this was prepared for.
+    ///
+    /// # Cost
+    /// A query of the tree and a projection onto the branch along each run of chords near `p`, usually one.
+    fn holds(&self, raw: &Raw, p: Vec3, tol: f64) -> bool {
+        let limit = tol + raw.deviation;
+        match self {
+            Known::Whole => project(&raw.curve, p, raw.t0, raw.t1).1 <= limit,
+            Known::Chords { chords, tree } => {
+                // The chords within reach, in runs of neighbours: one projection per run, onto the branch along all
+                // of it, from the foot on its nearest chord.
+                let near: Vec<(usize, f64)> = tree
+                    .query(&Box3::from_point(p))
+                    .into_iter()
+                    .map(|i| (i, p.dist_to_segment(chords[i].a, chords[i].b)))
+                    .filter(|&(i, d)| d <= Known::reach(&chords[i], limit))
+                    .collect();
+                near.chunk_by(|x, y| y.0 == x.0 + 1).any(|run| {
+                    let (nearest, _) = run.iter().fold(run[0], |m, &x| if x.1 < m.1 { x } else { m });
+                    let c = &chords[nearest];
+                    let along = c.b - c.a;
+                    let share = if along.dot(along) > 0.0 {
+                        ((p - c.a).dot(along) / along.dot(along)).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let start = c.t.0 + (c.t.1 - c.t.0) * share;
+                    let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
+                    project_from(&raw.curve, p, lo, hi, start).1 <= limit
+                })
+            }
+        }
     }
 }
 

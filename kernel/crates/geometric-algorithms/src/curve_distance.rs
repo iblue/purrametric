@@ -186,21 +186,52 @@ impl Onto<'_> {
             for j in 0..DISTANCE_SAMPLES {
                 let start = w0 + (w1 - w0) * (j as f64 / DISTANCE_SAMPLES as f64);
                 consider(start);
-                let speed = curve.derivative(start).length();
-                if speed == 0.0 {
-                    continue;
-                }
-                let gradient = |x: &[f64; 1]| {
-                    let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
-                    ([slope], [[curvature]])
-                };
-                if let Ok([t]) = Newton::solve(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed) {
+                if let Some(t) = newton_foot(curve, point, start, w0, w1) {
                     consider(t);
                 }
             }
         }
         best
     }
+}
+
+/// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
+/// bounded by [w0, w1]; empty where the curve stands still at `start` or Newton does not converge.
+fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<f64> {
+    let speed = curve.derivative(start).length();
+    if speed == 0.0 {
+        return None;
+    }
+    let gradient = |x: &[f64; 1]| {
+        let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
+        ([slope], [[curvature]])
+    };
+    Newton::solve(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed)
+        .ok()
+        .map(|[t]| t)
+}
+
+/// The foot of `point` on `curve` over [t0, t1] and its distance, by Newton from `start` alone with the ends as
+/// candidates: the projection onto a short piece of a curve near which the point is known to lie (e.g. between two
+/// nodes of the guide of an intersection), without the start values of every span. Where Newton does not converge,
+/// the general projection.
+///
+/// # Preconditions
+/// t0 ≤ t1, finite; `start` lies in [t0, t1].
+///
+/// # Cost
+/// Newton from one start value and two evaluations at the ends; [`project`] where it fails.
+pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64) -> (f64, f64) {
+    assert!(
+        t0 <= start && start <= t1,
+        "a projection starts in its range [{t0}, {t1}], got {start}"
+    );
+    let Some(t) = newton_foot(curve, point, start, t0, t1) else {
+        return project(curve, point, t0, t1);
+    };
+    let foot = (t, point.dist(curve.eval(t)));
+    let end = nearer_end(curve, point, t0, t1);
+    if end.1 < foot.1 { end } else { foot }
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, and D′ and D″ of D(t) = ½·d².
@@ -365,6 +396,25 @@ mod tests {
             for k in 0..100 {
                 let other = TAU * k as f64 / 100.0;
                 assert!(d <= p.dist(e.eval(other)) + 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_from_a_start_onto_a_short_piece_is_the_projection() {
+        // Short pieces of an ellipse, the points near them and far off: from the middle of the piece the foot of the
+        // general projection, also where it is an end.
+        let e = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        for k in 0..12 {
+            let (t0, t1) = (TAU * k as f64 / 12.0, TAU * (k as f64 + 0.5) / 12.0);
+            for p in points()
+                .into_iter()
+                .chain([e.eval((t0 + t1) / 2.0) + Vec3::new(0.01, -0.02, 0.0)])
+            {
+                let (t, d) = project_from(&e, p, t0, t1, (t0 + t1) / 2.0);
+                let (tg, dg) = project(&e, p, t0, t1);
+                assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
+                assert!(e.eval(t).dist(e.eval(tg)) < 1e-6);
             }
         }
     }
