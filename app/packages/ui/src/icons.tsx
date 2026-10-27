@@ -30,8 +30,6 @@ const BODIES = {
     <path d="M9 9.5l3-1.5 3 1.5v5l-3 1.5-3-1.5z" fill="${A}" fill-opacity=".3" stroke="${A}"/>`,
   boolean: `<rect x="3" y="7" width="11" height="11"/>
     <circle cx="15" cy="10" r="6" fill="${A}" fill-opacity=".3" stroke="${A}"/>`,
-  xray: `<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/>
-    <path d="M4 8l8 4 8-4M12 12v8M4 16l8-4 8 4" stroke="${A}" stroke-dasharray="2 1.5"/>`,
   fillet: `<path d="M4 20V10a6 6 0 016-6h10"/><path d="M4 4h6M4 4v6" stroke-dasharray="1.5 2"/>
     <path d="M4 10a6 6 0 016-6" stroke="${A}" stroke-width="2.2"/>`,
   line: `<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.6" fill="currentColor"/>

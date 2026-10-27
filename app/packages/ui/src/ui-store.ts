@@ -10,7 +10,7 @@ import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { SketchToolId } from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
-export type CommandTab = 'features' | 'sketch' | 'evaluate' | 'debug';
+export type CommandTab = 'features' | 'sketch' | 'debug';
 
 /** A dimension being typed: what it applies to, and where its editor shows. */
 export interface DimensionEditing {
@@ -57,8 +57,6 @@ export interface UiState {
   readonly debugModelHidden: boolean;
   /** What the left column shows on the Debug tab. */
   readonly debugColumn: DebugColumn;
-  /** Whether the left column shows the X-Ray on the Evaluate tab. */
-  readonly xrayOpen: boolean;
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
@@ -88,7 +86,6 @@ export interface ViewMemory {
   readonly originShown: boolean;
   readonly commandTab: CommandTab;
   readonly debugColumn: DebugColumn;
-  readonly xrayOpen: boolean;
   /** The selection field of the open page that took picks, or none. */
   readonly activeField: string | null;
   /** What the application held by name: the open sketch or page with its draft, and the selection. */
@@ -190,7 +187,6 @@ export function createUiStore(
     logOpen: false,
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',
-    xrayOpen: recalled?.xrayOpen ?? false,
     cursor: null,
     menu: null,
     dimension: null,
