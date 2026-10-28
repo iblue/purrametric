@@ -34,6 +34,14 @@ pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`].
+///
+/// The range in space of the search is the common part of the boxes of both faces, each grown by the tolerance; if
+/// that is empty, the box of the points `through` grown by the tolerance. Decision (the boxes were intersected first and the
+/// common part grown after): where the boxes overlap, both give the same range, but two faces that meet in an edge
+/// have boxes that miss each other by rounding where the edge lies in a plane of a box, e.g. a plane at x = −11.5 and
+/// a cylinder whose box ends at x = −11.499999999999996 along the circle they share; their common part was empty, and
+/// with a known branch and no point the search had no range at all. Rejected: growing only the empty case, which
+/// would still let the boxes decide by an ulp whether the faces are searched.
 pub(crate) fn intersect(
     a: FaceRef<'_>,
     b: FaceRef<'_>,
@@ -41,19 +49,19 @@ pub(crate) fn intersect(
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
     let tol = tolerance(a, b);
-    let space = a.space_box().intersection(&b.space_box());
+    let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
     }
     let space = if space.is_empty() {
-        Box3::from_points(through.iter().copied())
+        Box3::from_points(through.iter().copied()).expanded(tol)
     } else {
         space
     };
     let region = SearchRegion {
         uv_a: a.uv_box(),
         uv_b: b.uv_box(),
-        space: space.expanded(tol),
+        space,
     };
     let hints = Hints {
         through: through.to_vec(),

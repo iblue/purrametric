@@ -1,0 +1,28 @@
+description = "Library part 00759535: a plate of 85 × 19.05 with corners rounded by 3 and two holes (r = 4.75 at x = 32.5, r = 1.6 at x = −15.5), 6.35 thick, and two holes of r = 1.5 drilled 5 deep into its long side y = −9.525 at x = ±25.5, z = 3.175. The mantle of a side hole and the side it starts on share the circle of its rim, but their boxes missed each other by rounding in the plane of the side; the intersection of the faces then had a known branch and no range in space to search, and aborted."
+
+# Checked by hand. The outline: 85 · 19.05 = 1619.25 less four corners of 3 · 3 − π · 9 / 4 = 1.931417 each, less the
+# holes π · (4.75² + 1.6²) = 78.925270: 1532.599672, times 6.35 = 9732.007920; less the side holes 2 · π · 1.5² · 5 =
+# 70.685835: volume 9661.322085.
+#
+# Area: top and bottom 2 · 1532.599672; the sides, perimeter 2 · 79 + 2 · 13.05 + 4 · 3π/2 = 202.949556 times 6.35 =
+# 1288.729682; the walls of the holes 2π · (4.75 + 1.6) · 6.35 = 253.358386; each side hole adds its wall 2π · 1.5 · 5 =
+# 47.123890, while its bottom and the mouth it takes out of the side (both π · 1.5²) cancel. Sum 4701.530544.
+#
+# Centroid: x from the holes through the plate, (−π · 4.75² · 32.5 + π · 1.6² · 15.5) · 6.35 / 9661.322085 = −1.432178
+# (the side holes lie at ±25.5); y from the side holes centred at y = −7.025, 70.685835 · 7.025 / 9661.322085 =
+# 0.051398; z = 3.175, the middle of the plate and of the side holes.
+#
+# Sixteen faces: top, bottom, four flat and four rounded sides, two walls of holes, and wall and bottom of each side
+# hole; 32 edges (eight around top and bottom each, eight vertical, the circles of the holes) and 16 vertices; genus 2
+# from the two holes through the plate.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 32
+vertices = 16
+genus = 2
+volume = 9661.322085304097
+area = 4701.530544143212
+centroid = [-1.4321776910018946, 0.05139751934813874, 3.175]
