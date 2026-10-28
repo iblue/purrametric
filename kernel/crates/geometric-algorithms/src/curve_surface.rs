@@ -34,7 +34,7 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, sqrt};
 
-use crate::create::in_plane;
+use crate::create::{in_plane, line_on_plane};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
@@ -246,7 +246,12 @@ impl Job<'_> {
         if is_parallel(self.curve, frame, self.size(), self.tol) {
             let (highest, lowest) = self.extreme_heights(&height);
             if highest <= self.tol {
-                let pcurve = in_plane(self.curve, plane).ok_or_else(|| self.unsupported())?;
+                // A line is projected: it may lie within the tolerance of the plane but not within the resolution
+                // the exact conversion of a conic needs.
+                let pcurve = match self.curve {
+                    Curve::Line(line) => line_on_plane(line, plane),
+                    _ => in_plane(self.curve, plane).ok_or_else(|| self.unsupported())?,
+                };
                 return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, highest)]));
             }
             if lowest.1 <= self.tol {
@@ -864,6 +869,22 @@ mod tests {
             let t = section.t0 + (section.t1 - section.t0) * (k as f64 / 4.0);
             let uv = section.pcurve.eval(t);
             assert!(s.eval(uv.x, uv.y).dist(c.eval(t)) <= 1e-9, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_line_within_the_tolerance_but_beyond_the_resolution_of_a_plane_lies_in_it() {
+        // 1.5 resolutions above the ground, with the tolerance of an edge and a face, two resolutions.
+        let tol = 2.0 * TOL;
+        let above = line(Vec3::new(1.0, 0.0, 1.5 * TOL), Vec3::Y);
+        let x = intersect_surface(&above, &ground(), 0.0, 5.0, region(), tol).expect("closed form");
+        assert!(x.points.is_empty());
+        assert_eq!(x.sections.len(), 1);
+        let section = &x.sections[0];
+        assert!((section.deviation - 1.5 * TOL).abs() < 1e-12, "{}", section.deviation);
+        for t in [0.0, 2.5, 5.0] {
+            let uv = section.pcurve.eval(t);
+            assert!(ground().eval(uv.x, uv.y).dist(above.eval(t)) <= tol, "at {t}");
         }
     }
 

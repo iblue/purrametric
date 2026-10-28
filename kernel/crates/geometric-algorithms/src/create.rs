@@ -360,6 +360,22 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     height.abs() <= LINEAR_RESOLUTION && tilt <= ANGULAR_RESOLUTION
 }
 
+/// The projection of `line` onto `plane` in its coordinates, with the parameter of the line: exact for a line in the
+/// plane, and for a line parallel to it within its height above the plane, because the projection is affine. A line
+/// within the tolerance of a plane but not within the linear resolution (an edge 1.07e-5 above a face, which the sum
+/// of the tolerances of an edge and a face takes as lying on it) needs its curve on the plane all the same.
+///
+/// # Preconditions
+/// The line is not perpendicular to the plane.
+pub(crate) fn line_on_plane(line: &Line, plane: &Plane) -> PCurve {
+    let direction = along(plane, line.direction());
+    assert!(
+        direction.length() > 0.0,
+        "a line perpendicular to the plane has no curve on it: {line:?}"
+    );
+    PCurve::Line2(Line2::new(plane.uv_of(line.origin(), Vec2::ZERO), direction))
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane; a
 /// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
 /// the plane is affine.
@@ -369,10 +385,7 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
         "the curve does not lie in the plane within the resolutions: {curve:?}"
     );
     match curve {
-        Curve::Line(line) => PCurve::Line2(Line2::new(
-            plane.uv_of(line.origin(), Vec2::ZERO),
-            along(plane, line.direction()),
-        )),
+        Curve::Line(line) => line_on_plane(line, plane),
         Curve::Circle(circle) => PCurve::Circle2(Circle2::new(frame_in(plane, circle.frame()), circle.radius())),
         Curve::Ellipse(ellipse) => PCurve::Ellipse2(Ellipse2::new(
             frame_in(plane, ellipse.frame()),

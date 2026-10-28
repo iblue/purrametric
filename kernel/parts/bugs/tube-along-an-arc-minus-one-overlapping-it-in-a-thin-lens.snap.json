@@ -71,9 +71,9 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 3266,
+        "CurveEvaluations": 3274,
         "LeafCopies": 12,
-        "Projections": 1524,
+        "Projections": 1532,
         "QuadratureIntervals": 64,
         "SurfaceEvaluations": 867
       }

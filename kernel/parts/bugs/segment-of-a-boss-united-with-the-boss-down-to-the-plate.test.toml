@@ -1,0 +1,19 @@
+description = "Library part 00586193, reduced: a stadium on Top extruded by 6.42, a boss of radius 4.76 on its top extruded by 18.2, and on the top of the boss the segment below the chord y = −3.48, split at x = 0, extruded back down by 18.2 with Add, inside the boss. The bottom of the segment lies on the top of the plate, across the hole the boss leaves in it; the boxes of the two faces missed each other by a rounding, the box of the one point where they meet stood in for the search space, and the line of the two planes, cut to the tolerance around that point, lay on the boundary of both faces at its middle: NotConverged."
+
+# Checked by hand: the segment lies inside the boss (its arc is the circle of the boss), so the part is the plate and
+# the boss. The stadium: 33 · 14.8 + π · 7.4² = 660.434, perimeter 2 · 33 + 2π · 7.4 = 112.496; the boss: π · 4.76² ·
+# 18.2 = 1 295.493. Volume 660.434 · 6.42 + 1 295.493 = 5 535.477; area 2 · 660.434 + 112.496 · 6.42 + 2π · 4.76 ·
+# 18.2 = 2 587.414 (the foot of the boss covers as much of the top of the plate as its top adds); the centroid on the
+# axis at z = (4 239.984 · 3.21 + 1 295.493 · 15.52) / 5 535.477 = 6.091. Eight faces, fourteen edges and eight
+# vertices: the plate and the boss, with no trace of the segment.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 5535.477084707066
+area = 2587.413704526223
+centroid = [0.00000000000000011692299470213185, 0.00000000000000020020588699312911, 6.090966191429603]

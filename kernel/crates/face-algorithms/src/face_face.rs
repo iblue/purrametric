@@ -33,7 +33,17 @@ pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
     a.largest_edge_tolerance().max(b.largest_edge_tolerance()) + LINEAR_RESOLUTION
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::intersect`].
+/// See [`crate::FaceAlgorithmsFaceRef::intersect`]. The search space is where the boxes of both faces, each grown by
+/// the tolerance, meet: for boxes that meet, the same as their meet grown by the tolerance.
+///
+/// Decision (the meet of the boxes was grown, and boxes that did not meet were replaced by the box of the points
+/// `through`): two faces touching within the tolerance can have boxes that miss each other by a rounding, e.g. the
+/// side of a plate whose box ends at y = −3.174999999999999 and the face of a boss lying in the plane y = −3.175 on
+/// it. The box of the points through which the intersection runs, where the edge of the side touched the circle of
+/// the boss in one point, cut the line of the two planes to the tolerance around that point, and the piece, shorter
+/// than twice the tolerance, lay on the boundary of both faces at its middle. Rejected: dropping pieces that short,
+/// which hides a contradiction where a piece lies along an edge; and growing the boxes of the faces themselves,
+/// which every other search reads as well.
 pub(crate) fn intersect(
     a: FaceRef<'_>,
     b: FaceRef<'_>,
@@ -41,19 +51,19 @@ pub(crate) fn intersect(
     known: &[IntersectionBranch],
 ) -> Result<FaceIntersection, IntersectionError> {
     let tol = tolerance(a, b);
-    let space = a.space_box().intersection(&b.space_box());
+    let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
     if space.is_empty() && known.is_empty() && through.is_empty() {
         return Ok(FaceIntersection::default());
     }
     let space = if space.is_empty() {
-        Box3::from_points(through.iter().copied())
+        Box3::from_points(through.iter().copied()).expanded(tol)
     } else {
         space
     };
     let region = SearchRegion {
         uv_a: a.uv_box(),
         uv_b: b.uv_box(),
-        space: space.expanded(tol),
+        space,
     };
     let hints = Hints {
         through: through.to_vec(),

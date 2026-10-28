@@ -26,17 +26,22 @@
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a region Onshape closes with the edges of the face a sketch lies on, which the kernel's sketch does not
 //! do; a query that does not resolve makes the translation fail.
+//!
+//! Where Onshape's extrude does more than the kernel's, the translation builds what Onshape builds from features of
+//! the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are extruded one
+//! sketch after the other, a tool that adds to no part becomes a body of its own, and an extrude that removes nothing
+//! is suppressed.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure, Part,
-    SketchFeature, SketchPlacement, State, ToolOperation,
+    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
+    ParameterError, Part, SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
     SketchRef,
@@ -96,6 +101,7 @@ impl FeatureScriptTranslator {
         let mut builder = Builder {
             part: Part::new(sink),
             features: BTreeMap::new(),
+            further: BTreeMap::new(),
             sketches: BTreeMap::new(),
             open: None,
         };
@@ -136,6 +142,9 @@ struct Builder {
     part: Part,
     /// Per id of a feature of the program the name of the feature of the kernel.
     features: BTreeMap<String, Name>,
+    /// Per id of a feature of the program the names of the further features of the kernel it became, e.g. the
+    /// extrude of the regions of a second sketch; queries of the faces it created name all of them.
+    further: BTreeMap<String, Vec<Name>>,
     /// Per id of a sketch of the program the names of its entities by their ids in the program.
     sketches: BTreeMap<String, BTreeMap<String, Name>>,
     open: Option<OpenSketch>,
@@ -204,8 +213,10 @@ impl Builder {
             }),
             "skLineSegment" => {
                 let (start, end) = (point("start")?, point("end")?);
-                if start == end {
-                    // A line without length bounds nothing and is no entity of the kernel.
+                if (Vec2::new(start.0, start.1) - Vec2::new(end.0, end.1)).length() <= LINEAR_RESOLUTION {
+                    // A line not longer than the linear resolution bounds nothing and is no entity of the kernel; its
+                    // ends are one point, which the entities meeting there share.
+                    sketch.merge(start, end);
                     return Ok(Ok(()));
                 }
                 EntityGeometry::Line(LineEntity {
@@ -321,7 +332,7 @@ impl Builder {
             flag("symmetric") || matches!(map.get("endBound"), Some(Expr::Name(n)) if n.ends_with(".SYMMETRIC"));
         // The direction of the program: along the normal of the sketch unless oppositeDirection; a negative depth
         // turns it.
-        let flip = flag("oppositeDirection") != (depth < 0.0);
+        let mut flip = flag("oppositeDirection") != (depth < 0.0);
         let extent = if symmetric {
             ExtrudeExtent::Symmetric(depth.abs())
         } else if flag("hasSecondDirection") {
@@ -335,44 +346,163 @@ impl Builder {
             if opposite == (second < 0.0) {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
-            ExtrudeExtent::TwoSides {
-                first: EndCondition::Blind(depth.abs()),
-                second: EndCondition::Blind(second.abs()),
+            // Decision: Onshape extrudes two directions of which one has the depth 0 to the other side only; the
+            // kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
+            // Rejected: two extrudes, which would split the faces the program names.
+            if depth == 0.0 {
+                flip = !flip;
+                ExtrudeExtent::OneSide(EndCondition::Blind(second.abs()))
+            } else if second == 0.0 {
+                ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
+            } else {
+                ExtrudeExtent::TwoSides {
+                    first: EndCondition::Blind(depth.abs()),
+                    second: EndCondition::Blind(second.abs()),
+                }
             }
         } else {
             ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
         };
         let entities = map.get("entities").ok_or_else(|| syntax("the regions of an extrude"))?;
-        let regions = self.regions(entities)?;
-        let bodies = || -> Result<Vec<Reference>, TranslationError> {
-            let state = self.state();
-            state
-                .bodies()
-                .iter()
-                .map(|&b| reference(state, state.world().body(b).name().clone()))
-                .collect()
-        };
-        let operation = match map.get("operationType") {
-            None => ToolOperation::NewBody,
+        let groups = self.regions(entities)?;
+        if groups.is_empty() {
+            return Err(query_error("a region", entities));
+        }
+        let kind = match map.get("operationType") {
+            None => "NEW",
             Some(Expr::Name(n)) => match n.rsplit('.').next() {
-                Some("NEW") => ToolOperation::NewBody,
-                Some("ADD") if self.state().bodies().is_empty() => ToolOperation::NewBody,
-                Some("ADD") => ToolOperation::Add(bodies()?),
-                Some("REMOVE") => ToolOperation::Remove(bodies()?),
-                Some("INTERSECT") => ToolOperation::Intersect(bodies()?),
+                Some(kind @ ("NEW" | "ADD" | "REMOVE")) => kind,
+                Some("INTERSECT") if groups.len() == 1 => "INTERSECT",
+                Some("INTERSECT") => return Err(unsupported("extrude INTERSECT of regions of several sketches")),
                 _ => return Err(unsupported(&format!("extrude operationType {n}"))),
             },
             Some(other) => return Err(unsupported(&format!("extrude operationType {}", describe(other)))),
         };
         let name = self.part.new_feature_name(Token::Extrude);
         self.features.insert(id.to_string(), name.clone());
-        let feature = ExtrudeFeature::new(name, regions, extent, flip, operation);
-        let at = self.part.insert(Feature::Extrude(feature));
-        Ok(self.part.regenerate(at))
+        for (k, regions) in groups.into_iter().enumerate() {
+            let name = if k == 0 {
+                name.clone()
+            } else {
+                self.part.new_feature_name(Token::Extrude)
+            };
+            let bodies = |names: &[Name]| -> Result<Vec<Reference>, TranslationError> {
+                names.iter().map(|n| reference(self.state(), n.clone())).collect()
+            };
+            let all = self.body_names();
+            let operation = match kind {
+                "ADD" if all.is_empty() => ToolOperation::NewBody,
+                "ADD" => ToolOperation::Add(bodies(&all)?),
+                "REMOVE" => ToolOperation::Remove(bodies(&all)?),
+                "INTERSECT" => ToolOperation::Intersect(bodies(&all)?),
+                _ => ToolOperation::NewBody,
+            };
+            if let Err(failure) = self.insert_extrude(id, name, regions, extent.clone(), flip, operation) {
+                return Ok(Err(failure));
+            }
+        }
+        Ok(Ok(()))
     }
 
-    /// The references to the regions an extrude takes: `qUnion([…])` of region queries.
-    fn regions(&self, entities: &Expr) -> Result<Vec<Reference>, TranslationError> {
+    /// The names of the bodies of the current state.
+    fn body_names(&self) -> Vec<Name> {
+        let state = self.state();
+        state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b).name().clone())
+            .collect()
+    }
+
+    /// Inserts and regenerates an extrude of the program `id` (its first or a further feature), as Onshape builds it:
+    /// a tool that an `Add` cannot join stays a body of its own ([`Builder::separate`]), and an extrude that removes
+    /// nothing does nothing.
+    ///
+    /// Decision for the regions of several sketches: Onshape extrudes them in one feature, the kernel's extrude takes
+    /// the regions of one sketch (`RegionsFromDifferentSketches`). The translation makes one extrude per sketch, in
+    /// the order of the program: new bodies from each, added to or removed from all bodies by each. Onshape keeps
+    /// the new bodies of the regions of different sketches apart even where they overlap (a rectangle and a circle
+    /// across it on one plane are two parts), so they are not united. Intersecting is not split, because the
+    /// intersection with the union of the tools is not the intersection with each tool in turn. Rejected: one
+    /// sketch holding copies of the entities of all, which renames every face the program names by its entities and
+    /// unites what Onshape keeps apart.
+    fn insert_extrude(
+        &mut self,
+        id: &str,
+        name: Name,
+        regions: Vec<Reference>,
+        extent: ExtrudeExtent,
+        flip: bool,
+        operation: ToolOperation,
+    ) -> Result<(), FeatureFailure> {
+        if self.features.get(id) != Some(&name) {
+            self.further.entry(id.to_string()).or_default().push(name.clone());
+        }
+        let feature = ExtrudeFeature::new(name, regions, extent, flip, operation);
+        let at = self.part.insert(Feature::Extrude(feature));
+        let result = self.part.regenerate(at);
+        match result {
+            Err(FeatureFailure {
+                error: FeatureError::Parameter(ParameterError::NoContact(apart)),
+                ..
+            }) => self.separate(id, at, &apart),
+            Err(FeatureFailure {
+                error: FeatureError::Parameter(ParameterError::NothingRemoved),
+                ..
+            }) => {
+                // Decision: in Onshape an extrude that removes nothing leaves the parts as they are, which the
+                // kernel's `Remove` refuses with `NothingRemoved` by its documented rule. The translation follows
+                // Onshape and suppresses the extrude, which then does nothing. Rejected: leaving it out of the part,
+                // which loses the feature a later query of the program may name; and translating it as a new body,
+                // which Onshape does not create.
+                self.part.suppress(at, true);
+                self.part.regenerate(at)
+            }
+            other => other,
+        }
+    }
+
+    /// Rebuilds the extrude at `at`, whose `Add` failed because the tools of the regions `apart` touch no body of
+    /// its scope, as Onshape builds it: those tools as new bodies, the others added. The extrude keeps its name and
+    /// the regions that touch; the new bodies come from a second extrude after it. A query of the program names the
+    /// faces of the first.
+    ///
+    /// Decision: in Onshape an extrude that adds a tool touching no part makes that tool a part of its own, which
+    /// the kernel's `Add` refuses with `NoContact` by its documented rule. The translation follows Onshape, not the
+    /// kernel's rule. Rejected: translating every `ADD` as two extrudes up front, which costs a second feature for
+    /// every part and changes the names of the faces of most of them.
+    fn separate(&mut self, id: &str, at: usize, apart: &[Name]) -> Result<(), FeatureFailure> {
+        let feature = &self.part.features()[at];
+        let name = feature.name().clone();
+        let Feature::Extrude(extrude) = feature else {
+            unreachable!("the feature at {at} is the extrude just inserted");
+        };
+        let (extent, flip, operation) = (extrude.extent().clone(), extrude.flip(), extrude.operation().clone());
+        let (separate, joined): (Vec<Reference>, Vec<Reference>) = extrude
+            .regions()
+            .iter()
+            .cloned()
+            .partition(|r| apart.contains(r.name()));
+        if joined.is_empty() {
+            let feature = ExtrudeFeature::new(name, separate, extent, flip, ToolOperation::NewBody);
+            self.part.replace(at, Feature::Extrude(feature));
+            return self.part.regenerate(at);
+        }
+        self.part.replace(
+            at,
+            Feature::Extrude(ExtrudeFeature::new(name, joined, extent.clone(), flip, operation)),
+        );
+        self.part.regenerate(at)?;
+        let second = self.part.new_feature_name(Token::Extrude);
+        self.further.entry(id.to_string()).or_default().push(second.clone());
+        let feature = ExtrudeFeature::new(second, separate, extent, flip, ToolOperation::NewBody);
+        let at = self.part.insert(Feature::Extrude(feature));
+        self.part.regenerate(at)
+    }
+
+    /// The references to the regions an extrude takes: `qUnion([…])` of region queries, grouped by the sketch the
+    /// query names, the groups in the order in which the queries name their sketches first.
+    fn regions(&self, entities: &Expr) -> Result<Vec<Vec<Reference>>, TranslationError> {
         let Expr::Call(f, args) = entities else {
             return Err(syntax("a union of regions"));
         };
@@ -382,14 +512,29 @@ impl Builder {
         if f != "qUnion" {
             return Err(syntax("a union of regions"));
         }
-        let mut names = Vec::new();
+        let mut groups: Vec<(Option<&str>, Vec<Name>)> = Vec::new();
         for q in queries {
-            names.extend(self.region_names(q)?);
+            let sketch = match q {
+                Expr::Call(_, args) => args.first().and_then(Expr::feature_id).map(|(id, _)| id),
+                _ => None,
+            };
+            let names = self.region_names(q)?;
+            match groups.iter_mut().find(|(s, _)| *s == sketch) {
+                Some((_, group)) => group.extend(names),
+                None => groups.push((sketch, names)),
+            }
         }
-        names.sort();
-        names.dedup();
         let state = self.state();
-        names.into_iter().map(|n| reference(state, n)).collect()
+        // A query that selects no region, e.g. of an empty sketch, adds nothing.
+        groups
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(_, mut names)| {
+                names.sort();
+                names.dedup();
+                names.into_iter().map(|n| reference(state, n)).collect()
+            })
+            .collect()
     }
 
     /// The names of the regions a query selects.
@@ -589,7 +734,8 @@ impl Builder {
             else {
                 continue;
             };
-            if c != creator || !roles.contains(role) {
+            let ours = c == creator || self.further.get(id).is_some_and(|names| names.contains(c));
+            if !ours || !roles.contains(role) {
                 continue;
             }
             let bounded: Vec<Name> = if *role == Token::Side {
@@ -657,6 +803,34 @@ impl OpenSketch {
             }
         };
         SketchRef::Created { edit, index: 0 }
+    }
+
+    /// Makes `p` and `q` one point: the entities created at either share the point created at the first of them.
+    /// Points both already created stay two, within the linear resolution of each other.
+    ///
+    /// Decision: Onshape's programs keep lines between points closer than the linear resolution, the remains of
+    /// trims and of fillets of radius 0, which the kernel's sketch rejects as degenerate (`Sketch.Degenerate`, the
+    /// second most frequent failure of the library). Onshape built those parts, so the line bounds nothing there.
+    /// Rejected: keeping the line, which the kernel rightly refuses; and joining points of the program by distance
+    /// in general, which would change sketches whose points lie apart on purpose.
+    fn merge(&mut self, p: (f64, f64), q: (f64, f64)) {
+        let key = |p: (f64, f64)| (p.0.to_bits(), p.1.to_bits());
+        let (kp, kq) = (key(p), key(q));
+        match (self.points.get(&kp).copied(), self.points.get(&kq).copied()) {
+            (Some(_), Some(_)) => {}
+            (Some(edit), None) => {
+                self.points.insert(kq, edit);
+            }
+            (None, Some(edit)) => {
+                self.points.insert(kp, edit);
+            }
+            (None, None) => {
+                // A new point is created by the next edit.
+                let edit = self.edits.len();
+                self.point(p);
+                self.points.insert(kq, edit);
+            }
+        }
     }
 
     /// A new point that no other entity shares: the middle of an arc.
@@ -959,6 +1133,161 @@ mod tests {
         assert!(translation.result.is_ok());
         assert_eq!(translation.part.features().len(), 2);
         assert_volumes(&translation, &[1000.0]);
+    }
+
+    #[test]
+    fn a_line_not_longer_than_the_resolution_is_dropped_and_its_ends_are_one_point() {
+        // The rectangle 20 × 10 with its corner (20, 0) split by a line of 1e-9 to (20, 1e-9), where the next side
+        // starts: once before that side (the ends become one point), once after it (two points within the
+        // resolution, which the sketch joins).
+        let side = |id: &str, from: &str, to: &str| {
+            format!("skLineSegment(sketch, \"{id}\", {{\"start\": v({from}) * mm, \"end\": v({to}) * mm}});\n")
+        };
+        let short = side("E5", "20, 0", "20, 0.000000001");
+        let rest = [
+            side("E1", "20, 0.000000001", "20, 10"),
+            side("E2", "20, 10", "0, 10"),
+            side("E3", "0, 10", "0, 0"),
+        ]
+        .concat();
+        let first = side("E0", "0, 0", "20, 0");
+        for lines in [format!("{first}{short}{rest}"), format!("{first}{rest}{short}")] {
+            let sketch = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);"
+            );
+            let translation = translate(&format!("{sketch}\n{}", extrude("F1", ALL_REGIONS, 5.0))).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[1000.0]);
+        }
+    }
+
+    #[test]
+    fn an_added_tool_that_touches_no_body_becomes_a_body_of_its_own() {
+        // The box 20 × 10 × 5 and a sketch on Top with a disc of radius 2 inside the rectangle and, if `inside`, one
+        // far from it, added with a depth of 5: the disc inside lies in the box, the one outside stays apart.
+        let disc = std::f64::consts::PI * 4.0 * 5.0;
+        for (inside, expected) in [(true, vec![disc, 1000.0]), (false, vec![disc, 1000.0])] {
+            let near = if inside {
+                "skCircle(sketch, \"E5\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\n"
+            } else {
+                ""
+            };
+            let program = format!(
+                "{}\n{}\nvar sketch = newSketch(context, id + \"F2\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{near}\
+                 skCircle(sketch, \"E4\", {{\"center\": v(50, 5) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n\
+                 extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", false)]), \
+                 \"depth\" : 5 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+                rectangle(""),
+                extrude("F1", ALL_REGIONS, 5.0)
+            );
+            let translation = translate(&program).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &expected);
+            // The disc inside is added by the extrude of the program, the one apart by a second one.
+            assert_eq!(translation.part.features().len(), if inside { 5 } else { 4 });
+        }
+    }
+
+    #[test]
+    fn regions_of_two_sketches_are_extruded_one_sketch_after_the_other() {
+        // The rectangle 20 × 10 and, in a second sketch on Top, a disc of radius 2 about its corner (20, 10).
+        let disc = "var sketch = newSketch(context, id + \"F2\", \
+                    {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+                    skCircle(sketch, \"E4\", {\"center\": v(20, 10) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
+        let both = "qUnion([qSketchRegion(id + \"F0\", false), qSketchRegion(id + \"F2\", false)])";
+        let area = std::f64::consts::PI * 4.0;
+        // New: two bodies, apart although they overlap, as Onshape keeps them.
+        let new = translate(&format!("{}\n{disc}\n{}", rectangle(""), extrude("F3", both, 5.0))).expect("ok");
+        assert!(new.result.is_ok(), "{:?}", new.result.err().map(|f| f.error));
+        assert_volumes(&new, &[area * 5.0, 1000.0]);
+        assert_eq!(new.part.features().len(), 4, "two sketches and an extrude of each");
+        // Added to a slab below: the box, the disc and the slab are one body; a quarter of the disc lies in the box.
+        let slab = format!(
+            "var sketch = newSketch(context, id + \"F4\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skCircle(sketch, \"E5\", {{\"center\": v(10, 5) * mm, \"radius\": 30 * mm}});\nskSolve(sketch);\n{}",
+            extrude("F5", "qUnion([qSketchRegion(id + \"F4\", false)])", -1.0)
+        );
+        let add = format!(
+            "{}\n{disc}\n{slab}\nextrude(context, id + \"F3\", {{\"entities\" : {both}, \"depth\" : 5 * mm, \
+             \"operationType\" : NewBodyOperationType.ADD}});",
+            rectangle("")
+        );
+        let added = translate(&add).expect("ok");
+        assert!(added.result.is_ok(), "{:?}", added.result.err().map(|f| f.error));
+        let slab_volume = std::f64::consts::PI * 900.0;
+        assert_volumes(&added, &[slab_volume + 1000.0 + area * 5.0 * 0.75]);
+    }
+
+    #[test]
+    fn two_directions_of_which_the_first_has_no_depth_extrude_to_the_second_side() {
+        let program = format!(
+            "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 0 * mm, \
+             \"hasSecondDirection\" : true, \"secondDirectionOppositeDirection\" : true, \
+             \"secondDirectionDepth\" : 5 * mm}});",
+            rectangle("")
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[1000.0]);
+        let state = translation.part.current();
+        let body = state.world().body(state.bodies()[0]);
+        let centroid = figures(body).expect("measurable").centroid;
+        assert!(
+            (centroid[2] + 2.5).abs() < 1e-9,
+            "below Top, against its normal: {centroid:?}"
+        );
+        // An empty sketch adds no region; with nothing else the extrude has none.
+        let empty = "var sketch = newSketch(context, id + \"F2\", \
+                     {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\nskSolve(sketch);";
+        let both = "qUnion([qSketchRegion(id + \"F2\", true), qSketchRegion(id + \"F0\", false)])";
+        let with_empty = translate(&format!("{}\n{empty}\n{}", rectangle(""), extrude("F3", both, 5.0))).expect("ok");
+        assert_volumes(&with_empty, &[1000.0]);
+        let only_empty = "qUnion([qSketchRegion(id + \"F2\", true)])";
+        let none = translate(&format!(
+            "{}\n{empty}\n{}",
+            rectangle(""),
+            extrude("F3", only_empty, 5.0)
+        ));
+        assert!(matches!(none.err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
+    fn a_removal_that_misses_every_body_is_suppressed() {
+        // The box 20 × 10 × 5 and a disc far from it removed: the box stays as it is, the extrude does nothing.
+        let program = format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F2\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skCircle(sketch, \"E4\", {{\"center\": v(50, 5) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", false)]), \
+             \"depth\" : 5 * mm, \"operationType\" : NewBodyOperationType.REMOVE}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[1000.0]);
+        let features = translation.part.features();
+        assert_eq!(features.len(), 4);
+        assert!(features[3].is_suppressed());
     }
 
     #[test]
