@@ -32,13 +32,13 @@ fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
 }
 
 /// Extrudes `loops` in the plane z = `z` by `height` along z into a solid named after `n`.
-fn extruded(world: &mut World, n: u32, z: f64, loops: &[ProfileLoop], height: f64) -> BodyId {
+pub(crate) fn extruded(world: &mut World, n: u32, z: f64, loops: &[ProfileLoop], height: f64) -> BodyId {
     let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
     extruded_from(world, n, frame, loops, height)
 }
 
 /// Extrudes `loops` in the plane z = 0 of `frame` by `height` along its z axis into a solid named after `n`.
-fn extruded_from(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop], height: f64) -> BodyId {
+pub(crate) fn extruded_from(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop], height: f64) -> BodyId {
     let plane = Plane::new(frame);
     let sheet = world
         .planar_sheet(plane, loops, name(Token::Region, n), name(Token::Body, n))
@@ -60,7 +60,7 @@ fn extruded_from(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop],
 }
 
 /// A box from (x0, y0, z0) to (x1, y1, z1).
-fn block(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
+pub(crate) fn block(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
     let c = [
         Vec3::new(min.x, min.y, min.z),
         Vec3::new(max.x, min.y, min.z),
@@ -75,13 +75,13 @@ fn block(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
 }
 
 /// A cylinder about the vertical axis through (x, y) of radius `r` from z0, `height` up (negative: down).
-fn column(world: &mut World, n: u32, x: f64, y: f64, r: f64, z0: f64, height: f64) -> BodyId {
+pub(crate) fn column(world: &mut World, n: u32, x: f64, y: f64, r: f64, z0: f64, height: f64) -> BodyId {
     let frame = Frame::new(Vec3::new(x, y, z0), Vec3::Z, Vec3::X).expect("not parallel");
     column_on(world, n, frame, r, height)
 }
 
 /// A cylinder of radius `r` about the z axis of `frame`, from its origin `height` along that axis.
-fn column_on(world: &mut World, n: u32, frame: Frame, r: f64, height: f64) -> BodyId {
+pub(crate) fn column_on(world: &mut World, n: u32, frame: Frame, r: f64, height: f64) -> BodyId {
     let loops = [ProfileLoop {
         segments: vec![ProfileSegment {
             curve: Curve::Circle(Circle::new(frame, r)),
@@ -101,7 +101,7 @@ fn cube(world: &mut World) -> BodyId {
 }
 
 /// Names every edge and vertex from the faces around it, as the feature layer does at the end of a feature.
-fn name_all(world: &mut World) {
+pub(crate) fn name_all(world: &mut World) {
     let edges: Vec<pm_topology::EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
     for e in edges {
         let faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();
@@ -520,7 +520,7 @@ fn bars_through_the_cup_at_angles() {
 }
 
 /// A prism about z whose cross section is the polygon `corners` in the plane z = −30, 60 high.
-fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId {
+pub(crate) fn prism(world: &mut World, n: u32, corners: &[(f64, f64)]) -> BodyId {
     let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, -30.0)).collect();
     let count = points.len();
     let loops = [ProfileLoop {

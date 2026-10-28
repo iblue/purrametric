@@ -18,6 +18,7 @@
 //! boolean leaves side by side on one surface. Blends join with their feature.
 
 mod align;
+mod blend;
 mod boolean;
 mod import;
 mod imprint;
@@ -25,6 +26,10 @@ mod merge;
 mod profile;
 mod sweep;
 
+pub use blend::{
+    BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
+    CONVEXITY_SAMPLES, SewPartner,
+};
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -353,6 +358,41 @@ pub trait OperationsWorld {
         spec: &BoundarySpec,
         name: impl FnMut(ImportCell) -> Option<Name>,
     ) -> Result<Vec<BodyId>, ImportError>;
+
+    /// Rounds the edges of `chains` on `body` with a rolling ball, all chains together; returns the new faces.
+    ///
+    /// 1. **Definition:** every edge is checked (two lanes in different faces, not smooth, a radius above the
+    ///    minimum size, the same convexity all along), and with `options.propagate` every chain grows along the edges
+    ///    that continue it tangentially at a vertex; chains that meet so are united.
+    /// 2. **Geometry:** per edge the blend surface and its contact curves on both supports, per vertex the end of the
+    ///    sheet (a cap, a mitre, a sphere corner or a joint), all before anything is written.
+    /// 3. **Sewing:** the rim of the sheet becomes edges, the supports are imprinted with it, the strips between the
+    ///    contact curves are removed with the blended edges, the faces that cap a chain are rerouted to its rim, and
+    ///    the pieces of the sheet are added as faces named by `name`.
+    /// 4. **Check:** `check_topology` of what the operation touched.
+    ///
+    /// `name` gives the name of every new face from what it arises from ([`BlendCell`]); the world is passed to read
+    /// the names of the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
+    /// from their faces. The body keeps its ID and name and changes completely or not at all.
+    ///
+    /// # Preconditions
+    /// `body` is a valid body of this world and every edge of `chains` belongs to it; `name` names every new face,
+    /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is changed.
+    ///
+    /// # Errors
+    /// See [`BlendError`]; the body is then unchanged.
+    ///
+    /// # Cost
+    /// Per edge a closed form for its blend surface and its contact curves and [`CONVEXITY_SAMPLES`] evaluations of
+    /// its opening; per vertex a closed form for the end of the sheet; per support an imprint, O(lanes of the face).
+    /// No pass over the body beyond the faces touched, no intersection with a search.
+    fn blend(
+        &mut self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: BlendOptions,
+        name: impl FnMut(&World, BlendCell) -> Option<Name>,
+    ) -> Result<BlendResult, BlendError>;
 }
 
 impl OperationsWorld for World {
@@ -420,6 +460,16 @@ impl OperationsWorld for World {
     ) -> Result<Vec<BodyId>, ImportError> {
         import::import_solids(self, spec, name)
     }
+
+    fn blend(
+        &mut self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: BlendOptions,
+        name: impl FnMut(&World, BlendCell) -> Option<Name>,
+    ) -> Result<BlendResult, BlendError> {
+        blend::blend(self, body, chains, options, name)
+    }
 }
 
 /// Raises [`BugKind::Unnamed`] for the object `cell` of an operation that the naming callback of the feature left
@@ -440,6 +490,8 @@ pub mod prelude {
     pub use crate::OperationsWorld;
 }
 
+#[cfg(test)]
+mod blend_tests;
 #[cfg(test)]
 mod boolean_tests;
 #[cfg(test)]
