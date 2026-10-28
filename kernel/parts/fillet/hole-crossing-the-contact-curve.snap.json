@@ -61,7 +61,7 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 3310,
+        "CurveEvaluations": 3334,
         "LeafCopies": 12,
         "NewtonSolves": 786,
         "NewtonSteps": 866,
@@ -69,7 +69,7 @@
         "Projections": 1634,
         "QuadratureIntervals": 34,
         "RootSteps": 1137,
-        "SurfaceEvaluations": 8236
+        "SurfaceEvaluations": 8240
       }
     }
   ]

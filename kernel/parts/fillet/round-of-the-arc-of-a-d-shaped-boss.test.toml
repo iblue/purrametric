@@ -1,0 +1,24 @@
+description = "Bug report 2026-10-28-131007: a box 155.7 × 78 × 59 with a D-shaped boss 25 high on its top, the rectangle (−17.150, 10.524)…(49.066, −22.296) whose right side is the arc of radius 18.131 about (41.357, −5.886), which meets the lines at 25° and not tangentially; the top edge of the arc rounded with r = 5. Beyond the corners the contact curve on the top face turns away from the side faces of the lines and never meets their edges: no face caps the blend, which ends at its cross sections through the vertical edges at the corners, each closed by a planar end face. The fillet failed with NoCap."
+
+# Checked by hand: the box 155.704 × 77.971 × 59 and the D of area 2418.68261 (the rectangle 66.216 × 32.820 and the
+# circular segment R²/2·(Δφ − sin Δφ) of the arc, R = 18.130648, Δφ = 2·64.8365° = 2.263221) 25 high give 776749.13257.
+# The round takes the spandrel A = (1 − π/4)·r² = 5.36505 turned by Δφ about the axis of the arc at the radius of its
+# centroid R − (r − d), d = r / (6·(1 − π/4)) (Pappus): 206.58654, so 776542.54603; the end faces in the planes of the
+# cross sections through the vertical edges take nothing beyond. Area: the box and the wall of the boss (perimeter
+# 206.28544 × 25), 57011.53804, less the strips on the top face (R² − (R − r)²)/2·Δφ and on the wall R·r·Δφ, plus the
+# quarter torus Δφ·r·((R − r)·π/2 + r) and the two end faces A: 56930.20343. Centroid from the moments of the box, of
+# the D (the segment at 4R·sin³(Δφ/2) / (3·(Δφ − sin Δφ)) from the centre of the arc) and of the turned spandrel (∫ρ dA,
+# ∫ρ² dA, ∫ρz dA by the midpoint rule in 4 000 000 steps across it): (22.699980, −7.840965, 32.756222). 14 faces: the
+# 11 of the box with the boss, the round and its two end faces; 31 edges: the arc goes, the two contact curves, two
+# cross curves and two lines on the top face come, and the vertical edges at the corners are split; 20 vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 31
+vertices = 20
+genus = 0
+volume = 776542.5460262202
+area = 56930.20343072086
+centroid = [22.699979956467065, -7.840964796272185, 32.75622181371352]

@@ -23,7 +23,10 @@
 //! a cut that ends inside a piece without reaching its rim (a touching point) splits nothing. The continuations of
 //! edges at the ends of chains (from phase B) are imprinted with the contact curves and join the paths of the faces
 //! beyond them; edges of the body that end in a strip are not extended up to the sheet (the edges between the walls
-//! of a boss in the strip): such a face finds no anchor and fails with [`BlendError::Unclosed`].
+//! of a boss in the strip): such a face finds no anchor and fails with [`BlendError::Unclosed`]. The end faces of
+//! the sheet (after the blends, where a blend ends at its cross section) are not cut: every rim of theirs is a curve
+//! of the sheet or an edge of the body. Their rims on the supports end the strips of the blends they close, and an end
+//! face that a face of the body grows over is merged into that face in C7.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -284,7 +287,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .iter()
             .flatten()
             .map(|u| u.curve)
-            .filter(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Free | SheetCurveKind::Cross))
+            .filter(|&c| {
+                matches!(
+                    sheet.curves[c].kind,
+                    SheetCurveKind::Free | SheetCurveKind::Cross | SheetCurveKind::Section
+                )
+            })
             .collect();
         // The corners of the piece: the only corners that lie on its surface, hints of its cuts.
         let own_corners: BTreeSet<usize> = sheet.pieces[i]
@@ -358,11 +366,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     through.push((position, k));
                 }
             }
-            // The contact curves of the other pieces on the face become its edges in C4: where the piece meets one,
-            // its cut with the face ends (two cuts of a mitre of different radii meet there).
+            // The contact curves of the other pieces on the face become its edges in C4 (and so do the rims of end
+            // faces on it): where the piece meets one, its cut with the face ends (two cuts of a mitre of different
+            // radii meet there).
             let own: BTreeSet<usize> = sheet.pieces[i].loops.iter().flatten().map(|u| u.curve).collect();
             for (k, c) in sheet.curves.iter().enumerate() {
-                if own.contains(&k) || !matches!(&c.kind, SheetCurveKind::Contact(on, _) if *on == f) {
+                let on_face = matches!(
+                    &c.kind,
+                    SheetCurveKind::Contact(on, _) | SheetCurveKind::EndOn(on, _) if *on == f
+                );
+                if own.contains(&k) || !on_face {
                     continue;
                 }
                 if !c.curve.bounding_box(c.t0, c.t1).intersects(&space) {
@@ -533,16 +546,20 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     split_pieces.extend(late);
     let mut imprints: BTreeMap<FaceId, Vec<ImprintEdge>> = BTreeMap::new();
-    // The contact edges with the piece whose contact curve they are.
+    // The contact edges with the piece whose contact curve they are; the rims of an end face on the supports belong
+    // to the piece it closes, whose strips they end.
     let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate() {
+        let blend = p
+            .checked_sub(traced.pieces.len())
+            .map_or(p, |end| traced.end_faces[end].piece);
         for u in piece.loops.iter().flatten() {
-            owner.entry(u.curve).or_insert(p);
+            owner.entry(u.curve).or_insert(blend);
         }
     }
     let mut contact_edges: BTreeMap<EdgeId, usize> = BTreeMap::new();
     for (i, c) in sheet.curves.iter().enumerate() {
-        if let SheetCurveKind::Contact(face, pcurve) = &c.kind {
+        if let SheetCurveKind::Contact(face, pcurve) | SheetCurveKind::EndOn(face, pcurve) = &c.kind {
             for piece in pieces_of(&split_pieces, curve_edges[i]) {
                 contact_edges.insert(piece, owner[&i]);
                 imprints.entry(*face).or_default().push(ImprintEdge {
@@ -695,18 +712,30 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .flatten()
             .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
             .expect("a chosen region borders a face of the body or a region added before it");
-        let name = names[r.piece].clone();
-        faces.push((
-            r.piece,
-            world.add_face(
-                shell,
-                piece.surface.clone(),
-                piece.facing,
-                name,
-                Some(piece.blend.clone()),
-                loops,
-            ),
-        ));
+        // An end face over which a face of the body grows becomes part of that face, with its name.
+        let grows = r
+            .piece
+            .checked_sub(traced.pieces.len())
+            .and_then(|end| traced.end_faces[end].grows)
+            .filter(|&g| world.faces().try_get(g).is_some());
+        let name = match grows {
+            Some(g) => world.face(g).name().clone(),
+            None => names[r.piece].clone(),
+        };
+        let face = world.add_face(
+            shell,
+            piece.surface.clone(),
+            piece.facing,
+            name,
+            Some(piece.blend.clone()),
+            loops,
+        );
+        match grows {
+            Some(g) => {
+                world.merge_faces(g, face, Vec::new());
+            }
+            None => faces.push((r.piece, face)),
+        }
     }
     names.clear();
     let created: Vec<EdgeId> = curve_edges

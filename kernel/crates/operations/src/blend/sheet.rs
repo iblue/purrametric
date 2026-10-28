@@ -117,6 +117,12 @@ pub(super) enum SheetCurveKind {
     /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, and the piece of a contact
     /// curve where it has left its support. A piece at such a rim never stays. Only the general path builds it.
     Free,
+    /// The cross section of a blend at the end of its chain where no face of the body caps it: the edge between the
+    /// blend and the planar end face that closes it there, sharp. Only the general path builds it.
+    Section,
+    /// The rim of an end face on a support of its blend, a line from the vertex where the chain ends to the contact
+    /// curve: on that face with its curve there, it ends the strip on it; sharp. Only the general path builds it.
+    EndOn(FaceId, PCurve),
 }
 
 /// Where a corner of the sheet lies on the body.
@@ -1407,7 +1413,7 @@ impl Default for ContactRim {
 const IDENTITY_MAP: (f64, f64) = (1.0, 0.0);
 
 /// True if t lies inside (t0, t1), beyond the parameter resolution from both ends.
-fn inside(t0: f64, t1: f64, t: f64) -> bool {
+pub(super) fn inside(t0: f64, t1: f64, t: f64) -> bool {
     t0 < t && t < t1 && !same_parameter(t, t0) && !same_parameter(t, t1)
 }
 

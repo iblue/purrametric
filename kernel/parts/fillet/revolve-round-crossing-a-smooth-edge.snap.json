@@ -100,13 +100,13 @@
     {
       "feature": "Fillet 5",
       "counters": {
-        "CurveEvaluations": 51833,
-        "NewtonSolves": 9566,
-        "NewtonSteps": 8347,
-        "NotConverged": 61,
-        "Projections": 157,
+        "CurveEvaluations": 52695,
+        "NewtonSolves": 9581,
+        "NewtonSteps": 8360,
+        "NotConverged": 74,
+        "Projections": 188,
         "RootSteps": 14,
-        "SurfaceEvaluations": 79160
+        "SurfaceEvaluations": 79169
       }
     }
   ]

@@ -1,0 +1,95 @@
+{
+  "test": "fillet/round-of-the-arc-of-a-d-shaped-boss",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "1dfd91fe2dfe7fe0",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 31,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 776542.5460262202,
+      "area": 56930.20343072086,
+      "centroid": [
+        22.699979956467065,
+        -7.840964796272185,
+        32.75622181371352
+      ],
+      "min": [
+        -54.89417989417991,
+        -46.990742759099085,
+        0.0
+      ],
+      "max": [
+        100.81017711175184,
+        30.979933562102143,
+        84.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Arc 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 2 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 2 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Arc 1 Right)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1221,
+        "LeafCopies": 4,
+        "Projections": 291,
+        "SurfaceEvaluations": 820
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 1373,
+        "LeafCopies": 10,
+        "NewtonSolves": 642,
+        "NewtonSteps": 660,
+        "Projections": 443,
+        "QuadratureIntervals": 8,
+        "RootSteps": 302,
+        "SurfaceEvaluations": 5695
+      }
+    }
+  ]
+}

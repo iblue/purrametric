@@ -39,6 +39,10 @@
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
 //!   the inner corner of an L, B4). An edge whose vertex lies in the strip is not extended up to the sheet: the wall
 //!   of a boss in the strip fails with [`BlendError::Unclosed`].
+//! - **Ends no face caps** (B4 fails them with `NoCap`): where a contact curve stays inside a planar support beyond
+//!   the end of its chain and nothing ends it there (the arc of a D-shaped boss whose lines meet it at a corner), the
+//!   blend ends at its cross section, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
+//!   face that lies flush with the cross section there, which grows over it.
 //! - **Ring edges** whose closed contact curve crosses the boundary of its support or another contact curve: the
 //!   closed curve would need splitting at corners around its period ([`BlendUnsupported::Ring`]). A ring edge whose
 //!   contact curves stay inside or outside their supports becomes an annulus.
@@ -176,13 +180,15 @@ pub enum BlendCell {
     Blend(EdgeId),
     /// The corner face at a vertex.
     Corner(VertexId),
+    /// The end face that closes the blend of the edge across its cross section at the vertex where its chain ends.
+    End(EdgeId, VertexId),
 }
 
 /// What a blend created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendResult {
-    /// All new faces, in a fixed order: per chain the pieces of its edges, then the corners. Empty if every edge was
-    /// passed over with `skip_unblendable`; the body is unchanged then.
+    /// All new faces, in a fixed order: per chain the pieces of its edges, then the corners and the end faces. Empty if
+    /// every edge was passed over with `skip_unblendable`; the body is unchanged then.
     pub faces: Vec<FaceId>,
 }
 
