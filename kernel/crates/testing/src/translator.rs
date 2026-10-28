@@ -36,7 +36,7 @@ use pm_features::{
     SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
     SketchRef,
@@ -204,8 +204,10 @@ impl Builder {
             }),
             "skLineSegment" => {
                 let (start, end) = (point("start")?, point("end")?);
-                if start == end {
-                    // A line without length bounds nothing and is no entity of the kernel.
+                if (Vec2::new(start.0, start.1) - Vec2::new(end.0, end.1)).length() <= LINEAR_RESOLUTION {
+                    // A line not longer than the linear resolution bounds nothing and is no entity of the kernel; its
+                    // ends are one point, which the entities meeting there share.
+                    sketch.merge(start, end);
                     return Ok(Ok(()));
                 }
                 EntityGeometry::Line(LineEntity {
@@ -659,6 +661,34 @@ impl OpenSketch {
         SketchRef::Created { edit, index: 0 }
     }
 
+    /// Makes `p` and `q` one point: the entities created at either share the point created at the first of them.
+    /// Points both already created stay two, within the linear resolution of each other.
+    ///
+    /// Decision: Onshape's programs keep lines between points closer than the linear resolution, the remains of
+    /// trims and of fillets of radius 0, which the kernel's sketch rejects as degenerate (`Sketch.Degenerate`, the
+    /// second most frequent failure of the library). Onshape built those parts, so the line bounds nothing there.
+    /// Rejected: keeping the line, which the kernel rightly refuses; and joining points of the program by distance
+    /// in general, which would change sketches whose points lie apart on purpose.
+    fn merge(&mut self, p: (f64, f64), q: (f64, f64)) {
+        let key = |p: (f64, f64)| (p.0.to_bits(), p.1.to_bits());
+        let (kp, kq) = (key(p), key(q));
+        match (self.points.get(&kp).copied(), self.points.get(&kq).copied()) {
+            (Some(_), Some(_)) => {}
+            (Some(edit), None) => {
+                self.points.insert(kq, edit);
+            }
+            (None, Some(edit)) => {
+                self.points.insert(kp, edit);
+            }
+            (None, None) => {
+                // A new point is created by the next edit.
+                let edit = self.edits.len();
+                self.point(p);
+                self.points.insert(kq, edit);
+            }
+        }
+    }
+
     /// A new point that no other entity shares: the middle of an arc.
     fn mid_point(&mut self, p: (f64, f64)) -> SketchRef {
         let edit = self.edits.len();
@@ -959,6 +989,37 @@ mod tests {
         assert!(translation.result.is_ok());
         assert_eq!(translation.part.features().len(), 2);
         assert_volumes(&translation, &[1000.0]);
+    }
+
+    #[test]
+    fn a_line_not_longer_than_the_resolution_is_dropped_and_its_ends_are_one_point() {
+        // The rectangle 20 × 10 with its corner (20, 0) split by a line of 1e-9 to (20, 1e-9), where the next side
+        // starts: once before that side (the ends become one point), once after it (two points within the
+        // resolution, which the sketch joins).
+        let side = |id: &str, from: &str, to: &str| {
+            format!("skLineSegment(sketch, \"{id}\", {{\"start\": v({from}) * mm, \"end\": v({to}) * mm}});\n")
+        };
+        let short = side("E5", "20, 0", "20, 0.000000001");
+        let rest = [
+            side("E1", "20, 0.000000001", "20, 10"),
+            side("E2", "20, 10", "0, 10"),
+            side("E3", "0, 10", "0, 0"),
+        ]
+        .concat();
+        let first = side("E0", "0, 0", "20, 0");
+        for lines in [format!("{first}{short}{rest}"), format!("{first}{rest}{short}")] {
+            let sketch = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);"
+            );
+            let translation = translate(&format!("{sketch}\n{}", extrude("F1", ALL_REGIONS, 5.0))).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[1000.0]);
+        }
     }
 
     #[test]
