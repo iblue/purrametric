@@ -1,6 +1,7 @@
 //! Tests over the part: a sketch with a rectangle extruded into a block, its names by the rules of the naming,
 //! changes of the length and of the sketch, the rollback marker, previews, failures and a bug at the boundary.
 
+use std::f64::consts::TAU;
 use std::sync::{Arc, Mutex};
 
 use pm_errors::{BugId, BugKind};
@@ -16,8 +17,8 @@ use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use crate::prelude::*;
 use crate::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError, SketchFeature, SketchPlacement,
-    State, ToolOperation,
+    FeatureError, Located, Need, ParameterError, Part, ReferenceError, ReorderError, RevolveExtent, RevolveFeature,
+    SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_analysis::prelude::*;
 
@@ -1281,6 +1282,98 @@ fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
         panic!("an ellipse");
     };
     assert!(near(ellipse.major(), 2.0) && near(ellipse.minor(), 2.0 * std::f64::consts::FRAC_1_SQRT_2));
+}
+
+#[test]
+fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
+    // Bug report 2026-10-28-014228: Convert Entities of a face cut from a cone by a plane parallel to its axis. The cut
+    // runs along a hyperbola, an intersection curve whose image no entity of a sketch holds (a sketch has no
+    // hyperbola and no spline), so the projection is refused and names that edge; nothing else is the cause.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    // The triangle (0, 0), (10, 0), (0, 10) on Top turned about its side on the y axis: a cone with its apex at
+    // (0, 10, 0) over a disc of radius 10 in y = 0.
+    let mut triangle: Vec<SketchEdit> = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..3 {
+        triangle.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % 3),
+            }),
+            construction: false,
+        });
+    }
+    let profile = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &triangle);
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 3);
+    let state = part.state_after(profile).expect("computed");
+    let axis = Reference::new(state, axis).expect("the side on the axis exists");
+    let name = part.new_feature_name(Token::Revolve);
+    let cone = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![region_reference(&part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(TAU),
+        false,
+        ToolOperation::NewBody,
+    )));
+    part.regenerate(cone).expect("the cone regenerates");
+    // Everything at x < 3 cut away: the cut face lies in x = 3, parallel to the axis, 3 from it.
+    let tool = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Top),
+        &rectangle(-20.0, -5.0, 23.0, 20.0),
+    );
+    let scope = vec![body_reference(&part, cone)];
+    let cut = extrude_into(
+        &mut part,
+        tool,
+        &[0],
+        ExtrudeExtent::Symmetric(40.0),
+        false,
+        ToolOperation::Remove(scope),
+    )
+    .expect("the cut regenerates");
+    let state = part.state_after(cut).expect("computed");
+    let world = state.world();
+    let cut_name = part.features()[cut].name().clone();
+    let face = world
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.name().body(), NameBody::Created { creator, role: Token::Side, .. } if *creator == cut_name))
+        .map(|(id, _)| id)
+        .expect("the cut face");
+    let edges = world.edges_and_vertices(&[face]).0;
+    let hyperbolas: Vec<Name> = edges
+        .iter()
+        .filter(|&&e| matches!(world.edge(e).curve(), pm_geometry::Curve::Intersection(_)))
+        .map(|&e| state.name_of(Located::Edge(e)))
+        .collect();
+    assert_eq!(hyperbolas.len(), 1, "the cut runs along one branch of a hyperbola");
+    assert!(
+        edges.len() > 1,
+        "the cut face is bounded by the hyperbola and the line on the base"
+    );
+    let source = Reference::new(state, world.face(face).name().clone()).expect("the cut face exists");
+    let name = part.new_feature_name(Token::Sketch);
+    let (sketch, _) = Sketch::new(name.clone(), BasePlane::Right.frame(false))
+        .edit(&[convert(vec![source], false)])
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        SketchPlacement::Base(BasePlane::Right),
+        false,
+        sketch,
+    )));
+    let (failed, error) = failure(&mut part, at);
+    assert_eq!(failed, at);
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::ProjectionUnsupported { edge }) if *edge == hyperbolas[0]),
+        "{error:?}"
+    );
 }
 
 #[test]

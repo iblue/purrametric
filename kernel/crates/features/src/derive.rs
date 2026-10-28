@@ -197,7 +197,11 @@ impl State {
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
-    /// [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
+    /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them,
+    /// whose image no entity of a sketch can hold (an intersection curve, e.g. the hyperbola where a plane parallel
+    /// to the axis of a cone cuts it: a sketch has neither hyperbolas nor splines),
+    /// [`ParameterError::PierceFailed`] (`Intersection`) for the first curve whose crossings with the plane cannot be
+    /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
     ///
     /// # Cost
     /// O(1) per curve, point and face: a projection, the crossings with the plane or the generators of a silhouette,
