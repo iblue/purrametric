@@ -28,12 +28,18 @@ use crate::imprint::{EdgePieces, EdgeSplit, ImprintEdge, imprint_face, split_edg
 /// # Cost
 /// O(corners + curves) for the rim; per support an imprint of its contact curves; per strip, cap and piece O(lanes).
 pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<Vec<FaceId>, BlendError> {
-    // C1: corners, splits of the edges of the body, curves.
+    // C1: corners (a vertex of the body takes the tolerance of the curves that end there), splits of the edges of
+    // the body, curves.
     let vertices: Vec<VertexId> = sheet
         .corners
         .iter()
         .map(|c| match c.on {
-            CornerOn::Vertex(v) => v,
+            CornerOn::Vertex(v) => {
+                if c.tol > world.vertex(v).tolerance() {
+                    world.vertex_mut(v).set_tol(c.tol);
+                }
+                v
+            }
             CornerOn::Nothing | CornerOn::Edge(..) => world.add_vertex(c.position, Some(c.tol), None),
         })
         .collect();
@@ -50,8 +56,13 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
     let edges: Vec<EdgeId> = sheet
         .curves
         .iter()
-        .map(|c| {
-            world.add_edge(
+        .map(|c| match c.kind {
+            SheetCurveKind::OnEdge(edge) => edge,
+            SheetCurveKind::Contact(..)
+            | SheetCurveKind::Cross
+            | SheetCurveKind::Cut(..)
+            | SheetCurveKind::Mitre
+            | SheetCurveKind::Extension(..) => world.add_edge(
                 c.curve.clone(),
                 c.t0,
                 c.t1,
@@ -59,7 +70,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
                 c.end.map(|i| vertices[i]),
                 Some(c.tol),
                 None,
-            )
+            ),
         })
         .collect();
     // The piece at the vertex of every edge consumed by the strips.
@@ -75,10 +86,20 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
                 .filter(|&e| world.edge(e).vertices().any(|x| x.id() == v)),
         );
     }
-    // C4: every support imprinted with the curves on it.
+    // C4: every support imprinted with the curves on it. A support with a contact curve that two pieces share (a
+    // full round) lies whole in the strips of both: it is not imprinted, which would remove the shared curve with the
+    // two strips on its sides, and goes whole.
+    let mut uses = vec![0usize; sheet.curves.len()];
+    for u in sheet.pieces.iter().flat_map(|p| p.loops.iter().flatten()) {
+        uses[u.curve] += 1;
+    }
+    let mut whole: BTreeSet<FaceId> = BTreeSet::new();
     let mut imprints: BTreeMap<FaceId, Vec<ImprintEdge>> = BTreeMap::new();
     for (i, curve) in sheet.curves.iter().enumerate() {
         match &curve.kind {
+            SheetCurveKind::Contact(face, _) if uses[i] > 1 => {
+                whole.insert(*face);
+            }
             SheetCurveKind::Contact(face, pcurve) => imprints.entry(*face).or_default().push(ImprintEdge {
                 edge: edges[i],
                 pcurve: pcurve.clone(),
@@ -94,12 +115,19 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
                     }
                 }
             }
-            SheetCurveKind::Cross | SheetCurveKind::Cut(..) | SheetCurveKind::Mitre => {}
+            SheetCurveKind::Cross | SheetCurveKind::Cut(..) | SheetCurveKind::Mitre | SheetCurveKind::OnEdge(_) => {}
         }
     }
+    // A support without a curve to imprint lies whole in its strips: its contact curves lie on its edges or are
+    // shared.
     let mut pieces_of: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
-    for (&face, list) in &imprints {
-        pieces_of.insert(face, imprint_face(world, face, list));
+    for &face in &sheet.supports {
+        let pieces = match imprints.get(&face) {
+            Some(_) if whole.contains(&face) => return Err(BlendError::Unsupported(BlendUnsupported::Strip(face))),
+            Some(list) => imprint_face(world, face, list),
+            None => vec![face],
+        };
+        pieces_of.insert(face, pieces);
     }
     let sheet_edges: BTreeSet<EdgeId> = edges.iter().copied().collect();
     let strips = strips(world, &pieces_of, &sheet.blended, &consumed, &sheet_edges)?;
@@ -136,9 +164,9 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
     }
     for (i, curve) in sheet.curves.iter().enumerate() {
         match curve.kind {
-            SheetCurveKind::Extension(x) => merge_extension(world, x, edges[i], curve.t0, curve.t1),
+            SheetCurveKind::Extension(x) => merge_extension(world, x, &splits, edges[i], curve.t0, curve.t1),
             SheetCurveKind::Contact(..) | SheetCurveKind::Cross => world.edge_mut(edges[i]).set_smooth(true),
-            SheetCurveKind::Cut(..) | SheetCurveKind::Mitre => {}
+            SheetCurveKind::Cut(..) | SheetCurveKind::Mitre | SheetCurveKind::OnEdge(_) => {}
         }
     }
     Ok(faces)
@@ -313,24 +341,28 @@ fn extension_lane(
     }
 }
 
-/// Merges the continuation of the edge `x` back into it, where nothing else meets them at their common vertex.
-fn merge_extension(world: &mut World, x: EdgeId, extension: EdgeId, t0: f64, t1: f64) {
-    let edge = world.edge(x);
-    let Some(v) = edge
-        .vertices()
-        .map(|v| v.id())
-        .find(|&v| world.edge(extension).vertices().any(|w| w.id() == v))
-    else {
+/// Merges the continuation of the edge `x` back into the piece of it (after the splits of C1, the edge may be split at
+/// a corner of another blend and that piece may have gone with a strip) that shares a vertex with the continuation,
+/// where nothing else meets them at that vertex.
+fn merge_extension(world: &mut World, x: EdgeId, splits: &[EdgePieces], extension: EdgeId, t0: f64, t1: f64) {
+    let found = world.edge(extension).vertices().find_map(|v| {
+        v.edges()
+            .map(|e| e.id())
+            .find(|&e| e != extension && is_piece_of(splits, x, e))
+            .map(|e| (v.id(), e))
+    });
+    let Some((v, piece)) = found else {
         return;
     };
     if world.vertex(v).edges().count() != 2 {
         return;
     }
+    let edge = world.edge(piece);
     let far = if edge.start().map(|s| s.id()) == Some(v) {
         t0
     } else {
         t1
     };
     let tol = edge.tolerance().max(world.edge(extension).tolerance());
-    world.merge_edges_at(v, x, far, Vec::new(), tol);
+    world.merge_edges_at(v, piece, far, Vec::new(), tol);
 }

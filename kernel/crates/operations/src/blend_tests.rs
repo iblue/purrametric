@@ -105,19 +105,9 @@ fn spandrel_centroid(r: f64) -> f64 {
     r / (6.0 * (1.0 - PI / 4.0))
 }
 
-/// An L-shaped prism, 10 high from z = 0: the square of 10 without the square from (4, 4) to (10, 10).
-fn l_block(world: &mut World) -> BodyId {
-    let points: Vec<Vec3> = [
-        (0.0, 0.0),
-        (10.0, 0.0),
-        (10.0, 4.0),
-        (4.0, 4.0),
-        (4.0, 10.0),
-        (0.0, 10.0),
-    ]
-    .iter()
-    .map(|&(x, y)| Vec3::new(x, y, 0.0))
-    .collect();
+/// The polygon of `corners` (counterclockwise in the xy-plane) extruded 10 up from z = 0, its objects named.
+fn prism(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
+    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
     let count = points.len();
     let loops = [ProfileLoop {
         segments: (0..count)
@@ -128,6 +118,21 @@ fn l_block(world: &mut World) -> BodyId {
     let body = extruded(world, 1, 0.0, &loops, 10.0);
     name_all(world);
     body
+}
+
+/// An L-shaped prism, 10 high from z = 0: the square of 10 without the square from (4, 4) to (10, 10).
+fn l_block(world: &mut World) -> BodyId {
+    prism(
+        world,
+        &[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 4.0),
+            (4.0, 4.0),
+            (4.0, 10.0),
+            (0.0, 10.0),
+        ],
+    )
 }
 
 #[test]
@@ -606,9 +611,9 @@ fn the_edges_between_two_cylinders_become_cylinders() {
 
 #[test]
 fn two_rounds_on_a_face_too_narrow_for_both_are_not_resolved_yet() {
-    // The face y = 0 of a block 6 wide between its two vertical edges: rounds of 2.9 fit beside each other, of 3 they
-    // meet in the middle and of 4 each overlaps the strip of the other; both would consume the face.
-    for (r, fits) in [(2.9, true), (3.0, false), (4.0, false)] {
+    // The face y = 0 of a block 6 wide between its two vertical edges: rounds of 2.9 fit beside each other, and of 4
+    // each overlaps the strip of the other, which would consume the face and cut the rounds against each other.
+    for (r, fits) in [(2.9, true), (4.0, false)] {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(6.0, 10.0, 10.0));
         name_all(&mut world);
@@ -628,4 +633,119 @@ fn two_rounds_on_a_face_too_narrow_for_both_are_not_resolved_yet() {
             );
         }
     }
+}
+
+#[test]
+fn two_rounds_that_meet_in_the_middle_of_a_face_make_a_full_round() {
+    // The same face with r = 3, half its width: both contact curves lie on the line x = 3 and share it; the face
+    // vanishes in the two strips, and the caps of both blends on the top and bottom faces meet at (3, 0). The block
+    // loses two spandrels over its height, 600 − 2·(1 − π/4)·9·10. Faces: six without the face y = 0 plus the two
+    // quarter cylinders; edges: the two vertical edges at y = 10, the three contact lines and five on each of the
+    // top and bottom faces (two sides, the back and the two arcs); vertices: five on each of them.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(6.0, 10.0, 10.0));
+    name_all(&mut world);
+    let edges = vec![
+        edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0)),
+        edge_between(&world, body, Vec3::new(6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 10.0)),
+    ];
+    let result = fillet(&mut world, body, &[(edges, 3.0)]).expect("the full round succeeds");
+    assert_eq!(result.faces.len(), 2);
+    let b = world.body(body);
+    assert_eq!(
+        (b.faces().count(), b.edges().count(), b.vertices().count()),
+        (7, 15, 10)
+    );
+    let shared = b
+        .edges()
+        .find(|e| e.lanes().all(|l| l.face().blend().is_some()))
+        .expect("an edge between the two blends");
+    assert!(shared.is_smooth(), "the rounds meet tangentially");
+    assert_valid_with_volume(&mut world, body, 600.0 - 2.0 * spandrel(3.0) * 10.0);
+}
+
+#[test]
+fn a_round_as_wide_as_its_face_takes_the_face_and_ends_on_its_other_edge() {
+    // A bar 10 long, 2 deep and 10 high; the top edge along x at y = 0 with r = 2, the depth of the top face: the
+    // contact curve on the top face lies on its back edge (y = 2, z = 10), which becomes the edge between the blend
+    // and the back face, and the cap edges of the top face at x = 0 and x = 10 end where the contact curve does, in
+    // their far vertices. The top face vanishes without a sliver; the bar loses the spandrel over its length:
+    // 200 − (1 − π/4)·4·10. Faces: six without the top face plus the blend.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 2.0, 10.0));
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let back = edge_between(&world, body, Vec3::new(0.0, 2.0, 10.0), Vec3::new(10.0, 2.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 6);
+    let lanes: Vec<bool> = world.edge(back).lanes().map(|l| l.face().blend().is_some()).collect();
+    assert_eq!(lanes.len(), 2, "the back edge stays");
+    assert!(lanes.contains(&true), "the back edge borders the blend");
+    assert!(
+        !world.edge(back).is_smooth(),
+        "the blend meets the back face at a right angle"
+    );
+    assert_valid_with_volume(&mut world, body, 200.0 - spandrel(2.0) * 10.0);
+}
+
+#[test]
+fn a_contact_curve_that_reaches_the_far_vertex_of_a_cap_edge_ends_there() {
+    // The prism of the rectangle (0, 0)–(10, 6) with the step (10, 2)–(14, 6) added; its top edge along x at y = 0
+    // with r = 2. At x = 10 the cap face x = 10 is only 2 deep: the contact curve on the top face (y = 2) reaches its
+    // top edge in its far vertex (10, 2, 10), where the step continues the contact line. The whole edge lies in the
+    // strip; the cap face keeps its quarter circle. The prism of area 60 + 16 loses the spandrel over the length 10:
+    // 760 − (1 − π/4)·4·10. Faces: eight and the blend.
+    let mut world = World::new();
+    let body = prism(
+        &mut world,
+        &[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 2.0),
+            (14.0, 2.0),
+            (14.0, 6.0),
+            (0.0, 6.0),
+        ],
+    );
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 9);
+    assert!(
+        world
+            .body(body)
+            .vertices()
+            .any(|v| v.point().dist(Vec3::new(10.0, 2.0, 10.0)) < 1e-12),
+        "the vertex the contact curve reaches stays"
+    );
+    assert_valid_with_volume(&mut world, body, 760.0 - spandrel(2.0) * 10.0);
+}
+
+#[test]
+fn an_edge_cut_back_at_one_end_grows_at_the_other() {
+    // A step: the profile 30 wide, 7.5 high for x ≤ 22 and 3 high beyond, extruded 10. With r = 5 the top edge of
+    // the end face x = 30 cuts the top edge of the low face y = 3 back to x = 25, and the top edge of the riser x = 22
+    // lets the same edge grow beyond (22, 3, 10) to x = 17: one edge of the body, split at one end (the piece that
+    // keeps its ID goes with the strip) and continued at the other. The profile of area 225 − 36 loses the spandrel
+    // of 5 over the lengths 3 and 4.5: 1890 − (1 − π/4)·25·7.5.
+    let mut world = World::new();
+    let body = prism(
+        &mut world,
+        &[
+            (0.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 3.0),
+            (22.0, 3.0),
+            (22.0, 7.5),
+            (0.0, 7.5),
+        ],
+    );
+    let end = edge_between(&world, body, Vec3::new(30.0, 0.0, 10.0), Vec3::new(30.0, 3.0, 10.0));
+    let riser = edge_between(&world, body, Vec3::new(22.0, 3.0, 10.0), Vec3::new(22.0, 7.5, 10.0));
+    let result = fillet(&mut world, body, &[(vec![end], 5.0), (vec![riser], 5.0)]).expect("the blends succeed");
+    assert_eq!(result.faces.len(), 2);
+    // The rest of the edge and its continuation are one edge again.
+    edge_between(&world, body, Vec3::new(25.0, 3.0, 10.0), Vec3::new(17.0, 3.0, 10.0));
+    assert_valid_with_volume(&mut world, body, 1890.0 - spandrel(5.0) * 7.5);
 }

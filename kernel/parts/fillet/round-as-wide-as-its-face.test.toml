@@ -1,0 +1,18 @@
+description = "A bar of 10 × 2 × 10 whose top edge along x at y = 0 is rounded with r = 2, the depth of the top face: the contact curve on the top face is its back edge, the top face vanishes without a sliver."
+
+# Checked by hand, with A = (1 − π/4)·r² the spandrel and d = r / (6·(1 − π/4)), r = 2: volume 200 − 10·A =
+# 191.41593; area 280 − 20 (the top face) − 20 (the strip on the face y = 0) − 2·A (the end faces) + (π/2)·r·10 =
+# 269.69911; centroid from the moment of the bar less the spandrel prism at (5, r − d, 10 − r + d): (5, 1.0248112,
+# 4.7958082). 6 faces, 12 edges, 8 vertices: the box with the top face replaced by the quarter cylinder, which keeps the
+# back edge of the top face.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 191.4159265358979
+area = 269.6991118430776
+centroid = [5.0, 1.024811205395391, 4.795808246299142]

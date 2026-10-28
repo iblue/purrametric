@@ -208,6 +208,28 @@ impl<'a> Regeneration<'a> {
         });
     }
 
+    /// Merges the new faces of a blend with their neighbours that lie side by side with them on one surface across
+    /// one of their edges ([`OperationsWorld::merge_faces_along`] along the edges of `faces`): the two rounds of a full
+    /// round whose radius is half the width of the face between them roll about one axis, and their pieces lie on
+    /// one cylinder. The merged face joins the names of both.
+    ///
+    /// Decision: the feature merges after the blend as after its sweeps ([`Regeneration::merge_swept`]), because a
+    /// merge joins names. Rejected: one sheet piece for both edges in the blend, which names a face after one edge.
+    ///
+    /// # Cost
+    /// One pair of faces per edge of `faces` and a closed form per pair.
+    pub(crate) fn merge_blended(&mut self, faces: &[FaceId]) {
+        self.operation(OperationKind::MergeFaces, |world| {
+            let mut edges: Vec<EdgeId> = faces
+                .iter()
+                .flat_map(|&f| world.face(f).lanes().map(|l| l.edge().id()))
+                .collect();
+            edges.sort_unstable();
+            edges.dedup();
+            world.merge_faces_along(&edges);
+        });
+    }
+
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
     /// created or changed.
     ///

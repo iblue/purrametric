@@ -165,6 +165,19 @@ pub trait GeometricAlgorithmsCurve {
     /// spans.
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64);
 
+    /// The affine map s ↦ a·s + b from the parameter of `other` over [s0, s1] to that of this curve over [t0, t1], as
+    /// (a, b), if `other` lies on this curve within `tol` there with parameters related so: a line on a line, a circle
+    /// on the same circle, e.g. a contact curve of a blend that lies on an edge. The map comes from the projection of
+    /// the middle and the ratio of the derivatives there, and is checked at the ends, the quarters and the middle.
+    /// Empty if the curves part there, or their parameters are not related affinely.
+    ///
+    /// # Preconditions
+    /// s0 < s1; t0 ≤ t1 as for [`GeometricAlgorithmsCurve::project`]; `tol` > 0.
+    ///
+    /// # Cost
+    /// One projection and five evaluations of each curve.
+    fn parameter_map(&self, t0: f64, t1: f64, other: &Curve, s0: f64, s1: f64, tol: f64) -> Option<(f64, f64)>;
+
     /// How many of `parameters`, in their order, give points of the curve that lie on `other` over [s0, s1] within
     /// `tol`: the run of samples at a corner where the curve meets `other` that belong to the corner. Where two curves
     /// touch at a corner the region between them has no width there, and a sample a hair from the corner (e.g. where
@@ -477,6 +490,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
         curve_distance::project(self, point, t0, t1)
+    }
+
+    fn parameter_map(&self, t0: f64, t1: f64, other: &Curve, s0: f64, s1: f64, tol: f64) -> Option<(f64, f64)> {
+        curve_distance::parameter_map(self, (t0, t1), other, (s0, s1), tol)
     }
 
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {

@@ -1,0 +1,19 @@
+description = "A block of 6 × 10 × 10 whose two vertical edges at y = 0 are rounded with r = 3, half the width of the face between them: the contact curves of both blends lie on the line x = 3 and are one edge, the face vanishes, a full round."
+
+# Checked by hand, with A = (1 − π/4)·r² the spandrel and d = r / (6·(1 − π/4)) the distance of its centroid from the
+# lines through the centre of its arc, r = 3: volume 600 − 2·10·A = 561.37167; area 440 − 60 (the face y = 0) − 2·30
+# (the strips on the faces x = 0 and x = 6) − 4·A (top and bottom) + 2·(π/2)·r·10 = 406.52211; centroid from the moment
+# of the block less the two spandrel prisms at y = r − d: (3, 5.2979428, 5). Both rounds roll about the axis (3, 3) and
+# merge into one half cylinder: 6 faces, 12 edges, 8 vertices, the box with the face y = 0 and its two vertical edges
+# replaced by a face, its four vertices at y = 0 by the two ends of the half circles.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 561.3716694115407
+area = 406.52211349000197
+centroid = [3.0, 5.29794282520927, 5.0]

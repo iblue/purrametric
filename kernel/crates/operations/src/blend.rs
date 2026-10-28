@@ -38,7 +38,11 @@
 //!   concave blend and needs the cuts at the ends all the same).
 //! - **Strips without anything in them.** A contact curve that leaves its support before its end (a notch or a cliff
 //!   edge) fails with [`BlendUnsupported::Overflow`], a strip with anything but the blended edges and the pieces at
-//!   their vertices in it (a hole, a boss, another edge) with [`BlendUnsupported::Strip`].
+//!   their vertices in it (a hole, a boss, another edge) with [`BlendUnsupported::Strip`]. The exact cases that
+//!   designers choose on purpose are resolved as the documentation decides them in B2: a contact curve that reaches
+//!   an edge of a cap in its far vertex ends there, one that lies on an edge of its support over its whole range is
+//!   that edge (the face vanishes), and the contact curves of two blends that lie on each other between the same
+//!   corners are one curve (a full round: the face between vanishes, the blends meet tangentially).
 //! - **Options:** only the propagation along tangential edges; corners, the order of rounds, overflows, setbacks and
 //!   cliff edges keep the defaults of the documentation, as far as they are implemented.
 

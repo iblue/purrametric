@@ -1,0 +1,19 @@
+description = "A prism of a rectangle 10 × 6 with a step 4 × 4 at its corner, 10 high; its top edge along x at y = 0 rounded with r = 2: on the top face the contact curve reaches the top edge of the end face x = 10, only 2 deep, in its far vertex, where the step continues the contact line."
+
+# Checked by hand, with A = (1 − π/4)·r² the spandrel and d = r / (6·(1 − π/4)), r = 2: the prism of area
+# 60 + 16 = 76 has the volume 760, less 10·A = 751.41593; area 2·76 + 40·10 − 2·20 (the strips) − 2·A (the end faces)
+# + (π/2)·r·10 = 541.69911; centroid from the moments of the rectangle (5, 3) and the step (12, 4) less the spandrel
+# prism at (5, r − d, 10 − r + d): (6.4905194, 3.2420995, 4.9479841). 9 faces, 20 edges, 13 vertices: the prism of
+# 8 faces, 18 edges and 12 vertices with its edge replaced by a face; the contact curve on the top face ends in the
+# vertex (10, 2, 10), which stays, the one on the front face in a new vertex on each vertical edge at x = 0 and x = 10.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 751.4159265358978
+area = 541.6991118430775
+centroid = [6.490519378745819, 3.242099482288182, 4.947984129234753]

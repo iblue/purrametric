@@ -58,9 +58,9 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 502,
+        "CurveEvaluations": 518,
         "LeafCopies": 8,
-        "Projections": 18,
+        "Projections": 20,
         "SurfaceEvaluations": 372
       }
     }

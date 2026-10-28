@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{BitHash, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
 
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -394,8 +394,8 @@ impl Surface {
     ///    normal; the centre M is where both meet, of two such points the one nearer to E. Every contact point is the
     ///    foot of M on its support.
     /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus
-    ///    about the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where ρ(M) is exactly
-    ///    0. The frames are chosen so that u is the parameter of the edge and the contact and cross curves are lines
+    ///    about the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the
+    ///    axis within the linear resolution (then taken onto it). The frames are chosen so that u is the parameter of the edge and the contact and cross curves are lines
     ///    of constant parameter: the cylinder with the frame (M − t0·d, −d, e) and the parameters (v, −u), the torus
     ///    and the sphere with the frame (o + h(M)·z, z, x) and (u, v + β), β the angle of e in the half plane.
     /// 4. **Facing of the normal:** the normal of the surface at the shoulder point against e.
@@ -479,6 +479,11 @@ impl Surface {
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
             return no_section;
         };
+        // About an axis, a centre within the linear resolution of it lies on it: the edge is a circle of the radius
+        // of the blend (a designer rounds an arc of radius r with r), and the torus would be a sphere within the
+        // resolution, with a major radius of rounding noise and parameters that degenerate.
+        let on_axis = matches!(symmetry, Symmetry::Rotation(_)) && m2.x.abs() <= LINEAR_RESOLUTION;
+        let m2 = if on_axis { Vec2::new(0.0, m2.y) } else { m2 };
         let centre = plane.point(m2);
         if matches!(symmetry, Symmetry::Rotation(_)) && m2.x < 0.0 {
             return no_section;
@@ -988,25 +993,24 @@ mod tests {
         assert_eq!(ball, Err(BlendSurfaceError::Unsupported(0.0)));
     }
 
-    #[test]
-    fn a_ball_of_the_radius_of_a_cylinder_under_a_cone_folds_to_a_sphere() {
-        // A pencil: a cylinder of radius 5 up to z = 10, a cone at 45° above it with its apex at z = 15.
-        let radius = 5.0;
-        let mantle = Surface::Cylinder(Cylinder::new(
+    /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
+    /// with its apex at z = 10 + `mantle`: a pencil.
+    fn pencil(mantle: f64, radius: f64) -> (Blended, [Surface; 2]) {
+        let cylinder = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
+            mantle,
         ));
         let tip = Surface::Cone(Cone::new(
             Frame::new(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z, Vec3::X).expect("frame"),
-            radius,
+            mantle,
             PI / 4.0,
         ));
         let rim = Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("frame"),
-            radius,
+            mantle,
         ));
         let ball = Surface::blend(
-            &support(&mantle, NormalSide::Negative),
+            &support(&cylinder, NormalSide::Negative),
             &support(&tip, NormalSide::Negative),
             &section(radius),
             &rim,
@@ -1015,11 +1019,38 @@ mod tests {
             true,
         )
         .expect("folds");
+        (ball, [cylinder, tip])
+    }
+
+    #[test]
+    fn a_ball_of_the_radius_of_a_cylinder_under_a_cone_folds_to_a_sphere() {
+        let radius = 5.0;
+        let (ball, [mantle, tip]) = pencil(radius, radius);
         assert!(matches!(ball.surface, Surface::Sphere(_)), "got {:?}", ball.surface);
         assert_eq!(ball.spine(), None);
         let h = 15.0 - radius * sqrt(2.0);
         assert!(ball.centre_at(1.0).dist(Vec3::new(0.0, 0.0, h)) < 1e-13);
         check_against_definition(&ball, [&mantle, &tip], &[0.0, 2.0]);
+    }
+
+    #[test]
+    fn a_centre_within_the_resolution_of_the_axis_folds_to_the_same_sphere() {
+        // The mantle a hundredth of the linear resolution wider or narrower than the ball: the centre lies that far
+        // from the axis, on either side, and the blend is the sphere of the exact case, not a torus whose major radius
+        // is rounding noise nor a failure beyond the axis.
+        let radius = 5.0;
+        let (exact, _) = pencil(radius, radius);
+        let Surface::Sphere(exact) = exact.surface else {
+            panic!("the exact case is a sphere");
+        };
+        for mantle in [radius + LINEAR_RESOLUTION / 100.0, radius - LINEAR_RESOLUTION / 100.0] {
+            let (ball, _) = pencil(mantle, radius);
+            let Surface::Sphere(s) = ball.surface else {
+                panic!("a sphere for the mantle {mantle}, got {:?}", ball.surface);
+            };
+            assert!(s.frame().origin().dist(exact.frame().origin()) < LINEAR_RESOLUTION);
+            assert_eq!(s.frame().origin().x, 0.0, "the centre lies on the axis");
+        }
     }
 
     #[test]

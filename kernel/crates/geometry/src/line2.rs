@@ -47,6 +47,14 @@ impl Line2 {
     pub fn direction(&self) -> Vec2 {
         self.direction
     }
+
+    /// The same line in the parameter s with t = a·s + b: the point at s is the point of this line at a·s + b.
+    ///
+    /// # Preconditions
+    /// `a` is not zero; both are finite.
+    pub fn reparametrized(&self, a: f64, b: f64) -> Line2 {
+        Line2::new(self.origin + self.direction * b, self.direction * a)
+    }
 }
 
 impl PCurveEval for Line2 {
@@ -113,6 +121,15 @@ mod tests {
         let b = l.bounding_box(f64::NEG_INFINITY, 0.0);
         assert_eq!(b.min, Vec2::new(1.0, f64::NEG_INFINITY));
         assert_eq!(b.max, Vec2::new(1.0, -2.0));
+    }
+
+    #[test]
+    fn a_reparametrized_line_has_the_point_of_the_mapped_parameter() {
+        let line = Line2::new(Vec2::new(1.0, 2.0), Vec2::new(3.0, -1.0));
+        let other = line.reparametrized(-0.5, 2.0);
+        for s in [-1.0, 0.0, 0.5, 3.0] {
+            assert!((other.eval(s) - line.eval(-0.5 * s + 2.0)).length() < 1e-14, "{s}");
+        }
     }
 
     #[test]

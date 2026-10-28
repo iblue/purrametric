@@ -103,7 +103,8 @@ impl FilletFeature {
     ///    their names, so that the order of the chains does not depend on IDs.
     /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
     ///    open, slit) are passed over. A face of the blend is named `Blend` after its edge, a corner `Corner` after
-    ///    its vertex, both with the names in the world before the blend.
+    ///    its vertex, both with the names in the world before the blend. Then the new faces are merged with their
+    ///    neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
     /// 6. **Effect:** no face from all blends together is an error.
     ///
     /// # Errors
@@ -163,10 +164,9 @@ impl FilletFeature {
                     .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
             };
             let result = ctx.operation(OperationKind::Blend, |world| world.blend(body, &chains, options, name));
-            faces += result
-                .map_err(|error| blend_failure(ctx.input().world(), error))?
-                .faces
-                .len();
+            let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
+            faces += new.len();
+            ctx.merge_blended(&new);
         }
         if faces == 0 {
             return Err(FeatureError::Parameter(ParameterError::NothingToBlend));

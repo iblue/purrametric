@@ -77,10 +77,11 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 17550,
+        "CurveEvaluations": 63766,
         "LeafCopies": 10,
         "Projections": 22,
-        "SurfaceEvaluations": 17575
+        "QuadratureIntervals": 736,
+        "SurfaceEvaluations": 71847
       }
     }
   ]

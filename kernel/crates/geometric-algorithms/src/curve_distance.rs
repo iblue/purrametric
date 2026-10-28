@@ -357,6 +357,39 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
     max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::parameter_map`].
+pub(crate) fn parameter_map(
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    other: &Curve,
+    (s0, s1): (f64, f64),
+    tol: f64,
+) -> Option<(f64, f64)> {
+    assert!(s0 < s1, "a map of parameters needs s0 < s1, got [{s0}, {s1}]");
+    assert!(tol > 0.0, "a tolerance is positive, got {tol}");
+    let middle = (s0 + s1) / 2.0;
+    let (tm, d) = project(curve, other.eval(middle), t0, t1);
+    if d > tol {
+        return None;
+    }
+    let along = curve.derivative(tm);
+    let a = other.derivative(middle).dot(along) / along.dot(along);
+    if a == 0.0 || !a.is_finite() {
+        return None;
+    }
+    let b = tm - a * middle;
+    (0..=PARAMETER_MAP_CHECKS)
+        .map(|k| s0 + (s1 - s0) * k as f64 / PARAMETER_MAP_CHECKS as f64)
+        .all(|s| curve.eval(a * s + b).dist(other.eval(s)) <= tol)
+        .then_some((a, b))
+}
+
+/// Intervals of the range of the other curve at whose ends [`parameter_map`] checks the map: the ends, the quarters
+/// and the middle. The map of a line on a line and of a circle on the same circle is affine and passes everywhere if
+/// it passes at two places; four intervals find a curve that only touches or crosses at the middle, and a map that
+/// is not affine (a curve with another parametrization) parts from it between the ends.
+const PARAMETER_MAP_CHECKS: usize = 4;
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
@@ -405,6 +438,41 @@ mod tests {
                 assert!(circle.eval(t).dist(circle.eval(tg)) < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn a_line_on_a_line_maps_its_parameter_affinely() {
+        // The line from (1, 0, 0) along x and the line through (5, 0, 0) backwards: the point at s on the second,
+        // x = 5 − s, is the point at t = 4 − s on the first.
+        let a = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::X));
+        let b = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 0.0), -Vec3::X));
+        let (m, c) = parameter_map(&a, (-10.0, 10.0), &b, (0.0, 4.0), 1e-9).expect("the lines lie on each other");
+        assert!((m + 1.0).abs() < 1e-12 && (c - 4.0).abs() < 1e-12, "{m}, {c}");
+    }
+
+    #[test]
+    fn a_circle_on_the_same_circle_turned_maps_its_parameter_affinely() {
+        // The second circle has its x axis turned by π/2 and its normal reversed: the point at angle s on it is the
+        // point at π/2 − s on the first.
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let g = Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::Y).expect("not parallel");
+        let a = Curve::Circle(Circle::new(f, 2.0));
+        let b = Curve::Circle(Circle::new(g, 2.0));
+        let (m, c) = parameter_map(&a, (0.0, TAU), &b, (0.0, 1.0), 1e-9).expect("the circles lie on each other");
+        assert!((m + 1.0).abs() < 1e-12, "{m}");
+        assert!(a.eval(c).dist(a.eval(PI / 2.0)) < 1e-12, "{c}");
+    }
+
+    #[test]
+    fn curves_that_only_cross_have_no_map() {
+        let a = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let crossing = Curve::Line(Line::new(Vec3::new(1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)));
+        assert_eq!(parameter_map(&a, (-5.0, 5.0), &crossing, (0.0, 2.0), 1e-9), None);
+        let parallel = Curve::Line(Line::new(Vec3::new(0.0, 1e-3, 0.0), Vec3::X));
+        assert_eq!(parameter_map(&a, (-5.0, 5.0), &parallel, (0.0, 2.0), 1e-9), None);
+        let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect(""), 1.0));
+        let tangent = Curve::Line(Line::new(Vec3::new(1.0, -1.0, 0.0), Vec3::Y));
+        assert_eq!(parameter_map(&circle, (0.0, TAU), &tangent, (0.0, 2.0), 1e-9), None);
     }
 
     #[test]
