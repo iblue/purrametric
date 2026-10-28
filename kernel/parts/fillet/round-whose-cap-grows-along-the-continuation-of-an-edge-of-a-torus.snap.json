@@ -1,0 +1,98 @@
+{
+  "test": "fillet/round-whose-cap-grows-along-the-continuation-of-an-edge-of-a-torus",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "02c3775fbf7aa2d7",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 3977299.6794935805,
+      "area": 207486.75069276878,
+      "centroid": [
+        2.2401368646066864,
+        -120.68149023380599,
+        37.44996418031511
+      ],
+      "min": [
+        -237.6166268276412,
+        -242.51729908015977,
+        -2.4630228192553254
+      ],
+      "max": [
+        237.59395015845925,
+        9.693520801399274,
+        80.38132311309946
+      ],
+      "faceNames": [
+        "Fillet 5 · Blend(Edge(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›))",
+        "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 1)",
+        "Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Line 1) ‹Revolve 2: Piece, Around(Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›))›",
+        "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 271,
+        "Projections": 6,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 76176,
+        "LeafCopies": 9,
+        "NewtonSolves": 5285,
+        "NewtonSteps": 6664,
+        "NotConverged": 131,
+        "Projections": 8936,
+        "QuadratureIntervals": 654,
+        "RootSteps": 5868,
+        "SurfaceEvaluations": 71078
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "CurveEvaluations": 16667,
+        "LeafCopies": 14,
+        "NewtonSolves": 1048,
+        "NewtonSteps": 881,
+        "NotConverged": 69,
+        "Projections": 3892,
+        "QuadratureIntervals": 762,
+        "RootSteps": 2510,
+        "SurfaceEvaluations": 15529
+      }
+    }
+  ]
+}

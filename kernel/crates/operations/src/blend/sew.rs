@@ -9,11 +9,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_geometric_algorithms::IntersectionError;
+use pm_geometric_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{Cap, CornerOn, Sheet, SheetCurveKind, SheetUse};
-use super::{BlendError, BlendUnsupported};
+use super::{BlendError, BlendUnsupported, SewPartner};
 use crate::imprint::{EdgePieces, EdgeSplit, ImprintEdge, imprint_face, split_edges};
 
 /// Sews the sheet into the body and returns the new faces, in the order of the pieces, each with its name.
@@ -112,10 +114,13 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
                 for lane in world.edge(*x).lanes() {
                     let face = lane.face().id();
                     if sheet.supports.binary_search(&face).is_ok() {
-                        imprints.entry(face).or_default().push(ImprintEdge {
-                            edge: edges[i],
-                            pcurve: lane.pcurve().clone(),
-                        });
+                        let pcurve = curve
+                            .continued_lane(&sheet.corners, lane.face().surface(), lane.pcurve())
+                            .map_err(|why| failed_continuation(sheet, i, *x, why))?;
+                        imprints
+                            .entry(face)
+                            .or_default()
+                            .push(ImprintEdge { edge: edges[i], pcurve });
                     }
                 }
             }
@@ -175,7 +180,8 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
     }
     for (i, curve) in sheet.curves.iter().enumerate() {
         match curve.kind {
-            SheetCurveKind::Extension(x) => merge_extension(world, x, &splits, edges[i], curve.t0, curve.t1),
+            SheetCurveKind::Extension(x) => merge_extension(world, x, &splits, edges[i], curve.t0, curve.t1)
+                .map_err(|why| failed_continuation(sheet, i, x, why))?,
             SheetCurveKind::Contact(..) | SheetCurveKind::Cross => world.edge_mut(edges[i]).set_smooth(true),
             SheetCurveKind::Cut(..)
             | SheetCurveKind::Mitre
@@ -304,12 +310,13 @@ fn reroute(
         let direction = starting_at(world, edges[extension], v);
         path.push(extension_lane(
             world,
+            (sheet, extension),
             cap.sides[s_in].edge,
             edges[extension],
             face,
             splits,
             direction,
-        ));
+        )?);
     }
     let SheetCurveKind::Cut(on_cap) = &sheet.curves[cap.cut].kind else {
         unreachable!("the cut of a cap is a curve of kind Cut");
@@ -323,45 +330,75 @@ fn reroute(
         let direction = starting_at(world, edges[extension], corner(s_out));
         path.push(extension_lane(
             world,
+            (sheet, extension),
             cap.sides[s_out].edge,
             edges[extension],
             face,
             splits,
             direction,
-        ));
+        )?);
     }
     world.reroute_loop(face, from, to, path);
     Ok(())
 }
 
-/// The lane of the continuation `extension` of the edge `x` in the face of a cap: with the curve of the lane of `x`
-/// (or of its piece) in that face, which holds over the whole curve of the edge.
+/// The lane of the continuation `extension` of the edge `x` in the face of a cap, the curve `curve` of the sheet:
+/// with the curve of the lane of `x` (or of its piece) in that face, continued over the continuation
+/// ([`super::sheet::SheetCurve::continued_lane`]).
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the curve of the lane has to be fitted over the continuation and cannot.
 fn extension_lane(
     world: &World,
+    (sheet, curve): (&Sheet, usize),
     x: EdgeId,
     extension: EdgeId,
     face: FaceId,
     splits: &[EdgePieces],
     direction: Direction,
-) -> LaneSpec {
-    let pcurve = world
-        .face(face)
+) -> Result<LaneSpec, BlendError> {
+    let face = world.face(face);
+    let lane = face
         .lanes()
         .find(|l| is_piece_of(splits, x, l.edge().id()))
-        .expect("the edge that grows lies in the face of the cap")
-        .pcurve()
-        .clone();
-    LaneSpec {
+        .expect("the edge that grows lies in the face of the cap");
+    let pcurve = sheet.curves[curve]
+        .continued_lane(&sheet.corners, face.surface(), lane.pcurve())
+        .map_err(|why| failed_continuation(sheet, curve, x, why))?;
+    Ok(LaneSpec {
         edge: extension,
         direction,
         pcurve,
-    }
+    })
+}
+
+/// The failure of the curve of a lane of the edge `x` continued over its continuation, the curve `curve` of the sheet,
+/// with the piece of the sheet that the continuation bounds.
+fn failed_continuation(sheet: &Sheet, curve: usize, x: EdgeId, why: IntersectionError) -> BlendError {
+    let cell = sheet
+        .pieces
+        .iter()
+        .find(|p| p.loops.iter().flatten().any(|u| u.curve == curve))
+        .expect("every curve of the sheet bounds a piece")
+        .cell;
+    BlendError::IntersectionFailed(cell, SewPartner::Edge(x), why)
 }
 
 /// Merges the continuation of the edge `x` back into the piece of it (after the splits of C1, the edge may be split at
 /// a corner of another blend and that piece may have gone with a strip) that shares a vertex with the continuation,
-/// where nothing else meets them at that vertex.
-fn merge_extension(world: &mut World, x: EdgeId, splits: &[EdgePieces], extension: EdgeId, t0: f64, t1: f64) {
+/// where nothing else meets them at that vertex. The curves of the lanes of the piece are continued over the grown
+/// range ([`GeometricAlgorithmsCurve::continued_pcurve`]): a fitted one holds only over the piece.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if the curve of a lane has to be fitted over the grown range and cannot.
+fn merge_extension(
+    world: &mut World,
+    x: EdgeId,
+    splits: &[EdgePieces],
+    extension: EdgeId,
+    t0: f64,
+    t1: f64,
+) -> Result<(), IntersectionError> {
     let found = world.edge(extension).vertices().find_map(|v| {
         v.edges()
             .map(|e| e.id())
@@ -369,17 +406,27 @@ fn merge_extension(world: &mut World, x: EdgeId, splits: &[EdgePieces], extensio
             .map(|e| (v.id(), e))
     });
     let Some((v, piece)) = found else {
-        return;
+        return Ok(());
     };
     if world.vertex(v).edges().count() != 2 {
-        return;
+        return Ok(());
     }
     let edge = world.edge(piece);
-    let far = if edge.start().map(|s| s.id()) == Some(v) {
-        t0
+    let at_start = edge.start().map(|s| s.id()) == Some(v);
+    let (far, grown, held) = if at_start {
+        (t0, (t0, edge.t1()), edge.t1())
     } else {
-        t1
+        (t1, (edge.t0(), t1), edge.t0())
     };
-    let tol = edge.tolerance().max(world.edge(extension).tolerance());
-    world.merge_edges_at(v, piece, far, Vec::new(), tol);
+    let mut tol = edge.tolerance().max(world.edge(extension).tolerance());
+    let mut pcurves = Vec::with_capacity(edge.lanes().count());
+    for lane in edge.lanes() {
+        let (pcurve, deviation) =
+            edge.curve()
+                .continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
+        tol = tol.max(deviation);
+        pcurves.push(pcurve);
+    }
+    world.merge_edges_at(v, piece, far, pcurves, tol);
+    Ok(())
 }

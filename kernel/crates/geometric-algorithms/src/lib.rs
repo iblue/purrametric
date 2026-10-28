@@ -154,6 +154,31 @@ pub trait GeometricAlgorithmsCurve {
     /// turns fast, and the fit: a few rounds of least squares with the inverse at twice as many places per span.
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
 
+    /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
+    /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
+    /// `pcurve` itself where it lies within `tol` of the curve over the whole range as [`Self::deviation_on_surface`]
+    /// measures it (an exact curve, which is defined beyond its edge), otherwise the fit of [`Self::pcurve_on`] over
+    /// the range (a fitted curve holds only over the range it was fitted over), moved by whole periods of the surface
+    /// to where `pcurve` lies at `at`. With its deviation as [`Self::deviation_on_surface`] measures it.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::pcurve_on`] for an open range; t0 ≤ `at` ≤ t1; `tol` ≥ 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// The measure of [`Self::deviation_on_surface`]; where it exceeds `tol`, the fit of [`Self::pcurve_on`] and the
+    /// measure once more.
+    fn continued_pcurve(
+        &self,
+        surface: &Surface,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        at: f64,
+        tol: f64,
+    ) -> Result<(PCurve, f64), IntersectionError>;
+
     /// The box in the parameter plane of the analytic or NURBS `surface` of its points within `reach` of the curve over
     /// [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls it (its table of the inverse,
     /// without the fit), grown in u and in v by `reach` over the smallest length of a unit step of the surface in that
@@ -515,6 +540,17 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {
         create::pcurve_on(self, surface, t0, t1, closed)
+    }
+
+    fn continued_pcurve(
+        &self,
+        surface: &Surface,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        at: f64,
+        tol: f64,
+    ) -> Result<(PCurve, f64), IntersectionError> {
+        create::continued_pcurve(self, surface, pcurve, range, at, tol)
     }
 
     fn uv_box_on(&self, surface: &Surface, t0: f64, t1: f64, reach: f64) -> Result<Box2, IntersectionError> {

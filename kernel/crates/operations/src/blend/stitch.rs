@@ -576,20 +576,23 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }) else {
             continue;
         };
-        let lane_on = |f: FaceId| {
-            world
-                .edge(e)
-                .lanes()
-                .find(|l| l.face().id() == f)
-                .map(|l| l.pcurve().clone())
+        // The curves of the lanes of the edge on both faces, continued over the range of the continuation.
+        let x = world.edge(e);
+        let lane_on = |f: FaceId| -> Result<Option<PCurve>, BlendError> {
+            let Some(l) = x.lanes().find(|l| l.face().id() == f) else {
+                return Ok(None);
+            };
+            c.continued_lane(&sheet.corners, l.face().surface(), l.pcurve())
+                .map(Some)
+                .map_err(|why| failed(traced.pieces[owner[&contact]].edge, SewPartner::Edge(e), why))
         };
-        let Some(on_support) = lane_on(support) else {
+        let Some(on_support) = lane_on(support)? else {
             continue;
         };
-        let Some(beyond) = world.edge(e).lanes().map(|l| l.face().id()).find(|&f| f != support) else {
+        let Some(beyond) = x.lanes().map(|l| l.face().id()).find(|&f| f != support) else {
             continue;
         };
-        let on_beyond = lane_on(beyond).expect("the face of a lane of the edge");
+        let on_beyond = lane_on(beyond)?.expect("the face of a lane of the edge");
         contact_edges.insert(curve_edges[i], owner[&contact]);
         imprints.entry(support).or_default().push(ImprintEdge {
             edge: curve_edges[i],

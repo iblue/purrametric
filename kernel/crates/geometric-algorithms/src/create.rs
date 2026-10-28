@@ -13,12 +13,12 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
     Frame2, Line, Line2, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, Torus, representative_from,
+    SurfaceEval, Torus, periods_between, representative_from,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, sin_cos};
 
-use crate::surface_distance;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
+use crate::{check, surface_distance};
 
 /// The largest change of a coordinate between two neighbouring samples of the table that unrolls a curve into the
 /// parameter plane of a surface: an eighth of the period of an angle, well below half of it, so that the
@@ -655,6 +655,33 @@ pub(crate) fn pcurve_on(
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].
+pub(crate) fn continued_pcurve(
+    curve: &Curve,
+    surface: &Surface,
+    pcurve: &PCurve,
+    (t0, t1): (f64, f64),
+    at: f64,
+    tol: f64,
+) -> Result<(PCurve, f64), IntersectionError> {
+    assert!(
+        t0 <= at && at <= t1,
+        "the curve holds at {at} inside the range [{t0}, {t1}]"
+    );
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
+    if deviation <= tol {
+        return Ok((pcurve.clone(), deviation));
+    }
+    let (fitted, _) = pcurve_on(curve, surface, t0, t1, false)?;
+    let (pu, pv) = surface.periods();
+    let (held, got) = (pcurve.eval(at), fitted.eval(at));
+    let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
+    let moved = fitted.shifted(Vec2::new(turns(got.x, held.x, pu), turns(got.y, held.y, pv)));
+    let deviation = check::deviation_on_surface(curve, surface, &moved, t0, t1);
+    Ok((moved, deviation))
+}
+
 /// The curve of `curve` in the parameter plane of `cylinder`, exactly, where it is an oblique plane section of the
 /// cylinder: an ellipse c + cos t · A + sin t · B whose projection along the axis is the circle of the cylinder, run
 /// once at the angular speed one. With A′, B′ the projections of A and B onto the cross section (A′ = r · (cos φ,
@@ -932,6 +959,52 @@ mod tests {
         follows(&ellipse, &cylinder, &closed, -1.0, 9.0);
         let (open, _) = ellipse.pcurve_on(&cylinder, 0.5, 2.0, false).expect("a smooth curve");
         follows(&ellipse, &cylinder, &open, 0.5, 2.0);
+    }
+
+    #[test]
+    fn an_exact_curve_on_a_surface_continues_itself_beyond_its_edge() {
+        // A line on the plane z = 0 with its exact curve there, continued from [0, 1] to [−1, 1]: the same curve, which
+        // the fit over the range (the general case) follows within the linear resolution.
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 0.0), Vec3::X));
+        let exact = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(1.0, 0.0)));
+        let (kept, deviation) = line
+            .continued_pcurve(&plane, &exact, (-1.0, 1.0), 1.0, LINEAR_RESOLUTION)
+            .expect("an exact curve");
+        assert!(matches!(kept, PCurve::Line2(_)) && deviation < 1e-14);
+        let (general, _) = line.pcurve_on(&plane, -1.0, 1.0, false).expect("a smooth curve");
+        for i in 0..=8 {
+            let t = -1.0 + 0.25 * f64::from(i);
+            assert!((kept.eval(t) - general.eval(t)).length() <= LINEAR_RESOLUTION, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_fitted_curve_on_a_surface_is_fitted_again_beyond_its_edge_in_its_period() {
+        // The ellipse of the plane y + z = 0 on the cylinder of radius 2 about z, fitted over [0.5, 2] and moved by a
+        // turn, continued to [0.5, 3]: beyond 2 the fit leaves the ellipse, so the curve is fitted again over the whole
+        // range, in the turn where the given curve lies at 0.5.
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let major = Vec3::new(0.0, 1.0, -1.0).normalized().expect("not zero");
+        let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
+        let (edge, _) = ellipse.pcurve_on(&cylinder, 0.5, 2.0, false).expect("a smooth curve");
+        let turned = edge.shifted(Vec2::new(TAU, 0.0));
+        assert!(ellipse.deviation_on_surface(&cylinder, &turned, 0.5, 3.0) > LINEAR_RESOLUTION);
+        let (continued, deviation) = ellipse
+            .continued_pcurve(&cylinder, &turned, (0.5, 3.0), 0.5, LINEAR_RESOLUTION)
+            .expect("a smooth curve");
+        assert!(deviation <= FIT_ACCURACY);
+        follows(&ellipse, &cylinder, &continued, 0.5, 3.0);
+        assert!(
+            (continued.eval(0.5) - turned.eval(0.5)).length() <= LINEAR_RESOLUTION,
+            "in the turn of the given curve"
+        );
     }
 
     /// The quarter of the cylinder of radius 2 about z between the x and the y axis, z from −3 to 0, as a rational

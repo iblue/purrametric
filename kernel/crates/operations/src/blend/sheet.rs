@@ -132,6 +132,47 @@ pub(super) enum SheetCurveKind {
     EndOn(FaceId, PCurve),
 }
 
+impl SheetCurve {
+    /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
+    /// of the lane of that edge (or of a piece of it) in a face on `surface`: continued over the range of the
+    /// continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
+    /// ([`GeometricAlgorithmsCurve::continued_pcurve`] within the tolerance of the continuation). The curve of a lane
+    /// holds beyond its edge only where it is exact; a fitted one is fitted again over the continuation.
+    ///
+    /// # Preconditions
+    /// The curve is a continuation, with a corner on the vertex of its edge at one end.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the curve has to be fitted and the fit fails.
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::continued_pcurve`].
+    pub(super) fn continued_lane(
+        &self,
+        corners: &[SheetCorner],
+        surface: &Surface,
+        lane: &PCurve,
+    ) -> Result<PCurve, IntersectionError> {
+        assert!(
+            matches!(self.kind, SheetCurveKind::Extension(_)),
+            "only a continuation of an edge continues the curve of its lane"
+        );
+        let at_vertex = |corner: Option<usize>| corner.is_some_and(|k| matches!(corners[k].on, CornerOn::Vertex(_)));
+        let at = if at_vertex(self.start) {
+            self.t0
+        } else {
+            assert!(
+                at_vertex(self.end),
+                "a continuation starts or ends at the vertex of its edge"
+            );
+            self.t1
+        };
+        self.curve
+            .continued_pcurve(surface, lane, (self.t0, self.t1), at, self.tol)
+            .map(|(pcurve, _)| pcurve)
+    }
+}
+
 impl SheetCurveKind {
     /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
     /// it or beyond it, and the support on which the rim of an end face lies.

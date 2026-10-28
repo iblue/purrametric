@@ -1,0 +1,10 @@
+description = "Bug report 2026-10-28-185252: the part of fillet/mitre-of-rounds-reaching-the-edge-between-their-walls-at-different-heights with one edge of the bottom face z = 0 rounded with r = 4. Where its chain ends, the edge between the bottom face and the torus of the removed ring is continued beyond the vertex up to the contact curve, and the torus grows along it. The curves of the lanes of that edge on its faces are fitted over the edge only; continued beyond it as they were, they left the torus by 0.0125 and the result failed the check."
+
+# Not checked by hand: the round along the torus of the ring has no closed form, and the counts are the kernel's. The
+# test pins that the part builds a valid body, in which the continuation lies on its faces within its tolerance.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+genus = 0
