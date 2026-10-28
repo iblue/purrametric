@@ -332,7 +332,7 @@ impl Builder {
             flag("symmetric") || matches!(map.get("endBound"), Some(Expr::Name(n)) if n.ends_with(".SYMMETRIC"));
         // The direction of the program: along the normal of the sketch unless oppositeDirection; a negative depth
         // turns it.
-        let flip = flag("oppositeDirection") != (depth < 0.0);
+        let mut flip = flag("oppositeDirection") != (depth < 0.0);
         let extent = if symmetric {
             ExtrudeExtent::Symmetric(depth.abs())
         } else if flag("hasSecondDirection") {
@@ -346,15 +346,28 @@ impl Builder {
             if opposite == (second < 0.0) {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
-            ExtrudeExtent::TwoSides {
-                first: EndCondition::Blind(depth.abs()),
-                second: EndCondition::Blind(second.abs()),
+            // Decision: Onshape extrudes two directions of which one has the depth 0 to the other side only; the
+            // kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
+            // Rejected: two extrudes, which would split the faces the program names.
+            if depth == 0.0 {
+                flip = !flip;
+                ExtrudeExtent::OneSide(EndCondition::Blind(second.abs()))
+            } else if second == 0.0 {
+                ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
+            } else {
+                ExtrudeExtent::TwoSides {
+                    first: EndCondition::Blind(depth.abs()),
+                    second: EndCondition::Blind(second.abs()),
+                }
             }
         } else {
             ExtrudeExtent::OneSide(EndCondition::Blind(depth.abs()))
         };
         let entities = map.get("entities").ok_or_else(|| syntax("the regions of an extrude"))?;
         let groups = self.regions(entities)?;
+        if groups.is_empty() {
+            return Err(query_error("a region", entities));
+        }
         let kind = match map.get("operationType") {
             None => "NEW",
             Some(Expr::Name(n)) => match n.rsplit('.').next() {
@@ -512,8 +525,10 @@ impl Builder {
             }
         }
         let state = self.state();
+        // A query that selects no region, e.g. of an empty sketch, adds nothing.
         groups
             .into_iter()
+            .filter(|(_, names)| !names.is_empty())
             .map(|(_, mut names)| {
                 names.sort();
                 names.dedup();
@@ -1212,6 +1227,43 @@ mod tests {
         assert!(added.result.is_ok(), "{:?}", added.result.err().map(|f| f.error));
         let slab_volume = std::f64::consts::PI * 900.0;
         assert_volumes(&added, &[slab_volume + 1000.0 + area * 5.0 * 0.75]);
+    }
+
+    #[test]
+    fn two_directions_of_which_the_first_has_no_depth_extrude_to_the_second_side() {
+        let program = format!(
+            "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 0 * mm, \
+             \"hasSecondDirection\" : true, \"secondDirectionOppositeDirection\" : true, \
+             \"secondDirectionDepth\" : 5 * mm}});",
+            rectangle("")
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[1000.0]);
+        let state = translation.part.current();
+        let body = state.world().body(state.bodies()[0]);
+        let centroid = figures(body).expect("measurable").centroid;
+        assert!(
+            (centroid[2] + 2.5).abs() < 1e-9,
+            "below Top, against its normal: {centroid:?}"
+        );
+        // An empty sketch adds no region; with nothing else the extrude has none.
+        let empty = "var sketch = newSketch(context, id + \"F2\", \
+                     {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\nskSolve(sketch);";
+        let both = "qUnion([qSketchRegion(id + \"F2\", true), qSketchRegion(id + \"F0\", false)])";
+        let with_empty = translate(&format!("{}\n{empty}\n{}", rectangle(""), extrude("F3", both, 5.0))).expect("ok");
+        assert_volumes(&with_empty, &[1000.0]);
+        let only_empty = "qUnion([qSketchRegion(id + \"F2\", true)])";
+        let none = translate(&format!(
+            "{}\n{empty}\n{}",
+            rectangle(""),
+            extrude("F3", only_empty, 5.0)
+        ));
+        assert!(matches!(none.err(), Some(TranslationError::Query(_))));
     }
 
     #[test]
