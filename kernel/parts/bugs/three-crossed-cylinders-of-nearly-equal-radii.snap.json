@@ -70,15 +70,15 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 26816,
+        "CurveEvaluations": 25736,
         "LeafCopies": 3,
         "NewtonSolves": 1846,
         "NewtonSteps": 2329,
         "NotConverged": 19,
-        "Projections": 11641,
+        "Projections": 10857,
         "QuadratureIntervals": 348,
-        "RootSteps": 7979,
-        "SurfaceEvaluations": 34106
+        "RootSteps": 7541,
+        "SurfaceEvaluations": 37856
       }
     },
     {
@@ -96,9 +96,9 @@
         "NewtonSteps": 3434,
         "NotConverged": 333,
         "Projections": 21542,
-        "QuadratureIntervals": 260,
+        "QuadratureIntervals": 244,
         "RootSteps": 13690,
-        "SurfaceEvaluations": 62180
+        "SurfaceEvaluations": 64540
       }
     }
   ]

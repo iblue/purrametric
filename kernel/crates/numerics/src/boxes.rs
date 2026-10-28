@@ -396,6 +396,30 @@ impl Box3 {
         assert!(!self.is_empty(), "the empty box has no centre");
         (self.min + self.max) * 0.5
     }
+
+    /// The range [lo, hi] of d · p over the points p of the box: per axis the smaller and the larger of the products
+    /// of the bounds with the component of d, summed. An axis along which d has no component adds nothing, also where
+    /// the box is unbounded.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    pub fn extent_along(&self, d: Vec3) -> (f64, f64) {
+        assert!(!self.is_empty(), "the empty box has no extent");
+        let (mut lo, mut hi) = (0.0, 0.0);
+        for (min, max, c) in [
+            (self.min.x, self.max.x, d.x),
+            (self.min.y, self.max.y, d.y),
+            (self.min.z, self.max.z, d.z),
+        ] {
+            if c == 0.0 {
+                continue;
+            }
+            let (a, b) = (min * c, max * c);
+            lo += a.min(b);
+            hi += a.max(b);
+        }
+        (lo, hi)
+    }
 }
 
 /// The slab test of a line against a box, per axis (origin, direction, lo, hi): the range of the parameter in which
@@ -433,6 +457,29 @@ mod tests {
 
     fn unit3() -> Box3 {
         Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))
+    }
+
+    #[test]
+    fn the_extent_of_a_box_along_a_direction_is_that_of_its_corners() {
+        let b = Box3::new(Vec3::new(-1.0, 2.0, 0.0), Vec3::new(3.0, 5.0, 1.0));
+        for d in [Vec3::X, -Vec3::Y, Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.3, 0.4, -1.2)] {
+            let dots = b.corners().map(|c| c.dot(d));
+            let lo = dots.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = dots.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let (a, z) = b.extent_along(d);
+            assert!(
+                (a - lo).abs() < 1e-12 && (z - hi).abs() < 1e-12,
+                "{d:?}: {a} {z} against {lo} {hi}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unbounded_box_is_bounded_along_a_direction_across_its_infinite_axis() {
+        let inf = f64::INFINITY;
+        let b = Box3::new(Vec3::new(-inf, 0.0, 1.0), Vec3::new(inf, 2.0, 3.0));
+        assert_eq!(b.extent_along(Vec3::Z), (1.0, 3.0));
+        assert_eq!(b.extent_along(Vec3::new(1.0, 0.0, 0.0)), (-inf, inf));
     }
 
     #[test]

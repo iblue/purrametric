@@ -17,6 +17,12 @@ use crate::math::sqrt;
 /// absorbs accumulated rounding errors; a larger model space would shrink that margin.
 pub const MODEL_EXTENT: f64 = 5e5;
 
+/// The spacing of `f64` numbers at the edge of the model space ([`MODEL_EXTENT`] · ε), about 1.1 · 10⁻¹⁰ mm: no
+/// coordinate is known more finely everywhere in the model, and so neither is a length or a distance computed from
+/// coordinates. The floor of absolute targets that would otherwise fall below the rounding of the points they are
+/// computed from, e.g. the length of a curve a micrometre long far from the origin.
+pub const MODEL_SPACING: f64 = MODEL_EXTENT * f64::EPSILON;
+
 /// Two points closer than this are the same point, in mm. The lower bound of every tolerance; an empty tolerance at a
 /// vertex or an edge means this value.
 ///
@@ -145,8 +151,7 @@ mod tests {
 
     #[test]
     fn the_resolution_is_far_above_the_spacing_of_f64_at_the_edge() {
-        let spacing = MODEL_EXTENT * f64::EPSILON;
-        assert!(LINEAR_RESOLUTION / spacing > 1e4);
+        const { assert!(LINEAR_RESOLUTION / MODEL_SPACING > 1e4) };
     }
 
     #[test]

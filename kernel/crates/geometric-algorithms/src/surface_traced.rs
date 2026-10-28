@@ -60,6 +60,12 @@
 //! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
 //!   distance of the surfaces follows its second order across the branch (see [`Strip`]): the normal cones of pieces
 //!   on a touch never separate.
+//! - It drops a pair whose pieces part along one of the tangents or normals of either piece at its middle by more than
+//!   the tolerance ([`SurfaceEval::extent_along`]), not only along the axes of their boxes: two surfaces side by side
+//!   with parallel normals, e.g. two blends of one chain joined through a piece a micrometre long between them, part
+//!   along the direction of the chain at once, while their boxes part only once the pieces are shorter than the gap,
+//!   which takes more pairs along the cross curve than [`SUBDIVISION_MAX_PAIRS`]. A separating direction found from
+//!   the pieces is as conservative as the box: the ranges contain the pieces.
 //! - Likewise it drops a pair whose pieces both lie in the ball about a point of the hints `through` at which the
 //!   surfaces touch, in which the gradient of their distance follows its second order (see [`Ball`]): about a shallow
 //!   crossing the normal cones separate only far down, and the pairs on the way exceed [`SUBDIVISION_MAX_PAIRS`]. The
@@ -497,6 +503,32 @@ impl<'s> Search<'s> {
         })
     }
 
+    /// True if the pieces of `p` part along a tangent or the normal of one of them at the middle of its piece by more
+    /// than the tolerance (see the module): no point of the one lies within the tolerance of the other.
+    ///
+    /// # Cost
+    /// Up to six directions, per direction the extent of both pieces ([`SurfaceEval::extent_along`]).
+    fn parted(&self, p: &Pieces) -> bool {
+        let mut directions = Vec::with_capacity(6);
+        for (surface, piece) in [(self.a, p.a), (self.b, p.b)] {
+            if !piece.is_finite() {
+                continue;
+            }
+            let c = piece.center();
+            let d = surface.derivatives(c.x, c.y, 1);
+            directions.extend(
+                [d.at(1, 0), d.at(0, 1), d.normal().unwrap_or(Vec3::ZERO)]
+                    .into_iter()
+                    .filter_map(Vec3::normalized),
+            );
+        }
+        directions.into_iter().any(|d| {
+            let (a0, a1) = self.a.extent_along(p.a, d);
+            let (b0, b1) = self.b.extent_along(p.b, d);
+            a0 > b1 + self.tol || b0 > a1 + self.tol
+        })
+    }
+
     /// The parameter range of the surface of `side`.
     fn uv(&self, side: Side) -> Box2 {
         match side {
@@ -573,6 +605,9 @@ impl<'s> Search<'s> {
             }
             if self.a.normal_cone(p.a).is_separated(&self.b.normal_cone(p.b)) {
                 rims.extend(rims_of(&p));
+                continue;
+            }
+            if self.parted(&p) {
                 continue;
             }
             if box_a.diagonal() < min_size && box_b.diagonal() < min_size {

@@ -986,6 +986,31 @@ impl SurfaceEval for NurbsSurface {
         b.expanded(LINEAR_RESOLUTION)
     }
 
+    /// The range of the hulls of the pieces over `region` along d, grown like the bounding box; unbounded where a ray
+    /// reaches to infinity.
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let [au, av] = self.axes();
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut unbounded = false;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                for q in self.patch(&pu, &pv).hull() {
+                    lo = lo.min(q.dot(d));
+                    hi = hi.max(q.dot(d));
+                }
+            });
+        });
+        if unbounded {
+            return (f64::NEG_INFINITY, f64::INFINITY);
+        }
+        let grow = LINEAR_RESOLUTION * d.length();
+        (lo - grow, hi + grow)
+    }
+
     /// The cones of the coefficients of the numerator of the normal of every piece, merged in their order; a ray to
     /// infinity by the coefficients of its base and slope, between which its normals lie.
     fn normal_cone(&self, region: Box2) -> NormalCone {

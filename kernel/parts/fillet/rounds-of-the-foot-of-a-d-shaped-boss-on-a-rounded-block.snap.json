@@ -94,7 +94,7 @@
         "Projections": 2214,
         "QuadratureIntervals": 108,
         "RootSteps": 1498,
-        "SurfaceEvaluations": 10823
+        "SurfaceEvaluations": 11133
       }
     },
     {
@@ -137,9 +137,9 @@
         "NewtonSteps": 5991,
         "NotConverged": 72,
         "Projections": 3086,
-        "QuadratureIntervals": 252,
+        "QuadratureIntervals": 248,
         "RootSteps": 1755,
-        "SurfaceEvaluations": 42393
+        "SurfaceEvaluations": 42681
       }
     }
   ]

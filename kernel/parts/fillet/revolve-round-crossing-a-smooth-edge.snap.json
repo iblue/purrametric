@@ -98,7 +98,7 @@
         "Projections": 1926,
         "QuadratureIntervals": 89,
         "RootSteps": 1130,
-        "SurfaceEvaluations": 11277
+        "SurfaceEvaluations": 11437
       }
     },
     {
@@ -112,7 +112,7 @@
         "Projections": 6514,
         "QuadratureIntervals": 756,
         "RootSteps": 931,
-        "SurfaceEvaluations": 681000
+        "SurfaceEvaluations": 681230
       }
     }
   ]

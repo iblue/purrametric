@@ -133,7 +133,7 @@
         "NewtonSteps": 1,
         "NotConverged": 1,
         "Projections": 38,
-        "QuadratureIntervals": 5,
+        "QuadratureIntervals": 3,
         "SurfaceEvaluations": 431
       }
     },
@@ -154,7 +154,7 @@
         "NewtonSteps": 212,
         "NotConverged": 47,
         "Projections": 2454,
-        "QuadratureIntervals": 7,
+        "QuadratureIntervals": 5,
         "RootSteps": 687,
         "SurfaceEvaluations": 3930
       }

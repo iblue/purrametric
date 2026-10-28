@@ -67,7 +67,7 @@
         "NewtonSteps": 4,
         "NotConverged": 4,
         "Projections": 74,
-        "QuadratureIntervals": 20,
+        "QuadratureIntervals": 12,
         "SurfaceEvaluations": 501
       }
     }

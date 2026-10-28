@@ -1276,6 +1276,14 @@ impl SurfaceEval for BlendSurface {
             .fold(Box3::empty(), |b, p| b.union(&Box3::from_points(p.hull())))
     }
 
+    /// The range of the control points of the patches over `region` along d.
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        self.patches(region)
+            .iter()
+            .flat_map(|p| p.hull().map(|q| q.dot(d)).collect::<Vec<f64>>())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)))
+    }
+
     /// The boxes of the patches over the span areas of [`SurfaceEval::spans`], the control points of each span of
     /// the fit in u found once for all its quarters of the turn in v; the empty box for an area outside the fit.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {

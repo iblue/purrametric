@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-28-191943: the revolved teardrop of 191843, its tip (the circle about the axis where the two cones meet) rounded with r = 55, then the rim of its end face with r = 1, a chain tangent all round. At the point where a tangent of the profile meets its arc, the contact curve of the round along the tangent crossed the smooth edge onto the cone 1.3 µm after the joint with the round along the arc: the piece between, 1.3 µm long, put the pieces on either side of it G1 side by side across that gap along the whole cross section, whose boxes parted only for pieces shorter than the gap, and the cut of those pieces failed with NotConverged; past that, the length of the contact curve of that piece, a micrometre long 500 mm from the origin, did not converge in the full check."
+
+# Checked by hand. Fillet 1 rounds the edge at the tip, a circle about the axis, so the body after it is the solid of
+# revolution of the profile with its tip rounded in the plane (the tangent points 55 from the tip, the angle at the tip
+# 90°): by Green's theorem over the arcs and lines of the profile, area 33910.572666, volume 32142052.112033 (the
+# kernel's 32142052.111776; the points of tangency of the sketch lie on the circle only to the sketch resolution, and
+# the teardrop alone differs as much). Fillet 2 rounds the rim of the end face, now tangent all round (the arc, a
+# tangent, the arc of the tip, the other tangent): per point near the rim the angle from the end face up to which no
+# ball of the chain covers it, the ball touching the end face and the side with its centre in the meridian at the rim
+# moved by 1 inwards and at the angle asin(1 / rho) from the end face, by bisection, the nearest ball by golden
+# section, over the bands by Gauss-Legendre: 102.490385 along the arc, 9.914000 and 9.934562 along the tangents,
+# 18.333406 along the arc of the tip, together 140.672354 against the kernel's 140.672287 (5 · 10⁻⁷). Fourteen faces.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+genus = 0
+volume = 32141911.439489614

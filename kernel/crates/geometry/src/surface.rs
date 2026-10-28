@@ -98,6 +98,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.normal_cone(region))
     }
 
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        each!(self, s => s.extent_along(region, d))
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         each!(self, s => s.spans(region))
     }

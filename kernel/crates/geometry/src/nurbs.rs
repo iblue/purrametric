@@ -727,6 +727,21 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_a_tenth_of_a_micrometre_long_far_from_the_origin_has_its_length() {
+        // A cubic with evenly spaced collinear control points is the segment with the parameter along it, here 10⁻⁴
+        // long about (480, −310, 205), over one span of 10⁻⁴: its derivative comes from differences of control
+        // points hundreds of millimetres from the origin and scatters by about 10⁻¹⁰ of its size between
+        // evaluations, below the target of the parameter resolution times the chord.
+        let k = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1e-4, 1e-4, 1e-4, 1e-4], false).expect("valid"));
+        let start = Vec3::new(480.123, -310.456, 205.789);
+        let d = Vec3::new(0.6, -0.48, 0.64);
+        let points: Vec<Vec3> = (0..4).map(|i| start + d * (1e-4 * f64::from(i) / 3.0)).collect();
+        let c = NurbsCurve::new(k, points, Vec::new()).expect("a regular segment");
+        let length = CurveEval::length(&c, 0.0, 1e-4).expect("the length converges");
+        assert!((length - 1e-4 * d.length()).abs() < 1e-12, "{length}");
+    }
+
+    #[test]
     fn the_ends_are_the_end_points_and_the_derivatives_match_differences() {
         let c = curve();
         assert_eq!(Nurbs::eval(&c, 0.0), Vec3::ZERO);

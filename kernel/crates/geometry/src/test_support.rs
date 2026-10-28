@@ -82,14 +82,38 @@ pub(crate) fn check_surface_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
 pub(crate) fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.bounding_box(region).expanded(SLACK);
     let cone = s.normal_cone(region);
+    let extents = EXTENT_DIRECTIONS.map(|d| {
+        let d = d.normalized().expect("not zero");
+        let (lo, hi) = s.extent_along(region, d);
+        let (box_lo, box_hi) = s.bounding_box(region).extent_along(d);
+        assert!(
+            lo >= box_lo - SLACK && hi <= box_hi + SLACK,
+            "the extent along {d:?}, [{lo}, {hi}], is wider than that of the box, [{box_lo}, {box_hi}]"
+        );
+        (d, lo - SLACK, hi + SLACK)
+    });
     for u in samples(region.min.x, region.max.x) {
         for v in samples(region.min.y, region.max.y) {
             let p = s.eval(u, v);
             assert!(b.contains(p), "the point at ({u}, {v}) = {p:?} lies outside {b:?}");
             check_in_cone(&cone, s.normal(u, v));
+            for &(d, lo, hi) in &extents {
+                let x = p.dot(d);
+                assert!(
+                    lo <= x && x <= hi,
+                    "the point at ({u}, {v}) lies outside the extent along {d:?}"
+                );
+            }
         }
     }
 }
+
+/// Directions along no axis, along which [`check_surface_bounds`] checks the extent of a surface.
+const EXTENT_DIRECTIONS: [Vec3; 3] = [
+    Vec3::new(1.0, 1.0, 0.0),
+    Vec3::new(0.3, -0.5, 1.0),
+    Vec3::new(-2.0, 0.7, 0.4),
+];
 
 /// The box is not much larger than the sampled points: every face of the box is reached within `tightness`.
 pub(crate) fn check_surface_box_is_tight(s: &impl SurfaceEval, region: Box2, tightness: f64) {

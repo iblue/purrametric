@@ -4,7 +4,9 @@
 //! The traits unify the methods that concern a single object. The box of an object is called `bounding_box`, because
 //! `box` is a reserved word of the language.
 
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{
+    Box2, Box3, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3,
+};
 
 use crate::chart::Chart;
 use crate::curve::Curve;
@@ -75,6 +77,21 @@ pub trait SurfaceEval {
 
     /// A cone that surely contains every normal over `region`: conservative and deterministic.
     fn normal_cone(&self, region: Box2) -> NormalCone;
+
+    /// A range [lo, hi] that surely contains d · S(u, v) for every (u, v) of `region`: conservative and
+    /// deterministic. Tighter than the bounding box along a direction that is not an axis, where a type has its hull
+    /// (the control points of a NURBS or of the fit of a blend); otherwise that of the bounding box. For the
+    /// separating directions of the subdivision of an intersection, along which two surfaces side by side part long
+    /// before their boxes do.
+    ///
+    /// # Preconditions
+    /// `region` is not empty.
+    ///
+    /// # Cost
+    /// As [`SurfaceEval::bounding_box`].
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        self.bounding_box(region).extent_along(d)
+    }
 
     /// The boundaries of the spans in u and in v that meet `region`, ascending, with the edges of `region`.
     ///
@@ -282,6 +299,11 @@ pub trait CurveEval {
     /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
     /// against which a closed form is tested.
     ///
+    /// Deviation: the target is at least [`MODEL_SPACING`]. On a span a micrometre long far from the origin the
+    /// relative target falls below the rounding of the points themselves: the derivative of a fit there comes from
+    /// differences of control points hundreds of millimetres from the origin over a span of 10⁻⁴, and it scatters by
+    /// 10⁻¹⁰ of its size from one evaluation to the next, which no quadrature integrates to 10⁻¹² of the chord.
+    ///
     /// # Preconditions
     /// The range is finite.
     ///
@@ -299,7 +321,7 @@ pub trait CurveEval {
                 continue;
             }
             let speed = |t: f64| self.derivative(t).length();
-            length += Quadrature::integrate(speed, w[0], w[1], PARAMETER_RESOLUTION * chord)?;
+            length += Quadrature::integrate(speed, w[0], w[1], (PARAMETER_RESOLUTION * chord).max(MODEL_SPACING))?;
         }
         Ok(length)
     }
