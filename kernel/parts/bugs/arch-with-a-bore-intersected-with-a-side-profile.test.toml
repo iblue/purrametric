@@ -1,0 +1,12 @@
+description = "Library part 00483823: an arch with a bore and rounded feet, extruded both ways from the front plane and intersected with a profile with rounded corners extruded from the right plane. A point 1.3e-5 off an edge of the cylinder of a rounded corner, along its circle, lies within the tolerance of the paths of the point-in-face test in (u, v), but off the edge in space; every path to it was degenerate. The reference STEP of the library does not import (an edge out of tolerance), so the values are the kernel's, checked for validity and determinism."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 78
+vertices = 50
+genus = 2
+volume = 19890.39107638417
+area = 8470.01476650321
+centroid = [-0.0058931697956306865, -0.9971509546158126, 6.41330616252519]

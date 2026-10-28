@@ -50,7 +50,8 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 30
+        "CurveEvaluations": 50,
+        "Projections": 8
       }
     },
     {
@@ -59,13 +60,14 @@
         "CurveEvaluations": 12,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "Projections": 2
+        "Projections": 3
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 306,
+        "CurveEvaluations": 326,
+        "Projections": 8,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 260
       }
@@ -73,15 +75,15 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 75696,
+        "CurveEvaluations": 78950,
         "LeafCopies": 12,
-        "NewtonSolves": 5535,
-        "NewtonSteps": 7301,
+        "NewtonSolves": 5543,
+        "NewtonSteps": 7363,
         "NotConverged": 183,
-        "Projections": 46888,
+        "Projections": 49983,
         "QuadratureIntervals": 1934,
-        "RootSteps": 30261,
-        "SurfaceEvaluations": 88791
+        "RootSteps": 30705,
+        "SurfaceEvaluations": 91957
       }
     }
   ]

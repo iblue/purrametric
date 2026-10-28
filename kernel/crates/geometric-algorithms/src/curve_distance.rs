@@ -347,6 +347,23 @@ pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, to
     DistanceCheck::Within(largest)
 }
 
+/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1].
+pub(crate) fn max_distance_to_piece(
+    a: &Curve,
+    b: &Curve,
+    t0: f64,
+    t1: f64,
+    s0: f64,
+    s1: f64,
+    tol: f64,
+) -> DistanceCheck {
+    assert!(
+        is_finite_range(t0, t1) && is_finite_range(s0, s1),
+        "the largest distance needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
+    );
+    max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
+}
+
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
 pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
     assert!(
@@ -395,6 +412,7 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_geometry::{Ellipse, Frame};
+    use pm_numerics::{cos, sin};
 
     use super::*;
 
@@ -573,5 +591,33 @@ mod tests {
             panic!("within 2");
         };
         assert!((d - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_largest_distance_from_a_piece_ignores_the_rest_of_its_curve() {
+        // A quarter of a circle lies on the whole circle, but not on the opposite quarter, whose nearest point lies
+        // at least the chord of a quarter turn away: 2r·sin(π/4).
+        let circle = Curve::Circle(Circle::new(frame(), 2.0));
+        let DistanceCheck::Within(d) = max_distance_to_curve(&circle, &circle, 0.0, PI / 2.0, 0.1) else {
+            panic!("a piece lies on its whole curve");
+        };
+        assert!(d < 1e-12);
+        match max_distance_to_piece(&circle, &circle, 0.0, PI / 2.0, PI, 1.5 * PI, 0.1) {
+            DistanceCheck::Exceeds(_, d) => assert!(d >= 4.0 * sin(PI / 4.0) - 1e-12, "{d}"),
+            other => panic!("expected the opposite quarter to be far, got {other:?}"),
+        }
+        // A chord of the quarter lies within the sagitta r(1 − cos(π/4)) of it, the general case of the piece.
+        let (a, b) = (circle.eval(0.0), circle.eval(PI / 2.0));
+        let chord = Curve::Line(Line::new(a, (b - a) * (1.0 / a.dist(b))));
+        let sagitta = 2.0 * (1.0 - cos(PI / 4.0));
+        let DistanceCheck::Within(d) = max_distance_to_piece(&circle, &chord, 0.0, PI / 2.0, 0.0, a.dist(b), 1.0)
+        else {
+            panic!("within 1");
+        };
+        assert!((d - sagitta).abs() < 1e-9, "{d} against {sagitta}");
+        let DistanceCheck::Within(e) = max_distance_to_curve(&circle, &chord, 0.0, PI / 2.0, 1.0) else {
+            panic!("within 1");
+        };
+        assert!((d - e).abs() < 1e-12, "the piece of the line holds the feet of the arc");
     }
 }

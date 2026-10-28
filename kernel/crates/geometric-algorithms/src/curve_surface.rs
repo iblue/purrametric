@@ -649,6 +649,12 @@ impl Job<'_> {
     /// denser check confirms are sections, which fail as unsupported; sign changes are piercing points, extrema
     /// towards the surface touches within the tolerance and two piercings beyond it; points between which the curve
     /// stays within the tolerance are joined.
+    ///
+    /// A start value on the surface (within [`PROJECTION_TARGET`], where the root search is done) is a point of its
+    /// own, with its contact; the gaps beside it are searched from where the curve has left the surface
+    /// ([`Job::off_surface`]). Taken as an end of a bracket, it would itself be the root the search returns, and a
+    /// piercing inside the gap would be lost: e.g. a segment ending on a torus whose tube it enters a little before,
+    /// the segment of the classification of a point towards the inner point of a face of a fillet.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let (ts, probes) = self.start_values();
         let n = ts.len();
@@ -660,8 +666,9 @@ impl Job<'_> {
                 points.push(p);
             }
         };
+        let on = |p: &Probe| p.signed.abs() <= PROJECTION_TARGET;
         for i in 0..n {
-            if probes[i].signed == 0.0 {
+            if on(&probes[i]) {
                 add(ts[i], self.contact(ts[i]));
             } else if probes[i].rate == 0.0 && probes[i].signed.abs() <= self.tol {
                 // An extremum on the start value itself.
@@ -670,13 +677,22 @@ impl Job<'_> {
             if i + 1 == n {
                 continue;
             }
-            let (a, b) = (probes[i], probes[i + 1]);
+            let (ta, a) = if on(&probes[i]) {
+                self.off_surface(ts[i], ts[i + 1])
+            } else {
+                (ts[i], probes[i])
+            };
+            let (tb, b) = if on(&probes[i + 1]) {
+                self.off_surface(ts[i + 1], ts[i])
+            } else {
+                (ts[i + 1], probes[i + 1])
+            };
             if a.signed != 0.0 && b.signed != 0.0 && (a.signed < 0.0) != (b.signed < 0.0) {
                 let signed = |x: f64| {
                     let p = self.probe(x);
                     (p.signed, p.rate)
                 };
-                let t = Roots::find_in(signed, ts[i], ts[i + 1], PROJECTION_TARGET).map_err(|_| fail(ts[i]))?;
+                let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
                 add(t, Contact::Transversal);
             } else if a.signed != 0.0 && a.rate != 0.0 && b.rate != 0.0 && (a.rate < 0.0) != (b.rate < 0.0) {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
@@ -685,12 +701,12 @@ impl Job<'_> {
                     let p = self.probe(x);
                     (p.rate, p.bend)
                 };
-                let m = Roots::find_in(rate, ts[i], ts[i + 1], 0.0).map_err(|_| fail(ts[i]))?;
+                let m = Roots::find_in(rate, ta, tb, 0.0).map_err(|_| fail(ta))?;
                 let extremum = self.probe(m);
                 // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
                 let towards = extremum.signed.abs() < a.signed.abs().max(b.signed.abs());
                 if extremum.signed != 0.0 && (extremum.signed < 0.0) != (a.signed < 0.0) {
-                    for (lo, hi) in [(ts[i], m), (m, ts[i + 1])] {
+                    for (lo, hi) in [(ta, m), (m, tb)] {
                         let signed = |x: f64| {
                             let p = self.probe(x);
                             (p.signed, p.rate)
@@ -705,6 +721,32 @@ impl Job<'_> {
         }
         let points = self.join_shallow(points);
         Ok(self.finish(points, Vec::new()))
+    }
+
+    /// Where the curve, from the start value t on the surface towards the start value `toward`, has left the surface:
+    /// the first point at least [`CONTACT_PROBE_FACTOR`] tolerances from it, stepping as [`Job::contact`] does, with
+    /// its probe; the middle of the gap if the curve stays nearer up to there. Between t and that point the curve lies
+    /// in the zone of the point at t, where a piercing would be the same point.
+    ///
+    /// # Cost
+    /// About log₂(gap / tolerance) probes at most, usually a few.
+    fn off_surface(&self, t: f64, toward: f64) -> (f64, Probe) {
+        let probe = CONTACT_PROBE_FACTOR * self.tol;
+        let half = (toward - t) / 2.0;
+        let speed = self.curve.derivative(t).length();
+        if speed > 0.0 {
+            let mut step = self.tol / speed;
+            while step < half.abs() {
+                let x = t + step * half.signum();
+                let p = self.probe(x);
+                if p.signed.abs() >= probe {
+                    return (x, p);
+                }
+                step *= PROBE_GROWTH;
+            }
+        }
+        let middle = t + half;
+        (middle, self.probe(middle))
     }
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
@@ -801,7 +843,7 @@ fn conic_frame(curve: &Curve) -> Option<&Frame> {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
     use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
@@ -1305,5 +1347,29 @@ mod tests {
         // A line through the axis pierces both generators of its plane, above the apex.
         let across = line(Vec3::new(-5.0, 0.0, 3.0), Vec3::X);
         assert_eq!(agree(&across, &surface, (0.0, 10.0), range).points.len(), 2);
+    }
+
+    #[test]
+    fn a_line_ending_on_a_torus_also_pierces_it_shortly_before() {
+        // From the classification of a point against a filleted ring: the segment towards the inner point of the
+        // fillet (a torus of radii 26.5 and 5) enters the tube 2.53 before its end, where it leaves the tube again.
+        // Its last start value lies on the surface; the root search between it and the start value before, which lies
+        // outside, would return it and lose the piercing inside the gap. Both piercings, as a polynomial of the
+        // distance along the line confirms (238.0787).
+        let torus = Surface::Torus(Torus::new(
+            frame(Vec3::new(0.0, -5.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
+            26.5,
+            5.0,
+        ));
+        let p = Vec3::new(136.73407464861037, 105.23407464861036, 136.73407464861037);
+        let q = torus.eval(PI, -FRAC_PI_4);
+        let length = p.dist(q);
+        let segment = line(p, (q - p) * (1.0 / length));
+        let quarter = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, 0.0));
+        let x = intersect(&segment, &torus, (0.0, length), quarter);
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        assert!((x.points[0].t - 238.0787).abs() < 1e-3, "{x:?}");
+        assert!((x.points[1].t - length).abs() < TOL);
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
     }
 }

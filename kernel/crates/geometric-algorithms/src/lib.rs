@@ -222,6 +222,18 @@ pub trait GeometricAlgorithmsCurve {
     /// t0 ≤ t1, finite; `tol` > 0.
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck;
 
+    /// The largest distance of the curve over [t0, t1] from `other` over [s0, s1], measured as by
+    /// [`GeometricAlgorithmsCurve::max_distance_to_curve`] but by the projection onto the range of `other`, its ends
+    /// included: whether two pieces of curves lie on each other, where the rest of `other` (e.g. the other side of a
+    /// circle) must not count.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1 and s0 ≤ s1, finite; `tol` > 0.
+    ///
+    /// # Cost
+    /// As [`GeometricAlgorithmsCurve::max_distance_to_curve`].
+    fn max_distance_to_piece(&self, other: &Curve, t0: f64, t1: f64, s0: f64, s1: f64, tol: f64) -> DistanceCheck;
+
     /// Intersects the curve over [t0, t1] with `other` over [s0, s1]. `tol` decides between crossing, touching and
     /// overlapping. Closed forms for line × line, line × circle and circle × circle; otherwise the minima of the
     /// distance from start values on both curves, overlapping sections confirmed by the largest distance.
@@ -522,6 +534,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
         curve_distance::max_distance_to_curve(self, other, t0, t1, tol)
+    }
+
+    fn max_distance_to_piece(&self, other: &Curve, t0: f64, t1: f64, s0: f64, s1: f64, tol: f64) -> DistanceCheck {
+        curve_distance::max_distance_to_piece(self, other, t0, t1, s0, s1, tol)
     }
 
     fn leading_on(

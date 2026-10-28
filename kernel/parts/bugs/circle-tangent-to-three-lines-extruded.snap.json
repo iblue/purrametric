@@ -247,14 +247,14 @@
       "counters": {
         "CurveEvaluations": 103,
         "LeafCopies": 2,
-        "Projections": 8
+        "Projections": 9
       }
     },
     {
       "feature": "Extrude 9",
       "counters": {
         "CurveEvaluations": 887,
-        "Projections": 14,
+        "Projections": 15,
         "SurfaceEvaluations": 756
       }
     },
@@ -262,7 +262,7 @@
       "feature": "Extrude 10",
       "counters": {
         "CurveEvaluations": 264,
-        "Projections": 8,
+        "Projections": 9,
         "SurfaceEvaluations": 164
       }
     }

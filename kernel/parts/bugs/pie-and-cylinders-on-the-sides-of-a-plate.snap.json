@@ -100,7 +100,7 @@
       "feature": "Sketch 5",
       "counters": {
         "CurveEvaluations": 41,
-        "Projections": 6
+        "Projections": 7
       }
     },
     {
@@ -111,7 +111,7 @@
         "NewtonSolves": 1525,
         "NewtonSteps": 1490,
         "NotConverged": 796,
-        "Projections": 10033,
+        "Projections": 10034,
         "QuadratureIntervals": 248,
         "RootSteps": 3728,
         "SurfaceEvaluations": 15860

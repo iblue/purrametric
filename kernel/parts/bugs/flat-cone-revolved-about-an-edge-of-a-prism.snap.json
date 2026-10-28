@@ -48,13 +48,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 18
+        "CurveEvaluations": 23,
+        "Projections": 2
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 35
+        "CurveEvaluations": 40,
+        "Projections": 2
       }
     },
     {
@@ -83,7 +85,7 @@
       "counters": {
         "CurveEvaluations": 29,
         "LeafCopies": 2,
-        "Projections": 2
+        "Projections": 3
       }
     },
     {
@@ -94,7 +96,7 @@
         "NewtonSolves": 1975,
         "NewtonSteps": 1824,
         "NotConverged": 105,
-        "Projections": 6319,
+        "Projections": 6320,
         "QuadratureIntervals": 417,
         "RootSteps": 3583,
         "SurfaceEvaluations": 33600

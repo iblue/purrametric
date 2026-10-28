@@ -1,0 +1,12 @@
+description = "A block 15 x 55 x 15 below the top plane, united with a cylinder of radius 3 across it, 20 long and centred, that touches the bottom of the block along a line: the stubs of the cylinder, 2.5 long on each side, add 2 * 2.5 * 9 pi = 141.37 to 12375. On the mantle of the cylinder the line of contact runs between the circles where it meets the sides of the block, touching each at its lowest point."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 18
+vertices = 10
+genus = 0
+volume = 12516.371669411545
+area = 3844.247779607695
+centroid = [-0.00000000000000023080624040972137, 0.16942410286165688, -7.5508272308584985]

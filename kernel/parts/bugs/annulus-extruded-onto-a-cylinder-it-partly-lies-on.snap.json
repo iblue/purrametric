@@ -55,14 +55,14 @@
       "feature": "Sketch 1",
       "counters": {
         "CurveEvaluations": 215,
-        "Projections": 34
+        "Projections": 35
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
         "CurveEvaluations": 483,
-        "Projections": 34,
+        "Projections": 35,
         "SurfaceEvaluations": 264
       }
     },
@@ -71,7 +71,7 @@
       "counters": {
         "CurveEvaluations": 4290,
         "LeafCopies": 10,
-        "Projections": 1648,
+        "Projections": 1649,
         "SurfaceEvaluations": 1376
       }
     },
@@ -80,7 +80,7 @@
       "counters": {
         "CurveEvaluations": 7464,
         "LeafCopies": 33,
-        "Projections": 3152,
+        "Projections": 3153,
         "RootSteps": 78,
         "SurfaceEvaluations": 1809
       }
@@ -90,7 +90,7 @@
       "counters": {
         "CurveEvaluations": 7792,
         "LeafCopies": 21,
-        "Projections": 2895,
+        "Projections": 2896,
         "SurfaceEvaluations": 1784
       }
     }

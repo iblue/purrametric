@@ -1139,8 +1139,11 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
 /// of the face, that is the only point the polygons have there. A vertex at which two lanes begin (the root of a slit,
 /// whose loop runs out along it and back, or two loops touching at a vertex) would otherwise get two corners a
 /// rounding apart, and the sides at them would cross or pass through a corner, which no valid face does. The last
-/// point of a chain, where it closes, keeps its place: a closed polygon drops it, and in a winding chain it is the
-/// first a period on.
+/// point of a chain, where it closes, becomes its first point moved by periods next to it: a closed polygon drops it,
+/// and in a winding chain it is the first a period on, also where the curve of the last lane ends a rounding off the
+/// start of the first. Where the loop meets its vertex there at an angle of 0 (an edge of a cut through a fillet
+/// leaves the vertex on the tangent edge of the fillet along the edge of the cut through the face beside it), the
+/// last side would otherwise cross the first one.
 ///
 /// # Cost
 /// O(lanes · log vertices); one map of the vertices.
@@ -1165,6 +1168,9 @@ fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods:
             let uv = *first.entry(vertex.id()).or_insert(here);
             point.uv = uv + Vec2::new(shift(uv.x, here.x, periods.0), shift(uv.y, here.y, periods.1));
         }
+        let (start, last) = (chain.points[0].uv, chain.points.len() - 1);
+        let here = chain.points[last].uv;
+        chain.points[last].uv = start + Vec2::new(shift(start.x, here.x, periods.0), shift(start.y, here.y, periods.1));
     }
 }
 

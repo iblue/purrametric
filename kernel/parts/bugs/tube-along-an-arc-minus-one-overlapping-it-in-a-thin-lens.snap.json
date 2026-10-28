@@ -42,7 +42,8 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 30
+        "CurveEvaluations": 50,
+        "Projections": 8
       }
     },
     {
@@ -51,20 +52,22 @@
         "CurveEvaluations": 12,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "Projections": 2
+        "Projections": 3
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 201,
+        "CurveEvaluations": 221,
+        "Projections": 8,
         "SurfaceEvaluations": 164
       }
     },
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 201,
+        "CurveEvaluations": 221,
+        "Projections": 8,
         "SurfaceEvaluations": 164
       }
     },
