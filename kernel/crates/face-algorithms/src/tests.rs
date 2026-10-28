@@ -327,14 +327,7 @@ fn planned_loops_classify_like_the_face_they_will_bound() {
         .face(disk)
         .loops()
         .map(|l| LoopSpec {
-            lanes: l
-                .lanes()
-                .map(|lane| LaneSpec {
-                    edge: lane.edge().id(),
-                    direction: lane.direction(),
-                    pcurve: lane.pcurve().clone(),
-                })
-                .collect(),
+            lanes: l.lanes().map(|lane| lane.spec()).collect(),
         })
         .collect();
     let at = |p: Vec3| uv_of(&world, top, p);

@@ -5,14 +5,13 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_analysis::{MeshQuality, Tessellation};
 use pm_geometry::{Circle, Curve, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
 
 use crate::prelude::*;
-use crate::tests::{circle, entity, name, name_edges_and_vertices, segment, sheet};
+use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
 use crate::{PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
@@ -68,11 +67,8 @@ fn by_cell(world: &World, cell: SweepCell) -> Option<Name> {
     }
 }
 
-/// Removes the profile, checks the topology, names and deep-checks the result, tessellates it and returns its exact
-/// volume and the number of its faces. The mesh must meet the quality on every face and enclose the volume within a
-/// percent: a face turned the wrong way would subtract its share twice. Single triangles are not checked for their
-/// orientation: at the apex of a cone the refinement leaves slivers smaller than the chord, some of whose chords turn
-/// over where the surface bends round the apex.
+/// Removes the profile, checks the topology, names and deep-checks the result, tessellates it (see
+/// [`assert_mesh_encloses`]) and returns its exact volume and the number of its faces.
 fn checked(world: &mut World, profile: BodyId, solid: BodyId) -> (f64, usize) {
     world.remove_body(profile);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
@@ -82,21 +78,7 @@ fn checked(world: &mut World, profile: BodyId, solid: BodyId) -> (f64, usize) {
     let body = world.body(solid);
     assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Closed);
     let volume = body.mass_properties(1e-10).expect("converges").volume;
-    let tessellation = Tessellation::new(world, MeshQuality::new(0.002, 0.1));
-    let mut enclosed = 0.0;
-    for face in body.faces() {
-        let mesh = tessellation.face(face.id()).expect("a mesh per face");
-        assert!(!mesh.triangles.is_empty(), "{:?} has triangles", face.name());
-        assert!(mesh.complete, "{:?} meets the quality", face.name());
-        for t in mesh.triangles.chunks(3) {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
-            enclosed += a.dot(b.cross(c)) / 6.0;
-        }
-    }
-    assert!(
-        (enclosed - volume).abs() < 0.01 * volume,
-        "the mesh encloses {enclosed}, the solid {volume}"
-    );
+    assert_mesh_encloses(world, solid, volume);
     (volume, body.faces().count())
 }
 

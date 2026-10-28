@@ -27,11 +27,14 @@
 //! Points are `Vec3`. The point of a vertex is the getter of the topology's handle, because reading the stored point
 //! involves no orientation.
 
+mod layout;
 mod sign;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, World};
+
+pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
 
 /// The extension of [`FaceRef`].
 pub trait OrientedFaceRef {
@@ -42,13 +45,43 @@ pub trait OrientedFaceRef {
     /// The point of the surface at (u, v), without orientation.
     fn point(self, uv: Vec2) -> Vec3;
 
-    /// The (u, v) range of the face: the union of the boxes of the curves of its lanes over their ranges, unrolled
-    /// (the curves of a loop form a chain). Without a loop the domain of the surface, a periodic direction over
-    /// [0, P].
+    /// The (u, v) range of the face: the range of its layout ([`OrientedFaceRef::uv_layout`]), the box of its loops
+    /// in the copy in which they bound it together, extended where it reaches beyond them (over a period, to a pole).
+    /// Without a loop the domain of the surface, a periodic direction over [0, P].
+    ///
+    /// Deviation: not the union of the boxes of the lanes. On a periodic surface each loop is aligned on its own, and
+    /// that union misses what lies beyond the loops (a cone up to its apex) or is the complement of the face (a band
+    /// around a torus across v = 2π); every search over the range (intersections, projections, the box in space)
+    /// would miss the face there.
     ///
     /// # Cost
-    /// O(lanes of the face), one box per lane.
+    /// As [`OrientedFaceRef::uv_layout`].
     fn uv_box(self) -> Box2;
+
+    /// Where the face lies in the parameter plane: per loop the shift by whole periods into the copy in which the
+    /// loops bound the face together, and the range the face covers there. On a band (loops that wind) the loops are
+    /// placed across it above the one that bounds the face from below, and the face reaches to the end of the domain
+    /// where a bounding loop is missing; with loops that do not wind the face lies inside its outer loop
+    /// ([`OrientedFaceRef::outer_loop`]), with the others in its copy, or, inside none, covers a whole period or
+    /// the whole domain. Without a periodic direction the shifts are 0 and the range is the box of the loops.
+    ///
+    /// Addition: the region of a face in the parameter plane was decided by every algorithm that needs it; now once.
+    ///
+    /// # Cost
+    /// O(lanes of the face), one box per lane; on a periodic or bounded surface with loops that do not wind, that of
+    /// [`OrientedFaceRef::outer_loop`].
+    fn uv_layout(self) -> UvLayout;
+
+    /// The loop the face lies inside, as its place among the loops of the face ([`FaceRef::loops`]): on a face whose
+    /// loops do not wind, the one that surrounds it ([`OrientedLoopRef::surrounds_face`]). Empty if a loop winds (a
+    /// band lies between loops), if the face has no loop, and if it reaches beyond all of its loops (the face around a
+    /// hole on a sphere, a torus or a bounded patch).
+    ///
+    /// # Cost
+    /// The windings of the loops; then the sign of the area per loop until the outer one, except for the last loop
+    /// where the face cannot reach beyond its loops (a plane, the mantle of a cylinder or a cone): a single loop there
+    /// costs nothing more.
+    fn outer_loop(self) -> Option<usize>;
 
     /// The (u, v) range the planned loops `loops` would have on this face: the union of the boxes of the curves of
     /// their lanes over the ranges of their edges, as [`OrientedFaceRef::uv_box`]; without loops the domain of the
@@ -86,6 +119,23 @@ pub trait OrientedLoopRef {
     /// # Cost
     /// O(lanes of the loop), one box per lane.
     fn uv_box(self) -> Box2;
+
+    /// The winding numbers of the loop run with the face on its left in (u, v): those of [`LoopRef::winding`],
+    /// negated where the face is seen mirrored ([`OrientedFaceRef::is_uv_mirrored`]).
+    ///
+    /// # Cost
+    /// As [`LoopRef::winding`].
+    fn uv_winding(self) -> (i32, i32);
+
+    /// Whether the face lies inside the loop in (u, v): true for the outer loop of a disc, false for a hole, by the
+    /// sign of the area the loop encloses run with the face on its left. Empty for a loop that winds, which encloses
+    /// nothing, for a loop whose area is too small for a certain sign (below [`LOOP_SIGN_LAST_TARGET`] of its box,
+    /// degenerate), and if a quadrature does not converge.
+    ///
+    /// # Cost
+    /// An adaptive quadrature over each span of each lane, to [`LOOP_SIGN_FIRST_TARGET`] of the area of the box of the
+    /// loop, usually one rule per span; refined by [`LOOP_SIGN_REFINEMENT`] while the sign is not certain.
+    fn surrounds_face(self) -> Option<bool>;
 }
 
 /// The extension of [`LaneRef`].
@@ -189,7 +239,15 @@ impl OrientedFaceRef for FaceRef<'_> {
     }
 
     fn uv_box(self) -> Box2 {
-        face_uv_box(self.surface(), self.loops().map(|l| l.uv_box()))
+        self.uv_layout().range
+    }
+
+    fn outer_loop(self) -> Option<usize> {
+        layout::outer_loop(self)
+    }
+
+    fn uv_layout(self) -> UvLayout {
+        layout::uv_layout(self)
     }
 
     fn spec_uv_box(self, loops: &[LoopSpec]) -> Box2 {
@@ -228,6 +286,14 @@ impl OrientedLoopRef for LoopRef<'_> {
             let e = l.edge();
             b.union(&l.pcurve().bounding_box(e.t0(), e.t1()))
         })
+    }
+
+    fn uv_winding(self) -> (i32, i32) {
+        layout::uv_winding(self)
+    }
+
+    fn surrounds_face(self) -> Option<bool> {
+        layout::surrounds_face(self)
     }
 }
 

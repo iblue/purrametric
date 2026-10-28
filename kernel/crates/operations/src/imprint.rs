@@ -13,8 +13,11 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
 use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, is_tangent_within};
+use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopSpec, VertexId, World};
+use pm_topology::{
+    Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopRef, LoopSpec, VertexId, World,
+};
 use pm_trace::Module;
 
 use crate::align::aligned;
@@ -590,11 +593,7 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
     let mut lanes = Vec::new();
     let mut lane = world.lane(from);
     loop {
-        lanes.push(LaneSpec {
-            edge: lane.edge().id(),
-            direction: lane.direction(),
-            pcurve: lane.pcurve().clone(),
-        });
+        lanes.push(lane.spec());
         lane = lane.next();
         if lane.id() == to {
             break;
@@ -612,33 +611,45 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 /// the planned one, so each lies wholly on one side):
 /// - **Band.** On a surface periodic in one direction only, a planned loop that winds around it splits it into the
 ///   parts beyond either end of its range in the other direction: a middle beyond that range lies on the left of the
-///   loop in the parameter plane where the loop runs that way (+v is left of +u, −u left of +v), and the left is
+///   loop in the parameter plane where the loop runs that way ([`bounds_from_below`]), and the left is
 ///   inside unless the face is seen mirrored in the parameter plane ([`OrientedFaceRef::is_uv_mirrored`]).
 /// - **Disc.** A planned loop that does not wind bounds a disc or its complement; every loop that winds lies in the
 ///   complement, so all of them get the answer of the first.
+/// - **Closed surface.** On a surface periodic in both directions (a torus) a planned loop that winds bounds nothing
+///   alone, and classifying against it depends on the copy of the parameter plane the middle lies in. It separates
+///   only a face with loops that wind as well ([`World::cut_ring`]): a band between two of them, which run the
+///   other way round each other. The new piece is the band between the planned loop and the one that runs against
+///   it, which therefore falls into it (whatever the facing, both bound the band on their left); the other loops are
+///   classified against that band, against which every copy gives the same answer. Without such loops nothing moves.
 ///
 /// # Cost
 /// A classification per loop whose middle neither the box nor the topology decides, plus one for the point beyond
 /// the box.
 fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
-    let region = [LoopSpec {
-        lanes: planned.to_vec(),
-    }];
     let face = world.face(piece);
     let surface = face.surface();
+    let ring = LoopSpec {
+        lanes: planned.to_vec(),
+    };
+    let winding = ring.winding(world, surface);
+    if matches!(surface.periods(), (Some(_), Some(_))) && winding != (0, 0) {
+        return loops_inside_band(face, ring, winding, except);
+    }
+    let region = [ring];
     let reach = face.spec_uv_box(&region);
     // A loop bounds an area, so its box has width and height, and this point lies beyond it.
     let beyond = reach.max + (reach.max - reach.min);
     let bounded = surface.periods() == (None, None)
         && reach.is_finite()
         && face.classify_against(&region, beyond) == Containment::Outside;
-    let winding = region[0].winding(world, surface);
     let band = |probe: Vec2| -> Option<bool> {
-        let (turns, across, lo, hi, left_above) = match (surface.periods(), winding) {
-            ((Some(_), None), (k, 0)) if k != 0 => (k, probe.y, reach.min.y, reach.max.y, true),
-            ((None, Some(_)), (0, k)) if k != 0 => (k, probe.x, reach.min.x, reach.max.x, false),
+        let (along, turns) = match (surface.periods(), winding) {
+            ((Some(_), None), (k, 0)) if k != 0 => (0, k),
+            ((None, Some(_)), (0, k)) if k != 0 => (1, k),
             _ => return None,
         };
+        let o = 1 - along;
+        let (across, lo, hi) = (probe.component(o), reach.min.component(o), reach.max.component(o));
         let above = if across > hi {
             true
         } else if across < lo {
@@ -646,7 +657,9 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
         } else {
             return None;
         };
-        let left = (above == left_above) == (turns > 0);
+        // The planned loop, run in the parameter plane as planned, has its left above where it would bound a face
+        // from below; the left is inside unless the face is seen mirrored.
+        let left = above == bounds_from_below(along, turns);
         Some(left != face.is_uv_mirrored())
     };
     let mut winding_loops: Option<bool> = None;
@@ -671,6 +684,40 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
                 winding_loops = Some(inside);
             }
             inside
+        })
+        .map(|l| l.id())
+        .collect()
+}
+
+/// [`loops_inside`] for a planned loop `ring` that winds (`winding`) on a surface periodic in both directions: the
+/// loops of `face` other than `except` that wind against it, and of those that do not wind the ones inside the band
+/// it bounds with them. None if no loop winds against it: the ring does not separate the face.
+///
+/// # Cost
+/// A classification per loop that does not wind, against the ring and the loops that wind against it.
+fn loops_inside_band(face: FaceRef<'_>, ring: LoopSpec, winding: (i32, i32), except: Option<LoopId>) -> Vec<LoopId> {
+    // The loops of a face do not cross the ring, so those that wind run parallel to it, along or against it.
+    let against = |w: (i32, i32)| w.0 * winding.0 + w.1 * winding.1 < 0;
+    let others: Vec<LoopRef<'_>> = face.loops().filter(|l| Some(l.id()) != except).collect();
+    let opposite: Vec<LoopRef<'_>> = others.iter().copied().filter(|l| against(l.winding())).collect();
+    if opposite.is_empty() {
+        return Vec::new();
+    }
+    let mut band = vec![ring];
+    band.extend(opposite.iter().map(|l| LoopSpec {
+        lanes: l.lanes().map(|lane| lane.spec()).collect(),
+    }));
+    others
+        .iter()
+        .filter(|l| {
+            let w = l.winding();
+            if w != (0, 0) {
+                return against(w);
+            }
+            let lane = l.lanes().next().expect("a loop has a lane");
+            let e = lane.edge();
+            let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
+            face.classify_against(&band, probe) == Containment::Inside
         })
         .map(|l| l.id())
         .collect()

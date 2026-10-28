@@ -1,0 +1,21 @@
+description = "Bug report 2026-10-28-003603: the torus of bugs/torus-cut-below-its-equator (R = 72.906, r = 28.254, centre 0.171 above Top), and a box from Top down to z = −43.8, 999 deep symmetric about Right, reaching from beyond the torus to y = 11.29 across its hole, removed. The edge of the box at Top and y = 11.29 pierces the tube four times; the start values of the curve × surface intersection lay 125 apart, and between two of them the line dips into the tube and rises to the middle of the hole, so that two piercings were lost, the edge was not split there, and the curves on the side of the box ended nowhere, a bug."
+
+# Checked by hand: the box removes the part of the torus below Top at y < c = 11.29. Sliced at height z, the torus is
+# the annulus between R ∓ √(r² − (z − z₀)²), whose part at y < c has the area D(b) − D(a) with
+# D(ρ) = πρ² − ρ²·acos(c/ρ) + c·√(ρ² − c²); integrated over z from the bottom of the tube to Top and taken from
+# 2π²·R·r², 835 587.890 remain. The first moments of the slices, −(2/3)·(ρ² − c²)^1.5 in y, put the centroid at
+# y = 16.2316, z = 4.7004. The area is that of the torus 4π²·R·r less the band 2π − 2·acos(c/ρ) of each circle of
+# latitude below Top, plus the cut at Top, D(b₀) − D(a₀), and the two half ovals at y = c,
+# ∫ 2·(√(b² − c²) − √(a² − c²)) dz: 75 808.911. Four faces (the torus, the cut at Top, two half ovals), six edges,
+# four vertices; the upper half keeps the ring whole (genus 1).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 1
+volume = 835587.8903685417
+area = 75808.91072348686
+centroid = [0.00000000034156277945327175, 16.231626899576113, 4.700388196497428]

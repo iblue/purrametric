@@ -487,6 +487,69 @@ fn a_torus_with_a_hole_meshes_completely_however_far_its_domain_wraps() {
     assert!((area - expected).abs() < 1e-3 * expected, "{area} against {expected}");
 }
 
+/// The band of the torus of `torus_with_a_hole` between the circles about its axis at v = `low` and v = `high`
+/// (`high` < `low`: the band runs across v = 2π, from the bottom of the tube over the outside to its top), as a sheet:
+/// the lower circle runs +u, the upper −u, each a ring edge without vertices.
+fn band_across_two_pi(world: &mut World, major: f64, minor: f64, low: f64, high: f64) -> FaceId {
+    let shell = sheet(world, 7);
+    let torus = Torus::new(frame(0.0), major, minor);
+    let ring = |world: &mut World, v: f64, direction| {
+        let circle = Circle::new(frame(minor * pm_numerics::sin(v)), major + minor * pm_numerics::cos(v));
+        let edge = world.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None);
+        let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+        LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction,
+                pcurve,
+            }],
+        }
+    };
+    let loops = vec![
+        ring(world, low, Direction::Along),
+        ring(world, high, Direction::Against),
+    ];
+    let face = world.add_face(shell, Surface::Torus(torus), Facing::Outward, name(16), None, loops);
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_band_around_a_torus_across_two_pi_meshes_between_its_circles() {
+    let (major, minor, low, high) = (3.0, 1.0, 5.5, 0.8);
+    let mut world = World::new();
+    let face = band_across_two_pi(&mut world, major, minor, low, high);
+    assert_eq!(world.deep_check(None), vec![]);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    assert!(mesh.complete, "the refinement converges");
+    check_orientation(&mesh);
+    let area: f64 = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    // The area element of the torus is r·(R + r·cos v) du dv, over a whole turn in u and v from `low` to `high` + 2π.
+    let top = high + TAU;
+    let sin = pm_numerics::sin;
+    let expected = TAU * minor * (major * (top - low) + minor * (sin(top) - sin(low)));
+    // Triangles whose sides lie within the chord of the surface fall short of its area by about the chord over the
+    // smallest radius of curvature, that of the tube.
+    let short = quality().chord() / minor;
+    assert!(
+        area <= expected && area >= (1.0 - short) * expected,
+        "{area} against {expected}"
+    );
+    // Every point lies in the band: from below the outside of the tube (v = low − 2π) over it up to v = high.
+    for p in &mesh.points {
+        let around = pm_numerics::sqrt(p.x * p.x + p.y * p.y) - major;
+        let v = pm_numerics::atan2(p.z, around);
+        assert!(v >= low - TAU - 1e-9 && v <= high + 1e-9, "{p:?} at v = {v}");
+    }
+}
+
 /// A square of side 4 in the plane z = 0 as a sheet, with a circular hole of radius 1 in its middle.
 fn square_with_a_hole(world: &mut World) -> FaceId {
     square_with_a_hole_at(world, Vec2::new(2.0, 2.0))
@@ -1487,4 +1550,49 @@ fn a_face_that_bounds_no_region_is_a_bug_naming_it() {
     assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
     assert_eq!(payload.objects, vec![name(50)]);
     assert!(payload.detail.contains("no bounding loop"), "{}", payload.detail);
+}
+
+#[test]
+fn an_apple_meshes_completely_inside_its_domain() {
+    // The apple of the report this test comes from: an arc about the origin of radius 131.09 turned about a chord at
+    // 19.17 from its centre. Its poles are points where the surface meets the axis at an angle, like the apex of a
+    // cone, where the curvature along u is rounding over rounding and must not set the metric of the mesh.
+    let (major, minor) = (19.165241481290337, 131.08879114508335);
+    let mut world = World::new();
+    let shell = sheet(&mut world, 3);
+    let torus = Torus::new(frame(0.0), major, minor);
+    assert!(torus.is_spindle());
+    let end = torus.spindle_end();
+    let apple = world.add_face(shell, Surface::Torus(torus), Facing::Outward, name(12), None, vec![]);
+    name_all(&mut world);
+    let quality = MeshQuality::new(0.05, 0.2);
+    let mesh = Tessellation::new(&world, quality).face(apple).expect("a mesh").clone();
+    assert!(mesh.complete, "the refinement converges");
+    assert!(
+        mesh.uvs.iter().all(|uv| uv.y.abs() <= end),
+        "on the apple, not across the axis into the lemon"
+    );
+    let volume: f64 = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum();
+    // The volume of the apple: π·∫ρ² dz over the arc v ∈ [−v_a, v_a], with ρ = R + r·cos v and z = r·sin v, in
+    // closed form.
+    let (sin, cos) = (pm_numerics::sin, pm_numerics::cos);
+    let exact = PI
+        * minor
+        * (2.0 * major * major * sin(end)
+            + 2.0 * major * minor * (end + sin(end) * cos(end))
+            + minor * minor * 2.0 * (sin(end) - sin(end) * sin(end) * sin(end) / 3.0));
+    // Facets inside a surface curved away from them fall short of its volume by about the chord over the smallest
+    // radius of curvature, three times (one per direction of space).
+    let short = 3.0 * quality.chord() / minor;
+    assert!(
+        volume <= exact && volume >= (1.0 - short) * exact,
+        "{volume} against {exact}"
+    );
 }

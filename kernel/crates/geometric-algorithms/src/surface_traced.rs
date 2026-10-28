@@ -21,7 +21,11 @@
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound) or the branch ends. A branch that comes back to
-//!    its seed is built again as closed. Every start point within the tolerance of the branch then lies on it.
+//!    its seed is built again as closed. Every start point within the tolerance of the branch then lies on it. A seed
+//!    beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them crosses a rim
+//!    of a leaf. A
+//!    branch that leaves a range at once both ways from its seed touches a bound from outside and falls away: within
+//!    the ranges it is that one point, which the intersections of the rims of the faces find.
 //! 5. **Singular points** come from suspicious leaves (the critical point of the distance of both surfaces, if they
 //!    come within the tolerance there), from start points where the surfaces do not cut across, and from branches
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a ·
@@ -309,10 +313,15 @@ impl<'s> Search<'s> {
             };
             // Beside a crossing the band in which the surfaces lie within the tolerance is wide, and a start there
             // can lie farther than the tolerance from the branch its seed lies on.
-            if on_known(seed.position, &branches) {
+            if on_known(seed.position, &branches) || !self.within_ranges(&seed) {
                 continue;
             }
             let (raw, singular) = self.branch(seed)?;
+            if !raw.closed && raw.t0 == raw.t1 && singular.is_empty() {
+                // The branch leaves the parameter ranges at once both ways: it touches a bound from outside, and
+                // within the ranges it is only that point of the bound.
+                continue;
+            }
             if !raw.closed && raw.t0 == raw.t1 {
                 // The guide takes no step from the seed: it lies at a singular point.
                 candidates.push(Candidate {
@@ -490,6 +499,17 @@ impl<'s> Search<'s> {
         kept
     }
 
+    /// True if `p` lies within the tolerance of both surfaces over their parameter ranges. A seed beyond them (pulled
+    /// there from a point of the hints `through` outside the ranges) starts no branch: the branches are cut at the
+    /// ranges, and the piece of its branch within them crosses a rim of a leaf, whose start point finds it.
+    ///
+    /// # Cost
+    /// One projection onto each surface.
+    fn within_ranges(&self, p: &GuidePoint) -> bool {
+        surface_distance::project(self.a, p.position, self.region.uv_a).1 <= self.tol
+            && surface_distance::project(self.b, p.position, self.region.uv_b).1 <= self.tol
+    }
+
     /// The seed of a start point: the start pulled onto both surfaces along n_a × n_b; empty where the surfaces do
     /// not cut across within the angular resolution, the seed lies in a zone of touch, or the corrector fails.
     fn seed(&self, start: &GuidePoint) -> Option<GuidePoint> {
@@ -581,7 +601,8 @@ impl<'s> Search<'s> {
         let limits = [start_limit, end_limit];
         let unzoned = raw(&open, t0, t1, false, limits);
         if t0 == t1 {
-            // No step from the seed: the caller takes it for a singular point.
+            // No step from the seed: the caller drops it where both ways end at a bound, otherwise it takes it for a
+            // singular point.
             return Ok((unzoned, singular));
         }
         let mut zones = [None, None];
@@ -1209,7 +1230,7 @@ impl Known {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_geometry::{Cylinder, Sphere, Torus};
+    use pm_geometry::{Cylinder, Plane, Sphere, Torus};
     use pm_numerics::Box3;
     use pm_numerics::sin_cos;
 
@@ -1386,5 +1407,41 @@ mod tests {
                 "u at the pole continues the curve"
             );
         }
+    }
+
+    #[test]
+    fn a_branch_that_touches_a_bound_from_outside_is_no_branch() {
+        // The cone of radius 2 at v = 0 about z, from its apex up to v = 0, and the plane x = 2: their intersection,
+        // a hyperbola, touches the circle at v = 0 from outside at (2, 0, 0), and within the ranges it is that one
+        // point. The cone and the plane are straight along a generator, so that the second order there would take
+        // the point for a touch along a line.
+        let cone = pm_geometry::Cone::new(frame(Vec3::ZERO, Vec3::Z), 2.0, 0.5);
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(2.0, 0.0, 0.0), Vec3::X)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
+            uv_b: Box2::new(Vec2::new(0.0, cone.apex_v()), Vec2::new(TAU, 0.0)),
+            space: Box3::new(Vec3::new(-3.0, -3.0, -5.0), Vec3::new(3.0, 3.0, 5.0)),
+        };
+        let x = traced(&plane, &Surface::Cone(cone), &region, &Hints::default(), TOL).expect("no singular point");
+        assert!(x.branches.is_empty(), "{:?}", x.branches.len());
+    }
+
+    #[test]
+    fn a_point_of_the_hints_beyond_the_ranges_starts_no_branch() {
+        // The plane z = 1 over |x|, |y| ≤ 1 and the cylinder of radius 2 about z: their circle lies beyond the range of
+        // the plane, and so does the point of the hints on it.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z)));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0)),
+            uv_b: Box2::new(Vec2::new(0.0, -5.0), Vec2::new(TAU, 5.0)),
+            space: Box3::new(Vec3::new(-3.0, -3.0, -5.0), Vec3::new(3.0, 3.0, 5.0)),
+        };
+        let hints = Hints {
+            through: vec![Vec3::new(2.0, 0.0, 1.0)],
+            known: Vec::new(),
+        };
+        let x = traced(&plane, &cylinder, &region, &hints, TOL).expect("nothing to trace");
+        assert!(x.branches.is_empty(), "{:?}", x.branches.len());
     }
 }

@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-28-000916: the torus of bugs/torus-cut-below-its-equator (R = 72.906, r = 28.254, centre 0.171 above Top), and a box from Top down to z = −59.4, 999 deep symmetric about Right, removed: everything below Top goes. The cut meets the tube in two circles about the axis; the first does not divide the torus face, the second divided it into bands but put both sides of the first into one, so that the region was inside the box at one circle and outside at the other, a bug."
+
+# Checked by hand: what stays is the torus above z = 0, the circle of the tube above a chord 0.171 below its centre
+# turned about the axis. Its area r²·acos(−z₀/r) + z₀·√(r² − z₀²) times 2π·R by Pappus gives 578 826.80; the area is
+# the band of the tube, 2π·r·(R·Δv + r·Δsin v) over v from −asin(z₀/r) to π + asin(z₀/r), plus the annulus
+# 4π·R·√(r² − z₀²) in Top, 66 701.31; the centroid lies z₀ + (2/3)·(r² − z₀²)^1.5 / A = 12.0699 above Top. Two faces
+# and the two circles, still a ring (genus 1).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 578826.8032401595
+area = 66701.31462211604
+centroid = [-0.0000000000000051185613164901344, -0.0000000000044200195442280736, 12.069906030707111]

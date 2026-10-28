@@ -7,7 +7,7 @@
 //! surface in that plane, a curve × curve problem. The closed forms decide by depth as the closed forms of two curves:
 //! a curve that cuts the surface less deeply than the tolerance touches it once where it comes closest, deeper it
 //! pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
-//! values of the curve; a sign change is a piercing point (the root refined by the safeguarded root search); an
+//! values of the curve, made denser where the normal at the foot turns ([`FOOT_TURN`]); a sign change is a piercing point (the root refined by the safeguarded root search); an
 //! extremum of the signed distance towards the surface between two start values of the same sign is a touch where it
 //! lies within the tolerance and two piercings, one on each side of it, where it lies beyond the surface (so that two
 //! piercings closer together than the start values are not lost); and points between which the curve stays within
@@ -82,6 +82,13 @@ pub(crate) fn intersect_surface(
     }
 }
 
+/// The largest angle between the normals at the feet of two neighbouring start values of the general way (see
+/// [`Job::start_values`]). An eighth of a turn: an extremum of the signed distance is where the normal at the foot is
+/// perpendicular to the curve, and two of them between neighbours need the normal to turn across the curve and back,
+/// while within an eighth of a turn the tangent of a span of the curve itself turns little ([`crate::DISTANCE_SAMPLES`] start
+/// values on a quarter of a circle). Depends on nothing else.
+const FOOT_TURN: f64 = PI / 4.0;
+
 /// A curve over its range against a surface over its range, with the tolerance.
 #[derive(Clone, Copy)]
 struct Job<'g> {
@@ -104,6 +111,8 @@ struct Probe {
     /// d(rate)/dt without the turn of the normal, n · C″: a usable slope for the safeguarded search of an extremum of
     /// the signed distance, which needs no more.
     bend: f64,
+    /// The normal of the surface at the foot.
+    normal: Vec3,
 }
 
 impl Job<'_> {
@@ -118,7 +127,42 @@ impl Job<'_> {
             signed: if offset.dot(normal) < 0.0 { -distance } else { distance },
             rate: normal.dot(d.at(1)),
             bend: normal.dot(d.at(2)),
+            normal,
         }
+    }
+
+    /// The start values of the general way and their probes: those of the curve ([`samples`]), with the gap between
+    /// two neighbours halved while the normals at their feet differ by more than [`FOOT_TURN`] and the curve between
+    /// them is longer than the tolerance.
+    ///
+    /// The start values of the curve know nothing of the surface: a line through a torus dips into its tube and rises
+    /// to the middle of its hole between two of them, two extrema of the signed distance whose rates at the start
+    /// values have the same sign, and both piercings would be lost. Between two extrema the normal at the foot turns
+    /// across the curve and back; with gaps across which it turns by at most [`FOOT_TURN`] every extremum lies alone
+    /// between its neighbours. Where the foot jumps (the curve crosses a point with two feet, e.g. the axis of a
+    /// torus) the normal turns at once, and the halving stops at the tolerance.
+    ///
+    /// # Cost
+    /// [`samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps.
+    fn start_values(&self) -> (Vec<f64>, Vec<Probe>) {
+        let base = samples(self.curve, self.t0, self.t1);
+        let mut ts = vec![base[0]];
+        let mut probes = vec![self.probe(base[0])];
+        for &b in &base[1..] {
+            let mut pending = vec![(b, self.probe(b))];
+            while let Some(&(t, p)) = pending.last() {
+                let (s, q) = (ts[ts.len() - 1], probes[probes.len() - 1]);
+                if q.normal.angle(p.normal) > FOOT_TURN && is_longer_than(self.curve, s, t, self.tol) {
+                    let m = (s + t) / 2.0;
+                    pending.push((m, self.probe(m)));
+                } else {
+                    pending.pop();
+                    ts.push(t);
+                    probes.push(p);
+                }
+            }
+        }
+        (ts, probes)
     }
 
     /// The size of the piece of the curve: the diagonal of its box.
@@ -432,8 +476,7 @@ impl Job<'_> {
     /// towards the surface touches within the tolerance and two piercings beyond it; points between which the curve
     /// stays within the tolerance are joined.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        let ts = samples(self.curve, self.t0, self.t1);
-        let probes: Vec<Probe> = ts.iter().map(|&t| self.probe(t)).collect();
+        let (ts, probes) = self.start_values();
         let n = ts.len();
         let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
         self.check_runs(&ts, &probes)?;
@@ -587,7 +630,7 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Ellipse, PCurveEval, Sphere};
+    use pm_geometry::{Ellipse, PCurveEval, Sphere, Torus};
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
@@ -832,5 +875,26 @@ mod tests {
             Ok(x) if x.points.len() == 2
         ));
         assert_eq!(agree(&round, &surface, (0.0, TAU), around()).points.len(), 2);
+    }
+
+    #[test]
+    fn a_long_line_across_a_torus_pierces_both_sides_of_its_tube() {
+        // The torus of the report this test comes from (R = 72.906, r = 28.254) and a line 11.29 beside its axis, 999
+        // long: it pierces the tube four times, at |x| = 43.20 and 100.53. Its start values lie 125 apart, and between
+        // two of them the signed distance dips into the tube and rises to the middle of the hole.
+        let (major, minor, beside) = (72.90564643012152, 28.253904287094297, 11.292165955379199);
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), major, minor));
+        let across = line(Vec3::new(-499.5, beside, 0.0), Vec3::X);
+        let uv = Box2::new(Vec2::ZERO, Vec2::new(TAU, TAU));
+        let x = intersect(&across, &torus, (0.0, 999.0), uv);
+        let xs: Vec<f64> = x.points.iter().map(|p| p.position.x).collect();
+        let at = |rho: f64| sqrt(rho * rho - beside * beside);
+        let (inner, outer) = (at(major - minor), at(major + minor));
+        let expected = [-outer, -inner, inner, outer];
+        assert_eq!(xs.len(), 4, "{xs:?}");
+        for (x, e) in xs.iter().zip(expected) {
+            assert!((x - e).abs() < TOL, "{xs:?} against {expected:?}");
+        }
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
     }
 }

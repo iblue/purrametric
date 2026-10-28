@@ -1,0 +1,73 @@
+{
+  "test": "bugs/torus-cut-in-half-below-its-centre",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "d21838c2f474397b",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 578826.8032401596,
+      "area": 66701.31462211604,
+      "centroid": [
+        1.5603219237220216e-15,
+        -4.421058062851156e-12,
+        12.06990603070083
+      ],
+      "min": [
+        -101.15955071721582,
+        -101.15955071721582,
+        1.7343403205043064e-9
+      ],
+      "max": [
+        101.15955071721582,
+        101.15955071721582,
+        28.424748228919075
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 11
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 40,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 272,
+        "LeafCopies": 3,
+        "Projections": 27,
+        "SurfaceEvaluations": 138
+      }
+    }
+  ]
+}

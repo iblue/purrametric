@@ -6,7 +6,7 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, asin, sin_cos, sqrt};
 use pm_topology::{BodyId, CheckScope, Direction, World};
 
 use crate::prelude::*;
@@ -1135,4 +1135,39 @@ fn faces_on_different_planes_or_surfaces_stay_apart() {
     );
     merge_and_check(&mut world, column_a, &result.edges);
     assert_eq!(counts(&world, column_a), (5, 4, 0));
+}
+
+/// The torus of the tube of radius 1 about the y axis at the distance 3 from it, the circle of the tube in the plane
+/// z = 0.
+fn torus(world: &mut World, n: u32) -> BodyId {
+    let profile = crate::tests::circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along);
+    let sheet = crate::tests::sheet(world, std::slice::from_ref(&profile));
+    let solid = world
+        .revolve(
+            sheet,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            TAU,
+            name(Token::Body, n),
+            |_, _| Some(name(Token::Revolve, n)),
+        )
+        .expect("a torus");
+    world.remove_body(sheet);
+    solid
+}
+
+#[test]
+fn a_box_cuts_a_torus_across_its_tube_all_round() {
+    // The cut at y = c meets the tube in two circles about the axis, which wind around the torus: the first does not
+    // divide its face, the second does.
+    for c in [-0.2, 0.0, 0.5] {
+        let mut world = World::new();
+        let ring = torus(&mut world, 1);
+        let tool = block(&mut world, 2, Vec3::new(-5.0, -2.0, -5.0), Vec3::new(5.0, c, 5.0));
+        // Each slice across the axis at height y is an annulus of area 4π·R·√(r² − y²); below c that is 4π·R times
+        // the area of the circle of the tube below c.
+        let below = (c * sqrt(1.0 - c * c) + asin(c) + PI / 2.0) / 2.0;
+        let kept = 6.0 * PI * PI - 12.0 * PI * below;
+        let result = run(&mut world, ring, &[tool], BoolOp::Subtract, &[kept]);
+        crate::tests::assert_mesh_encloses(&world, result.bodies[0], kept);
+    }
 }

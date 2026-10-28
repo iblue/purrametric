@@ -469,6 +469,19 @@ impl<'w> LaneRef<'w> {
         &self.data().pcurve
     }
 
+    /// The lane as a planned one: its edge, direction and curve in the parameter plane, e.g. for a region of planned
+    /// loops that takes over loops of the face.
+    ///
+    /// # Cost
+    /// One clone of the curve in the parameter plane.
+    pub fn spec(self) -> LaneSpec {
+        LaneSpec {
+            edge: self.edge().id(),
+            direction: self.direction(),
+            pcurve: self.pcurve().clone(),
+        }
+    }
+
     /// The parameters of the curve at the start and the end in the direction of travel: (t0, t1) along the edge,
     /// (t1, t0) against it.
     pub fn range(self) -> (f64, f64) {

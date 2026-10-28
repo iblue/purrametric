@@ -12,7 +12,8 @@ use crate::source::FaceSource;
 /// The lanes of a face with their boxes.
 ///
 /// Invariant: `lanes`, the boxes of `plane` and those of `space` correspond by index; `range` holds every box of
-/// `plane`. Established by [`LaneIndex::new`]; the face does not change while the index is used.
+/// `plane`; `face_range` is the range of the face ([`FaceSource::uv_box`]). Established by [`LaneIndex::new`]; the
+/// face does not change while the index is used.
 ///
 /// # Cost
 /// Two boxes (48 bytes each) and a place per lane, plus the trees.
@@ -25,13 +26,17 @@ pub struct LaneIndex {
     space: BoxTree,
     /// The union of the boxes in the parameter plane.
     range: Box2,
+    /// The range of the face in the parameter plane, which reaches beyond its lanes where the face does (over a
+    /// period, to a pole).
+    face_range: Box2,
 }
 
 impl LaneIndex {
     /// The index over the lanes of `face`.
     ///
     /// # Cost
-    /// A box per lane in the parameter plane and one per edge in space, O(lanes · log lanes) for the trees.
+    /// A box per lane in the parameter plane and one per edge in space, O(lanes · log lanes) for the trees, and the
+    /// range of the face ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]).
     pub fn new(face: FaceRef<'_>) -> LaneIndex {
         LaneIndex::of(face)
     }
@@ -58,6 +63,7 @@ impl LaneIndex {
             plane: BoxTree::new(plane),
             space: BoxTree::new(space),
             range,
+            face_range: source.uv_box(),
         }
     }
 
@@ -92,6 +98,11 @@ impl LaneIndex {
     /// The union of the boxes of the lanes in the parameter plane.
     pub(crate) fn range(&self) -> Box2 {
         self.range
+    }
+
+    /// The range of the face in the parameter plane ([`FaceSource::uv_box`]), kept so that it is not computed again.
+    pub(crate) fn face_range(&self) -> Box2 {
+        self.face_range
     }
 
     /// The box `region` moved by `shift`.

@@ -44,6 +44,7 @@ use pm_geometry::{
     unroll,
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, Vec2, Vec3, same_parameter, sqrt};
+use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef, World};
 use pm_trace::Module;
@@ -307,6 +308,21 @@ struct Chain {
     winding: i32,
 }
 
+impl Chain {
+    /// Whether this chain, winding along the direction `d` of a strip, bounds the face from below across the strip
+    /// (see [`bounds_from_below`]).
+    fn bounds_from_below(&self, d: usize) -> bool {
+        bounds_from_below(d, self.winding)
+    }
+
+    /// Moves every point by `by`.
+    fn shift(&mut self, by: Vec2) {
+        for q in &mut self.points {
+            q.uv = q.uv + by;
+        }
+    }
+}
+
 /// A face in the parameter plane of its surface: its lanes sampled (step 1), the chains of its loops closed into
 /// polygons (step 2) and their triangulation (step 3) before the refinement. The mesh refines it; the mass properties
 /// integrate over its triangles and correct its sides on lanes to the curves of the lanes.
@@ -389,9 +405,8 @@ impl<'w> PlaneRegion<'w> {
     ///
     /// # Preconditions
     /// On a surface periodic in both directions the loops wind in at most one of them; a face without a bounding
-    /// loop lies on a surface bounded in its non-periodic directions; the loops of the face lie in one copy of the
-    /// parameter plane in the direction they do not wind in. Loops that still cross when sampled at half the minimum
-    /// size raise [`BugKind::Inconsistent`] with the face.
+    /// loop lies on a surface bounded in its non-periodic directions. Loops that still cross when sampled at half the
+    /// minimum size raise [`BugKind::Inconsistent`] with the face.
     ///
     /// # Cost
     /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
@@ -505,15 +520,9 @@ impl<'w> PlaneRegion<'w> {
             }
             loops.push(indices);
         }
-        // The windings of the loops along the chains as run here (reversed on a mirrored face), and the periodic
+        // The windings of the loops along the chains as run here (with the face on the left), and the periodic
         // direction of the strip.
-        let windings: Vec<(i32, i32)> = face
-            .loops()
-            .map(|lp| {
-                let (u, v) = lp.winding();
-                if mirrored { (-u, -v) } else { (u, v) }
-            })
-            .collect();
+        let windings: Vec<(i32, i32)> = face.loops().map(|lp| lp.uv_winding()).collect();
         let strip = windings
             .iter()
             .find(|w| **w != (0, 0))
@@ -616,9 +625,11 @@ impl<'w> PlaneRegion<'w> {
                 rotate_to_seam(c, sample, d, a, p);
             }
         }
-        place_closed_chains(&mut chains, periods, seam);
-        let (polygons, places) = polygons(face, &chains, seam);
-        let metric = Metric::of(surface, face.uv_box(), quality);
+        let layout = face.uv_layout();
+        let outer = face.outer_loop();
+        place_chains(&mut chains, &layout.shifts, outer, periods, seam);
+        let (polygons, places) = polygons(face, &chains, outer, seam);
+        let metric = Metric::of(surface, layout.range, quality);
         let (tri, uvs) = triangulate(&polygons, metric)?;
         Ok(PlaneRegion {
             face,
@@ -861,12 +872,24 @@ fn seam_position(preferred: f64, polylines: &[(Vec<Vec2>, bool)], d: usize, p: f
         .expect("a line across the strip crosses every winding loop once and no closed loop")
 }
 
-/// Moves every closed chain by a multiple of the period so that it lies in the copy of the parameter plane the
-/// polygons use: across a strip between its seams; otherwise per periodic direction beyond the lowest point of the
-/// outer loop, or, without one, beyond the line that cuts no loop. A loop of a face may come in any copy, because the
-/// region of a face on a periodic surface is periodic. In the direction across a strip on a surface periodic in both
-/// directions the loops stay where they are (see the preconditions of [`PlaneRegion::new`]).
-fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>), seam: Option<SeamLine>) {
+/// Moves the chains into the copy of the parameter plane the polygons use. First by the shifts of the layout of the
+/// face ([`OrientedFaceRef::uv_layout`], one per loop and chain), where the topology fixes the copy: across a strip
+/// above the chain that bounds the face from below, and the holes of a disc in the copy of its outer loop. Then where
+/// it leaves the copy open: along a strip the closed chains go between its seams (the winding ones begin on the seam
+/// already); without a strip and an outer loop (`outer`, the index of the loop the face lies inside), beyond the
+/// line that cuts no loop.
+fn place_chains(
+    chains: &mut [Chain],
+    shifts: &[Vec2],
+    outer: Option<usize>,
+    periods: (Option<f64>, Option<f64>),
+    seam: Option<SeamLine>,
+) {
+    for (c, &by) in chains.iter_mut().zip(shifts) {
+        if by != Vec2::ZERO {
+            c.shift(by);
+        }
+    }
     let lowest = |c: &Chain, d: usize| c.points.iter().fold(f64::INFINITY, |m, q| m.min(q.uv.component(d)));
     for d in 0..2 {
         let Some(p) = (if d == 0 { periods.0 } else { periods.1 }) else {
@@ -876,37 +899,25 @@ fn place_closed_chains(chains: &mut [Chain], periods: (Option<f64>, Option<f64>)
             Some((sd, a, _)) if sd == d => a,
             Some(_) => continue,
             None => {
-                let closed: Vec<&Chain> = chains.iter().filter(|c| c.winding == 0).collect();
-                let outer = closed.iter().find(|c| signed_area(c) > 0.0);
-                match (outer, closed.first()) {
-                    (Some(o), _) => lowest(o, d),
-                    (None, Some(first)) => {
-                        let polylines: Vec<(Vec<Vec2>, bool)> = closed
-                            .iter()
-                            .map(|c| (c.points.iter().map(|q| q.uv).collect(), false))
-                            .collect();
-                        seam_position(lowest(first, d), &polylines, d, p)
-                    }
-                    (None, None) => continue,
+                if outer.is_some() {
+                    continue;
                 }
+                let closed: Vec<&Chain> = chains.iter().filter(|c| c.winding == 0).collect();
+                let Some(first) = closed.first() else {
+                    continue;
+                };
+                let polylines: Vec<(Vec<Vec2>, bool)> = closed
+                    .iter()
+                    .map(|c| (c.points.iter().map(|q| q.uv).collect(), false))
+                    .collect();
+                seam_position(lowest(first, d), &polylines, d, p)
             }
         };
         for c in chains.iter_mut().filter(|c| c.winding == 0) {
             let k = periods_from(lowest(c, d), reference, p);
-            if k != 0.0 {
-                for q in &mut c.points {
-                    q.uv = q.uv.with_component(d, q.uv.component(d) + k * p);
-                }
-            }
+            c.shift(Vec2::ZERO.with_component(d, k * p));
         }
     }
-}
-
-/// The signed area of the polygon of a closed chain (its last point is its first): positive if it runs
-/// counterclockwise, the outer loop of a face.
-fn signed_area(c: &Chain) -> f64 {
-    let n = c.points.len() - 1;
-    Vec2::signed_area(c.points[..n].iter().map(|q| q.uv))
 }
 
 /// Makes sure that a point of the winding loop lies on the seam a (modulo the period): if none does, the parameter
@@ -1119,18 +1130,22 @@ fn rotate_to_seam(c: &mut Chain, on_seam: (usize, usize), d: usize, a: f64, p: f
     }
 }
 
-/// The polygons of the face and, per chain and chain index, the polygon and the position of the point.
-fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec<Polygon>, Vec<Vec<(usize, usize)>>) {
+/// The polygons of the face and, per chain and chain index, the polygon and the position of the point. `outer` is the
+/// index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]); without one the face reaches over
+/// the domain around its holes.
+fn polygons(
+    face: FaceRef<'_>,
+    chains: &[Chain],
+    outer: Option<usize>,
+    seam: Option<SeamLine>,
+) -> (Vec<Polygon>, Vec<Vec<(usize, usize)>>) {
     let mut polygons: Vec<Polygon> = Vec::new();
     let mut places: Vec<Vec<(usize, usize)>> = chains.iter().map(|c| vec![(0, 0); c.points.len()]).collect();
-    let mut outer = false;
     let mut holes = pm_numerics::Box2::empty();
     for (k, c) in chains.iter().enumerate().filter(|(_, c)| c.winding == 0) {
         let n = c.points.len() - 1;
         let pts: Vec<Vec2> = c.points[..n].iter().map(|q| q.uv).collect();
-        if signed_area(c) > 0.0 {
-            outer = true;
-        } else {
+        if outer != Some(k) {
             holes = holes.union(&pm_numerics::Box2::from_points(pts.iter().copied()));
         }
         let polygon = polygons.len();
@@ -1147,8 +1162,6 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
     if let Some((d, _, p)) = seam {
         let o = 1 - d;
         let (lo, hi) = (domain.min.component(o), domain.max.component(o));
-        // A chain bounds the face on the side of larger o if it runs +u (face left of +u is +v), or −v.
-        let high_side = |c: &Chain| (c.winding > 0) == (d == 0);
         let mut strips: Vec<usize> = (0..chains.len()).filter(|&k| chains[k].winding != 0).collect();
         strips.sort_by(|&x, &y| {
             chains[x].points[0]
@@ -1159,7 +1172,7 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
         let mut pending: Option<Option<usize>> = None;
         let mut bands: Vec<(Option<usize>, Option<usize>)> = Vec::new();
         for &k in &strips {
-            if high_side(&chains[k]) {
+            if chains[k].bounds_from_below(d) {
                 if pending.is_some() {
                     invalid_face(face, "its strips nest".to_string());
                 }
@@ -1232,7 +1245,7 @@ fn polygons(face: FaceRef<'_>, chains: &[Chain], seam: Option<SeamLine>) -> (Vec
                 splittable,
             });
         }
-    } else if !outer {
+    } else if outer.is_none() {
         let (pu, pv) = surface.periods();
         let range = |lo: f64, hi: f64, p: Option<f64>, hole_lo: f64, hole_hi: f64| match p {
             Some(p) if hole_lo <= hole_hi => {

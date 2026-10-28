@@ -362,16 +362,13 @@ fn a_planned_lane_has_the_vertices_of_the_created_one_and_runs_backwards_on_the_
     let body = cube(&mut world, 1);
     let face = world.body(body).faces().next().expect("faces");
     let spec = LoopSpec {
-        lanes: face
-            .lanes()
-            .map(|lane| LaneSpec {
-                edge: lane.edge().id(),
-                direction: lane.direction(),
-                pcurve: lane.pcurve().clone(),
-            })
-            .collect(),
+        lanes: face.lanes().map(|lane| lane.spec()).collect(),
     };
     for (lane, planned) in face.lanes().zip(&spec.lanes) {
+        assert_eq!(
+            (planned.edge, planned.direction, &planned.pcurve),
+            (lane.edge().id(), lane.direction(), lane.pcurve())
+        );
         assert_eq!(planned.start_vertex(&world), lane.start_vertex().map(|v| v.id()));
         assert_eq!(planned.end_vertex(&world), lane.end_vertex().map(|v| v.id()));
         let back = planned.reversed();

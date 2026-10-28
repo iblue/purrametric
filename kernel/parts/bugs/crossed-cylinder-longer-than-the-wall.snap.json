@@ -91,14 +91,14 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 13766,
+        "CurveEvaluations": 13934,
         "LeafCopies": 5,
         "NewtonSolves": 1127,
         "NewtonSteps": 1462,
         "NotConverged": 77,
-        "Projections": 2958,
+        "Projections": 2962,
         "QuadratureIntervals": 221,
-        "RootSteps": 2224,
+        "RootSteps": 2146,
         "SurfaceEvaluations": 16368
       }
     }

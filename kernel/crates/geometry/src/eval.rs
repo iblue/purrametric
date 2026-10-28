@@ -4,7 +4,7 @@
 //! The traits unify the methods that concern a single object. The box of an object is called `bounding_box`, because
 //! `box` is a reserved word of the language.
 
-use pm_numerics::{Box2, Box3, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Quadrature, SolveError, Transform, Vec2, Vec3};
 
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
@@ -101,7 +101,8 @@ pub trait SurfaceEval {
     /// The largest, not a mean, where the values vary (a cone, a sphere, a torus, a NURBS surface): where the surface
     /// narrows, e.g. towards a pole, a mean would make that direction shorter than it is over most of the region, and a
     /// triangle with a corner on the pole would reach far along it and face against the surface. A point where the
-    /// surface has no normal (a pole) gives no curvature.
+    /// surface has no normal (a pole: a parameter line through it shorter than the linear resolution over the region)
+    /// gives no curvature.
     ///
     /// # Preconditions
     /// `region` is bounded and lies in the domain; the surface is regular at one of the points of the grid at least
@@ -119,15 +120,18 @@ pub trait SurfaceEval {
                 let u = at(region.min.x, region.max.x, i);
                 let v = at(region.min.y, region.max.y, j);
                 let d = self.derivatives(u, v, 2);
-                lengths = Vec2::new(lengths.x.max(d.at(1, 0).length()), lengths.y.max(d.at(0, 1).length()));
+                let (su, sv) = (d.at(1, 0).length(), d.at(0, 1).length());
+                lengths = Vec2::new(lengths.x.max(su), lengths.y.max(sv));
+                // A pole: a parameter line through the point contracts to it within the linear resolution over the
+                // region. E or G is zero there only up to rounding, and L / E of a pole whose surface meets the axis
+                // at an angle (an apple, a cone) is rounding over rounding, unbounded.
+                let width = region.max - region.min;
+                if su * width.x <= LINEAR_RESOLUTION || sv * width.y <= LINEAR_RESOLUTION {
+                    continue;
+                }
                 if let Some(forms) = d.fundamental_forms() {
-                    // A line that contracts to a point there (E or G zero) has no curvature to give.
-                    if forms.e > 0.0 {
-                        curvatures.x = curvatures.x.max(forms.l.abs() / forms.e);
-                    }
-                    if forms.g > 0.0 {
-                        curvatures.y = curvatures.y.max(forms.n.abs() / forms.g);
-                    }
+                    curvatures.x = curvatures.x.max(forms.l.abs() / forms.e);
+                    curvatures.y = curvatures.y.max(forms.n.abs() / forms.g);
                 }
             }
         }
@@ -433,6 +437,31 @@ mod tests {
             (curvatures.x - 0.5).abs() < 1e-12 && (curvatures.y - 0.5).abs() < 1e-12,
             "{curvatures:?}"
         );
+    }
+
+    #[test]
+    fn a_pole_gives_no_curvature_to_the_parameter_scales() {
+        // An apple (R < r) over its whole arc: the grid takes v = −v_a, 0 and v_a, the first and the last on the
+        // poles, where the surface meets the axis at an angle and L / E is rounding over rounding. Only v = 0 counts:
+        // the outer equator, a circle of radius R + r, and the circle of the tube of radius r.
+        let (major, minor) = (19.0, 131.0);
+        let apple = Torus::new(frame(), major, minor);
+        let end = apple.spindle_end();
+        let region = Box2::new(Vec2::new(0.0, -end), Vec2::new(TAU, end));
+        let ParameterScales { lengths, curvatures } = Surface::Torus(apple).parameter_scales(region);
+        assert!(
+            (lengths.x - (major + minor)).abs() < 1e-12 && (lengths.y - minor).abs() < 1e-12,
+            "{lengths:?}"
+        );
+        assert!(
+            (curvatures.x - 1.0 / (major + minor)).abs() < 1e-15 && (curvatures.y - 1.0 / minor).abs() < 1e-15,
+            "{curvatures:?}"
+        );
+        // The same over the inner half of the arc, whose grid keeps away from the poles: the special case of the pole
+        // against the general one. At v = ±v_a / 2 the circles about the axis bend less than the outer equator.
+        let inner = Box2::new(Vec2::new(0.0, -end / 2.0), Vec2::new(TAU, end / 2.0));
+        let general = Surface::Torus(apple).parameter_scales(inner);
+        assert!((general.curvatures - curvatures).length() < 1e-15, "{general:?}");
     }
 
     #[test]

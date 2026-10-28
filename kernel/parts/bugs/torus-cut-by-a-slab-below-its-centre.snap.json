@@ -1,0 +1,107 @@
+{
+  "test": "bugs/torus-cut-by-a-slab-below-its-centre",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "640a220e04bf4bed",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 32025.717793567947,
+      "area": 26202.135476696152,
+      "centroid": [
+        -3.1627565150182946e-13,
+        3.5966552994984996e-8,
+        -25.871753903950417
+      ],
+      "min": [
+        -86.8879679937105,
+        -86.88362813339812,
+        -28.08306034526952
+      ],
+      "max": [
+        86.8901494022424,
+        86.8879723636007,
+        -24.383160517064407
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 3 / Line 3))›"
+      ]
+    },
+    {
+      "name": "Revolve 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / Line 1), Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 3 / Line 1))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 578826.8032401586,
+      "area": 66701.31462211593,
+      "centroid": [
+        4.000825445441088e-16,
+        -4.4815443189168136e-12,
+        12.069906030700825
+      ],
+      "min": [
+        -101.15955071721582,
+        -101.15955071721582,
+        1.7342379366811702e-9
+      ],
+      "max": [
+        101.15955071721582,
+        101.15955071721582,
+        28.424748228919075
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 3 / Line 1))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 11
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 33410,
+        "LeafCopies": 4,
+        "NewtonSolves": 1847,
+        "NewtonSteps": 3151,
+        "NotConverged": 296,
+        "Projections": 6039,
+        "QuadratureIntervals": 250,
+        "RootSteps": 4465,
+        "SurfaceEvaluations": 27701
+      }
+    }
+  ]
+}

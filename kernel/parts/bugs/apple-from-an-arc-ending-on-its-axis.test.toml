@@ -1,0 +1,18 @@
+description = "Bug report 2026-10-28-003744: an arc about the origin of radius 131.09 on Right, from a point on the vertical line x = 19.165 round the far side back to it, turned a full turn about that line: an apple (a spindle torus, R = 19.165 < r = 131.09) with its poles where the arc meets the axis. The model was right, but its mesh did not converge and showed folded triangles: at a pole the curvature of the circles about the axis was taken as rounding over rounding, which stretched the metric of the mesh by 10¹⁵."
+
+# Checked by hand: the apple is the arc v ∈ [−v_a, v_a] of the tube, cos v_a = −R/r (v_a = 1.7175), turned about the
+# axis. Its volume π·∫ρ² dz with ρ = R + r·cos v and z = r·sin v is
+# π·r·(2R²·sin v_a + 2R·r·(v_a + sin v_a·cos v_a) + 2r²·(sin v_a − sin³ v_a / 3)) = 12 988 398.815, its area
+# 2π·r·∫ρ dv = 2π·r·(2R·v_a + 2r·sin v_a) = 267 847.681; its centroid lies on the axis, at y = 19.165. One face without
+# edges or vertices, genus 0.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 0
+volume = 12988398.815189084
+area = 267847.6806895435
+centroid = [0.000000000000008303934366505012, 19.165241481231735, 0.000000000030360094626548454]

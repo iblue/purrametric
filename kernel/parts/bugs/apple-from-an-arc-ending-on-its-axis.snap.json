@@ -1,0 +1,54 @@
+{
+  "test": "bugs/apple-from-an-arc-ending-on-its-axis",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "0dd21badef9d268f",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 0,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 12988398.815189084,
+      "area": 267847.6806895435,
+      "centroid": [
+        -2.075983591626253e-15,
+        19.165241481231735,
+        3.036320860193589e-11
+      ],
+      "min": [
+        -150.2540326262739,
+        -131.0887911452498,
+        -131.0887911452498
+      ],
+      "max": [
+        150.2540326262739,
+        169.41927410771325,
+        131.0887911453105
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 20,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 37,
+        "Projections": 2
+      }
+    }
+  ]
+}

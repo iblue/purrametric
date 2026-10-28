@@ -1,0 +1,30 @@
+description = "Bug report 2026-10-28-001858: the torus of bugs/torus-cut-below-its-equator (R = 72.906, r = 28.254, centre 0.171 above Top), and a box from Top down to z = −24.383, wider than the torus and 999 deep symmetric about Right, removed. The slab cuts the tube in four circles and leaves a ring above Top and a thin ring at the bottom; the face of the torus above Top is a band across v = 2π, whose range was the union of the boxes of its loops, the complement of the band, so that no inner point was found in it."
+
+# Checked by hand: the ring above Top is that of bugs/torus-cut-in-half-below-its-centre (578 826.80, 66 701.31,
+# centroid 12.0699 above Top). The thin ring is the segment of the circle of the tube below a chord d = 24.554 below
+# its centre, r²·acos(d/r) − d·√(r² − d²), turned about the axis: 2π·R times it gives 32 025.718; its area is the band
+# 2π·R·r·2·acos(d/r) of the tube plus the annulus 4π·R·√(r² − d²) at the bottom of the slab, 26 202.135; its centroid
+# lies (2/3)·(r² − d²)^1.5 / segment below the centre of the tube, at −25.8718. Two faces and two circles each, both
+# still rings (genus 1).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 32025.717793567947
+area = 26202.135476696152
+centroid = [-0.00000000000031627565150182946, 0.000000035966552994984996, -25.871753903950417]
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / Line 1), Revolve 1 · Side(Sketch 1 / Circle 1) ‹Extrude 1: Piece, Around(Extrude 1 · Side(Sketch 3 / Line 1))›)›"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 578826.8032401586
+area = 66701.31462211593
+centroid = [0.0000000000000004000825445441088, -0.0000000000044815443189168136, 12.069906030700825]

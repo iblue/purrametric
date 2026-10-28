@@ -89,14 +89,14 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 56441,
+        "CurveEvaluations": 56597,
         "LeafCopies": 19,
         "NewtonSolves": 1414,
         "NewtonSteps": 1333,
         "NotConverged": 42,
         "Projections": 6251,
         "QuadratureIntervals": 24,
-        "RootSteps": 7181,
+        "RootSteps": 7109,
         "SurfaceEvaluations": 43617
       }
     }

@@ -149,12 +149,11 @@ pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, Int
         .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
 }
 
-/// The range of `face` in the parameter plane, from its index if it has one (the same union of the boxes of its lanes,
-/// without computing them again).
+/// The range of `face` in the parameter plane, from its index if it has one, without computing it again.
 fn uv_box(face: FaceRef<'_>, index: Option<&LaneIndex>) -> Box2 {
     match index {
-        Some(ix) if face.loops().next().is_some() => ix.range(),
-        _ => face.uv_box(),
+        Some(ix) => ix.face_range(),
+        None => face.uv_box(),
     }
 }
 

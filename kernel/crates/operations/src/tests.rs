@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+use pm_analysis::{MeshQuality, Tessellation};
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Plane};
 use pm_naming::{Name, Token};
@@ -110,6 +111,28 @@ fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
         SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
         _ => None,
     }
+}
+
+/// Tessellates the world and asserts that the mesh of every face of `body` meets the quality and that together they
+/// enclose `volume` within a percent: a face turned the wrong way would subtract its share twice. Single triangles are
+/// not checked for their orientation: at the apex of a cone the refinement leaves slivers smaller than the chord, some
+/// of whose chords turn over where the surface bends round the apex.
+pub(crate) fn assert_mesh_encloses(world: &World, body: BodyId, volume: f64) {
+    let tessellation = Tessellation::new(world, MeshQuality::new(0.002, 0.1));
+    let mut enclosed = 0.0;
+    for face in world.body(body).faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh per face");
+        assert!(!mesh.triangles.is_empty(), "{:?} has triangles", face.name());
+        assert!(mesh.complete, "{:?} meets the quality", face.name());
+        for t in mesh.triangles.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            enclosed += a.dot(b.cross(c)) / 6.0;
+        }
+    }
+    assert!(
+        (enclosed - volume).abs() < 0.01 * volume,
+        "the mesh encloses {enclosed}, the solid {volume}"
+    );
 }
 
 pub(crate) fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {

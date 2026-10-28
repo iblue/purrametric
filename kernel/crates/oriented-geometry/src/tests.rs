@@ -1,13 +1,13 @@
-//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, and of planned
-//! loops against created ones.
+//! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, of planned loops
+//! against created ones, and of the layout of faces on periodic surfaces.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval,
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Vec2, Vec3};
+use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
 use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
@@ -158,8 +158,12 @@ fn the_box_in_the_parameter_plane() {
 #[test]
 fn the_box_in_space_is_the_box_of_the_surface_over_the_box_in_the_parameter_plane() {
     let mut world = World::new();
-    for facing in [Facing::Outward, Facing::Inward] {
-        let (face, _) = mantle(&mut world, facing, Direction::Along);
+    // Each facing with the direction of the bottom rim that keeps the face between the rims.
+    for (facing, bottom) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ] {
+        let (face, _) = mantle(&mut world, facing, bottom);
         let b = world.face(face).space_box();
         assert_eq!(b, world.face(face).surface().bounding_box(world.face(face).uv_box()));
         // The mantle of radius 2 from z = 0 to 1, whichever way it faces.
@@ -240,4 +244,246 @@ fn a_lane_bends_towards_its_face_in_the_parameter_plane() {
     let face = disc(&mut world, Facing::Outward, Direction::Against);
     let lane = world.face(face).lanes().next().expect("the circle");
     assert!((lane.uv_curvature(0.5).expect("a tangent") + 1.0 / 3.0).abs() < EPS);
+}
+
+/// A face of one sheet on `surface` with `loops`, facing outward.
+fn sheet_face(world: &mut World, surface: Surface, loops: Vec<LoopSpec>) -> FaceId {
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Revolve, 1));
+    let shell = world.add_shell(body);
+    world.add_face(
+        shell,
+        surface,
+        Facing::Outward,
+        Name::numbered(None, Token::Revolve, 2),
+        None,
+        loops,
+    )
+}
+
+/// The loop of a rectangle [u0, u1] × [v0, v1] on `surface`, counterclockwise in (u, v) (the face inside) or
+/// clockwise (a hole). `at_v(v)` is the curve of the side at v, with u as its parameter; `at_u(u)` that of the side at
+/// u, with v as its parameter.
+fn rectangle(
+    world: &mut World,
+    surface: &Surface,
+    (u0, u1): (f64, f64),
+    (v0, v1): (f64, f64),
+    at_v: impl Fn(f64) -> Curve,
+    at_u: impl Fn(f64) -> Curve,
+    inside: bool,
+) -> LoopSpec {
+    let corner = |w: &mut World, u: f64, v: f64| w.add_vertex(surface.eval(u, v), None, None);
+    let (a, b, c, d) = (
+        corner(world, u0, v0),
+        corner(world, u1, v0),
+        corner(world, u1, v1),
+        corner(world, u0, v1),
+    );
+    let bottom = world.add_edge(at_v(v0), u0, u1, Some(a), Some(b), None, None);
+    let right = world.add_edge(at_u(u1), v0, v1, Some(b), Some(c), None, None);
+    let top = world.add_edge(at_v(v1), u0, u1, Some(d), Some(c), None, None);
+    let left = world.add_edge(at_u(u0), v0, v1, Some(a), Some(d), None, None);
+    let along_u = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let along_v = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = if inside {
+        vec![
+            lane(bottom, Direction::Along, along_u(v0)),
+            lane(right, Direction::Along, along_v(u1)),
+            lane(top, Direction::Against, along_u(v1)),
+            lane(left, Direction::Against, along_v(u0)),
+        ]
+    } else {
+        vec![
+            lane(left, Direction::Along, along_v(u0)),
+            lane(top, Direction::Along, along_u(v1)),
+            lane(right, Direction::Against, along_v(u1)),
+            lane(bottom, Direction::Against, along_u(v0)),
+        ]
+    };
+    LoopSpec { lanes }
+}
+
+/// The torus of major radius 3 and minor radius 1 about z, and the loop of the rectangle [π, 2π] × [π, 2π] on it.
+fn torus_rectangle(world: &mut World, inside: bool) -> (Surface, LoopSpec) {
+    let (major, minor) = (3.0, 1.0);
+    let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
+    // The circle about the axis at v, and the circle of the tube at u, in the plane through the axis.
+    let at_v = |v: f64| Curve::Circle(Circle::new(frame(minor * sin(v)), major + minor * cos(v)));
+    let at_u = |u: f64| {
+        let radial = Vec3::new(cos(u), sin(u), 0.0);
+        let around = Frame::new(radial * major, radial.cross(Vec3::Z), radial).expect("not parallel");
+        Curve::Circle(Circle::new(around, minor))
+    };
+    let lp = rectangle(world, &torus, (PI, TAU), (PI, TAU), at_v, at_u, inside);
+    (torus, lp)
+}
+
+/// The place of the loop that surrounds the face by the sign of every area, without the shortcut of
+/// [`OrientedFaceRef::outer_loop`] for the last loop.
+fn outer_by_area(world: &World, face: FaceId) -> Option<usize> {
+    world.face(face).loops().position(|l| l.surrounds_face() == Some(true))
+}
+
+/// Whether `x` and `y` are the same modulo `p`, within [`EPS`].
+fn same_angle(x: f64, y: f64, p: f64) -> bool {
+    let d = (x - y).rem_euclid(p);
+    d < EPS || p - d < EPS
+}
+
+#[test]
+fn a_loop_surrounds_its_face_if_it_runs_counterclockwise_with_the_face_on_its_left() {
+    for (facing, direction, surrounds) in [
+        (Facing::Outward, Direction::Along, true),
+        (Facing::Inward, Direction::Against, true),
+        (Facing::Outward, Direction::Against, false),
+        (Facing::Inward, Direction::Along, false),
+    ] {
+        let mut world = World::new();
+        let face = disc(&mut world, facing, direction);
+        let lp = world.face(face).loops().next().expect("the circle");
+        assert_eq!(lp.surrounds_face(), Some(surrounds), "{facing:?} {direction:?}");
+    }
+    let mut world = World::new();
+    let (face, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    for lp in world.face(face).loops() {
+        assert_eq!(lp.surrounds_face(), None, "a rim winds and encloses nothing");
+        assert_eq!(lp.uv_winding(), lp.winding());
+    }
+    let mut world = World::new();
+    let (face, _) = mantle(&mut world, Facing::Inward, Direction::Against);
+    for lp in world.face(face).loops() {
+        assert_eq!(lp.uv_winding(), (-lp.winding().0, -lp.winding().1), "seen mirrored");
+    }
+}
+
+#[test]
+fn the_outer_loop_of_a_face_that_cannot_reach_beyond_its_loops_is_its_only_loop() {
+    // The shortcut against the general case: on the plane and on the mantle of a cylinder the single loop is the
+    // outer one without a test, and the sign of its area agrees.
+    let mut world = World::new();
+    let face = disc(&mut world, Facing::Outward, Direction::Along);
+    assert_eq!(world.face(face).outer_loop(), Some(0));
+    assert_eq!(outer_by_area(&world, face), Some(0));
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), 2.0));
+    let at_v = |v: f64| Curve::Circle(Circle::new(frame(v), 2.0));
+    let at_u = |u: f64| Curve::Line(Line::new(Vec3::new(2.0 * cos(u), 2.0 * sin(u), 0.0), Vec3::Z));
+    let lp = rectangle(&mut world, &cylinder, (FRAC_PI_2, PI), (0.0, 1.0), at_v, at_u, true);
+    let patch = sheet_face(&mut world, cylinder, vec![lp]);
+    assert_eq!(world.face(patch).outer_loop(), Some(0));
+    assert_eq!(outer_by_area(&world, patch), Some(0));
+    let b = world.face(patch).uv_box();
+    assert!(
+        same_angle(b.min.x, FRAC_PI_2, TAU) && (b.max.x - b.min.x - FRAC_PI_2).abs() < EPS,
+        "{b:?}"
+    );
+    assert!(b.min.y.abs() < EPS && (b.max.y - 1.0).abs() < EPS, "{b:?}");
+}
+
+#[test]
+fn a_patch_of_a_torus_lies_inside_its_loop() {
+    let mut world = World::new();
+    let (torus, lp) = torus_rectangle(&mut world, true);
+    let face = sheet_face(&mut world, torus, vec![lp]);
+    let f = world.face(face);
+    assert_eq!(f.outer_loop(), Some(0));
+    let layout = f.uv_layout();
+    assert_eq!(layout.shifts, vec![Vec2::ZERO]);
+    let b = layout.range;
+    assert_eq!(b, f.loops().next().expect("the loop").uv_box());
+    for d in 0..2 {
+        let (lo, hi) = (b.min.component(d), b.max.component(d));
+        assert!(same_angle(lo, PI, TAU) && (hi - lo - PI).abs() < EPS, "{b:?}");
+    }
+}
+
+#[test]
+fn a_torus_with_a_hole_covers_a_period_in_both_directions() {
+    let mut world = World::new();
+    let (torus, lp) = torus_rectangle(&mut world, false);
+    let face = sheet_face(&mut world, torus, vec![lp]);
+    let f = world.face(face);
+    assert_eq!(f.outer_loop(), None, "the face lies outside its loop");
+    assert_eq!(outer_by_area(&world, face), None);
+    let b = f.uv_box();
+    assert!(
+        (b.max.x - b.min.x - TAU).abs() < EPS && (b.max.y - b.min.y - TAU).abs() < EPS,
+        "{b:?}"
+    );
+    let hole = f.loops().next().expect("the loop").uv_box();
+    assert!(
+        b.min.x <= hole.min.x && b.min.y <= hole.min.y,
+        "the hole lies in the range: {hole:?} in {b:?}"
+    );
+    assert_eq!(f.space_box(), f.surface().bounding_box(b), "the whole torus");
+}
+
+#[test]
+fn a_band_around_a_torus_across_two_pi_reaches_from_its_lower_circle_over_the_period() {
+    // A band from v = 5.5 over v = 2π up to v = 0.8: its circles, each in [0, 2π), enclose the complement.
+    let (major, minor, low, high) = (3.0, 1.0, 5.5, 0.8);
+    let mut world = World::new();
+    let ring = |w: &mut World, v: f64, direction| {
+        let circle = Circle::new(frame(minor * sin(v)), major + minor * cos(v));
+        let edge = w.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None);
+        LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction,
+                pcurve: rim(v),
+            }],
+        }
+    };
+    let loops = vec![
+        ring(&mut world, low, Direction::Along),
+        ring(&mut world, high, Direction::Against),
+    ];
+    let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
+    let face = sheet_face(&mut world, torus, loops);
+    let f = world.face(face);
+    assert_eq!(f.outer_loop(), None, "a band has no outer loop");
+    let layout = f.uv_layout();
+    assert_eq!(
+        layout.shifts,
+        vec![Vec2::ZERO, Vec2::new(0.0, TAU)],
+        "the upper circle a period up"
+    );
+    let b = layout.range;
+    assert!(b.min.x.abs() < EPS && (b.max.x - TAU).abs() < EPS, "{b:?}");
+    assert!(
+        (b.min.y - low).abs() < EPS && (b.max.y - high - TAU).abs() < EPS,
+        "{b:?}"
+    );
+}
+
+#[test]
+fn a_cap_of_a_sphere_reaches_from_its_circle_to_the_pole() {
+    let (radius, v) = (1.0, 0.5);
+    for (direction, lo, hi) in [(Direction::Along, v, FRAC_PI_2), (Direction::Against, -FRAC_PI_2, v)] {
+        let mut world = World::new();
+        let circle = Circle::new(frame(radius * sin(v)), radius * cos(v));
+        let edge = world.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None);
+        let loops = vec![LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction,
+                pcurve: rim(v),
+            }],
+        }];
+        let sphere = Surface::Sphere(Sphere::new(frame(0.0), radius));
+        let face = sheet_face(&mut world, sphere, loops);
+        let b = world.face(face).uv_box();
+        assert!(
+            b.min.x.abs() < EPS && (b.max.x - TAU).abs() < EPS,
+            "{direction:?}: {b:?}"
+        );
+        assert!(
+            (b.min.y - lo).abs() < EPS && (b.max.y - hi).abs() < EPS,
+            "{direction:?}: {b:?}"
+        );
+    }
 }

@@ -88,14 +88,14 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 17837,
+        "CurveEvaluations": 17853,
         "LeafCopies": 28,
         "NewtonSolves": 1469,
         "NewtonSteps": 1650,
         "NotConverged": 43,
-        "Projections": 5476,
+        "Projections": 5480,
         "QuadratureIntervals": 152,
-        "RootSteps": 3938,
+        "RootSteps": 3930,
         "SurfaceEvaluations": 20063
       }
     },

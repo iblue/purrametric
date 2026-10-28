@@ -1,0 +1,79 @@
+{
+  "test": "bugs/torus-cut-by-a-box-across-its-hole",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "2d75ae2dcaa943ad",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 1,
+      "volume": 835587.8903685417,
+      "area": 75808.91072348686,
+      "centroid": [
+        3.4156277945327175e-10,
+        16.231626899576113,
+        4.700388196497428
+      ],
+      "min": [
+        -101.15955071721582,
+        -101.15955071721582,
+        -28.084973304581727
+      ],
+      "max": [
+        101.15955071721582,
+        101.15955071721582,
+        28.424748228919075
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Extrude 1 · Side(Sketch 3 / Line 2) ‹Extrude 1: Twin, Rank 1›",
+        "Extrude 1 · Side(Sketch 3 / Line 2) ‹Extrude 1: Twin, Rank 2›",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 11
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 6106,
+        "LeafCopies": 3,
+        "NewtonSolves": 1446,
+        "NewtonSteps": 1668,
+        "NotConverged": 16,
+        "Projections": 888,
+        "QuadratureIntervals": 1069,
+        "RootSteps": 748,
+        "SurfaceEvaluations": 14159
+      }
+    }
+  ]
+}
