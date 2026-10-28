@@ -36,16 +36,16 @@
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a region Onshape closes with the edges of the
-//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a piece of
-//! entities lying on each other, a face several regions match. A query that does not resolve otherwise makes the
-//! translation fail.
+//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a face several
+//! regions match. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
+//! query of another of them names nothing. A query that does not resolve otherwise makes the translation fail.
 //!
 //! Where Onshape's extrude does more than the kernel's, the translation builds what Onshape builds from features of
 //! the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are extruded one
 //! sketch after the other, a tool that adds to no part becomes a body of its own, and an extrude that removes nothing
 //! is suppressed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_features::prelude::*;
@@ -54,10 +54,10 @@ use pm_features::{
     FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, atan2, bridges, sin_cos};
 use pm_sketch::{
-    ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSegment,
+    ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
+    SketchEdit, SketchObject, SketchRef,
 };
 
 use crate::featurescript::{Call, Expr, read_program};
@@ -923,9 +923,6 @@ impl Builder<'_> {
     ///
     /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
     ///   on the side of the query.
-    /// - Entities lie on each other where the region is bounded: the kernel's region names one of them for the
-    ///   piece they share, Onshape derives the edge from one of them, and which one it takes follows, measured on
-    ///   the library, neither the first nor the last entity.
     /// - An entity bounds no region on a base plane: it lies inside a region, which Onshape's face has as an edge
     ///   on both its sides; the kernel's regions leave such bridges out.
     /// - Several regions match: Onshape's faces differ from the regions, e.g. where an entity added after the face
@@ -936,6 +933,14 @@ impl Builder<'_> {
     /// no face, as Onshape evaluates a query that was made for a face the sketch no longer has (e.g. both sides of a
     /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
     /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
+    ///
+    /// Decision for entities lying on each other where the region is bounded: the kernel's region names the piece
+    /// they share by one of them (the entity of the smallest name, see the arrangement of the sketch), and a query
+    /// of another of them names no face, as Onshape derives the edge of the shared piece from one entity only and
+    /// finds no edge derived from the other. Measured on the library: of the 28 parts such a query decides, 27
+    /// build right, the other wrong by an extrude elsewhere. Rejected: refusing these queries as unsupported, which
+    /// left all 28 unbuilt; and naming no face also for a query of the entity the region keeps, which builds none of
+    /// the 28 right.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
@@ -951,13 +956,15 @@ impl Builder<'_> {
         if self.on_face(id) && edges.iter().any(|e| !regions.iter().any(|r| sided(e, r))) {
             return Err(unsupported("a region closed by the face of the sketch"));
         }
+        // An entity on the side of a region whose loops do not run along it lies on another entity there, which
+        // the region names for the shared piece: the query names no face.
         let overlapped = edges.iter().any(|e| {
             regions
                 .iter()
                 .any(|r| sided(e, r) && !r.loops.iter().flat_map(|l| &l.segments).any(|s| s.entity == e.entity))
         });
         if overlapped {
-            return Err(unsupported("an imprint edge of entities lying on each other"));
+            return Ok(None);
         }
         if edges
             .iter()
@@ -969,64 +976,120 @@ impl Builder<'_> {
     }
 
     /// The regions `qSketchRegion` leaves out with its filter of inner loops: those in a hole of another region, and
-    /// those inside a closed curve (a circle or an ellipse) whose every edge lies between two regions, so that it lies
-    /// inside the area of the sketch, also where lines divide the area inside it.
+    /// those enclosed by closed chains of entities that lie inside the area of the sketch, also where other entities
+    /// divide the area inside them.
+    ///
+    /// A closed chain is a closed curve (a circle, an ellipse) or a cycle of lines and arcs joined at their ends; it
+    /// lies inside the area of the sketch if every edge its entities lie on lies between two regions, an entity lying
+    /// on another counting with the edges it shares ([`Region::entities_on`]). The regions not enclosed by such
+    /// chains are those reached from a region on the outer boundary of the sketch (one with an edge that has no region
+    /// on its other side) across edges on which no chain lies; the others are left out.
     ///
     /// Decision (only the regions in a hole of another region were left out): Onshape leaves out the regions inside
-    /// such a curve whether or not another curve divides them; measured on the library, a circle inside a rectangle
+    /// such a chain whether or not another entity divides them; measured on the library, a circle inside a rectangle
     /// and halved by a line across both, a circle inside a triangle crossed by a line from a corner, and two
     /// concentric circles on the diameter of a rectangle each built without the whole disc, which the regions in a
-    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it. Rejected:
-    /// leaving out every region the union of the others encloses, which would also leave out the lower half of the
-    /// ring between the two concentric circles, which Onshape keeps. Not covered: closed chains of lines and arcs as
-    /// such curves (a frame of two rectangles joined by two short lines, whose inner rectangle Onshape leaves out),
-    /// which need the cycles among the ends of the entities.
+    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it; and a
+    /// frame of two rectangles joined by two short lines, or four strips drawn as rectangles along the sides of a
+    /// rectangle, whose inner rectangle no hole holds. The chains are closed by the ends of the entities, not by their
+    /// intersections: a line through a circle closes no chain with it, and the regions on both its sides inside the
+    /// circle are enclosed by the circle alone. Measured on the library: of the 11 parts whose difference the
+    /// classification traced to chains of lines, 7 build right, and none of the 240 parts with this filter among
+    /// 500 changes. Rejected: leaving out every region the union of the others encloses, which also leaves out the
+    /// lower half of the ring between the two concentric circles, and the pieces between the circle of a gear and the
+    /// bases of its teeth, which Onshape keeps (2 of those 240 parts built wrong); and only closed curves as chains,
+    /// which keeps the inner rectangle of the frame.
     ///
     /// # Errors
     /// [`TranslationError::Query`] if `id` is no sketch.
     ///
     /// # Cost
-    /// O(s²) comparisons for the s segments of the loops of all regions, and the tests of [`Region::lies_in_hole_of`]
+    /// O(s log s) for the s segments of the loops of all regions, per edge the entities on it
+    /// ([`Region::entities_on`]), linear in the entities for the chains, and the tests of [`Region::lies_in_hole_of`]
     /// for every pair of regions; sketches of the library have at most a few hundred segments.
     fn inner_regions(&self, id: &str) -> Result<Vec<Name>, TranslationError> {
-        let regions = self.sketch_regions(id)?;
-        let name = self
-            .features
-            .get(id)
-            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?;
-        let sketch = &self
-            .state()
-            .sketch(name)
-            .ok_or_else(|| TranslationError::Query(format!("{id} is no sketch")))?
-            .sketch;
-        // The closed curves whose every edge, by its range, lies on the loops of two regions. A closed curve of the
-        // sketch runs counterclockwise: the area inside lies on its left.
-        let segments: Vec<&SketchSegment> = regions
-            .iter()
-            .flat_map(|r| r.loops.iter().flat_map(|l| &l.segments))
-            .collect();
-        let inner: Vec<&Name> = sketch
+        let entry = self.sketch_entry(id)?;
+        let (regions, sketch) = (&entry.regions, &entry.sketch);
+        let entity = |name: &Name| match sketch.object(name) {
+            Ok(SketchObject::Entity(id)) => id,
+            _ => panic!(
+                "{} bounds a region of the sketch but is no entity of it",
+                name.to_text()
+            ),
+        };
+        // Per edge of the plane graph of the sketch, by its entity and range, which are the same on both its sides:
+        // the regions it bounds and the entities lying on it.
+        let mut edges: BTreeMap<(EntityId, u64, u64), RegionEdge> = BTreeMap::new();
+        for (i, region) in regions.iter().enumerate() {
+            for s in region.loops.iter().flat_map(|l| &l.segments) {
+                edges
+                    .entry((entity(&s.entity), s.t0.to_bits(), s.t1.to_bits()))
+                    .or_insert_with(|| RegionEdge {
+                        regions: Vec::new(),
+                        on: region.entities_on(s, sketch).iter().map(entity).collect(),
+                    })
+                    .regions
+                    .push(i);
+            }
+        }
+        // The entities on an edge and with every edge they lie on between two regions.
+        let mut between: BTreeMap<EntityId, bool> = BTreeMap::new();
+        for edge in edges.values() {
+            for &e in &edge.on {
+                *between.entry(e).or_insert(true) &= edge.regions.len() == 2;
+            }
+        }
+        // The chains among them: closed curves, and lines and arcs that are no bridge of the graph of their ends. Ends
+        // within the linear resolution of each other are one node: the program's ends of a chain differ in the last
+        // bits where a pattern or a mirror drew it.
+        let inside: Vec<(EntityId, &Entity)> = sketch
             .entities()
-            .filter(|(_, e)| !e.construction)
-            .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Circle(_) | EntityGeometry::Ellipse(_)))
-            .map(|(_, e)| &e.name)
-            .filter(|&c| {
-                let on = |s: &&&SketchSegment| s.entity == *c;
-                segments.iter().filter(on).all(|s| {
-                    let same = |o: &&&SketchSegment| on(o) && o.t0 == s.t0 && o.t1 == s.t1;
-                    segments.iter().filter(same).count() == 2
-                })
+            .filter(|(e, _)| between.get(e) == Some(&true))
+            .collect();
+        let positions: Vec<Vec3> = inside
+            .iter()
+            .filter_map(|(_, e)| e.geometry.ends())
+            .flat_map(|(a, b)| [sketch.point(a).position, sketch.point(b).position])
+            .collect();
+        let mut nodes = DisjointSets::new(positions.len());
+        nodes.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
+        // The ends of the k-th entity with ends are the positions 2k and 2k + 1.
+        let mut with_ends = 0;
+        let mut ends: Vec<Option<(usize, usize)>> = Vec::with_capacity(inside.len());
+        for (_, e) in &inside {
+            ends.push(e.geometry.ends().map(|_| {
+                let at = 2 * with_ends;
+                with_ends += 1;
+                (nodes.find(at), nodes.find(at + 1))
+            }));
+        }
+        let chains: BTreeSet<EntityId> = inside
+            .iter()
+            .zip(bridges(positions.len(), &ends))
+            .filter(|(_, bridge)| !bridge)
+            .map(|(&(e, _), _)| e)
+            .collect();
+        // The regions reached from the outer boundary across the edges on which no chain lies.
+        let mut reached = DisjointSets::new(regions.len());
+        for edge in edges.values() {
+            if let [a, b] = edge.regions[..]
+                && !edge.on.iter().any(|e| chains.contains(e))
+            {
+                reached.union(a, b);
+            }
+        }
+        let outer: BTreeSet<usize> = edges
+            .values()
+            .filter_map(|edge| match edge.regions[..] {
+                [one] => Some(reached.find(one)),
+                _ => None,
             })
             .collect();
         Ok(regions
             .iter()
-            .filter(|r| {
-                regions.iter().any(|other| r.lies_in_hole_of(other))
-                    || r.bounds
-                        .iter()
-                        .any(|b| b.side == RegionSide::Left && inner.contains(&&b.entity))
-            })
-            .map(|r| r.name.clone())
+            .enumerate()
+            .filter(|&(i, r)| !outer.contains(&reached.find(i)) || regions.iter().any(|other| r.lies_in_hole_of(other)))
+            .map(|(_, r)| r.name.clone())
             .collect())
     }
 
@@ -1369,6 +1432,14 @@ impl Builder<'_> {
         }
         Ok(names)
     }
+}
+
+/// An edge of the plane graph of a sketch, as the loops of its regions run along it.
+struct RegionEdge {
+    /// The indices of the regions on its sides: one on the outer boundary of the sketch, two inside its area.
+    regions: Vec<usize>,
+    /// The entities lying on it, the one it comes from first ([`Region::entities_on`]).
+    on: Vec<EntityId>,
 }
 
 /// A piece of an entity that an imprint face query names as a boundary of its region.
@@ -2098,6 +2169,58 @@ mod tests {
         assert_volumes(&kept, &[200.0 + disk / 2.0]);
     }
 
+    /// A line of a program: its id, start and end.
+    type ProgramLine = (&'static str, (f64, f64), (f64, f64));
+
+    /// The lines `lines` as statements of a sketch.
+    fn lines(lines: &[ProgramLine]) -> String {
+        lines
+            .iter()
+            .map(|(id, (x0, y0), (x1, y1))| {
+                format!(
+                    "skLineSegment(sketch, \"{id}\", {{\"start\": v({x0:?}, {y0:?}) * mm, \"end\": v({x1:?}, {y1:?}) * \
+                     mm}});\n"
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_filter_of_inner_loops_leaves_out_a_chain_of_lines_inside_the_sketch() {
+        // The square from (5, 2) to (15, 8) inside the rectangle, its vertical sides split at y = 5 where the lines
+        // E8 and E9 join them to the sides of the rectangle: the square touches both halves of the frame, so it lies
+        // in no hole, but its sides close a chain inside the area of the sketch.
+        let square = [
+            ("E5", (15.0, 2.0), (15.0, 5.0)),
+            ("E6", (15.0, 5.0), (15.0, 8.0)),
+            ("E7", (15.0, 8.0), (5.0, 8.0)),
+            ("E10", (5.0, 8.0), (5.0, 5.0)),
+            ("E11", (5.0, 5.0), (5.0, 2.0)),
+            ("E8", (0.0, 5.0), (5.0, 5.0)),
+            ("E9", (15.0, 5.0), (20.0, 5.0)),
+        ];
+        let bottom = ("E4", (5.0, 2.0), (15.0, 2.0));
+        let outer = "qUnion([qSketchRegion(id + \"F0\", true)])";
+        let frame = rectangle(&lines(&[&[bottom], &square[..]].concat()));
+        let filtered = translate(&format!("{frame}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[140.0]);
+        // The bottom of the square lies on the longer line E12 drawn before it, which names the edge they share: the
+        // chain still closes, through the line lying on E12.
+        let longer = ("E12", (3.0, 2.0), (17.0, 2.0));
+        let covered = rectangle(&lines(&[&[longer, bottom], &square[..]].concat()));
+        let filtered = translate(&format!("{covered}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[140.0]);
+        // Lines across the rectangle surround the cell between them, but close no chain at their ends: it stays.
+        let grid = rectangle(&lines(&[
+            ("E4", (5.0, 0.0), (5.0, 10.0)),
+            ("E5", (15.0, 0.0), (15.0, 10.0)),
+            ("E6", (0.0, 2.0), (20.0, 2.0)),
+            ("E7", (0.0, 8.0), (20.0, 8.0)),
+        ]));
+        let kept = translate(&format!("{grid}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&kept, &[200.0]);
+    }
+
     #[test]
     fn an_imprint_face_is_the_region_on_the_side_of_its_entity() {
         let inside = translate(&format!(
@@ -2200,16 +2323,18 @@ mod tests {
     }
 
     #[test]
-    fn an_imprint_edge_of_entities_lying_on_each_other_is_unsupported() {
-        // E4 lies on the first half of E0; the region names E0 for that piece.
+    fn an_imprint_edge_of_an_entity_lying_on_the_one_the_region_keeps_names_nothing() {
+        // E4 lies on the first half of E0; the region names E0 for that piece, so a query of E4 names nothing and a
+        // query of E0 the rectangle.
         let on = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});");
-        let translation = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
-        assert_eq!(
-            translation.err(),
-            Some(TranslationError::Unsupported(
-                "an imprint edge of entities lying on each other".to_string()
-            ))
-        );
+        let kept = translate(&format!("{on}\n{}", extrude("F1", &imprint("E0", 1.0), 2.0))).expect("ok");
+        assert_volumes(&kept, &[400.0]);
+        let both = union(&[imprint_face("E4", 1.0, ""), imprint_face("E0", 1.0, "")]);
+        let with_other = translate(&format!("{on}\n{}", extrude("F1", &both, 2.0))).expect("ok");
+        assert_volumes(&with_other, &[400.0]);
+        // Alone, the query of E4 leaves the extrude without a region.
+        let only = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        assert!(matches!(only.err(), Some(TranslationError::Query(_))));
     }
 
     #[test]

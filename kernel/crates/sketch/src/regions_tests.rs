@@ -507,3 +507,33 @@ fn an_arc_and_its_chord_are_one_edge_below_the_resolution_apart() {
         assert_eq!(regions.len(), usize::from(lens), "chord {chord}");
     }
 }
+
+#[test]
+fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
+    // The rectangle 10 × 5 and the line from (2, 0) to (5, 0) on its bottom side, which names the edges.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.extend(line_edits(12, 2.0, 0.0, 5.0, 0.0));
+    let (s, c) = build(&edits);
+    let (bottom, on) = (&c[4][0], &c[14][0]);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    let region = &regions[0];
+    let along: Vec<(f64, Vec<Name>)> = region.loops[0]
+        .segments
+        .iter()
+        .filter(|seg| seg.entity == *bottom)
+        .map(|seg| (seg.t1 - seg.t0, region.entities_on(seg, &s)))
+        .collect();
+    assert_eq!(along.len(), 3, "the bottom side in three pieces");
+    for (length, entities) in along {
+        if (length - 3.0).abs() < 1e-9 {
+            assert_eq!(entities, vec![bottom.clone(), on.clone()]);
+        } else {
+            assert_eq!(entities, vec![bottom.clone()]);
+        }
+    }
+    // The other sides carry no other entity.
+    for seg in region.loops[0].segments.iter().filter(|seg| seg.entity != *bottom) {
+        assert_eq!(region.entities_on(seg, &s), vec![seg.entity.clone()]);
+    }
+}

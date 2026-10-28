@@ -20,7 +20,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
 use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3, bridges};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
@@ -539,61 +539,13 @@ fn unite_parallel(curves: &[ArrangedCurve], edges: &[Edge], sets: &mut DisjointS
     }
 }
 
-/// Step 5: the edges without the bridges (Tarjan's algorithm, iteratively). Loops of a single edge and edges
-/// without nodes are never bridges; parallel edges between the same nodes are distinguished by the edge.
+/// Step 5: the edges without the bridges ([`bridges`]). Loops of a single edge and edges without nodes are never
+/// bridges; parallel edges between the same nodes are distinguished by the edge.
 fn without_bridges(edges: Vec<Edge>, nodes: usize) -> Vec<Edge> {
-    let mut adjacent: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nodes];
-    for (i, e) in edges.iter().enumerate() {
-        if let (Some(a), Some(b)) = (e.from, e.to) {
-            adjacent[a].push((i, b));
-            if a != b {
-                adjacent[b].push((i, a));
-            }
-        }
-    }
-    let unvisited = usize::MAX;
-    let mut discovered = vec![unvisited; nodes];
-    let mut low = vec![0; nodes];
-    let mut bridge = vec![false; edges.len()];
-    let mut time = 0;
-    for root in 0..nodes {
-        if discovered[root] != unvisited {
-            continue;
-        }
-        discovered[root] = time;
-        low[root] = time;
-        time += 1;
-        let mut stack: Vec<(usize, Option<usize>, usize)> = vec![(root, None, 0)];
-        while let Some(top) = stack.last_mut() {
-            let (v, parent_edge, next) = *top;
-            if next < adjacent[v].len() {
-                top.2 += 1;
-                let (e, w) = adjacent[v][next];
-                if Some(e) == parent_edge {
-                    continue;
-                }
-                if discovered[w] == unvisited {
-                    discovered[w] = time;
-                    low[w] = time;
-                    time += 1;
-                    stack.push((w, Some(e), 0));
-                } else {
-                    low[v] = low[v].min(discovered[w]);
-                }
-            } else {
-                stack.pop();
-                if let (Some(e), Some(&(u, _, _))) = (parent_edge, stack.last()) {
-                    low[u] = low[u].min(low[v]);
-                    if low[v] > discovered[u] {
-                        bridge[e] = true;
-                    }
-                }
-            }
-        }
-    }
+    let ends: Vec<Option<(usize, usize)>> = edges.iter().map(|e| e.from.zip(e.to)).collect();
     edges
         .into_iter()
-        .zip(bridge)
+        .zip(bridges(nodes, &ends))
         .filter(|(_, b)| !b)
         .map(|(e, _)| e)
         .collect()

@@ -43,13 +43,14 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Polygon, Triangulation};
+use pm_geometric_algorithms::{DistanceCheck, Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
 use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::error::SketchError;
 use crate::graph::Arrangement;
+use crate::id::SketchObject;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
 use crate::sketch::Sketch;
@@ -166,6 +167,56 @@ impl Region {
             "every point of a contour up to depth {CONTAINMENT_PROBE_DEPTH} lies on the contour of the other region or \
              gives a degenerate ray towards it"
         )
+    }
+
+    /// The entities that lie on `segment`, a segment of a loop of this region: the entity it comes from, then those
+    /// that step 4 joined into its edge because they lie on it within the linear resolution (e.g. a line drawn twice,
+    /// or the side of a rectangle on the side of another), in the order of the bounds. Every entity of an edge bounds
+    /// the regions on its sides (step 11), so the candidates are the bounds of this region; each is measured by the
+    /// largest distance of the segment from the range of its curve, the measurement of step 4.
+    ///
+    /// # Preconditions
+    /// `segment` is a segment of a loop of this region, and this region one of the regions of `sketch`.
+    ///
+    /// # Cost
+    /// Per other entity among the bounds whose box meets that of the segment its curve and a measurement of the
+    /// largest distance ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
+    pub fn entities_on(&self, segment: &SketchSegment, sketch: &Sketch) -> Vec<Name> {
+        let reach = segment.bounding_box().expanded(LINEAR_RESOLUTION);
+        let mut on = vec![segment.entity.clone()];
+        // The bounds are sorted by entity: an entity bounding on both sides comes twice in a row.
+        for bounds in self.bounds.chunk_by(|a, b| a.entity == b.entity) {
+            let entity = &bounds[0].entity;
+            if *entity == segment.entity {
+                continue;
+            }
+            let Ok(SketchObject::Entity(id)) = sketch.object(entity) else {
+                panic!(
+                    "the bound {} of a region of the sketch is no entity of it",
+                    entity.to_text()
+                );
+            };
+            let curve = sketch
+                .entity_curve(id)
+                .ok()
+                .flatten()
+                .expect("an entity that bounds a region has a curve: the regions fail for a degenerate one");
+            if !curve.curve.bounding_box(curve.t0, curve.t1).intersects(&reach) {
+                continue;
+            }
+            let distance = segment.curve.max_distance_to_piece(
+                &curve.curve,
+                segment.t0,
+                segment.t1,
+                curve.t0,
+                curve.t1,
+                LINEAR_RESOLUTION,
+            );
+            if matches!(distance, DistanceCheck::Within(_)) {
+                on.push(entity.clone());
+            }
+        }
+        on
     }
 }
 
