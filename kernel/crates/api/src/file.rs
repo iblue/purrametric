@@ -30,8 +30,8 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FilletFeature, FilletSet, Part, RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, SweepFeature,
-    ToolOperation,
+    FilletFeature, FilletSet, Part, PlaneChoice, PlaneDefinition, PlaneFeature, RevolveExtent, RevolveFeature,
+    SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -195,7 +195,7 @@ enum FeatureFile {
         /// version of the format, which would refuse those files for a setting that has a natural default.
         #[serde(default)]
         hidden: bool,
-        placement: PlacementFile,
+        placement: PlaneChoiceFile,
         flip: bool,
         sketch: SketchFile,
     },
@@ -233,6 +233,13 @@ enum FeatureFile {
         suppressed: bool,
         sets: Vec<FilletSetFile>,
         propagate: bool,
+    },
+    Plane {
+        name: NameIndex,
+        suppressed: bool,
+        hidden: bool,
+        definition: PlaneDefinitionFile,
+        flip: bool,
     },
 }
 
@@ -285,9 +292,10 @@ enum KindFile {
     SketchEntity,
     SketchPoint,
     Region,
+    Plane,
 }
 
-/// Where a sketch lies.
+/// The plane a sketch lies on or a construction plane is offset from.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -295,9 +303,36 @@ enum KindFile {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum PlacementFile {
-    Base { plane: PlaneFile },
-    OnFace { face: ReferenceFile },
+enum PlaneChoiceFile {
+    Base {
+        plane: PlaneFile,
+    },
+    On {
+        reference: ReferenceFile,
+    },
+    /// Read only: a planar face as files wrote it before a sketch could lie on a construction plane. Read as `On`
+    /// with the reference to the face; never written. Rejected: a new version of the format, which would refuse those
+    /// files although their content is a special case of the new one.
+    #[serde(skip_serializing)]
+    OnFace {
+        face: ReferenceFile,
+    },
+}
+
+/// How a construction plane is made.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PlaneDefinitionFile {
+    Offset {
+        base: PlaneChoiceFile,
+        distance: f64,
+        reverse: bool,
+    },
 }
 
 /// A base plane.
@@ -795,18 +830,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             hidden: f.is_hidden(),
-            placement: match f.placement() {
-                SketchPlacement::Base(plane) => PlacementFile::Base {
-                    plane: match plane {
-                        BasePlane::Top => PlaneFile::Top,
-                        BasePlane::Front => PlaneFile::Front,
-                        BasePlane::Right => PlaneFile::Right,
-                    },
-                },
-                SketchPlacement::OnFace(face) => PlacementFile::OnFace {
-                    face: reference(face, table),
-                },
-            },
+            placement: choice_file(f.placement(), table),
             flip: f.flip(),
             sketch: sketch_file(f.sketch(), table),
         },
@@ -887,6 +911,39 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .collect(),
             propagate: f.propagate(),
         },
+        Feature::Plane(f) => FeatureFile::Plane {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            hidden: f.is_hidden(),
+            definition: match f.definition() {
+                PlaneDefinition::Offset {
+                    base,
+                    distance,
+                    reverse,
+                } => PlaneDefinitionFile::Offset {
+                    base: choice_file(base, table),
+                    distance: *distance,
+                    reverse: *reverse,
+                },
+            },
+            flip: f.flip(),
+        },
+    }
+}
+
+/// The file form of the choice of a plane.
+fn choice_file(choice: &PlaneChoice, table: &mut NameWriter) -> PlaneChoiceFile {
+    match choice {
+        PlaneChoice::Base(plane) => PlaneChoiceFile::Base {
+            plane: match plane {
+                BasePlane::Top => PlaneFile::Top,
+                BasePlane::Front => PlaneFile::Front,
+                BasePlane::Right => PlaneFile::Right,
+            },
+        },
+        PlaneChoice::On(on) => PlaneChoiceFile::On {
+            reference: reference_file(on, table),
+        },
     }
 }
 
@@ -920,6 +977,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::SketchEntity => KindFile::SketchEntity,
         EntityKind::SketchPoint => KindFile::SketchPoint,
         EntityKind::Region => KindFile::Region,
+        EntityKind::Plane => KindFile::Plane,
     }
 }
 
@@ -1321,8 +1379,23 @@ impl NameReader<'_> {
             KindFile::SketchEntity => EntityKind::SketchEntity,
             KindFile::SketchPoint => EntityKind::SketchPoint,
             KindFile::Region => EntityKind::Region,
+            KindFile::Plane => EntityKind::Plane,
         };
         Ok(Reference::restore(kind, self.at(r.name)?))
+    }
+
+    /// The choice of a plane; the old form of a planar face as the reference to it.
+    fn choice(&self, choice: &PlaneChoiceFile) -> Result<PlaneChoice, Refusal> {
+        Ok(match choice {
+            PlaneChoiceFile::Base { plane } => PlaneChoice::Base(match plane {
+                PlaneFile::Top => BasePlane::Top,
+                PlaneFile::Front => BasePlane::Front,
+                PlaneFile::Right => BasePlane::Right,
+            }),
+            PlaneChoiceFile::On { reference } | PlaneChoiceFile::OnFace { face: reference } => {
+                PlaneChoice::On(self.reference(reference)?)
+            }
+        })
     }
 
     /// The result kind of a feature with tools.
@@ -1356,14 +1429,7 @@ impl NameReader<'_> {
                 ..
             } => {
                 let name = self.at(*name)?;
-                let placement = match placement {
-                    PlacementFile::Base { plane } => SketchPlacement::Base(match plane {
-                        PlaneFile::Top => BasePlane::Top,
-                        PlaneFile::Front => BasePlane::Front,
-                        PlaneFile::Right => BasePlane::Right,
-                    }),
-                    PlacementFile::OnFace { face } => SketchPlacement::OnFace(self.reference(face)?),
-                };
+                let placement = self.choice(placement)?;
                 let sketch = self.sketch(name.clone(), sketch)?;
                 let mut feature = SketchFeature::new(name, placement, *flip, sketch);
                 feature.set_hidden(*hidden);
@@ -1471,13 +1537,36 @@ impl NameReader<'_> {
                     .collect::<Result<_, Refusal>>()?;
                 Feature::Fillet(FilletFeature::new(self.at(*name)?, sets, *propagate))
             }
+            FeatureFile::Plane {
+                name,
+                hidden,
+                definition,
+                flip,
+                ..
+            } => {
+                let definition = match definition {
+                    PlaneDefinitionFile::Offset {
+                        base,
+                        distance,
+                        reverse,
+                    } => PlaneDefinition::Offset {
+                        base: self.choice(base)?,
+                        distance: *distance,
+                        reverse: *reverse,
+                    },
+                };
+                let mut feature = PlaneFeature::new(self.at(*name)?, definition, *flip);
+                feature.set_hidden(*hidden);
+                Feature::Plane(feature)
+            }
         };
         let (FeatureFile::Sketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
         | FeatureFile::Revolve { suppressed, .. }
         | FeatureFile::Sweep { suppressed, .. }
         | FeatureFile::Boolean { suppressed, .. }
-        | FeatureFile::Fillet { suppressed, .. }) = feature;
+        | FeatureFile::Fillet { suppressed, .. }
+        | FeatureFile::Plane { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)
     }

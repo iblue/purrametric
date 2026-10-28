@@ -32,8 +32,11 @@ export interface ArrowHeadShape {
   readonly halfWidth: number;
 }
 
-/** The kinds of named objects of the model the viewer can pick. */
-export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve';
+/**
+ * The kinds of named objects of the model the viewer can pick. A construction plane (`plane`) is named by its plane
+ * feature.
+ */
+export type ModelPickKind = 'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'plane';
 
 /** The kinds of objects the viewer can pick: objects of the model, the base planes, and the shapes of debug values. */
 export type PickKind = ModelPickKind | 'basePlane' | 'debug';
@@ -157,8 +160,16 @@ export interface Viewer {
    * seen in the sketch's plane.
    */
   project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null;
-  /** Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. */
+  /**
+   * Shows the base planes (drawn translucent and pickable as 'basePlane'), or hides them with an empty list. The
+   * construction planes of the model views are drawn alike, of the same size, and pickable as 'plane'.
+   */
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void;
+  /**
+   * Shows or hides the construction planes of the active view, e.g. hidden while a sketch is edited, as the base
+   * planes are then: a plane in the plane of the sketch would lie over it. Shown until hidden.
+   */
+  setConstructionPlanesShown(shown: boolean): void;
   /**
    * Shows debug values (values of the kernel drawn for developers), each in its own colour as its placement says and
    * pickable as 'debug', or hides them with an empty list. Fits and orbits take them into account.

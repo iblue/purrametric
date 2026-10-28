@@ -292,35 +292,34 @@ impl Part {
         }
     }
 
-    /// Hides the sketch of `features[at]` or shows it again. No state changes, so the cache stays; the revision
-    /// counts, because the features changed. Fills a gap: the user hides sketches in the tree.
+    /// Hides the sketch or the construction plane of `features[at]` or shows it again. No state changes, so the cache
+    /// stays; the revision counts, because the features changed. Fills a gap: the user hides sketches and planes in
+    /// the tree.
     ///
     /// # Preconditions
-    /// `features[at]` is a sketch feature.
-    pub fn hide_sketch(&mut self, at: usize, hidden: bool) {
-        let was_hidden = match &self.features[at] {
-            Feature::Sketch(sketch) => sketch.is_hidden(),
-            other => panic!("{} is a sketch feature", other.name().to_text()),
-        };
-        if was_hidden != hidden {
-            if let Feature::Sketch(sketch) = &mut Arc::make_mut(&mut self.features)[at] {
-                sketch.set_hidden(hidden);
-            }
+    /// `features[at]` can be hidden ([`Feature::is_hideable`]): a sketch or a plane feature.
+    pub fn hide(&mut self, at: usize, hidden: bool) {
+        let feature = &self.features[at];
+        assert!(
+            feature.is_hideable(),
+            "{} is a sketch or a plane feature, which can be hidden",
+            feature.name().to_text()
+        );
+        if feature.is_hidden() != hidden {
+            Arc::make_mut(&mut self.features)[at].set_hidden(hidden);
             self.revision += 1;
         }
     }
 
-    /// The names of the sketch features whose sketches are hidden, in the order of the features.
+    /// The names of the features whose sketches or planes are hidden, in the order of the features.
     ///
     /// # Cost
     /// O(features).
-    pub fn hidden_sketches(&self) -> Vec<&Name> {
+    pub fn hidden(&self) -> Vec<&Name> {
         self.features
             .iter()
-            .filter_map(|f| match f {
-                Feature::Sketch(s) if s.is_hidden() => Some(s.header().name()),
-                _ => None,
-            })
+            .filter(|f| f.is_hidden())
+            .map(Feature::name)
             .collect()
     }
 

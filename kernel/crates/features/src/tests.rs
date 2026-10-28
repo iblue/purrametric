@@ -21,7 +21,7 @@ use crate::prelude::*;
 use crate::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
     FeatureError, FeatureParameter, Located, Need, ParameterError, ParameterGeometry, ParameterLocation, Part,
-    ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, State, ToolOperation,
+    PlaneChoice, ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, State, ToolOperation,
 };
 use pm_analysis::prelude::*;
 
@@ -118,7 +118,7 @@ fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature, Sketch, Ve
     let (sketch, names) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
         .edit(edits)
         .expect("the sketch solves");
-    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch.clone());
+    let feature = SketchFeature::new(name, PlaneChoice::Base(BasePlane::Top), false, sketch.clone());
     (Feature::Sketch(feature), sketch, names)
 }
 
@@ -129,7 +129,7 @@ fn region_reference(part: &Part, at: usize, region: usize) -> Reference {
     Reference::new(state, entry.regions[region].name.clone()).expect("the region exists")
 }
 
-fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Feature {
+pub(crate) fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Feature {
     Feature::Extrude(ExtrudeFeature::new(
         name,
         regions,
@@ -280,7 +280,7 @@ fn a_reference_to_the_region_survives_a_new_dimension() {
         }])
         .expect("the new width solves");
     let name = block.part.features()[0].name().clone();
-    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch);
+    let feature = SketchFeature::new(name, PlaneChoice::Base(BasePlane::Top), false, sketch);
     block.part.replace(0, Feature::Sketch(feature));
     block.part.regenerate(0).expect("both features regenerate");
     let state = block.part.state_after(1).expect("computed");
@@ -310,7 +310,7 @@ fn add_a_second_region(block: &mut Block) {
         .edit(&rectangle(40.0, 0.0, 10.0, 10.0))
         .expect("the second square solves");
     let name = block.part.features()[0].name().clone();
-    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, sketch.clone());
+    let feature = SketchFeature::new(name, PlaneChoice::Base(BasePlane::Top), false, sketch.clone());
     block.part.replace(0, Feature::Sketch(feature));
     block.sketch = sketch;
 }
@@ -595,32 +595,32 @@ fn a_hidden_sketch_keeps_its_state_and_counts_a_revision() {
     let mut block = block();
     let before = names(block.part.current());
     let revision = block.part.revision();
-    block.part.hide_sketch(0, true);
-    assert_eq!(block.part.hidden_sketches(), [block.part.features()[0].name()]);
+    block.part.hide(0, true);
+    assert_eq!(block.part.hidden(), [block.part.features()[0].name()]);
     assert_eq!(block.part.first_uncomputed(), None, "hiding drops no state");
     assert_eq!(names(block.part.current()), before);
     assert_eq!(block.part.revision(), revision + 1);
-    block.part.hide_sketch(0, true);
+    block.part.hide(0, true);
     assert_eq!(
         block.part.revision(),
         revision + 1,
         "hiding a hidden sketch changes nothing"
     );
-    block.part.hide_sketch(0, false);
-    assert!(block.part.hidden_sketches().is_empty());
+    block.part.hide(0, false);
+    assert!(block.part.hidden().is_empty());
     assert_eq!(block.part.revision(), revision + 2);
 }
 
 #[test]
-#[should_panic(expected = "is a sketch feature")]
-fn only_a_sketch_is_hidden() {
-    block().part.hide_sketch(1, true);
+#[should_panic(expected = "is a sketch or a plane feature")]
+fn only_a_sketch_or_a_plane_is_hidden() {
+    block().part.hide(1, true);
 }
 
 #[test]
 fn a_replacement_adopts_suppression_and_hiding() {
     let mut block = block();
-    block.part.hide_sketch(0, true);
+    block.part.hide(0, true);
     block.part.suppress(0, true);
     let Feature::Sketch(old) = &block.part.features()[0] else {
         panic!("the block starts with its sketch");
@@ -736,7 +736,7 @@ pub(crate) fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
 }
 
 /// Inserts a sketch on `placement` with `edits` at the marker and regenerates it; returns its index.
-pub(crate) fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) -> usize {
+pub(crate) fn sketch_on(part: &mut Part, placement: PlaneChoice, edits: &[SketchEdit]) -> usize {
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
         .edit(edits)
@@ -811,7 +811,7 @@ fn the_point_at_each_length_lies_on_the_cap_where_its_side_ends() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &rectangle(0.0, 0.0, 4.0, 4.0),
     );
     let one = ExtrudeExtent::OneSide(EndCondition::Blind(3.0));
@@ -864,7 +864,7 @@ fn a_sketch_on_a_face_lies_in_its_plane() {
     let top_face = face_reference(&block.part, 1, Token::End);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::OnFace(top_face),
+        PlaneChoice::On(top_face),
         &rectangle(2.0, 2.0, 4.0, 4.0),
     );
     let state = block.part.state_after(at).expect("computed");
@@ -886,12 +886,12 @@ fn a_sketch_on_a_face_lies_in_its_plane() {
 #[test]
 fn a_sketch_on_a_curved_face_fails() {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let at = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
     let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(4.0)), false).expect("extrudes");
     let mantle = face_reference(&part, at, Token::Side);
     let name = part.new_feature_name(Token::Sketch);
     let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
-    let placement = SketchPlacement::OnFace(mantle.clone());
+    let placement = PlaneChoice::On(mantle.clone());
     let at = part.insert(Feature::Sketch(SketchFeature::new(name, placement, false, sketch)));
     let (_, error) = failure(&mut part, at);
     assert!(matches!(
@@ -913,7 +913,7 @@ fn an_extrusion_ends_up_to_a_vertex() {
     let vertex = Reference::new(state, corner.name().expect("named").clone()).expect("the vertex exists");
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &rectangle(40.0, 0.0, 5.0, 5.0),
     );
     let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(vertex.clone()));
@@ -939,7 +939,7 @@ fn two_sides_and_symmetric_extents_reach_both_ways() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &rectangle(0.0, 0.0, 4.0, 4.0),
     );
     let two = ExtrudeExtent::TwoSides {
@@ -1006,7 +1006,7 @@ fn the_location_is_measured_in_the_frame_of_the_smallest_sketch() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Front),
+        PlaneChoice::Base(BasePlane::Front),
         &rectangle(0.0, 0.0, 4.0, 2.0),
     );
     let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(3.0)), false).expect("extrudes");
@@ -1090,7 +1090,7 @@ fn converting_the_top_face_gives_its_outline_as_a_region_on_it() {
     let top_face = face_reference(&block.part, 1, Token::End);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::OnFace(top_face.clone()),
+        PlaneChoice::On(top_face.clone()),
         &[convert(vec![top_face], false)],
     );
     let sketch = solved_sketch(&block.part, at);
@@ -1120,7 +1120,7 @@ fn a_dimension_to_converted_geometry_follows_the_model() {
     let top_face = face_reference(&block.part, 1, Token::End);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &[convert(vec![top_face], true)],
     );
     // A point 5 to the right of the corner (20, 0) of the block.
@@ -1140,7 +1140,7 @@ fn a_dimension_to_converted_geometry_follows_the_model() {
         ])
         .expect("solves");
     let name = block.part.features()[at].name().clone();
-    let feature = SketchFeature::new(name, SketchPlacement::Base(BasePlane::Top), false, dimensioned);
+    let feature = SketchFeature::new(name, PlaneChoice::Base(BasePlane::Top), false, dimensioned);
     block.part.replace(at, Feature::Sketch(feature));
     block.part.regenerate(at).expect("the sketch regenerates");
     point_at(&solved_sketch(&block.part, at), 25.0, 3.0);
@@ -1153,7 +1153,7 @@ fn a_dimension_to_converted_geometry_follows_the_model() {
         }])
         .expect("the new width solves");
     let first = block.part.features()[0].name().clone();
-    let feature = SketchFeature::new(first, SketchPlacement::Base(BasePlane::Top), false, wider);
+    let feature = SketchFeature::new(first, PlaneChoice::Base(BasePlane::Top), false, wider);
     block.part.replace(0, Feature::Sketch(feature));
     block.part.regenerate(0).expect("every feature regenerates");
     let sketch = solved_sketch(&block.part, at);
@@ -1167,7 +1167,7 @@ fn a_derivation_whose_source_is_lost_fails_its_sketch() {
     let top_face = face_reference(&block.part, 1, Token::End);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &[convert(vec![top_face], true)],
     );
     block.part.suppress(1, true);
@@ -1189,7 +1189,7 @@ fn a_derivation_takes_only_objects_with_geometry() {
         .expect("the sketch solves");
     let at = block.part.insert(Feature::Sketch(SketchFeature::new(
         name,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         false,
         sketch,
     )));
@@ -1210,7 +1210,7 @@ fn an_entity_of_another_sketch_is_projected_with_its_points() {
     assert_eq!(bottom.kind(), EntityKind::SketchEntity);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::OnFace(top_face),
+        PlaneChoice::On(top_face),
         &[convert(vec![bottom], true)],
     );
     let sketch = solved_sketch(&block.part, at);
@@ -1227,7 +1227,7 @@ fn an_entity_of_another_sketch_is_projected_with_its_points() {
 #[test]
 fn a_circular_edge_seen_edge_on_becomes_the_segment_it_covers() {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
     let cylinder = extrude_with(
         &mut part,
         sketch,
@@ -1238,7 +1238,7 @@ fn a_circular_edge_seen_edge_on_becomes_the_segment_it_covers() {
     let top_face = face_reference(&part, cylinder, Token::End);
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Front),
+        PlaneChoice::Base(BasePlane::Front),
         &[convert(vec![top_face], true)],
     );
     let sketch = solved_sketch(&part, at);
@@ -1255,7 +1255,7 @@ fn the_top_face_offset_outward_has_round_corners_and_bounds_a_region() {
     let top_face = face_reference(&block.part, 1, Token::End);
     let at = sketch_on(
         &mut block.part,
-        SketchPlacement::OnFace(top_face.clone()),
+        PlaneChoice::On(top_face.clone()),
         &[SketchEdit::AddDerivation {
             kind: DerivationKind::Offset { distance: 2.0 },
             sources: vec![top_face],
@@ -1279,7 +1279,7 @@ fn the_top_face_offset_outward_has_round_corners_and_bounds_a_region() {
 #[test]
 fn the_rims_of_a_cylinder_pierce_the_front_plane_twice_each() {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
     let cylinder = extrude_with(
         &mut part,
         sketch,
@@ -1293,7 +1293,7 @@ fn the_rims_of_a_cylinder_pierce_the_front_plane_twice_each() {
     );
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Front),
+        PlaneChoice::Base(BasePlane::Front),
         &[SketchEdit::AddDerivation {
             kind: DerivationKind::Intersection,
             sources: vec![top, bottom],
@@ -1313,7 +1313,7 @@ fn the_rims_of_a_cylinder_pierce_the_front_plane_twice_each() {
 
 /// A prism over the triangle (0, 0), (10, 0), (0, 10) on Top, 5 high; returns its face over the slanted side, whose
 /// normal is (1, 1, 0) / √2.
-fn slanted_prism(part: &mut Part) -> Reference {
+pub(crate) fn slanted_prism(part: &mut Part) -> Reference {
     let corners = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
     let mut edits: Vec<SketchEdit> = corners
         .iter()
@@ -1330,7 +1330,7 @@ fn slanted_prism(part: &mut Part) -> Reference {
             construction: false,
         });
     }
-    let sketch = sketch_on(part, SketchPlacement::Base(BasePlane::Top), &edits);
+    let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &edits);
     let prism = extrude_with(part, sketch, ExtrudeExtent::OneSide(EndCondition::Blind(5.0)), false).expect("extrudes");
     let slanted = Name::numbered(Some(part.features()[sketch].name().clone()), Token::Line, 2);
     let state = part.state_after(prism).expect("computed");
@@ -1348,7 +1348,7 @@ fn slanted_prism(part: &mut Part) -> Reference {
 fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let slanted = slanted_prism(&mut part);
-    let on_slant = sketch_on(&mut part, SketchPlacement::OnFace(slanted), &circle(0.0, 2.5, 2.0));
+    let on_slant = sketch_on(&mut part, PlaneChoice::On(slanted), &circle(0.0, 2.5, 2.0));
     let circle_name = solved_sketch(&part, on_slant)
         .entities()
         .next()
@@ -1358,7 +1358,7 @@ fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
     let source = Reference::new(state, circle_name).expect("the circle exists");
     let at = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Front),
+        PlaneChoice::Base(BasePlane::Front),
         &[convert(vec![source], true)],
     );
     let sketch = solved_sketch(&part, at);
@@ -1397,7 +1397,7 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
             construction: false,
         });
     }
-    let profile = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &triangle);
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &triangle);
     let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 3);
     let state = part.state_after(profile).expect("computed");
     let axis = Reference::new(state, axis).expect("the side on the axis exists");
@@ -1414,7 +1414,7 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
     // Everything at x < 3 cut away: the cut face lies in x = 3, parallel to the axis, 3 from it.
     let tool = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Top),
+        PlaneChoice::Base(BasePlane::Top),
         &rectangle(-20.0, -5.0, 23.0, 20.0),
     );
     let scope = vec![body_reference(&part, cone)];
@@ -1454,7 +1454,7 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
         .expect("the sketch solves");
     let at = part.insert(Feature::Sketch(SketchFeature::new(
         name,
-        SketchPlacement::Base(BasePlane::Right),
+        PlaneChoice::Base(BasePlane::Right),
         false,
         sketch,
     )));
@@ -1469,7 +1469,7 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
 #[test]
 fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_above() {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
     let cylinder = extrude_with(
         &mut part,
         sketch,
@@ -1494,7 +1494,7 @@ fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_a
     };
     let front = sketch_on(
         &mut part,
-        SketchPlacement::Base(BasePlane::Front),
+        PlaneChoice::Base(BasePlane::Front),
         &[silhouette(faces.clone())],
     );
     let sides = solved_sketch(&part, front);
@@ -1506,7 +1506,7 @@ fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_a
     for (x, y) in [(-3.0, 0.0), (-3.0, 4.0), (3.0, 0.0), (3.0, 4.0)] {
         point_at(&sides, x, y);
     }
-    let top = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &[silhouette(faces)]);
+    let top = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[silhouette(faces)]);
     let outline = solved_sketch(&part, top);
     let (_, circle) = outline.entities().next().expect("the outline");
     assert!(matches!(circle.geometry, EntityGeometry::Circle(CircleEntity { radius, .. }) if near(radius, 3.0)));
@@ -1557,11 +1557,7 @@ fn roles_of(state: &State, feature: &Name) -> Vec<Token> {
 fn a_pocket_removes_material_and_names_its_wall_and_floor() {
     let mut block = block();
     let top_face = face_reference(&block.part, 1, Token::End);
-    let sketch = sketch_on(
-        &mut block.part,
-        SketchPlacement::OnFace(top_face),
-        &circle(5.0, 5.0, 2.0),
-    );
+    let sketch = sketch_on(&mut block.part, PlaneChoice::On(top_face), &circle(5.0, 5.0, 2.0));
     let scope = vec![body_reference(&block.part, 1)];
     let blind = ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
     let at = extrude_into(&mut block.part, sketch, &[0], blind, true, ToolOperation::Remove(scope))
@@ -1585,15 +1581,11 @@ fn an_extrusion_without_effect_fails() {
         let mut block = block();
         let sketch = if on_top {
             let top_face = face_reference(&block.part, 1, Token::End);
-            sketch_on(
-                &mut block.part,
-                SketchPlacement::OnFace(top_face),
-                &circle(5.0, 5.0, 2.0),
-            )
+            sketch_on(&mut block.part, PlaneChoice::On(top_face), &circle(5.0, 5.0, 2.0))
         } else {
             sketch_on(
                 &mut block.part,
-                SketchPlacement::Base(BasePlane::Top),
+                PlaneChoice::Base(BasePlane::Top),
                 &circle(50.0, 50.0, 2.0),
             )
         };
@@ -1630,11 +1622,7 @@ fn an_extrusion_without_effect_fails() {
 fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
     let mut block = block();
     let top_face = face_reference(&block.part, 1, Token::End);
-    let sketch = sketch_on(
-        &mut block.part,
-        SketchPlacement::OnFace(top_face),
-        &circle(5.0, 5.0, 2.0),
-    );
+    let sketch = sketch_on(&mut block.part, PlaneChoice::On(top_face), &circle(5.0, 5.0, 2.0));
     let scope = vec![body_reference(&block.part, 1)];
     let blind = |l| ExtrudeExtent::OneSide(EndCondition::Blind(l));
     let at = extrude_into(
@@ -1668,7 +1656,7 @@ fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
             other => other,
         })
         .collect();
-    let sketch = sketch_on(&mut block.part, SketchPlacement::Base(BasePlane::Top), &two);
+    let sketch = sketch_on(&mut block.part, PlaneChoice::Base(BasePlane::Top), &two);
     let scope = vec![body_reference(&block.part, 1)];
     let at = extrude_into(
         &mut block.part,
@@ -1689,7 +1677,7 @@ fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let mut names = Vec::new();
     for &(x, y, w, d) in rects {
-        let sketch = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &rectangle(x, y, w, d));
+        let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &rectangle(x, y, w, d));
         let at = extrude_into(
             &mut part,
             sketch,
@@ -1827,10 +1815,10 @@ fn the_frame_of_a_sketch_is_the_one_its_regeneration_places_it_in() {
     let mut block = block();
     let top_face = face_reference(&block.part, 1, Token::End);
     for (placement, flip) in [
-        (SketchPlacement::OnFace(top_face.clone()), false),
-        (SketchPlacement::OnFace(top_face), true),
-        (SketchPlacement::Base(BasePlane::Front), false),
-        (SketchPlacement::Base(BasePlane::Right), true),
+        (PlaneChoice::On(top_face.clone()), false),
+        (PlaneChoice::On(top_face), true),
+        (PlaneChoice::Base(BasePlane::Front), false),
+        (PlaneChoice::Base(BasePlane::Right), true),
     ] {
         let name = block.part.new_feature_name(Token::Sketch);
         let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
@@ -1849,13 +1837,13 @@ fn the_frame_of_a_sketch_is_the_one_its_regeneration_places_it_in() {
 #[test]
 fn the_frame_of_a_sketch_fails_where_its_face_does() {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let at = sketch_on(&mut part, SketchPlacement::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
     let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(4.0)), false).expect("extrudes");
     let input = part.state_after(at).expect("computed").clone();
     let sketch_of = |part: &mut Part, face: Reference| {
         let name = part.new_feature_name(Token::Sketch);
         let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
-        SketchFeature::new(name, SketchPlacement::OnFace(face), false, sketch)
+        SketchFeature::new(name, PlaneChoice::On(face), false, sketch)
     };
     let mantle = face_reference(&part, at, Token::Side);
     let curved = sketch_of(&mut part, mantle.clone());

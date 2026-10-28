@@ -1,15 +1,16 @@
 // The feature tree: the part, its bodies (a folder that opens with its chevron), the base planes and the features in
 // the order of regeneration, with the rollback bar between them. A feature shows its status (failed with the reason as
-// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch); a double click edits it, the context
-// menu offers the feature commands. The context menu of a base plane offers the features placed on it (a sketch) and
-// to look at it. The rollback bar can be dragged to another place. Hovering a row emphasizes what it stands for in the 3D view; hovering
-// an object anywhere lights up the rows of the features that made it and of the body it belongs to.
+// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane); a double click edits it, the
+// context menu offers the feature commands. The context menu of a base plane offers the features placed on it (a
+// sketch, a construction plane) and to look at it; that of a plane feature offers both, as its plane and as a feature. The rollback bar can be dragged to another place. Hovering a row
+// emphasizes what it stands for in the 3D view; hovering an object anywhere lights up the rows of the features that
+// made it and of the body it belongs to.
 import type { BasePlane, NameId } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { useMemo, useState } from 'react';
 
 import { SEPARATOR } from '../commands/command';
-import { BASE_PLANE_MENU, FEATURE_MENU } from '../commands/registry';
+import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
@@ -203,7 +204,7 @@ export function FeatureTree() {
             if (modeKind === 'model') {
               const target = { kind: 'basePlane', plane } as const;
               const placed = placementCommands(app.store.getState(), target);
-              const commands = placed.length > 0 ? [...placed, SEPARATOR, ...BASE_PLANE_MENU] : BASE_PLANE_MENU;
+              const commands = placed.length > 0 ? [...placed, SEPARATOR, ...PLANE_MENU] : PLANE_MENU;
               ui.setState({ menu: { at, commands, target } });
             }
           }}
@@ -213,7 +214,7 @@ export function FeatureTree() {
         const failed = feature.status.type === 'failed' ? errorText(locale, feature.status.error, nameText) : null;
         const classes = [
           feature.suppressed ? 'suppressed' : '',
-          feature.hidden ? 'hidden-sketch' : '',
+          feature.hidden ? 'hidden-feature' : '',
           index >= rollback || feature.status.type === 'notComputed' ? 'rolled' : '',
           failed ? 'has-error' : '',
         ].join(' ');
@@ -237,7 +238,12 @@ export function FeatureTree() {
               onMenu={(at) => {
                 if (modeKind === 'model') {
                   app.actions.select([feature.name]);
-                  ui.setState({ menu: { at, commands: FEATURE_MENU, target: null } });
+                  // A plane feature is also its plane: its menu offers what a plane's does before the feature commands.
+                  const target = feature.spec.type === 'plane' ? ({ kind: 'plane', name: feature.name } as const) : null;
+                  const placed = target === null ? [] : placementCommands(app.store.getState(), target);
+                  const commands =
+                    target === null ? FEATURE_MENU : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...FEATURE_MENU];
+                  ui.setState({ menu: { at, commands, target } });
                 }
               }}
             />

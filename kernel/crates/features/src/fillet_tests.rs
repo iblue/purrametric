@@ -11,7 +11,7 @@ use crate::prelude::*;
 use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
-    OperationError, ParameterError, ParameterGeometry, Part, ReferenceError, SketchPlacement,
+    OperationError, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
 };
 
 /// The area (1 − π/4)·r² a blend of radius `r` takes from the cross section of a right-angled edge.
@@ -171,11 +171,7 @@ fn a_reference_to_a_body_is_of_the_wrong_kind() {
 fn a_face_with_only_smooth_edges_has_nothing_to_round() {
     // The rim of a cylinder rounded, then the torus of that round chosen: both its edges are smooth.
     let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
-    let sketch = sketch_on(
-        &mut part,
-        SketchPlacement::Base(BasePlane::Top),
-        &circle(0.0, 0.0, 10.0),
-    );
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 10.0));
     let cylinder = extrude_with(
         &mut part,
         sketch,

@@ -9,7 +9,7 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
-    ParameterGeometryView, ParameterView, RevolveExtent, SketchPlacement, ToolOperation,
+    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent, ToolOperation,
 };
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -232,7 +232,7 @@ fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
         },
@@ -333,7 +333,7 @@ fn faces_tell_whether_they_are_planar() {
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
         },
@@ -378,7 +378,7 @@ fn every_name_a_reply_refers_to_is_sent_once() {
     let (reply, _, _) = ui.send_raw(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
         },
@@ -512,7 +512,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
     let sketch_feature = shown.features[0].name;
     assert!(!shown.features[0].hidden && !shown.features[1].hidden);
     let hide = |hidden| RequestBody::Edit {
-        edit: FeatureEdit::HideSketch {
+        edit: FeatureEdit::Hide {
             feature: sketch_feature,
             hidden,
         },
@@ -573,7 +573,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
     assert_eq!(views[0].sketches.len(), 1, "showing a shown sketch changes nothing");
 
     let error = ui.refused(RequestBody::Edit {
-        edit: FeatureEdit::HideSketch {
+        edit: FeatureEdit::Hide {
             feature: extrude,
             hidden: true,
         },
@@ -624,7 +624,7 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
     let (reply, _, _) = fresh.send_raw(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base {
+                placement: PlaneChoice::Base {
                     plane: BasePlane::Front,
                 },
                 flip: false,
@@ -668,20 +668,19 @@ fn a_broken_file_is_a_bad_request_and_changes_nothing() {
 fn unsupported_and_wrong_requests_are_refused() {
     let mut ui = Ui::new();
     let (region, extrude, _) = block(&mut ui, 10.0);
-    for not_a_sketch in [
-        RequestBody::OpenSketch { feature: extrude },
-        RequestBody::Edit {
-            edit: FeatureEdit::HideSketch {
+    assert!(matches!(
+        ui.refused(RequestBody::OpenSketch { feature: extrude }),
+        RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
+    ));
+    assert!(matches!(
+        ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Hide {
                 feature: extrude,
                 hidden: true,
             },
-        },
-    ] {
-        assert!(matches!(
-            ui.refused(not_a_sketch),
-            RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
-        ));
-    }
+        }),
+        RequestError::BadRequest { detail } if detail.ends_with("is neither a sketch nor a plane feature")
+    ));
     let _ = region;
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
@@ -1193,7 +1192,7 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
     let (view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
         },
@@ -1365,7 +1364,7 @@ fn names_held_across_a_new_session_get_the_numbers_it_shows_them_by() {
 #[test]
 fn a_part_file_keeps_the_derivations_of_its_sketches() {
     use pm_features::prelude::*;
-    use pm_features::{BasePlane as Plane, Feature, Part, SketchFeature, SketchPlacement as Placement};
+    use pm_features::{BasePlane as Plane, Feature, Part, PlaneChoice as Placement, SketchFeature};
     use pm_naming::{Reference, Token};
     use pm_numerics::Vec3;
     use pm_sketch::{DerivationKind, Derived, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef as Ref};
@@ -1435,7 +1434,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
     use pm_features::prelude::*;
     use pm_features::{
         BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part,
-        SketchFeature, SketchPlacement as Placement, ToolOperation,
+        PlaneChoice as Placement, SketchFeature, ToolOperation,
     };
     use pm_naming::{Name, NameBody, Reference, Token};
     use pm_numerics::Vec3;
@@ -1514,7 +1513,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
     let sketch = Sketch::new(name.clone(), Plane::Top.frame(false));
     let at = kernel.insert(Feature::Sketch(SketchFeature::new(
         name,
-        Placement::OnFace(face),
+        Placement::On(face),
         false,
         sketch,
     )));
@@ -1542,7 +1541,7 @@ fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMe
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base { plane: BasePlane::Top },
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
         },
@@ -1982,7 +1981,7 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
     let (with_path, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::Base {
+                placement: PlaneChoice::Base {
                     plane: BasePlane::Front,
                 },
                 flip: false,
@@ -2195,7 +2194,9 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::OnFace { face: ends[on - 1] },
+                placement: PlaneChoice::On {
+                    reference: ends[on - 1],
+                },
                 flip: false,
             },
         },
@@ -2276,7 +2277,7 @@ fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
         edit: FeatureEdit::Replace {
             feature: sketch_feature,
             spec: FeatureSpec::Sketch {
-                placement: SketchPlacement::OnFace { face: ends[0] },
+                placement: PlaneChoice::On { reference: ends[0] },
                 flip: false,
             },
         },
@@ -2286,4 +2287,157 @@ fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
         feature: sketch_feature,
     }));
     assert_eq!(opened.frame.origin, [0.0, 0.0, 10.0]);
+}
+
+/// The spec of a construction plane offset by `distance` from `base`, along its normal.
+fn offset_plane(base: PlaneChoice, distance: f64, flip: bool) -> FeatureSpec {
+    FeatureSpec::Plane {
+        definition: PlaneDefinition::Offset {
+            base,
+            distance,
+            reverse: false,
+        },
+        flip,
+    }
+}
+
+#[test]
+fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart);
+    let front = PlaneChoice::Base {
+        plane: BasePlane::Front,
+    };
+    let (inserted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(front, 10.0, false),
+        },
+    }));
+    let plane = inserted.features[0].name;
+    assert_eq!(inserted.features[0].spec, offset_plane(front, 10.0, false));
+    assert_eq!(inserted.features[0].status, FeatureStatus::Ok);
+    assert_eq!(ui.text(plane), "Plane 1");
+    assert_eq!(views[0].planes.len(), 1);
+    assert_eq!(views[0].planes[0].name, plane);
+    assert_eq!(views[0].planes[0].frame.origin, [0.0, -10.0, 0.0]);
+    assert_eq!(views[0].planes[0].frame.z, [0.0, -1.0, 0.0]);
+
+    let (previewed, _, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: plane,
+            spec: offset_plane(front, 12.0, false),
+        },
+    }));
+    assert_eq!(previewed.features[0].status, FeatureStatus::Ok);
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].parameter, FeatureParameter::Distance);
+    ui.send(RequestBody::EndPreview);
+
+    let on_plane = PlaneChoice::On { reference: plane };
+    let (with_sketch, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: on_plane,
+                flip: false,
+            },
+        },
+    }));
+    let sketch_feature = with_sketch.features[1].name;
+    assert_eq!(with_sketch.features[1].status, FeatureStatus::Ok);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_feature,
+    }));
+    ui.send(RequestBody::EditSketch {
+        ops: rectangle(4.0, 2.0),
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch));
+    assert_eq!(views[0].sketches[0].frame.origin, [0.0, -10.0, 0.0]);
+    let region = views[0].sketches[0].regions[0].name;
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 5.0),
+        },
+    }));
+    assert_eq!(extruded.features[2].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+
+    let hide = |hidden| RequestBody::Edit {
+        edit: FeatureEdit::Hide { feature: plane, hidden },
+    };
+    let (hidden, views) = part(ui.send(hide(true)));
+    assert!(hidden.features[0].hidden && !hidden.features[1].hidden);
+    assert!(views[0].planes.is_empty(), "a hidden plane leaves the view");
+    assert_eq!(views[0].sketches.len(), 1, "the sketch on it stays");
+    assert!(views[0].faces.is_empty(), "hiding regenerates nothing");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+    }));
+    assert!(opened.features[0].hidden);
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(views[0].planes.is_empty());
+    assert_eq!(views[0].bodies.len(), 1);
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+
+    let (shown, views) = part(ui.send(hide(false)));
+    assert!(!shown.features[0].hidden);
+    assert_eq!(views[0].planes.len(), 1);
+}
+
+#[test]
+fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    ui.send(RequestBody::EndPreview);
+    let end = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).starts_with("Extrude 1 · End("))
+        .expect("the end face");
+    let on_face = FeatureSpec::Sketch {
+        placement: PlaneChoice::On { reference: end },
+        flip: false,
+    };
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: on_face.clone() },
+    }));
+    assert_eq!(inserted.features[2].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let placement = &mut file["features"][2]["placement"];
+    assert_eq!(placement["type"], "on", "the new form is written");
+    let reference = placement["reference"].clone();
+    *placement = serde_json::json!({ "type": "onFace", "face": reference });
+
+    let mut fresh = Ui::new();
+    let (opened, views) = part(fresh.send(RequestBody::OpenPart {
+        content: file.to_string(),
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let FeatureSpec::Sketch {
+        placement: PlaneChoice::On { reference: face },
+        ..
+    } = opened.features[2].spec
+    else {
+        panic!("the sketch lies on a reference: {:?}", opened.features[2].spec);
+    };
+    assert!(fresh.text(face).starts_with("Extrude 1 · End("));
+    assert_eq!(views[0].sketches[1].frame.origin, [0.0, 0.0, 10.0]);
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "written again in the new form");
 }

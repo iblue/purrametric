@@ -19,12 +19,14 @@ import {
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import {
-  basePlaneCorners,
-  basePlaneHalfSize,
-  BASE_PLANE_REACH_SHARE,
-  EMPTY_BASE_PLANE_HALF_SIZE,
-  MIN_BASE_PLANE_HALF_SIZE,
-} from './base-planes';
+  basePlaneShape,
+  constructionPlaneShape,
+  EMPTY_PLANE_HALF_SIZE,
+  MIN_PLANE_HALF_SIZE,
+  planeCorners,
+  planeHalfSize,
+  PLANE_REACH_SHARE,
+} from './plane-shapes';
 import {
   CORNER_NORMAL,
   CORNER_POSITION,
@@ -226,18 +228,26 @@ describe('assembleViewGeometry', () => {
   });
 });
 
-describe('base planes', () => {
+describe('planes', () => {
   it('are sized to the model, within limits', () => {
-    expect(basePlaneHalfSize(null)).toBe(EMPTY_BASE_PLANE_HALF_SIZE);
-    expect(basePlaneHalfSize({ min: [0, 0, 0], max: [1, 1, 1] })).toBe(MIN_BASE_PLANE_HALF_SIZE);
-    expect(basePlaneHalfSize({ min: [-200, 0, 0], max: [10, 10, 10] })).toBeCloseTo(200 * BASE_PLANE_REACH_SHARE);
+    expect(planeHalfSize(null)).toBe(EMPTY_PLANE_HALF_SIZE);
+    expect(planeHalfSize({ min: [0, 0, 0], max: [1, 1, 1] })).toBe(MIN_PLANE_HALF_SIZE);
+    expect(planeHalfSize({ min: [-200, 0, 0], max: [10, 10, 10] })).toBeCloseTo(200 * PLANE_REACH_SHARE);
   });
 
   it('are squares in their planes', () => {
-    const corners = basePlaneCorners({ view: basePlaneView('Front'), halfSize: 10 });
+    const corners = planeCorners(basePlaneShape(basePlaneView('Front'), 10));
     expect(corners.map((c) => c[1])).toEqual([0, 0, 0, 0]);
     expect(corners[0]).toEqual([-10, 0, -10]);
     expect(corners[2]).toEqual([10, 0, 10]);
+  });
+
+  it('draw a construction plane as a base plane of its frame, around its origin', () => {
+    const frame = { origin: [0, -7, 0], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] } as const;
+    const shape = constructionPlaneShape({ name: 70, frame }, 10);
+    expect(shape.owner).toEqual({ kind: 'plane', name: 70 });
+    const base = planeCorners(basePlaneShape(basePlaneView('Front'), 10));
+    expect(planeCorners(shape)).toEqual(base.map(([x, y, z]) => [x, y - 7, z]));
   });
 });
 
@@ -290,14 +300,32 @@ describe('Scene', () => {
     scene.setModelViews(modelViews({ Main: composedView({ bodies: [box], faces }) }));
     expect(scene.pivot()).toEqual([5, 5, 5]);
     expect(scene.fitPoints()).toHaveLength(8);
-    expect(scene.sceneBounds()?.max).toEqual([
-      MIN_BASE_PLANE_HALF_SIZE,
-      MIN_BASE_PLANE_HALF_SIZE,
-      MIN_BASE_PLANE_HALF_SIZE,
-    ]);
+    expect(scene.sceneBounds()?.max).toEqual([MIN_PLANE_HALF_SIZE, MIN_PLANE_HALF_SIZE, MIN_PLANE_HALF_SIZE]);
   });
 
-  it('resolves emphasis by name and by base plane', () => {
+  it('draws the construction planes of the active view after the base planes, and hides them with the model', () => {
+    const scene = new Scene();
+    scene.setBasePlanes(BASE_PLANES);
+    const frame = { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+    scene.setModelViews(modelViews({ Main: composedView({ planes: [{ name: 70, frame }] }) }));
+    const owners = scene.planeShapes().map((shape) => shape.owner);
+    expect(owners).toHaveLength(BASE_PLANES.length + 1);
+    expect(owners.at(-1)).toEqual({ kind: 'plane', name: 70 });
+    scene.setActiveView('Preview');
+    expect(scene.planeShapes()).toHaveLength(BASE_PLANES.length);
+    scene.setActiveView('Main');
+    scene.setModelShown(false);
+    expect(scene.planeShapes()).toHaveLength(BASE_PLANES.length);
+    scene.setModelShown(true);
+    const revision = scene.planeRevision;
+    scene.setConstructionPlanesShown(false);
+    expect(scene.planeRevision).toBe(revision + 1);
+    expect(scene.planeShapes()).toHaveLength(BASE_PLANES.length);
+    scene.setConstructionPlanesShown(true);
+    expect(scene.planeShapes()).toHaveLength(BASE_PLANES.length + 1);
+  });
+
+  it('resolves emphasis by name, by base plane, and for a construction plane by its name', () => {
     const scene = new Scene();
     const revision = scene.emphasisRevision;
     scene.setEmphasis([
@@ -307,7 +335,9 @@ describe('Scene', () => {
     expect(scene.emphasisRevision).toBe(revision + 1);
     expect(scene.codeOfName(10)).toBe(EMPHASIS_HOVER);
     expect(scene.codeOfName(11)).toBe(EMPHASIS_NONE);
-    expect(scene.codeOfPlane('Top')).toBe(EMPHASIS_SELECTED);
-    expect(scene.codeOfPlane('Front')).toBe(EMPHASIS_NONE);
+    expect(scene.codeOfPlane({ kind: 'basePlane', plane: 'Top' })).toBe(EMPHASIS_SELECTED);
+    expect(scene.codeOfPlane({ kind: 'basePlane', plane: 'Front' })).toBe(EMPHASIS_NONE);
+    expect(scene.codeOfPlane({ kind: 'plane', name: 10 })).toBe(EMPHASIS_HOVER);
+    expect(scene.codeOfPlane({ kind: 'plane', name: 11 })).toBe(EMPHASIS_NONE);
   });
 });

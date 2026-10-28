@@ -26,6 +26,8 @@ pub enum EntityKind {
     SketchPoint,
     /// A region of a sketch.
     Region,
+    /// A construction plane.
+    Plane,
 }
 
 /// A pointer at an object of a state: its kind and its name when it was chosen, or at its last refresh.

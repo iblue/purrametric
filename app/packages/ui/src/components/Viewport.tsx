@@ -16,7 +16,7 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { SEPARATOR } from '../commands/command';
-import { STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
+import { PLANE_MENU, STANDARD_VIEW_COMMANDS, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { fieldBasePlanes, placementCommands } from '../features/registry';
@@ -136,6 +136,11 @@ function useViewerState(viewer: Viewer | null) {
     const planes = connection.status === 'ready' ? connection.basePlanes : [];
     viewer?.setBasePlanes(basePlanesShown && mode.kind !== 'sketch' ? planes : []);
   }, [viewer, connection, basePlanesShown, mode.kind]);
+  // The construction planes leave the view with the base planes while a sketch is edited; a plane in the plane of the
+  // sketch would lie over it.
+  useEffect(() => {
+    viewer?.setConstructionPlanesShown(mode.kind !== 'sketch');
+  }, [viewer, mode.kind]);
   const t = useTranslate();
   useEffect(() => {
     viewer?.setAxisLabels([t('axis.x'), t('axis.y'), t('axis.z')]);
@@ -371,7 +376,9 @@ function useContextMenu(viewer: Viewer | null) {
         app.actions.select([target.name]);
       }
       const at = { x: event.clientX, y: event.clientY };
-      ui.setState({ menu: { at, commands: target ? [...offered, SEPARATOR, ...VIEW_MENU] : VIEW_MENU, target } });
+      const acting = target?.kind === 'basePlane' || target?.kind === 'plane' ? PLANE_MENU : [];
+      const commands = target ? [...offered, SEPARATOR, ...acting, ...VIEW_MENU] : VIEW_MENU;
+      ui.setState({ menu: { at, commands, target } });
     },
   };
 }

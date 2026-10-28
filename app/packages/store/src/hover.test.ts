@@ -29,6 +29,7 @@ const REGION = 12;
 const OTHER_SIDE = 13;
 const SHARED_EDGE = 14;
 const BODY_2 = 15;
+const PLANE = 16;
 const UNKNOWN = 99;
 
 const NODES: NameNode[] = [
@@ -59,6 +60,7 @@ const NODES: NameNode[] = [
   { id: REGION, body: { type: 'created', creator: SKETCH, role: 'Region', sources: [] } },
   { id: OTHER_SIDE, body: { type: 'created', creator: EXTRUDE_2, role: 'Side', sources: [] } },
   { id: SHARED_EDGE, body: { type: 'edge', faces: [SIDE, OTHER_SIDE] } },
+  { id: PLANE, body: { type: 'numbered', owner: null, kind: 'Plane', number: 1 } },
 ];
 
 const TABLE = addNames(EMPTY_NAMES, NODES);
@@ -107,6 +109,7 @@ const VIEW = composeView(EMPTY_VIEW, {
       regions: [{ name: REGION, positions: new Float32Array(0), triangles: new Uint32Array(0) }],
     },
   ],
+  planes: [{ name: PLANE, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
 });
 
 function feature(name: number): Revived<FeatureView> {
@@ -120,8 +123,8 @@ function feature(name: number): Revived<FeatureView> {
 }
 
 const PART: Revived<PartView> = {
-  features: [SKETCH, EXTRUDE_1, EXTRUDE_2].map(feature),
-  rollback: 3,
+  features: [SKETCH, EXTRUDE_1, EXTRUDE_2, PLANE].map(feature),
+  rollback: 4,
   canUndo: false,
   canRedo: false,
 };
@@ -182,6 +185,10 @@ describe('hoveredObjects', () => {
     expect(hoveredObjects(source(EXTRUDE_1))).toEqual([SIDE, END]);
     expect(hoveredObjects(source(EXTRUDE_2))).toEqual([OTHER_SIDE]);
     expect(hoveredObjects(source(SKETCH))).toEqual([LINE, REGION]);
+  });
+
+  it('is the construction plane of a plane feature, which carries its name', () => {
+    expect(hoveredObjects(source(PLANE))).toEqual([PLANE]);
   });
 });
 

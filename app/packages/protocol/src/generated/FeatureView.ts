@@ -20,7 +20,8 @@ spec: FeatureSpec,
  */
 suppressed: boolean, 
 /**
- * Whether its sketch is hidden: the model views leave it out. False for a feature without a sketch.
+ * Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
+ * without either.
  */
 hidden: boolean, 
 /**

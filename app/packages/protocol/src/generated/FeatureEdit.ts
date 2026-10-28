@@ -37,13 +37,13 @@ feature: NameId,
 /**
  * Whether it is suppressed afterwards.
  */
-suppressed: boolean, } | { "type": "hideSketch", 
+suppressed: boolean, } | { "type": "hide", 
 /**
- * The sketch feature.
+ * The sketch or plane feature.
  */
 feature: NameId, 
 /**
- * Whether its sketch is hidden afterwards.
+ * Whether its sketch or plane is hidden afterwards.
  */
 hidden: boolean, } | { "type": "setRollback", 
 /**

@@ -1,7 +1,8 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
 // and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
-// sketches' regions, and the slots by which the GPU looks up each object's emphasis and material.
-import type { NameId } from '@purrametric/protocol';
+// sketches' regions, the construction planes, and the slots by which the GPU looks up each object's emphasis and
+// material.
+import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
 import { check, element } from '../bug';
@@ -120,6 +121,8 @@ export interface ViewGeometry {
   readonly regions: readonly PickMesh[];
   readonly curves: readonly PickPolyline[];
   readonly slots: SlotTable;
+  /** The construction planes, drawn and picked with the base planes (see `PlaneShape`). */
+  readonly planes: readonly Revived<PlaneDisplay>[];
   /** The box around the faces, or none without faces. */
   readonly faceBounds: Bounds | null;
   /** The box around faces, regions and sketch curves, or none if the view is empty. */
@@ -305,6 +308,7 @@ export function assembleViewGeometry(view: ViewState): ViewGeometry {
     regions,
     curves,
     slots: new SlotTable(names, Uint8Array.from(materials)),
+    planes: view.planes,
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),
   };

@@ -322,7 +322,7 @@ impl State {
                     entry.sketch.frame().global(point.position),
                 )]
             }
-            Located::Body(_) | Located::Sketch(_) | Located::Region(..) => {
+            Located::Body(_) | Located::Sketch(_) | Located::Region(..) | Located::Plane(_) => {
                 panic!("a derivation takes faces, edges, vertices and the entities and points of sketches")
             }
         }

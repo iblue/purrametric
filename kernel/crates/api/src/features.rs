@@ -5,14 +5,16 @@ use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
     ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet,
-    ParameterGeometry, ParameterLocation, Part, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    SketchFeature, SketchPlacement as KernelPlacement, State, SweepFeature, ToolOperation as KernelOperation,
+    ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
+    PlaneFeature, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State,
+    SweepFeature, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
     BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
-    FilletSet as WireFilletSet, ParameterGeometryView, ParameterView, RevolveExtent, SketchPlacement, ToolOperation,
+    FilletSet as WireFilletSet, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, RevolveExtent,
+    ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -74,7 +76,7 @@ pub fn part_view(
             name: names.id(feature.name()),
             spec: feature_spec(feature, names),
             suppressed: feature.is_suppressed(),
-            hidden: matches!(feature, Feature::Sketch(f) if f.is_hidden()),
+            hidden: feature.is_hidden(),
             status: match failure {
                 _ if at < computed => FeatureStatus::Ok,
                 Some(f) if f.feature == at => FeatureStatus::Failed {
@@ -101,14 +103,7 @@ fn index(at: usize) -> u32 {
 pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
     match feature {
         Feature::Sketch(f) => FeatureSpec::Sketch {
-            placement: match f.placement() {
-                KernelPlacement::Base(plane) => SketchPlacement::Base {
-                    plane: wire_plane(*plane),
-                },
-                KernelPlacement::OnFace(face) => SketchPlacement::OnFace {
-                    face: names.id(face.name()),
-                },
-            },
+            placement: choice_view(f.placement(), names),
             flip: f.flip(),
         },
         Feature::Extrude(f) => FeatureSpec::Extrude {
@@ -171,6 +166,32 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .collect(),
             propagate: f.propagate(),
         },
+        Feature::Plane(f) => FeatureSpec::Plane {
+            definition: match f.definition() {
+                KernelDefinition::Offset {
+                    base,
+                    distance,
+                    reverse,
+                } => PlaneDefinition::Offset {
+                    base: choice_view(base, names),
+                    distance: *distance,
+                    reverse: *reverse,
+                },
+            },
+            flip: f.flip(),
+        },
+    }
+}
+
+/// The wire form of the choice of a plane.
+fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
+    match choice {
+        KernelChoice::Base(plane) => PlaneChoice::Base {
+            plane: wire_plane(*plane),
+        },
+        KernelChoice::On(reference) => PlaneChoice::On {
+            reference: names.id(reference.name()),
+        },
     }
 }
 
@@ -204,6 +225,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Sweep { .. } => Token::Sweep,
         FeatureSpec::Boolean { .. } => Token::Boolean,
         FeatureSpec::Fillet { .. } => Token::Fillet,
+        FeatureSpec::Plane { .. } => Token::Plane,
     }
 }
 
@@ -225,10 +247,7 @@ pub fn build_feature(
 ) -> Result<Feature, Refusal> {
     match spec {
         FeatureSpec::Sketch { placement, flip } => {
-            let placement = match placement {
-                SketchPlacement::Base { plane } => KernelPlacement::Base(kernel_plane(*plane)),
-                SketchPlacement::OnFace { face } => KernelPlacement::OnFace(reference(*face, input, names)?),
-            };
+            let placement = kernel_choice(placement, input, names)?;
             // The frame of the stored sketch does not matter: the feature places the sketch at every regeneration,
             // and a new sketch has no coordinates yet. The frame of Top is a right-handed one at hand.
             let sketch = match previous {
@@ -327,7 +346,32 @@ pub fn build_feature(
                 .collect::<Result<_, Refusal>>()?;
             Ok(Feature::Fillet(FilletFeature::new(name, sets, *propagate)))
         }
+        FeatureSpec::Plane { definition, flip } => {
+            let definition = match definition {
+                PlaneDefinition::Offset {
+                    base,
+                    distance,
+                    reverse,
+                } => KernelDefinition::Offset {
+                    base: kernel_choice(base, input, names)?,
+                    distance: *distance,
+                    reverse: *reverse,
+                },
+            };
+            Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
+        }
     }
+}
+
+/// The kernel's choice of a plane, its reference made in `input`.
+///
+/// # Errors
+/// Those of [`reference`].
+fn kernel_choice(choice: &PlaneChoice, input: &mut Input<'_>, names: &NameTable) -> Result<KernelChoice, Refusal> {
+    Ok(match choice {
+        PlaneChoice::Base { plane } => KernelChoice::Base(kernel_plane(*plane)),
+        PlaneChoice::On { reference: on } => KernelChoice::On(reference(*on, input, names)?),
+    })
 }
 
 /// The kernel's result kind with the references of its scope made in `input`.
@@ -392,7 +436,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         FeatureEdit::Remove { feature }
         | FeatureEdit::Move { feature, .. }
         | FeatureEdit::Suppress { feature, .. }
-        | FeatureEdit::HideSketch { feature, .. } => {
+        | FeatureEdit::Hide { feature, .. } => {
             found.push(*feature);
             None
         }
@@ -400,10 +444,18 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
     };
     match spec {
         Some(FeatureSpec::Sketch {
-            placement: SketchPlacement::OnFace { face },
+            placement: PlaneChoice::On { reference },
             ..
-        }) => found.push(*face),
-        Some(FeatureSpec::Sketch { .. }) => {}
+        })
+        | Some(FeatureSpec::Plane {
+            definition:
+                PlaneDefinition::Offset {
+                    base: PlaneChoice::On { reference },
+                    ..
+                },
+            ..
+        }) => found.push(*reference),
+        Some(FeatureSpec::Sketch { .. } | FeatureSpec::Plane { .. }) => {}
         Some(FeatureSpec::Extrude {
             regions,
             extent,
@@ -479,7 +531,7 @@ pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Ve
         FeatureEdit::Remove { .. }
         | FeatureEdit::Move { .. }
         | FeatureEdit::Suppress { .. }
-        | FeatureEdit::HideSketch { .. }
+        | FeatureEdit::Hide { .. }
         | FeatureEdit::SetRollback { .. } => None,
     };
     let locations = at
@@ -498,6 +550,7 @@ fn parameter_view(location: &ParameterLocation) -> ParameterView {
         KernelParameter::Radius(set) => FeatureParameter::Radius {
             set: u32::try_from(set).expect("the sets of a fillet are numbered on the wire"),
         },
+        KernelParameter::Distance => FeatureParameter::Distance,
     };
     let geometry = match location.geometry {
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {
@@ -579,9 +632,9 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 /// Applies an edit to the part; the caller regenerates it.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a feature that does not exist, a sketch to hide that is no sketch feature or a
-/// position outside the list, and those of [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`] for a feature
-/// that cannot move there.
+/// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that is neither a sketch nor a plane
+/// feature or a position outside the list, and those of [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`]
+/// for a feature that cannot move there.
 ///
 /// # Cost
 /// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features).
@@ -623,10 +676,16 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
             let at = feature_at(part, *feature, names)?;
             part.suppress(at, *suppressed);
         }
-        FeatureEdit::HideSketch { feature, hidden } => {
+        FeatureEdit::Hide { feature, hidden } => {
             let at = feature_at(part, *feature, names)?;
-            sketch_feature(part, at)?;
-            part.hide_sketch(at, *hidden);
+            let target = &part.features()[at];
+            if !target.is_hideable() {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is neither a sketch nor a plane feature",
+                    target.name().to_text()
+                )));
+            }
+            part.hide(at, *hidden);
         }
         FeatureEdit::SetRollback { position } => {
             let position = *position as usize;

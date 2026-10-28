@@ -2,6 +2,7 @@
 import type { BodyView } from "./BodyView";
 import type { FaceMesh } from "./FaceMesh";
 import type { NameId } from "./NameId";
+import type { PlaneDisplay } from "./PlaneDisplay";
 import type { SketchDisplay } from "./SketchDisplay";
 import type { ViewKind } from "./ViewKind";
 
@@ -33,4 +34,8 @@ removedFaces: Array<NameId>,
 /**
  * The solved sketches of the state. Always complete; sketches are small.
  */
-sketches: Array<SketchDisplay>, };
+sketches: Array<SketchDisplay>, 
+/**
+ * The construction planes of the state. Always complete; planes are few and small.
+ */
+planes: Array<PlaneDisplay>, };

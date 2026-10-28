@@ -37,6 +37,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pm.reverse': 'Richtung umkehren',
 
   'feature.sketch': 'Skizze',
+  'feature.plane': 'Ebene',
   'feature.extrude': 'Extrusion',
   'feature.revolve': 'Rotation',
   'feature.sweep': 'Austragung',
@@ -58,6 +59,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.redo': 'Wiederholen',
   'command.requestLog': 'Anfragen-Protokoll',
   'command.sketch': 'Skizze',
+  'command.plane': 'Ebene',
   'command.extrude': 'Extrusion',
   'command.cut': 'Schnitt',
   'command.revolve': 'Rotation',
@@ -79,6 +81,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.unsuppress': 'Unterdrückung aufheben',
   'command.hideSketch': 'Skizze ausblenden',
   'command.showSketch': 'Skizze einblenden',
+  'command.hidePlane': 'Ebene ausblenden',
+  'command.showPlane': 'Ebene einblenden',
   'command.rollbackHere': 'Vor dieses Feature zurückführen',
   'command.rollbackToEnd': 'Bis zum Ende vorführen',
   'command.deleteFeature': 'Feature löschen',
@@ -103,7 +107,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.debugHideModel': 'Das Teil beim Debuggen ausblenden, damit die gezeichneten Variablen allein zu sehen sind.',
   'tip.redo': 'Die zuletzt rückgängig gemachte Änderung wiederholen.',
   'tip.requestLog': 'Jede Anfrage an den Kernel mit Zeiten und Größen zeigen.',
-  'tip.sketch': 'Eine Skizze auf einer Grundebene oder einer ebenen Fläche zeichnen.',
+  'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
+  'tip.plane':
+    'Eine Referenzebene parallel zu einer Grundebene, einer ebenen Fläche oder einer anderen Referenzebene anlegen.',
   'tip.extrude': 'Bereiche einer Skizze zu einem Körper extrudieren.',
   'tip.cut': 'Material entfernen, indem Bereiche einer Skizze extrudiert werden.',
   'tip.revolve': 'Bereiche einer Skizze um eine Achse zu einem Körper drehen.',
@@ -136,6 +142,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.unsuppress': 'Das Feature wieder ins Bauteil nehmen.',
   'tip.hideSketch': 'Die Skizze in der 3D-Ansicht ausblenden; Features verwenden ihre Regionen weiter.',
   'tip.showSketch': 'Die Skizze in der 3D-Ansicht wieder einblenden.',
+  'tip.hidePlane': 'Die Ebene in der 3D-Ansicht ausblenden; Skizzen auf ihr bleiben, wo sie sind.',
+  'tip.showPlane': 'Die Ebene in der 3D-Ansicht wieder einblenden.',
   'tip.rollbackHere': 'Die Rückführleiste über dieses Feature setzen.',
   'tip.rollbackToEnd': 'Die Rückführleiste unter das letzte Feature setzen.',
   'tip.deleteFeature': 'Das Feature löschen.',
@@ -212,7 +220,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'sketch.placementSection': 'Lage',
   'sketch.placement': 'Ebene oder Fläche',
-  'sketch.placementHint': 'Eine Grundebene (im Baum oder in der Ansicht) oder eine ebene Fläche wählen.',
+  'sketch.placementHint':
+    'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
   'sketch.flip': 'Von der anderen Seite ansehen',
   'sketch.status': 'Status',
   'sketch.status.under': 'Unterbestimmt',
@@ -277,6 +286,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.options': 'Optionen',
   'fillet.addSet': 'Satz mit anderem Radius hinzufügen',
   'fillet.propagate': 'Tangentiale Kanten mitnehmen',
+  'plane.offsetSection': 'Versatz',
+  'plane.base': 'Parallel zu',
+  'plane.baseHint': 'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
+  'plane.distance': 'Abstand',
+  'plane.reverse': 'Richtung umkehren',
+  'plane.flip': 'Normale umkehren',
   'boolean.section': 'Körper',
   'boolean.operation': 'Verknüpfung',
   'boolean.operation.unite': 'Vereinigen',
@@ -497,7 +512,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'unsupported.Sketch.Constraint':
     'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
   'wrongState.SketchPlaced':
-    'Die Skizze lässt sich nicht öffnen, weil ihre Fläche nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
+    'Die Skizze lässt sich nicht öffnen, weil ihre Fläche oder Ebene nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
 
   'name.edge': 'Kante',
   'name.vertex': 'Ecke',
@@ -508,6 +523,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'name.owned': '{part} von {whole}',
 
   'token.Sketch': 'Skizze',
+  'token.Plane': 'Ebene',
   'token.Extrude': 'Extrusion',
   'token.Cut': 'Schnitt',
   'token.Revolve': 'Rotation',
@@ -589,6 +605,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EndOnWrongSide':
     'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
+  'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
   'error.Parameter.AxisNotStraight': '{o0} ist nicht gerade. Eine Linie oder eine gerade Kante als Achse wählen.',
@@ -596,7 +613,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Pfad liegt in mehr als einer Skizze ({objects}). Linien und Bögen einer Skizze wählen.',
   'error.Parameter.PathOffProfile':
     'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
-  'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche wählen.',
+  'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
   'error.Parameter.SilhouetteUnsupported':
     'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
   'error.Parameter.ProjectionUnsupported':

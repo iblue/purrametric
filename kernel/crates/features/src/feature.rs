@@ -9,6 +9,7 @@ use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::parameter::ParameterLocation;
+use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
@@ -78,6 +79,8 @@ pub enum Feature {
     Boolean(BooleanFeature),
     /// Edges rounded.
     Fillet(FilletFeature),
+    /// A construction plane.
+    Plane(PlaneFeature),
 }
 
 impl Feature {
@@ -90,6 +93,7 @@ impl Feature {
             Feature::Sweep(f) => f.header(),
             Feature::Boolean(f) => f.header(),
             Feature::Fillet(f) => f.header(),
+            Feature::Plane(f) => f.header(),
         }
     }
 
@@ -107,6 +111,7 @@ impl Feature {
             Feature::Sweep(_) => Token::Sweep,
             Feature::Boolean(_) => Token::Boolean,
             Feature::Fillet(_) => Token::Fillet,
+            Feature::Plane(_) => Token::Plane,
         }
     }
 
@@ -124,17 +129,53 @@ impl Feature {
             Feature::Sweep(f) => f.header_mut(),
             Feature::Boolean(f) => f.header_mut(),
             Feature::Fillet(f) => f.header_mut(),
+            Feature::Plane(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
 
-    /// Takes over what the user set on `old` apart from its parameters: whether it is suppressed and, from one sketch
-    /// feature to another, whether its sketch is hidden. Fills a gap: a feature built anew from changed parameters
+    /// True if the feature shows an object of its own the user can hide in the views: a sketch or a construction
+    /// plane. Hiding changes no state.
+    pub fn is_hideable(&self) -> bool {
+        matches!(self, Feature::Sketch(_) | Feature::Plane(_))
+    }
+
+    /// True if the feature is hidden: its sketch or its plane is left out of the views. False for a feature that
+    /// cannot be hidden ([`Feature::is_hideable`]).
+    pub fn is_hidden(&self) -> bool {
+        match self {
+            Feature::Sketch(f) => f.is_hidden(),
+            Feature::Plane(f) => f.is_hidden(),
+            Feature::Extrude(_)
+            | Feature::Revolve(_)
+            | Feature::Sweep(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_) => false,
+        }
+    }
+
+    /// Hides the sketch or the plane of the feature, or shows it again.
+    ///
+    /// # Preconditions
+    /// The feature can be hidden ([`Feature::is_hideable`]).
+    pub fn set_hidden(&mut self, hidden: bool) {
+        match self {
+            Feature::Sketch(f) => f.set_hidden(hidden),
+            Feature::Plane(f) => f.set_hidden(hidden),
+            other => panic!(
+                "{} is a sketch or a plane feature, which can be hidden",
+                other.name().to_text()
+            ),
+        }
+    }
+
+    /// Takes over what the user set on `old` apart from its parameters: whether it is suppressed and, between two
+    /// features that can be hidden, whether it is hidden. Fills a gap: a feature built anew from changed parameters
     /// (or an edited sketch) keeps these settings of the feature it replaces.
     pub fn adopt_settings(&mut self, old: &Feature) {
         self.set_suppressed(old.is_suppressed());
-        if let (Feature::Sketch(new), Feature::Sketch(old)) = (self, old) {
-            new.set_hidden(old.is_hidden());
+        if self.is_hideable() && old.is_hideable() {
+            self.set_hidden(old.is_hidden());
         }
     }
 
@@ -153,6 +194,7 @@ impl Feature {
             Feature::Sweep(f) => f.references(),
             Feature::Boolean(f) => f.references(),
             Feature::Fillet(f) => f.references(),
+            Feature::Plane(f) => f.references(),
         }
     }
 
@@ -169,6 +211,7 @@ impl Feature {
             Feature::Sweep(f) => f.set_reference(index, reference),
             Feature::Boolean(f) => f.set_reference(index, reference),
             Feature::Fillet(f) => f.set_reference(index, reference),
+            Feature::Plane(f) => f.set_reference(index, reference),
         }
     }
 
@@ -197,14 +240,16 @@ impl Feature {
             Feature::Sweep(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
             Feature::Fillet(f) => f.regenerate(ctx),
+            Feature::Plane(f) => f.regenerate(ctx),
         }
     }
 
     /// Where the lengths and angles of the parameters lie in `input`, the state before the feature, so that an
     /// application can draw a mark for each and let the user drag it: the lengths of an extrusion
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
-    /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]); none
-    /// for the kinds without such a number. The references resolve as in [`Feature::regenerate`], through a context of
+    /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]), the
+    /// distance of a construction plane ([`PlaneFeature::parameter_locations`]); none for the kinds without such a
+    /// number. The references resolve as in [`Feature::regenerate`], through a context of
     /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
     /// fails (e.g. a radius too large) still tells where its numbers lie.
     ///
@@ -220,6 +265,7 @@ impl Feature {
             Feature::Extrude(f) => f.parameter_locations(&mut ctx),
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
             Feature::Fillet(f) => f.parameter_locations(&mut ctx),
+            Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_) | Feature::Sweep(_) | Feature::Boolean(_) => Ok(Vec::new()),
         }
     }

@@ -51,7 +51,7 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
+    FilletFeature, FilletSet, ParameterError, Part, PlaneChoice, SketchEntry, SketchFeature, State, ToolOperation,
 };
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
@@ -153,7 +153,7 @@ struct OpenSketch {
     /// The id of the feature in the program, e.g. `F0`.
     id: String,
     /// Where it lies.
-    placement: SketchPlacement,
+    placement: PlaneChoice,
     /// From the coordinates of the program to those of the kernel's frame.
     turn: PlaneTurn,
     /// The edits that create its points and entities.
@@ -214,7 +214,7 @@ impl Builder<'_> {
             .and_then(single)
             .ok_or_else(|| syntax("the plane of a sketch"))?;
         let (placement, turn) = match base_plane(plane) {
-            Some(base) => (SketchPlacement::Base(base), PlaneTurn::NONE),
+            Some(base) => (PlaneChoice::Base(base), PlaneTurn::NONE),
             None => {
                 let face = self.face(plane)?;
                 // A face without a frame is no plane: the sketch fails as it regenerates.
@@ -222,7 +222,7 @@ impl Builder<'_> {
                     Some(frame) => onshape_turn(&frame),
                     None => PlaneTurn::NONE,
                 };
-                (SketchPlacement::OnFace(face), turn)
+                (PlaneChoice::On(face), turn)
             }
         };
         self.open = Some(OpenSketch {
@@ -1169,9 +1169,10 @@ impl Builder<'_> {
         let Some(name) = self.features.get(id) else {
             return false;
         };
-        self.part.features().iter().any(|f| {
-            f.name() == name && matches!(f, Feature::Sketch(s) if matches!(s.placement(), SketchPlacement::OnFace(_)))
-        })
+        self.part
+            .features()
+            .iter()
+            .any(|f| f.name() == name && matches!(f, Feature::Sketch(s) if matches!(s.placement(), PlaneChoice::On(_))))
     }
 
     /// The sketch with the id `id` in the program, solved, with its regions, in the current state.
@@ -1366,14 +1367,9 @@ impl Builder<'_> {
             Name::numbered(None, Token::Sketch, FIRST_NUMBER),
             BasePlane::Top.frame(false),
         );
-        SketchFeature::new(
-            probe.name().clone(),
-            SketchPlacement::OnFace(face.clone()),
-            false,
-            probe,
-        )
-        .frame(self.state())
-        .ok()
+        SketchFeature::new(probe.name().clone(), PlaneChoice::On(face.clone()), false, probe)
+            .frame(self.state())
+            .ok()
     }
 
     /// The names of the faces in the current state that a query of a face names, at least one, sorted, for a sketch

@@ -1,6 +1,6 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
-import type { BasePlaneView, DerivationKindSpec, Revived } from '@purrametric/protocol';
+import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
 import { type AppState, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 
 import { draftComplete } from '../features/pages';
@@ -404,13 +404,20 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
   }),
 ];
 
-/** The base plane a context menu was opened on, with its frame, or none. */
-function menuBasePlane({ state, uiState }: CommandContext): Revived<BasePlaneView> | null {
+/**
+ * The frame of the plane a context menu was opened on, or none: of a base plane as the kernel reports it, of a
+ * construction plane as the main view shows it (a hidden one is not in the view and has no frame to look at).
+ */
+function menuPlaneFrame({ state, uiState }: CommandContext): Revived<FrameView> | null {
   const target = uiState.menu?.target;
-  if (target?.kind !== 'basePlane' || state.connection.status !== 'ready') {
-    return null;
+  if (target?.kind === 'basePlane') {
+    const ready = state.connection.status === 'ready' ? state.connection.basePlanes : [];
+    return ready.find((view) => view.plane === target.plane)?.frame ?? null;
   }
-  return state.connection.basePlanes.find((view) => view.plane === target.plane) ?? null;
+  if (target?.kind === 'plane') {
+    return state.views.Main.planes.find((plane) => plane.name === target.name)?.frame ?? null;
+  }
+  return null;
 }
 
 const VIEW_COMMANDS: readonly Command[] = [
@@ -441,11 +448,11 @@ const VIEW_COMMANDS: readonly Command[] = [
     icon: 'normalTo',
     label: 'command.lookAtPlane',
     tip: 'tip.lookAtPlane',
-    enabled: (context) => context.viewer !== null && menuBasePlane(context) !== null,
+    enabled: (context) => context.viewer !== null && menuPlaneFrame(context) !== null,
     run(context) {
-      const plane = menuBasePlane(context);
-      if (context.viewer && plane) {
-        context.viewer.lookAt(plane.frame);
+      const frame = menuPlaneFrame(context);
+      if (context.viewer && frame) {
+        context.viewer.lookAt(frame);
       }
     },
   }),
@@ -691,8 +698,11 @@ export const FEATURE_MENU: readonly string[] = [
   'deleteFeature',
 ];
 
-/** The commands that act on a base plane in the context menu of the tree, after those that place a feature on it. */
-export const BASE_PLANE_MENU: readonly string[] = ['lookAtPlane'];
+/**
+ * The commands that act on a plane (a base plane or a construction plane) in a context menu, after those that place a
+ * feature on it.
+ */
+export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
 /** The commands of the context menu of the 3D view, by mode. */
 export const VIEW_MENU: readonly string[] = ['fit', ...STANDARD_VIEW_COMMANDS];

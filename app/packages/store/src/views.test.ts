@@ -33,7 +33,7 @@ function mesh(face: number, body: number): Revived<FaceMesh> {
 }
 
 function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
-  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], ...partial };
+  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], ...partial };
 }
 
 describe('the questions about a view', () => {

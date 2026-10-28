@@ -96,7 +96,7 @@ class ViewerImpl implements Viewer {
   private readonly renderer: Renderer;
   private readonly buffers = new Map<ViewKind, { readonly buffers: ViewBuffers; readonly uploaded: Uploaded }>();
   private readonly planeBuffers: PlaneBuffers;
-  private planesUploaded: string | null = null;
+  private planesUploaded: { readonly key: string; readonly geometry: ViewGeometry } | null = null;
   private debugBuffers: DebugBuffers | null = null;
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
@@ -170,7 +170,7 @@ class ViewerImpl implements Viewer {
     const pose = this.currentPose();
     return pick(
       this.scene.activeGeometry(),
-      this.scene.basePlaneShapes(),
+      this.scene.planeShapes(),
       this.scene.debug,
       this.pickable,
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
@@ -197,6 +197,11 @@ class ViewerImpl implements Viewer {
 
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {
     this.scene.setBasePlanes(planes);
+    this.requestRender();
+  }
+
+  setConstructionPlanesShown(shown: boolean): void {
+    this.scene.setConstructionPlanesShown(shown);
     this.requestRender();
   }
 
@@ -351,16 +356,21 @@ class ViewerImpl implements Viewer {
     return buffers;
   }
 
-  /** The GPU copy of the base planes, brought up to date, or none without base planes. */
+  /**
+   * The GPU copy of the base planes and the construction planes, brought up to date, or none without planes. Uploaded
+   * again when the base planes, the emphasis, their size or the active geometry (which holds the construction planes)
+   * changed.
+   */
   private preparePlanes(): PlaneBuffers | null {
-    const shapes = this.scene.basePlaneShapes();
+    const shapes = this.scene.planeShapes();
     if (shapes.length === 0) {
       return null;
     }
-    const key = `${this.scene.planeRevision}:${this.scene.emphasisRevision}:${this.scene.basePlaneHalfSize()}`;
-    if (this.planesUploaded !== key) {
-      this.planeBuffers.upload(shapes, (plane) => this.scene.codeOfPlane(plane));
-      this.planesUploaded = key;
+    const key = `${this.scene.planeRevision}:${this.scene.emphasisRevision}:${this.scene.planeHalfSize()}`;
+    const geometry = this.scene.activeGeometry();
+    if (this.planesUploaded?.key !== key || this.planesUploaded.geometry !== geometry) {
+      this.planeBuffers.upload(shapes, (owner) => this.scene.codeOfPlane(owner));
+      this.planesUploaded = { key, geometry };
     }
     return this.planeBuffers;
   }

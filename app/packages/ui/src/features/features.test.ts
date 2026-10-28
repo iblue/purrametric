@@ -22,7 +22,9 @@ import {
 import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
-import { canSketchOn, DEFAULT_SKETCH_PLANE, newSketch } from './sketch-feature';
+import { DEFAULT_PLANE_CHOICE } from './plane-choice';
+import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
+import { canSketchOn, newSketch } from './sketch-feature';
 import { isPathCurve, newSweep } from './sweep-feature';
 import { newOperation, operationComplete, operationOf, selectedRegions, withOperationKind } from './tool-body';
 
@@ -252,9 +254,12 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
   };
 }
 
+/** The construction plane of the main view of `stateWithFaces`. */
+const PLANE = 30;
+
 /**
  * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of body 9,
- * and a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, with a selection.
+ * a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, and a construction plane 30, with a selection.
  */
 function stateWithFaces(selection: readonly number[]): AppState {
   const initial = createApp({
@@ -285,6 +290,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
         regions: [region],
       },
     ],
+    planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
@@ -427,6 +433,8 @@ describe('the registry of features', () => {
     expect(FEATURE_TOOLBAR).toEqual([
       'sketch',
       SEPARATOR,
+      'plane',
+      SEPARATOR,
       'extrude',
       'cut',
       SEPARATOR,
@@ -440,10 +448,12 @@ describe('the registry of features', () => {
     ]);
   });
 
-  it('offers a sketch on a base plane and a planar face, a fillet on an edge, nothing on a curved face', () => {
+  it('offers a sketch and a plane on a plane or a planar face, a fillet on an edge, nothing on a curved face', () => {
     const state = stateWithFaces([]);
-    expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch']);
-    expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch']);
+    expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch', 'plane']);
+    expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch', 'plane']);
+    expect(placementCommands(state, { kind: 'plane', name: PLANE })).toEqual(['sketch', 'plane']);
+    expect(placementCommands(state, { kind: 'plane', name: 31 })).toEqual([]);
     expect(placementCommands(state, { kind: 'face', name: 2 })).toEqual([]);
     expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['fillet']);
     expect(placementCommands(state, { kind: 'vertex', name: 3 })).toEqual([]);
@@ -453,7 +463,8 @@ describe('the registry of features', () => {
     expect(fieldBasePlanes({ type: 'sketch', placement: { type: 'base', plane: 'Right' }, flip: false })).toEqual([
       'Right',
     ]);
-    expect(fieldBasePlanes({ type: 'sketch', placement: { type: 'onFace', face: 1 }, flip: false })).toEqual([]);
+    expect(fieldBasePlanes({ type: 'sketch', placement: { type: 'on', reference: 1 }, flip: false })).toEqual([]);
+    expect(fieldBasePlanes(newPlane(stateWithFaces([]), { kind: 'basePlane', plane: 'Front' }))).toEqual(['Front']);
   });
 });
 
@@ -463,28 +474,77 @@ describe('newSketch', () => {
       type: 'base',
       plane: 'Front',
     });
-    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2 }).placement).toEqual({
-      type: 'onFace',
-      face: 2,
+    expect(newSketch(stateWithFaces([]), { kind: 'face', name: 2 }).placement).toEqual({ type: 'on', reference: 2 });
+    expect(newSketch(stateWithFaces([1]), { kind: 'plane', name: PLANE }).placement).toEqual({
+      type: 'on',
+      reference: PLANE,
     });
   });
 
-  it('places the sketch on the one selected face, else on the default plane', () => {
-    expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'onFace', face: 1 });
-    expect(newSketch(stateWithFaces([1, 2])).placement).toEqual({ type: 'base', plane: DEFAULT_SKETCH_PLANE });
-    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual({
-      type: 'base',
-      plane: DEFAULT_SKETCH_PLANE,
-    });
+  it('places the sketch on the one selected face or plane, else on the default plane', () => {
+    expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'on', reference: 1 });
+    expect(newSketch(stateWithFaces([PLANE])).placement).toEqual({ type: 'on', reference: PLANE });
+    expect(newSketch(stateWithFaces([1, 2])).placement).toEqual(DEFAULT_PLANE_CHOICE);
+    expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual(DEFAULT_PLANE_CHOICE);
   });
 
-  it('can be placed on base planes and the faces the kernel reports as planar', () => {
+  it('can be placed on base planes, the faces the kernel reports as planar and the planes of the view', () => {
     const s = stateWithFaces([]);
     expect(canSketchOn(s, { kind: 'basePlane', plane: 'Right' })).toBe(true);
+    expect(canSketchOn(s, { kind: 'plane', name: PLANE })).toBe(true);
+    expect(canSketchOn(s, { kind: 'plane', name: 31 })).toBe(false);
     expect(canSketchOn(s, { kind: 'face', name: 1 })).toBe(true);
     expect(canSketchOn(s, { kind: 'face', name: 2 })).toBe(false);
     expect(canSketchOn(s, { kind: 'face', name: 3 })).toBe(false);
     expect(canSketchOn(s, { kind: 'edge', name: 7 })).toBe(false);
+  });
+});
+
+describe('newPlane', () => {
+  it('lies at the default distance from the plane or face it is opened on, before the selection', () => {
+    expect(newPlane(stateWithFaces([1]), { kind: 'plane', name: PLANE })).toEqual({
+      type: 'plane',
+      definition: {
+        type: 'offset',
+        base: { type: 'on', reference: PLANE },
+        distance: DEFAULT_PLANE_DISTANCE,
+        reverse: false,
+      },
+      flip: false,
+    });
+    expect(newPlane(stateWithFaces([]), { kind: 'basePlane', plane: 'Right' }).definition.base).toEqual({
+      type: 'base',
+      plane: 'Right',
+    });
+  });
+
+  it('lies on the one selected face or plane, else on the default plane', () => {
+    expect(newPlane(stateWithFaces([1])).definition.base).toEqual({ type: 'on', reference: 1 });
+    expect(newPlane(stateWithFaces([1, PLANE])).definition.base).toEqual(DEFAULT_PLANE_CHOICE);
+    expect(newPlane(stateWithFaces([]), { kind: 'edge', name: 5 }).definition.base).toEqual(DEFAULT_PLANE_CHOICE);
+  });
+
+  it('takes a base plane, a face or a plane into its field and falls back to the default plane', () => {
+    const [field] = FEATURES.plane.fields(newPlane(stateWithFaces([])));
+    const state = stateWithFaces([]);
+    const spec = newPlane(state);
+    expect(field?.kinds).toEqual(['basePlane', 'face', 'plane']);
+    const onPlane = field?.pick(spec, { kind: 'plane', name: PLANE }, state);
+    expect(onPlane?.definition.base).toEqual({ type: 'on', reference: PLANE });
+    expect(field?.items(onPlane ?? spec)).toEqual([{ kind: 'name', name: PLANE }]);
+    expect(field?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(onPlane && field?.remove(onPlane, { kind: 'name', name: PLANE }).definition.base).toEqual(
+      DEFAULT_PLANE_CHOICE,
+    );
+    expect(FEATURES.plane.complete(spec) && FEATURES.plane.previewable(spec)).toBe(true);
+  });
+
+  it('measures its distance and nothing else', () => {
+    const spec = newPlane(stateWithFaces([]));
+    expect(PLANE_MEASURES.value(spec, { type: 'distance' })).toBe(DEFAULT_PLANE_DISTANCE);
+    expect(PLANE_MEASURES.value(spec, { type: 'extent' })).toBeNull();
+    expect(PLANE_MEASURES.withValue(spec, { type: 'distance' }, 4).definition.distance).toBe(4);
+    expect(PLANE_MEASURES.withValue(spec, { type: 'first' }, 4)).toBe(spec);
   });
 });
 
@@ -493,9 +553,19 @@ const plus = (id: number) => id + 100;
 
 describe('SPEC_NAMES', () => {
   it('reads and replaces the face of a sketch on a face, and nothing of one on a base plane', () => {
-    const onFace = { type: 'sketch', placement: { type: 'onFace', face: 3 }, flip: false } as const;
+    const onFace = { type: 'sketch', placement: { type: 'on', reference: 3 }, flip: false } as const;
     expect(SPEC_NAMES.names(onFace)).toEqual([3]);
-    expect(SPEC_NAMES.renamed(onFace, plus)).toEqual({ ...onFace, placement: { type: 'onFace', face: 103 } });
+    expect(SPEC_NAMES.renamed(onFace, plus)).toEqual({ ...onFace, placement: { type: 'on', reference: 103 } });
+    const plane = {
+      type: 'plane',
+      definition: { type: 'offset', base: { type: 'on', reference: 4 }, distance: 2, reverse: true },
+      flip: true,
+    } as const;
+    expect(SPEC_NAMES.names(plane)).toEqual([4]);
+    expect(SPEC_NAMES.renamed(plane, plus)).toEqual({
+      ...plane,
+      definition: { ...plane.definition, base: { type: 'on', reference: 104 } },
+    });
     const onBase = { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false } as const;
     expect(SPEC_NAMES.names(onBase)).toEqual([]);
     expect(SPEC_NAMES.renamed(onBase, plus)).toEqual(onBase);

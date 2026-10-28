@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { PickHit, PickKind, ScreenPoint, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { depthReach, ScreenProjection, screenRay, standardOrientation } from '../camera/camera';
-import type { BasePlaneShape } from '../scene/base-planes';
+import type { PlaneShape } from '../scene/plane-shapes';
+import { basePlaneShape, constructionPlaneShape } from '../scene/plane-shapes';
 import { assembleViewGeometry } from '../scene/view-geometry';
 import type { ViewGeometry } from '../scene/view-geometry';
 import { ViewState } from '../scene/view-state';
@@ -23,7 +24,7 @@ import type { PickCamera } from './picking';
 import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, VERTEX_PICK_RADIUS } from './picking';
 
 const VIEWPORT: Viewport = { width: 1000, height: 1000 };
-const ALL: ReadonlySet<PickKind> = new Set(['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane']);
+const ALL: ReadonlySet<PickKind> = new Set(['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'plane']);
 
 /** Looking down from the top at the origin, 100 mm across the view: one pixel is 0.1 mm. */
 const TOP: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 100 };
@@ -123,7 +124,7 @@ describe('pick', () => {
     expect(picked(pick(below, [], null, ALL, camera(TOP), screen(TOP, [1, 1, 10])))).toBe('face 11');
   });
 
-  const planes: BasePlaneShape[] = BASE_PLANES.map((view) => ({ view, halfSize: 40 }));
+  const planes: PlaneShape[] = BASE_PLANES.map((view) => basePlaneShape(view, 40));
 
   it('takes a base plane where nothing else is hit', () => {
     const empty = geometryOf({});
@@ -140,6 +141,19 @@ describe('pick', () => {
     expect(pick(below, planes, null, ALL, camera(iso), nearBorder)?.kind).toBe('basePlane');
     const inside = screen(iso, [35, -35, 0]);
     expect(pick(below, planes, null, ALL, camera(iso), inside)?.kind).toBe('face');
+  });
+
+  it('takes a construction plane of the view by its name, and each kind of plane only where pickable', () => {
+    const frame = { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+    const display = { name: 70, frame };
+    const withPlane = geometryOf({ planes: [display] });
+    expect(withPlane.planes).toEqual([display]);
+    const shapes = [...planes, constructionPlaneShape(display, 40)];
+    const at = screen(TOP, [30, 30, 5]);
+    expect(picked(pick(withPlane, shapes, null, ALL, camera(TOP), at))).toBe('plane 70');
+    const onlyBase = new Set<PickKind>(['basePlane']);
+    expect(picked(pick(withPlane, shapes, null, onlyBase, camera(TOP), at))).toBe('basePlane Top');
+    expect(pick(withPlane, shapes, null, new Set<PickKind>(['face']), camera(TOP), at)).toBeNull();
   });
 });
 
@@ -202,10 +216,10 @@ describe('nearestMeshHit', () => {
 
 describe('nearestPlaneHit', () => {
   it('marks hits near the border and prefers them', () => {
-    const planes: BasePlaneShape[] = BASE_PLANES.map((view) => ({ view, halfSize: 40 }));
+    const planes: PlaneShape[] = BASE_PLANES.map((view) => basePlaneShape(view, 40));
     const ray = screenRay(TOP, VIEWPORT, 100, screen(TOP, [39.5, 0, 0]));
     const hit = nearestPlaneHit(ray, planes, 0.1);
-    expect(hit?.shape.view.plane).toBe('Top');
+    expect(hit?.shape.owner).toEqual({ kind: 'basePlane', plane: 'Top' });
     expect(hit?.nearBorder).toBe(true);
     const middle = nearestPlaneHit(screenRay(TOP, VIEWPORT, 100, screen(TOP, [20, 20, 0])), planes, 0.1);
     expect(middle?.nearBorder).toBe(false);

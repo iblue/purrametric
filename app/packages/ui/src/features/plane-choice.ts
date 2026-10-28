@@ -1,0 +1,101 @@
+// The choice of a plane something stands on, as the pages of features hold it: a base plane, a planar face or a
+// construction plane. A sketch lies on one, a construction plane is offset from one; both take it from the same
+// selection field, the same picks and the same context menu, defined once here.
+import type { PlaneChoice, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
+
+import type { PickedItem, PickedObject, SpecField } from './feature-module';
+
+/** A choice of a plane in the parameters of a feature. */
+export type Choice = Revived<PlaneChoice>;
+
+/** The plane chosen when nothing else is: Top, the ground plane of most parts. */
+export const DEFAULT_PLANE_CHOICE: Choice = { type: 'base', plane: 'Top' };
+
+/**
+ * The choice a picked object stands for: a base plane, or a face or a construction plane by its name; none for any
+ * other object. Whether a face is planar is the kernel's decision when the feature regenerates (see `canStandOn`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function pickedChoice(on: PickedObject): Choice | null {
+  if (on.kind === 'basePlane') {
+    return { type: 'base', plane: on.plane };
+  }
+  return on.kind === 'face' || on.kind === 'plane' ? { type: 'on', reference: on.name } : null;
+}
+
+/**
+ * Whether something can stand on an object of the main view: a base plane, a face the kernel reports as planar, or a
+ * construction plane the main view shows.
+ *
+ * # Cost
+ * O(1) for a base plane or a face, O(planes) for a construction plane.
+ */
+export function canStandOn(state: AppState, on: PickedObject): boolean {
+  const main = state.views.Main;
+  switch (on.kind) {
+    case 'basePlane':
+      return true;
+    case 'face':
+      return main.faces.get(on.name)?.planar ?? false;
+    case 'plane':
+      return main.planes.some((plane) => plane.name === on.name);
+    case 'edge':
+    case 'vertex':
+    case 'region':
+    case 'sketchCurve':
+      return false;
+  }
+}
+
+/**
+ * The choice of the selection: the one selected object if it is a face or a construction plane of the main view; none
+ * otherwise.
+ *
+ * # Cost
+ * O(planes).
+ */
+export function selectedChoice(state: AppState): Choice | null {
+  const [name] = state.selection;
+  if (state.selection.length !== 1 || name === undefined) {
+    return null;
+  }
+  const main = state.views.Main;
+  const known = main.faces.has(name) || main.planes.some((plane) => plane.name === name);
+  return known ? { type: 'on', reference: name } : null;
+}
+
+/**
+ * The selection field of a choice of a plane, on parameters of type `S` that hold it where `get` and `set` say. It
+ * holds exactly one item: removing it falls back to the default plane.
+ *
+ * # Preconditions
+ * None.
+ */
+export function planeChoiceField<S>(
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
+  get: (spec: S) => Choice,
+  set: (spec: S, choice: Choice) => S,
+): SpecField<S> {
+  return {
+    ...texts,
+    kinds: ['basePlane', 'face', 'plane'],
+    items(spec): readonly PickedItem[] {
+      const choice = get(spec);
+      return choice.type === 'base'
+        ? [{ kind: 'basePlane', plane: choice.plane }]
+        : [{ kind: 'name', name: choice.reference }];
+    },
+    pick(spec, hit) {
+      const choice = pickedChoice(hit);
+      return choice === null ? null : set(spec, choice);
+    },
+    remove: (spec) => set(spec, DEFAULT_PLANE_CHOICE),
+    renamed(spec, rename) {
+      const choice = get(spec);
+      return choice.type === 'on' ? set(spec, { type: 'on', reference: rename(choice.reference) }) : spec;
+    },
+  };
+}

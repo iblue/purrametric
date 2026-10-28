@@ -338,7 +338,7 @@ button {
   font-style: italic;
 }
 .tree-row.rolled .tree-icon,
-.tree-row.hidden-sketch .tree-icon {
+.tree-row.hidden-feature .tree-icon {
   opacity: 0.4;
 }
 .tree-row.has-error .tree-name {

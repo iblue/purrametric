@@ -3,8 +3,9 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { FilletSet } from "./FilletSet";
 import type { NameId } from "./NameId";
+import type { PlaneChoice } from "./PlaneChoice";
+import type { PlaneDefinition } from "./PlaneDefinition";
 import type { RevolveExtent } from "./RevolveExtent";
-import type { SketchPlacement } from "./SketchPlacement";
 import type { ToolOperation } from "./ToolOperation";
 
 /**
@@ -14,7 +15,7 @@ export type FeatureSpec = { "type": "sketch",
 /**
  * Where the sketch lies.
  */
-placement: SketchPlacement, 
+placement: PlaneChoice, 
 /**
  * Turn the normal: the sketch looks at its plane from the other side.
  */
@@ -79,4 +80,13 @@ sets: Array<FilletSet>,
 /**
  * Take along edges that continue a chosen edge tangentially.
  */
-propagate: boolean, };
+propagate: boolean, } | { "type": "plane", 
+/**
+ * How the plane is made.
+ */
+definition: PlaneDefinition, 
+/**
+ * Turn the normal: sketches on the plane look at it from the other side, planes offset from it go the
+ * other way.
+ */
+flip: boolean, };

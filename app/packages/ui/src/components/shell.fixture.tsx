@@ -1,4 +1,4 @@
-// Doubles for the tests of the components (used by tests only): a scripted kernel with a part of two features, a
+// Doubles for the tests of the components (used by tests only): a scripted kernel with a part of three features, a
 // viewer that records what it is asked, and an environment without dialogs.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
@@ -34,7 +34,7 @@ import { Shell } from './Shell';
 
 /**
  * The names of the test part: Sketch 1 (10), Extrude 1 (11), a region (12), a planar face (13), a body (14), a curved
- * face (15).
+ * face (15), Plane 1 (17), the construction plane of a plane feature.
  */
 export const NAMES: readonly NameNode[] = [
   { id: 10, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
@@ -43,6 +43,7 @@ export const NAMES: readonly NameNode[] = [
   { id: 13, body: { type: 'created', creator: 11, role: 'End', sources: [12] } },
   { id: 14, body: { type: 'created', creator: 11, role: 'Body', sources: [] } },
   { id: 15, body: { type: 'created', creator: 11, role: 'Side', sources: [] } },
+  { id: 17, body: { type: 'numbered', owner: null, kind: 'Plane', number: 1 } },
 ];
 
 /** A face of the body of the test part, without points: the components never look at them. */
@@ -66,7 +67,7 @@ const BASE_PLANES: BasePlaneView[] = [
   { plane: 'Right', frame: { origin: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] } },
 ];
 
-/** The main view of the test part: one body of a planar and a curved face. */
+/** The main view of the test part: one body of a planar and a curved face, and Plane 1 5 mm above Top. */
 const MAIN_VIEW: ModelView = {
   kind: 'Main',
   reset: true,
@@ -74,6 +75,7 @@ const MAIN_VIEW: ModelView = {
   faces: [face(13, true), face(15, false)],
   removedFaces: [],
   sketches: [],
+  planes: [{ name: 17, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
 };
 
 const FEATURES: readonly FeatureView[] = [
@@ -100,9 +102,20 @@ const FEATURES: readonly FeatureView[] = [
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
     },
   },
+  {
+    name: 17,
+    spec: {
+      type: 'plane',
+      definition: { type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 5, reverse: false },
+      flip: false,
+    },
+    suppressed: false,
+    hidden: false,
+    status: { type: 'ok' },
+  },
 ];
 
-const PART: PartView = { features: [...FEATURES], rollback: 2, canUndo: true, canRedo: false };
+const PART: PartView = { features: [...FEATURES], rollback: 3, canUndo: true, canRedo: false };
 
 const SKETCH: SketchView = {
   feature: 10,
@@ -288,6 +301,11 @@ export class ViewerDouble implements Viewer {
   }
   setBasePlanes(): void {
     this.calls.push('setBasePlanes');
+  }
+  /** Whether the construction planes are shown, as the last call of `setConstructionPlanesShown` left it. */
+  constructionPlanesShown = true;
+  setConstructionPlanesShown(shown: boolean): void {
+    this.constructionPlanesShown = shown;
   }
   /** The debug values shown last. */
   debugValues: Parameters<Viewer['setDebug']>[0] = [];

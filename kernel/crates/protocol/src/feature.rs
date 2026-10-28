@@ -18,7 +18,7 @@ pub enum FeatureSpec {
     /// existing sketch feature keeps its content.
     Sketch {
         /// Where the sketch lies.
-        placement: SketchPlacement,
+        placement: PlaneChoice,
         /// Turn the normal: the sketch looks at its plane from the other side.
         flip: bool,
     },
@@ -68,22 +68,46 @@ pub enum FeatureSpec {
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
     },
+    /// A construction plane: a plane of its own with a name, on which sketches lie.
+    Plane {
+        /// How the plane is made.
+        definition: PlaneDefinition,
+        /// Turn the normal: sketches on the plane look at it from the other side, planes offset from it go the
+        /// other way.
+        flip: bool,
+    },
 }
 
-/// Where a sketch lies.
+/// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum SketchPlacement {
+pub enum PlaneChoice {
     /// One of the three base planes through the origin.
     Base {
         /// Which plane.
         plane: BasePlane,
     },
-    /// A planar face.
-    OnFace {
-        /// The face.
-        face: NameId,
+    /// A planar face or a construction plane.
+    On {
+        /// The face, or the plane feature of the construction plane.
+        reference: NameId,
+    },
+}
+
+/// How a construction plane is made.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PlaneDefinition {
+    /// Parallel to a plane, moved along its normal.
+    Offset {
+        /// The plane it is parallel to.
+        base: PlaneChoice,
+        /// How far along the normal of `base`, in millimetres, at least 0.
+        distance: f64,
+        /// Move against the normal of `base` instead of along it; the distance has no sign.
+        reverse: bool,
     },
 }
 
@@ -268,6 +292,27 @@ mod tests {
         assert!(json.contains(r#""extent":{"type":"symmetric","angle":1.0}"#), "{json}");
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
+
+    #[test]
+    fn a_plane_on_a_reference_carries_its_offset_on_the_wire() {
+        let spec = FeatureSpec::Plane {
+            definition: PlaneDefinition::Offset {
+                base: PlaneChoice::On { reference: NameId(4) },
+                distance: 2.5,
+                reverse: true,
+            },
+            flip: true,
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"type":"plane","definition":{"type":"offset","base":{"type":"on","reference":4},"#,
+                r#""distance":2.5,"reverse":true},"flip":true}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
 }
 
 /// Which number of a feature's parameters a [`ParameterView`] is about.
@@ -287,6 +332,8 @@ pub enum FeatureParameter {
         /// The index of the set.
         set: u32,
     },
+    /// The distance of a construction plane from the plane it is offset from.
+    Distance,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

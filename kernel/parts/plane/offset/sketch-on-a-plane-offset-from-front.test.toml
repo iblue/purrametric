@@ -1,0 +1,16 @@
+description = "A construction plane offset by 10 from Front (Plane 1, hidden), a rectangle of 4 × 2 sketched on it and extruded blind by 5: a box between y = −15 and y = −10."
+
+# Checked by hand: the sketch lies in the frame of Front moved by 10 along its normal −Y, x along X and y along Z, so
+# the rectangle covers x in [0, 4] and z in [0, 2]; the extrusion goes along the normal, y in [−15, −10]. Volume
+# 4 · 2 · 5 = 40, area 2 · (8 + 20 + 10) = 76, centroid (2, −12.5, 1).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 40.0
+area = 76.0
+centroid = [2.0, -12.5, 1.0]

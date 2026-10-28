@@ -7,6 +7,7 @@ import type {
   FaceMesh,
   ModelViews,
   NameId,
+  PlaneDisplay,
   Revived,
   SketchDisplay,
   ViewKind,
@@ -56,6 +57,11 @@ export class ViewState {
   /** The solved sketches. */
   get sketches(): readonly Revived<SketchDisplay>[] {
     return this.view.sketches;
+  }
+
+  /** The construction planes that are shown. */
+  get planes(): readonly Revived<PlaneDisplay>[] {
+    return this.view.planes;
   }
 
   /** The number of changes so far. */

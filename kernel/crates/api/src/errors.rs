@@ -138,6 +138,9 @@ impl Coded for ParameterError {
             ParameterError::PathOffProfile { distance } => {
                 data.segment("PathOffProfile").number(*distance);
             }
+            ParameterError::DistanceNegative { distance } => {
+                data.segment("DistanceNegative").number(*distance);
+            }
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }
@@ -588,6 +591,14 @@ mod tests {
         assert_eq!(view.code, "Parameter.LengthNotPositive");
         assert_eq!(view.numbers, vec![-2.0]);
         assert!(view.objects.is_empty());
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::DistanceNegative { distance: -3.0 }),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Parameter.DistanceNegative", vec![-3.0])
+        );
         let failure = OperationFailure {
             operation: OperationKind::PlanarSheet,
             error: OperationError::Profile(ProfileError::GapAtCorner { r#loop: 1, corner: 4 }),

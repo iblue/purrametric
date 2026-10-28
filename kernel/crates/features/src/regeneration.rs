@@ -86,7 +86,26 @@ impl<'a> Regeneration<'a> {
     /// [`FeatureError::Reference`] with [`ReferenceError::WrongKind`] if the reference has another kind, otherwise
     /// with the error of [`Reference::resolve`].
     pub fn resolve(&mut self, index: usize, kind: EntityKind, need: Need) -> Result<Resolution, FeatureError> {
-        let resolution = resolve_parameter(self.references[index], index, kind, self.input, need)?;
+        self.resolve_among(index, &[kind], need)
+    }
+
+    /// Resolves reference number `index` as [`Regeneration::resolve`] does, for a place that takes objects of any of
+    /// the kinds `kinds`, e.g. the plane of a sketch, which is a face or a construction plane. Fills a gap: the
+    /// documentation checks exactly one kind.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references of the feature.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] with [`ReferenceError::WrongKind`] if the reference has none of the kinds,
+    /// otherwise with the error of [`Reference::resolve`].
+    pub fn resolve_among(
+        &mut self,
+        index: usize,
+        kinds: &[EntityKind],
+        need: Need,
+    ) -> Result<Resolution, FeatureError> {
+        let resolution = resolve_parameter(self.references[index], index, kinds, self.input, need)?;
         self.resolutions[index] = Some(resolution.clone());
         Ok(resolution)
     }
@@ -302,24 +321,25 @@ pub(crate) fn impossible(error: OperationError) -> ! {
     )
 }
 
-/// Resolves `reference`, number `index` of a feature, against `input` as the feature needs it at this place: of kind
-/// `kind`, with `need`. Outside a regeneration for what the application asks of a feature that did not regenerate
-/// (e.g. the frame of a failed sketch, [`crate::SketchFeature::frame`]); inside through [`Regeneration::resolve`].
+/// Resolves `reference`, number `index` of a feature, against `input` as the feature needs it at this place: of one
+/// of the kinds `kinds`, with `need`. Outside a regeneration for what the application asks of a feature that did not
+/// regenerate (e.g. the frame of a failed sketch, [`crate::SketchFeature::frame`]); inside through
+/// [`Regeneration::resolve`] and [`Regeneration::resolve_among`].
 ///
 /// # Errors
-/// [`FeatureError::Reference`] with `index` and [`ReferenceError::WrongKind`] if the reference has another kind,
+/// [`FeatureError::Reference`] with `index` and [`ReferenceError::WrongKind`] if the reference has none of the kinds,
 /// otherwise with the error of [`Reference::resolve`].
 ///
 /// # Cost
-/// That of [`Reference::resolve`].
+/// That of [`Reference::resolve`], plus O(kinds).
 pub(crate) fn resolve_parameter(
     reference: &Reference,
     index: usize,
-    kind: EntityKind,
+    kinds: &[EntityKind],
     input: &State,
     need: Need,
 ) -> Result<Resolution, FeatureError> {
-    if reference.kind() != kind {
+    if !kinds.contains(&reference.kind()) {
         return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
     }
     reference

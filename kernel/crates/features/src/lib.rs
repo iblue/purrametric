@@ -21,7 +21,8 @@
 //! algorithm.
 //!
 //! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
-//! removed from or intersected with the bodies of a scope), the boolean feature and the fillet.
+//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet and the construction
+//! plane.
 
 mod boolean_feature;
 mod derive;
@@ -33,6 +34,8 @@ mod index;
 mod namer;
 mod parameter;
 mod part;
+mod plane_choice;
+mod plane_feature;
 mod reference;
 mod regeneration;
 mod revolve;
@@ -53,11 +56,13 @@ pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
+pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice};
+pub use plane_feature::{PlaneDefinition, PlaneFeature};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
-pub use sketch_feature::{BasePlane, SketchFeature, SketchPlacement};
-pub use state::{SketchEntry, State};
+pub use sketch_feature::SketchFeature;
+pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use tool::ToolOperation;
 
@@ -72,6 +77,8 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
 mod fillet_tests;
+#[cfg(test)]
+mod plane_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

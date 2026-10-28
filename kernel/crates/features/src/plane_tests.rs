@@ -1,0 +1,415 @@
+//! Tests of the construction plane: its frame against that of its source, a sketch on it against the same sketch on
+//! the source, an offset from a face that follows the face, its failures, references to it, and a part that sketches
+//! and extrudes on a plane offset from Front.
+
+use std::sync::Arc;
+
+use pm_geometry::Frame;
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_sketch::Sketch;
+
+use crate::prelude::*;
+use crate::tests::{
+    Collect, block, circle, extrude, extrude_with, face_reference, failure, locations_at, rectangle, sketch_on,
+    slanted_prism,
+};
+use crate::{
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, Located, Need, ParameterError,
+    ParameterGeometry, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError, SketchFeature,
+};
+
+/// Inserts a plane offset by `distance` from `base` along its normal at the marker and regenerates from it; returns
+/// its index and the failure of the regeneration, if any.
+fn plane_on(part: &mut Part, base: PlaneChoice, distance: f64, flip: bool) -> (usize, Option<FeatureError>) {
+    plane_on_reversed(part, base, distance, false, flip)
+}
+
+/// Inserts a plane as [`plane_on`], against the normal of `base` if `reverse`.
+fn plane_on_reversed(
+    part: &mut Part,
+    base: PlaneChoice,
+    distance: f64,
+    reverse: bool,
+    flip: bool,
+) -> (usize, Option<FeatureError>) {
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base,
+        distance,
+        reverse,
+    };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name, definition, flip)));
+    (at, part.regenerate(at).err().map(|f| f.error))
+}
+
+/// Inserts a plane as [`plane_on`] that regenerates; returns its index.
+fn plane(part: &mut Part, base: PlaneChoice, distance: f64, flip: bool) -> usize {
+    let (at, error) = plane_on(part, base, distance, flip);
+    assert!(error.is_none(), "the plane regenerates: {error:?}");
+    at
+}
+
+/// The frame of the plane the feature at `at` made.
+fn plane_frame(part: &Part, at: usize) -> Frame {
+    let state = part.state_after(at).expect("computed");
+    state.plane(part.features()[at].name()).expect("the plane").frame
+}
+
+/// The reference to the plane the feature at `at` made, in the state after it.
+fn plane_reference(part: &Part, at: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    Reference::new(state, part.features()[at].name().clone()).expect("the plane exists")
+}
+
+/// Inserts an empty sketch on `placement`, flipped as `flip` says, regenerates it and returns its frame.
+fn sketch_frame_on(part: &mut Part, placement: PlaneChoice, flip: bool) -> Frame {
+    let name = part.new_feature_name(Token::Sketch);
+    let sketch = Sketch::new(name.clone(), BasePlane::Top.frame(false));
+    let at = part.insert(Feature::Sketch(SketchFeature::new(name, placement, flip, sketch)));
+    part.regenerate(at).expect("the sketch regenerates");
+    *part
+        .state_after(at)
+        .expect("computed")
+        .sketches()
+        .last()
+        .expect("the sketch")
+        .sketch
+        .frame()
+}
+
+fn near(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() <= LINEAR_RESOLUTION
+}
+
+#[test]
+fn a_plane_at_distance_zero_is_its_base_plane_and_a_sketch_on_it_lies_as_on_the_base_plane() {
+    for base in [BasePlane::Top, BasePlane::Front, BasePlane::Right] {
+        for plane_flip in [false, true] {
+            let mut part = Part::new(Arc::new(Collect::default()));
+            let at = plane(&mut part, PlaneChoice::Base(base), 0.0, plane_flip);
+            assert_eq!(
+                plane_frame(&part, at),
+                base.frame(plane_flip),
+                "{base:?} flip {plane_flip}"
+            );
+            let on_plane = PlaneChoice::On(plane_reference(&part, at));
+            for sketch_flip in [false, true] {
+                let general = sketch_frame_on(&mut part, on_plane.clone(), sketch_flip);
+                let special = sketch_frame_on(&mut part, PlaneChoice::Base(base), plane_flip != sketch_flip);
+                assert_eq!(
+                    general, special,
+                    "{base:?} plane flip {plane_flip} sketch flip {sketch_flip}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sketch_on_a_plane_at_distance_zero_from_a_face_lies_as_on_the_face() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    // A vertical face: its x axis turns with a flipped normal, so the plane must carry the decision for Z.
+    let slanted = slanted_prism(&mut part);
+    let at = plane(&mut part, PlaneChoice::On(slanted.clone()), 0.0, false);
+    let on_plane = PlaneChoice::On(plane_reference(&part, at));
+    for flip in [false, true] {
+        let general = sketch_frame_on(&mut part, on_plane.clone(), flip);
+        let special = sketch_frame_on(&mut part, PlaneChoice::On(slanted.clone()), flip);
+        assert!(general.coincides(&special), "flip {flip}: {general:?} {special:?}");
+    }
+    let mut block = block();
+    let top = face_reference(&block.part, 1, Token::End);
+    let at = plane(&mut block.part, PlaneChoice::On(top.clone()), 0.0, true);
+    let on_plane = PlaneChoice::On(plane_reference(&block.part, at));
+    for flip in [false, true] {
+        let general = sketch_frame_on(&mut block.part, on_plane.clone(), flip);
+        let special = sketch_frame_on(&mut block.part, PlaneChoice::On(top.clone()), !flip);
+        assert!(
+            general.coincides(&special),
+            "a horizontal face, flip {flip}: {general:?} {special:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plane_at_a_distance_is_its_base_moved_along_the_unflipped_normal() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    for (base, flip) in [
+        (BasePlane::Top, false),
+        (BasePlane::Top, true),
+        (BasePlane::Front, true),
+    ] {
+        let at = plane(&mut part, PlaneChoice::Base(base), 7.0, flip);
+        let frame = plane_frame(&part, at);
+        let moved = base.frame(flip);
+        assert_eq!(
+            frame.origin(),
+            moved.origin() + base.normal() * 7.0,
+            "{base:?} flip {flip}"
+        );
+        assert_eq!((frame.x(), frame.y(), frame.z()), (moved.x(), moved.y(), moved.z()));
+    }
+}
+
+#[test]
+fn a_reversed_offset_goes_against_the_normal_and_its_distance_mark_with_it() {
+    let mut block = block();
+    let top = face_reference(&block.part, 1, Token::End);
+    for flip in [false, true] {
+        let (at, error) = plane_on_reversed(&mut block.part, PlaneChoice::On(top.clone()), 3.0, true, flip);
+        assert!(error.is_none(), "the plane regenerates: {error:?}");
+        let frame = plane_frame(&block.part, at);
+        let general = plane(&mut block.part, PlaneChoice::On(top.clone()), 0.0, flip);
+        let unmoved = plane_frame(&block.part, general);
+        assert!(
+            near(frame.origin(), Vec3::new(0.0, 0.0, 2.0)),
+            "flip {flip}: {:?}",
+            frame.origin()
+        );
+        assert_eq!(
+            (frame.x(), frame.y(), frame.z()),
+            (unmoved.x(), unmoved.y(), unmoved.z()),
+            "flip {flip}: reversing moves the plane into the material and turns nothing"
+        );
+        let locations = locations_at(&block.part, at);
+        assert!(near(locations[0].geometry.point(3.0), frame.origin()));
+    }
+}
+
+#[test]
+fn a_plane_offset_from_a_plane_goes_along_its_normal() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let first = plane(&mut part, PlaneChoice::Base(BasePlane::Top), 3.0, false);
+    let on_first = PlaneChoice::On(plane_reference(&part, first));
+    let second = plane(&mut part, on_first, 4.0, false);
+    assert_eq!(
+        plane_frame(&part, second),
+        BasePlane::Top.chosen().offset(7.0).frame(false)
+    );
+    let flipped = plane(&mut part, PlaneChoice::Base(BasePlane::Top), 3.0, true);
+    let on_flipped = PlaneChoice::On(plane_reference(&part, flipped));
+    let below = plane(&mut part, on_flipped, 4.0, false);
+    assert!(near(plane_frame(&part, below).origin(), Vec3::new(0.0, 0.0, -1.0)));
+    assert_eq!(
+        plane_frame(&part, below).z(),
+        -Vec3::Z,
+        "it takes over the normal of its source"
+    );
+}
+
+#[test]
+fn a_plane_offset_from_a_face_follows_the_face() {
+    let mut block = block();
+    let top = face_reference(&block.part, 1, Token::End);
+    let at = plane(&mut block.part, PlaneChoice::On(top), 3.0, false);
+    assert_eq!(plane_frame(&block.part, at).origin(), Vec3::new(0.0, 0.0, 8.0));
+    let region = block.part.features()[1].references()[0].clone();
+    let name = block.part.features()[1].name().clone();
+    block.part.replace(1, extrude(name, vec![region], 9.0));
+    block
+        .part
+        .regenerate(1)
+        .expect("the extrusion and the plane regenerate");
+    let frame = plane_frame(&block.part, at);
+    assert!(near(frame.origin(), Vec3::new(0.0, 0.0, 12.0)), "{:?}", frame.origin());
+    assert_eq!(frame.z(), Vec3::Z);
+}
+
+#[test]
+fn a_plane_on_a_curved_face_fails() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let at = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(4.0)), false).expect("extrudes");
+    let mantle = face_reference(&part, at, Token::Side);
+    let (_, error) = plane_on(&mut part, PlaneChoice::On(mantle.clone()), 1.0, false);
+    assert!(matches!(
+        error,
+        Some(FeatureError::Parameter(ParameterError::NotPlanarFace { face })) if face == *mantle.name()
+    ));
+}
+
+#[test]
+fn a_negative_distance_fails_and_zero_does_not() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    for distance in [-1.0, f64::NAN] {
+        let (at, error) = plane_on(&mut part, PlaneChoice::Base(BasePlane::Top), distance, false);
+        assert!(
+            matches!(
+                error,
+                Some(FeatureError::Parameter(ParameterError::DistanceNegative { distance: d }))
+                    if d.to_bits() == distance.to_bits()
+            ),
+            "{distance}: {error:?}"
+        );
+        part.remove(at);
+    }
+    let (_, error) = plane_on(&mut part, PlaneChoice::Base(BasePlane::Top), 0.0, false);
+    assert!(error.is_none());
+}
+
+#[test]
+fn a_plane_on_an_edge_has_the_wrong_kind() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let (_, edge) = state.world().edges().iter().next().expect("an edge");
+    let edge = Reference::new(state, edge.name().expect("named").clone()).expect("the edge exists");
+    assert_eq!(edge.kind(), EntityKind::Edge);
+    let (_, error) = plane_on(&mut block.part, PlaneChoice::On(edge.clone()), 1.0, false);
+    assert!(matches!(
+        error,
+        Some(FeatureError::Reference(0, ReferenceError::WrongKind))
+    ));
+    let name = block.part.new_feature_name(Token::Sketch);
+    let sketch = SketchFeature::new(
+        name.clone(),
+        PlaneChoice::On(edge),
+        false,
+        Sketch::new(name, BasePlane::Top.frame(false)),
+    );
+    let input = block.part.state_after(1).expect("computed");
+    assert!(matches!(
+        sketch.frame(input),
+        Err(FeatureError::Reference(0, ReferenceError::WrongKind))
+    ));
+}
+
+#[test]
+fn a_plane_is_located_found_and_lost_with_its_feature() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = plane(&mut part, PlaneChoice::Base(BasePlane::Front), 10.0, false);
+    let state = part.state_after(at).expect("computed").clone();
+    let name = part.features()[at].name().clone();
+    assert_eq!(state.locate(&name), Some(Located::Plane(0)));
+    assert_eq!(state.name_of(Located::Plane(0)), name);
+    assert_eq!(state.candidates(&name, EntityKind::Plane), vec![Located::Plane(0)]);
+    assert!(state.candidates(&name, EntityKind::Sketch).is_empty());
+    assert_eq!(state.bounding_box(&name, &name), None, "a plane is unbounded");
+    assert_eq!(state.planes().count(), 1);
+    assert_eq!(state.plane_at(0).name, name);
+
+    let reference = Reference::new(&state, name).expect("the plane exists");
+    assert_eq!(reference.kind(), EntityKind::Plane);
+    let resolution = reference.resolve(&state, Need::One).expect("resolves");
+    assert_eq!(resolution.hits, vec![Located::Plane(0)]);
+    assert_eq!(
+        reference.refreshed(&state, &resolution),
+        None,
+        "the name of a plane never changes"
+    );
+
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::On(reference.clone()),
+        &rectangle(0.0, 0.0, 4.0, 4.0),
+    );
+    assert_eq!(
+        part.features()[sketch].depends_on(),
+        vec![part.features()[at].name().clone()]
+    );
+    part.suppress(at, true);
+    let (failed, error) = failure(&mut part, at);
+    assert_eq!(failed, sketch);
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::Lost)));
+    part.suppress(at, false);
+    part.regenerate(at).expect("the plane is back");
+    part.remove(at);
+    let (_, error) = failure(&mut part, 0);
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::Lost)));
+}
+
+#[test]
+fn the_distance_lies_along_the_normal_of_the_source_from_its_origin() {
+    let mut block = block();
+    let top = face_reference(&block.part, 1, Token::End);
+    let at = plane(&mut block.part, PlaneChoice::On(top), 3.0, true);
+    let locations = locations_at(&block.part, at);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].parameter, FeatureParameter::Distance);
+    let ParameterGeometry::Linear { rate, .. } = locations[0].geometry else {
+        panic!("a distance is a length");
+    };
+    assert_eq!(rate, 1.0);
+    assert!(near(locations[0].geometry.point(0.0), Vec3::new(0.0, 0.0, 5.0)));
+    assert!(near(
+        locations[0].geometry.point(3.0),
+        plane_frame(&block.part, at).origin()
+    ));
+}
+
+#[test]
+fn a_part_sketches_and_extrudes_on_a_plane_offset_from_front_and_hides_it() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = plane(&mut part, PlaneChoice::Base(BasePlane::Front), 10.0, false);
+    let on = PlaneChoice::On(plane_reference(&part, at));
+    let sketch = sketch_on(&mut part, on, &rectangle(0.0, 0.0, 4.0, 2.0));
+    let extruded = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+    )
+    .expect("extrudes");
+    let state = part.state_after(extruded).expect("computed");
+    assert_eq!(state.bodies().len(), 1);
+    let ys: Vec<f64> = state.world().vertices().iter().map(|(_, v)| v.point().y).collect();
+    let (low, high) = ys
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), &y| (lo.min(y), hi.max(y)));
+    assert!(
+        (low + 15.0).abs() <= LINEAR_RESOLUTION && (high + 10.0).abs() <= LINEAR_RESOLUTION,
+        "{low} {high}"
+    );
+    assert_eq!(state.world().faces().iter().count(), 6);
+
+    let revision = part.revision();
+    part.hide(at, true);
+    assert_eq!(part.hidden(), [part.features()[at].name()]);
+    assert!(part.features()[at].is_hidden());
+    assert_eq!(part.first_uncomputed(), None, "hiding drops no state");
+    assert_eq!(part.revision(), revision + 1);
+    part.hide(at, false);
+    assert!(part.hidden().is_empty());
+    assert_eq!(part.revision(), revision + 2);
+}
+
+#[test]
+fn a_replaced_plane_keeps_whether_it_is_hidden() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = plane(&mut part, PlaneChoice::Base(BasePlane::Top), 2.0, false);
+    part.hide(at, true);
+    let name: Name = part.features()[at].name().clone();
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Right),
+        distance: 1.0,
+        reverse: false,
+    };
+    let mut new = Feature::Plane(PlaneFeature::new(name, definition.clone(), true));
+    assert!(!new.is_hidden());
+    new.adopt_settings(&part.features()[at]);
+    assert!(new.is_hidden());
+    let Feature::Plane(plane) = &new else {
+        panic!("built as a plane feature");
+    };
+    assert_eq!((plane.definition(), plane.flip()), (&definition, true));
+    assert!(plane.references().is_empty(), "a base plane is no reference");
+}
+
+#[test]
+fn the_frame_of_a_sketch_on_a_plane_is_the_one_its_regeneration_places_it_in() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = plane(&mut part, PlaneChoice::Base(BasePlane::Right), 6.0, true);
+    let on = PlaneChoice::On(plane_reference(&part, at));
+    for flip in [false, true] {
+        let regenerated = sketch_frame_on(&mut part, on.clone(), flip);
+        let name = part.new_feature_name(Token::Sketch);
+        let sketch = SketchFeature::new(
+            name.clone(),
+            on.clone(),
+            flip,
+            Sketch::new(name, BasePlane::Top.frame(false)),
+        );
+        let input = part.state_after(at).expect("computed");
+        assert_eq!(sketch.frame(input).expect("the plane resolves"), regenerated);
+    }
+}

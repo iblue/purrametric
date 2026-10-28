@@ -1,14 +1,15 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
-// objects, the base planes, the debug values, and the extents derived from them for the camera.
-import type { BasePlane, BasePlaneView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
+// objects, the base planes and the construction planes, the debug values, and the extents derived from them for the
+// camera.
+import type { BasePlaneView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type { EmphasisSet, ShownDebugValue, Vec3 } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsCenter, boundsCorners, BoundsBuilder } from '../math/bounds';
-import type { BasePlaneShape } from './base-planes';
-import { basePlaneCorners, basePlaneHalfSize } from './base-planes';
+import type { PlaneOwner, PlaneShape } from './plane-shapes';
+import { basePlaneShape, constructionPlaneShape, planeCorners, planeHalfSize } from './plane-shapes';
 import type { DebugGeometry } from './debug-geometry';
 import { assembleDebugGeometry } from './debug-geometry';
 import type { ViewGeometry } from './view-geometry';
@@ -30,6 +31,7 @@ export class Scene {
   private modelShown = true;
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
+  private constructionPlanesShown = true;
   private debugGeometry: DebugGeometry | null = null;
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
@@ -79,7 +81,16 @@ export class Scene {
     this.planeRevisionNumber++;
   }
 
-  /** The number of changes of the base planes so far. */
+  /**
+   * Shows or hides the construction planes of the active view, e.g. hidden while a sketch is edited, as the base
+   * planes are then: a plane in the plane of the sketch would lie over it. Shown until hidden.
+   */
+  setConstructionPlanesShown(shown: boolean): void {
+    this.constructionPlanesShown = shown;
+    this.planeRevisionNumber++;
+  }
+
+  /** The number of changes of the base planes and of whether the construction planes are shown so far. */
   get planeRevision(): number {
     return this.planeRevisionNumber;
   }
@@ -124,20 +135,33 @@ export class Scene {
     return codeOf(this.emphasis.names, name);
   }
 
-  /** The emphasis code of a base plane. */
-  codeOfPlane(plane: BasePlane): number {
-    return codeOf(this.emphasis.basePlanes, plane);
+  /**
+   * The emphasis code of a plane: of a base plane by the base planes of the emphasis, of a construction plane by its
+   * name, like any object of the active view.
+   */
+  codeOfPlane(owner: PlaneOwner): number {
+    return owner.kind === 'basePlane' ? codeOf(this.emphasis.basePlanes, owner.plane) : this.codeOfName(owner.name);
   }
 
-  /** The half side of the base planes' squares, sized to the active view's faces. */
-  basePlaneHalfSize(): number {
-    return basePlaneHalfSize(this.activeGeometry().faceBounds);
+  /** The half side of the planes' squares, sized to the active view's faces. */
+  planeHalfSize(): number {
+    return planeHalfSize(this.activeGeometry().faceBounds);
   }
 
-  /** The base planes as drawn. */
-  basePlaneShapes(): readonly BasePlaneShape[] {
-    const halfSize = this.basePlaneHalfSize();
-    return this.planes.map((view) => ({ view, halfSize }));
+  /**
+   * The planes as drawn: the base planes, then the construction planes of the active view, which are hidden with the
+   * model and by `setConstructionPlanesShown`.
+   *
+   * # Cost
+   * O(planes), one allocation per plane.
+   */
+  planeShapes(): readonly PlaneShape[] {
+    const halfSize = this.planeHalfSize();
+    const construction = this.constructionPlanesShown ? this.activeGeometry().planes : [];
+    return [
+      ...this.planes.map((view) => basePlaneShape(view, halfSize)),
+      ...construction.map((display) => constructionPlaneShape(display, halfSize)),
+    ];
   }
 
   /** The box around what the active view and the debug values show, or none if both are empty. */
@@ -148,25 +172,25 @@ export class Scene {
     return builder.build();
   }
 
-  /** The box around everything drawn, base planes included, or none if nothing is. */
+  /** The box around everything drawn, the planes included, or none if nothing is. */
   sceneBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.modelBounds());
-    for (const shape of this.basePlaneShapes()) {
-      for (const [x, y, z] of basePlaneCorners(shape)) {
+    for (const shape of this.planeShapes()) {
+      for (const [x, y, z] of planeCorners(shape)) {
         builder.addPoint(x, y, z);
       }
     }
     return builder.build();
   }
 
-  /** The points a fit shows: the corners of the model's box, or without a model the corners of the base planes. */
+  /** The points a fit shows: the corners of the model's box, or without a model the corners of the planes. */
   fitPoints(): readonly Vec3[] {
     const model = this.modelBounds();
     if (model !== null) {
       return boundsCorners(model);
     }
-    return this.basePlaneShapes().flatMap((shape) => basePlaneCorners(shape));
+    return this.planeShapes().flatMap((shape) => planeCorners(shape));
   }
 
   /** The point the view orbits about: the centre of the model, or none without a model. */

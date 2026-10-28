@@ -581,7 +581,7 @@ impl SessionState {
     fn main_view(&mut self, writer: &mut EnvelopeWriter) -> ModelView {
         let part = &self.history.current().part;
         self.main
-            .update(part.current(), &part.hidden_sketches(), &mut self.names, writer)
+            .update(part.current(), &part.hidden(), &mut self.names, writer)
     }
 
     /// The applied part with the changes of the views.
@@ -601,7 +601,7 @@ impl SessionState {
     /// change of an existing feature also the state before it in the base view.
     fn preview(&mut self, edit: &FeatureEdit, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit)?;
-        let hidden = step.part.hidden_sketches();
+        let hidden = step.part.hidden();
         let mut views = vec![
             self.preview
                 .update(step.part.current(), &hidden, &mut self.names, writer),
@@ -653,9 +653,7 @@ impl SessionState {
             previewed: None,
             input: base.clone(),
         });
-        let base = self
-            .base
-            .update(&base, &part.hidden_sketches(), &mut self.names, writer);
+        let base = self.base.update(&base, &part.hidden(), &mut self.names, writer);
         Ok(self.sketch_body(&[], true, vec![base], writer))
     }
 

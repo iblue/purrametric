@@ -91,7 +91,13 @@ pub enum ParameterError {
         /// The distance of the nearest of them from the plane, in mm.
         distance: f64,
     },
-    /// Sketch on a face: the surface of the face is no plane.
+    /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
+    /// normal of the source and has no sign; 0 is the plane of the source itself.
+    DistanceNegative {
+        /// The distance, in mm.
+        distance: f64,
+    },
+    /// Sketch or construction plane on a face: the surface of the face is no plane.
     NotPlanarFace {
         /// The face.
         face: Name,

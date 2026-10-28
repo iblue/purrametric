@@ -75,6 +75,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'second':
       return extent.type === 'twoSides' ? { ...extent, [parameter.type]: angle } : null;
     case 'radius':
+    case 'distance':
       return null;
   }
 }
@@ -90,6 +91,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'second':
         return extent.type === 'twoSides' ? extent[parameter.type] : null;
       case 'radius':
+      case 'distance':
         return null;
     }
   },

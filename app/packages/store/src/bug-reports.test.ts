@@ -26,7 +26,15 @@ function kernel(capture: boolean) {
     status: { type: 'failed', error: error('Internal.InvalidId', [7]) },
   };
   const part = { features: [failed], rollback: 1, canUndo: false, canRedo: false };
-  const empty = { kind: 'Main' as const, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [] };
+  const empty = {
+    kind: 'Main' as const,
+    reset: true,
+    bodies: [],
+    faces: [],
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+  };
   return (request: Request): ScriptedAnswer => {
     if (request.body.type === 'hello') {
       return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import type { Preferences } from '../ui-store';
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
+import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
 import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
@@ -21,7 +22,7 @@ function t(key: MessageKey, params?: MessageParams): string {
 }
 
 /** The text of a feature's name. */
-function feature(token: 'Sketch' | 'Extrude', number: number): string {
+function feature(token: 'Sketch' | 'Extrude' | 'Plane', number: number): string {
   return `${t(`token.${token}`)} ${number}`;
 }
 
@@ -111,14 +112,17 @@ describe('Shell', () => {
     expect(failed.title).toBe(t('error.Operation.Sweep.TooShort', { n0: 0.001 }));
   });
 
-  it('opens the sketch of a sketch feature on a double click', async () => {
-    const { transport } = renderShell();
+  it('opens the sketch of a sketch feature on a double click, and hides the construction planes meanwhile', async () => {
+    const viewer = new ViewerDouble();
+    const { transport } = renderShell({ viewer });
     fireEvent.doubleClick(await row(feature('Sketch', 1)));
     await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
     expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: 10 }]);
     expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
+    expect(viewer.constructionPlanesShown).toBe(false);
     fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
     await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
+    await waitFor(() => expect(viewer.constructionPlanesShown).toBe(true));
   });
 
   it('starts a sketch on a base plane double-clicked in the tree', async () => {
@@ -153,7 +157,20 @@ describe('Shell', () => {
     fireEvent.click(menuItem('command.hideSketch'));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
-        { type: 'edit', edit: { type: 'hideSketch', feature: 10, hidden: true } },
+        { type: 'edit', edit: { type: 'hide', feature: 10, hidden: true } },
+      ]),
+    );
+  });
+
+  it('hides a construction plane from its context menu, which offers the commands of planes only', async () => {
+    const { transport } = renderShell();
+    fireEvent.contextMenu(await row(feature('Plane', 1)));
+    expect(menuItem('command.hideSketch').getAttribute('aria-disabled')).toBe('true');
+    expect(menuItem('command.showPlane').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(menuItem('command.hidePlane'));
+    await waitFor(() =>
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'hide', feature: 17, hidden: true } },
       ]),
     );
   });
@@ -223,6 +240,21 @@ describe('Shell', () => {
     });
     fireEvent.change(length, { target: { value: '1 apple' } });
     expect(length.classList).toContain('invalid');
+  });
+
+  it('opens a construction plane on its page, where its distance and its normal are changed', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Plane', 1)));
+    const distance = await screen.findByRole('textbox', { name: (name) => name.startsWith(t('plane.distance')) });
+    fireEvent.change(distance, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: t('plane.flip') }));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.target).toBe(17);
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'plane',
+      definition: { type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 12 },
+      flip: true,
+    });
   });
 
   it('steps a length on a feature page by the wheel over its field, a millimetre per notch', async () => {
@@ -311,7 +343,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     await waitFor(() => expect([...(viewer.views.at(-1)?.Main.faces.keys() ?? [])]).toEqual([13, 15]));
     expect(viewer.calls).toContain('enableNavigation');
-    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'basePlane']);
+    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'plane', 'basePlane']);
   });
 
   it('shows the origin of the world until the HUD hides it', async () => {
@@ -594,7 +626,45 @@ describe('Viewport', () => {
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'sketch',
-      placement: { type: 'onFace', face: 13 },
+      placement: { type: 'on', reference: 13 },
+      flip: false,
+    });
+  });
+
+  it('offers a construction plane on a planar face from its context menu, beside the sketch', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(menuItem('command.sketch')).toBeDefined();
+    fireEvent.click(menuItem('command.plane'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'plane',
+      definition: { type: 'offset', base: { type: 'on', reference: 13 }, distance: DEFAULT_PLANE_DISTANCE },
+      flip: false,
+    });
+    expect(await screen.findByText(t('plane.distance'))).toBeDefined();
+    expect(viewer.pickable).toEqual(['basePlane', 'face', 'plane']);
+  });
+
+  it('offers a sketch on a construction plane from its context menu, which selects the plane', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'plane', name: 17, point: [0, 0, 5] };
+    rightClick(overlayOf(container));
+    expect(app.store.getState().selection).toEqual([17]);
+    expect(menuItem('command.plane')).toBeDefined();
+    fireEvent.click(menuItem('command.lookAtPlane'));
+    expect(viewer.calls).toContain('lookAt');
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('command.sketch'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'on', reference: 17 },
       flip: false,
     });
   });
@@ -651,6 +721,24 @@ describe('Viewport', () => {
     });
   });
 
+  it('offers a sketch on a plane feature and to look at its plane from the context menu of its row', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    fireEvent.contextMenu(await row(feature('Plane', 1)));
+    expect(app.store.getState().selection).toEqual([17]);
+    expect(menuItem('command.editFeature')).toBeDefined();
+    fireEvent.click(menuItem('command.lookAtPlane'));
+    expect(viewer.calls).toContain('lookAt');
+    fireEvent.contextMenu(await row(feature('Plane', 1)));
+    fireEvent.click(menuItem('command.sketch'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
+      type: 'sketch',
+      placement: { type: 'on', reference: 17 },
+      flip: false,
+    });
+  });
+
   it('offers no sketch on a curved face', async () => {
     const viewer = new ViewerDouble();
     const { container } = renderShell({ viewer });
@@ -674,7 +762,7 @@ describe('Viewport', () => {
       fireEvent.keyDown(window, { key: 's' });
     });
     expect(await screen.findByText(t('sketch.placement'))).toBeDefined();
-    expect(viewer.pickable).toEqual(['basePlane', 'face']);
+    expect(viewer.pickable).toEqual(['basePlane', 'face', 'plane']);
   });
 });
 

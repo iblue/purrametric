@@ -34,6 +34,8 @@ pub enum Located {
     SketchPoint(u32, SketchPointId),
     /// A region: the index of the sketch, the index of the region in its entry.
     Region(u32, u32),
+    /// A construction plane, by its index in the planes of the state.
+    Plane(u32),
 }
 
 impl Located {
@@ -48,6 +50,7 @@ impl Located {
             Located::SketchEntity(..) => EntityKind::SketchEntity,
             Located::SketchPoint(..) => EntityKind::SketchPoint,
             Located::Region(..) => EntityKind::Region,
+            Located::Plane(_) => EntityKind::Plane,
         }
     }
 }

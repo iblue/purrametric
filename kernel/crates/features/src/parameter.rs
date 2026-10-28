@@ -1,8 +1,8 @@
 //! Where the lengths and angles of a feature's parameters lie in space: for each of them (the length of an extrusion,
-//! the angle of a revolution, the radius of a set of a fillet) the line or the circle along which its value is
-//! measured, in the state before the feature. An application draws a mark there and lets the user drag it to change
-//! the value. The feature decides where, because only it knows from which objects it builds; the application only
-//! evaluates the line or the circle at the value it shows.
+//! the angle of a revolution, the radius of a set of a fillet, the distance of a construction plane) the line or the
+//! circle along which its value is measured, in the state before the feature. An application draws a mark there and
+//! lets the user drag it to change the value. The feature decides where, because only it knows from which objects it
+//! builds; the application only evaluates the line or the circle at the value it shows.
 //!
 //! Why the kernel: where a length or an angle lies is geometry of the model (the middle of a profile, the normal of a
 //! sketch, the foot on an axis, the normals of the faces at an edge), and the application computes no geometry.
@@ -25,6 +25,8 @@ pub enum FeatureParameter {
     Second,
     /// The radius of the set of a fillet with this index.
     Radius(usize),
+    /// The distance of a construction plane from the plane it is offset from.
+    Distance,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever

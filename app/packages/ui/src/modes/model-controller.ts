@@ -16,10 +16,11 @@ import {
 } from './controller';
 
 /**
- * What can be picked in the model: what a click selects, and the base planes, which the hover emphasizes and a right
- * click offers to sketch on, though they are values and cannot be selected.
+ * What can be picked in the model: what a click selects (a construction plane selects its plane feature), and the base
+ * planes, which the hover emphasizes and a right click offers to sketch on, though they are values and cannot be
+ * selected.
  */
-export const MODEL_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'basePlane'];
+export const MODEL_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'plane', 'basePlane'];
 
 /** Hovering, shared by both controllers. */
 function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {

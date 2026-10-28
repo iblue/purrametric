@@ -41,7 +41,7 @@ function buffersOf(m: Revived<FaceMesh> | undefined): readonly (ArrayBufferLike 
 }
 
 function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
-  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], ...partial };
+  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], ...partial };
 }
 
 describe('composeView', () => {
@@ -59,11 +59,16 @@ describe('composeView', () => {
     expect([...composeView(first, change({ reset: true, faces: [mesh(3, 9)] })).faces.keys()]).toEqual([3]);
   });
 
-  it('takes the bodies and the sketches of the change as they are', () => {
+  it('takes the bodies, the sketches and the planes of the change as they are', () => {
     const bodies = [{ name: 9, solid: true, faces: [1] }];
-    const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
+    const frame = { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+    const planes = [{ name: 7, frame }];
+    const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)], planes }));
     expect(view.bodies).toBe(bodies);
-    expect(composeView(view, change({})).bodies).toEqual([]);
+    expect(view.planes).toBe(planes);
+    const next = composeView(view, change({}));
+    expect(next.bodies).toEqual([]);
+    expect(next.planes).toEqual([]);
   });
 
   it('copies the meshes, so that they hold nothing of the received envelope', () => {

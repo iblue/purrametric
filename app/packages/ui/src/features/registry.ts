@@ -18,6 +18,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
+import { PLANE_FEATURE } from './plane-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
@@ -30,6 +31,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sweep: SWEEP_FEATURE,
   boolean: BOOLEAN_FEATURE,
   fillet: FILLET_FEATURE,
+  plane: PLANE_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -55,6 +57,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.boolean, spec);
     case 'fillet':
       return apply(FEATURES.fillet, spec);
+    case 'plane':
+      return apply(FEATURES.plane, spec);
   }
 }
 
@@ -85,6 +89,7 @@ type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[Featur
 /** The modules in the order the command toolbar and the menus list their commands. */
 const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.sketch,
+  FEATURES.plane,
   FEATURES.extrude,
   FEATURES.revolve,
   FEATURES.sweep,
@@ -104,8 +109,8 @@ export const FEATURE_TOOLBAR: readonly string[] = MODULES.flatMap((module, i) =>
 export const FEATURE_TREE_MENU: readonly string[] = MODULES.flatMap((module) => module.treeMenu);
 
 /**
- * The commands that start a feature placed on `on`, e.g. a sketch on a base plane or a planar face, in the order of
- * the modules; none if no feature is placed on it.
+ * The commands that start a feature placed on `on`, e.g. a sketch or a construction plane on a base plane, a planar
+ * face or a construction plane, in the order of the modules; none if no feature is placed on it.
  *
  * # Preconditions
  * None.

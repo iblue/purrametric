@@ -7,4 +7,4 @@ export type FeatureParameter = { "type": "extent" } | { "type": "first" } | { "t
 /**
  * The index of the set.
  */
-set: number, };
+set: number, } | { "type": "distance" };

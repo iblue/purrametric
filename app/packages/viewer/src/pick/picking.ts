@@ -9,7 +9,7 @@ import { worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
 import { pointOnRay, rayHitsBox, rayPlane, rayTriangle, segmentParameter } from '../math/ray';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
-import type { BasePlaneShape } from '../scene/base-planes';
+import type { PlaneShape } from '../scene/plane-shapes';
 import type { DebugGeometry } from '../scene/debug-geometry';
 import type { MeshShape, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
@@ -25,10 +25,11 @@ export const SKETCH_CURVE_PICK_RADIUS = 6;
 export const EDGE_PICK_RADIUS = 5;
 
 /**
- * Within this many CSS pixels of its border a base plane is taken even in front of a face behind it; elsewhere only
- * where nothing else is under the pointer, so that a plane through the model does not cover it.
+ * Within this many CSS pixels of its border a plane (a base plane or a construction plane) is taken even in front of
+ * a face behind it; elsewhere only where nothing else is under the pointer, so that a plane through the model does not
+ * cover it.
  */
-export const BASE_PLANE_BORDER_PICK = 10;
+export const PLANE_BORDER_PICK = 10;
 
 /**
  * How far behind the nearest face (in CSS pixels of depth) a vertex or edge may lie and still count as visible: the
@@ -161,24 +162,24 @@ export function nearestPoint<P extends PointShape>(
   return best;
 }
 
-/** A base plane under the pointer. */
+/** A base plane or a construction plane under the pointer. */
 export interface PlaneHit {
-  readonly shape: BasePlaneShape;
+  readonly shape: PlaneShape;
   readonly t: number;
-  /** Whether the pointer is within [`BASE_PLANE_BORDER_PICK`] pixels of the plane's border. */
+  /** Whether the pointer is within [`PLANE_BORDER_PICK`] pixels of the plane's border. */
   readonly nearBorder: boolean;
 }
 
 /**
- * The base plane the ray meets first inside its square, preferring planes hit near their border, or none.
+ * The plane the ray meets first inside its square, preferring planes hit near their border, or none.
  *
  * # Cost
  * O(n) for n planes.
  */
-export function nearestPlaneHit(ray: Ray, shapes: readonly BasePlaneShape[], pixel: number): PlaneHit | null {
+export function nearestPlaneHit(ray: Ray, shapes: readonly PlaneShape[], pixel: number): PlaneHit | null {
   let best: PlaneHit | null = null;
   for (const shape of shapes) {
-    const { frame } = shape.view;
+    const { frame } = shape;
     const t = rayPlane(ray, frame.origin, frame.z);
     if (t === null || t < 0) {
       continue;
@@ -188,7 +189,7 @@ export function nearestPlaneHit(ray: Ray, shapes: readonly BasePlaneShape[], pix
     if (inside < 0) {
       continue;
     }
-    const nearBorder = inside / pixel < BASE_PLANE_BORDER_PICK;
+    const nearBorder = inside / pixel < PLANE_BORDER_PICK;
     const better = best === null || (nearBorder && !best.nearBorder) || (nearBorder === best.nearBorder && t < best.t);
     if (better) {
       best = { shape, t, nearBorder };
@@ -236,8 +237,8 @@ export function pickDebug(
 /**
  * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a vertex, a
  * sketch curve, an edge (each within its radius, vertices and edges only where no face hides them), then the nearest of
- * region, face and base plane along the ray. A region wins over a face it lies on; a base plane wins over a face only
- * near its border, else only where nothing else is hit.
+ * region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction
+ * plane, each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit.
  *
  * # Cost
  * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
@@ -245,7 +246,7 @@ export function pickDebug(
  */
 export function pick(
   geometry: ViewGeometry | null,
-  planes: readonly BasePlaneShape[],
+  planes: readonly PlaneShape[],
   debug: DebugGeometry | null,
   kinds: ReadonlySet<PickKind>,
   camera: PickCamera,
@@ -289,7 +290,8 @@ export function pick(
 
   const face = kinds.has('face') ? faceHit : null;
   const region = geometry !== null && kinds.has('region') ? nearestMeshHit(ray, geometry.regions) : null;
-  const plane = kinds.has('basePlane') ? nearestPlaneHit(ray, planes, pixel) : null;
+  const pickablePlanes = planes.filter((shape) => kinds.has(shape.owner.kind));
+  const plane = pickablePlanes.length > 0 ? nearestPlaneHit(ray, pickablePlanes, pixel) : null;
   let surface: { readonly hit: PickHit; readonly t: number } | null = null;
   if (face !== null) {
     surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, face.t) }, t: face.t };
@@ -298,7 +300,11 @@ export function pick(
     surface = { hit: { kind: 'region', name: region.mesh.name, point: pointOnRay(ray, region.t) }, t: region.t };
   }
   if (plane !== null && (surface === null || (plane.nearBorder && plane.t <= surface.t + tolerance))) {
-    return { kind: 'basePlane', plane: plane.shape.view.plane, point: pointOnRay(ray, plane.t) };
+    const { owner } = plane.shape;
+    const point = pointOnRay(ray, plane.t);
+    return owner.kind === 'basePlane'
+      ? { kind: 'basePlane', plane: owner.plane, point }
+      : { kind: 'plane', name: owner.name, point };
   }
   return surface?.hit ?? null;
 }

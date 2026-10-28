@@ -13,12 +13,12 @@ use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
 use pm_features::State;
 use pm_geometry::Surface;
 use pm_naming::Name;
-use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, ViewKind};
+use pm_protocol::model::{BodyView, FaceMesh, MeshEdge, MeshVertex, ModelView, PlaneDisplay, ViewKind};
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, World};
 
 use crate::names::NameTable;
-use crate::sketch::{curve_kind, flat, sketch_display};
+use crate::sketch::{curve_kind, flat, frame_view, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
 /// What the UI holds of a view: the world of the state sent last, its tessellation, and per face the mesh and the
@@ -51,15 +51,15 @@ impl ViewCache {
     }
 
     /// The change that brings the UI's view of this kind to `state`, and the state taken as sent. The first change
-    /// resets the view. The sketches named in `hidden` are left out.
+    /// resets the view. The sketches and construction planes of the features named in `hidden` are left out.
     ///
     /// # Preconditions
     /// `state` is the state after a feature: every edge and vertex has a name.
     ///
     /// # Cost
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family), O(faces · log
-    /// faces) for the comparison, the sampling of every shown sketch of the state, O(sketches · hidden) to leave out
-    /// the hidden ones, and the copy of the changed meshes into the envelope.
+    /// faces) for the comparison, the sampling of every shown sketch of the state, O((sketches + planes) · hidden) to
+    /// leave out the hidden ones, and the copy of the changed meshes into the envelope.
     pub fn update(
         &mut self,
         state: &State,
@@ -108,6 +108,14 @@ impl ViewCache {
             .filter(|s| !hidden.contains(&&s.name))
             .map(|s| sketch_display(s, names, writer))
             .collect();
+        let planes = state
+            .planes()
+            .filter(|p| !hidden.contains(&&p.name))
+            .map(|p| PlaneDisplay {
+                name: names.id(&p.name),
+                frame: frame_view(&p.frame),
+            })
+            .collect();
         let reset = self.sent.is_none();
         self.sent = Some(Arc::new(Sent {
             world: world.clone(),
@@ -121,6 +129,7 @@ impl ViewCache {
             faces: changed,
             removed_faces,
             sketches,
+            planes,
         }
     }
 }

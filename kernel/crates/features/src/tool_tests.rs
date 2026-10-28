@@ -12,8 +12,8 @@ use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, Ske
 use crate::prelude::*;
 use crate::tests::{Collect, created, distance_to_role, failure, locations_at, rectangle};
 use crate::{
-    BasePlane, Feature, FeatureError, FeatureParameter, OperationError, ParameterError, Part, RevolveExtent,
-    RevolveFeature, SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, FeatureParameter, OperationError, ParameterError, Part, PlaneChoice,
+    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_operations::SweepError;
 
@@ -25,7 +25,7 @@ fn sketch_on(part: &mut Part, plane: BasePlane, edits: &[SketchEdit]) -> Vec<Vec
         .expect("the sketch solves");
     let at = part.insert(Feature::Sketch(SketchFeature::new(
         name,
-        SketchPlacement::Base(plane),
+        PlaneChoice::Base(plane),
         false,
         sketch,
     )));

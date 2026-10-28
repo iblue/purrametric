@@ -199,12 +199,13 @@ pub enum FeatureEdit {
         /// Whether it is suppressed afterwards.
         suppressed: bool,
     },
-    /// Hide the sketch of a sketch feature in the views or show it again. Nothing is regenerated: a hidden sketch
-    /// keeps its regions, which features go on using.
-    HideSketch {
-        /// The sketch feature.
+    /// Hide the sketch of a sketch feature or the plane of a plane feature in the views, or show it again. Nothing is
+    /// regenerated: a hidden sketch keeps its regions, which features go on using, and sketches go on lying on a
+    /// hidden plane.
+    Hide {
+        /// The sketch or plane feature.
         feature: NameId,
-        /// Whether its sketch is hidden afterwards.
+        /// Whether its sketch or plane is hidden afterwards.
         hidden: bool,
     },
     /// Move the rollback marker: the features behind it are not computed.
@@ -355,7 +356,8 @@ pub struct FeatureView {
     pub spec: FeatureSpec,
     /// Whether it is suppressed.
     pub suppressed: bool,
-    /// Whether its sketch is hidden: the model views leave it out. False for a feature without a sketch.
+    /// Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
+    /// without either.
     pub hidden: bool,
     /// How its last regeneration went.
     pub status: FeatureStatus,

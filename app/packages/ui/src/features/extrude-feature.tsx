@@ -147,7 +147,7 @@ function withEnd(extent: Extent, slot: EndSlot, end: End): Extent {
 
 /**
  * The end a number of the kernel's names stands for: the one end of a one-sided extent (`extent`), or one of two
- * sides; none for the total of a symmetric extent, which is no end, and for a radius.
+ * sides; none for the total of a symmetric extent, which is no end, and for a radius or a distance.
  */
 function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): EndSlot | null {
   switch (parameter.type) {
@@ -157,6 +157,7 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'second':
       return parameter.type;
     case 'radius':
+    case 'distance':
       return null;
   }
 }

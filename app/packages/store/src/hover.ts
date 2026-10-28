@@ -86,14 +86,15 @@ const NO_BODIES: ReadonlySet<NameId> = new Set();
 
 /**
  * The objects of the shown view the 3D view emphasizes for the hover: the faces of a hovered body; the faces a hovered
- * feature made (see [`makersOf`]) and, for a sketch, its curves and regions; anything else as itself. None without a
- * hover.
+ * feature made (see [`makersOf`]) and, for a sketch, its curves and regions, for a plane feature its construction
+ * plane, which carries the feature's name; anything else as itself. None without a hover.
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * For a feature O(faces · nodes of their names) plus the curves and regions of its sketch; O(bodies) otherwise.
+ * For a feature O(faces · nodes of their names) plus the curves and regions of its sketch and O(planes); O(bodies)
+ * otherwise.
  */
 export function hoveredObjects(source: HoverSource): readonly NameId[] {
   const { hover } = source;
@@ -113,6 +114,9 @@ export function hoveredObjects(source: HoverSource): readonly NameId[] {
     if (sketch.feature === hover) {
       objects.push(...sketch.curves.map((curve) => curve.entity), ...sketch.regions.map((region) => region.name));
     }
+  }
+  if (view.planes.some((plane) => plane.name === hover)) {
+    objects.push(hover);
   }
   return objects;
 }

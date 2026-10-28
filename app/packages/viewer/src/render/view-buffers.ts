@@ -1,9 +1,9 @@
-// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states) and of the base
-// planes.
-import type { BasePlane, NameId } from '@purrametric/protocol';
+// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states) and of the base planes
+// and the construction planes.
+import type { NameId } from '@purrametric/protocol';
 
-import type { BasePlaneShape } from '../scene/base-planes';
-import { basePlaneCorners } from '../scene/base-planes';
+import type { PlaneOwner, PlaneShape } from '../scene/plane-shapes';
+import { planeCorners } from '../scene/plane-shapes';
 import type { ViewGeometry } from '../scene/view-geometry';
 import { SEGMENT_VERTICES, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
@@ -61,7 +61,7 @@ function putVertex(out: Float32Array, vertex: number, position: readonly number[
   out[vertex * SLOT_VERTEX_STRIDE + SLOT_VERTEX_SLOT] = slot;
 }
 
-/** The base planes on the GPU: fills and borders, one slot per plane. */
+/** The base planes and the construction planes on the GPU: fills and borders, one slot per plane. */
 export class PlaneBuffers {
   readonly fills: VertexBuffer;
   readonly borders: SegmentBuffer;
@@ -75,18 +75,18 @@ export class PlaneBuffers {
 
   /**
    * Replaces the planes: two triangles and four border segments each; the states are those of `codeOf` (the emphasis
-   * code by plane).
+   * code by the owner of a plane).
    *
    * # Cost
    * O(n) for n planes.
    */
-  upload(shapes: readonly BasePlaneShape[], codeOf: (plane: BasePlane) => number): void {
+  upload(shapes: readonly PlaneShape[], codeOf: (owner: PlaneOwner) => number): void {
     const fillOrder = [0, 1, 2, 0, 2, 3] as const;
     const borderOrder = [0, 1, 1, 2, 2, 3, 3, 0] as const;
     const fills = new Float32Array(shapes.length * fillOrder.length * SLOT_VERTEX_STRIDE);
     const borders = new Float32Array(shapes.length * borderOrder.length * SLOT_VERTEX_STRIDE);
     shapes.forEach((shape, slot) => {
-      const corners = basePlaneCorners(shape);
+      const corners = planeCorners(shape);
       fillOrder.forEach((corner, i) => {
         putVertex(fills, slot * fillOrder.length + i, corners[corner], slot);
       });
@@ -98,7 +98,7 @@ export class PlaneBuffers {
     this.borders.upload(borders, (shapes.length * borderOrder.length) / SEGMENT_VERTICES);
     this.states.write(shapes.length, (target) => {
       shapes.forEach((shape, slot) => {
-        target[slot * SLOT_STATE_BYTES] = codeOf(shape.view.plane);
+        target[slot * SLOT_STATE_BYTES] = codeOf(shape.owner);
       });
     });
   }

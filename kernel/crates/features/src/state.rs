@@ -1,9 +1,10 @@
-//! The state after a feature: the world with all bodies, their order, the index of names and the solved sketches.
+//! The state after a feature: the world with all bodies, their order, the index of names, the solved sketches and
+//! the construction planes.
 
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::CurveEval;
+use pm_geometry::{CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
 use pm_numerics::{Box3, Transform};
 use pm_sketch::{Region, Sketch, SketchObject};
@@ -26,8 +27,34 @@ pub struct SketchEntry {
     pub regions: Vec<Region>,
 }
 
+/// A construction plane in a state: a plane of its own with a name, on which sketches lie and from which further
+/// planes are offset like from a base plane or a planar face.
+///
+/// Invariant: `frame` is the frame of a sketch on the plane by the rule of [`crate::ChosenPlane::frame`], its z axis
+/// the normal of the plane; `parallel_to_z` is the decision that rule took for it. Established by the plane feature.
+///
+/// # Cost
+/// A name, a frame and a flag, about 100 bytes, shared by the states after the feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaneEntry {
+    /// The name of the plane feature, e.g. Plane 1.
+    pub name: Name,
+    /// The frame of the plane: z its normal, the origin the projection of the origin of the world onto it.
+    pub frame: Frame,
+    /// Whether the normal counts as parallel to Z, as decided when the plane was made from its source.
+    ///
+    /// Why it is stored: a sketch on the plane with `flip` needs the decision again, because on a tilted plane the x
+    /// axis turns with the normal (Z × (−n)), on one parallel to Z it does not; the frame alone does not tell which
+    /// rule gave its x axis, since on a plane parallel to Z and on a tilted one whose horizontal direction is X (a
+    /// normal in the plane of Y and Z) both give X. Taking it over keeps a sketch on a plane at
+    /// offset 0 exactly where the same sketch on the source lies, flipped or not. Rejected: deciding it again from the
+    /// normal of the frame, without the extent of the source face the decision was made over, which could decide
+    /// otherwise near the threshold.
+    pub parallel_to_z: bool,
+}
+
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
-/// index of the names and the sketches solved so far.
+/// index of the names, the sketches solved so far and the construction planes.
 ///
 /// A body is a body as the user sees it and always one connected piece. Bodies may touch and overlap; the invariants
 /// of the topology hold within a body. Solids and sheets stand in the same list. Bodies that arise from a body take
@@ -36,18 +63,19 @@ pub struct SketchEntry {
 ///
 /// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
-/// sketch name occurs once in `sketches`, in the order of their features. Established by [`State::empty`] and by the
-/// naming at the end of every feature.
+/// sketch name occurs once in `sketches` and every plane name once in `planes`, each in the order of their features.
+/// Established by [`State::empty`] and by the naming at the end of every feature.
 ///
 /// # Cost
-/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch. Cloning is
-/// O(bodies + sketches) pointers and IDs.
+/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch and per
+/// plane. Cloning is O(bodies + sketches + planes) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
     world: World,
     bodies: Vec<BodyId>,
     index: NameIndex,
     sketches: Vec<Arc<SketchEntry>>,
+    planes: Vec<Arc<PlaneEntry>>,
 }
 
 impl State {
@@ -59,6 +87,7 @@ impl State {
             bodies: Vec::new(),
             index: NameIndex::new(),
             sketches: Vec::new(),
+            planes: Vec::new(),
         }
     }
 
@@ -126,13 +155,47 @@ impl State {
         self.sketches.push(Arc::new(entry));
     }
 
-    /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
-    /// bodies by walking the few bodies, sketches, entities and regions by walking the sketches whose names occur in
-    /// `name`. Sorted by [`Located`], without duplicates.
+    /// The construction planes so far, in the order of their features.
+    pub fn planes(&self) -> impl Iterator<Item = &PlaneEntry> + '_ {
+        self.planes.iter().map(|p| &**p)
+    }
+
+    /// The construction plane with this name, if there is one.
     ///
     /// # Cost
-    /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(objects of the named sketches) for
-    /// the objects of sketches.
+    /// O(planes).
+    pub fn plane(&self, name: &Name) -> Option<&PlaneEntry> {
+        self.planes.iter().find(|p| p.name == *name).map(|p| &**p)
+    }
+
+    /// The construction plane with this index.
+    ///
+    /// # Preconditions
+    /// The index is below the number of planes.
+    pub fn plane_at(&self, index: u32) -> &PlaneEntry {
+        &self.planes[index as usize]
+    }
+
+    /// Appends a construction plane.
+    ///
+    /// # Preconditions
+    /// No plane of the state has its name.
+    pub(crate) fn push_plane(&mut self, entry: PlaneEntry) {
+        assert!(
+            self.plane(&entry.name).is_none(),
+            "the plane {} is made once per state",
+            entry.name.to_text()
+        );
+        self.planes.push(Arc::new(entry));
+    }
+
+    /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
+    /// bodies by walking the few bodies, sketches and planes by walking them, entities and regions by walking the
+    /// sketches whose names occur in `name`. Sorted by [`Located`], without duplicates.
+    ///
+    /// # Cost
+    /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
+    /// for planes; O(objects of the named sketches) for the objects of sketches.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let roots = name.roots();
         let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
@@ -147,6 +210,10 @@ impl State {
             EntityKind::Sketch => (0..self.sketches.len())
                 .filter(|&s| shares(&self.sketches[s].name))
                 .map(|s| Located::Sketch(sketch_index(s)))
+                .collect(),
+            EntityKind::Plane => (0..self.planes.len())
+                .filter(|&p| shares(&self.planes[p].name))
+                .map(|p| Located::Plane(sketch_index(p)))
                 .collect(),
             EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region => {
                 let features = name.features();
@@ -208,13 +275,14 @@ impl State {
             Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
+            Located::Plane(p) => self.plane_at(p).name.clone(),
         }
     }
 
     /// The living object with exactly the name `name`, if there is one.
     ///
     /// # Cost
-    /// One lookup in the index, else O(bodies), else O(sketches) plus a lookup in the named sketches.
+    /// One lookup in the index, else O(bodies), else O(planes), else O(sketches) plus a lookup in the named sketches.
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let root = name.root();
         let in_index = self
@@ -228,6 +296,9 @@ impl State {
         }
         if let Some(&b) = self.bodies.iter().find(|&&b| self.world.body(b).name() == name) {
             return Some(Located::Body(b));
+        }
+        if let Some(p) = self.planes.iter().position(|p| p.name == *name) {
+            return Some(Located::Plane(sketch_index(p)));
         }
         let features = name.features();
         for (s, entry) in self.sketches.iter().enumerate() {
@@ -251,8 +322,9 @@ impl State {
     }
 
     /// The bounding box of the living object with exactly the name `name`, in the coordinate system of the location
-    /// of `base` ([`State::frame_of`]). Empty if no object carries the name, or for a sketch, which has no place of
-    /// its own. For matching (`box` in the pseudocode is a reserved word here).
+    /// of `base` ([`State::frame_of`]). Empty if no object carries the name, for a sketch, which has no place of its
+    /// own, and for a construction plane, which is unbounded. For matching (`box` in the pseudocode is a reserved word
+    /// here).
     ///
     /// # Cost
     /// [`State::locate`] plus the box of the object.
@@ -262,7 +334,9 @@ impl State {
     }
 
     /// The box of an object in `frame` (a transform from the world into the coordinates of the box); empty for a
-    /// sketch. Regions and entities are carried from their sketch into the world first.
+    /// sketch and for a construction plane: a plane is unbounded, and a box of the square the application draws would
+    /// make matching depend on how large it is drawn. Regions and entities are carried from their sketch into the
+    /// world first.
     ///
     /// # Cost
     /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
@@ -273,7 +347,7 @@ impl State {
             Located::Face(f) => Some(self.world.face(f).bounding_box(frame)),
             Located::Edge(e) => Some(self.world.edge(e).bounding_box(frame)),
             Located::Vertex(v) => Some(self.world.vertex(v).bounding_box(frame)),
-            Located::Sketch(_) => None,
+            Located::Sketch(_) | Located::Plane(_) => None,
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
                 let into = entry.sketch.frame().to_world().then(frame);
@@ -344,7 +418,7 @@ impl Locator for State {
     }
 }
 
-/// An index into the sketches or the regions of a sketch as `u32`; a state has far fewer.
+/// An index into the sketches, the planes or the regions of a sketch as `u32`; a state has far fewer.
 fn sketch_index(i: usize) -> u32 {
-    u32::try_from(i).expect("a state has fewer than u32::MAX sketches and a sketch fewer regions")
+    u32::try_from(i).expect("a state has fewer than u32::MAX sketches and planes, and a sketch fewer regions")
 }
