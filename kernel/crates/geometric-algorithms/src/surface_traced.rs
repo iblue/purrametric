@@ -60,6 +60,10 @@
 //! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
 //!   distance of the surfaces follows its second order across the branch (see [`Strip`]): the normal cones of pieces
 //!   on a touch never separate.
+//! - Likewise it drops a pair whose pieces both lie in the ball about a point of the hints `through` at which the
+//!   surfaces touch, in which the gradient of their distance follows its second order (see [`Ball`]): about a shallow
+//!   crossing the normal cones separate only far down, and the pairs on the way exceed [`SUBDIVISION_MAX_PAIRS`]. The
+//!   point is a candidate for a singular point, resolved as in step 5.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
 //!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
@@ -166,10 +170,11 @@ struct Pieces {
 /// change it by less than the second order itself, so the samples are far from such a zero. Depends on nothing else.
 const STRIP_MODEL_FACTOR: f64 = 2.0;
 
-/// The factor between neighbouring distances across a touch at which the strip about it is checked (see
-/// [`Search::verified_reach`]): doubling reaches the width of the strip from the band of the touch in about
+/// The factor between neighbouring distances at which the strip about a touch is checked across it (see
+/// [`Search::verified_reach`]) and the ball about a singular point around it (see [`Search::verified_ball`]):
+/// doubling reaches the width of the strip or the radius of the ball from the band of the touch in about
 /// log₂(width / band) samples and overshoots it at most twofold. Depends on nothing else.
-const STRIP_GROWTH: f64 = 2.0;
+const MODEL_GROWTH: f64 = 2.0;
 
 /// A strip about a curve along which both surfaces touch: the points within `radius` of the curve whose foot on it
 /// lies inside its range. Within it the distance of the surfaces follows its second order across the curve (checked at
@@ -226,6 +231,56 @@ impl Strip {
     }
 }
 
+/// The number of directions about a singular point at which its ball is checked (see [`Search::verified_ball`]),
+/// evenly spaced in the common tangent plane. Sixteen: the four half directions of a crossing divide the circle into
+/// sectors at least as wide as the ratio of the eigenvalues of Q allows, and two neighbouring samples lie 22.5° apart,
+/// so that every wedge about a half direction in which the distance changes its sign along the circle holds samples
+/// on both sides even where the crossing is shallow (two blends whose edges meet at a kink of 20°). Depends on nothing
+/// else.
+const BALL_DIRECTIONS: usize = 16;
+
+/// The largest deviation of the gradient of the distance of the surfaces about a singular point from its second order
+/// Q · x, as a fraction of |λ₁| · |x| (λ₁ the eigenvalue of Q of smaller magnitude), within its ball (see
+/// [`Search::verified_ball`]). One half: |Q · x| ≥ |λ₁| · |x|, so the gradient vanishes nowhere but at the point; and
+/// where Q(x, x) is below half of |λ₁| (the wedge about a half direction of a crossing) the gradient along the circle
+/// is at least √3/2 · |λ₁| · |x| of the model, so the distance changes its sign there exactly once. Depends on nothing
+/// else.
+const BALL_MODEL_FRACTION: f64 = 0.5;
+
+/// A ball about a point at which both surfaces touch (a point `Junction` where two branches cross, or an isolated
+/// point `Touching`), known before the search from the hints `through`: within `radius` of `centre` the gradient of
+/// their distance follows its second order (checked at samples, see [`Search::verified_ball`]), so they meet there
+/// only along the half branches of the crossing, which [`Search::crossing`] traces from beside the point, and not at
+/// all about a touching point. The subdivision drops a pair whose pieces both lie in a ball: the normal cones of two
+/// pieces about the point separate only where the pieces are smaller than their distance from it times the ratio k of
+/// the eigenvalues of Q to the curvatures of the surfaces (for the rounds of two edges of the same radius that meet at
+/// a kink, the sine of its angle), and halving them down to the minimum size costs, per level, pairs in proportion to
+/// 1 / k² (about 500 for blends whose edges meet at a kink of 25°, beyond [`SUBDIVISION_MAX_PAIRS`] over the levels
+/// down to the minimum size).
+///
+/// Decision (the estimate of about 8 pairs per level about a singular point holds for a point of touch and a steep
+/// crossing, not for a shallow one): the caller that knows such a point gives it as a hint (the meeting of
+/// two contact curves on a common support, where two blends of the same convexity touch and their mitre begins), as it
+/// gives a known touch along a curve for a [`Strip`]. Rejected: looking for the point during the subdivision, where
+/// the search for a critical point from a pair finds any point of a transversal branch as well, and halving in the
+/// order of the list reaches the pairs about the point last; and a larger limit of pairs, which grows with the square
+/// of the inverse of the angle. As for the strip, the ball is checked at samples, not with the guarantee of the normal
+/// cones.
+///
+/// Invariant: `radius` > 0. Established by [`Search::balls`].
+#[derive(Clone, Copy, Debug)]
+struct Ball {
+    centre: Vec3,
+    radius: f64,
+}
+
+impl Ball {
+    /// True if the box lies in the ball.
+    fn holds(&self, b: &Box3) -> bool {
+        b.center().dist(self.centre) + b.diagonal() / 2.0 <= self.radius
+    }
+}
+
 /// How a traced branch ends in one direction.
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -274,8 +329,13 @@ pub(crate) fn traced(
         return Ok(Geometry::default());
     };
     let strips = search.strips(hints);
+    let balls = search.balls(hints);
     let mut touches = Vec::new();
-    let (starts, candidates) = search.start_points(&strips, &mut touches)?;
+    let (starts, mut candidates) = search.start_points(&strips, &balls, &mut touches)?;
+    candidates.extend(balls.into_iter().map(|(point, _)| Candidate {
+        point,
+        ends: Vec::new(),
+    }));
     search.trace(starts, candidates, touches, hints)
 }
 
@@ -479,10 +539,12 @@ impl<'s> Search<'s> {
 
     /// The start points from the subdivision and the candidates for singular points from its suspicious leaves; the
     /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). A pair whose pieces both
-    /// lie in one of `strips` falls away (see [`Search::strips`]).
+    /// lie in one of `strips` (see [`Search::strips`]) or in one of the balls of `balls` (see [`Search::balls`]) falls
+    /// away.
     fn start_points(
         &self,
         strips: &[Strip],
+        balls: &[(GuidePoint, Ball)],
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
@@ -504,7 +566,9 @@ impl<'s> Search<'s> {
             {
                 continue;
             }
-            if strips.iter().any(|s| s.holds(&box_a) && s.holds(&box_b)) {
+            if strips.iter().any(|s| s.holds(&box_a) && s.holds(&box_b))
+                || balls.iter().any(|(_, ball)| ball.holds(&box_a) && ball.holds(&box_b))
+            {
                 continue;
             }
             if self.a.normal_cone(p.a).is_separated(&self.b.normal_cone(p.b)) {
@@ -621,7 +685,7 @@ impl<'s> Search<'s> {
     /// How far, up to `limit`, from the point `p` of a curve along which the surfaces touch (with the tangent
     /// `tangent`) the distance of a from b follows its second order across the curve, ½ · |λ₂| · s² (λ₂ of
     /// [`Search::separation`]), within the factor [`STRIP_MODEL_FACTOR`]: on a across the curve to both sides from
-    /// s = w₂ (of [`Search::reaches`]) on, [`STRIP_GROWTH`] times as far each time, the largest s that holds on both
+    /// s = w₂ (of [`Search::reaches`]) on, [`MODEL_GROWTH`] times as far each time, the largest s that holds on both
     /// sides; a side holds as far as `limit` or as far as it stays in the parameter range of a. Zero where the surfaces
     /// do not separate across the curve, or not as their second order says already at w₂.
     ///
@@ -658,11 +722,114 @@ impl<'s> Search<'s> {
                     break verified;
                 }
                 verified = offset;
-                s *= STRIP_GROWTH;
+                s *= MODEL_GROWTH;
             };
             reach = reach.min(side);
         }
         reach
+    }
+
+    /// The balls about the points of the hints `through` at which both surfaces touch, see [`Ball`]: per point the
+    /// critical point of the distance near it ([`Search::critical_near`]), if the surfaces lie within the tolerance
+    /// there and their normals are parallel or it lies in a zone of touch ([`Search::in_touch_zone`]), with its ball
+    /// up to half the diagonal of the space of the region ([`Search::verified_ball`]); none where the ball has no
+    /// radius. Each with its point, which is a candidate for a singular point.
+    ///
+    /// # Cost
+    /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`].
+    fn balls(&self, hints: &Hints) -> Vec<(GuidePoint, Ball)> {
+        let half = self.region.space.diagonal() / 2.0;
+        hints
+            .through
+            .iter()
+            .filter_map(|&p| {
+                let c = self.critical_near(p);
+                let touching = self.tangent(&c).is_none_or(|t| self.in_touch_zone(&c, t));
+                if self.gap(&c) > self.tol || !touching {
+                    return None;
+                }
+                let radius = self.verified_ball(&c, half);
+                (radius > 0.0).then_some((
+                    c,
+                    Ball {
+                        centre: c.position,
+                        radius,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// How far, up to `limit`, from the point `p` at which both surfaces touch the gradient of their distance follows
+    /// its second order: with the heights f_a and f_b of both surfaces over their common tangent plane at p (along the
+    /// normal of a, that of b turned by the sign σ of n_a · n_b), their difference g = f_b − f_a has the gradient Q · x
+    /// at x to second order (Q of [`Search::second_order`]); checked in [`BALL_DIRECTIONS`] directions on circles from
+    /// the larger of w₂ (of [`Search::reaches`]) and the zone of a crossing ([`Search::zone_radius`]) on,
+    /// [`MODEL_GROWTH`] times as far each time, at the feet of the points of the circle on both surfaces: the largest
+    /// radius at which every sample deviates from Q · x by at most [`BALL_MODEL_FRACTION`] · |λ₁| · |x|. The surfaces
+    /// are evaluated over their whole domains, not the ranges of the region: the ball concerns their shape about the
+    /// point, and a point of touch on the rim of a range (the contact curve of a blend that bounds its band) has its
+    /// ball on both sides. Zero where Q has an eigenvalue zero (a touch along a curve, see [`Strip`]), a foot is not
+    /// found, a normal turns away from that at p by a right angle or more, or the first circle fails already.
+    ///
+    /// # Cost
+    /// Two feet and two normals per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / w₂) samples.
+    fn verified_ball(&self, p: &GuidePoint, limit: f64) -> f64 {
+        let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
+            return 0.0;
+        };
+        let (l1, _) = self.separation(p);
+        if l1 == 0.0 {
+            return 0.0;
+        }
+        let na = self.a.normal(p.uv_a.x, p.uv_a.y);
+        let sigma = if na.dot(self.b.normal(p.uv_b.x, p.uv_b.y)) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        // The gradient of the height over the tangent plane of a surface with the normal n there.
+        let slope = |n: Vec3| -> Option<Vec2> {
+            let up = n.dot(na);
+            (up > 0.0).then(|| Vec2::new(-n.dot(e1) / up, -n.dot(e2) / up))
+        };
+        let directions: Vec<Vec3> = (0..BALL_DIRECTIONS)
+            .map(|k| {
+                let (s, c) = sin_cos(std::f64::consts::TAU * k as f64 / BALL_DIRECTIONS as f64);
+                e1 * c + e2 * s
+            })
+            .collect();
+        // Per direction the feet of the last circle: the start of the feet on the next one.
+        let mut near: Vec<(Vec2, Vec2)> = vec![(p.uv_a, p.uv_b); BALL_DIRECTIONS];
+        let mut verified = 0.0;
+        let mut circle = self.reaches(p).1.max(self.zone_radius(p));
+        loop {
+            let s = circle.min(limit);
+            for (d, last) in directions.iter().zip(near.iter_mut()) {
+                let q = p.position + *d * s;
+                let (Ok(uv_a), Ok(uv_b)) = (self.pair.foot(Side::A, q, last.0), self.pair.foot(Side::B, q, last.1))
+                else {
+                    return verified;
+                };
+                let (Some(ga), Some(gb)) = (
+                    slope(self.a.normal(uv_a.x, uv_a.y)),
+                    slope(self.b.normal(uv_b.x, uv_b.y) * sigma),
+                ) else {
+                    return verified;
+                };
+                let (c, t) = (d.dot(e1) * s, d.dot(e2) * s);
+                let model = Vec2::new(q11 * c + q12 * t, q12 * c + q22 * t);
+                if (gb - ga - model).length() > BALL_MODEL_FRACTION * l1.abs() * s {
+                    return verified;
+                }
+                *last = (uv_a, uv_b);
+            }
+            verified = s;
+            if s >= limit {
+                return verified;
+            }
+            circle *= MODEL_GROWTH;
+        }
     }
 
     /// The start points on the rims `rims` of leaves on the parameter line `rim`, see the module: the line over the
@@ -2040,6 +2207,107 @@ mod tests {
         assert!(!strip.holds(&cube(8.0, 0.3, 0.1)), "where the strip is narrower");
         assert!(!strip.holds(&cube(5.1, 0.3, 0.1)), "between a wide and a narrow sample");
         assert!(!strip.holds(&cube(0.05, 0.0, 0.1)), "at the end of the range");
+    }
+
+    /// The rounds of radius 1 of two edges on the floor z = 0 that meet at the origin at a kink of `angle`: a torus
+    /// (R = 20) about the vertical axis through (0, 20, 0), whose tube touches the floor along the circle through the
+    /// origin with the tangent x there (the round of an arc), and a cylinder about the line through (0, 0, 1) turned by
+    /// `angle` from x about z (the round of a line). Each over its quarter turn about the line on which it touches the
+    /// floor and about 5 along its edge. They touch at the origin, where their intersection crosses itself; the smaller
+    /// the angle, the closer their normals stay to each other around it (the eigenvalues of Q there are ±sin(angle)).
+    fn rounds_at_a_kink(angle: f64) -> (Surface, Surface, SearchRegion) {
+        let along = Frame::new(Vec3::new(0.0, 20.0, 1.0), Vec3::Z, -Vec3::Y).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(along, 20.0, 1.0));
+        let (s, c) = sin_cos(angle);
+        let across = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(c, s, 0.0), -Vec3::Z).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(across, 1.0));
+        let uv_a = Box2::new(Vec2::new(-0.25, -0.75 * PI), Vec2::new(0.25, -0.25 * PI));
+        let uv_b = Box2::new(Vec2::new(-PI / 4.0, -5.0), Vec2::new(PI / 4.0, 5.0));
+        let space = torus
+            .bounding_box(uv_a)
+            .intersection(&cylinder.bounding_box(uv_b))
+            .expanded(TOL);
+        (torus, cylinder, SearchRegion { uv_a, uv_b, space })
+    }
+
+    #[test]
+    fn a_shallow_crossing_given_by_the_hints_is_resolved_within_the_limit_of_pairs() {
+        // At a kink of 15° the normal cones about the crossing separate only for pieces smaller than about a quarter
+        // of their distance from it, which costs more pairs than the limit; the ball about the point of the hints
+        // holds them.
+        let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
+        assert!(
+            matches!(
+                traced(&a, &b, &region, &Hints::default(), TOL),
+                Err(IntersectionError::NotConverged(_))
+            ),
+            "the case needs the ball: without the point the subdivision exceeds the limit"
+        );
+        let hints = Hints {
+            through: vec![Vec3::ZERO],
+            known: Vec::new(),
+        };
+        let x = a.intersect(&b, &region, &hints, TOL).expect("the crossing is resolved");
+        on_both(&a, &b, &x);
+        // The point of the hints is the junction, at which the branches end.
+        assert_eq!(x.points[0].kind, PointKind::Junction, "{:?}", x.points);
+        let ends: usize = x
+            .branches
+            .iter()
+            .map(|br| match br.ends {
+                BranchEnds::Open(s, e) => usize::from(s == 0) + usize::from(e == 0),
+                BranchEnds::Closed => 0,
+            })
+            .sum();
+        assert_eq!(ends, 4, "four half branches end at the crossing: {:?}", x.branches);
+    }
+
+    #[test]
+    fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_none_about_a_touch_along_a_line() {
+        let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
+        let search = Search::new(&a, &b, &region, TOL).expect("the ranges overlap");
+        let hints = Hints {
+            through: vec![Vec3::new(0.0, 0.0, 1e-3)],
+            known: Vec::new(),
+        };
+        let balls = search.balls(&hints);
+        assert_eq!(balls.len(), 1);
+        let (point, ball) = balls[0];
+        assert!(
+            point.position.length() <= TOL,
+            "at the critical point: {:?}",
+            point.position
+        );
+        assert!(
+            ball.radius > 10.0 * search.zone_radius(&point),
+            "{} against the zone {}",
+            ball.radius,
+            search.zone_radius(&point)
+        );
+        // A cylinder on the plane z = 0 touches it along a line: Q has an eigenvalue zero, a strip's case.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
+            uv_b: region.uv_a,
+            space: region.space,
+        };
+        let search = Search::new(&plane, &a, &region, TOL).expect("the ranges overlap");
+        assert!(search.balls(&hints).is_empty());
+    }
+
+    #[test]
+    fn a_ball_holds_boxes_inside_it() {
+        let ball = Ball {
+            centre: Vec3::ZERO,
+            radius: 1.0,
+        };
+        let cube = |x: f64, half: f64| Box3::new(Vec3::new(x - half, -half, -half), Vec3::new(x + half, half, half));
+        assert!(ball.holds(&cube(0.5, 0.1)));
+        assert!(
+            !ball.holds(&cube(0.9, 0.1)),
+            "its centre inside, but not half its diagonal from the sphere"
+        );
+        assert!(!ball.holds(&cube(0.0, 1.0)), "around the centre, larger than the ball");
     }
 
     #[test]

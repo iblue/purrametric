@@ -334,6 +334,7 @@ fn edge_blend(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlend, B
 }
 
 /// A point where two curves meet near a place, with the parameters on both.
+#[derive(Clone, Copy, Debug)]
 struct Meet {
     t: f64,
     s: f64,
@@ -817,18 +818,27 @@ impl Builder<'_> {
         let c1 = &self.blends[b1].contacts[s1].curve;
         let c2 = &self.blends[b2].contacts[s2].curve;
         let near = self.world.vertex(v).point();
-        let x = nearest(
+        let all = meets(
             c1,
             (t1 - param_reach(c1, t1, ext), t1 + param_reach(c1, t1, ext)),
             c2,
             (t2 - param_reach(c2, t2, ext), t2 + param_reach(c2, t2, ext)),
             LINEAR_RESOLUTION,
-            near,
         )
         .map_err(|why| {
             BlendError::IntersectionFailed(BlendCell::Blend(e1), SewPartner::Sheet(BlendCell::Blend(e2)), why)
-        })?
-        .ok_or_else(|| unsupported_vertex(v))?;
+        })?;
+        let x = *all
+            .iter()
+            .min_by(|p, q| p.position.dist(near).total_cmp(&q.position.dist(near)))
+            .ok_or_else(|| unsupported_vertex(v))?;
+        // Per blend its range about the vertex for the cut: the reach of the extension, beyond the end of the chain
+        // up to the limit of a mitre ([`mitre_limit`]).
+        let sign = |k: usize| if k == 0 { -1.0 } else { 1.0 };
+        let limits = [
+            mitre_limit(t1, sign(k1), x.t, all.iter().map(|m| m.t)),
+            mitre_limit(t2, sign(k2), x.s, all.iter().map(|m| m.s)),
+        ];
         let (q1, r1) = self.reach_edge(b1, k1, 1 - s1, g, v)?;
         let (q2, r2) = self.reach_edge(b2, k2, 1 - s2, g, v)?;
         let gap = q1.position.dist(q2.position);
@@ -848,9 +858,23 @@ impl Builder<'_> {
         self.blends[b2].ends[k2][1 - s2] = Some((q2.t, cq));
         let (a, b) = (&self.blends[b1].blended, &self.blends[b2].blended);
         let points = [x.position, q1.position];
+        let band = |blend: &EdgeBlend, t: f64, k: usize, limit: Option<f64>| {
+            let dt = param_reach(&blend.contacts[0].curve, t, ext);
+            let (mut lo, mut hi) = (t - dt, t + dt);
+            match (k, limit) {
+                (0, Some(l)) => lo = lo.max(l),
+                (_, Some(l)) => hi = hi.min(l),
+                (_, None) => {}
+            }
+            band_region(
+                &blend.blended,
+                [&blend.contacts[0].on_blend, &blend.contacts[1].on_blend],
+                (lo, hi),
+            )
+        };
         let region = SearchRegion {
-            uv_a: blend_region(a, t1, param_reach(&self.blends[b1].contacts[0].curve, t1, ext)),
-            uv_b: blend_region(b, t2, param_reach(&self.blends[b2].contacts[0].curve, t2, ext)),
+            uv_a: band(&self.blends[b1], t1, k1, limits[0]),
+            uv_b: band(&self.blends[b2], t2, k2, limits[1]),
             space: Box3::from_points(points.iter().copied().chain([a.centre_at(t1), b.centre_at(t2)])).expanded(ext),
         };
         let partner = SewPartner::Sheet(BlendCell::Blend(e2));
@@ -1441,6 +1465,16 @@ fn nearest(
     tol: f64,
     near: Vec3,
 ) -> Result<Option<Meet>, IntersectionError> {
+    Ok(meets(a, ta, b, tb, tol)?
+        .into_iter()
+        .min_by(|p, q| p.position.dist(near).total_cmp(&q.position.dist(near))))
+}
+
+/// Every point where `a` over `ta` and `b` over `tb` cross or touch within `tol`, see [`nearest`].
+///
+/// # Errors
+/// Those of the intersection of the curves.
+fn meets(a: &Curve, ta: (f64, f64), b: &Curve, tb: (f64, f64), tol: f64) -> Result<Vec<Meet>, IntersectionError> {
     let x = a.intersect_curve(b, ta.0, ta.1, tb.0, tb.1, tol)?;
     Ok(x.points
         .iter()
@@ -1449,7 +1483,27 @@ fn nearest(
             s: p.s,
             position: p.position,
         })
-        .min_by(|p, q| p.position.dist(near).total_cmp(&q.position.dist(near))))
+        .collect())
+}
+
+/// How far the range of a blend reaches beyond the end of its chain at a mitre: halfway between the meeting `first`
+/// of its contact curve with that of the other blend of the mitre, where the mitre begins, and the next meeting of the
+/// same two curves beyond it among `others` (parameters on its contact curve), but not short of the end `end` of the
+/// chain; `sign` is +1 beyond the end at t1, −1 beyond the end at t0. None if no meeting lies beyond `first`: then
+/// nothing bounds the range there but the extension of B4.
+///
+/// Between the two meetings the contact curve runs outside the strip of the other blend, where its sheet lies beyond
+/// the mitre; at the next meeting it would enter that strip again, and its sheet would cut that of the other blend
+/// once more, in a cut that is no mitre (a blend along a curved edge that turns back on its extension: the arc of a
+/// D-shaped boss whose lines meet it at a kink). The mitre, from `first` to the corner where the other contact curves
+/// leave their supports at the vertex, lies inside the range.
+pub(super) fn mitre_limit(end: f64, sign: f64, first: f64, others: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let next = others
+        .into_iter()
+        .filter(|&t| sign * (t - first) > 0.0 && !same_parameter(t, first))
+        .min_by(|p, q| (sign * p).total_cmp(&(sign * q)))?;
+    let halfway = (first + next) / 2.0;
+    Some(if sign * (halfway - end) < 0.0 { end } else { halfway })
 }
 
 /// The range in the parameters of the surface of a blend over [t − dt, t + dt] along the edge and a whole turn about
@@ -1460,6 +1514,46 @@ fn blend_region(blended: &Blended, t: f64, dt: f64) -> Box2 {
         blended.on_surface(t + dt, PI),
         blended.on_surface(t - dt, PI),
         blended.on_surface(t + dt, -PI),
+    ])
+}
+
+/// The margin of the band of a blend in the region of its cut with another sheet, on each side as a fraction of the
+/// width of the band in the place v across the blend (see [`band_region`]). One half: the meeting of two contact curves
+/// on a common support, where the cut of the two sheets begins in a crossing of both surfaces, lies on the rim of both
+/// bands, and with the margin the half branches of that crossing leave the region a quarter of the band away from it,
+/// where they cut across, not through the crossing itself, where no point of exit can be found; while the opposite
+/// side of the tube of a circular blend, half a turn from the middle of a band of a quarter turn, stays outside.
+/// Depends on nothing else.
+const BAND_MARGIN: f64 = 0.5;
+
+/// The range in the parameters of the surface of `blended` that holds its band between the contact curves `on_blend`
+/// (left and right, on the blend) over [u0, u1], with a margin of [`BAND_MARGIN`] times its width in the place v
+/// across the blend on both sides: the region of a cut of the band with another sheet. The parts of a cut outside the
+/// band go anyway, and beyond its contact curves two blends of the same radius on a common support touch again where
+/// their spines cross (on the opposite side of the tubes of a mitre), points whose search would cost pairs of the
+/// subdivision for nothing.
+pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (f64, f64)) -> Box2 {
+    let rims = on_blend[0]
+        .bounding_box(u0, u1)
+        .union(&on_blend[1].bounding_box(u0, u1));
+    let middle = (u0 + u1) / 2.0;
+    let across = [
+        rims.min,
+        rims.max,
+        Vec2::new(rims.min.x, rims.max.y),
+        Vec2::new(rims.max.x, rims.min.y),
+    ]
+    .map(|s| blended.place_of(s, middle).y);
+    let (v0, v1) = across.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+        (lo.min(v), hi.max(v))
+    });
+    let margin = BAND_MARGIN * (v1 - v0);
+    let (v0, v1) = (v0 - margin, v1 + margin);
+    Box2::from_points([
+        blended.on_surface(u0, v0),
+        blended.on_surface(u0, v1),
+        blended.on_surface(u1, v0),
+        blended.on_surface(u1, v1),
     ])
 }
 
@@ -1571,4 +1665,33 @@ pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCu
         .zip(uses)
         .map(|(pcurve, u)| SheetUse { pcurve, ..u.clone() })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mitre_limit;
+
+    #[test]
+    fn a_mitre_reaches_halfway_to_the_next_meeting_beyond_the_first() {
+        // The chain ends at t = 10, the mitre begins at 11; the meetings at 7 and 11 lie behind or at the first.
+        assert_eq!(mitre_limit(10.0, 1.0, 11.0, [7.0, 11.0, 15.0, 19.0]), Some(13.0));
+        // The same beyond the end at t0, the order of the meetings reversed.
+        assert_eq!(
+            mitre_limit(-10.0, -1.0, -11.0, [-19.0, -15.0, -11.0, -7.0]),
+            Some(-13.0)
+        );
+    }
+
+    #[test]
+    fn a_mitre_reaches_at_least_to_the_end_of_the_chain() {
+        // The first meeting lies before the end of the chain, the next one just beyond it: halfway is short of it.
+        assert_eq!(mitre_limit(10.0, 1.0, 8.0, [8.0, 11.0]), Some(10.0));
+        assert_eq!(mitre_limit(-10.0, -1.0, -8.0, [-11.0, -8.0]), Some(-10.0));
+    }
+
+    #[test]
+    fn a_mitre_without_a_second_meeting_is_not_bounded() {
+        assert_eq!(mitre_limit(10.0, 1.0, 11.0, [11.0, 3.0]), None);
+        assert_eq!(mitre_limit(10.0, 1.0, 11.0, []), None);
+    }
 }

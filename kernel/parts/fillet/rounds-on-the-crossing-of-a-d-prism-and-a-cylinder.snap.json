@@ -1,27 +1,24 @@
 {
   "test": "fillet/rounds-on-the-crossing-of-a-d-prism-and-a-cylinder",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "Fillet 3",
-    "error": "Operation.Blend.IntersectionFailed"
+    "type": "built"
   },
-  "hash": "a0459bc2e175e7c7",
+  "hash": "533f706f6d27a995",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 10,
-      "vertices": 4,
+      "faces": 10,
+      "edges": 14,
+      "vertices": 6,
       "genus": 0,
-      "volume": 283320.3325112618,
-      "area": 36813.611143862414,
+      "volume": 282901.9353548168,
+      "area": 36517.37791920389,
       "centroid": [
-        4.488997679675134,
-        41.41095996469013,
-        50.398847685831086
+        4.486218000320693,
+        41.427541474050756,
+        50.32649604868553
       ],
       "min": [
         -46.83642917209202,
@@ -29,7 +26,7 @@
         0.0
       ],
       "max": [
-        59.573420771846074,
+        59.57342077184608,
         100.0,
         100.0
       ],
@@ -41,7 +38,9 @@
         "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
         "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
         "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
-        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)))"
       ]
     }
   ],
@@ -84,15 +83,15 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "CurveEvaluations": 20207,
-        "LeafCopies": 3,
-        "NewtonSolves": 2047,
-        "NewtonSteps": 2017,
-        "NotConverged": 89,
-        "Projections": 5960,
-        "QuadratureIntervals": 24,
+        "CurveEvaluations": 34807,
+        "LeafCopies": 8,
+        "NewtonSolves": 7202,
+        "NewtonSteps": 8060,
+        "NotConverged": 256,
+        "Projections": 6232,
+        "QuadratureIntervals": 278,
         "RootSteps": 2705,
-        "SurfaceEvaluations": 35542
+        "SurfaceEvaluations": 65916
       }
     }
   ]

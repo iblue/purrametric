@@ -1,19 +1,27 @@
-description = "A D-shaped prism united with a cylinder across it, the two edges of their crossing rounded with r = 3: the cut of a blend with a face does not converge."
+description = "A D-shaped prism 100 high (the circular segment of radius 75.799 about (6.368, −31.540) above its chord y = 22.448, which meets the arc at 45°) united with a cylinder of radius 22.289 across it along y; the chord and the arc of the top face rounded with r = 3, convex: where they meet the two blends meet in mitres on the top face, whose surfaces touch there almost tangentially. The cut of the two blends did not converge."
 
-# Not checked by hand: the body is the result of the features before the failing round, as the kernel computes it;
-# the test pins the failure of that round (its feature and code) until the blend resolves it.
-
-[fails]
-feature = "Fillet 3"
-error = "Operation.Blend.IntersectionFailed"
+# Checked by hand against the body before the fillet as the kernel builds it (8 faces, 10 edges, 4 vertices, volume
+# 283320.33251, area 36813.61114, centroid (4.488998, 41.410960, 50.398848)), numerically and independent of the
+# kernel for the rounds: every horizontal slice at the depth h below the top is the segment with its chord and its
+# arc moved inward by d = r − √(r² − (r − h)²), with sharp corners where they cross (the mitres); its area and first
+# moments by Green's theorem along the line and the arc, integrated over the angle φ on the quarter circle of the cross
+# section (h = r − r·sin φ, d = r − r·cos φ) by Gauss–Legendre in 64 points; the area of the rounds is ∫ (length of the
+# moved outline) · r dφ. The cylinder pierces the walls between z = 28.6 and 73.2, far below the rounds. The rounds
+# take 418.39706 with the moments (2664.5599, 12635.2822, 41555.1419), 282901.93546 with the centroid (4.486218,
+# 41.427541, 50.326496); the strips on the top face and on the walls less the rounds take 296.23322 of the area,
+# 36517.37792. The volume agrees with the kernel to 10⁻⁴, the moments to 10⁻², 3·10⁻¹⁰ of the body, within the
+# accuracy of its mass properties (the curves where the cylinder crosses the walls); the area to 10⁻⁸. 10 faces, 14
+# edges, 6 vertices: the body before with 2 rounds; the 2 edges of the top face go, 4 contact curves and 2 mitres
+# come; the 2 corners of the top face go, each mitre has one vertex on the top face and one on the vertical edge of
+# its corner.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 8
-edges = 10
-vertices = 4
+faces = 10
+edges = 14
+vertices = 6
 genus = 0
-volume = 283320.3325112618
-area = 36813.611143862414
-centroid = [4.488997679675134, 41.41095996469013, 50.398847685831086]
+volume = 282901.9353548168
+area = 36517.37791920389
+centroid = [4.486218000320693, 41.427541474050756, 50.32649604868553]

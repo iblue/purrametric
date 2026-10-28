@@ -74,13 +74,13 @@
       "counters": {
         "CurveEvaluations": 15497,
         "LeafCopies": 8,
-        "NewtonSolves": 1737,
-        "NewtonSteps": 2016,
+        "NewtonSolves": 1741,
+        "NewtonSteps": 2020,
         "NotConverged": 36,
-        "Projections": 8084,
+        "Projections": 8092,
         "QuadratureIntervals": 782,
         "RootSteps": 4647,
-        "SurfaceEvaluations": 21559
+        "SurfaceEvaluations": 21583
       }
     },
     {
@@ -88,13 +88,13 @@
       "counters": {
         "CurveEvaluations": 740598,
         "LeafCopies": 22,
-        "NewtonSolves": 47973,
-        "NewtonSteps": 54298,
+        "NewtonSolves": 47984,
+        "NewtonSteps": 54311,
         "NotConverged": 8403,
-        "Projections": 18821,
+        "Projections": 18831,
         "QuadratureIntervals": 2254,
         "RootSteps": 2662,
-        "SurfaceEvaluations": 1626699
+        "SurfaceEvaluations": 1627782
       }
     }
   ]

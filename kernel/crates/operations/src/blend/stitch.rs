@@ -923,7 +923,7 @@ fn cut_pieces(
     for i in 0..traced.pieces.len() {
         for j in i + 1..traced.pieces.len() {
             let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
-            let (ri, rj) = (piece_region(a), piece_region(b));
+            let (ri, rj) = (a.band(), b.band());
             let (si, sj) = (a.blended.surface.bounding_box(ri), b.blended.surface.bounding_box(rj));
             if !si.intersects(&sj) {
                 continue;
@@ -1145,6 +1145,12 @@ fn strips(
                 }
             }
         }
+    }
+    // The two blends of a mitre whose contact curves meet on a common support: beyond the meeting the contact curve
+    // of each is no rim of the support (it is free there, see the segments of phase B), so their strips there are one
+    // region, bounded by the contact curve of each up to the meeting, and only both together close it.
+    for &[p, q] in &traced.mitres {
+        runs.union(p, q);
     }
     let run_of: Vec<usize> = (0..traced.pieces.len()).map(|p| runs.find(p)).collect();
     let mut out = BTreeSet::new();
@@ -1680,10 +1686,21 @@ fn choose(
         }
     }
     // At a cut between two pieces: the region on the side of the edge of the other piece goes.
+    //
+    // Deviation: not at the cut of a mitre inside a support (two pieces of the mitres of phase B, whose chains end at
+    // the same vertex and whose contact curves stay on their common support beyond their meeting). There the region
+    // of each beyond the cut is the one at the free cross curve that ends its extension, which goes by its free rim;
+    // and the side of the edge would choose wrongly where the edge at the vertex that is not rounded has the other
+    // convexity: the concave rounds at the base of a boss meet at its convex corner, and there the region of each
+    // that stays lies on the side of the edge of the other (the wedge of the other blend, which becomes material, lies
+    // between the wall and the cut, and the floor beyond the meeting of the contact curves lies outside it).
     for cut in cuts {
         let (SewOther::Piece(j), Some(edge)) = (cut.other, cut.edge) else {
             continue;
         };
+        if traced.mitres.contains(&[cut.piece.min(j), cut.piece.max(j)]) {
+            continue;
+        }
         let e = world.edge(edge);
         let p = e.middle();
         let tangent = e.curve().derivative((e.t0() + e.t1()) / 2.0);

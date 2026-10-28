@@ -1,0 +1,28 @@
+description = "Bug report 2026-10-28-151118: a block 62 × 105 × 31.3 with a pocket and two rounds (r = 28 and r = 6) away from the boss; on its top face z = 32.4 a D-shaped boss 10 high, x from −10.485 to 10.415 and y from −25 to 7.844, whose top side is the arc of radius 13.316 about (−0.035, −0.408), which meets the sides at 38° and not tangentially; the four edges of its foot rounded with r = 1.5, concave. At every corner of the boss the two blends meet in a mitre on the top face of the block. The fillet failed with NoCap; it builds for every radius up to the height of the boss (see the sweep in the tests of pm-testing)."
+
+# Checked by hand against the body before the fillet as the kernel builds it (17 faces, 36 edges, 22 vertices,
+# volume 197713.52316, area 23532.21148, centroid (0.167525, 1.965435, 16.905425)), numerically and independent of
+# the kernel for the rounds: the D of area 760.19966 and perimeter 110.61878 (the rectangle up to the chord and the
+# circular segment of the arc, R = 13.315683).
+# Every horizontal slice of the rounds at the height h from the face they touch is the outline of the D moved by
+# d = r − √(r² − (r − h)²) along the rounded edges, with sharp corners where two of them meet in a mitre (the moved
+# lines and the moved arc up to their crossing); its area and first moments by Green's theorem along its lines and
+# arcs, integrated over the angle φ on the quarter circle of the cross section (h = r − r·sin φ, d = r − r·cos φ)
+# by Gauss–Legendre in 64 points; the area of the rounds is ∫ (length of the moved outline) · r dφ.
+# Here r = 1.5 from the top of the block (z = 32.401897) with mitres at all four corners: the rounds add
+# 54.57626 with the first moments (−1.894906, −405.952913) in x and y and 18.124290 in the height above the top,
+# 197768.09942 with the centroid (0.167469, 1.962840, 16.909793); the strips on the top and on the wall less the
+# rounds take 70.07132 of the area, 23462.14016; all agree with the kernel to 10⁻¹². 21 faces, 44 edges, 26
+# vertices: the body before with 4 rounds, each mitre with its curve and two vertices, the 4 edges of the foot
+# replaced by 8 contact curves (+4 faces, +8 edges, +4 vertices).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 44
+vertices = 26
+genus = 0
+volume = 197768.09942426323
+area = 23462.14016032647
+centroid = [0.16746924751551182, 1.9628397441224918, 16.909792957685113]

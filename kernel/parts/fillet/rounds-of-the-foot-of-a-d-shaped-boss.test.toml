@@ -1,0 +1,28 @@
+description = "Bug report 2026-10-28-130842: a box 155.7 × 78 × 59 with a D-shaped boss 25 high on its top, the rectangle (−17.150, 10.524)…(49.066, −22.296) whose right side is the arc of radius 18.131 about (41.357, −5.886), which meets the lines at 25° and not tangentially; the four edges of the foot of the boss rounded with r = 12, concave. At every corner of the boss the contact curves on the top of the box cross and the two blends meet in a mitre; at the corners of the arc the two blend surfaces touch there almost tangentially, and the contact curve of the arc turns on its extension and comes back to that of the line. The fillet failed with NoCap."
+
+# Checked by hand (numerically, independent of the kernel): the box 155.70436 × 77.97068 × 59 and the D of area
+# 2418.68261 and perimeter 206.28544 (the rectangle up to the chord and the circular segment of the arc, R =
+# 18.130648, Δφ = 2.263221) 25 high give 776749.13257.
+# Every horizontal slice of the rounds at the height h from the face they touch is the outline of the D moved by
+# d = r − √(r² − (r − h)²) along the rounded edges, with sharp corners where two of them meet in a mitre (the moved
+# lines and the moved arc up to their crossing); its area and first moments by Green's theorem along its lines and
+# arcs, integrated over the angle φ on the quarter circle of the cross section (h = r − r·sin φ, d = r − r·cos φ)
+# by Gauss–Legendre in 64 points; the area of the rounds is ∫ (length of the moved outline) · r dφ.
+# Here r = 12 from the top of the box with mitres at all four corners: the rounds add 6967.33090, 783716.46347.
+# Area: the box and the wall of the boss, 57011.53804, less the strip on the top of the box (the outline moved by
+# 12 less the D, 2990.40599) and the strip of the wall (206.28544 × 12), plus the rounds 4476.30314: 56022.00988.
+# Centroid from the moments of the box, the D and the slices: (22.668455, −7.823073, 33.025727); all three agree
+# with the kernel to 10⁻¹². 15 faces: the 11 of the box with the boss and the 4 rounds; 32 edges: the 4 edges of
+# the foot go, 8 contact curves and 4 mitres come; 20 vertices: the 4 at the foot go, each mitre has one on the
+# top of the box and one on the vertical edge of its corner.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 32
+vertices = 20
+genus = 0
+volume = 783716.4634651133
+area = 56022.009881444836
+centroid = [22.668455103235736, -7.82307292145829, 33.025726612377774]

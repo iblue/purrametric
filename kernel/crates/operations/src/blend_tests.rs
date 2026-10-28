@@ -572,12 +572,12 @@ const D_HALF_ANGLE: f64 = PI / 3.0;
 /// The radius of the arc of the D-shaped prism.
 const D_RADIUS: f64 = 5.0;
 
-/// A D-shaped prism, 10 high from z = 0: the arc of radius 5 about the origin from −60° to 60°, closed by the lines
+/// The profile of the D in the plane z = 0: the arc of radius 5 about the origin from −60° to 60°, closed by the lines
 /// from its ends to x = −5. The lines meet the arc at 30°, not tangentially.
-fn d_prism(world: &mut World) -> BodyId {
+fn d_profile() -> [ProfileLoop; 1] {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let (s, c) = (sin(D_HALF_ANGLE) * D_RADIUS, cos(D_HALF_ANGLE) * D_RADIUS);
-    let loops = [ProfileLoop {
+    [ProfileLoop {
         segments: vec![
             ProfileSegment {
                 curve: Curve::Circle(Circle::new(
@@ -594,10 +594,75 @@ fn d_prism(world: &mut World) -> BodyId {
             segment(p(-D_RADIUS, -s), p(c, -s), 4),
         ],
         corners: vec![p(c, -s), p(c, s), p(-D_RADIUS, s), p(-D_RADIUS, -s)],
-    }];
-    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    }]
+}
+
+/// A D-shaped prism ([`d_profile`]), 10 high from z = 0.
+fn d_prism(world: &mut World) -> BodyId {
+    let body = extruded(world, 1, 0.0, &d_profile(), 10.0);
     name_all(world);
     body
+}
+
+/// The half width of the square block under the D-shaped boss.
+const D_FLOOR_HALF: f64 = 15.0;
+
+/// The D-shaped prism as a boss on a block from −15 to 15 in x and y, 5 thick under z = 0, with the four edges of its
+/// foot on the floor z = 0.
+fn d_boss(world: &mut World) -> (BodyId, Vec<EdgeId>) {
+    let body = block(
+        world,
+        1,
+        Vec3::new(-D_FLOOR_HALF, -D_FLOOR_HALF, -5.0),
+        Vec3::new(D_FLOOR_HALF, D_FLOOR_HALF, 0.0),
+    );
+    let boss = extruded(world, 2, 0.0, &d_profile(), 10.0);
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(world);
+    let foot = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            let m = e.middle();
+            m.z.abs() < 1e-9 && m.x.abs() < D_FLOOR_HALF - 1.0 && m.y.abs() < D_FLOOR_HALF - 1.0
+        })
+        .map(|e| e.id())
+        .collect();
+    (body, foot)
+}
+
+/// The area of the outline of the D moved outward by `d`, with sharp corners: where two moved edges meet, both
+/// continue up to their crossing. The lines y = ±(s + d) and x = −5 − d, and the arc of radius 5 + d, which the lines
+/// meet at x = √((5 + d)² − (s + d)²): the rectangle up to that chord and the segment of the circle beyond it.
+fn d_area_moved(d: f64) -> f64 {
+    let half = sin(D_HALF_ANGLE) * D_RADIUS + d;
+    let big = D_RADIUS + d;
+    let chord = sqrt(big * big - half * half);
+    let gamma = atan2(half, chord);
+    (chord + D_RADIUS + d) * 2.0 * half + big * big * (2.0 * gamma - sin(2.0 * gamma)) / 2.0
+}
+
+#[test]
+fn rounds_of_the_foot_of_a_d_shaped_boss_meet_in_mitres_on_the_floor() {
+    // The four edges of the foot with r = 5, concave: at every corner of the D the contact curves on the floor cross,
+    // and the mitre of both blends begins there. At the corners of the arc the blends meet at a kink of 30°, where their
+    // surfaces touch at that crossing almost tangentially; the contact curve of the arc, a circle of radius 10, turns
+    // on its extension and comes back to the line y = ±(s + 5) at 111°. At the height z = 5 − 5 · cos t the blends
+    // add the outline of the D moved by d = 5 − 5 · sin t with sharp corners (the mitres) less the D, dz = 5 · sin t dt.
+    let r = 5.0;
+    assert_paths_agree(|world| {
+        let (body, foot) = d_boss(world);
+        (body, vec![(foot, r)])
+    });
+    let mut world = World::new();
+    let (body, foot) = d_boss(&mut world);
+    assert_eq!(foot.len(), 4);
+    let result = fillet(&mut world, body, &[(foot, r)]).expect("the mitres");
+    assert_eq!(result.faces.len(), 4);
+    let d0 = d_area_moved(0.0);
+    let added = integral(|t| (d_area_moved(r - r * sin(t)) - d0) * r * sin(t), 0.0, PI / 2.0);
+    let floor = 4.0 * D_FLOOR_HALF * D_FLOOR_HALF * 5.0;
+    assert_valid_with_volume(&mut world, body, floor + d0 * 10.0 + added);
 }
 
 #[test]
