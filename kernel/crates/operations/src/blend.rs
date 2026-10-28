@@ -9,8 +9,11 @@
 //! | C Sewing | the rim of the sheet as edges, supports imprinted, strips removed, crossing faces rerouted, pieces added | `sew` |
 //! | D Check | `check_topology` | here |
 //!
-//! The body keeps its ID and name, and changes completely or not at all: every failure is found in A and B, before
-//! anything is written, or is a bug.
+//! The body keeps its ID and name. Every failure is found in A and B, before anything is written, or is a bug, with
+//! one exception: something inside a strip (a hole, a boss, an edge of another feature) shows only when the sewing
+//! imprints the supports, and the operation then fails with [`BlendUnsupported::Strip`] on a half-sewn body. The
+//! operation runs on the working copy of its feature, which the failed feature discards. Rejected: classifying the
+//! loops of every support against the strips in B, which would repeat the imprint.
 //!
 //! # Deviations
 //!
@@ -151,7 +154,8 @@ pub enum BlendUnsupported {
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different
     /// convexity or radius, a change of support at an end, or a corner of different radii.
     Vertex(VertexId),
-    /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature.
+    /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature, or
+    /// the strip of another blend, which meets or overlaps this one and would consume the face.
     Strip(FaceId),
 }
 

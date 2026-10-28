@@ -380,7 +380,8 @@ pub trait OperationsWorld {
     /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is changed.
     ///
     /// # Errors
-    /// See [`BlendError`]; the body is then unchanged.
+    /// See [`BlendError`]; the body is then unchanged, except after [`BlendUnsupported::Strip`] for something inside a
+    /// strip, which only the sewing finds (see the module of the blend).
     ///
     /// # Cost
     /// Per edge a closed form for its blend surface and its contact curves and [`CONVEXITY_SAMPLES`] evaluations of
