@@ -91,8 +91,8 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve,
-    PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, Line2, NormalCone,
+    PCurve, PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, Vec2, Vec3, acos,
@@ -163,11 +163,17 @@ fn rims_of(p: &Pieces) -> impl Iterator<Item = Rim> + use<> {
         })
 }
 
-/// A pair of pieces of the parameter ranges of a and b.
+/// A pair of pieces of the parameter ranges of a and b, with the bounds of a piece where they are known.
+///
+/// Invariant: `bounds[0]` (of a) and `bounds[1]` (of b) are empty or the box and the normal cone of their surface over
+/// their piece. Established by [`Search::start_points`], which hands the bounds of the piece that is not halved on
+/// to both halves of a pair: a piece lies in many pairs, one per piece of the other surface it is paired with, and
+/// its box and cone (over a blend surface the patches of all spans it covers) were computed again for each.
 #[derive(Clone, Copy, Debug)]
 struct Pieces {
     a: Box2,
     b: Box2,
+    bounds: [Option<(Box3, NormalCone)>; 2],
 }
 
 /// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
@@ -583,6 +589,7 @@ impl<'s> Search<'s> {
         let mut pairs = vec![Pieces {
             a: self.region.uv_a,
             b: self.region.uv_b,
+            bounds: [None, None],
         }];
         let mut rims: Vec<Rim> = Vec::new();
         let mut candidates = Vec::new();
@@ -590,7 +597,9 @@ impl<'s> Search<'s> {
         while next < pairs.len() {
             let p = pairs[next];
             next += 1;
-            let (box_a, box_b) = (self.a.bounding_box(p.a), self.b.bounding_box(p.b));
+            let known = |i: usize| p.bounds[i].map(|(space, _)| space);
+            let box_a = known(0).unwrap_or_else(|| self.a.bounding_box(p.a));
+            let box_b = known(1).unwrap_or_else(|| self.b.bounding_box(p.b));
             let (wide_a, wide_b) = (box_a.expanded(self.tol), box_b.expanded(self.tol));
             if !wide_a.intersects(&wide_b)
                 || !wide_a.intersects(&self.region.space)
@@ -603,7 +612,11 @@ impl<'s> Search<'s> {
             {
                 continue;
             }
-            if self.a.normal_cone(p.a).is_separated(&self.b.normal_cone(p.b)) {
+            let cone = |i: usize, surface: &Surface, piece: Box2| {
+                p.bounds[i].map_or_else(|| surface.normal_cone(piece), |(_, cone)| cone)
+            };
+            let (cone_a, cone_b) = (cone(0, self.a, p.a), cone(1, self.b, p.b));
+            if cone_a.is_separated(&cone_b) {
                 rims.extend(rims_of(&p));
                 continue;
             }
@@ -631,10 +644,12 @@ impl<'s> Search<'s> {
             }
             let (first, second) = if box_a.diagonal() >= box_b.diagonal() {
                 let (x, y) = halves(self.a, p.a);
-                (Pieces { a: x, ..p }, Pieces { a: y, ..p })
+                let bounds = [None, Some((box_b, cone_b))];
+                (Pieces { a: x, bounds, ..p }, Pieces { a: y, bounds, ..p })
             } else {
                 let (x, y) = halves(self.b, p.b);
-                (Pieces { b: x, ..p }, Pieces { b: y, ..p })
+                let bounds = [Some((box_a, cone_a)), None];
+                (Pieces { b: x, bounds, ..p }, Pieces { b: y, bounds, ..p })
             };
             pairs.push(first);
             pairs.push(second);
