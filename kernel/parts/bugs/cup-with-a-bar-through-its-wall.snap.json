@@ -58,7 +58,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 139,
+        "CurveEvaluations": 147,
+        "Projections": 2,
         "SurfaceEvaluations": 132
       }
     },
@@ -72,10 +73,10 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 1445,
+        "CurveEvaluations": 1552,
         "LeafCopies": 3,
-        "Projections": 550,
-        "SurfaceEvaluations": 529
+        "Projections": 552,
+        "SurfaceEvaluations": 628
       }
     },
     {

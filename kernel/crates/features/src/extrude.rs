@@ -173,7 +173,8 @@ impl ExtrudeFeature {
     ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n into a new body named `Body()` of
     ///    this feature, the sheet removed. The faces are named `Side(entity)`, `Start(regions)` and `End(regions)`,
     ///    the regions those of the profile, whatever the operation; edges and vertices stay implicit and are named
-    ///    after their faces at the end of the feature.
+    ///    after their faces at the end of the feature. Sides on one surface (two lines in a row, two arcs of one
+    ///    circle) are merged into one face with both names ([`Regeneration::merge_swept`]).
     /// 7. **Result** by the operation:
     ///    - `NewBody`: every tool is a body of its own.
     ///    - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools.
@@ -284,7 +285,8 @@ fn side_length(
 }
 
 /// The tool of one profile: the sheet at `start` (the offset of the start from the sketch), extruded by `vector` into
-/// a new body, which is returned with its cap at the start as its marker; the sheet is removed afterwards.
+/// a new body, which is returned with its cap at the start as its marker; the sheet is removed afterwards, the sides
+/// on one surface are merged ([`Regeneration::merge_swept`]).
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`].
@@ -307,6 +309,7 @@ fn tool(
         })
     });
     let solid = extruded.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Extrude, e, None))?;
+    ctx.merge_swept(solid);
     ctx.state_mut().world_mut().remove_body(sheet);
     Ok(Tool {
         body: solid,

@@ -472,7 +472,16 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 }
 
 /// How a curve leaves a vertex in the parameter plane: its unit tangent there, its signed curvature in that direction
-/// (positive bending left), and the tolerance of its edge across it, in the parameter plane.
+/// (positive bending left), and the tolerance of its edge across it, in the parameter plane. Seen so that the face
+/// lies left of its loops: on a face whose (u, v) are mirrored ([`OrientedFaceRef::is_uv_mirrored`]), mirrored
+/// across the u axis, so that every order counterclockwise from a lane runs into the face as on any other face.
+///
+/// Decision: mirrored, not the tangent with the face on the left ([`OrientedLaneRef::uv_tangent`]). That tangent is
+/// reversed on a mirrored face: as a line it has the face on its left, but as a departure it points back along the
+/// curve, and reversing every departure at a vertex turns them by half a turn, which keeps their order but leaves
+/// the face on the right of the lanes. A chain from a vertex on the rim of the mantle of a hole back to it then took
+/// the wrong side and enclosed the outside of the region between its two branches. The signed curvature of the
+/// face-left tangent already has the sign of the mirrored curve.
 ///
 /// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
@@ -1501,6 +1510,67 @@ mod tests {
             }
         }
         assert_eq!(mirrored, vec![false, true]);
+    }
+
+    #[test]
+    fn a_chain_from_a_corner_back_to_it_cuts_off_the_region_it_encloses_on_both_sides_of_a_plate() {
+        // The triangle (0, 0), (1, 0.5), (0.5, 1) hanging at the corner (0, 0) of the top and of the bottom of the
+        // plate: a chain from a vertex of the loop back to it. The bottom faces down, its (u, v) are mirrored: the
+        // same split as on the top, the triangle a piece of its own with its middle inside and the rest outside it.
+        for z in [3.0, 0.0] {
+            let mut world = World::new();
+            let body = plate(&mut world);
+            let face = world
+                .body(body)
+                .faces()
+                .find(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().z == z)))
+                .expect("a cap")
+                .id();
+            assert_eq!(world.face(face).is_uv_mirrored(), z == 0.0, "the bottom faces down");
+            let Surface::Plane(plane) = world.face(face).surface().clone() else {
+                panic!("a planar cap");
+            };
+            let corner = world
+                .face(face)
+                .lanes()
+                .filter_map(|l| l.start_vertex())
+                .find(|v| v.point() == Vec3::new(0.0, 0.0, z))
+                .expect("the corner")
+                .id();
+            let (p, q) = (
+                world.add_vertex(Vec3::new(1.0, 0.5, z), None, None),
+                world.add_vertex(Vec3::new(0.5, 1.0, z), None, None),
+            );
+            let mut edges = Vec::new();
+            for (a, b) in [(corner, p), (p, q), (q, corner)] {
+                let (x, y) = (world.vertex(a).point(), world.vertex(b).point());
+                let line = Curve::Line(Line::new(x, (y - x).normalized().expect("apart")));
+                let edge = world.add_edge(line.clone(), 0.0, x.dist(y), Some(a), Some(b), None, None);
+                edges.push(ImprintEdge {
+                    edge,
+                    pcurve: line.on_plane(&plane),
+                });
+            }
+            let pieces = world.imprint_face(face, &edges);
+            assert_eq!(pieces.len(), 2, "z = {z}");
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![], "z = {z}");
+            let middle = Surface::Plane(plane)
+                .uv_of(Vec3::new(0.5, 0.5, z), Vec2::ZERO)
+                .expect("a plane is analytic");
+            let triangle = pieces
+                .iter()
+                .copied()
+                .find(|&f| world.face(f).lanes().count() == 3)
+                .expect("the triangle");
+            for &f in &pieces {
+                let expected = if f == triangle {
+                    Containment::Inside
+                } else {
+                    Containment::Outside
+                };
+                assert_eq!(world.face(f).classify(middle), expected, "z = {z}, piece {f:?}");
+            }
+        }
     }
 
     /// A cylinder of radius 2 about z from z = 0 to 3: its mantle, with the loops of the bottom and of the top.

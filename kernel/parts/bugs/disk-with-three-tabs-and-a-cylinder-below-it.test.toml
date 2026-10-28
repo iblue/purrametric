@@ -1,0 +1,22 @@
+description = "Library part 00761606: on Top a disk of radius 12.75 drawn as three arcs between three tabs (one at the top between x = ±3.15 up to y = 16.155, its outer side two lines meeting at x = 0, and two mirrored at the bottom), extruded by 3; on its start cap a circle of the same radius, extruded by 4 away from the plate with Add. The full check once found a loop not chained; then the mantle of the cylinder stayed three faces beside the sides of the three arcs, because the section of an arc on the cylinder was clipped to the range of the face asked, and the two lines of the top tab stayed two sides on one plane."
+
+# The disk z ∈ [−4, 3] (A_disk = π · 12.75²) and the tabs z ∈ [0, 3]. Each tab is the polygon of its four corners less
+# the segment of the disk cut off by the chord between its two corners on the circle, together A_tabs = 68.249.
+# Volume = 7 A_disk + 3 A_tabs; area = A_disk at the bottom, A_disk + A_tabs at the top, A_tabs at the bottoms of the
+# tabs, the mantle 2π · 12.75 · 7 less the arcs of the tabs on it times 3, and the sides of the tabs (the lengths of
+# their nine lines) times 3; centroid from the cylinder and the three tabs (the centroid of each from that of its
+# polygon less that of its segment), x = 0 by the mirror.
+# Fifteen faces: the top, the bottom, the bottoms of the three tabs, the mantle, and three sides per tab. Thirty-seven
+# edges: twelve on the top (three arcs, three lines per tab), twelve upright at the corners of the tabs, twelve on
+# their bottoms (three lines and the arc on the mantle each), and the ring at the bottom. Twenty-four vertices: the
+# corners of the tabs, top and bottom.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 37
+vertices = 24
+genus = 0
+volume = 3779.6833544233295
+area = 1786.4415272371125
+centroid = [0.0, -0.2305297011426014, -0.3916590386126493]

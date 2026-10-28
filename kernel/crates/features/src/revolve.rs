@@ -150,7 +150,8 @@ impl RevolveFeature {
     /// 6. **Tools, per profile:** the loops carried from the sketch into space and turned by a about the axis, a
     ///    planar sheet from them, the sheet revolved by w into a new body named `Body()` of this feature, the sheet
     ///    removed. The faces are named `Side(entity)`, `Start(regions)` and `End(regions)`; an entity on the axis
-    ///    gives no face; edges and vertices stay implicit.
+    ///    gives no face; edges and vertices stay implicit. Sides on one surface are merged into one face with both
+    ///    names ([`Regeneration::merge_swept`]).
     /// 7. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
@@ -239,7 +240,8 @@ impl RevolveFeature {
 }
 
 /// The tool of one profile: the sheet placed by `place` on `plane`, revolved about `axis` by `angle` into a new
-/// body, which is returned with the name of its first face as its marker; the sheet is removed afterwards.
+/// body, which is returned with the name of its first face (after the merge of the sides on one surface,
+/// [`Regeneration::merge_swept`]) as its marker; the sheet is removed afterwards.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with the error of the revolution.
@@ -261,6 +263,7 @@ fn tool(
         })
     });
     let solid = revolved.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Revolve, e, None))?;
+    ctx.merge_swept(solid);
     let marker = first_face(ctx.state().world(), solid);
     ctx.state_mut().world_mut().remove_body(sheet);
     Ok(Tool {

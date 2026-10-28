@@ -89,7 +89,7 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 33607,
+        "CurveEvaluations": 33610,
         "LeafCopies": 15,
         "NewtonSolves": 1975,
         "NewtonSteps": 1824,

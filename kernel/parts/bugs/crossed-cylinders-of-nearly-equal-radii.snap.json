@@ -51,7 +51,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 139,
+        "CurveEvaluations": 147,
+        "Projections": 2,
         "SurfaceEvaluations": 132
       }
     },
@@ -64,12 +65,12 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 21589,
+        "CurveEvaluations": 21597,
         "LeafCopies": 3,
         "NewtonSolves": 1634,
         "NewtonSteps": 2175,
         "NotConverged": 25,
-        "Projections": 7653,
+        "Projections": 7655,
         "QuadratureIntervals": 335,
         "RootSteps": 5560,
         "SurfaceEvaluations": 29499

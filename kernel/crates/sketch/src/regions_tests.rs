@@ -390,3 +390,36 @@ fn a_crescent_tapering_to_a_tip_lies_in_the_hole_of_a_large_region() {
     assert!(inside.iter().all(|r| r.lies_in_hole_of(ring)));
     assert!(inside.iter().all(|r| inside.iter().all(|o| !r.lies_in_hole_of(o))));
 }
+
+#[test]
+fn an_arc_on_a_circle_across_its_start_is_one_edge_with_it() {
+    // The arc from −90° to 90° on the circle of radius 2 about the origin, drawn first, then the circle, whose range
+    // starts at 0°: the overlap of the arc with the circle runs across the end of the range of the circle, so that
+    // its parameter on the circle falls from the end of the range back to its start. Both pieces of the circle under
+    // the arc, before and after 0°, are one edge with the arc, and the disc is one region bounded by both. The same
+    // with the arc 1.5·10⁻⁷ off the circle, as two arcs of a library part drawn on one circle were.
+    for offset in [0.0, 1.5e-7] {
+        let mut s = empty();
+        let centre = point(&mut s, offset, 0.0);
+        let start = point(&mut s, offset, -2.0);
+        let mid = point(&mut s, 2.0 + offset, 0.0);
+        let end = point(&mut s, offset, 2.0);
+        arc(&mut s, centre, start, mid, end);
+        let origin = point(&mut s, 0.0, 0.0);
+        circle(&mut s, origin, 2.0);
+        let regions = s.regions().expect("regions");
+        assert_eq!(regions.len(), 1, "offset {offset}");
+        assert_eq!(
+            bounds(&regions[0]),
+            vec![
+                ("Sketch 1 / Circle 1".to_string(), RegionSide::Left),
+                ("Sketch 1 / Arc 1".to_string(), RegionSide::Left)
+            ],
+            "offset {offset}"
+        );
+        assert!(
+            (regions[0].loops[0].signed_area() - 4.0 * PI).abs() < 1e-5,
+            "offset {offset}"
+        );
+    }
+}

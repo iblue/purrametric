@@ -66,12 +66,12 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 2704,
+        "CurveEvaluations": 2712,
         "LeafCopies": 4,
         "NewtonSolves": 40,
         "NewtonSteps": 30,
         "NotConverged": 2,
-        "Projections": 496,
+        "Projections": 498,
         "QuadratureIntervals": 12,
         "RootSteps": 168,
         "SurfaceEvaluations": 627

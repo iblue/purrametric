@@ -66,7 +66,8 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 332,
+        "CurveEvaluations": 338,
+        "QuadratureIntervals": 16,
         "SurfaceEvaluations": 292
       }
     },

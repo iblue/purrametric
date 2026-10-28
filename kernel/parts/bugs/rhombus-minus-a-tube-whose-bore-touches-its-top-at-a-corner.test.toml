@@ -1,0 +1,17 @@
+description = "Library part 00969576, reduced: the rhombus (0, 0), (30, 30), (0, 60), (−30, 30) on Top extruded by 10, minus a tube on Front about (x, z) = (0, −90) of radii 100 and 135.5, extruded by 134 along +y from y = 0. The bore touches the top of the plate along x = 0, and the corner (0, 0, 10) lies on that line and on the rim of the bore at the start of the tube. The bore was cut by a chain from that corner back to it, which took the wrong side on the mantle facing its axis: the result kept the whole tube, a shell facing inwards with a negative volume."
+
+# What remains is the plate below the bore: z from 0 to h(x) = √(100² − x²) − 90 over the rhombus, whose width at x is
+# w(x) = 60 − 2|x|. In closed form over x ∈ [−30, 30] with S = √(100² − x²): volume = ∫ w (S − 90); area = the bottom
+# 1800, the bore over the rhombus ∫ w · 100 / S, and the four sides 4√2 ∫₀³⁰ (S − 90); centroid (0, 30) by the two
+# mirrors, z = ∫ w (S − 90)² / 2 / volume. Six faces: the bottom, the four sides and the piece of the bore. Twelve
+# edges: four on the bottom, four upright at the corners, four curves on the bore. Eight vertices.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 16637.546383516223
+area = 5052.825642452961
+centroid = [0.0, 30.0, 4.6654009968948005]

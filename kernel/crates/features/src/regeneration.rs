@@ -188,6 +188,26 @@ impl<'a> Regeneration<'a> {
         })
     }
 
+    /// Merges the faces of `body`, a new body of a sweep (extrude, revolve or sweep along a path), that lie side by
+    /// side on one surface across one of its edges ([`OperationsWorld::merge_faces_along`] along all its edges): the
+    /// side faces of two segments of the profile on one line or one circle, e.g. two lines of a sketch drawn in a
+    /// row, or two arcs of one circle, of which the sweep makes a face each. The merged face joins the names of both.
+    ///
+    /// Decision: the feature merges after its sweeps as after its booleans ([`Regeneration::boolean`]), because a
+    /// merge joins names. Rejected: joining such segments in the profile of the sketch, where every segment carries
+    /// the name of one entity, so that the faces of the other entity would lose their names; and merging in the
+    /// sweep, which builds its cells as the product of profile and path without a geometric decision.
+    ///
+    /// # Cost
+    /// One pair of faces per edge of the body and a closed form per pair: the body is new, so this is proportional
+    /// to the size of the profile times that of the path.
+    pub(crate) fn merge_swept(&mut self, body: BodyId) {
+        self.operation(OperationKind::MergeFaces, |world| {
+            let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+            world.merge_faces_along(&edges);
+        });
+    }
+
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
     /// created or changed.
     ///
