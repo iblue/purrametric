@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "443dce4ec7a7c0be",
+  "hash": "8ae337b7b8e9794d",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -67,7 +67,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 3182,
+        "CurveEvaluations": 3186,
         "LeafCopies": 3,
         "NewtonSolves": 562,
         "NewtonSteps": 737,
@@ -75,7 +75,7 @@
         "Projections": 1072,
         "QuadratureIntervals": 348,
         "RootSteps": 742,
-        "SurfaceEvaluations": 6323
+        "SurfaceEvaluations": 6321
       }
     },
     {

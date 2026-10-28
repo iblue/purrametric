@@ -5,13 +5,13 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt};
+use pm_numerics::{BitHash, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt, sqrt, tan};
 
 use crate::test_support::{check_curve_derivatives, motion, reflection};
 use crate::{
-    CORRECTOR_TARGET, Circle, Condition, Curve, CurveDomain, CurveEval, Cylinder, Direction, DomainLimit,
-    ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve, PCurveEval,
-    ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
+    AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
+    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, MARCH_MAX_ANGLE, PCurve,
+    PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -565,4 +565,41 @@ fn the_corrector_of_a_moved_curve_works_in_the_space_of_the_curve() {
         );
     }
     assert!(p.position.dist(swapped.eval(t)) < 0.05);
+}
+
+#[test]
+fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_extent() {
+    // A plane parallel to the axis of a cone of half angle 1.22 rad (70°), 0.4 off its apex at the origin: a
+    // hyperbola, whose arms run straight off to the model extent in a few steps, each the longer the straighter the
+    // arm. Over such a step the rates of u on the cone fall like the inverse of the distance travelled, and the
+    // quintic in (u, v) between the nodes misses by periods: the exact points were unrolled next to it, a period away
+    // from their neighbours, refining never converged, and the deviation of every range of the curve grew to 10⁵.
+    let half_angle: f64 = 1.22;
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let cone = Cone::new(frame, tan(half_angle), half_angle);
+    let offset = 0.4;
+    let plane = Frame::new(Vec3::new(offset, 0.0, 0.0), Vec3::X, Vec3::Z).expect("not parallel");
+    let pair = SurfacePair::new(Surface::Plane(Plane::new(plane)), Surface::Cone(cone), Some(Side::A));
+    let vertex = Vec3::new(offset, 0.0, offset / tan(half_angle));
+    let start = seed(&pair, vertex);
+    let curve = IntersectionCurve::new(pair, start, false);
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent))
+    );
+    let deviation = curve.deviation(-100.0, 100.0);
+    assert!(deviation <= FIT_ACCURACY, "{deviation}");
+    // The curve on the plane and the cone by their distances, and both curves in the parameter planes at its points.
+    for t in [0.0, 1.0, -1.0, 100.0, -100.0, 1e4, -1e4, 2e5, -2e5] {
+        let p = curve.eval(t);
+        assert!((p.x - offset).abs() <= FIT_ACCURACY, "on the plane at {t}: {p:?}");
+        let (on_cone, _) = cone.signed_distance(p);
+        assert!(on_cone.abs() <= FIT_ACCURACY, "on the cone at {t}: {on_cone}");
+        for side in [Side::A, Side::B] {
+            let uv = curve.uv(side, t);
+            let at = curve.surface(side).eval(uv.x, uv.y).dist(p);
+            assert!(at <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {at}");
+        }
+    }
 }

@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-28-020612: the body of revolution of bugs/apple-under-a-cone-united-with-a-slab-beside-its-axis, and a quadrilateral on Front whose left side lies on the axis, extruded 10 and added. The session left that side 2·10⁻⁸ off the axis and tilted against it by 4·10⁻¹¹; the part here lacks the constraint that put the origin of the sketch on that side, so that it keeps this position (with the constraint, solving the sketch anew puts the side on the axis exactly). The plane of the side runs through the axis within the tolerance, but the circles of the tube of the apple missed it by more than the resolutions allow for their curves in it; the closed form was given up for tracing, which failed at the pole of the apple: the intersection did not converge. Now the circles are built in the plane, about the axis moved into it."
+
+# Checked by the same independent integration as bugs/apple-under-a-cone-united-with-a-slab-beside-its-axis with the
+# left side at x = 2·10⁻⁸: the body of revolution 620 120.593, the prism 58 597.265, their overlap 35 802.183:
+# 642 915.676; the centroid from the moments. The area: the body 38 922.338 less its part in the prism, 1 648.197; the
+# prism 14 814.019 less its left side and its front and back inside the body, 7 847.229: 44 240.930. The faces, edges
+# and vertices as there, the vertices on the left front edge now at the pole of the apple and the apex of the cone:
+# 9 faces, 21 edges, 14 vertices.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 642915.6754158
+area = 44240.930425766586
+centroid = [1.505863538305167, -0.1784538796276666, 31.848463524086398]
