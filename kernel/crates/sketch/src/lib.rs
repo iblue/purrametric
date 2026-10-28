@@ -80,6 +80,7 @@ pub use entity::{
     RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
+pub use graph::EntityIntersection;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 pub use loops::{SketchLoop, SketchSegment};

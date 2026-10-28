@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(
             outcome(&unknown, BOX),
             LibraryOutcome::TranslationFailed {
-                reason: "no feature F7".to_string()
+                reason: "a region: qUnion".to_string()
             }
         );
         let mut stages = Vec::new();
