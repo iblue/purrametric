@@ -1,0 +1,113 @@
+{
+  "test": "fillet/revolve-round-crossing-a-smooth-edge",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 5",
+    "error": "Operation.Blend.Unsupported.Support"
+  },
+  "hash": "0ba25184b2c27ee6",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 29,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 306801.4330271644,
+      "area": 28475.7824650105,
+      "centroid": [
+        -23.42877903405699,
+        -0.09505549569228516,
+        2.798605806356274
+      ],
+      "min": [
+        -53.17459913788649,
+        -53.3576786108489,
+        -33.24515731246383
+      ],
+      "max": [
+        1.8559073605735288,
+        53.17459915446476,
+        39.03857802320926
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))))",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Fillet 3 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))))",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 464,
+        "Projections": 4,
+        "SurfaceEvaluations": 392
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 673,
+        "LeafCopies": 10,
+        "Projections": 42,
+        "SurfaceEvaluations": 500
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "CurveEvaluations": 750,
+        "LeafCopies": 12,
+        "Projections": 42,
+        "SurfaceEvaluations": 578
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "CurveEvaluations": 4799,
+        "LeafCopies": 23,
+        "NewtonSolves": 1121,
+        "NewtonSteps": 894,
+        "NotConverged": 4,
+        "Projections": 1926,
+        "QuadratureIntervals": 89,
+        "RootSteps": 1130,
+        "SurfaceEvaluations": 11245
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "CurveEvaluations": 53877,
+        "NewtonSolves": 9618,
+        "NewtonSteps": 8399,
+        "NotConverged": 61,
+        "Projections": 427,
+        "RootSteps": 260,
+        "SurfaceEvaluations": 80898
+      }
+    }
+  ]
+}

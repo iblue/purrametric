@@ -1,0 +1,74 @@
+{
+  "test": "fillet/revolve-round-without-a-cap",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.NoCap"
+  },
+  "hash": "5d7e06d84e0ed646",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 314100.80148674705,
+      "area": 29400.99469322433,
+      "centroid": [
+        -22.92545366536005,
+        -0.40016528223770154,
+        2.896268531758949
+      ],
+      "min": [
+        -53.17459913788649,
+        -53.17459913788649,
+        -33.24515731246383
+      ],
+      "max": [
+        1.855766747269477,
+        53.174599137886496,
+        39.03769437598173
+      ],
+      "faceNames": [
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 464,
+        "Projections": 4,
+        "SurfaceEvaluations": 392
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 4242,
+        "NewtonSolves": 578,
+        "NewtonSteps": 452,
+        "NotConverged": 10,
+        "Projections": 1209,
+        "RootSteps": 668,
+        "SurfaceEvaluations": 6843
+      }
+    }
+  ]
+}

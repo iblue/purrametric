@@ -1,0 +1,82 @@
+{
+  "test": "fillet/round-with-the-radius-of-an-arc-at-its-end",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.Unsupported.Surface"
+  },
+  "hash": "fb289a82ba707826",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 367087.4432917636,
+      "area": 41583.39067900024,
+      "centroid": [
+        -1.8865663629289065e-15,
+        10.741122842904758,
+        -3.85540037905771
+      ],
+      "min": [
+        -25.0,
+        -27.876980090267452,
+        -78.03682801584718
+      ],
+      "max": [
+        25.000000000000036,
+        106.02404074694114,
+        85.25131871460609
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Side(Sketch 1 / Line 6)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 5)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 464,
+        "Projections": 6,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 904,
+        "LeafCopies": 14,
+        "Projections": 40,
+        "SurfaceEvaluations": 612
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 81
+      }
+    }
+  ]
+}

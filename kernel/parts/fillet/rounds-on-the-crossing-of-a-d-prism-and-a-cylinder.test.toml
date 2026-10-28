@@ -1,0 +1,19 @@
+description = "A D-shaped prism united with a cylinder across it, the two edges of their crossing rounded with r = 3: the cut of a blend with a face does not converge."
+
+# Not checked by hand: the body is the result of the features before the failing round, as the kernel computes it;
+# the test pins the failure of that round (its feature and code) until the blend resolves it.
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 10
+vertices = 4
+genus = 0
+volume = 283320.3325112618
+area = 36813.611143862414
+centroid = [4.488997679675134, 41.41095996469013, 50.398847685831086]

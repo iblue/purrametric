@@ -1,0 +1,16 @@
+description = "A D-shaped prism united with a cylinder across it, the edges of their crossing rounded with r = 10 in two features: procedural blend surfaces along the curves of intersection."
+
+# Not checked by hand: the full check of the body passes, the values are those of the kernel. The blend surfaces are
+# procedural (unit tests check their cross sections against the definition); a value by hand needs the volume of the
+# intersection of the prism and the cylinder and of the rounds along it.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 13
+vertices = 4
+genus = 0
+volume = 286129.6576693784
+area = 35241.522292977665
+centroid = [4.476662831855789, 41.56096413273121, 50.40391449158521]

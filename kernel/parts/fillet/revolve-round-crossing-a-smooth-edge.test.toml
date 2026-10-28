@@ -1,0 +1,19 @@
+description = "A rectangle revolved by 182° about a slanted axis, four rounds one after the other; the round of 100 runs with its contact curve across a smooth edge inside its piece, a change of support the general blend does not resolve yet."
+
+# Not checked by hand: the body is the result of the features before the failing round, as the kernel computes it;
+# the test pins the failure of that round (its feature and code) until the blend resolves it.
+
+[fails]
+feature = "Fillet 5"
+error = "Operation.Blend.Unsupported.Support"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 13
+edges = 29
+vertices = 18
+genus = 0
+volume = 306801.4330271644
+area = 28475.7824650105
+centroid = [-23.42877903405699, -0.09505549569228516, 2.798605806356274]
