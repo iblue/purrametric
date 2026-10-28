@@ -221,11 +221,18 @@ fn least_squares<P: FitPoint>(
 /// index of the first control point in them and the number of free ones.
 type Laid<P> = (Arc<KnotVector>, Vec<Affine<P>>, isize, usize);
 
+/// The value, the first and the second derivative of a curve at one end, in this order: what a fit joined C2 to a
+/// neighbour must meet there.
+pub type Join<P> = [P; 3];
+
 /// How the control points of a fit hang on its knots.
 #[derive(Clone, Copy, Debug)]
 enum Layout<P> {
-    /// Clamped knots, every control point free.
-    Open,
+    /// Clamped knots, every control point free except the three at an end with a join, which meet it.
+    Open {
+        start: Option<Join<P>>,
+        end: Option<Join<P>>,
+    },
     /// A periodic knot vector over one period, the control points running around and moving by the winding per
     /// period (see [`Nurbs::wound`]).
     Periodic(P),
@@ -268,14 +275,7 @@ fn refine<P: FitPoint>(
         }
         let ts: Vec<f64> = spans.iter().map(|&p| places.t(p)).collect();
         let laid = match layout {
-            Layout::Open => {
-                let mut knots = vec![ts[0]; FIT_DEGREE];
-                knots.extend_from_slice(&ts);
-                knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
-                let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?);
-                let free = knots.count();
-                Some((knots, (0..free).map(Affine::free).collect(), 0, free))
-            }
+            Layout::Open { start, end } => open_points(&ts, start, end)?,
             Layout::Periodic(winding) => periodic_points(&ts, winding)?,
         };
         let Some((knots, points, offset, free)) = laid else {
@@ -293,7 +293,7 @@ fn refine<P: FitPoint>(
         let solved = least_squares(&knots, &points, offset, free, &samples)?;
         // A fit of a smooth curve is regular; one that is not would not converge either.
         let spline = match layout {
-            Layout::Open => {
+            Layout::Open { .. } => {
                 let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
                 Nurbs::new(knots, control, Vec::new())
             }
@@ -333,6 +333,66 @@ fn refinement_failed(error: NurbsError) -> SolveError {
         NurbsError::KnotsTooClose(_) | NurbsError::Singular(_) => SolveError::NotConverged,
         other => panic!("a fit builds valid knots and control points, got {other:?}"),
     }
+}
+
+/// The clamped knot vector at the knots `ts` and its control points: all free, except the first three where `start`
+/// is given and the last three where `end` is given, which are then fixed so that the spline meets the join there.
+/// Empty while there are too few control points for both joins and one free point.
+///
+/// With h₁ and h₂ the distances of the second and third distinct knot from the start a, a clamped cubic has
+/// C(a) = P₀, C′(a) = 3 (P₁ − P₀) / h₁ and C″(a) = 6 / h₁ · ((P₂ − P₁) / h₂ − (P₁ − P₀) / h₁) (Piegl–Tiller, The NURBS
+/// Book, eq. 3.9); solved for P₀, P₁, P₂, and mirrored at the end.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
+fn open_points<P: FitPoint>(
+    ts: &[f64],
+    start: Option<Join<P>>,
+    end: Option<Join<P>>,
+) -> Result<Option<Laid<P>>, SolveError> {
+    let n = ts.len() - 1;
+    let mut knots = vec![ts[0]; FIT_DEGREE];
+    knots.extend_from_slice(ts);
+    knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
+    let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?);
+    let count = knots.count();
+    let fixed = |join: &Option<Join<P>>| if join.is_some() { 3 } else { 0 };
+    if count < fixed(&start) + fixed(&end) + 1 {
+        return Ok(None);
+    }
+    let mut points: Vec<Option<P>> = vec![None; count];
+    let p = FIT_DEGREE as f64;
+    if let Some([value, first, second]) = start {
+        let (h1, h2) = (ts[1] - ts[0], ts[2.min(n)] - ts[0]);
+        let p1 = value + first * (h1 / p);
+        let p2 = p1 + (second * (h1 / (p * (p - 1.0))) + (p1 - value) * (1.0 / h1)) * h2;
+        points[0] = Some(value);
+        points[1] = Some(p1);
+        points[2] = Some(p2);
+    }
+    if let Some([value, first, second]) = end {
+        let (g1, g2) = (ts[n] - ts[n - 1], ts[n] - ts[n.saturating_sub(2)]);
+        let q1 = value - first * (g1 / p);
+        let q2 = q1 - ((value - q1) * (1.0 / g1) - second * (g1 / (p * (p - 1.0)))) * g2;
+        points[count - 1] = Some(value);
+        points[count - 2] = Some(q1);
+        points[count - 3] = Some(q2);
+    }
+    let mut free = 0;
+    let laid = points
+        .into_iter()
+        .map(|fixed| match fixed {
+            Some(value) => Affine {
+                terms: Vec::new(),
+                constant: value,
+            },
+            None => {
+                free += 1;
+                Affine::free(free - 1)
+            }
+        })
+        .collect();
+    Ok(Some((knots, laid, 0, free)))
 }
 
 /// The periodic knot vector at the knots `ts` of one period and its control points: point i is the free point i
@@ -377,7 +437,29 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Open, exact, deviation)
+        refine(breaks, Layout::Open { start: None, end: None }, exact, deviation)
+    }
+
+    /// The same, joined C2 to neighbours: the spline meets `start` at the first break and `end` at the last, each
+    /// with its value and its first and second derivative. E.g. a fit in chunks, each joined to the one before it,
+    /// so that the chunks together are C2 and each depends only on the definition and its predecessor.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Cost
+    /// As for [`Nurbs::fit`].
+    pub fn fit_joined(
+        breaks: Vec<f64>,
+        start: Option<Join<P>>,
+        end: Option<Join<P>>,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        refine(breaks, Layout::Open { start, end }, exact, deviation)
     }
 
     /// The same for a closed curve over one period, the range of `breaks`: a periodic B-spline that moves by
@@ -494,6 +576,40 @@ mod tests {
         let (open, error) = Nurbs::fit(breaks(3, 2.0), |t| Ok(plane(t)), measure).expect("smooth");
         assert!(!open.knots().is_periodic() && error <= FIT_ACCURACY);
         assert!((open.eval(1.3) - plane(1.3)).length() < 2.0 * FIT_ACCURACY);
+    }
+
+    #[test]
+    fn a_joined_fit_meets_its_joins_and_the_accuracy() {
+        // The helix on [π, 2π], joined to the exact helix at π and at 2π: value, tangent and curvature of the spline
+        // there are those of the helix, so it continues a neighbour C2.
+        let join = |t: f64| {
+            let d = |k: usize| {
+                let (c, s) = (cos(t), sin(t));
+                match k {
+                    1 => Vec3::new(-5.0 * s, 5.0 * c, 3.0 / TAU),
+                    _ => Vec3::new(-5.0 * c, -5.0 * s, 0.0),
+                }
+            };
+            [helix(t), d(1), d(2)]
+        };
+        let half = TAU / 2.0;
+        let breaks: Vec<f64> = (0..=3).map(|i| half + half * i as f64 / 3.0).collect();
+        for (start, end) in [
+            (Some(join(half)), None),
+            (None, Some(join(TAU))),
+            (Some(join(half)), Some(join(TAU))),
+        ] {
+            let (c, error) = Nurbs::fit_joined(breaks.clone(), start, end, |t| Ok(helix(t)), distance).expect("smooth");
+            assert!(error <= FIT_ACCURACY);
+            for (join, t) in [(start, half), (end, TAU)] {
+                if let Some(j) = join {
+                    let d = c.derivatives_at(t, 2);
+                    for k in 0..3 {
+                        assert!(d[k].dist(j[k]) < 1e-9 * (1.0 + j[k].length()), "derivative {k} at {t}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

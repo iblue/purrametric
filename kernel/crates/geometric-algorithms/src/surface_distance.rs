@@ -31,7 +31,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
-        Surface::Nurbs(_) => project_general(surface, point, uv),
+        Surface::Nurbs(_) | Surface::Blend(_) => project_general(surface, point, uv),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
 }

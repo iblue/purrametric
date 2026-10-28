@@ -82,7 +82,9 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
         Surface::Cylinder(c) => c.frame(),
         Surface::Cone(c) => c.frame(),
         Surface::Torus(t) => t.frame(),
-        Surface::Plane(_) | Surface::Sphere(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
+        Surface::Plane(_) | Surface::Sphere(_) | Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => {
+            return None;
+        }
     };
     Some((f.origin(), f.z(), f.x()))
 }
@@ -101,7 +103,7 @@ fn common_axis(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Opt
             }
             Surface::Sphere(sp) => off_axis(sp.frame().origin(), o, z) <= tol,
             Surface::Plane(p) => parallel(p.frame().z(), z),
-            Surface::Nurbs(_) | Surface::Extrusion(_) => false,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => false,
         };
         fits.then(|| Axis::new(o, z, x))
     };
@@ -223,7 +225,9 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             };
             (circle, v)
         }
-        Surface::Nurbs(_) | Surface::Extrusion(_) => unreachable!("only surfaces of revolution have a profile"),
+        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => {
+            unreachable!("only surfaces of revolution have a profile")
+        }
     };
     Some(Profile {
         curve,
@@ -286,7 +290,9 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclos
         Surface::Cone(c) => line(turn(c.frame(), axis), v),
         Surface::Torus(t) => line(turn(t.frame(), axis), v),
         Surface::Sphere(sp) => sphere_lift(sp, axis, circle),
-        Surface::Nurbs(_) | Surface::Extrusion(_) => unreachable!("only surfaces of revolution lift circles"),
+        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => {
+            unreachable!("only surfaces of revolution lift circles")
+        }
     })
 }
 

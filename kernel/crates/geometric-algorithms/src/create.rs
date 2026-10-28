@@ -422,7 +422,12 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         Surface::Sphere(s) => s.frame(),
         Surface::Cone(c) => c.frame(),
         Surface::Torus(t) if t.is_spindle() => t.frame(),
-        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Torus(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+        Surface::Plane(_)
+        | Surface::Cylinder(_)
+        | Surface::Torus(_)
+        | Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_) => {
             return None;
         }
     };

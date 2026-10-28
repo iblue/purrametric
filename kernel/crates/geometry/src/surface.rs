@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pm_numerics::{BitHash, Box2, Box3, Newton, SolveError, Transform, Vec2, Vec3};
 use pm_trace::{Counter, Trace};
 
+use crate::blend_surface::BlendSurface;
 use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
@@ -46,6 +47,8 @@ pub enum Surface {
     Nurbs(Arc<NurbsSurface>),
     /// A profile curve swept along a direction.
     Extrusion(Arc<ExtrusionSurface>),
+    /// The surface of a blend that does not fold, shared.
+    Blend(Arc<BlendSurface>),
 }
 
 /// Forwards a method to the variant.
@@ -59,6 +62,7 @@ macro_rules! each {
             Surface::Torus($s) => $body,
             Surface::Nurbs($s) => $body,
             Surface::Extrusion($s) => $body,
+            Surface::Blend($s) => $body,
         }
     };
 }
@@ -126,6 +130,7 @@ impl Surface {
             Surface::Torus(_) => 4,
             Surface::Nurbs(_) => 5,
             Surface::Extrusion(_) => 6,
+            Surface::Blend(_) => 7,
         }
     }
 
@@ -153,7 +158,7 @@ impl Surface {
             Surface::Cone(s) => s.uv_of(p, near),
             Surface::Sphere(s) => s.uv_of(p, near),
             Surface::Torus(s) => s.uv_of(p, near),
-            Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => return None,
         })
     }
 
@@ -206,7 +211,7 @@ impl Surface {
             Surface::Cone(s) => Implicit::Cone(s),
             Surface::Sphere(s) => Implicit::Sphere(s),
             Surface::Torus(s) => Implicit::Torus(s),
-            Surface::Nurbs(_) | Surface::Extrusion(_) => return None,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => return None,
         };
         implicit.is_implicit().then_some(implicit)
     }
@@ -272,6 +277,7 @@ impl fmt::Display for Surface {
             Surface::Torus(t) => write!(f, "torus R={} r={}", t.major(), t.minor()),
             Surface::Nurbs(n) => write!(f, "{n}"),
             Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
+            Surface::Blend(b) => write!(f, "blend along {}", b.edge()),
         }
     }
 }

@@ -1,12 +1,9 @@
 //! The surface of a blend between two supports: the cross section of a rolling ball along an edge, folded to an
-//! analytic type where the edge and both supports keep the same shape under a motion along the edge, with its contact
-//! curves and cross curves, all exact.
+//! analytic type where the edge and both supports keep the same shape under a motion along the edge, otherwise the
+//! procedural [`BlendSurface`], with its contact curves and cross curves.
 //!
-//! Deviation: only the folded blend exists. The procedural `BlendSurface` (a channel surface with its fit in pieces
-//! along u), the cross sections `Chamfer`, `Conic` and `Curvature`, the courses `Linear`, `Smooth` and `Part`, and the
-//! support `Curve` of a cliff edge join with the blends that need them; until then [`Surface::blend`] reports a blend
-//! it cannot fold as [`BlendSurfaceError::Unsupported`]. So every [`Blended`] is folded: its symmetry is not optional
-//! and there is no `Blended::new` from a procedural surface.
+//! Deviation: the cross sections `Chamfer`, `Conic` and `Curvature`, the smooth course and the support `Curve` of a
+//! cliff edge join with the blends that need them.
 
 use std::f64::consts::TAU;
 use std::hash::Hasher;
@@ -14,6 +11,7 @@ use std::sync::Arc;
 
 use pm_numerics::{BitHash, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
 
+use crate::blend_surface::{BlendSurface, BlendSurfaceError};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
@@ -26,39 +24,136 @@ use crate::pcurve::PCurve;
 use crate::periodic::unroll;
 use crate::sphere::Sphere;
 use crate::surface::Surface;
+use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
+
+/// A support point of a course: a value at a fraction of the arc length of the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    /// The fraction of the arc length, from 0 to 1.
+    pub at: f64,
+    /// The value there.
+    pub value: f64,
+}
 
 /// The course of a parameter of a cross section along its edge, over the fraction of the arc length from 0 to 1 and
 /// continued beyond it.
 ///
-/// Deviation: only the constant course; the piecewise linear and smooth courses and the part of a course over a chain
-/// join with the procedural blend surface, which the other courses need.
+/// Invariant: the samples of `Linear` ascend strictly in `at`, at least two; `Part` has f0 < f1. Established by
+/// [`Law::linear`] and [`Law::restricted`].
+///
+/// Deviation: the smooth course (a C² cubic spline through the samples) is missing; it joins with a feature that
+/// offers it. The piecewise linear course has a kink in its derivative at every inner sample, so its blend surface is
+/// only G1 across the cross sections there, which the documentation accepts for this course.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
     Constant(f64),
+    /// Piecewise linear between the samples, the first and the last piece continued as lines.
+    Linear(Vec<Sample>),
+    /// The fraction [f0, f1] of a course over a chain, with the fraction counted anew from 0 to 1 (see
+    /// [`Law::restricted`]).
+    Part(Arc<Law>, f64, f64),
 }
 
 impl Law {
+    /// The piecewise linear course through `samples`.
+    ///
+    /// # Preconditions
+    /// At least two samples, strictly ascending in `at`.
+    pub fn linear(samples: Vec<Sample>) -> Law {
+        assert!(
+            samples.len() >= 2 && samples.windows(2).all(|w| w[0].at < w[1].at),
+            "a linear course has at least two samples ascending strictly, got {samples:?}"
+        );
+        Law::Linear(samples)
+    }
+
     /// The value at `fraction` of the arc length of the edge, continued beyond [0, 1].
-    pub fn at(&self, _fraction: f64) -> f64 {
+    pub fn at(&self, fraction: f64) -> f64 {
         match self {
             Law::Constant(value) => *value,
+            Law::Linear(samples) => {
+                let (a, b) = Law::piece(samples, fraction);
+                a.value + (b.value - a.value) * (fraction - a.at) / (b.at - a.at)
+            }
+            Law::Part(whole, f0, f1) => whole.at(f0 + fraction * (f1 - f0)),
         }
     }
 
-    /// A lower bound of the course, never above its true minimum: the value of a constant course.
+    /// The derivative of the value by the fraction at `fraction`; on a sample of a linear course that of the piece
+    /// after it.
+    ///
+    /// Addition: the rate at which the radius changes, which tilts the cross section of a blend.
+    pub fn derivative(&self, fraction: f64) -> f64 {
+        match self {
+            Law::Constant(_) => 0.0,
+            Law::Linear(samples) => {
+                let (a, b) = Law::piece(samples, fraction);
+                (b.value - a.value) / (b.at - a.at)
+            }
+            Law::Part(whole, f0, f1) => whole.derivative(f0 + fraction * (f1 - f0)) * (f1 - f0),
+        }
+    }
+
+    /// Whether the course has the same value everywhere.
+    ///
+    /// Addition: a constant course lets a blend fold and skips the arc length of its edge.
+    pub fn is_constant(&self) -> bool {
+        match self {
+            Law::Constant(_) => true,
+            Law::Linear(samples) => samples.windows(2).all(|w| w[0].value == w[1].value),
+            Law::Part(whole, ..) => whole.is_constant(),
+        }
+    }
+
+    /// The two samples of the piece of a linear course that holds `fraction`, the first or the last piece beyond them.
+    fn piece(samples: &[Sample], fraction: f64) -> (Sample, Sample) {
+        let i = samples[1..samples.len() - 1].partition_point(|s| s.at <= fraction);
+        (samples[i], samples[i + 1])
+    }
+
+    /// A lower bound of the course over [0, 1], never above its true minimum: the value of a constant course, the
+    /// smallest sample of a linear one (its values on [0, 1] lie between the samples, and beyond the first or last
+    /// sample at most to the value at 0 or 1), the bound of the whole over the fraction of a part.
     pub fn min(&self) -> f64 {
         match self {
             Law::Constant(value) => *value,
+            Law::Linear(samples) => samples
+                .iter()
+                .map(|s| s.value)
+                .chain([self.at(0.0), self.at(1.0)])
+                .fold(f64::INFINITY, f64::min),
+            Law::Part(whole, ..) => whole.min(),
+        }
+    }
+
+    /// The largest value of the course over [0, 1], the counterpart of [`Law::min`].
+    ///
+    /// Addition: the size of a cross section that bounds the width of its strip.
+    pub fn max(&self) -> f64 {
+        match self {
+            Law::Constant(value) => *value,
+            Law::Linear(samples) => samples
+                .iter()
+                .map(|s| s.value)
+                .chain([self.at(0.0), self.at(1.0)])
+                .fold(f64::NEG_INFINITY, f64::max),
+            Law::Part(whole, ..) => whole.max(),
         }
     }
 
     /// The same course on the fraction [f0, f1] of a chain, with the fraction counted anew from 0 to 1: a constant
-    /// course stays itself.
-    pub fn restricted(&self, _f0: f64, _f1: f64) -> Law {
+    /// course stays itself, every other becomes a part that refers to the whole, so that it stays exactly the same.
+    ///
+    /// # Preconditions
+    /// f0 < f1.
+    pub fn restricted(&self, f0: f64, f1: f64) -> Law {
+        assert!(f0 < f1, "a part of a course has f0 < f1, got {f0} and {f1}");
         match self {
             Law::Constant(value) => Law::Constant(*value),
+            Law::Part(whole, g0, g1) => Law::Part(whole.clone(), g0 + f0 * (g1 - g0), g0 + f1 * (g1 - g0)),
+            Law::Linear(_) => Law::Part(Arc::new(self.clone()), f0, f1),
         }
     }
 }
@@ -70,6 +165,20 @@ impl BitHash for Law {
             Law::Constant(value) => {
                 0u32.bit_hash(state);
                 value.bit_hash(state);
+            }
+            Law::Linear(samples) => {
+                1u32.bit_hash(state);
+                (samples.len() as u64).bit_hash(state);
+                for s in samples {
+                    s.at.bit_hash(state);
+                    s.value.bit_hash(state);
+                }
+            }
+            Law::Part(whole, f0, f1) => {
+                2u32.bit_hash(state);
+                whole.bit_hash(state);
+                f0.bit_hash(state);
+                f1.bit_hash(state);
             }
         }
     }
@@ -108,7 +217,16 @@ impl BlendSection {
     /// Addition: what decides whether a blend folds, and whether two blends meeting at a vertex fit each other.
     pub fn constant_size(&self) -> Option<f64> {
         match self {
-            BlendSection::Circular(Law::Constant(radius)) => Some(*radius),
+            BlendSection::Circular(radius) => radius.is_constant().then(|| radius.at(0.0)),
+        }
+    }
+
+    /// An upper bound of the size of the cross section along the edge: the largest radius.
+    ///
+    /// Addition: what bounds the width of the strip of a blend, the measure of its extension.
+    pub fn max_size(&self) -> f64 {
+        match self {
+            BlendSection::Circular(radius) => radius.max(),
         }
     }
 }
@@ -262,35 +380,24 @@ pub struct ContactCurve {
     pub deviation: f64,
 }
 
-/// Why a blend surface cannot be built.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BlendSurfaceError {
-    /// At t there is no cross section that touches both supports: the edge is more tightly curved than the radius, or
-    /// the radius does not fit between the supports. The operation turns it into its error `TooBig`.
-    NoSection(f64),
-    /// At t the blend does not fold to an analytic type and would need the procedural blend surface, which does not
-    /// exist yet: the edge is no line or circle, a support does not keep its shape along the edge, the course is not
-    /// constant, or a contact point lies on the other side of the axis.
-    Unsupported(f64),
-}
-
 /// The surface of a piece of a blend with everything the operation needs of it: its contact curves and cross curves,
 /// exact because whoever builds the surface knows them, where a later projection would be slower and approximate.
 ///
-/// Invariant: `surface` is the folded type of the cross section at `t_ref` moved by the symmetry; the contact points
-/// lie on their supports at distance `radius` from the centre, the left one at negative, the right one at positive
-/// place on the cross section. Established by [`Surface::blend`].
+/// Invariant: folded (`symmetry` set), `surface` is the analytic type of the cross section at `t_ref` moved by the
+/// symmetry; otherwise it is a [`Surface::Blend`]. The contact points at `t_ref` lie on their supports at distance
+/// `radius` from the centre, the left one at negative, the right one at positive place on the cross section.
+/// Established by [`Surface::blend`] and [`Blended::new`].
 ///
 /// # Cost
 /// About 600 bytes: the surface, both supports, two contact points and the cross section at `t_ref`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blended {
-    /// Cylinder, torus or sphere.
+    /// Folded a cylinder, torus or sphere; otherwise a blend surface.
     pub surface: Surface,
     /// The normal of `surface` points against the normal of the blend (away from the centre of the cross section).
     pub normal_reversed: bool,
-    /// The motion along the edge.
-    pub symmetry: Symmetry,
+    /// Folded: the motion along the edge; empty for a blend surface.
+    pub symmetry: Option<Symmetry>,
     /// The parameter of the edge of the cross section the surface was folded from.
     pub t_ref: f64,
     /// The contact points left and right at `t_ref`.
@@ -385,7 +492,11 @@ impl CrossPlane {
 
 impl Surface {
     /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
-    /// cross curves, folded:
+    /// cross curves: folded where the types allow it, otherwise the procedural [`BlendSurface`] through
+    /// [`Blended::new`], started at `seeds`, the parameters on the left and the right support of a point near
+    /// edge(t0) (see [`BlendSurface::new`]).
+    ///
+    /// Folding:
     ///
     /// 1. **Symmetry** of the edge (a line or a circle); folded only if `on_supports`, both supports keep their shape
     ///    under it ([`Surface::invariant_under`]) and the section is circular with a constant radius r.
@@ -405,16 +516,15 @@ impl Surface {
     /// the cross section (see [`SupportSide`]), otherwise a bug of the caller.
     ///
     /// # Errors
-    /// [`BlendSurfaceError::Unsupported`] for a blend that does not fold; [`BlendSurfaceError::NoSection`] where no
-    /// ball of the radius touches both supports on their sides, or where its centre lies beyond the axis of the edge
-    /// (the edge is more tightly curved than the radius).
+    /// [`BlendSurfaceError::NoSection`] where no ball of the radius touches both supports on their sides, or where its
+    /// centre lies beyond the axis of the edge (the edge is more tightly curved than the radius).
     ///
     /// # Cost
-    /// O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; no allocation
-    /// besides the result.
+    /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; no
+    /// allocation besides the result. Otherwise that of [`BlendSurface::new`] and two contact curves.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the parameters of a blend surface, as the geometry names them"
+        reason = "the parameters of a blend surface, as the geometry names them, and the seeds of its Newton"
     )]
     pub fn blend(
         left: &BlendSupport,
@@ -422,27 +532,44 @@ impl Surface {
         section: &Arc<BlendSection>,
         edge: &Curve,
         t0: f64,
-        _t1: f64,
+        t1: f64,
         on_supports: bool,
+        seeds: [Vec2; 2],
     ) -> Result<Blended, BlendSurfaceError> {
-        let unsupported = Err(BlendSurfaceError::Unsupported(t0));
-        let Some(symmetry) = Symmetry::of(edge) else {
-            return unsupported;
-        };
+        if on_supports && let Some(folded) = Surface::fold(left, right, section, edge, t0) {
+            return folded;
+        }
+        let surface = BlendSurface::new(
+            left.clone(),
+            right.clone(),
+            section.clone(),
+            edge.clone(),
+            t0,
+            t1,
+            seeds,
+        )?;
+        Blended::new(surface)
+    }
+
+    /// The folded blend, see [`Surface::blend`]; empty where it does not fold.
+    fn fold(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        t0: f64,
+    ) -> Option<Result<Blended, BlendSurfaceError>> {
+        let symmetry = Symmetry::of(edge)?;
         let (BlendSupport::Surface(left_surface, left_side), BlendSupport::Surface(right_surface, right_side)) =
             (left, right);
-        let Some(radius) = section.constant_size() else {
-            return unsupported;
-        };
-        if !on_supports || !left_surface.invariant_under(&symmetry) || !right_surface.invariant_under(&symmetry) {
-            return unsupported;
+        let radius = section.constant_size()?;
+        if !left_surface.invariant_under(&symmetry) || !right_surface.invariant_under(&symmetry) {
+            return None;
         }
         let e_point = edge.eval(t0);
         let plane = match &symmetry {
             Symmetry::Translation(d) => {
-                let Some(a) = d.any_perpendicular().normalized() else {
-                    return unsupported;
-                };
+                let a = d.any_perpendicular().normalized()?;
                 CrossPlane {
                     origin: e_point,
                     a,
@@ -455,13 +582,9 @@ impl Surface {
                 b: frame.z(),
             },
         };
-        let (Some(sl), Some(sr)) = (
-            cross_section(left_surface, &symmetry, &plane, e_point),
-            cross_section(right_surface, &symmetry, &plane, e_point),
-        ) else {
-            return unsupported;
-        };
-        let no_section = Err(BlendSurfaceError::NoSection(t0));
+        let sl = cross_section(left_surface, &symmetry, &plane, e_point)?;
+        let sr = cross_section(right_surface, &symmetry, &plane, e_point)?;
+        let no_section = Some(Err(BlendSurfaceError::NoSection(t0)));
         let (Some(ol), Some(or)) = (
             sl.offset(left_side.sign() * radius),
             sr.offset(right_side.sign() * radius),
@@ -491,9 +614,7 @@ impl Surface {
         let Some(shoulder) = (e_point - centre).normalized() else {
             return no_section;
         };
-        let Some(tangent) = edge.derivative(t0).normalized() else {
-            return unsupported;
-        };
+        let tangent = edge.derivative(t0).normalized()?;
         let across = shoulder.cross(tangent);
         let place = |c: Vec3| {
             let d = c - centre;
@@ -517,7 +638,7 @@ impl Surface {
                 if plane.direction(left_point - frame.origin()).x <= 0.0
                     || plane.direction(right_point - frame.origin()).x <= 0.0
                 {
-                    return unsupported;
+                    return None;
                 }
                 let s2 = plane.direction(shoulder);
                 let beta = atan2(s2.y, s2.x);
@@ -538,7 +659,7 @@ impl Surface {
         let mut blended = Blended {
             surface,
             normal_reversed: false,
-            symmetry,
+            symmetry: Some(symmetry),
             t_ref: t0,
             contact_ref: [
                 contact_point(left_surface, left_point, e_point, v_left),
@@ -552,7 +673,7 @@ impl Surface {
         };
         let s = blended.on_surface(t0, 0.0);
         blended.normal_reversed = blended.surface.normal(s.x, s.y).dot(shoulder) < 0.0;
-        Ok(blended)
+        Some(Ok(blended))
     }
 
     /// Whether the surface keeps its shape under the motion of `symmetry`. A plane and a cylinder keep it under a
@@ -579,7 +700,7 @@ impl Surface {
                 off_axis < torus.minor().min(torus.major().abs()) - off_axis
             }
             (Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), Symmetry::Translation(_))
-            | (Surface::Nurbs(_) | Surface::Extrusion(_), _) => false,
+            | (Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_), _) => false,
         }
     }
 }
@@ -633,7 +754,52 @@ fn contact_point(support: &Surface, position: Vec3, e: Vec3, v: f64) -> ContactP
 }
 
 impl Blended {
-    /// The radius of the cross section.
+    /// The blend that does not fold, on `surface`: not reversed, without symmetry, its reference the cross section at
+    /// the start of the edge.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if there is no cross section at the start of the edge.
+    pub fn new(surface: BlendSurface) -> Result<Blended, BlendSurfaceError> {
+        let (t0, _) = surface.range();
+        let c = surface.section_at(t0)?;
+        let supports = [SupportSide::Left, SupportSide::Right].map(|side| {
+            let BlendSupport::Surface(s, _) = surface.support(side);
+            s.clone()
+        });
+        let radius = (c.contacts[0].position - c.ball).length();
+        let shoulder = c.x.normalized().expect("the circle of a cross section has a radius");
+        Ok(Blended {
+            surface: Surface::Blend(Arc::new(surface)),
+            normal_reversed: false,
+            symmetry: None,
+            t_ref: t0,
+            contact_ref: c.contacts,
+            supports,
+            centre: c.ball,
+            shoulder,
+            radius,
+            beta: 0.0,
+        })
+    }
+
+    /// The blend surface of a blend that does not fold.
+    fn procedural(&self) -> Option<&BlendSurface> {
+        match &self.surface {
+            Surface::Blend(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The symmetry of a folded blend.
+    ///
+    /// # Preconditions
+    /// The blend is folded; the methods that call it serve the operations that resolve folded blends in closed form.
+    fn folded(&self) -> Symmetry {
+        self.symmetry
+            .expect("only a folded blend has a symmetry, a closed form along the edge")
+    }
+
+    /// The radius of the cross section at the reference.
     pub fn radius(&self) -> f64 {
         self.radius
     }
@@ -652,8 +818,9 @@ impl Blended {
     /// Addition: the map the curves on the blend are built from, for callers that place points on it.
     pub fn on_surface(&self, u: f64, v: f64) -> Vec2 {
         match self.symmetry {
-            Symmetry::Translation(_) => Vec2::new(v, -u),
-            Symmetry::Rotation(_) => Vec2::new(u, v + self.beta),
+            Some(Symmetry::Translation(_)) => Vec2::new(v, -u),
+            Some(Symmetry::Rotation(_)) => Vec2::new(u, v + self.beta),
+            None => Vec2::new(u, v),
         }
     }
 
@@ -671,7 +838,7 @@ impl Blended {
             .surface
             .uv_of(p, near)
             .expect("a folded blend has an analytic surface");
-        let (u, v) = match self.symmetry {
+        let (u, v) = match self.folded() {
             Symmetry::Translation(_) => (-s.y, s.x),
             Symmetry::Rotation(_) => (s.x, s.y - self.beta),
         };
@@ -684,8 +851,8 @@ impl Blended {
     /// Addition: whether a point of a support lies in the strip of the blend, between the edge and the contact curve
     /// of the same cross section.
     pub fn section_through(&self, p: Vec3, near_u: f64) -> f64 {
-        let u = self.t_ref + self.symmetry.shift(self.contact_ref[0].position, p);
-        match self.symmetry {
+        let u = self.t_ref + self.folded().shift(self.contact_ref[0].position, p);
+        match self.folded() {
             Symmetry::Translation(_) => u,
             Symmetry::Rotation(_) => unroll(u, near_u, TAU),
         }
@@ -695,7 +862,12 @@ impl Blended {
     ///
     /// Addition: where the ball is, e.g. for the centre of a sphere at a corner where three blends meet.
     pub fn centre_at(&self, u: f64) -> Vec3 {
-        self.symmetry.motion(u - self.t_ref).apply_point(self.centre)
+        match self.procedural() {
+            Some(b) => b
+                .section_at(u)
+                .map_or(self.centre, |c| b.placement().apply_point(c.ball)),
+            None => self.folded().motion(u - self.t_ref).apply_point(self.centre),
+        }
     }
 
     /// The path of the centre of the cross section, in the parameter of the edge: a line for a translation, a circle
@@ -703,27 +875,44 @@ impl Blended {
     ///
     /// Addition: the spine, on which the corner of three blends of equal radius finds the centre of its sphere.
     pub fn spine(&self) -> Option<Curve> {
-        match self.symmetry {
+        match self.folded() {
             Symmetry::Translation(d) => Some(Curve::Line(Line::new(self.centre - d * self.t_ref, d))),
             Symmetry::Rotation(frame) => self.around_axis(&frame, self.centre),
         }
     }
 
-    /// The contact curve with the support `side`, in the parameter of the edge: the path of the contact point under
-    /// the symmetry, a line or a circle about the axis; on the blend the line of constant v of the contact point; on
-    /// the support the line of constant parameter through its (u, v), on a plane the line or circle in the
-    /// coordinates of its frame. Defined beyond [u0, u1].
-    pub fn contact(&self, side: SupportSide, _u0: f64, _u1: f64) -> ContactCurve {
+    /// The contact curve with the support `side` over [u0, u1], in the parameter of the edge.
+    ///
+    /// Folded: the path of the contact point under the symmetry, a line or a circle about the axis; on the blend the
+    /// line of constant v of the contact point; on the support the line of constant parameter through its (u, v), on a
+    /// plane the line or circle in the coordinates of its frame. Exact and defined beyond [u0, u1].
+    ///
+    /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
+    /// ([`BlendSurface::contact_pcurves`]), on the support the fit through the parameters of the contact points; both
+    /// fitted over [u0, u1], their deviation that of the fits.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1].
+    pub fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError> {
+        if let Some(b) = self.procedural() {
+            let (on_blend, on_support, deviation) = b.contact_pcurves(side, u0, u1)?;
+            return Ok(ContactCurve {
+                curve: Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), on_blend.clone()))),
+                on_blend,
+                on_support,
+                deviation,
+            });
+        }
         let point = self.contact_ref[side.index()];
         let support = &self.supports[side.index()];
-        let curve = match self.symmetry {
+        let curve = match self.folded() {
             Symmetry::Translation(d) => Curve::Line(Line::new(point.position - d * self.t_ref, d)),
             Symmetry::Rotation(frame) => self
                 .around_axis(&frame, point.position)
                 .expect("a contact point lies off the axis of a folded blend"),
         };
         let on_blend = self.along(point.v);
-        let on_support = match (support, self.symmetry) {
+        let on_support = match (support, self.folded()) {
             (Surface::Plane(p), Symmetry::Translation(d)) => PCurve::Line2(Line2::new(
                 p.frame().local(point.position - d * self.t_ref).xy(),
                 p.frame().local_vector(d).xy(),
@@ -762,12 +951,12 @@ impl Blended {
                 ))
             }
         };
-        ContactCurve {
+        Ok(ContactCurve {
             curve,
             on_blend,
             on_support,
             deviation: 0.0,
-        }
+        })
     }
 
     /// The cross curve at u on the surface, with the place v on the cross section as its parameter: the line u = const
@@ -781,12 +970,16 @@ impl Blended {
     /// The cross curve at u in space, with the place v as its parameter: the circle about the centre at u through
     /// the shoulder point at v = 0, turning towards e × T.
     ///
-    /// Addition: the curve to the cross curve on the surface, which the geometry has no general way to build.
+    /// Addition: the curve to the cross curve on the surface, which the geometry has no general way to build. For a
+    /// blend surface the curve on it along the line u = const, exactly on the surface.
     pub fn cross_curve(&self, u: f64) -> Curve {
-        let motion = self.symmetry.motion(u - self.t_ref);
+        if self.procedural().is_some() {
+            return Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.cross(u))));
+        }
+        let motion = self.folded().motion(u - self.t_ref);
         let centre = motion.apply_point(self.centre);
         let shoulder = motion.apply_vector(self.shoulder);
-        let tangent = match self.symmetry {
+        let tangent = match self.folded() {
             Symmetry::Translation(d) => d,
             Symmetry::Rotation(frame) => frame.z().cross(frame.radial(u)),
         };
@@ -834,6 +1027,9 @@ mod tests {
 
     const R: f64 = 2.0;
 
+    /// The seeds of a blend that folds, which it does not use.
+    const SEEDS: [Vec2; 2] = [Vec2::ZERO, Vec2::ZERO];
+
     fn plane(origin: Vec3, normal: Vec3) -> Surface {
         Surface::Plane(Plane::new(
             Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
@@ -857,7 +1053,7 @@ mod tests {
         for &u in us {
             let m = b.centre_at(u);
             for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
-                let contact = b.contact(side, u, u);
+                let contact = b.contact(side, u, u).expect("folded");
                 let p = contact.curve.eval(u);
                 assert!(
                     (p.dist(m) - b.radius()).abs() < tol,
@@ -921,6 +1117,7 @@ mod tests {
             0.0,
             5.0,
             true,
+            SEEDS,
         )
         .expect("folds");
         let Surface::Cylinder(c) = b.surface else {
@@ -947,6 +1144,7 @@ mod tests {
             0.0,
             5.0,
             true,
+            SEEDS,
         )
         .expect("folds");
         assert!(b.centre_at(1.0).dist(Vec3::new(R, 1.0, R)) < 1e-14);
@@ -973,6 +1171,7 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         )
         .expect("folds");
         let Surface::Torus(t) = b.surface else {
@@ -980,7 +1179,8 @@ mod tests {
         };
         assert!((t.major() - (radius - R)).abs() < 1e-14 && t.minor() == R);
         check_against_definition(&b, [&mantle, &top], &[0.0, 1.0, 4.0]);
-        // With the radius of the boss the ball would touch the top on the axis: the contact curve is a point.
+        // With the radius of the boss the ball would touch the top on the axis: the contact curve is a point, the
+        // ball does not move along the edge, and there is no cross section of a channel surface.
         let ball = Surface::blend(
             &support(&mantle, NormalSide::Negative),
             &support(&top, NormalSide::Negative),
@@ -989,8 +1189,9 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         );
-        assert_eq!(ball, Err(BlendSurfaceError::Unsupported(0.0)));
+        assert_eq!(ball, Err(BlendSurfaceError::NoSection(0.0)));
     }
 
     /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
@@ -1017,6 +1218,7 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         )
         .expect("folds");
         (ball, [cylinder, tip])
@@ -1074,6 +1276,7 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         )
         .expect("folds");
         let Surface::Torus(t) = hole.surface else {
@@ -1090,6 +1293,7 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         )
         .expect("folds");
         assert!(foot.centre_at(0.0).dist(Vec3::new(radius + R, 0.0, height + R)) < 1e-14);
@@ -1116,6 +1320,7 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         )
         .expect("folds");
         assert!(matches!(b.surface, Surface::Torus(_)));
@@ -1139,6 +1344,7 @@ mod tests {
             0.0,
             1.0,
             true,
+            SEEDS,
         )
         .expect("folds");
         assert!(matches!(blended.surface, Surface::Cylinder(_)));
@@ -1170,12 +1376,13 @@ mod tests {
             0.0,
             2.0 * PI,
             true,
+            SEEDS,
         );
         assert_eq!(result, Err(BlendSurfaceError::NoSection(0.0)));
     }
 
     #[test]
-    fn a_blend_that_does_not_fold_is_unsupported() {
+    fn a_blend_whose_edge_is_not_known_on_its_supports_is_procedural() {
         let top = plane(Vec3::ZERO, Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
@@ -1187,8 +1394,18 @@ mod tests {
             0.0,
             1.0,
             false,
+            [Vec2::ZERO, Vec2::ZERO],
+        )
+        .expect("builds");
+        assert!(result.symmetry.is_none() && matches!(result.surface, Surface::Blend(_)));
+        let Surface::Blend(procedural) = &result.surface else {
+            unreachable!("matched above")
+        };
+        let c = procedural.section_at(0.5).expect("a cross section");
+        assert!(
+            c.ball.dist(Vec3::new(0.5, R, -R)) < 1e-9,
+            "the ball between the front and the top"
         );
-        assert_eq!(result, Err(BlendSurfaceError::Unsupported(0.0)));
     }
 
     #[test]

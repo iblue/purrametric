@@ -46,6 +46,7 @@
 mod analytic_box;
 mod bernstein;
 mod blend;
+mod blend_surface;
 mod chart;
 mod circle;
 mod circle2;
@@ -87,8 +88,10 @@ mod test_support;
 
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
 pub use blend::{
-    BlendSection, BlendSupport, BlendSurfaceError, Blended, ContactCurve, ContactPoint, Law, NormalSide, SupportSide,
-    Symmetry,
+    BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportSide, Symmetry,
+};
+pub use blend_surface::{
+    BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendSurface, BlendSurfaceError, CrossSection, SectionFit, SectionPoint,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
@@ -104,7 +107,7 @@ pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval};
 pub use extrusion::ExtrusionSurface;
-pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FitPoint};
+pub use fit::{FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FitPoint, Join};
 pub use frame::{Frame, Frame2};
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GuideChunk, GuideNode, GuidePoint, IntersectionCurve,

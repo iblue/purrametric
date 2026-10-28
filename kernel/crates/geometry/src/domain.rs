@@ -30,6 +30,9 @@ pub enum DomainLimit {
     /// An open branch of an intersection curve came back to its seed: beyond, it would only repeat itself. Its creator
     /// builds such a branch closed; an open one ends there, so that tracing ends on every branch.
     Loop,
+    /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
+    /// faster than the centre moves, or the radius no longer fits between the supports.
+    NoSection,
 }
 
 /// A direction of the parameter plane of a surface: u or v. Names the parameter lines and the bounds of a range, so

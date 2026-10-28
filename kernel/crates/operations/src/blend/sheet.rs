@@ -320,15 +320,18 @@ fn edge_blend(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlend, B
         e.t0(),
         e.t1(),
         true,
+        [left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())],
     )
-    .map_err(|error| match error {
-        BlendSurfaceError::NoSection(t) => BlendError::TooBig(edge, t),
-        BlendSurfaceError::Unsupported(_) => BlendError::Unsupported(BlendUnsupported::Surface(edge)),
-    })?;
-    let contacts = [
-        blended.contact(SupportSide::Left, e.t0(), e.t1()),
-        blended.contact(SupportSide::Right, e.t0(), e.t1()),
-    ];
+    .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
+    if blended.symmetry.is_none() {
+        return Err(BlendError::Unsupported(BlendUnsupported::Surface(edge)));
+    }
+    let folded = |side| {
+        blended
+            .contact(side, e.t0(), e.t1())
+            .expect("the contact curves of a folded blend are exact")
+    };
+    let contacts = [folded(SupportSide::Left), folded(SupportSide::Right)];
     Ok(EdgeBlend {
         edge,
         faces: [left.face().id(), right.face().id()],

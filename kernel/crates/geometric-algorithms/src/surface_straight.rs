@@ -26,7 +26,12 @@ fn direction_of(surface: &Surface) -> Option<Vec3> {
     match surface {
         Surface::Cylinder(c) => Some(c.frame().z()),
         Surface::Extrusion(e) => Some(e.direction()),
-        Surface::Plane(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) => None,
+        Surface::Plane(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Torus(_)
+        | Surface::Nurbs(_)
+        | Surface::Blend(_) => None,
     }
 }
 
@@ -76,7 +81,7 @@ pub(crate) fn parallel(
                 Ok(None)
             }
         }
-        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) => {
+        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) => {
             unreachable!("only straight surfaces run along a direction")
         }
     }
@@ -171,7 +176,7 @@ fn section(
             let moved = moved_profile(e, origin, region, tol)?;
             Ok(Some(Section { curve: moved, s0, s1 }))
         }
-        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) => {
+        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) => {
             unreachable!("only straight surfaces have a section along their direction")
         }
     }
@@ -224,7 +229,7 @@ fn lift(surface: &Surface, s: f64, x: Vec3, d: Vec3) -> PCurve {
             let v = (x - e.profile().eval(s)).dot(e.direction());
             PCurve::Line2(Line2::new(Vec2::new(s, v), Vec2::new(0.0, d.dot(e.direction()))))
         }
-        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) => {
+        Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) => {
             unreachable!("only straight surfaces have lines along their direction")
         }
     }

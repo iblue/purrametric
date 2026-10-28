@@ -83,7 +83,7 @@ pub(crate) fn intersect_surface(
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
             Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
         ) => job.revolution(),
-        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Nurbs(_))
+        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Nurbs(_) | Surface::Blend(_))
         | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
     }
 }
@@ -506,7 +506,11 @@ impl Job<'_> {
             Surface::Cone(c) => c.frame(),
             Surface::Sphere(s) => s.frame(),
             Surface::Torus(t) => t.frame(),
-            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };
@@ -603,7 +607,11 @@ impl Job<'_> {
                 let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, f64::max);
                 (c.apex_v(), c.apex_v() + far + self.tol)
             }
-            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };

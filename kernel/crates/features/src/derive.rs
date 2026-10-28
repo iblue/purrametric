@@ -235,7 +235,8 @@ impl State {
                 | Surface::Sphere(_)
                 | Surface::Torus(_)
                 | Surface::Nurbs(_)
-                | Surface::Extrusion(_) => {
+                | Surface::Extrusion(_)
+                | Surface::Blend(_) => {
                     return Err(ParameterError::SilhouetteUnsupported { face: name });
                 }
             };

@@ -160,8 +160,12 @@ impl Newton {
 }
 
 /// Solves the small system a·x = b by Gaussian elimination with partial pivoting, on the stack. Empty if a pivot is
-/// at most [`SINGULAR_PIVOT`] times the largest entry of `a`, or if `a` contains a NaN.
-fn solve_small<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+/// at most [`SINGULAR_PIVOT`] times the largest entry of `a`, or if `a` contains a NaN. E.g. the step of [`Newton`],
+/// or the derivative of the solution of a system by a parameter from its Jacobian (implicit function theorem).
+///
+/// # Cost
+/// O(N³), no allocation.
+pub fn solve_small<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
     let largest = max_abs(a.as_flattened());
     for k in 0..N {
         let mut pivot = k;
