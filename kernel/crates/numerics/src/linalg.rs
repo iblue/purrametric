@@ -2,7 +2,8 @@
 //! eigen-decomposition of a symmetric 2×2 matrix in closed form.
 //!
 //! Every loop runs in a fixed order and every sum is accumulated in index order, so that the bits do not depend on
-//! the platform. There is no sparse matrix yet: systems are solved densely (see [`crate::GaussNewton`]).
+//! the platform. There is no sparse matrix yet: systems are solved densely (see [`crate::GaussNewton`]), and a matrix
+//! whose rows and columns fall apart into blocks ([`Matrix::blocks`]) can be decomposed block by block.
 
 use std::ops::{Index, IndexMut};
 
@@ -301,6 +302,86 @@ impl Matrix {
         dependent
     }
 
+    /// The largest Euclidean norm of a column, 0 for a matrix without columns or rows: the magnitude of the first
+    /// pivot of [`Matrix::qr`] ([`QR::largest_pivot`]), bit for bit, without the decomposition. A scale for the
+    /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
+    /// ([`Matrix::blocks`]), whose first pivots are smaller than that of the whole.
+    ///
+    /// # Cost
+    /// O(m · n), no allocation.
+    pub fn largest_column_norm(&self) -> f64 {
+        (0..self.columns).fold(0.0, |m: f64, j| m.max(self.column_norm(0, j)))
+    }
+
+    /// The blocks of the matrix: the connected components of the graph in which a row and a column are linked when
+    /// their entry is not zero. Every row and every column lies in exactly one block; a row or a column without an
+    /// entry that is not zero is a block of its own. The entries outside the blocks are zero, so the matrix is,
+    /// after permuting its rows and columns, block diagonal: its rank is the sum of the ranks of the blocks, its null
+    /// space the sum of theirs, and a row depends on earlier rows exactly when it depends on the earlier rows of its
+    /// block. A decomposition of a block (e.g. [`Matrix::qr`] of [`Matrix::submatrix`]) costs then only what the
+    /// block costs, e.g. for the Jacobian of a sketch, whose entities couple only through shared points.
+    ///
+    /// The rows and columns of a block ascend; the blocks are ordered by their first row, those without rows after
+    /// them by their column.
+    ///
+    /// # Cost
+    /// O(m · n) for reading the entries, nearly linear union-find over m + n nodes; one allocation per block.
+    pub fn blocks(&self) -> Vec<MatrixBlock> {
+        let (m, n) = (self.rows, self.columns);
+        // Nodes 0..m are the rows, m..m + n the columns.
+        let mut parent: Vec<usize> = (0..m + n).collect();
+        let root = |parent: &mut Vec<usize>, mut x: usize| {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        for i in 0..m {
+            for (j, &value) in self.row(i).iter().enumerate() {
+                if value != 0.0 {
+                    let (a, b) = (root(&mut parent, i), root(&mut parent, m + j));
+                    // The smaller node becomes the root, so that the result does not depend on the order of unions.
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+        let mut index_of_root: Vec<Option<usize>> = vec![None; m + n];
+        let mut blocks: Vec<MatrixBlock> = Vec::new();
+        for node in 0..m + n {
+            let r = root(&mut parent, node);
+            let index = *index_of_root[r].get_or_insert_with(|| {
+                blocks.push(MatrixBlock {
+                    rows: Vec::new(),
+                    columns: Vec::new(),
+                });
+                blocks.len() - 1
+            });
+            if node < m {
+                blocks[index].rows.push(node);
+            } else {
+                blocks[index].columns.push(node - m);
+            }
+        }
+        blocks
+    }
+
+    /// The matrix of the entries at the given rows and columns, in their order.
+    ///
+    /// # Preconditions
+    /// Every row is below [`Matrix::rows`], every column below [`Matrix::columns`].
+    ///
+    /// # Cost
+    /// O(rows · columns), one allocation.
+    pub fn submatrix(&self, rows: &[usize], columns: &[usize]) -> Matrix {
+        let mut values = Vec::with_capacity(rows.len() * columns.len());
+        for &i in rows {
+            let row = self.row(i);
+            values.extend(columns.iter().map(|&j| row[j]));
+        }
+        Matrix::from_rows(rows.len(), columns.len(), values)
+    }
+
     /// The Euclidean norm of column `column` from row `from` down, the squares summed in row order: the part of the
     /// column a Householder reflection at row `from` acts on.
     fn column_norm(&self, from: usize, column: usize) -> f64 {
@@ -453,6 +534,19 @@ impl Cholesky {
         }
         y
     }
+}
+
+/// A block of a matrix (see [`Matrix::blocks`]): rows and columns whose entries with the other rows and columns are
+/// all zero.
+///
+/// Invariant: `rows` and `columns` ascend without duplicates, and at least one of them is not empty. Established by
+/// [`Matrix::blocks`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatrixBlock {
+    /// The rows of the block, ascending.
+    pub rows: Vec<usize>,
+    /// The columns of the block, ascending.
+    pub columns: Vec<usize>,
 }
 
 /// The QR decomposition with column pivoting, A·P = Q·R.
@@ -786,6 +880,81 @@ mod tests {
         assert_eq!(a.dependent_rows(1e-10), vec![1, 3]);
         assert!(Matrix::identity(3).dependent_rows(1e-10).is_empty());
         assert_eq!(Matrix::zeros(2, 2).dependent_rows(0.0), vec![0, 1]);
+    }
+
+    /// A 5×6 matrix of two interleaved blocks, rows {0, 2, 3} with columns {0, 3, 5} and row 4 with columns {1, 4},
+    /// a zero row 1 and a zero column 2. Row 3 is row 0 plus row 2.
+    fn interleaved() -> Matrix {
+        #[rustfmt::skip]
+        let values = vec![
+            1.0, 0.0, 0.0, 2.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 0.0, 3.0,
+            1.0, 0.0, 0.0, 3.0, 0.0, 3.0,
+            0.0, 4.0, 0.0, 0.0, -1.0, 0.0,
+        ];
+        Matrix::from_rows(5, 6, values)
+    }
+
+    #[test]
+    fn the_blocks_are_the_connected_rows_and_columns() {
+        let block = |rows: &[usize], columns: &[usize]| MatrixBlock {
+            rows: rows.to_vec(),
+            columns: columns.to_vec(),
+        };
+        assert_eq!(
+            interleaved().blocks(),
+            [
+                block(&[0, 2, 3], &[0, 3, 5]),
+                block(&[1], &[]),
+                block(&[4], &[1, 4]),
+                block(&[], &[2]),
+            ]
+        );
+        assert_eq!(Matrix::zeros(0, 2).blocks(), [block(&[], &[0]), block(&[], &[1])]);
+        assert!(Matrix::zeros(0, 0).blocks().is_empty());
+        // A chain links everything into one block.
+        let chain = Matrix::from_rows(2, 3, vec![1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(chain.blocks(), [block(&[0, 1], &[0, 1, 2])]);
+    }
+
+    #[test]
+    fn a_submatrix_takes_the_entries_in_the_given_order() {
+        let a = interleaved();
+        let sub = a.submatrix(&[3, 0], &[5, 0, 3]);
+        assert_eq!(sub, Matrix::from_rows(2, 3, vec![3.0, 1.0, 3.0, 0.0, 1.0, 2.0]));
+        assert_eq!(a.submatrix(&[], &[1]).rows(), 0);
+    }
+
+    #[test]
+    fn the_largest_column_norm_is_the_first_pivot() {
+        let a = interleaved();
+        assert_eq!(a.largest_column_norm(), a.qr().largest_pivot());
+        let b = Matrix::from_rows(2, 3, vec![0.3, -1.7, 2.9, 1.1, 0.7, -0.2]);
+        assert_eq!(b.largest_column_norm(), b.qr().largest_pivot());
+        assert_eq!(Matrix::zeros(0, 3).largest_column_norm(), 0.0);
+        assert_eq!(Matrix::zeros(3, 0).largest_column_norm(), 0.0);
+    }
+
+    #[test]
+    fn rank_null_space_and_dependent_rows_follow_from_the_blocks() {
+        // The special case (block by block) against the general one (the whole matrix).
+        let a = interleaved();
+        let threshold = 1e-10;
+        let (mut rank, mut nullity, mut dependent) = (0, 0, Vec::new());
+        for block in a.blocks() {
+            let sub = a.submatrix(&block.rows, &block.columns);
+            let qr = sub.qr();
+            rank += qr.rank(threshold);
+            nullity += qr.null_space(threshold).columns();
+            dependent.extend(sub.dependent_rows(threshold).into_iter().map(|r| block.rows[r]));
+        }
+        dependent.sort_unstable();
+        let qr = a.qr();
+        assert_eq!(rank, qr.rank(threshold));
+        assert_eq!(nullity, qr.null_space(threshold).columns());
+        assert_eq!(dependent, a.dependent_rows(threshold));
+        assert_eq!(dependent, [1, 3]);
     }
 
     #[test]
