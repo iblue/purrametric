@@ -24,11 +24,11 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing};
+use pm_face_algorithms::{Containment, Convexity, Crossing, Transition};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval, DomainLimit, Frame, Line, Line2, PCurve,
-    PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
+    BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval, DomainLimit, Frame, Line,
+    Line2, PCurve, PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
@@ -95,7 +95,7 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
         e.t0(),
         e.t1(),
         true,
-        [left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())],
+        BlendStart::Edge([left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())]),
     )
     .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
     if let Some(t) = blended.contact_reverses(e.t0(), e.t1()) {
@@ -341,6 +341,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     for (i, &(c, edge)) in edges.iter().enumerate() {
         traced.push(builder.piece(edge, c, &blends[i], ends[i])?);
     }
+    change_supports(world, chains, &mut traced, &mut ends, &mut builder.crossings)?;
     let meets = builder.meets(&traced)?;
     // The ends no face caps: the piece ends at its cross section there.
     let mut sections: BTreeMap<(usize, usize), SectionEnd> = BTreeMap::new();
@@ -456,10 +457,14 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             curves: builder.curves,
             corners: builder.corners.corners,
             caps: Vec::new(),
-            blended: edges.iter().map(|&(_, e)| e).collect(),
+            blended: {
+                let mut e: Vec<EdgeId> = edges.iter().map(|&(_, e)| e).collect();
+                e.dedup();
+                e
+            },
             consumed: Vec::new(),
             supports: {
-                let mut s: Vec<FaceId> = blends.iter().flat_map(|b| b.faces).collect();
+                let mut s: Vec<FaceId> = traced.iter().flat_map(|p| p.supports).collect();
                 s.sort_unstable();
                 s.dedup();
                 s
@@ -468,6 +473,209 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         pieces: traced,
         end_faces,
     })
+}
+
+/// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside the range of
+/// its edge is split there into two pieces joined at the cross section, the one beyond the edge with the face beyond
+/// it as its support, on a blend of its own ([`Surface::blend`] with `on_supports` false, started at that cross
+/// section): the ball rolls over the smooth edge onto the next face, the contact point runs on, and the two pieces
+/// meet G1 because their supports do. A piece is split again as long as one of its contact curves crosses a smooth edge;
+/// the lower part keeps the index of the piece, the upper one is appended, and the joints at its ends are carried
+/// over. The joint between the parts is one like those between the edges of a chain: its cross curve has its corner
+/// on the smooth edge ([`support_change`]).
+///
+/// Deviation: only crossings inside the range of the edge; one in the extension beyond the end of a chain, or one
+/// through a vertex of the support, stays a change of support the sheet does not resolve
+/// ([`BlendUnsupported::Support`], from the segments).
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings of a contact curve fail; [`BlendError::TooBig`] where the
+/// blend beyond the smooth edge has no cross section or its contact curve runs backwards; [`BlendError::CannotExtend`]
+/// where it ends before the extension of the piece.
+///
+/// # Cost
+/// Per piece the crossings of its two contact curves with the loops of their supports, and per change of support the
+/// fit of a blend surface over its part of the edge.
+fn change_supports(
+    world: &World,
+    chains: &[Chain],
+    traced: &mut Vec<TracedPiece>,
+    ends: &mut Vec<[PieceEnd; 2]>,
+    known: &mut BTreeMap<(usize, usize), Vec<Crossing>>,
+) -> Result<(), BlendError> {
+    let mut i = 0;
+    while i < traced.len() {
+        if matches!(ends[i][0], PieceEnd::Around) {
+            i += 1;
+            continue;
+        }
+        let (change, crossings) = first_change(world, &traced[i])?;
+        let Some(change) = change else {
+            // The piece stays as it is: its crossings are those the segments ask for.
+            let [left, right] = crossings;
+            known.insert((i, 0), left);
+            known.insert((i, 1), right);
+            i += 1;
+            continue;
+        };
+        let piece = &traced[i];
+        let e = world.edge(piece.edge);
+        let convex = chains[piece.chain].convex;
+        // The part outside the old support lies after the crossing where the contact curve leaves it.
+        let upper_beyond = matches!(change.kind, Transition::Leaving);
+        let (lo, hi) = if upper_beyond {
+            (change.t, e.t1())
+        } else {
+            (e.t0(), change.t)
+        };
+        let mut supports = piece.supports;
+        supports[change.side] = change.beyond;
+        let support = |side: usize| {
+            let face = world.face(supports[side]);
+            BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), convex))
+        };
+        let other = 1 - change.side;
+        let mut seeds = [Vec2::ZERO; 2];
+        seeds[change.side] = change.uv_beyond;
+        seeds[other] = piece.contact(other).on_support.eval(change.t);
+        let blended = Surface::blend(
+            &support(0),
+            &support(1),
+            &chains[piece.chain].section,
+            e.curve(),
+            lo,
+            hi,
+            false,
+            BlendStart::Section(change.t, seeds),
+        )
+        .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(piece.edge, t))?;
+        if let Some(t) = blended.contact_reverses(lo, hi) {
+            return Err(BlendError::TooBig(piece.edge, t));
+        }
+        let range = if upper_beyond {
+            (change.t, piece.range.1)
+        } else {
+            (piece.range.0, change.t)
+        };
+        let domain = blended
+            .surface
+            .domain(Box2::new(Vec2::new(range.0, -PI), Vec2::new(range.1, PI)));
+        for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
+            if let Some(limit) = domain.limit(side) {
+                return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
+            }
+        }
+        let contact = |side: SupportSide| {
+            blended
+                .contact(side, range.0, range.1)
+                .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection))
+        };
+        let beyond = TracedPiece {
+            edge: piece.edge,
+            chain: piece.chain,
+            contacts: [Some(contact(SupportSide::Left)?), Some(contact(SupportSide::Right)?)],
+            blended,
+            range,
+            supports,
+            width: piece.width,
+            convex: piece.convex,
+        };
+        let mut kept = TracedPiece {
+            edge: piece.edge,
+            chain: piece.chain,
+            blended: piece.blended.clone(),
+            range: if upper_beyond {
+                (piece.range.0, change.t)
+            } else {
+                (change.t, piece.range.1)
+            },
+            supports: piece.supports,
+            width: piece.width,
+            convex: piece.convex,
+            contacts: piece.contacts.clone(),
+        };
+        let (lower, upper) = if upper_beyond {
+            (kept, beyond)
+        } else {
+            kept.range = (change.t, kept.range.1);
+            (beyond, kept)
+        };
+        let n = traced.len();
+        let [start, end] = ends[i];
+        if let PieceEnd::Joint(j, kj) = end {
+            ends[j][kj] = PieceEnd::Joint(n, 1);
+        }
+        ends[i] = [start, PieceEnd::Joint(n, 0)];
+        ends.push([PieceEnd::Joint(i, 1), end]);
+        traced[i] = lower;
+        traced.push(upper);
+    }
+    Ok(())
+}
+
+/// Where a contact curve of a piece crosses a smooth edge of its support.
+struct Change {
+    /// The side of the contact curve.
+    side: usize,
+    /// The parameter of the crossing.
+    t: f64,
+    /// Whether the contact curve enters the support there or leaves it.
+    kind: Transition,
+    /// The face beyond the smooth edge.
+    beyond: FaceId,
+    /// The parameters of the crossing on that face.
+    uv_beyond: Vec2,
+}
+
+/// The first change of support of a piece along its edge ([`change_supports`]): of the crossings of its contact curves
+/// with the loops of their supports inside the range of its edge, the one with the smallest parameter that meets a
+/// single smooth edge in its interior, across it; none if there is none. With the crossings of both contact curves.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings fail.
+fn first_change(world: &World, piece: &TracedPiece) -> Result<(Option<Change>, [Vec<Crossing>; 2]), BlendError> {
+    let e = world.edge(piece.edge);
+    let within = (piece.range.0.max(e.t0()), piece.range.1.min(e.t1()));
+    let mut first: Option<Change> = None;
+    let mut all: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
+    for (side, slot) in all.iter_mut().enumerate() {
+        let support = piece.supports[side];
+        let face = world.face(support);
+        let contact = piece.contact(side);
+        let tol = contact.deviation.max(LINEAR_RESOLUTION);
+        let crossings = face
+            .crossings(&contact.curve, &contact.on_support, piece.range.0, piece.range.1, tol)
+            .map_err(|why| {
+                BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
+            })?;
+        for crossing in &crossings {
+            let ([span], Transition::Entering | Transition::Leaving) = (&crossing.lanes[..], crossing.kind) else {
+                continue;
+            };
+            if crossing.t1 > crossing.t0 || !crosses_within(crossing, within) {
+                continue;
+            }
+            let edge = face.lane_at(span.lane).edge();
+            if !edge.is_smooth() {
+                continue;
+            }
+            let Some(beyond) = edge.lanes().find(|l| l.face().id() != support) else {
+                continue;
+            };
+            if first.as_ref().is_some_and(|f| f.t <= crossing.t0) {
+                continue;
+            }
+            first = Some(Change {
+                side,
+                t: crossing.t0,
+                kind: crossing.kind,
+                beyond: beyond.face().id(),
+                uv_beyond: beyond.pcurve().eval(span.lane_t0),
+            });
+        }
+        *slot = crossings;
+    }
+    Ok((first, all))
 }
 
 /// Checks the end of piece `i` at the vertex `v` where its chain ends: a corner of three or more chains whose sharp

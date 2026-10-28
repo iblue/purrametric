@@ -1,19 +1,15 @@
-description = "A rectangle revolved by 182° about a slanted axis, four rounds one after the other; the round of 100 runs with its contact curve across a smooth edge inside its piece, a change of support the general blend does not resolve yet."
+description = "Bug report 2026-10-28-120204: a rectangle revolved by 182° about a slanted axis, four rounds one after the other. The contact curve of the last round runs across the smooth edge of an earlier round inside its piece: the ball rolls over onto that round, a change of support the general blend did not resolve and failed with Unsupported.Support."
 
-# Not checked by hand: the body is the result of the features before the failing round, as the kernel computes it;
-# the test pins the failure of that round (its feature and code) until the blend resolves it.
-
-[fails]
-feature = "Fillet 5"
-error = "Operation.Blend.Unsupported.Support"
+# Not checked by hand: the values are the kernel's. The change of support it needs is checked against the formula
+# of Steiner in the test a_round_rolls_over_the_smooth_edges_of_a_slanted_rim of the blend, to 10⁻¹⁰.
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 13
-edges = 29
-vertices = 18
+faces = 20
+edges = 46
+vertices = 28
 genus = 0
-volume = 306801.4330271644
-area = 28475.7824650105
-centroid = [-23.42877903405699, -0.09505549569228516, 2.798605806356274]
+volume = 306734.51290815737
+area = 28340.885605234664
+centroid = [-23.430033563956858, -0.09500891116077279, 2.79449424844611]

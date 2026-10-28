@@ -10,7 +10,7 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos, sin, sqrt, tan};
+use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos, sin, sin_cos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, World};
 
@@ -103,13 +103,14 @@ fn fillet_by(
 
 /// Checks the body after a blend: valid topology and geometry, and its volume against `volume`.
 fn assert_valid_with_volume(world: &mut World, body: BodyId, volume: f64) {
+    assert_valid_with_volume_to(world, body, volume, VOLUME_TARGET * 1000.0);
+}
+
+/// [`assert_valid_with_volume`] with the mass properties to the absolute `target`.
+fn assert_valid_with_volume_to(world: &mut World, body: BodyId, volume: f64, target: f64) {
     name_all(world);
     assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
-    let got = world
-        .body(body)
-        .mass_properties(VOLUME_TARGET * 1000.0)
-        .expect("converges")
-        .volume;
+    let got = world.body(body).mass_properties(target).expect("converges").volume;
     assert!((got - volume).abs() <= 1e-6 * volume, "volume {got} against {volume}");
 }
 
@@ -431,6 +432,138 @@ fn a_chain_ending_where_its_support_continues_tangentially_is_not_resolved_yet()
         matches!(error, BlendError::Unsupported(BlendUnsupported::Support(e, _)) if e == edge),
         "{error:?}"
     );
+}
+
+/// The absolute target of the mass properties of the slanted rounded block after its round, in mm³: 10⁻⁶ of its
+/// volume, the tolerance of the comparison. The quadrature over the procedural pieces on the elliptic arcs of its rim
+/// does not reach the 10⁻⁶ mm³ of the other tests.
+const ROLLED_MASS_TARGET: f64 = 1e-3;
+
+/// The slant of the cut of the slanted rounded block: its top is the plane z = h − a·x − b·y.
+const SLANT: (f64, f64, f64) = (9.25, 0.1, 0.05);
+
+/// The rounded block cut by the plane of [`SLANT`], which lies between z = 6.75 and 9.25 over it: its top is that plane,
+/// its rim the lines and the elliptic arcs where the plane cuts the sides, joined tangentially at the vertical smooth
+/// edges between the sides and the arcs of the corners.
+fn slanted_rounded_block(world: &mut World) -> BodyId {
+    let body = rounded_block(world);
+    let (h, a, b) = SLANT;
+    let normal = Vec3::new(a, b, 1.0).normalized().expect("not zero");
+    let origin = Vec3::new(10.0, 5.0, h - a * 10.0 - b * 5.0);
+    let frame = Frame::new(origin, normal, normal.any_perpendicular()).expect("not parallel");
+    let corner = |x: f64, y: f64| frame.global(Vec3::new(x, y, 0.0));
+    let square = [
+        corner(-40.0, -40.0),
+        corner(40.0, -40.0),
+        corner(40.0, 40.0),
+        corner(-40.0, 40.0),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(square[i], square[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: square.to_vec(),
+    }];
+    let slab = crate::boolean_tests::extruded_from(world, 2, frame, &loops, 20.0);
+    let result = world.boolean(body, &[slab], BoolOp::Subtract).expect("the cut");
+    assert_eq!(result.bodies, vec![body], "the block keeps its body");
+    name_all(world);
+    body
+}
+
+#[test]
+fn a_round_rolls_over_the_smooth_edges_of_a_slanted_rim() {
+    // The whole rim of the slanted top of the rounded block rounded with r = 1, from one edge by propagation. On a
+    // side the contact curve is the rim moved down perpendicular to it in the side; it crosses the vertical smooth
+    // edge to the arc of the corner beside the joint of the rim there, so the support of the piece changes inside
+    // it: from the side to the cylinder of the corner, or back.
+    //
+    // The block is convex and its whole top rim is rounded, so its top is the opening of the block by the ball of
+    // radius r, the union of the balls inside it, which also rounds the bottom rim. The opening is the inner parallel
+    // body K at distance r grown by r, whose volume is V + S·r + M·r² + 4π/3·r³ by the formula of Steiner, with V, S
+    // and M the volume, the area and the integral of the mean curvature of K. K is the block shrunk by r: the plan
+    // with the sides moved in by r and the corners of radius 3 − r, from z = r to the top moved down by r along its
+    // normal. M sums π/4 per length of its bottom rim, half the exterior angle ε along its top rim (the angle between
+    // the normals of the top and the side, which turns around the corners), and 1/(2ρ) per area of the corner
+    // cylinders. The kernel rounds only the top rim, so the bottom rim adds back the spandrels of the opening there.
+    let mut world = World::new();
+    let body = slanted_rounded_block(&mut world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let m = e.curve().eval((e.t0() + e.t1()) / 2.0);
+            (m.x - 10.0).abs() < 1e-9 && m.y.abs() < 1e-9 && m.z > 1.0
+        })
+        .expect("the top edge of the long side at y = 0")
+        .id();
+    let result = fillet(&mut world, body, &[(vec![edge], 1.0)]).expect("the blend succeeds");
+    assert!(
+        result.faces.len() > 8,
+        "pieces beyond the changes of support: {}",
+        result.faces.len()
+    );
+    let r = 1.0;
+    let (h, a, b) = SLANT;
+    let k = sqrt(1.0 + a * a + b * b);
+    let rho = 3.0 - r;
+    let plan_area = (20.0 - 2.0 * r) * (10.0 - 2.0 * r) - (4.0 - PI) * rho * rho;
+    let perimeter = 36.0 + 2.0 * PI * rho;
+    // The height of K at (x, y) above its bottom, linear; its mean over the plan and over the perimeter is that at the
+    // centre (10, 5), by the symmetry of the plan.
+    let height = |x: f64, y: f64| h - a * x - b * y - r * k - r;
+    let mean = height(10.0, 5.0);
+    let volume = plan_area * mean;
+    let area = plan_area + plan_area * k + perimeter * mean;
+    // The top rim of K: the perimeter of the plan by its length s, starting at (3, r) along y = r, with the outward
+    // normal of the side and the tangent there.
+    let at = |s: f64| -> (Vec2, Vec2, Vec2) {
+        let quarter = PI / 2.0 * rho;
+        let pieces = [
+            (14.0, Vec2::new(3.0, r), Vec2::new(1.0, 0.0)),
+            (quarter, Vec2::new(17.0, 3.0), Vec2::new(0.0, -1.0)),
+            (4.0, Vec2::new(20.0 - r, 3.0), Vec2::new(0.0, 1.0)),
+            (quarter, Vec2::new(17.0, 7.0), Vec2::new(1.0, 0.0)),
+            (14.0, Vec2::new(17.0, 10.0 - r), Vec2::new(-1.0, 0.0)),
+            (quarter, Vec2::new(3.0, 7.0), Vec2::new(0.0, 1.0)),
+            (4.0, Vec2::new(r, 7.0), Vec2::new(0.0, -1.0)),
+            (quarter, Vec2::new(3.0, 3.0), Vec2::new(-1.0, 0.0)),
+        ];
+        let mut rest = s;
+        for (i, &(length, start, dir)) in pieces.iter().enumerate() {
+            if rest <= length || i + 1 == pieces.len() {
+                if i % 2 == 0 {
+                    // A line from `start` along `dir`; the outward normal is dir turned clockwise.
+                    let normal = Vec2::new(dir.y, -dir.x);
+                    return (start + dir * rest, normal, dir);
+                }
+                // An arc about `start` from the radial direction `dir`, counterclockwise.
+                let angle = rest / rho;
+                let (sn, cs) = sin_cos(angle);
+                let radial = Vec2::new(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
+                return (start + radial * rho, radial, Vec2::new(-radial.y, radial.x));
+            }
+            rest -= length;
+        }
+        unreachable!("the pieces cover the perimeter")
+    };
+    let top = Vec3::new(a, b, 1.0) * (1.0 / k);
+    let rim = integral(
+        |s| {
+            let (_, normal, tangent) = at(s);
+            let side = Vec3::new(normal.x, normal.y, 0.0);
+            let exterior = acos(side.dot(top));
+            let slope = a * tangent.x + b * tangent.y;
+            exterior / 2.0 * sqrt(1.0 + slope * slope)
+        },
+        0.0,
+        perimeter,
+    );
+    let corners = 2.0 * PI * rho * mean;
+    let mean_curvature = perimeter * PI / 4.0 + rim + corners / (2.0 * rho);
+    let opening = volume + area * r + mean_curvature * r * r + 4.0 * PI / 3.0 * r * r * r;
+    let bottom = spandrel(r) * 36.0 + 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r);
+    assert_valid_with_volume_to(&mut world, body, opening + bottom, ROLLED_MASS_TARGET);
 }
 
 /// The half angle of the arc of the D-shaped prism: the arc of radius 5 about the origin from −60° to 60°.

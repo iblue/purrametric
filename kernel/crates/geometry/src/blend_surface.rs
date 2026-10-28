@@ -241,11 +241,37 @@ pub struct BlendSurface {
     edge: Curve,
     t0: f64,
     t1: f64,
-    seeds: [Vec2; 2],
+    start: BlendStart,
     /// The arc length of the edge over [t0, t1], for the fraction of a course that is not constant; 0 otherwise.
     length: f64,
     fits: Arc<BlendFits>,
     placement: Transform,
+}
+
+/// Where the first cross section of a blend surface is found, from which every other is marched.
+///
+/// Addition: the geometry names no start, but a procedural surface needs one for its Newton, as the intersection
+/// curve has its seed; only the operation knows it from the topology.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BlendStart {
+    /// At t0 by continuation in the radius from 0, where both contact points are edge(t0) itself: the parameters on
+    /// the left and the right support of a point near edge(t0). For an edge that lies on both supports.
+    Edge([Vec2; 2]),
+    /// At u, which is t0 or t1, with the full radius from the parameters on the left and the right support of the
+    /// contact points of a cross section known there: the piece after a change of support starts at the cross
+    /// section where the piece before it ends, and the edge does not lie on its new support.
+    Section(f64, [Vec2; 2]),
+}
+
+impl BitHash for BlendStart {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        let (u, seeds) = match *self {
+            BlendStart::Edge(seeds) => (None, seeds),
+            BlendStart::Section(u, seeds) => (Some(u), seeds),
+        };
+        u.bit_hash(state);
+        seeds.bit_hash(state);
+    }
 }
 
 /// Why a blend surface cannot be built.
@@ -316,17 +342,13 @@ impl SupportPoint {
 }
 
 impl BlendSurface {
-    /// The blend surface between `left` and `right` along `edge`, whose face lies over [t0, t1]. `seeds` are the
-    /// parameters on the left and the right support of a point near edge(t0), from which the first cross section is
-    /// found: by continuation in the radius from 0, where both contact points are edge(t0) itself.
-    ///
-    /// Addition: the seeds. Without topology a procedural surface has no start for its Newton, as the intersection
-    /// curve has its seed; the operation knows the curves of the edge on its faces. Checks that there is a cross
-    /// section at every t of [t0, t1] by building the chunk of the fit over it.
+    /// The blend surface between `left` and `right` along `edge`, whose face lies over [t0, t1], its first cross
+    /// section found at `start` ([`BlendStart`]). Checks that there is a cross section at every t of [t0, t1] by
+    /// building the chunk of the fit over it.
     ///
     /// # Preconditions
     /// Both supports are surfaces; the section is circular; t0 < t1; the left support lies at negative place on the
-    /// cross section at t0 (see [`SupportSide`]).
+    /// cross section at the start (see [`SupportSide`]); a start at a cross section lies at t0 or t1.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section.
@@ -341,9 +363,16 @@ impl BlendSurface {
         edge: Curve,
         t0: f64,
         t1: f64,
-        seeds: [Vec2; 2],
+        start: BlendStart,
     ) -> Result<BlendSurface, BlendSurfaceError> {
         assert!(t0 < t1, "a blend surface lies over t0 < t1, got {t0} and {t1}");
+        assert!(
+            match start {
+                BlendStart::Edge(_) => true,
+                BlendStart::Section(u, _) => u == t0 || u == t1,
+            },
+            "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
+        );
         let length = match section.as_ref() {
             BlendSection::Circular(law) if law.is_constant() => 0.0,
             BlendSection::Circular(_) => edge.length(t0, t1).map_err(|_| BlendSurfaceError::NoSection(t0))?,
@@ -355,7 +384,7 @@ impl BlendSurface {
             edge,
             t0,
             t1,
-            seeds,
+            start,
             length,
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
@@ -546,12 +575,16 @@ impl BlendSurface {
         }
     }
 
-    /// The first cross section at t0, by continuation in the radius: at radius 0 both contact points are edge(t0),
-    /// at the seeds; the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the
-    /// one before.
+    /// The first cross section, at the start ([`BlendStart`]): at a known cross section solved there with the full
+    /// radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(t0), at the seeds;
+    /// the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the one before.
     fn first(&self) -> Result<Solution, SolveError> {
+        let seeds = match self.start {
+            BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
+            BlendStart::Edge(seeds) => seeds,
+        };
         let r = self.radius(self.t0)?;
-        let mut x = [self.seeds[0].x, self.seeds[0].y, self.seeds[1].x, self.seeds[1].y];
+        let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         let (lower, upper) = self.bounds();
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
@@ -705,8 +738,12 @@ impl BlendSurface {
 
     /// The chunk over [t0, t1], or the parameter where it has no cross section.
     fn core(&self) -> Result<SectionFit, f64> {
-        let first = self.first().map_err(|_| self.t0)?;
-        self.cross_section(&first).map_err(|_| self.t0)?;
+        let at = match self.start {
+            BlendStart::Edge(_) => self.t0,
+            BlendStart::Section(u, _) => u,
+        };
+        let first = self.first().map_err(|_| at)?;
+        self.cross_section(&first).map_err(|_| at)?;
         let closed = self.is_closed();
         match self.fit_over(self.t0, self.t1, first, None, closed) {
             Ok((spline, error)) => Ok(SectionFit {
@@ -717,7 +754,10 @@ impl BlendSurface {
                 error,
                 limit: None,
             }),
-            Err(_) => Err(self.last_section(self.t0, self.t1, first).map_or(self.t0, |(t, _)| t)),
+            Err(_) => {
+                let to = if at == self.t0 { self.t1 } else { self.t0 };
+                Err(self.last_section(at, to, first).map_or(at, |(t, _)| t))
+            }
         }
     }
 
@@ -1264,7 +1304,7 @@ impl PartialEq for BlendSurface {
             && self.edge == o.edge
             && self.t0 == o.t0
             && self.t1 == o.t1
-            && self.seeds == o.seeds
+            && self.start == o.start
             && self.placement == o.placement
     }
 }
@@ -1284,7 +1324,7 @@ impl fmt::Debug for BlendSurface {
 }
 
 impl BitHash for BlendSurface {
-    /// The definition: supports, section, edge, range, seeds and placement.
+    /// The definition: supports, section, edge, range, start and placement.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         for support in [&self.left, &self.right] {
             let BlendSupport::Surface(s, side) = support;
@@ -1295,9 +1335,7 @@ impl BitHash for BlendSurface {
         self.edge.bit_hash(state);
         self.t0.bit_hash(state);
         self.t1.bit_hash(state);
-        for s in self.seeds {
-            s.bit_hash(state);
-        }
+        self.start.bit_hash(state);
         self.placement.bit_hash(state);
     }
 }
@@ -1354,9 +1392,29 @@ mod tests {
         let l = BlendSupport::Surface(left.0.clone(), left.1);
         let rr = BlendSupport::Surface(right.0.clone(), right.1);
         let s = seeds(left.0, right.0, edge, t0);
-        let folded = Surface::blend(&l, &rr, &circular(Law::Constant(r)), edge, t0, t1, true, s).expect("folds");
+        let folded = Surface::blend(
+            &l,
+            &rr,
+            &circular(Law::Constant(r)),
+            edge,
+            t0,
+            t1,
+            true,
+            BlendStart::Edge(s),
+        )
+        .expect("folds");
         assert!(folded.symmetry.is_some(), "folds");
-        let general = Surface::blend(&l, &rr, &circular(Law::Constant(r)), edge, t0, t1, false, s).expect("builds");
+        let general = Surface::blend(
+            &l,
+            &rr,
+            &circular(Law::Constant(r)),
+            edge,
+            t0,
+            t1,
+            false,
+            BlendStart::Edge(s),
+        )
+        .expect("builds");
         let Surface::Blend(b) = &general.surface else {
             panic!("a blend surface, got {:?}", general.surface)
         };
@@ -1441,7 +1499,7 @@ mod tests {
             rim.clone(),
             0.5,
             2.0,
-            seeds(&mantle, &top, &rim, 0.5),
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5)),
         )
         .expect("a cross section everywhere");
         let domain = b.domain(Box2::unbounded());
@@ -1476,7 +1534,7 @@ mod tests {
             rim.clone(),
             0.0,
             2.0,
-            seeds(&mantle, &top, &rim, 0.0),
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
         )
         .expect("a cross section everywhere");
         for region in [
@@ -1513,7 +1571,7 @@ mod tests {
             rim.clone(),
             0.0,
             2.0,
-            seeds(&mantle, &top, &rim, 0.0),
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
         )
         .expect("a cross section everywhere");
         let region = Box2::new(Vec2::new(1.0, -1.5), Vec2::new(1.0, 0.0));
@@ -1528,6 +1586,45 @@ mod tests {
                 < b.bounding_box(Box2::new(Vec2::new(0.5, -1.5), Vec2::new(1.5, 0.0)))
                     .diagonal()
         );
+    }
+
+    #[test]
+    fn a_blend_started_at_a_known_cross_section_is_that_started_at_the_edge() {
+        // The rim of a cylinder rounded: started at the edge, and again at its cross section at either end of the
+        // range, solved there with the full radius, where the edge need not lie on the supports.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let (t0, t1) = (0.5, 2.0);
+        let left = BlendSupport::Surface(mantle.clone(), NormalSide::Negative);
+        let right = BlendSupport::Surface(top.clone(), NormalSide::Negative);
+        let section = circular(Law::Constant(1.0));
+        let blend =
+            |start| match BlendSurface::new(left.clone(), right.clone(), section.clone(), rim.clone(), t0, t1, start) {
+                Ok(b) => b,
+                Err(e) => panic!("a cross section everywhere, got {e:?}"),
+            };
+        let edge = blend(BlendStart::Edge(seeds(&mantle, &top, &rim, t0)));
+        for u in [t0, t1] {
+            let known = edge.section_at(u).expect("a cross section");
+            let at = blend(BlendStart::Section(u, known.contacts.map(|c| c.uv)));
+            for w in [t0, 1.1, t1, 2.6] {
+                let (a, b) = (edge.section_at(w).expect("built"), at.section_at(w).expect("built"));
+                assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {w} from {u}");
+                for v in [-1.0, -0.5, 0.0] {
+                    assert!(
+                        edge.eval(w, v).dist(at.eval(w, v)) < FIT_MATCH,
+                        "the surface at ({w}, {v}) from {u}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1598,7 +1695,7 @@ mod tests {
             rim.clone(),
             0.0,
             2.0 * PI,
-            seeds(&mantle, &top, &rim, 0.0),
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
         );
         assert_eq!(result.err(), Some(BlendSurfaceError::NoSection(0.0)));
     }
@@ -1616,7 +1713,7 @@ mod tests {
             edge.clone(),
             0.0,
             10.0,
-            seeds(&front, &top, &edge, 0.0),
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
         )
         .expect("a growing radius fits")
     }

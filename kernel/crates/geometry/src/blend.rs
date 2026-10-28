@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pm_numerics::{BitHash, LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
 
-use crate::blend_surface::{BlendSurface, BlendSurfaceError};
+use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
@@ -493,8 +493,7 @@ impl CrossPlane {
 impl Surface {
     /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
     /// cross curves: folded where the types allow it, otherwise the procedural [`BlendSurface`] through
-    /// [`Blended::new`], started at `seeds`, the parameters on the left and the right support of a point near
-    /// edge(t0) (see [`BlendSurface::new`]).
+    /// [`Blended::new`], its first cross section found at `start` (see [`BlendSurface::new`]).
     ///
     /// Folding:
     ///
@@ -524,7 +523,7 @@ impl Surface {
     /// allocation besides the result. Otherwise that of [`BlendSurface::new`] and two contact curves.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the parameters of a blend surface, as the geometry names them, and the seeds of its Newton"
+        reason = "the parameters of a blend surface, as the geometry names them, and the start of its Newton"
     )]
     pub fn blend(
         left: &BlendSupport,
@@ -534,7 +533,7 @@ impl Surface {
         t0: f64,
         t1: f64,
         on_supports: bool,
-        seeds: [Vec2; 2],
+        start: BlendStart,
     ) -> Result<Blended, BlendSurfaceError> {
         if on_supports && let Some(folded) = Surface::fold(left, right, section, edge, t0) {
             return folded;
@@ -546,7 +545,7 @@ impl Surface {
             edge.clone(),
             t0,
             t1,
-            seeds,
+            start,
         )?;
         Blended::new(surface)
     }
@@ -1108,8 +1107,8 @@ mod tests {
 
     const R: f64 = 2.0;
 
-    /// The seeds of a blend that folds, which it does not use.
-    const SEEDS: [Vec2; 2] = [Vec2::ZERO, Vec2::ZERO];
+    /// The start of a blend that folds, which it does not use.
+    const SEEDS: BlendStart = BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]);
 
     fn plane(origin: Vec3, normal: Vec3) -> Surface {
         Surface::Plane(Plane::new(
@@ -1492,7 +1491,7 @@ mod tests {
             0.0,
             1.0,
             false,
-            [Vec2::ZERO, Vec2::ZERO],
+            BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
         )
         .expect("builds");
         assert!(result.symmetry.is_none() && matches!(result.surface, Surface::Blend(_)));
@@ -1520,7 +1519,7 @@ mod tests {
                 0.0,
                 1.0,
                 on_supports,
-                [Vec2::ZERO, Vec2::ZERO],
+                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
             )
             .expect("builds")
         };
