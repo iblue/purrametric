@@ -1,0 +1,12 @@
+description = "A cube of 20 with a fillet of 4 on a vertical edge, and a hole of radius 6, 10 deep, from the face beside the fillet whose rim crosses the tangent line of the fillet on that face (its centre 1 before the edge of the face, 3 beyond the tangent line) and reaches beyond the cube: the hole cuts the face, the neighbour face of the fillet and the fillet across, which it splits in two. Integrating the part of the circle under the filleted section over the depth, the hole removes 644.0576 from 8000 - 20 (16 - 4 pi) = 7931.3274: volume 7287.2698."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 7287.269803026586
+area = 2462.3193370863264
+centroid = [9.495302499462953, 9.308803984440615, 10.0]

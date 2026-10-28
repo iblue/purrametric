@@ -924,7 +924,18 @@ impl<'s> Search<'s> {
         Ok((raw(&zoned, t0, t1, false, limits), singular))
     }
 
-    /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends.
+    /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
+    /// curve reaches only as far as its pieces: where those of a chunk cannot be built (the corrector finds no exact
+    /// point between two of its nodes, e.g. on the rim of a surface that is not continued beyond it), the curve ends
+    /// at the first node of that chunk, where its domain ends as at a singular point, and so does the walk
+    /// ([`Search::cut`]).
+    ///
+    /// Decision: the walk follows the domain of the curve, not the guide alone. The ends of the branch are parameters
+    /// of the curve, which the caller evaluates and projects onto; an end beyond the pieces was a parameter the curve
+    /// does not have. The domain is asked only where the walk stops short of a loop, up to the chunk it stops in,
+    /// whose pieces the branch needs anyway; a closed branch is built anew as such, and the pieces of its open guide
+    /// would be built in vain. Rejected: building the pieces of such a chunk from its nodes without the exact points
+    /// between them, which would leave the deviation of the curve from the intersection unmeasured there.
     fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Result<Stop, IntersectionError> {
         let whole = Curve::Intersection(Arc::clone(curve));
         for k in 0.. {
@@ -932,28 +943,73 @@ impl<'s> Search<'s> {
                 .guide_chunk(direction, k)
                 .expect("a chunk follows every chunk that does not end the branch");
             for w in chunk.nodes().windows(2) {
-                if let Some(stop) = self.exit(&whole, &w[0], &w[1])? {
-                    return Ok(stop);
+                if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {
+                    if let Some(cut) = self.cut(curve, direction, k) {
+                        return Ok(cut);
+                    }
+                    let (lo, hi) = if w[0].t <= w[1].t {
+                        (w[0].t, w[1].t)
+                    } else {
+                        (w[1].t, w[0].t)
+                    };
+                    let (t, _) = project(&whole, q.position, lo, hi);
+                    let i = if side == Side::A { 0 } else { 1 };
+                    return Ok(Stop::Boundary(t, self.limits[i][index]));
                 }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             match chunk.limit() {
                 None => {}
                 Some(DomainLimit::Loop) => return Ok(Stop::Loop),
-                Some(DomainLimit::Singular) => return Ok(Stop::Singular(last.t, last.position)),
-                Some(limit) => return Ok(Stop::Boundary(last.t, Some(limit))),
+                Some(limit) => {
+                    if let Some(cut) = self.cut(curve, direction, k) {
+                        return Ok(cut);
+                    }
+                    return Ok(match limit {
+                        DomainLimit::Singular => Stop::Singular(last.t, last.position),
+                        _ => Stop::Boundary(last.t, Some(limit)),
+                    });
+                }
             }
         }
         unreachable!("the loop over the chunks returns")
     }
 
+    /// Where `curve` ends in `direction` before the end of chunk `k` of its guide: at the first node of the first
+    /// chunk up to `k` whose pieces cannot be built, where its domain ends ([`CurveEval::domain`]), as a singular end
+    /// of the walk. Empty where the curve reaches the end of chunk `k`.
+    ///
+    /// # Cost
+    /// The pieces of the chunks up to `k`, built if they are not yet.
+    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize) -> Option<Stop> {
+        let chunk = |j: usize| {
+            curve
+                .guide_chunk(direction, j)
+                .expect("the chunks up to the one the walk reads exist")
+        };
+        let end = {
+            let c = chunk(k);
+            c.nodes()[c.nodes().len() - 1].t
+        };
+        let reach = Curve::Intersection(Arc::clone(curve)).domain(end.min(0.0), end.max(0.0));
+        let (t, limit) = match direction {
+            Direction::Ahead => (reach.t1, reach.end),
+            Direction::Behind => (reach.t0, reach.start),
+        };
+        limit?;
+        (0..=k).map(chunk).find_map(|c| {
+            let first = c.nodes()[0];
+            (first.t == t).then_some(Stop::Singular(t, first.position))
+        })
+    }
+
     /// Where the branch leaves the parameter ranges between two nodes of its guide, if it does: the first bound the
-    /// straight way between them crosses, the point there by the corrector with the bound as condition, and its
-    /// parameter on the curve by projection.
+    /// straight way between them crosses and the point there by the corrector with the bound as condition, with the
+    /// side and the index of the bound (as in `limits`).
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the corrector finds no point on the bound.
-    fn exit(&self, curve: &Curve, from: &GuideNode, to: &GuideNode) -> Result<Option<Stop>, IntersectionError> {
+    fn exit(&self, from: &GuideNode, to: &GuideNode) -> Result<Option<(GuidePoint, Side, usize)>, IntersectionError> {
         let mut first: Option<(f64, Side, ParameterAxis, f64, usize)> = None;
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let uv = self.uv(side);
@@ -990,10 +1046,7 @@ impl<'s> Search<'s> {
             .pair
             .correct_with(start, Condition::Parameter { side, axis, value })
             .map_err(|_| IntersectionError::NotConverged(start.position))?;
-        let (lo, hi) = if from.t <= to.t { (from.t, to.t) } else { (to.t, from.t) };
-        let (t, _) = project(curve, q.position, lo, hi);
-        let i = if side == Side::A { 0 } else { 1 };
-        Ok(Some(Stop::Boundary(t, self.limits[i][index])))
+        Ok(Some((q, side, index)))
     }
 
     /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the failure.
@@ -1464,7 +1517,9 @@ fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
 }
 
 /// The branch of the curve over [t0, t1] with both sides as its curves in the parameter planes; its deviation that of
-/// its pieces, at least the linear resolution like that of a closed form.
+/// its pieces, at least the linear resolution like that of a closed form. A branch of no length (the guide takes no
+/// step from its seed, which the caller drops or takes for a singular point) has no pieces to measure, possibly none
+/// at all where the corrector finds no exact point next to the seed either way: the linear resolution.
 fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [Option<DomainLimit>; 2]) -> Raw {
     Raw {
         curve: Curve::Intersection(Arc::clone(curve)),
@@ -1476,7 +1531,11 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         contact: Contact::Transversal,
         limits,
         ends: [None, None],
-        deviation: curve.deviation(t0, t1).max(LINEAR_RESOLUTION),
+        deviation: if t0 < t1 {
+            curve.deviation(t0, t1).max(LINEAR_RESOLUTION)
+        } else {
+            LINEAR_RESOLUTION
+        },
     }
 }
 
@@ -1789,6 +1848,58 @@ mod tests {
         };
         let x = traced(&plane, &Surface::Cone(cone), &region, &Hints::default(), TOL).expect("no singular point");
         assert!(x.branches.is_empty(), "{:?}", x.branches.len());
+    }
+
+    /// A ruled NURBS surface between an arc of a cubic in the plane y = −3 (v = 0) and the same arc in y = 0 (v = 1),
+    /// linear in v, as files write the side of an extruded spline.
+    fn ruled() -> Surface {
+        let knots = |degree: usize, inner: &[f64]| {
+            let mut k = vec![0.0; degree + 1];
+            k.extend_from_slice(inner);
+            k.extend(std::iter::repeat_n(1.0, degree + 1));
+            Arc::new(pm_geometry::KnotVector::new(degree, k, false).expect("valid knots"))
+        };
+        let arc = [
+            Vec3::new(10.0, 0.0, -5.0),
+            Vec3::new(12.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 6.0),
+            Vec3::new(4.0, 0.0, 9.0),
+            Vec3::new(-2.0, 0.0, 8.0),
+        ];
+        let mut points = Vec::new();
+        for p in arc {
+            for y in [-3.0, 0.0] {
+                points.push(p + Vec3::new(0.0, y, 0.0));
+            }
+        }
+        let weights = vec![1.0; points.len()];
+        let nurbs = pm_geometry::NurbsSurface::new(knots(3, &[0.5]), knots(1, &[]), points, weights)
+            .expect("a regular surface");
+        Surface::Nurbs(Arc::new(nurbs))
+    }
+
+    #[test]
+    fn a_plane_through_the_rim_of_a_ruled_nurbs_surface_meets_it_along_the_rim() {
+        // The plane y = −3 holds the rim v = 0 of the ruled surface, which it cuts across: every branch runs along the
+        // rim, on both surfaces, and the walk along it ends where the curve ends.
+        let side = ruled();
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, -3.0, 0.0), Vec3::Y)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-30.0, -30.0), Vec2::new(30.0, 30.0)),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
+            space: Box3::new(Vec3::new(-20.0, -5.0, -20.0), Vec3::new(20.0, 2.0, 20.0)),
+        };
+        let x = plane
+            .intersect(&side, &region, &Hints::default(), TOL)
+            .expect("the rim is traced");
+        assert!(!x.branches.is_empty());
+        on_both(&plane, &side, &x);
+        for b in &x.branches {
+            for k in 0..=8 {
+                let t = b.t0 + (b.t1 - b.t0) * k as f64 / 8.0;
+                assert!(b.pcurve_b.eval(t).y.abs() <= TOL, "on the rim at {t}: {b:?}");
+            }
+        }
     }
 
     #[test]

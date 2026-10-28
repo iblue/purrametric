@@ -64,14 +64,14 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 18510,
+        "CurveEvaluations": 17698,
         "LeafCopies": 2,
-        "NewtonSolves": 3124,
-        "NewtonSteps": 3390,
-        "NotConverged": 18,
-        "Projections": 12749,
-        "RootSteps": 7226,
-        "SurfaceEvaluations": 37130
+        "NewtonSolves": 3120,
+        "NewtonSteps": 3382,
+        "NotConverged": 16,
+        "Projections": 12073,
+        "RootSteps": 6585,
+        "SurfaceEvaluations": 36296
       }
     }
   ]

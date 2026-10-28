@@ -82,8 +82,14 @@ impl Newton {
     /// Seeks x with f(x) = 0. `f` returns the value and the Jacobian (`jacobian[i][j]` = ∂fᵢ/∂xⱼ).
     ///
     /// A step that leaves the box [`lower`, `upper`] is shortened to its boundary, keeping its direction (e.g. the
-    /// parameter range of a surface). A step that does not make the largest |fᵢ| smaller is shrunk by [`GN_SHRINK`],
-    /// at most [`GN_MAX_SHRINKS`] times. Done as soon as the largest |fᵢ| is below `target`.
+    /// parameter range of a surface); an unknown that lies on a bound already and would leave the box across it stays
+    /// there, and the step goes on in the others. A step that does not make the largest |fᵢ| smaller is shrunk by
+    /// [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Done as soon as the largest |fᵢ| is below `target`.
+    ///
+    /// Decision: an unknown on its bound is held, not the whole step shortened to nothing. Where the solution lies on
+    /// the bound (a point of an intersection on the rim of a surface that is not continued beyond it), the step from
+    /// an iterate there points across it by a rounding, and shortened in its direction it would not move at all:
+    /// Newton stopped without converging although the other unknowns had their way to go.
     ///
     /// # Preconditions
     /// 1 ≤ N ≤ [`SMALL_SYSTEM`]; `lower` ≤ `start` ≤ `upper` componentwise; `target` > 0.
@@ -125,7 +131,9 @@ impl Newton {
             let mut fraction: f64 = 1.0;
             for i in 0..N {
                 let end = x[i] + step[i];
-                if end > upper[i] {
+                if (x[i] == upper[i] && end > upper[i]) || (x[i] == lower[i] && end < lower[i]) {
+                    step[i] = 0.0;
+                } else if end > upper[i] {
                     fraction = fraction.min((upper[i] - x[i]) / step[i]);
                 } else if end < lower[i] {
                     fraction = fraction.min((lower[i] - x[i]) / step[i]);
@@ -512,6 +520,29 @@ mod tests {
         assert_eq!(result, Err(SolveError::NotConverged));
         assert!(seen.iter().all(|&x| (0.0..=2.0).contains(&x)));
         assert!(seen.contains(&2.0));
+    }
+
+    #[test]
+    fn newton_holds_an_unknown_on_its_bound_and_steps_on_in_the_others() {
+        // The root lies a rounding beyond the bound y ≥ 0, from a start on the bound: the step across it would be
+        // shortened to nothing; held there, x goes its way, and the residual at the bound is within the target.
+        let result = Newton::solve(
+            |x: &[f64; 2]| ([x[0] - 1.0, x[1] + 1e-14], [[1.0, 0.0], [0.0, 1.0]]),
+            [0.0, 0.0],
+            [-2.0, 0.0],
+            [2.0, 2.0],
+            1e-12,
+        );
+        assert_eq!(result, Ok([1.0, 0.0]));
+        // Pointing inside from the bound, the unknown leaves it as before.
+        let inside = Newton::solve(
+            |x: &[f64; 2]| ([x[0] - 1.0, x[1] - 0.5], [[1.0, 0.0], [0.0, 1.0]]),
+            [0.0, 0.0],
+            [-2.0, 0.0],
+            [2.0, 2.0],
+            1e-12,
+        );
+        assert_eq!(inside, Ok([1.0, 0.5]));
     }
 
     #[test]
