@@ -1040,7 +1040,8 @@ impl BlendSurface {
 
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and quarter of the
     /// circle in v, a rational patch of degree (3, 2) whose control net bounds it (see the module of the geometry: a
-    /// circular arc of angle θ ≤ π/2 is the rational quadratic with the weights 1, cos(θ/2), 1).
+    /// circular arc of angle θ ≤ π/2 is the rational quadratic with the weights 1, cos(θ/2), 1). A region without width
+    /// in u (a cross curve) has the patches of its cross section, of no width in u.
     fn patches(&self, region: Box2) -> Vec<Patch> {
         let (us, _) = self.spans(region);
         let v0 = region.min.y;
@@ -1049,13 +1050,13 @@ impl BlendSurface {
         let mut out = Vec::new();
         for w in us.windows(2) {
             let (a, b) = (w[0], w[1]);
-            if b <= a {
+            if b < a {
                 continue;
             }
             let (chunk, reduced) = self.chunk_at((a + b) / 2.0);
             let shift = (a + b) / 2.0 - reduced;
             let (ra, rb) = ((a - shift).max(chunk.lo), (b - shift).min(chunk.hi));
-            if rb <= ra {
+            if rb < ra {
                 continue;
             }
             let spline = &chunk.spline;
@@ -1375,6 +1376,42 @@ mod tests {
         };
         check_tangent_to_supports(b, &[0.0, 2.5, 5.0]);
         assert_eq!(b.periods(), (None, Some(TAU)));
+    }
+
+    #[test]
+    fn the_box_of_a_cross_curve_holds_its_points() {
+        // A region of no width in u, the cross curve at u = 1, bounded like any other region.
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let rim = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+            5.0,
+        ));
+        let b = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(1.0)),
+            rim.clone(),
+            0.0,
+            2.0,
+            seeds(&mantle, &top, &rim, 0.0),
+        )
+        .expect("a cross section everywhere");
+        let region = Box2::new(Vec2::new(1.0, -1.5), Vec2::new(1.0, 0.0));
+        let bounds = b.bounding_box(region);
+        assert!(!bounds.is_empty(), "the box of a cross curve");
+        for k in 0..=10 {
+            let p = b.eval(1.0, -1.5 * f64::from(k) / 10.0);
+            assert!(bounds.distance_to(p) < SECTION_MATCH, "{p:?} in {bounds:?}");
+        }
+        assert!(
+            bounds.diagonal()
+                < b.bounding_box(Box2::new(Vec2::new(0.5, -1.5), Vec2::new(1.5, 0.0)))
+                    .diagonal()
+        );
     }
 
     #[test]
