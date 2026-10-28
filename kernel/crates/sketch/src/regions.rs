@@ -28,7 +28,9 @@
 //!
 //! **Cost** for n entities, k intersection points and e edges: O(n log n) for the candidates, one intersection per
 //! candidate pair (closed forms for lines and circles, about 1 µs), O(e log e) for the order at the nodes, O(e) for
-//! the tracing, per negative cycle a ray per candidate. A sketch of 50 entities takes well under 1 ms. The lists of
+//! the tracing, per negative cycle a query of a tree over the boxes of the positive cycles and a ray per candidate
+//! whose box meets its own (a candidate that contains it has its points in its box). A sketch of 50 entities takes
+//! well under 1 ms. The lists of
 //! curves, points, edges and cycles are allocated per call; regions are computed after a solve, not while dragging.
 //!
 //! Rejected: a ray with parity per region instead of tracing (it says whether a point lies in an area, not which
@@ -44,7 +46,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Polygon, Triangulation};
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
-use pm_numerics::{Box3, DisjointSets, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::error::SketchError;
 use crate::graph::Arrangement;
@@ -191,9 +193,14 @@ impl Sketch {
         let arrangement = self.arrangement()?;
         let cycles = cycles(&arrangement)?;
         let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+        // Only a positive cycle whose box meets the box of a negative one can contain it: a tree over the boxes of
+        // the positive cycles finds those, so that a sketch of thousands of holes does not test every pair.
+        let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].area > 0.0).collect();
+        let tree = BoxTree::new(positives.iter().map(|&c| cycles[c].bounding_box).collect());
         for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| c.area <= 0.0) {
             let mut container: Option<usize> = None;
-            for (p, positive) in cycles.iter().enumerate().filter(|(_, c)| c.area > 0.0) {
+            for p in tree.query(&negative.bounding_box).into_iter().map(|i| positives[i]) {
+                let positive = &cycles[p];
                 if positive.component == negative.component || !contains(positive, negative) {
                     continue;
                 }

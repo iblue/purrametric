@@ -72,15 +72,15 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 76602,
+        "CurveEvaluations": 75690,
         "LeafCopies": 12,
-        "NewtonSolves": 5555,
-        "NewtonSteps": 7323,
-        "NotConverged": 185,
-        "Projections": 47025,
-        "QuadratureIntervals": 4526,
-        "RootSteps": 30370,
-        "SurfaceEvaluations": 89579
+        "NewtonSolves": 5535,
+        "NewtonSteps": 7301,
+        "NotConverged": 183,
+        "Projections": 46888,
+        "QuadratureIntervals": 1918,
+        "RootSteps": 30261,
+        "SurfaceEvaluations": 88791
       }
     }
   ]

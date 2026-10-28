@@ -276,7 +276,8 @@ pub enum LibraryOutcome {
     },
     /// Built, valid and within the tolerances of the reference.
     Correct,
-    /// A feature took longer than [`FEATURE_TIMEOUT_SECONDS`].
+    /// A stage of the part (a feature, or the comparison with the reference) took longer than
+    /// [`FEATURE_TIMEOUT_SECONDS`].
     Timeout,
     /// The process ended without a result, or the build panicked outside the boundary of a feature.
     Crash {
@@ -316,29 +317,31 @@ pub struct LibraryResult {
     pub time: f64,
 }
 
-/// The number of operations of a program: the calls that take the context first. The budget of time of a part is
-/// this many times [`FEATURE_TIMEOUT_SECONDS`].
-pub fn operations(program: &str) -> usize {
-    crate::featurescript::read_program(program)
-        .map(|calls| {
-            calls
-                .iter()
-                .filter(|c| matches!(c.args.first(), Some(crate::featurescript::Expr::Name(n)) if n == "context"))
-                .count()
-        })
-        .unwrap_or(0)
+/// A stage of building a part of the library, reported when it begins: for a timeout per stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildStage {
+    /// The feature with this index in the part: its queries, its sketch and its regeneration.
+    Feature(usize),
+    /// The check of the part and its comparison with the reference, which is read and measured.
+    Comparison,
 }
 
 /// Builds the part `id` from `program`, checks it and compares it with the STEP `reference`; the reproduction files
 /// of bugs go to the directory `bugs`. Panics outside the boundary of a feature (in the translator, the reading of
-/// the reference or the measuring) are caught and become the outcome.
+/// the reference or the measuring) are caught and become the outcome. `started` gets every stage when it begins.
 ///
 /// # Cost
 /// The translation with one regeneration per feature, the full check and the mass properties of every body of the
 /// part and of the reference.
-pub fn build(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryResult {
+pub fn build(
+    id: &str,
+    program: &str,
+    reference: &[u8],
+    bugs: &Path,
+    started: &mut dyn FnMut(BuildStage),
+) -> LibraryResult {
     let start = Instant::now();
-    let outcome = match catch_unwind(AssertUnwindSafe(|| outcome(id, program, reference, bugs))) {
+    let outcome = match catch_unwind(AssertUnwindSafe(|| outcome(id, program, reference, bugs, started))) {
         Ok(outcome) => outcome,
         Err(panic) => LibraryOutcome::Crash {
             reason: format!("panic: {}", panic_text(panic.as_ref())),
@@ -369,9 +372,15 @@ pub fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOutcome {
+fn outcome(
+    id: &str,
+    program: &str,
+    reference: &[u8],
+    bugs: &Path,
+    started: &mut dyn FnMut(BuildStage),
+) -> LibraryOutcome {
     let sink = Arc::new(BugFiles::new(bugs.to_path_buf(), id.to_string()));
-    let translation = match FeatureScriptTranslator.translate(program, sink) {
+    let translation = match FeatureScriptTranslator.translate(program, sink, &mut |f| started(BuildStage::Feature(f))) {
         Ok(translation) => translation,
         Err(TranslationError::Unsupported(reason)) => return LibraryOutcome::Unsupported { reason },
         Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
@@ -381,6 +390,7 @@ fn outcome(id: &str, program: &str, reference: &[u8], bugs: &Path) -> LibraryOut
     if let Err(failure) = &translation.result {
         return failed(failure);
     }
+    started(BuildStage::Comparison);
     let state = translation.part.current();
     let mut ours = Vec::new();
     for &b in state.bodies() {
@@ -767,7 +777,8 @@ mod tests {
     #[test]
     fn a_part_is_correct_built_or_failed_by_how_it_compares_with_its_reference() {
         let bugs = directory("build");
-        let outcome = |program: &str, reference: &[u8]| build("00010001", program, reference, &bugs).outcome;
+        let outcome =
+            |program: &str, reference: &[u8]| build("00010001", program, reference, &bugs, &mut |_| {}).outcome;
         assert_eq!(outcome(&block(5.0, ""), BOX), LibraryOutcome::Correct);
         assert!(
             matches!(outcome(&block(6.0, ""), BOX), LibraryOutcome::Built { reason } if reason.starts_with("volume")),
@@ -796,9 +807,22 @@ mod tests {
                 reason: "no feature F7".to_string()
             }
         );
-        let result = build("00010001", &block(5.0, ""), BOX, &bugs);
+        let mut stages = Vec::new();
+        let result = build("00010001", &block(5.0, ""), BOX, &bugs, &mut |stage| stages.push(stage));
         assert_eq!(result.id, "00010001");
         assert!(result.time >= 0.0);
+        assert_eq!(
+            stages,
+            [BuildStage::Feature(0), BuildStage::Feature(1), BuildStage::Comparison],
+            "the sketch, the extrude, the comparison"
+        );
+        let mut stages = Vec::new();
+        build("00010001", &block(0.0, ""), BOX, &bugs, &mut |stage| stages.push(stage));
+        assert_eq!(
+            stages,
+            [BuildStage::Feature(0), BuildStage::Feature(1)],
+            "no comparison after a failed feature"
+        );
         let _ = fs::remove_dir_all(&bugs);
     }
 
@@ -1003,14 +1027,6 @@ mod tests {
     fn chunks_are_the_first_four_digits() {
         assert_eq!(chunk("00850215"), "0085");
         assert_eq!(chunk("12"), "12");
-    }
-
-    #[test]
-    fn the_operations_of_a_program_are_its_calls_with_the_context() {
-        let program = "precondition{}\n{\n var sketch = newSketch(context, id + \"F0\", {});\n skSolve(sketch);\n \
-                       extrude(context, id + \"F1\", {});\n fillet(context, id + \"F2\", {});\n}";
-        assert_eq!(operations(program), 3);
-        assert_eq!(operations("no program"), 0);
     }
 
     #[test]

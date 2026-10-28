@@ -286,6 +286,83 @@ fn several_tools_one_after_the_other() {
     assert_eq!(shell.genus(), Ok(2));
 }
 
+/// The shape of the bodies of a result: per body (sorted) its number of faces, edges and vertices and its volume.
+fn shape(world: &World, bodies: &[BodyId]) -> Vec<(usize, usize, usize, f64)> {
+    let mut shapes: Vec<(usize, usize, usize, f64)> = bodies
+        .iter()
+        .map(|&b| {
+            let body = world.body(b);
+            let volume = body.mass_properties(VOLUME_TARGET * 1000.0).expect("converges").volume;
+            (
+                body.faces().count(),
+                body.edges().count(),
+                body.vertices().count(),
+                volume,
+            )
+        })
+        .collect();
+    shapes.sort_by(|a, b| a.partial_cmp(b).expect("finite volumes"));
+    shapes
+}
+
+#[test]
+fn tools_apart_taken_together_give_what_they_give_one_after_the_other() {
+    // The special case (tools whose boxes lie apart, taken in one batch) against the general one (one boolean per
+    // tool): two holes, a block beside the cube that misses it, a cavity, and for the union two bosses and a block
+    // apart.
+    let subtract = |world: &mut World| {
+        let target = cube(world);
+        let tools = [
+            column(world, 2, 3.0, 3.0, 1.0, -1.0, 12.0),
+            column(world, 3, 7.0, 7.0, 1.0, -1.0, 12.0),
+            block(world, 4, Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 10.0, 10.0)),
+            block(world, 5, Vec3::new(4.5, 0.5, 4.0), Vec3::new(5.5, 1.5, 6.0)),
+        ];
+        (target, tools)
+    };
+    let unite = |world: &mut World| {
+        let target = cube(world);
+        let tools = [
+            column(world, 2, 3.0, 3.0, 1.0, 9.0, 3.0),
+            column(world, 3, 7.0, 7.0, 1.0, 9.0, 3.0),
+            block(world, 4, Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 10.0, 10.0)),
+        ];
+        (target, tools.to_vec())
+    };
+    let hole = 2.0 * PI * 10.0;
+    let mut together = World::new();
+    let (target, tools) = subtract(&mut together);
+    let r = run(&mut together, target, &tools, BoolOp::Subtract, &[1000.0 - hole - 2.0]);
+    assert_eq!(r.overlaps, vec![true, true, false, true]);
+    let mut apart = World::new();
+    let (target, tools) = subtract(&mut apart);
+    let mut overlaps = Vec::new();
+    for tool in tools {
+        overlaps.extend(
+            apart
+                .boolean(target, &[tool], BoolOp::Subtract)
+                .expect("succeeds")
+                .overlaps,
+        );
+    }
+    assert_eq!(overlaps, r.overlaps);
+    assert_eq!(shape(&together, &r.bodies), shape(&apart, &[target]));
+    let boss = 2.0 * PI * 2.0;
+    let mut together = World::new();
+    let (target, tools) = unite(&mut together);
+    let r = run(&mut together, target, &tools, BoolOp::Unite, &[1000.0 + boss, 1000.0]);
+    assert_eq!(r.overlaps, vec![true, true, false]);
+    let mut apart = World::new();
+    let (target, tools) = unite(&mut apart);
+    let mut bodies = vec![target];
+    for tool in tools {
+        bodies = apart.boolean(target, &[tool], BoolOp::Unite).expect("succeeds").bodies;
+        bodies.retain(|&b| b != target);
+        bodies.insert(0, target);
+    }
+    assert_eq!(shape(&together, &r.bodies), shape(&apart, &bodies));
+}
+
 #[test]
 fn faces_lying_partly_on_each_other() {
     let mut world = World::new();

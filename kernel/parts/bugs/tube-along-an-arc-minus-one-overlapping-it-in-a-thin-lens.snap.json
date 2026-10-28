@@ -71,10 +71,10 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 3274,
+        "CurveEvaluations": 3258,
         "LeafCopies": 12,
-        "Projections": 1532,
-        "QuadratureIntervals": 64,
+        "Projections": 1515,
+        "QuadratureIntervals": 16,
         "SurfaceEvaluations": 867
       }
     }

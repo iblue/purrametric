@@ -17,14 +17,15 @@
 //! without one by the side of the sheet at its inner point. A region of the target that is inside at one seam and
 //! outside at another reaches around the rim of the sheet: the sheet does not divide the target.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex};
+use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex, LaneIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, Box3, BoxTree, DisjointSets, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
@@ -48,10 +49,15 @@ pub(crate) enum Class {
 pub(crate) struct Classes {
     /// The side (0 the target, 1 the tool) and the class of every face.
     pub(crate) of_face: BTreeMap<FaceId, (usize, Class)>,
-    /// Whether the tool shares volume with the target: a region of the tool inside, a region of the target inside
-    /// the tool, or a region lying on the other with the same orientation. For two solids that is complete: sharing
-    /// volume, a piece of the boundary of one lies in the other, or both boundaries coincide there.
-    pub(crate) overlap: bool,
+}
+
+impl Class {
+    /// True if a piece with this class shows that the operands share volume: a piece of one inside the other, or
+    /// lying on it with the same orientation. For two solids that is complete: sharing volume, a piece of the
+    /// boundary of one lies in the other, or both boundaries coincide there.
+    pub(crate) fn shares_volume(self) -> bool {
+        matches!(self, Class::Inside | Class::On(Orientation::Same))
+    }
 }
 
 /// Phase 6, see the module.
@@ -71,7 +77,6 @@ pub(crate) fn classify(
     }
     let on = coincident_pieces(world, table, stamped);
     let mut of_face = BTreeMap::new();
-    let mut overlap = false;
     for side in 0..2 {
         let faces: Vec<FaceId> = stamped
             .root
@@ -106,48 +111,83 @@ pub(crate) fn classify(
             }
             continue;
         }
-        let others = other_indices(world, ops, side);
-        let sheet = ops.sheets[1 - side].then(|| ops.bodies[ops.bodies.len() - 1]);
+        let others = OnceCell::new();
+        let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
         for region in regions.values() {
             let class = match region_class(world, region, &counterparts, &on) {
                 Ok(Some(class)) => class,
-                Ok(None) => by_point(world, region, &others),
+                Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))),
                 Err(contradiction) => match sheet {
                     Some(tool) => return Err(BooleanError::NotDividing(tool)),
                     None => inconsistent(face_names(world, region.iter().copied()), contradiction),
                 },
             };
-            overlap |= matches!(class, Class::Inside | Class::On(Orientation::Same));
             for &f in region {
                 of_face.insert(f, (side, class));
             }
         }
     }
-    Ok(Classes { of_face, overlap })
+    Ok(Classes { of_face })
 }
 
 /// The pieces of faces lying on each other, with their orientation: a piece of one face of a coincident pair whose
 /// inner point lies inside a piece of the other face, within the tolerance of its surface.
+///
+/// The pieces of every face with a tree over their boxes, and of every piece its inner point, the largest tolerance
+/// of its edges and the index over its lanes are found once, not once per pair: a plate whose face lies on the caps
+/// of a thousand tools taken together has a thousand pairs with that face and a thousand pieces, and its piece with a
+/// thousand holes is expensive to find a point in and to classify in without an index. A piece is tried against a
+/// piece of the other face only if their boxes, the other's grown by its tolerance, meet (found in the tree), because
+/// a point within the tolerance of the other's surface over its range lies in that box; the answers are those
+/// without the test.
+///
+/// # Cost
+/// O(pieces · log) to group them and build the trees; per pair and piece of the pair a query of a tree, and a
+/// projection and a classification with the index per two pieces whose boxes meet; an inner point per piece that is
+/// tried, an index per piece classified in.
 fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMap<FaceId, Orientation> {
     let mut on = BTreeMap::new();
+    if table.coincident.is_empty() {
+        return on;
+    }
+    let mut pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
+    for (&piece, &root) in &stamped.root {
+        pieces.entry(root).or_default().push(piece);
+    }
+    let mut trees: BTreeMap<FaceId, BoxTree> = BTreeMap::new();
+    let mut boxes: BTreeMap<FaceId, Box3> = BTreeMap::new();
+    let mut points: BTreeMap<FaceId, Vec3> = BTreeMap::new();
+    let mut tolerances: BTreeMap<FaceId, f64> = BTreeMap::new();
+    let mut indices: BTreeMap<FaceId, LaneIndex> = BTreeMap::new();
     for pair in &table.coincident {
-        let pieces = |root: FaceId| -> Vec<FaceId> {
-            stamped
-                .root
-                .iter()
-                .filter(|&(_, r)| *r == root)
-                .map(|(&f, _)| f)
-                .collect()
-        };
-        let both = [pieces(pair.faces[0]), pieces(pair.faces[1])];
+        let both = [&pieces[&pair.faces[0]], &pieces[&pair.faces[1]]];
         for side in 0..2 {
-            for &p in &both[side] {
-                let face = world.face(p);
-                let x = face.point(face.inner_point());
-                let lies_on = both[1 - side].iter().any(|&q| {
+            let mut reaches = Vec::with_capacity(both[1 - side].len());
+            for &q in both[1 - side] {
+                let other = world.face(q);
+                let tol = *tolerances.entry(q).or_insert_with(|| other.largest_edge_tolerance());
+                let reach = boxes.entry(q).or_insert_with(|| other.space_box()).expanded(tol);
+                reaches.push((q, tol, reach));
+            }
+            let tree = trees
+                .entry(pair.faces[side])
+                .or_insert_with(|| BoxTree::new(both[side].iter().map(|&p| world.face(p).space_box()).collect()));
+            let mut candidates: Vec<usize> = reaches.iter().flat_map(|(_, _, reach)| tree.query(reach)).collect();
+            candidates.sort_unstable();
+            candidates.dedup();
+            for p in candidates.into_iter().map(|i| both[side][i]) {
+                let lies_on = reaches.iter().any(|&(q, tol, reach)| {
+                    let x = *points.entry(p).or_insert_with(|| {
+                        let face = world.face(p);
+                        face.point(face.inner_point())
+                    });
+                    if !reach.contains(x) {
+                        return false;
+                    }
                     let other = world.face(q);
-                    let (uv, distance) = other.surface().project(x, other.uv_box());
-                    distance <= other.largest_edge_tolerance() && other.classify(uv) == Containment::Inside
+                    let index = indices.entry(q).or_insert_with(|| LaneIndex::new(other));
+                    let (uv, distance) = other.surface().project(x, index.face_range());
+                    distance <= tol && other.classify_with(uv, index) == Containment::Inside
                 });
                 if lies_on {
                     on.insert(p, pair.orientation);
@@ -251,15 +291,19 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     }
 }
 
-/// The bodies of the other operand with an index over their faces, built once for all regions of a side.
+/// The bodies of the other operand with an index over their faces, built once for all regions of a side when the
+/// first region needs them: most regions are decided at their seams, and the faces of the bodies are found in one
+/// pass over the world, not one per body (a batch of a thousand tools).
+///
+/// # Cost
+/// O(faces of the world · log) to find the faces, an index per body.
 fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology::BodyId, FaceIndex)> {
-    let n = ops.bodies.len();
-    let bodies: Vec<pm_topology::BodyId> = if side == 0 {
-        vec![ops.bodies[n - 1]]
-    } else {
-        ops.bodies[..n - 1].to_vec()
-    };
-    bodies.into_iter().map(|b| (b, FaceIndex::new(world.body(b)))).collect()
+    let bodies = if side == 0 { ops.tools() } else { ops.targets() };
+    bodies
+        .iter()
+        .zip(world.faces_of_bodies(bodies))
+        .map(|(&b, faces)| (b, FaceIndex::of_faces(world, faces)))
+        .collect()
 }
 
 /// The class of a region without a deciding seam: the point in body of the other operand at the inner point of its

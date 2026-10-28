@@ -41,14 +41,20 @@ mod regions;
 mod stamp;
 mod table;
 
+use regions::Classes;
+use stamp::Stamped;
+
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Box3, BoxTree, MAX_LOCAL_TOL, Vec3};
+use pm_oriented_geometry::faces_space_box;
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
 
@@ -120,15 +126,18 @@ pub enum BooleanError {
     NotDividing(BodyId),
 }
 
-/// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and one
-/// tool, with their objects.
+/// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and the
+/// tools of a batch ([`batches`]), with their objects. The tools of a batch form one side, the tool side; a batch of
+/// several tools has no sheet.
 ///
-/// Invariant: `faces`, `edges` and `vertices` are sorted per side (0 the target, 1 the tool); `origin` names for every
-/// face the index of its body in `bodies` (the bodies of the target, then the tool). Established by
-/// [`Operands::new`].
+/// Invariant: `faces`, `edges` and `vertices` are sorted per side (0 the target, 1 the tools); `bodies` holds the
+/// `targets` bodies of the target, then the tools; `origin` names for every face the index of its body in `bodies`.
+/// Established by [`Operands::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
     pub(crate) bodies: Vec<BodyId>,
+    /// The number of bodies of the target at the front of `bodies`.
+    pub(crate) targets: usize,
     /// Per side whether its bodies are sheets.
     pub(crate) sheets: [bool; 2],
     pub(crate) faces: [Vec<FaceId>; 2],
@@ -138,16 +147,19 @@ pub(crate) struct Operands {
 }
 
 impl Operands {
-    /// The operands `target` (one or more bodies) and `tool`.
-    fn new(world: &World, target: &[BodyId], tool: BodyId) -> Operands {
-        let bodies: Vec<BodyId> = target.iter().copied().chain([tool]).collect();
+    /// The operands `target` (one or more bodies) and `tools`.
+    ///
+    /// # Preconditions
+    /// `tools` is not empty; several tools are solids.
+    fn new(world: &World, target: &[BodyId], tools: &[BodyId]) -> Operands {
+        let bodies: Vec<BodyId> = target.iter().chain(tools).copied().collect();
         let mut origin = BTreeMap::new();
         let mut faces: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
-        for (i, &b) in bodies.iter().enumerate() {
-            let side = usize::from(i + 1 == bodies.len());
-            for f in world.body(b).faces() {
-                origin.insert(f.id(), i);
-                faces[side].push(f.id());
+        for (i, of_body) in world.faces_of_bodies(&bodies).into_iter().enumerate() {
+            let side = usize::from(i >= target.len());
+            for f in of_body {
+                origin.insert(f, i);
+                faces[side].push(f);
             }
         }
         let mut edges: [Vec<EdgeId>; 2] = [Vec::new(), Vec::new()];
@@ -161,14 +173,29 @@ impl Operands {
             vertices[side] = v;
         }
         let sheet = |b: BodyId| world.body(b).kind() == BodyKind::Sheet;
+        assert!(
+            tools.len() == 1 || !tools.iter().any(|&t| sheet(t)),
+            "a batch of several tools has no sheet, got {tools:?}"
+        );
         Operands {
-            sheets: [sheet(bodies[0]), sheet(bodies[bodies.len() - 1])],
+            sheets: [sheet(bodies[0]), sheet(tools[0])],
+            targets: target.len(),
             bodies,
             faces,
             edges,
             vertices,
             origin,
         }
+    }
+
+    /// The bodies of the target.
+    pub(crate) fn targets(&self) -> &[BodyId] {
+        &self.bodies[..self.targets]
+    }
+
+    /// The tools.
+    pub(crate) fn tools(&self) -> &[BodyId] {
+        &self.bodies[self.targets..]
     }
 
     /// The side (0 the target, 1 the tool) of a face of the operands, empty for another face.
@@ -206,8 +233,11 @@ pub(crate) fn boolean(
         .map(|&b| (b, world.body(b).kind() == BodyKind::Sheet))
         .collect();
     let sheet = |b: BodyId| sheets[&b];
-    for &body in [target].iter().chain(tools) {
-        if !sheet(body) && world.body(body).shells().any(|s| s.closedness() == Closedness::Open) {
+    // The faces of all operands in one pass over the world, not one per body: a pattern has thousands of tools.
+    let operand_faces = world.faces_of_bodies(&[target].iter().chain(tools).copied().collect::<Vec<BodyId>>());
+    let faces_of = |i: usize| operand_faces[i].iter().map(|&f| world.face(f));
+    for (i, &body) in [target].iter().chain(tools).enumerate() {
+        if !sheet(body) && Closedness::of_faces(faces_of(i)) == Closedness::Open {
             return Err(BooleanError::OpenOperand(body));
         }
     }
@@ -219,15 +249,31 @@ pub(crate) fn boolean(
     let mut bodies = vec![target];
     let mut overlaps = Vec::with_capacity(tools.len());
     let mut edges = BTreeSet::new();
-    for &tool in tools {
+    let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
+    let (batches, boxes) = if batched {
+        let boxes: Vec<Box3> = (0..tools.len())
+            .map(|i| faces_space_box(faces_of(i + 1)).expanded(BATCH_GAP))
+            .collect();
+        (batches(&boxes), boxes)
+    } else {
+        ((0..tools.len()).map(|i| i..i + 1).collect(), Vec::new())
+    };
+    for batch in batches {
+        let tool = tools[batch.start];
         if sheet(tool) && rim_inside(world, &bodies, tool) {
             return Err(BooleanError::NotDividing(tool));
         }
-        let operands = Operands::new(world, &bodies, tool);
+        let operands = Operands::new(world, &bodies, &tools[batch.clone()]);
         let table = table::Table::build(world, &operands)?;
         let stamped = stamp::stamp(world, &operands, &table)?;
         let classes = regions::classify(world, &operands, &table, &stamped)?;
-        overlaps.push(classes.overlap);
+        overlaps.extend(tool_overlaps(
+            world,
+            &operands,
+            &stamped,
+            &classes,
+            boxes.get(batch).unwrap_or_default(),
+        ));
         bodies = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
         edges.extend(stamped.touched(world));
     }
@@ -249,6 +295,78 @@ pub(crate) fn boolean(
         overlaps,
         edges,
     })
+}
+
+/// How far apart, at least, the boxes of the tools of a batch lie: each box is grown by it. The largest local
+/// tolerance on each side, so that no group of points (phase 4), whose tolerance grows up to [`MAX_LOCAL_TOL`], can
+/// reach two tools, and no object of one tool comes within its tolerance of another.
+const BATCH_GAP: f64 = MAX_LOCAL_TOL;
+
+/// The tools in batches processed together, as consecutive ranges of the tools, from the boxes of the tools (each
+/// grown by [`BATCH_GAP`]): a batch ends before the first tool whose box meets the box of a tool in it.
+///
+/// Addition to the documentation, which processes the tools one by one and leaves a common table for all tools to a
+/// measurement: every step of the boolean passes over all objects of the target (its boxes, the index of its faces, the
+/// regrouping of its shells), so a pattern of n holes cost O(n²); 2,000 holes in a plate took 14 s. Tools whose boxes
+/// lie apart do not meet each other, so the groups of phase 4 never span two of them, and for `Unite` and `Subtract`
+/// taking them together gives what taking them one after the other gives: each changes the target only within its box,
+/// where no other tool of the batch reaches. Not for `Intersect` (the intersection with two disjoint tools in turn is
+/// empty, with both at once their union) and not for sheets, whose sides the steps decide one by one; the caller passes
+/// those tools singly.
+///
+/// # Cost
+/// O(n log n) for the box tree of n tools and a query per tool.
+fn batches(boxes: &[Box3]) -> Vec<Range<usize>> {
+    let tree = BoxTree::new(boxes.to_vec());
+    let mut batches = Vec::new();
+    let mut start = 0;
+    for (i, b) in boxes.iter().enumerate() {
+        if tree.query(b).into_iter().any(|j| start <= j && j < i) {
+            batches.push(start..i);
+            start = i;
+        }
+    }
+    if !boxes.is_empty() {
+        batches.push(start..boxes.len());
+    }
+    batches
+}
+
+/// Per tool of the operands whether it shares volume with the target ([`regions::Class::shares_volume`]): a piece of
+/// the tool inside the target or lying on it with the same orientation, or such a piece of the target in the tool. A
+/// piece of the target belongs to the tool whose box (of `boxes`, one per tool, apart from each other) contains a
+/// point of its boundary, because it lies in the material of the tool or on its boundary; with a single tool `boxes`
+/// may be empty.
+///
+/// # Cost
+/// O(faces of the operands · log); per piece of the target that shares volume one point and a pass over the boxes.
+fn tool_overlaps(world: &World, ops: &Operands, stamped: &Stamped, classes: &Classes, boxes: &[Box3]) -> Vec<bool> {
+    let tools = ops.tools().len();
+    let mut overlaps = vec![false; tools];
+    for (&face, &(side, class)) in &classes.of_face {
+        if !class.shares_volume() {
+            continue;
+        }
+        let tool = if tools == 1 {
+            0
+        } else if side == 1 {
+            ops.origin[&stamped.root[&face]] - ops.targets
+        } else {
+            let f = world.face(face);
+            let point = match f.lanes().next() {
+                Some(lane) => lane.edge().middle(),
+                None => f.point(f.inner_point()),
+            };
+            boxes.iter().position(|b| b.contains(point)).unwrap_or_else(|| {
+                inconsistent(
+                    vec![f.name().clone()],
+                    "a piece of the target shares volume with no tool of its batch".to_string(),
+                )
+            })
+        };
+        overlaps[tool] = true;
+    }
+    overlaps
 }
 
 /// True if an edge of the rim of the sheet `tool` (an edge with one lane) lies inside one of the solids `target`, at
@@ -279,4 +397,22 @@ pub(crate) fn face_names(world: &World, faces: impl IntoIterator<Item = FaceId>)
 /// The names of the faces at `edge`, e.g. the objects of a bug about an edge, which may have no name yet.
 pub(crate) fn names_at(world: &World, edge: EdgeId) -> Vec<Name> {
     face_names(world, world.edge(edge).lanes().map(|l| l.face().id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cube(x: f64) -> Box3 {
+        Box3::from_points([Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 1.0)])
+    }
+
+    #[test]
+    fn a_batch_ends_before_the_first_tool_that_meets_one_of_it() {
+        // 0, 1 and 2 apart; 3 meets 1; 4 meets none of 3; 5 meets 4.
+        let boxes = [cube(0.0), cube(2.0), cube(4.0), cube(2.5), cube(6.0), cube(6.5)];
+        assert_eq!(batches(&boxes), [0..3, 3..5, 5..6]);
+        assert_eq!(batches(&boxes[..1]), vec![Range { start: 0, end: 1 }]);
+        assert!(batches(&[]).is_empty());
+    }
 }

@@ -24,8 +24,8 @@ use std::path::PathBuf;
 
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use library::{
-    FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult, MANIFEST_FILE,
-    build, chunk, operations, panic_text, report, repository_library,
+    BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
+    MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, TestRunner};
 pub use test::{

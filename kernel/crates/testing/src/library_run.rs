@@ -1,15 +1,16 @@
 //! The commands of the library: checking the archives, running parts in worker processes and writing the results.
 //!
 //! Every part runs in a worker process, so that a crash or a part that hangs ends only that part: the parent hands
-//! the worker one id at a time on its standard input and reads, on its standard output, first the number of
-//! operations of the part (its budget of time is that many times [`FEATURE_TIMEOUT_SECONDS`], plus one for the
-//! reference) and then the result as one line of JSON. A worker that does not answer in time is killed and the part
-//! counts as `Timeout`; one that ends without a result as `Crash`. Either way the next part gets a new worker.
+//! the worker one id at a time on its standard input and reads, on its standard output, a line when each stage of the
+//! part begins (every feature, then the comparison with the reference, see [`BuildStage`]) and then the result as one
+//! line of JSON. Every stage has [`FEATURE_TIMEOUT_SECONDS`]: the clock starts again at each line. A worker that does
+//! not report in time is killed and the part counts as `Timeout`; one that ends without a result as `Crash`. Either
+//! way the next part gets a new worker. A hanging part so costs at most one timeout, whatever its number of features.
 //!
-//! Deviation from the documentation, which gives every part a process of its own and every feature its own timeout:
-//! a worker serves many parts, because opening the archives costs more than most parts, and the budget is per part,
-//! because only the worker knows when a feature starts. Both keep what the rule is for: one part cannot take others
-//! down, and a hanging part is stopped.
+//! Deviation from the documentation, which gives every part a process of its own: a worker serves many parts,
+//! because opening the archives costs more than most parts. It keeps what the rule is for: one part cannot take
+//! others down, and a hanging feature is stopped. Rejected: a budget per part of its number of operations times the
+//! timeout, which let a part that hangs in its first feature run for minutes.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -22,12 +23,12 @@ use std::thread;
 use std::time::Duration;
 
 use pm_testing::{
-    FEATURE_TIMEOUT_SECONDS, Library, LibraryManifest, LibraryOutcome, LibraryResult, build, chunk, operations,
+    BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryManifest, LibraryOutcome, LibraryResult, build, chunk,
     panic_text, report,
 };
 
-/// The prefix of the line with which a worker announces the number of operations of a part.
-const OPERATIONS: &str = "operations ";
+/// The prefix of the line with which a worker announces that a stage of a part begins, followed by the stage.
+const STAGE: &str = "stage ";
 
 /// The prefix of the line with which a worker answers with the result of a part.
 const RESULT: &str = "result ";
@@ -41,7 +42,7 @@ const REPORT: &str = "report.md";
 /// The name of the directory of reproduction files of the library in the temporary directory of the system.
 const BUG_DIRECTORY: &str = "purrametric-library-bugs";
 
-/// Serves parts: reads ids from standard input until it ends and answers each with the number of its operations and
+/// Serves parts: reads ids from standard input until it ends and answers each with a line per stage as it begins and
 /// its result. Panics inside are caught per part; the hook that prints them is silenced, the text goes into the result.
 ///
 /// # Errors
@@ -56,9 +57,11 @@ pub fn worker(manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
         let id = line.map_err(|e| format!("cannot read an id: {e}"))?;
         let result = match (library.program(&id), library.reference(&id)) {
             (Ok(program), Ok(reference)) => {
-                writeln!(stdout, "{OPERATIONS}{}", operations(&program)).map_err(|e| e.to_string())?;
-                stdout.flush().map_err(|e| e.to_string())?;
-                build(&id, &program, &reference, &bugs)
+                // A report that cannot be written only costs the parent its patience: it times the part out.
+                let mut started = |stage: BuildStage| {
+                    let _ = writeln!(stdout, "{STAGE}{stage:?}").and_then(|()| stdout.flush());
+                };
+                build(&id, &program, &reference, &bugs, &mut started)
             }
             (Err(reason), _) | (_, Err(reason)) => LibraryResult {
                 id: id.clone(),
@@ -146,7 +149,7 @@ impl Worker {
         Some(Worker { child, stdin, lines })
     }
 
-    /// Hands the worker one part and waits for its result within the budget.
+    /// Hands the worker one part and waits for its result, each stage within [`FEATURE_TIMEOUT_SECONDS`].
     fn part(&mut self, id: &str) -> LibraryResult {
         let failed = |outcome| LibraryResult {
             id: id.to_string(),
@@ -158,28 +161,18 @@ impl Worker {
                 reason: "the worker does not take a part".to_string(),
             });
         }
-        let mut budget = Duration::from_secs(FEATURE_TIMEOUT_SECONDS);
-        loop {
-            match self.lines.recv_timeout(budget) {
-                Ok(line) => {
-                    if let Some(n) = line.strip_prefix(OPERATIONS) {
-                        let n: u64 = n.parse().unwrap_or(0);
-                        budget = Duration::from_secs(FEATURE_TIMEOUT_SECONDS * (n + 1));
-                    } else if let Some(json) = line.strip_prefix(RESULT) {
-                        return serde_json::from_str(json).unwrap_or_else(|e| {
-                            failed(LibraryOutcome::Crash {
-                                reason: format!("an unreadable result: {e}"),
-                            })
-                        });
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => return failed(LibraryOutcome::Timeout),
-                Err(RecvTimeoutError::Disconnected) => {
-                    let status = self.child.wait().map(|s| s.to_string()).unwrap_or_default();
-                    return failed(LibraryOutcome::Crash {
-                        reason: format!("the worker ended: {status}"),
-                    });
-                }
+        match await_result(&self.lines, Duration::from_secs(FEATURE_TIMEOUT_SECONDS)) {
+            Awaited::Result(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                failed(LibraryOutcome::Crash {
+                    reason: format!("an unreadable result: {e}"),
+                })
+            }),
+            Awaited::Timeout => failed(LibraryOutcome::Timeout),
+            Awaited::Ended => {
+                let status = self.child.wait().map(|s| s.to_string()).unwrap_or_default();
+                failed(LibraryOutcome::Crash {
+                    reason: format!("the worker ended: {status}"),
+                })
             }
         }
     }
@@ -187,6 +180,33 @@ impl Worker {
     fn stop(mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// How waiting for the result of a part ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Awaited {
+    /// The line of the result, without its prefix.
+    Result(String),
+    /// No line for longer than the timeout of a stage.
+    Timeout,
+    /// The worker closed its output.
+    Ended,
+}
+
+/// Reads the lines of a worker until the result of the part: every line, a stage that begins or anything else the
+/// worker writes, starts the clock of `timeout` again.
+fn await_result(lines: &Receiver<String>, timeout: Duration) -> Awaited {
+    loop {
+        match lines.recv_timeout(timeout) {
+            Ok(line) => {
+                if let Some(json) = line.strip_prefix(RESULT) {
+                    return Awaited::Result(json.to_string());
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => return Awaited::Timeout,
+            Err(RecvTimeoutError::Disconnected) => return Awaited::Ended,
+        }
     }
 }
 
@@ -285,6 +305,44 @@ mod tests {
 
     fn ids(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("{i:08}")).collect()
+    }
+
+    /// A channel fed by a thread that sends `lines`, each after waiting `pause`.
+    fn feed(lines: &[&str], pause: Duration) -> Receiver<String> {
+        let (sender, receiver) = channel();
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        thread::spawn(move || {
+            for line in lines {
+                thread::sleep(pause);
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        receiver
+    }
+
+    #[test]
+    fn every_stage_starts_the_clock_again() {
+        // Four lines 40 ms apart: 160 ms in all, longer than the timeout of 100 ms, but no stage takes that long.
+        let pause = Duration::from_millis(40);
+        let timeout = Duration::from_millis(100);
+        let lines = feed(
+            &["stage Feature(0)", "stage Feature(1)", "stage Comparison", "result {}"],
+            pause,
+        );
+        assert_eq!(await_result(&lines, timeout), Awaited::Result("{}".to_string()));
+        // A stage that takes longer than the timeout.
+        let lines = feed(&["stage Feature(0)", "stage Feature(1)"], Duration::from_millis(60));
+        assert_eq!(await_result(&lines, Duration::from_millis(30)), Awaited::Timeout);
+        // A worker that ends.
+        assert_eq!(await_result(&feed(&[], pause), timeout), Awaited::Ended);
+    }
+
+    #[test]
+    fn the_worker_reports_the_stages_it_begins() {
+        assert_eq!(format!("{STAGE}{:?}", BuildStage::Feature(3)), "stage Feature(3)");
+        assert_eq!(format!("{STAGE}{:?}", BuildStage::Comparison), "stage Comparison");
     }
 
     #[test]

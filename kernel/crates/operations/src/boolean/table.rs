@@ -36,6 +36,26 @@ pub(crate) enum Carrier {
 }
 
 impl Carrier {
+    /// The faces the carrier lies on: the face, the faces at the edge, or the faces at the edges of the vertex; each
+    /// once, ascending.
+    ///
+    /// # Cost
+    /// O(edges at the vertex), one allocation.
+    fn faces(self, world: &World) -> Vec<FaceId> {
+        let mut faces: Vec<FaceId> = match self {
+            Carrier::OnFace(f, _) => vec![f],
+            Carrier::OnEdge(e, _) => world.edge(e).lanes().map(|l| l.face().id()).collect(),
+            Carrier::OnVertex(v) => world
+                .vertex(v)
+                .edges()
+                .flat_map(|e| e.lanes().map(|l| l.face().id()))
+                .collect(),
+        };
+        faces.sort_unstable();
+        faces.dedup();
+        faces
+    }
+
     /// Where the carrier puts the point in space: on the curve of the edge at t or on the surface of the face at
     /// (u, v); empty for a vertex, whose point is a member of the group itself.
     ///
@@ -139,9 +159,14 @@ pub(crate) struct Table {
     /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
     /// a pattern of holes on a plate).
     lane_indices: BTreeMap<FaceId, LaneIndex>,
-    /// The sections that can lie on a pair with a face, built once the sections are complete (after phase 2): a
-    /// section on a face under that face, a section on an edge under the faces at its own edge. Ascending.
-    sections_by_face: BTreeMap<FaceId, Vec<usize>>,
+    /// The sections that lie on a pair of faces, under the pair with the smaller face first, built once the sections
+    /// are complete (after phase 2): a section on a face under that face with each face at its edge, a section on an
+    /// edge under each face at its edge with each face at the other edge. Ascending.
+    sections_by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>>,
+    /// Per side of the carriers of the events, the events whose carrier on that side lies on a face, under that face:
+    /// built after phase 2 and kept up to date as phase 3 adds events, so that a pair of faces finds the events it
+    /// carries without testing all of them. Ascending.
+    events_by_face: Option<[BTreeMap<FaceId, Vec<usize>>; 2]>,
 }
 
 impl Table {
@@ -164,7 +189,8 @@ impl Table {
             },
             used: Vec::new(),
             lane_indices: BTreeMap::new(),
-            sections_by_face: BTreeMap::new(),
+            sections_by_pair: BTreeMap::new(),
+            events_by_face: None,
         };
         let mut faces = Vec::new();
         for &pair in &pairs {
@@ -176,6 +202,7 @@ impl Table {
         }
         table.check_partner_curves(world);
         table.index_sections(world);
+        table.index_events(world);
         for (a, b) in faces {
             table
                 .cut(world, a, b)
@@ -205,7 +232,31 @@ impl Table {
             tol: tol.max(off),
             on,
         });
-        self.events.len() - 1
+        let index = self.events.len() - 1;
+        if let Some(by_face) = &mut self.events_by_face {
+            for (side, carrier) in on.iter().enumerate() {
+                for face in carrier.faces(world) {
+                    by_face[side].entry(face).or_default().push(index);
+                }
+            }
+        }
+        index
+    }
+
+    /// Indexes the events by the faces their carriers lie on, see `events_by_face`.
+    ///
+    /// # Cost
+    /// O(events · faces around a carrier · log faces).
+    fn index_events(&mut self, world: &World) {
+        let mut by_face: [BTreeMap<FaceId, Vec<usize>>; 2] = [BTreeMap::new(), BTreeMap::new()];
+        for (i, event) in self.events.iter().enumerate() {
+            for (side, carrier) in event.on.iter().enumerate() {
+                for face in carrier.faces(world) {
+                    by_face[side].entry(face).or_default().push(i);
+                }
+            }
+        }
+        self.events_by_face = Some(by_face);
     }
 
     /// Phase 2 for one pair below faces against faces.
@@ -355,50 +406,45 @@ impl Table {
         }
     }
 
-    /// Indexes the sections by face for [`Table::sections_on`]: a section on a face under that face, a section on an
-    /// edge under the faces at its own edge.
+    /// Indexes the sections by pair of faces for [`Table::sections_on`]: a section on a face under that face with
+    /// each face at its edge, a section of an edge of the target on an edge of the tool under each face at the one
+    /// with each face at the other.
+    ///
+    /// Decision: by pair, not by face. Under a face alone, the plate a thousand tools are cut from at once holds a
+    /// section per tool, and every pair of the plate with a face of a tool ran through all of them, O(n²).
     ///
     /// # Cost
-    /// O(sections · log faces).
+    /// O(sections · log pairs).
     fn index_sections(&mut self, world: &World) {
-        let mut by_face: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        let mut by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>> = BTreeMap::new();
+        let faces = |e: EdgeId| world.edge(e).lanes().map(|l| l.face().id());
         for (i, s) in self.sections.iter().enumerate() {
+            let mut add = |x: FaceId, y: FaceId| {
+                let list = by_pair.entry((x.min(y), x.max(y))).or_default();
+                if list.last() != Some(&i) {
+                    list.push(i);
+                }
+            };
             match &s.partner {
-                SectionPartner::OnFace { face, .. } => by_face.entry(*face).or_default().push(i),
-                SectionPartner::OnEdge { .. } => {
-                    for lane in world.edge(s.edge).lanes() {
-                        let list = by_face.entry(lane.face().id()).or_default();
-                        if list.last() != Some(&i) {
-                            list.push(i);
-                        }
+                SectionPartner::OnFace { face, .. } => faces(s.edge).for_each(|f| add(*face, f)),
+                SectionPartner::OnEdge { edge, .. } => {
+                    for f in faces(s.edge) {
+                        faces(*edge).for_each(|g| add(f, g));
                     }
                 }
             }
         }
-        self.sections_by_face = by_face;
+        self.sections_by_pair = by_pair;
     }
 
     /// The sections that lie on the pair of faces (a of the target, b of the tool), ascending: edges of one on the
-    /// other face, and edges of a on edges of b. Taken from the sections indexed under a and b, so that phase 3 costs
-    /// O(sections at the faces of a pair) per pair instead of O(sections).
-    fn sections_on(&self, world: &World, a: FaceId, b: FaceId) -> Vec<usize> {
-        let at = |edge: EdgeId, face: FaceId| world.edge(edge).lanes().any(|l| l.face().id() == face);
-        let under = |f: FaceId| self.sections_by_face.get(&f).into_iter().flatten().copied();
-        let mut found: Vec<usize> = under(a)
-            .chain(under(b))
-            .filter(|&i| {
-                let s = &self.sections[i];
-                match &s.partner {
-                    SectionPartner::OnFace { face, .. } => {
-                        (*face == b && at(s.edge, a)) || (*face == a && at(s.edge, b))
-                    }
-                    SectionPartner::OnEdge { edge, .. } => at(s.edge, a) && at(*edge, b),
-                }
-            })
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
+    /// other face, and edges of a on edges of b. Taken from the sections indexed under the pair, so that phase 3
+    /// costs O(log pairs) per pair instead of O(sections).
+    fn sections_on(&self, a: FaceId, b: FaceId) -> Vec<usize> {
+        self.sections_by_pair
+            .get(&(a.min(b), a.max(b)))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// True if the sections form at least one closed ring: a whole ring edge, or a cycle in the graph whose nodes are
@@ -428,13 +474,34 @@ impl Table {
         false
     }
 
-    /// True if the carrier lies on the face: in it, on one of its edges or at one of its vertices.
-    fn carried_by(carrier: Carrier, face: FaceRef<'_>) -> bool {
-        match carrier {
-            Carrier::OnFace(f, _) => f == face.id(),
-            Carrier::OnEdge(e, _) => face.lanes().any(|l| l.edge().id() == e),
-            Carrier::OnVertex(v) => face.lanes().any(|l| l.edge().vertices().any(|x| x.id() == v)),
+    /// The events whose carrier on the side of the target lies on `a` and whose carrier on the side of the tool lies
+    /// on `b`, ascending: from the index of the events by face.
+    ///
+    /// Decision: an index instead of testing every event against the faces of every pair, which with a thousand
+    /// tools cut at once (a pattern of holes) tested every event against every pair, the face of the plate with a
+    /// thousand holes walking all its lanes each time.
+    fn events_on(&self, a: FaceId, b: FaceId) -> Vec<usize> {
+        let by_face = self
+            .events_by_face
+            .as_ref()
+            .expect("the events are indexed after phase 2, before the pairs of faces");
+        let (Some(on_a), Some(on_b)) = (by_face[0].get(&a), by_face[1].get(&b)) else {
+            return Vec::new();
+        };
+        let mut both = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < on_a.len() && j < on_b.len() {
+            match on_a[i].cmp(&on_b[j]) {
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => {
+                    both.push(on_a[i]);
+                    i += 1;
+                    j += 1;
+                }
+            }
         }
+        both
     }
 
     /// Phase 3 for a pair of faces: lying on each other if the sections on the pair form a ring and the faces lie on
@@ -443,13 +510,8 @@ impl Table {
     /// region with their curves on both faces.
     fn cut(&mut self, world: &World, a: FaceId, b: FaceId) -> Result<(), IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
-        let on_pair = self.sections_on(world, a, b);
-        let mut through: Vec<usize> = (0..self.events.len())
-            .filter(|&i| {
-                let ev = &self.events[i];
-                Table::carried_by(ev.on[0], fa) && Table::carried_by(ev.on[1], fb)
-            })
-            .collect();
+        let on_pair = self.sections_on(a, b);
+        let mut through: Vec<usize> = self.events_on(a, b);
         let mut known = Vec::with_capacity(on_pair.len());
         for &i in &on_pair {
             let s = &self.sections[i];

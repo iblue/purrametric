@@ -100,8 +100,9 @@ impl LaneIndex {
         self.range
     }
 
-    /// The range of the face in the parameter plane ([`FaceSource::uv_box`]), kept so that it is not computed again.
-    pub(crate) fn face_range(&self) -> Box2 {
+    /// The range of the face in the parameter plane ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]), kept so that it is
+    /// not computed again.
+    pub fn face_range(&self) -> Box2 {
         self.face_range
     }
 

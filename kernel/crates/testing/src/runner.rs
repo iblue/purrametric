@@ -454,15 +454,23 @@ pub(crate) fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
     let bounds = body.bounding_box(&Transform::IDENTITY);
     let size = bounds.diagonal();
     let unconverged = |what: &str| failure(format!("{name}: the {what} does not converge"));
-    let area = body.area(MASS_TARGET * size * size).map_err(|_| unconverged("area"))?;
+    let (area_target, mass_target) = (MASS_TARGET * size * size, MASS_TARGET * size * size * size);
     let solid = body.kind() == BodyKind::Solid;
-    let (volume, centroid) = if solid {
-        let m = body
-            .mass_properties(MASS_TARGET * size * size * size)
-            .map_err(|_| unconverged("mass properties"))?;
-        (m.volume, m.centroid)
+    // A solid is measured in one pass; only if that fails are the area and the mass properties taken apart, to tell
+    // which of them does not converge.
+    let (area, volume, centroid) = if solid {
+        match body.area_and_mass_properties(area_target, mass_target) {
+            Ok((area, m)) => (area, m.volume, m.centroid),
+            Err(_) => {
+                body.area(area_target).map_err(|_| unconverged("area"))?;
+                body.mass_properties(mass_target)
+                    .map_err(|_| unconverged("mass properties"))?;
+                unreachable!("the area and the mass properties together fail exactly when one of them fails");
+            }
+        }
     } else {
-        (0.0, bounds.center())
+        let area = body.area(area_target).map_err(|_| unconverged("area"))?;
+        (area, 0.0, bounds.center())
     };
     let mut genus = 0;
     for shell in body.shells() {

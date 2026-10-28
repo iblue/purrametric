@@ -246,7 +246,7 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
     if ops.sheets[1] {
         for (&face, edges) in &imprints[0] {
             if loose_end(world, face, edges) {
-                return Err(BooleanError::NotDividing(ops.bodies[ops.bodies.len() - 1]));
+                return Err(BooleanError::NotDividing(ops.tools()[0]));
             }
         }
     }

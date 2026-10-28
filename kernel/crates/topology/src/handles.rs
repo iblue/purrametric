@@ -77,7 +77,7 @@ impl<'w> BodyRef<'w> {
     }
 
     /// The faces of all shells of the body, in the order of their IDs: one pass over all faces of the world, because
-    /// a shell stores no list of its faces.
+    /// a shell stores no list of its faces. For many bodies at once [`World::faces_of_bodies`].
     ///
     /// # Cost
     /// O(faces of the world · shells of the body).
@@ -117,6 +117,21 @@ impl<'w> BodyRef<'w> {
 pub struct ShellRef<'w> {
     world: &'w World,
     id: ShellId,
+}
+
+impl Closedness {
+    /// `Closed` if every edge of `faces` has exactly two lanes, otherwise `Open`: the closedness of a shell from its
+    /// faces, or of all shells of a body together (closed exactly if each of them is) from the faces of the body.
+    ///
+    /// # Cost
+    /// O(lanes of `faces`).
+    pub fn of_faces<'w>(faces: impl IntoIterator<Item = FaceRef<'w>>) -> Closedness {
+        let open = faces
+            .into_iter()
+            .flat_map(|f| f.lanes())
+            .any(|l| l.edge().data().lane_count() != 2);
+        if open { Closedness::Open } else { Closedness::Closed }
+    }
 }
 
 impl<'w> ShellRef<'w> {
@@ -162,11 +177,7 @@ impl<'w> ShellRef<'w> {
     /// # Cost
     /// O(faces of the world + lanes of the shell).
     pub fn closedness(self) -> Closedness {
-        let open = self
-            .faces()
-            .flat_map(|f| f.lanes())
-            .any(|l| l.edge().data().lane_count() != 2);
-        if open { Closedness::Open } else { Closedness::Closed }
+        Closedness::of_faces(self.faces())
     }
 
     /// The genus G of the shell from the Euler–Poincaré formula V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G − B, with the

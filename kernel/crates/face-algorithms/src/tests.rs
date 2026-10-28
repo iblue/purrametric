@@ -12,12 +12,12 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::classify::first_crossing;
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::prelude::*;
-use crate::{Containment, Containment3, Convexity, FaceIndex, LaneIndex, Transition};
+use crate::{Containment, Containment3, Convexity, FaceExtent, FaceIndex, LaneIndex, Transition};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -1073,6 +1073,56 @@ fn coaxial_cylinders_of_equal_radius_share_their_surface() {
     assert_eq!(face.shares_surface(world.face(mantle(&world, thicker))), Ok(false));
     let cap = world.face(box_face(&world, upper, 1));
     assert_eq!(face.shares_surface(cap), Ok(false), "a plane is no cylinder");
+}
+
+#[test]
+fn sharing_a_surface_with_extents_computed_before_gives_the_same_answers() {
+    // The special case (extents computed once) against the general one (computed per pair).
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    let round = cylinder(&mut world);
+    let faces: Vec<FaceRef<'_>> = [a, b, round]
+        .iter()
+        .flat_map(|&body| world.body(body).faces())
+        .collect();
+    let extents: Vec<FaceExtent> = faces.iter().map(|f| f.extent()).collect();
+    for (i, &f) in faces.iter().enumerate() {
+        assert_eq!(extents[i].space, f.space_box());
+        assert_eq!(extents[i].uv, f.uv_box());
+        assert_eq!(extents[i].tolerance, f.largest_edge_tolerance());
+        for (j, &g) in faces.iter().enumerate() {
+            assert_eq!(
+                f.shares_surface_with(g, [&extents[i], &extents[j]]),
+                f.shares_surface(g)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_index_over_given_faces_classifies_as_the_index_of_their_body() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let faces = world.faces_of_bodies(&[body]).remove(0);
+    let (given, of_body) = (FaceIndex::of_faces(&world, faces), FaceIndex::new(world.body(body)));
+    let b = world.body(body);
+    for p in [
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(1.5, 0.5, 0.5),
+        Vec3::new(0.5, 0.5, 1.0),
+    ] {
+        assert_eq!(b.classify(p, Some(&given)), b.classify(p, Some(&of_body)));
+    }
+}
+
+#[test]
+fn the_index_of_the_lanes_keeps_the_range_of_its_face() {
+    let mut world = World::new();
+    let round = cylinder(&mut world);
+    for face in world.body(round).faces() {
+        assert_eq!(LaneIndex::new(face).face_range(), face.uv_box());
+    }
 }
 
 #[test]

@@ -21,8 +21,8 @@
         4.971349832031768
       ],
       "min": [
-        0.0,
-        0.0,
+        -1.1102230246251565e-16,
+        -1.1102230246251565e-16,
         0.0
       ],
       "max": [
@@ -72,7 +72,7 @@
       "feature": "Fillet 1",
       "counters": {
         "CurveEvaluations": 1860,
-        "LeafCopies": 13,
+        "LeafCopies": 14,
         "Projections": 110,
         "SurfaceEvaluations": 1049
       }

@@ -72,6 +72,53 @@ pub struct MassProperties {
 
 /// See [`AnalysisBodyRef::mass_properties`].
 pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProperties, SolveError> {
+    check_mass_target(body, target);
+    Trace::span(Span::MassProperties, Module::Analysis, || {
+        let bounds = body.bounding_box(&Transform::IDENTITY);
+        let (centre, size) = (bounds.center(), bounds.diagonal());
+        let unit = 1.0 / size;
+        let m = surface_integral(body, size, target * unit * unit * unit, |p, n| {
+            moments((p - centre) * unit, n * (unit * unit))
+        })?;
+        Ok(from_moments(body, m, centre, size))
+    })
+}
+
+/// See [`AnalysisBodyRef::area_and_mass_properties`]: both integrals face by face over one triangulation of each
+/// face, each with its own target, so that each is the same as on its own.
+pub(crate) fn area_and_mass_properties(
+    body: BodyRef<'_>,
+    area_target: f64,
+    mass_target: f64,
+) -> Result<(f64, MassProperties), SolveError> {
+    check_area_target(area_target);
+    check_mass_target(body, mass_target);
+    Trace::span(Span::MassProperties, Module::Analysis, || {
+        let bounds = body.bounding_box(&Transform::IDENTITY);
+        let (centre, size) = (bounds.center(), bounds.diagonal());
+        let unit = 1.0 / size;
+        let target = mass_target * unit * unit * unit;
+        let mass = |p: Vec3, n: Vec3| moments((p - centre) * unit, n * (unit * unit));
+        let area = |_: Vec3, n: Vec3| n.length();
+        let faces = faces_of(body);
+        let (area_share, mass_share) = (area_target / faces.len() as f64, target / faces.len() as f64);
+        let parts = per_face(body, &faces, size, |face, region| {
+            Ok((
+                face_integral(face, region, area_share, &area)?,
+                face_integral(face, region, mass_share, &mass)?,
+            ))
+        });
+        let (mut a, mut m) = (0.0, [0.0; MOMENTS]);
+        for part in parts {
+            let (pa, pm): (f64, [f64; MOMENTS]) = part?;
+            (a, m) = (a.plus(pa), m.plus(pm));
+        }
+        Ok((a, from_moments(body, m, centre, size)))
+    })
+}
+
+/// Raises the preconditions of the mass properties: a solid and a positive, finite target.
+fn check_mass_target(body: BodyRef<'_>, target: f64) {
     assert!(
         body.kind() == BodyKind::Solid,
         "mass properties are those of a solid, {:?} is a sheet",
@@ -81,58 +128,59 @@ pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProp
         target > 0.0 && target.is_finite(),
         "the target of the mass properties is positive, got {target}"
     );
-    Trace::span(Span::MassProperties, Module::Analysis, || {
-        let bounds = body.bounding_box(&Transform::IDENTITY);
-        let (centre, size) = (bounds.center(), bounds.diagonal());
-        let unit = 1.0 / size;
-        let m = surface_integral(body, size, target * unit * unit * unit, |p, n| {
-            moments((p - centre) * unit, n * (unit * unit))
-        })?;
-        let volume = m[0];
-        if volume <= 0.0 {
-            Bug::raise(
-                BugKind::Inconsistent,
-                Module::Analysis,
-                vec![body.name().clone()],
-                format!(
-                    "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
-                    body.id()
-                ),
-            );
-        }
-        let c = Vec3::new(m[1], m[2], m[3]) * (1.0 / volume);
-        // The second moments about the centroid, in units of the box: S − V · c cᵀ.
-        let central = |s: f64, a: f64, b: f64| s - volume * a * b;
-        let (xx, yy, zz) = (
-            central(m[4], c.x, c.x),
-            central(m[5], c.y, c.y),
-            central(m[6], c.z, c.z),
-        );
-        let (xy, yz, zx) = (
-            central(m[7], c.x, c.y),
-            central(m[8], c.y, c.z),
-            central(m[9], c.z, c.x),
-        );
-        let inertia = Mat3::from_rows(
-            Vec3::new(yy + zz, -xy, -zx),
-            Vec3::new(-xy, zz + xx, -yz),
-            Vec3::new(-zx, -yz, xx + yy),
-        );
-        let size2 = size * size;
-        Ok(MassProperties {
-            volume: volume * size2 * size,
-            centroid: centre + c * size,
-            inertia: inertia * (size2 * size2 * size),
-        })
-    })
 }
 
-/// See [`AnalysisBodyRef::area`].
-pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
+/// Raises the precondition of the area: a positive, finite target.
+fn check_area_target(target: f64) {
     assert!(
         target > 0.0 && target.is_finite(),
         "the target of the area is positive, got {target}"
     );
+}
+
+/// The mass properties from the integrals `m` of [`moments`], taken relative to `centre` in units of `size`.
+fn from_moments(body: BodyRef<'_>, m: [f64; MOMENTS], centre: Vec3, size: f64) -> MassProperties {
+    let volume = m[0];
+    if volume <= 0.0 {
+        Bug::raise(
+            BugKind::Inconsistent,
+            Module::Analysis,
+            vec![body.name().clone()],
+            format!(
+                "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
+                body.id()
+            ),
+        );
+    }
+    let c = Vec3::new(m[1], m[2], m[3]) * (1.0 / volume);
+    // The second moments about the centroid, in units of the box: S − V · c cᵀ.
+    let central = |s: f64, a: f64, b: f64| s - volume * a * b;
+    let (xx, yy, zz) = (
+        central(m[4], c.x, c.x),
+        central(m[5], c.y, c.y),
+        central(m[6], c.z, c.z),
+    );
+    let (xy, yz, zx) = (
+        central(m[7], c.x, c.y),
+        central(m[8], c.y, c.z),
+        central(m[9], c.z, c.x),
+    );
+    let inertia = Mat3::from_rows(
+        Vec3::new(yy + zz, -xy, -zx),
+        Vec3::new(-xy, zz + xx, -yz),
+        Vec3::new(-zx, -yz, xx + yy),
+    );
+    let size2 = size * size;
+    MassProperties {
+        volume: volume * size2 * size,
+        centroid: centre + c * size,
+        inertia: inertia * (size2 * size2 * size),
+    }
+}
+
+/// See [`AnalysisBodyRef::area`].
+pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
+    check_area_target(target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
         let size = body.bounding_box(&Transform::IDENTITY).diagonal();
         surface_integral(body, size, target, |_, n| n.length())
@@ -167,7 +215,16 @@ fn surface_integral<T: Integrand + Send>(
     target: f64,
     g: impl Fn(Vec3, Vec3) -> T + Sync,
 ) -> Result<T, SolveError> {
-    let world = body.world();
+    let faces = faces_of(body);
+    let share = target / faces.len() as f64;
+    let parts = per_face(body, &faces, chord, |face, region| {
+        face_integral(face, region, share, &g)
+    });
+    parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
+}
+
+/// The faces of `body`, sorted by ID; a body without faces is a bug.
+fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
     let mut faces: Vec<FaceId> = body.faces().map(|f| f.id()).collect();
     faces.sort();
     if faces.is_empty() {
@@ -178,13 +235,24 @@ fn surface_integral<T: Integrand + Send>(
             format!("a valid body has faces, {:?} has none", body.id()),
         );
     }
+    faces
+}
+
+/// `f` of every face of `faces` (of `body`) with its triangulation for integrals ([`PlaneRegion`], the boundary
+/// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`]), in parallel, in the order
+/// of `faces`.
+fn per_face<R: Send>(
+    body: BodyRef<'_>,
+    faces: &[FaceId],
+    chord: f64,
+    f: impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> R + Sync,
+) -> Vec<R> {
+    let world = body.world();
     let quality = MeshQuality::new(chord, MASS_BOUNDARY_ANGLE);
-    let share = target / faces.len() as f64;
-    let parts = map_slots(Module::Analysis, &faces, |&f| {
-        let face = world.face(f);
-        face_integral(face, &PlaneRegion::new(face, quality), share, &g)
-    });
-    parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
+    map_slots(Module::Analysis, faces, |&id| {
+        let face = world.face(id);
+        f(face, &PlaneRegion::new(face, quality))
+    })
 }
 
 /// The integral of `g` over one face: its triangles and the corrections of its sides on lanes (see the module
@@ -217,11 +285,21 @@ fn face_integral<T: Integrand>(
         let pcurve = side.lane.pcurve();
         let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
         let (start, chord) = (side.uv.0, side.uv.1 - side.uv.0);
-        let between = |tau: f64, s: f64| {
-            let d = pcurve.derivatives(t0 + tau * dt, 1);
-            let line = start + chord * tau;
-            let across = d.at(0) + side.shift - line;
-            let along = chord + (d.at(1) * dt - chord) * s;
+        // The rule for rectangles runs through its nodes column by column: the curve at τ is evaluated once per
+        // column, not once per node (15 times fewer evaluations of a fitted curve), with the same values.
+        let mut column: Option<(f64, Vec2, Vec2, Vec2)> = None;
+        let mut between = |tau: f64, s: f64| {
+            let (line, across, tangent) = match column {
+                Some((at_tau, line, across, tangent)) if at_tau == tau => (line, across, tangent),
+                _ => {
+                    let d = pcurve.derivatives(t0 + tau * dt, 1);
+                    let line = start + chord * tau;
+                    let (across, tangent) = (d.at(0) + side.shift - line, d.at(1) * dt);
+                    column = Some((tau, line, across, tangent));
+                    (line, across, tangent)
+                }
+            };
+            let along = chord + (tangent - chord) * s;
             at(line + across * s).times(across.cross(along))
         };
         // The sides are sampled on the curve of the edge; the curve of the lane may have spans of its own inside a
@@ -233,7 +311,7 @@ fn face_integral<T: Integrand>(
         let strips = (taus.len() - 1).max(1);
         for w in taus.windows(2) {
             let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));
-            sum = sum.plus(Quadrature::integrate_2d(between, strip, share / strips as f64)?);
+            sum = sum.plus(Quadrature::integrate_2d(&mut between, strip, share / strips as f64)?);
         }
     }
     Ok(sum)

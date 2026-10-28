@@ -221,7 +221,8 @@ fn translate() -> Result<String, String> {
     let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate".to_string()));
     let translation = FeatureScriptTranslator
-        .translate(&program, sink)
+        // Translating a program by hand needs no timeout, so the start of each feature is not reported.
+        .translate(&program, sink, &mut |_| {})
         .map_err(|e| format!("the program cannot be translated: {e:?}"))?;
     if let Err(failure) = translation.result {
         return Err(format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error));
