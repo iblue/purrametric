@@ -92,8 +92,8 @@ describe('errorText', () => {
   });
 
   it('writes the refused requests', () => {
-    expect(requestErrorText('en', { type: 'unsupported', code: 'Feature.Fillet' }, nameOf)).toBe(
-      DICTIONARIES.en['unsupported.Feature.Fillet'],
+    expect(requestErrorText('en', { type: 'unsupported', code: 'Sketch.Constraint' }, nameOf)).toBe(
+      DICTIONARIES.en['unsupported.Sketch.Constraint'],
     );
     expect(requestErrorText('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf)).toBe(
       DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),

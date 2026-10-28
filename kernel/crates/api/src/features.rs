@@ -4,15 +4,15 @@
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, Feature, FeatureFailure, Part, ReferenceError, RevolveExtent as KernelRevolveExtent,
-    RevolveFeature, SketchFeature, SketchPlacement as KernelPlacement, State, SweepFeature,
-    ToolOperation as KernelOperation,
+    ExtrudeFeature, Feature, FeatureFailure, FilletFeature, FilletSet, Part, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, SketchPlacement as KernelPlacement, State,
+    SweepFeature, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, RevolveExtent, SketchPlacement,
-    ToolOperation,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, FilletSet as WireFilletSet, RevolveExtent,
+    SketchPlacement, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -160,6 +160,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 },
             }
         }
+        Feature::Fillet(f) => FeatureSpec::Fillet {
+            sets: f
+                .sets()
+                .iter()
+                .map(|s| WireFilletSet {
+                    targets: s.targets.iter().map(|r| names.id(r.name())).collect(),
+                    radius: s.radius,
+                })
+                .collect(),
+            propagate: f.propagate(),
+        },
     }
 }
 
@@ -185,17 +196,14 @@ fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
 }
 
 /// The kind of feature the parameters describe, the token of its name.
-///
-/// # Errors
-/// [`Refusal::Unsupported`] for a kind without an implementation: fillets (`Feature.Fillet`).
-fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
+fn kind_of(spec: &FeatureSpec) -> Token {
     match spec {
-        FeatureSpec::Sketch { .. } => Ok(Token::Sketch),
-        FeatureSpec::Extrude { .. } => Ok(Token::Extrude),
-        FeatureSpec::Revolve { .. } => Ok(Token::Revolve),
-        FeatureSpec::Sweep { .. } => Ok(Token::Sweep),
-        FeatureSpec::Boolean { .. } => Ok(Token::Boolean),
-        FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
+        FeatureSpec::Sketch { .. } => Token::Sketch,
+        FeatureSpec::Extrude { .. } => Token::Extrude,
+        FeatureSpec::Revolve { .. } => Token::Revolve,
+        FeatureSpec::Sweep { .. } => Token::Sweep,
+        FeatureSpec::Boolean { .. } => Token::Boolean,
+        FeatureSpec::Fillet { .. } => Token::Fillet,
     }
 }
 
@@ -204,8 +212,8 @@ fn kind_of(spec: &FeatureSpec) -> Result<Token, Refusal> {
 /// `previous` (applying the spec to an existing sketch feature changes only where it lies); a new sketch is empty.
 ///
 /// # Errors
-/// [`Refusal::Unsupported`] for fillets (`Feature.Fillet`); [`Refusal::BadRequest`] for an extrusion, revolution or
-/// sweep without regions, a revolution without an axis, a sweep without a path, or a name the session did not give;
+/// [`Refusal::BadRequest`] for an extrusion, revolution or sweep without regions, a revolution without an axis, a
+/// sweep without a path, a fillet without sets or a set without targets, or a name the session did not give;
 /// [`Refusal::NotInInput`] for an object that is not in `input`; [`Refusal::Reference`] for an object that cannot be
 /// found again reliably; [`Refusal::WrongState`] with `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
@@ -304,7 +312,21 @@ pub fn build_feature(
             };
             Ok(Feature::Boolean(BooleanFeature::new(name, spec)))
         }
-        FeatureSpec::Fillet { .. } => Err(Refusal::Unsupported("Feature.Fillet")),
+        FeatureSpec::Fillet { sets, propagate } => {
+            if sets.is_empty() {
+                return Err(Refusal::BadRequest("a fillet has at least one set".to_string()));
+            }
+            let sets = sets
+                .iter()
+                .map(|s| {
+                    Ok(FilletSet {
+                        targets: references(&s.targets, "a set of a fillet rounds at least one edge", input, names)?,
+                        radius: s.radius,
+                    })
+                })
+                .collect::<Result<_, Refusal>>()?;
+            Ok(Feature::Fillet(FilletFeature::new(name, sets, *propagate)))
+        }
     }
 }
 
@@ -517,7 +539,7 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Result<(), Refusal> {
     match edit {
         FeatureEdit::Insert { spec } => {
-            let kind = kind_of(spec)?;
+            let kind = kind_of(spec);
             let name = part.new_feature_name(kind);
             let feature = build_feature(spec, name, None, &mut Input::new(part, part.rollback()), names)?;
             part.insert(feature);
@@ -525,7 +547,7 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
         FeatureEdit::Replace { feature, spec } => {
             let at = feature_at(part, *feature, names)?;
             let old = &part.features()[at];
-            if kind_of(spec)? != old.kind() {
+            if kind_of(spec) != old.kind() {
                 return Err(Refusal::BadRequest(format!(
                     "the parameters of {} are of another kind",
                     old.name().to_text()

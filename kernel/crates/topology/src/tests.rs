@@ -1090,13 +1090,24 @@ fn rerouting_a_loop_cuts_a_corner_off_and_back_on() {
         .collect();
     assert_eq!(corners, vec![corner(4), corner(7), corner(6)]);
     for edge in [e45, e57] {
-        assert_eq!(world.edge(edge).lanes().count(), 1, "the edges keep the lanes of their other faces");
+        assert_eq!(
+            world.edge(edge).lanes().count(),
+            1,
+            "the edges keep the lanes of their other faces"
+        );
     }
     // Back: the diagonal loses its only lane and goes, its vertices stay with their other edges.
     let lane = lane_from(&world, top, corner(4));
     let along = |edge: EdgeId, from: Vec3| {
         let start = world.edge(edge).start().expect("a vertex").point();
-        spec(edge, if start == from { Direction::Along } else { Direction::Against })
+        spec(
+            edge,
+            if start == from {
+                Direction::Along
+            } else {
+                Direction::Against
+            },
+        )
     };
     let path = vec![along(e45, corner(4)), along(e57, corner(5))];
     world.reroute_loop(top, lane, lane, path);
@@ -1117,22 +1128,18 @@ fn rerouting_a_whole_loop_replaces_it_by_a_closed_chain() {
     let lane = world.face(cap).lanes().next().expect("a lane");
     let (lane, rim) = (lane.id(), lane.edge().id());
     let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
-    let smaller = world.add_edge(
-        Curve::Circle(Circle::new(frame, 0.5)),
-        0.0,
-        TAU,
-        None,
-        None,
-        None,
-        None,
-    );
+    let smaller = world.add_edge(Curve::Circle(Circle::new(frame, 0.5)), 0.0, TAU, None, None, None, None);
     let ring = LaneSpec {
         edge: smaller,
         direction: Direction::Along,
         pcurve: pcurve(),
     };
     world.reroute_loop(cap, lane, lane, vec![ring.clone()]);
-    assert_eq!(world.edge(rim).lanes().count(), 1, "the rim keeps the lane of the mantle");
+    assert_eq!(
+        world.edge(rim).lanes().count(),
+        1,
+        "the rim keeps the lane of the mantle"
+    );
     let lanes: Vec<EdgeId> = world.face(cap).lanes().map(|l| l.edge().id()).collect();
     assert_eq!(lanes, vec![smaller]);
     // A path that does not begin where the run does is a bug.

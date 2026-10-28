@@ -21,13 +21,14 @@
 //! algorithm.
 //!
 //! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
-//! removed from or intersected with the bodies of a scope), and the boolean feature; fillets come later.
+//! removed from or intersected with the bodies of a scope), the boolean feature and the fillet.
 
 mod boolean_feature;
 mod derive;
 mod error;
 mod extrude;
 mod feature;
+mod fillet;
 mod index;
 mod namer;
 mod part;
@@ -46,6 +47,7 @@ pub use error::{
 };
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
+pub use fillet::{FilletFeature, FilletSet};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use part::{Part, ReorderError};
@@ -66,6 +68,8 @@ pub mod prelude {
 /// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(test)]
+mod fillet_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, RevolveExtent, SketchPlacement,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, FilletSet, RevolveExtent, SketchPlacement,
     ToolOperation,
 };
 use pm_protocol::model::{ModelView, ViewKind};
@@ -661,14 +661,12 @@ fn unsupported_and_wrong_requests_are_refused() {
         sets: Vec::new(),
         propagate: false,
     };
-    assert_eq!(
+    assert!(matches!(
         ui.refused(RequestBody::Edit {
             edit: FeatureEdit::Insert { spec: fillet }
         }),
-        RequestError::Unsupported {
-            code: "Feature.Fillet".to_string()
-        }
-    );
+        RequestError::BadRequest { detail } if detail == "a fillet has at least one set"
+    ));
     assert_eq!(
         ui.refused(RequestBody::EditSketch { ops: Vec::new() }),
         RequestError::WrongState {
@@ -693,6 +691,58 @@ fn unsupported_and_wrong_requests_are_refused() {
     ));
     let (view, _) = part(ui.send(RequestBody::EndPreview));
     assert_eq!(view.features.len(), 2);
+}
+
+#[test]
+fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let fillet = |radius: f64| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius,
+        }],
+        propagate: true,
+    };
+    let (rounded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: fillet(2.0) },
+    }));
+    assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
+    assert_eq!(
+        views[0].bodies[0].faces.len(),
+        10,
+        "the lid, the bottom, four sides and four blends"
+    );
+    let blends = views[0]
+        .faces
+        .iter()
+        .filter(|f| ui.text(f.face).contains("· Blend("))
+        .count();
+    assert_eq!(blends, 4);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content }));
+    assert_eq!(opened.features.len(), 3);
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: rounded.features[2].name,
+            spec: fillet(-1.0),
+        },
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("a radius below zero fails")
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+    assert_eq!(error.numbers, vec![-1.0]);
 }
 
 #[test]

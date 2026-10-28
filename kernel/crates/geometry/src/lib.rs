@@ -87,7 +87,8 @@ mod test_support;
 
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
 pub use blend::{
-    BlendSection, BlendSupport, BlendSurfaceError, Blended, ContactCurve, ContactPoint, Law, NormalSide, SupportSide, Symmetry,
+    BlendSection, BlendSupport, BlendSurfaceError, Blended, ContactCurve, ContactPoint, Law, NormalSide, SupportSide,
+    Symmetry,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;

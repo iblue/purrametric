@@ -272,9 +272,8 @@ impl World {
     /// O(length of K + length of `path`); one lane per lane of `path`.
     pub fn reroute_loop(&mut self, face: FaceId, from: LaneId, to: LaneId, path: Vec<LaneSpec>) {
         let k = self.lanes.get(from).r#loop;
-        let fail = |world: &World, detail: &str| -> ! {
-            local_invariant([&world.faces.get(face).name], detail.to_string())
-        };
+        let fail =
+            |world: &World, detail: &str| -> ! { local_invariant([&world.faces.get(face).name], detail.to_string()) };
         if self.loops.get(k).face != face || self.lanes.get(to).r#loop != k {
             fail(self, "a rerouted run of lanes lies in one loop of the face");
         }
@@ -288,7 +287,10 @@ impl World {
             if let Some(next) = path.get(i + 1)
                 && lane.end_vertex(self) != next.start_vertex(self)
             {
-                fail(self, "in a new boundary each edge ends at the vertex at which the next begins");
+                fail(
+                    self,
+                    "in a new boundary each edge ends at the vertex at which the next begins",
+                );
             }
         }
         let lanes = self.loops.get(k).lanes.clone();
@@ -301,7 +303,10 @@ impl World {
         let closed = ring || last.end_vertex(self) == first.start_vertex(self);
         let attached = self.lane_start(from) == first.start_vertex(self) && self.lane_end(to) == last.end_vertex(self);
         if (whole && !closed) || (!whole && (!attached || ring)) {
-            fail(self, "a new boundary begins and ends where the rerouted run does, or replaces a whole loop closed");
+            fail(
+                self,
+                "a new boundary begins and ends where the rerouted run does, or replaces a whole loop closed",
+            );
         }
         let replaced: Vec<LaneId> = (0..count).map(|m| lanes.get((i + m) % n)).collect();
         let kept: Vec<LaneId> = (count..n).map(|m| lanes.get((i + m) % n)).collect();

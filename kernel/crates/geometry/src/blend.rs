@@ -321,14 +321,10 @@ impl Section2 {
             }
             (
                 Section2::Circle {
-                    centre: c1,
-                    radius: r1,
-                    ..
+                    centre: c1, radius: r1, ..
                 },
                 Section2::Circle {
-                    centre: c2,
-                    radius: r2,
-                    ..
+                    centre: c2, radius: r2, ..
                 },
             ) => Vec2::circles_meet(c1, r1, c2, r2).map_or(Vec::new(), Vec::from),
         }
@@ -547,9 +543,10 @@ impl Surface {
     pub fn invariant_under(&self, symmetry: &Symmetry) -> bool {
         match (self, symmetry) {
             (Surface::Plane(_) | Surface::Cylinder(_), Symmetry::Translation(_)) => true,
-            (Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_), Symmetry::Rotation(_)) => {
-                true
-            }
+            (
+                Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_),
+                Symmetry::Rotation(_),
+            ) => true,
             (Surface::Torus(torus), Symmetry::Rotation(frame)) => {
                 let d = frame.origin() - torus.frame().origin();
                 let off_axis = d.perpendicular_to(torus.frame().z()).length();
@@ -823,15 +820,24 @@ mod tests {
             for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
                 let contact = b.contact(side, u, u);
                 let p = contact.curve.eval(u);
-                assert!((p.dist(m) - b.radius()).abs() < tol, "the contact point lies on the ball");
+                assert!(
+                    (p.dist(m) - b.radius()).abs() < tol,
+                    "the contact point lies on the ball"
+                );
                 let on = contact.on_support.eval(u);
                 assert!(supports[i].eval(on.x, on.y).dist(p) < tol, "the curve on the support");
                 let s = contact.on_blend.eval(u);
                 assert!(b.surface.eval(s.x, s.y).dist(p) < tol, "the curve on the blend");
                 let n = supports[i].normal(on.x, on.y);
-                assert!(n.cross(m - p).length() < tol, "the centre lies along the normal of the support");
+                assert!(
+                    n.cross(m - p).length() < tol,
+                    "the centre lies along the normal of the support"
+                );
                 let v = if i == 0 { vl } else { vr };
-                assert!(b.cross_curve(u).eval(v).dist(p) < tol, "the cross curve ends at the contact point");
+                assert!(
+                    b.cross_curve(u).eval(v).dist(p) < tol,
+                    "the cross curve ends at the contact point"
+                );
                 let c = b.cross(u).eval(v);
                 assert!(b.surface.eval(c.x, c.y).dist(p) < tol, "the cross curve on the blend");
             }
@@ -841,12 +847,18 @@ mod tests {
             for v in [vl, 0.0, vr] {
                 let s = b.on_surface(u, v);
                 let place = b.place(b.surface.eval(s.x, s.y), u);
-                assert!((place - Vec2::new(u, v)).length() < tol, "the place inverts the map onto the surface");
+                assert!(
+                    (place - Vec2::new(u, v)).length() < tol,
+                    "the place inverts the map onto the surface"
+                );
             }
             let s = b.on_surface(u, 0.0);
             let n = b.surface.normal(s.x, s.y) * if b.normal_reversed { -1.0 } else { 1.0 };
             let shoulder = b.surface.eval(s.x, s.y);
-            assert!((shoulder - m).normalized().expect("off the centre").dist(n) < tol, "the normal leaves the centre");
+            assert!(
+                (shoulder - m).normalized().expect("off the centre").dist(n) < tol,
+                "the normal leaves the centre"
+            );
         }
     }
 
@@ -899,7 +911,10 @@ mod tests {
     fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere() {
         let (radius, height) = (5.0, 3.0);
         let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), radius));
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
         let rim = Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
             radius,
@@ -936,7 +951,10 @@ mod tests {
     fn a_ball_of_the_radius_of_a_cylinder_under_a_cone_folds_to_a_sphere() {
         // A pencil: a cylinder of radius 5 up to z = 10, a cone at 45° above it with its apex at z = 15.
         let radius = 5.0;
-        let mantle = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), radius));
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
         let tip = Surface::Cone(Cone::new(
             Frame::new(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z, Vec3::X).expect("frame"),
             radius,
@@ -967,7 +985,10 @@ mod tests {
     fn the_rim_of_a_hole_and_the_foot_of_a_boss_fold_to_tori_around_the_edge() {
         let (radius, height) = (5.0, 3.0);
         let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), radius));
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            radius,
+        ));
         let circle = Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
             radius,
@@ -1011,7 +1032,10 @@ mod tests {
             PI / 6.0,
         ));
         let base = plane(Vec3::ZERO, -Vec3::Z);
-        let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 6.0));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            6.0,
+        ));
         let b = Surface::blend(
             &support(&base, NormalSide::Negative),
             &support(&cone, NormalSide::Negative),
@@ -1047,7 +1071,10 @@ mod tests {
         .expect("folds");
         assert!(matches!(blended.surface, Surface::Cylinder(_)));
         let m = blended.centre_at(0.0);
-        assert!(m.x < 4.0 && m.y.abs() < 1e-12, "the centre lies inside the lens on its axis: {m:?}");
+        assert!(
+            m.x < 4.0 && m.y.abs() < 1e-12,
+            "the centre lies inside the lens on its axis: {m:?}"
+        );
         assert!((m.dist(Vec3::new(0.0, 3.0, 0.0)) - 4.5).abs() < 1e-12);
         check_against_definition(&blended, [&b, &a], &[0.0, 2.0]);
     }
@@ -1055,7 +1082,10 @@ mod tests {
     #[test]
     fn a_radius_too_large_for_the_edge_has_no_section() {
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 2.0));
+        let mantle = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            2.0,
+        ));
         let rim = Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
             2.0,
@@ -1094,12 +1124,24 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
         let t = Symmetry::of(&line).expect("a line");
         assert!(t.motion(2.0).apply_point(Vec3::X).dist(Vec3::new(1.0, 2.0, 0.0)) < 1e-15);
-        let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 1.0));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+            1.0,
+        ));
         let r = Symmetry::of(&circle).expect("a circle");
         assert!(r.motion(FRAC_PI_2).apply_point(Vec3::X).dist(Vec3::Y) < 1e-15);
-        assert!(circle.eval(FRAC_PI_2).dist(r.motion(FRAC_PI_2).apply_point(circle.eval(0.0))) < 1e-15);
+        assert!(
+            circle
+                .eval(FRAC_PI_2)
+                .dist(r.motion(FRAC_PI_2).apply_point(circle.eval(0.0)))
+                < 1e-15
+        );
         let s = sqrt(0.5);
-        let tilted = Torus::new(Frame::new(Vec3::ZERO, Vec3::new(0.0, s, s), Vec3::X).expect("frame"), 5.0, 1.0);
+        let tilted = Torus::new(
+            Frame::new(Vec3::ZERO, Vec3::new(0.0, s, s), Vec3::X).expect("frame"),
+            5.0,
+            1.0,
+        );
         assert!(!Surface::Torus(tilted).invariant_under(&Symmetry::Rotation(
             Frame::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X, Vec3::Y).expect("frame")
         )));

@@ -469,7 +469,6 @@ export const en = {
   'requestError.wrongState': 'Not possible right now ({code}).',
   'requestError.sessionLost': 'The kernel no longer knows the session.',
   'requestError.internal': 'Internal error of the kernel: {error}',
-  'unsupported.Feature.Fillet': 'The kernel cannot build fillets yet.',
   'unsupported.Sketch.Constraint': 'The part has a sketch constraint this application cannot show yet.',
   'wrongState.SketchPlaced':
     'The sketch cannot be opened because its face cannot be found or is not planar. Choose a new placement with “Edit feature”.',
@@ -629,6 +628,16 @@ export const en = {
   'error.Operation.Blend.NotManifold': 'The round would leave edges with one or three faces.',
   'error.Operation.Blend.Touching': 'The round touches {o0} without a common edge.',
   'error.Operation.Blend.Unnamed': 'Internal error: a face of the round has no name.',
+  'error.Operation.Blend.Unsupported.RunOut':
+    'The faces along {o0} become tangent somewhere; such a round cannot be built yet.',
+  'error.Operation.Blend.Unsupported.Surface':
+    'The round along {o0} cannot be built yet: only straight and circular edges between faces that keep their shape along them are rounded.',
+  'error.Operation.Blend.Unsupported.Overflow':
+    'The round along {o0} runs over the edge {o1}; such a round cannot be built yet. Choose a smaller radius.',
+  'error.Operation.Blend.Unsupported.Vertex':
+    'The rounds cannot be joined at {o0} yet: only corners of three edges with equal radii, or rounds ending at a face, are built.',
+  'error.Operation.Blend.Unsupported.Strip':
+    'Something lies on {o0} where the round would remove it, such as a hole or another edge; such a round cannot be built yet.',
   'error.Operation.Boolean.OpenOperand': '{o0} is not closed.',
   'error.Operation.Boolean.ToleranceExceeded': 'The combination needs a tolerance above the limit.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
