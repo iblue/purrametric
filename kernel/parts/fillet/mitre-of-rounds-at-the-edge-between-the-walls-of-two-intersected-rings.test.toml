@@ -1,0 +1,11 @@
+description = "Bug report 2026-10-28-185640: the rings of fillet/mitre-of-rounds-reaching-the-edge-between-their-walls-at-different-heights (circular segments on Right and Front revolved by ±179° and ±99°), intersected instead of removed; two edges of the bottom face z = 0 that meet at a corner below the sharp edge between their other supports rounded with r = 9. Each of those supports is a crossing face of the other round; the fillet failed with Unclosed, for the same reasons as that test."
+
+# Not checked by hand: the rounds along the tori of the rings have no closed form, and the counts are the kernel's.
+# The test pins that the part builds a valid body; the analytic case of the same mitre is checked by hand in the tests
+# of the blend.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 7
+genus = 0
