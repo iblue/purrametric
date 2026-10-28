@@ -2,9 +2,13 @@
 //! a torus built by hand.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus};
+use pm_geometry::{
+    Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
+    SurfaceCurve, Torus,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_trace::TopologyKind;
@@ -1087,6 +1091,97 @@ fn diagonal(world: &mut World, body: BodyId) -> (EdgeId, VertexId, VertexId) {
 }
 
 #[test]
+fn rerouting_a_loop_cuts_a_corner_off_and_back_on() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let (diagonal, _, _) = diagonal(&mut world, body);
+    let from = lane_from(&world, top, corner(4));
+    let to = world.lane(from).next().id();
+    let (e45, e57) = (world.lane(from).edge().id(), world.lane(to).edge().id());
+    let spec = |edge, direction| LaneSpec {
+        edge,
+        direction,
+        pcurve: pcurve(),
+    };
+    world.reroute_loop(top, from, to, vec![spec(diagonal, Direction::Along)]);
+    let corners: Vec<Vec3> = world
+        .face(top)
+        .lanes()
+        .map(|l| l.start_vertex().expect("a vertex").point())
+        .collect();
+    assert_eq!(corners, vec![corner(4), corner(7), corner(6)]);
+    for edge in [e45, e57] {
+        assert_eq!(
+            world.edge(edge).lanes().count(),
+            1,
+            "the edges keep the lanes of their other faces"
+        );
+    }
+    // Back: the diagonal loses its only lane and goes, its vertices stay with their other edges.
+    let lane = lane_from(&world, top, corner(4));
+    let along = |edge: EdgeId, from: Vec3| {
+        let start = world.edge(edge).start().expect("a vertex").point();
+        spec(
+            edge,
+            if start == from {
+                Direction::Along
+            } else {
+                Direction::Against
+            },
+        )
+    };
+    let path = vec![along(e45, corner(4)), along(e57, corner(5))];
+    world.reroute_loop(top, lane, lane, path);
+    assert!(world.edges().try_get(diagonal).is_none());
+    assert_valid(&world, body, 0);
+}
+
+#[test]
+fn rerouting_a_whole_loop_replaces_it_by_a_closed_chain() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let cap = world
+        .body(body)
+        .faces()
+        .find(|f| f.name() == &name(4))
+        .expect("the top cap")
+        .id();
+    let lane = world.face(cap).lanes().next().expect("a lane");
+    let (lane, rim) = (lane.id(), lane.edge().id());
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let smaller = world.add_edge(Curve::Circle(Circle::new(frame, 0.5)), 0.0, TAU, None, None, None, None);
+    let ring = LaneSpec {
+        edge: smaller,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    };
+    world.reroute_loop(cap, lane, lane, vec![ring.clone()]);
+    assert_eq!(
+        world.edge(rim).lanes().count(),
+        1,
+        "the rim keeps the lane of the mantle"
+    );
+    let lanes: Vec<EdgeId> = world.face(cap).lanes().map(|l| l.edge().id()).collect();
+    assert_eq!(lanes, vec![smaller]);
+    // A path that does not begin where the run does is a bug.
+    let top = face_at_height_of_cube(&mut world);
+    let from = world.face(top.0).lanes().next().expect("a lane").id();
+    let payload = Bug::guard(move || {
+        let mut world = world;
+        world.reroute_loop(top.0, from, from, vec![ring]);
+    })
+    .expect_err("a ring for a run that is not the whole loop");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
+/// The top of a new cube in `world`.
+fn face_at_height_of_cube(world: &mut World) -> (FaceId, BodyId) {
+    let body = cube_at(world, 7, Vec3::new(5.0, 0.0, 0.0));
+    (face_at_height(world, body, 1.0), body)
+}
+
+#[test]
 fn splitting_a_face_gives_the_new_face_the_side_left_of_the_path() {
     let mut world = World::new();
     let body = cube(&mut world, 1);
@@ -1178,6 +1273,33 @@ fn torus_with_meridian(world: &mut World) -> (BodyId, FaceId, EdgeId) {
     };
     assert_eq!(world.cut_ring(face, spec, &[]), None);
     (body, face, meridian)
+}
+
+#[test]
+fn a_ring_closed_on_a_whole_torus_cuts_out_a_disc_of_genus_zero() {
+    // A circle of radius 0.5 in the parameter plane about (1, 1): the face left of it is the disc, the rest the torus
+    // with a hole; together the torus, of genus one.
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+    let face = world.add_face(shell, torus.clone(), Facing::Outward, name(2), None, vec![]);
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 1.0), Vec2::X, Vec2::Y), 0.5));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(torus, circle.clone())));
+    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve: circle,
+        }],
+    };
+    let disc = world.cut_ring(face, spec, &[]).expect("a new face left of the ring");
+    let loop_of = |f: FaceId| world.face(f).loops().next().expect("a loop");
+    assert!(loop_of(disc).encloses_face(), "the disc lies inside its loop");
+    assert!(!loop_of(face).encloses_face(), "the rest lies outside its loop");
+    assert_valid(&world, body, 1);
 }
 
 #[test]

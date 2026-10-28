@@ -316,7 +316,11 @@ impl Parser<'_> {
                 self.expect(b')', "')'")?;
                 Ok(inner)
             }
-            Some(c) if c.is_ascii_digit() => self.number(),
+            Some(c)
+                if c.is_ascii_digit() || (c == b'.' && self.text.get(self.at + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
+                self.number()
+            }
             Some(_) => {
                 let name = self.word();
                 if name.is_empty() {
@@ -500,12 +504,17 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
     fn arithmetic_constants_and_single_quotes_read() {
         let program = "precondition{}\n{\n const g = {\"E1\": [1, 2]};\n \
                        extrude(context, id + \"F1\", {\"depth\" : (8 - 2.5) * mm, \"a\" : 1 / 4 * mm, \
-                       \"b\" : getVariable(context, 'h1') * mm});\n}";
+                       \"b\" : getVariable(context, 'h1') * mm, \"c\" : .25 * mm});\n}";
         let calls = read_program(program).expect("reads");
         let map = &calls[0].args[2];
         assert_eq!(map.get("depth").and_then(Expr::number), Some(5.5));
         assert_eq!(map.get("a").and_then(Expr::number), Some(0.25));
         assert_eq!(map.get("b").and_then(Expr::number), None);
+        assert_eq!(
+            map.get("c").and_then(Expr::number),
+            Some(0.25),
+            "a number without its leading zero"
+        );
         let Some(Expr::Mul(variable, _)) = map.get("b") else {
             panic!("a product");
         };

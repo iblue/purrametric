@@ -1,0 +1,275 @@
+//! The fillet feature: rounds edges of one or more bodies with a constant radius per set. The operation is the blend;
+//! the feature collects the edges, splits them by body and gives the names.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pm_geometry::{BlendSection, CurveEval, Law};
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::Vec3;
+use pm_operations::prelude::*;
+use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, SewPartner};
+use pm_topology::{BodyId, EdgeId, World};
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::reference::{Located, Need, ReferenceError};
+use crate::regeneration::Regeneration;
+
+/// A set of edges rounded with one radius.
+///
+/// Invariant: none beyond its fields; the radius is checked when the feature regenerates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilletSet {
+    /// Edges, or faces whose edges are rounded; each resolved with [`Need::Many`].
+    pub targets: Vec<Reference>,
+    /// The radius, greater than 0.
+    pub radius: f64,
+}
+
+/// Edges rounded with a constant radius per set.
+///
+/// Invariant: at least one set. Established by [`FilletFeature::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilletFeature {
+    header: FeatureHeader,
+    sets: Vec<FilletSet>,
+    propagate: bool,
+}
+
+impl FilletFeature {
+    /// A fillet named `name` (e.g. Fillet 1), not suppressed, with `sets`; with `propagate`, edges that continue a
+    /// chosen edge tangentially are rounded with it.
+    ///
+    /// # Preconditions
+    /// At least one set.
+    pub fn new(name: Name, sets: Vec<FilletSet>, propagate: bool) -> FilletFeature {
+        assert!(!sets.is_empty(), "a fillet has at least one set");
+        FilletFeature {
+            header: FeatureHeader::new(name),
+            sets,
+            propagate,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The header, to suppress the feature or bring it back.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The sets.
+    pub fn sets(&self) -> &[FilletSet] {
+        &self.sets
+    }
+
+    /// True if edges that continue a chosen edge tangentially are rounded with it.
+    pub fn propagate(&self) -> bool {
+        self.propagate
+    }
+
+    /// The targets of all sets, set by set.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.sets.iter().flat_map(|s| &s.targets).collect()
+    }
+
+    /// Replaces the reference at `index` (in the order of [`FilletFeature::references`]).
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        let slot = self
+            .sets
+            .iter_mut()
+            .flat_map(|s| &mut s.targets)
+            .nth(index)
+            .unwrap_or_else(|| panic!("the fillet has no reference at {index}"));
+        *slot = reference;
+    }
+
+    /// Regenerates the fillet:
+    ///
+    /// 1. **Radii:** a radius not above 0 in a set is an error.
+    /// 2. **Resolving** every reference with [`Need::Many`]: the hits of a reference to an edge are chosen edges
+    ///    (explicit), the edges of all loops of the faces of a reference to a face are taken along. Any other kind is
+    ///    [`ReferenceError::WrongKind`].
+    /// 3. **Merging:** per edge its radius and whether it is explicit in one of the sets; the same edge in two sets
+    ///    with different radii is an error, with the same radius it counts once.
+    /// 4. **By body:** the body of every edge through one of its faces; bodies and the edges in each by the order of
+    ///    their names, so that the order of the chains does not depend on IDs.
+    /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
+    ///    open, slit) are passed over. A face of the blend is named `Blend` after its edge, a corner `Corner` after
+    ///    its vertex, both with the names in the world before the blend.
+    /// 6. **Effect:** no face from all blends together is an error.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a radius; [`FeatureError::Reference`] for a target;
+    /// [`ParameterError::EdgeInTwoSets`]; [`FeatureError::Operation`] with the error of a blend;
+    /// [`ParameterError::NothingToBlend`].
+    ///
+    /// # Cost
+    /// O(lanes of the faces hit + edges hit) to collect, a walk of four handles per edge to its body; the blends.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        if let Some(set) = self.sets.iter().find(|s| s.radius.is_nan() || s.radius <= 0.0) {
+            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
+                length: set.radius,
+            }));
+        }
+        let edges = self.collect(ctx)?;
+        let world = ctx.input().world();
+        let mut by_body: BTreeMap<BodyId, Vec<(Name, EdgeId, Chosen)>> = BTreeMap::new();
+        for (edge, chosen) in edges {
+            let body = world
+                .edge(edge)
+                .lanes()
+                .next()
+                .expect("an edge of a body has a lane")
+                .face()
+                .body()
+                .id();
+            let name = ctx.input().name_of(Located::Edge(edge));
+            by_body.entry(body).or_default().push((name, edge, chosen));
+        }
+        let mut bodies: Vec<(Name, BodyId)> = by_body.keys().map(|&b| (world.body(b).name().clone(), b)).collect();
+        bodies.sort();
+        let options = BlendOptions {
+            propagate: self.propagate,
+        };
+        let feature = ctx.feature().clone();
+        let mut faces = 0;
+        for (_, body) in bodies {
+            let mut edges = by_body.remove(&body).expect("every body of the list has edges");
+            edges.sort_by(|a, b| a.0.cmp(&b.0));
+            let chains: Vec<BlendChainSpec> = edges
+                .iter()
+                .map(|&(_, edge, chosen)| BlendChainSpec {
+                    edges: vec![edge],
+                    section: Arc::new(BlendSection::Circular(Law::Constant(chosen.radius))),
+                    skip_unblendable: !chosen.explicit,
+                })
+                .collect();
+            let name = |world: &World, cell: BlendCell| match cell {
+                BlendCell::Blend(e) => world
+                    .edge(e)
+                    .name()
+                    .map(|n| Name::created(feature.clone(), Token::Blend, vec![n.clone()])),
+                BlendCell::Corner(v) => world
+                    .vertex(v)
+                    .name()
+                    .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
+            };
+            let result = ctx.operation(OperationKind::Blend, |world| world.blend(body, &chains, options, name));
+            faces += result
+                .map_err(|error| blend_failure(ctx.input().world(), error))?
+                .faces
+                .len();
+        }
+        if faces == 0 {
+            return Err(FeatureError::Parameter(ParameterError::NothingToBlend));
+        }
+        Ok(())
+    }
+
+    /// Steps 2 and 3: every edge with its radius and whether it was chosen explicitly, ascending by ID.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`]; [`ParameterError::EdgeInTwoSets`].
+    fn collect(&self, ctx: &mut Regeneration<'_>) -> Result<BTreeMap<EdgeId, Chosen>, FeatureError> {
+        let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
+        let mut index = 0;
+        for (set, s) in self.sets.iter().enumerate() {
+            for target in &s.targets {
+                let kind = target.kind();
+                if kind != EntityKind::Edge && kind != EntityKind::Face {
+                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                }
+                let hits = ctx.resolve(index, kind, Need::Many)?.hits;
+                index += 1;
+                let world = ctx.input().world();
+                let mut found: Vec<(EdgeId, bool)> = Vec::new();
+                for hit in hits {
+                    match hit {
+                        Located::Edge(edge) => found.push((edge, true)),
+                        Located::Face(face) => found.extend(world.face(face).lanes().map(|l| (l.edge().id(), false))),
+                        other => panic!("a reference to an edge or a face hit {other:?}"),
+                    }
+                }
+                for (edge, explicit) in found {
+                    let chosen = Chosen {
+                        radius: s.radius,
+                        explicit,
+                        set,
+                    };
+                    match edges.get_mut(&edge) {
+                        None => {
+                            edges.insert(edge, chosen);
+                        }
+                        Some(before) if before.radius == chosen.radius => before.explicit |= explicit,
+                        Some(before) => {
+                            return Err(FeatureError::Parameter(ParameterError::EdgeInTwoSets {
+                                edge: ctx.input().name_of(Located::Edge(edge)),
+                                sets: vec![before.set, set],
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(edges)
+    }
+}
+
+/// How an edge was chosen: its radius, whether explicitly, and the first set it came from.
+#[derive(Clone, Copy, Debug)]
+struct Chosen {
+    radius: f64,
+    explicit: bool,
+    set: usize,
+}
+
+/// The failure of a blend as the error of the feature: the IDs it names become the names of the objects in `world`,
+/// the world before the blend, where the IDs of the body are those of the error; a parameter on an edge becomes its
+/// point.
+fn blend_failure(world: &World, error: BlendError) -> FeatureError {
+    let edge = |e| world.edges().try_get(e).and_then(|x| x.name().cloned());
+    let vertex = |v| world.vertices().try_get(v).and_then(|x| x.name().cloned());
+    let face = |f| world.faces().try_get(f).map(|x| x.name().clone());
+    let cell = |c| match c {
+        BlendCell::Blend(e) => edge(e),
+        BlendCell::Corner(v) => vertex(v),
+    };
+    let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
+        BlendError::LaminarEdge(e) | BlendError::SlitEdge(e) | BlendError::SmoothEdge(e) | BlendError::TooSmall(e) => {
+            (vec![edge(*e)], None)
+        }
+        BlendError::ChainConflict(v) | BlendError::NoCap(v) => (vec![vertex(*v)], None),
+        BlendError::TooBig(e, t) => (
+            vec![edge(*e)],
+            world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),
+        ),
+        BlendError::IntersectionFailed(c, partner, why) => {
+            let partner = match *partner {
+                SewPartner::Face(f) => face(f),
+                SewPartner::Edge(e) => edge(e),
+                SewPartner::Sheet(other) => cell(other),
+            };
+            (vec![cell(*c), partner], Some(why.near()))
+        }
+        BlendError::Unsupported(reason) => match *reason {
+            BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) => (vec![edge(e)], None),
+            BlendUnsupported::Overflow(e, x) => (vec![edge(e), edge(x)], None),
+            BlendUnsupported::Vertex(v) => (vec![vertex(v)], None),
+            BlendUnsupported::Strip(f) => (vec![face(f)], None),
+        },
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::Blend,
+        error: OperationError::Blend(Box::new(error)),
+        objects: objects.into_iter().flatten().collect(),
+        position,
+    })
+}

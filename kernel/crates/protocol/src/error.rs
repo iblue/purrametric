@@ -41,7 +41,7 @@ pub enum RequestError {
     },
     /// The request is valid, but the kernel does not implement it yet, e.g. a feature kind without an implementation.
     Unsupported {
-        /// The code of what is missing, e.g. `"Feature.Fillet"`.
+        /// The code of what is missing, e.g. `"Sketch.Constraint"`.
         code: String,
     },
     /// The request is not allowed in the session's current state, e.g. editing a sketch while none is open.

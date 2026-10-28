@@ -121,6 +121,64 @@ impl Vec2 {
         Some(a + Vec2::new(q.y * pp - p.y * qq, p.x * qq - q.x * pp) * (1.0 / d))
     }
 
+    /// The point where the lines n₁ · p = c₁ and n₂ · p = c₂ meet, by Cramer's rule; empty for parallel normals
+    /// (n₁ × n₂ = 0), whose lines meet nowhere or everywhere. E.g. the centre of a circle tangent to two lines: the
+    /// meeting point of the lines moved by the radius.
+    ///
+    /// # Cost
+    /// O(1), no square root.
+    pub fn lines_meet(n1: Vec2, c1: f64, n2: Vec2, c2: f64) -> Option<Vec2> {
+        let d = n1.cross(n2);
+        if d == 0.0 {
+            return None;
+        }
+        Some(Vec2::new((c1 * n2.y - n1.y * c2) / d, (n1.x * c2 - c1 * n2.x) / d))
+    }
+
+    /// The points where the line n · p = c meets the circle about `centre` with `radius`: from the foot of the centre
+    /// on the line, the half chord to both sides, first against n turned by +90°, then along it; the same point twice
+    /// where the line touches the circle; empty where it misses it.
+    ///
+    /// # Preconditions
+    /// `n` is a unit vector.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    pub fn line_meets_circle(n: Vec2, c: f64, centre: Vec2, radius: f64) -> Option<[Vec2; 2]> {
+        assert!(n.is_unit(), "the normal of the line is a unit vector, got {n:?}");
+        let distance = n.dot(centre) - c;
+        let half_squared = radius * radius - distance * distance;
+        if half_squared < 0.0 {
+            return None;
+        }
+        let foot = centre - n * distance;
+        let half = n.perpendicular() * sqrt(half_squared);
+        Some([foot - half, foot + half])
+    }
+
+    /// The points where the circle about `c1` with radius `r1` meets the one about `c2` with radius `r2`: from the foot
+    /// on the line of the centres, the half chord to both sides, first against the direction from `c1` to `c2` turned
+    /// by +90°, then along it; the same point twice where the circles touch; empty where they miss each other or are
+    /// concentric.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    pub fn circles_meet(c1: Vec2, r1: f64, c2: Vec2, r2: f64) -> Option<[Vec2; 2]> {
+        let d = c2 - c1;
+        let dd = d.dot(d);
+        if dd == 0.0 {
+            return None;
+        }
+        let along = (r1 * r1 - r2 * r2 + dd) / (2.0 * dd);
+        let half_squared = r1 * r1 / dd - along * along;
+        if half_squared < 0.0 {
+            return None;
+        }
+        let foot = c1 + d * along;
+        let half = d.perpendicular() * sqrt(half_squared);
+        Some([foot - half, foot + half])
+    }
+
     /// The point (x, y, z) in space: the one place where a point of the plane gains a third coordinate, e.g. a point of
     /// a sketch or of a parameter plane drawn in the plane z = 0.
     #[inline]
@@ -511,6 +569,41 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_lines_meet_in_one_point_unless_parallel() {
+        let (n1, n2) = (Vec2::new(1.0, 0.0), Vec2::new(0.6, 0.8));
+        let p = Vec2::lines_meet(n1, 2.0, n2, 3.0).expect("not parallel");
+        assert!((n1.dot(p) - 2.0).abs() < 1e-15 && (n2.dot(p) - 3.0).abs() < 1e-15);
+        assert_eq!(Vec2::lines_meet(n1, 2.0, n1 * -1.0, 1.0), None);
+    }
+
+    #[test]
+    fn a_line_meets_a_circle_twice_touches_it_or_misses_it() {
+        let (n, centre) = (Vec2::new(0.0, 1.0), Vec2::new(1.0, 2.0));
+        let [a, b] = Vec2::line_meets_circle(n, 2.5, centre, 1.0).expect("crosses");
+        for p in [a, b] {
+            assert!((n.dot(p) - 2.5).abs() < 1e-15 && ((p - centre).length() - 1.0).abs() < 1e-15);
+        }
+        assert!(a.x > b.x, "first against n turned by +90°, which points along −x");
+        let [t, u] = Vec2::line_meets_circle(n, 3.0, centre, 1.0).expect("touches");
+        assert_eq!((t, u), (Vec2::new(1.0, 3.0), Vec2::new(1.0, 3.0)));
+        assert_eq!(Vec2::line_meets_circle(n, 3.5, centre, 1.0), None);
+    }
+
+    #[test]
+    fn two_circles_meet_twice_touch_or_miss_each_other() {
+        let (c1, c2) = (Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let [a, b] = Vec2::circles_meet(c1, 3.0, c2, 2.0).expect("cross");
+        for p in [a, b] {
+            assert!(((p - c1).length() - 3.0).abs() < 1e-14 && ((p - c2).length() - 2.0).abs() < 1e-14);
+        }
+        assert!(a.y < 0.0 && b.y > 0.0, "first to the right of the line of the centres");
+        let [t, _] = Vec2::circles_meet(c1, 2.0, c2, 2.0).expect("touch");
+        assert_eq!(t, Vec2::new(2.0, 0.0));
+        assert_eq!(Vec2::circles_meet(c1, 1.0, c2, 2.0), None);
+        assert_eq!(Vec2::circles_meet(c1, 1.0, c1, 2.0), None);
+    }
 
     #[test]
     fn the_circumcentre_lies_as_far_from_all_three_points() {

@@ -22,7 +22,7 @@ use pm_features::{
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
-use pm_operations::{BooleanError, ProfileError, SweepError};
+use pm_operations::{BlendError, BlendUnsupported, BooleanError, ProfileError, SweepError};
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::SketchError;
@@ -147,6 +147,15 @@ impl Coded for ParameterError {
             ParameterError::ProjectionUnsupported { edge } => {
                 data.segment("ProjectionUnsupported").objects([edge]);
             }
+            ParameterError::EdgeInTwoSets { edge, sets } => {
+                data.segment("EdgeInTwoSets").objects([edge]);
+                for &set in sets {
+                    data.index(set);
+                }
+            }
+            ParameterError::NothingToBlend => {
+                data.segment("NothingToBlend");
+            }
             ParameterError::PierceFailed { edge, near } => {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);
@@ -217,6 +226,10 @@ impl Coded for OperationFailure {
             }
             OperationError::Boolean(error) => {
                 data.segment("Boolean");
+                error.describe(data);
+            }
+            OperationError::Blend(error) => {
+                data.segment("Blend");
                 error.describe(data);
             }
         }
@@ -297,6 +310,48 @@ impl Coded for BooleanError {
                     IntersectionError::Coincident(_) => "Coincident",
                     IntersectionError::Tangential(_) => "Tangential",
                     IntersectionError::Unsupported(_) => "Unsupported",
+                });
+            }
+        }
+    }
+}
+
+/// The objects and the place of a blend come from the feature, which translates its IDs; here only the code.
+impl Coded for BlendError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            BlendError::LaminarEdge(_) => {
+                data.segment("LaminarEdge");
+            }
+            BlendError::SlitEdge(_) => {
+                data.segment("SlitEdge");
+            }
+            BlendError::SmoothEdge(_) => {
+                data.segment("SmoothEdge");
+            }
+            BlendError::TooSmall(_) => {
+                data.segment("TooSmall");
+            }
+            BlendError::ChainConflict(_) => {
+                data.segment("ChainConflict");
+            }
+            BlendError::TooBig(..) => {
+                data.segment("TooBig");
+            }
+            BlendError::NoCap(_) => {
+                data.segment("NoCap");
+            }
+            BlendError::IntersectionFailed(..) => {
+                data.segment("IntersectionFailed");
+            }
+            BlendError::Unsupported(reason) => {
+                data.segment("Unsupported");
+                data.segment(match reason {
+                    BlendUnsupported::RunOut(_) => "RunOut",
+                    BlendUnsupported::Surface(_) => "Surface",
+                    BlendUnsupported::Overflow(..) => "Overflow",
+                    BlendUnsupported::Vertex(_) => "Vertex",
+                    BlendUnsupported::Strip(_) => "Strip",
                 });
             }
         }
@@ -413,7 +468,7 @@ impl Coded for ReorderError {
 pub enum Refusal {
     /// The request does not decode, or names something the session does not have. The detail is for developers.
     BadRequest(String),
-    /// The kernel does not implement what is asked, by the code of what is missing (e.g. `Feature.Fillet`).
+    /// The kernel does not implement what is asked, by the code of what is missing (e.g. `Sketch.Constraint`).
     Unsupported(&'static str),
     /// The request does not fit the session's state, by the code of the state it needs (e.g. `SketchOpen`).
     WrongState(&'static str),
@@ -527,6 +582,34 @@ mod tests {
     }
 
     #[test]
+    fn a_blend_names_what_it_does_not_resolve_yet_and_a_fillet_its_sets() {
+        let mut names = NameTable::new();
+        let vertex = Name::numbered(None, Token::Point, 2);
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(BlendError::Unsupported(BlendUnsupported::Vertex(
+                <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            )))),
+            objects: vec![vertex.clone()],
+            position: None,
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.Unsupported.Vertex");
+        assert_eq!(view.objects, vec![names.id(&vertex)]);
+        let edge = Name::numbered(None, Token::Line, 3);
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::EdgeInTwoSets {
+                edge: edge.clone(),
+                sets: vec![0, 2],
+            }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.EdgeInTwoSets");
+        assert_eq!(view.objects, vec![names.id(&edge)]);
+        assert_eq!(view.numbers, vec![0.0, 2.0]);
+    }
+
+    #[test]
     fn a_failed_pierce_names_its_edge_and_where() {
         let mut names = NameTable::new();
         let edge = Name::numbered(None, Token::Line, 3);
@@ -606,9 +689,9 @@ mod tests {
     fn refusals_become_request_errors() {
         let mut names = NameTable::new();
         assert_eq!(
-            request_error(&Refusal::Unsupported("Feature.Fillet"), &mut names),
+            request_error(&Refusal::Unsupported("Sketch.Constraint"), &mut names),
             RequestError::Unsupported {
-                code: "Feature.Fillet".to_string()
+                code: "Sketch.Constraint".to_string()
             }
         );
         let RequestError::Refused { error } =

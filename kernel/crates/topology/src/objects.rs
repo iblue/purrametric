@@ -1,7 +1,9 @@
 //! The objects of the topology and their enums. Attributes are read everywhere through getters and written only
 //! inside this crate, by the methods of the world that keep both directions of every relation.
 
-use pm_geometry::{Curve, PCurve, Surface};
+use std::sync::Arc;
+
+use pm_geometry::{BlendSection, Curve, PCurve, Surface};
 use pm_naming::Name;
 use pm_numerics::Vec3;
 
@@ -79,11 +81,10 @@ impl Direction {
 
 /// That a face is a blend, set by the operation that builds it, so that direct editing can remove and rebuild blends
 /// without recognizing them geometrically.
-///
-/// Only the variant whose data exists is present: the blend along an edge (`Section`, with the shared cross section
-/// and its laws) joins with the geometry of blends.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BlendKind {
+    /// A round or chamfer along an edge, with its cross section and its courses, shared.
+    Section(Arc<BlendSection>),
     /// A corner face where three or more blends meet.
     Corner,
 }

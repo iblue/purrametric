@@ -99,8 +99,8 @@ pub(crate) fn rectangle(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEd
 }
 
 /// A part with the sketch of a 20 × 10 rectangle on Top, extruded blind by 5.
-struct Block {
-    part: Part,
+pub(crate) struct Block {
+    pub(crate) part: Part,
     sink: Arc<Collect>,
     /// The edited sketch, the start of further edits.
     sketch: Sketch,
@@ -136,7 +136,7 @@ fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Feature {
     ))
 }
 
-fn block() -> Block {
+pub(crate) fn block() -> Block {
     let sink = Arc::new(Collect::default());
     let mut part = Part::new(sink.clone());
     let (feature, sketch, names) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 20.0, 10.0));
@@ -704,7 +704,7 @@ fn a_part_can_move_between_threads() {
 }
 
 /// The edits of a circle of radius `r` around (x, y): its centre (edit 0) and the circle (edit 1).
-fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
+pub(crate) fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
     vec![
         SketchEdit::AddPoint {
             position: Vec3::new(x, y, 0.0),
@@ -720,7 +720,7 @@ fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
 }
 
 /// The reference to a face of the state at `at` whose name has the role `role`.
-fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
+pub(crate) fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
     let state = part.state_after(at).expect("computed");
     let face = state
         .world()
@@ -733,7 +733,7 @@ fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
 }
 
 /// Inserts a sketch on `placement` with `edits` at the marker and regenerates it; returns its index.
-fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) -> usize {
+pub(crate) fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) -> usize {
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
         .edit(edits)
@@ -744,7 +744,12 @@ fn sketch_on(part: &mut Part, placement: SketchPlacement, edits: &[SketchEdit]) 
 }
 
 /// Inserts an extrusion of the first region of the sketch at `sketch` and regenerates it; returns its index.
-fn extrude_with(part: &mut Part, sketch: usize, extent: ExtrudeExtent, flip: bool) -> Result<usize, FeatureError> {
+pub(crate) fn extrude_with(
+    part: &mut Part,
+    sketch: usize,
+    extent: ExtrudeExtent,
+    flip: bool,
+) -> Result<usize, FeatureError> {
     let region = region_reference(part, sketch, 0);
     let name = part.new_feature_name(Token::Extrude);
     let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ToolOperation::NewBody);

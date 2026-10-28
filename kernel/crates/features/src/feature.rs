@@ -5,6 +5,7 @@ use pm_naming::{Name, Reference, Token};
 use crate::boolean_feature::BooleanFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
+use crate::fillet::FilletFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
@@ -59,8 +60,6 @@ impl FeatureHeader {
 /// registry or downcasting; cloning and comparing are derived; dispatch is a `match`, no vtable. Rejected: a trait
 /// `Feature` with boxed implementations, which needs a registry of kinds and type-erased cloning to be saved, and a
 /// downcast wherever the application needs the parameters of a kind.
-///
-/// Only the features that exist are present; Fillet comes with its operation.
 #[derive(Clone, Debug)]
 pub enum Feature {
     /// A sketch in a plane.
@@ -73,6 +72,8 @@ pub enum Feature {
     Sweep(SweepFeature),
     /// Bodies united, subtracted or intersected.
     Boolean(BooleanFeature),
+    /// Edges rounded.
+    Fillet(FilletFeature),
 }
 
 impl Feature {
@@ -84,6 +85,7 @@ impl Feature {
             Feature::Revolve(f) => f.header(),
             Feature::Sweep(f) => f.header(),
             Feature::Boolean(f) => f.header(),
+            Feature::Fillet(f) => f.header(),
         }
     }
 
@@ -100,6 +102,7 @@ impl Feature {
             Feature::Revolve(_) => Token::Revolve,
             Feature::Sweep(_) => Token::Sweep,
             Feature::Boolean(_) => Token::Boolean,
+            Feature::Fillet(_) => Token::Fillet,
         }
     }
 
@@ -116,6 +119,7 @@ impl Feature {
             Feature::Revolve(f) => f.header_mut(),
             Feature::Sweep(f) => f.header_mut(),
             Feature::Boolean(f) => f.header_mut(),
+            Feature::Fillet(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -144,6 +148,7 @@ impl Feature {
             Feature::Revolve(f) => f.references(),
             Feature::Sweep(f) => f.references(),
             Feature::Boolean(f) => f.references(),
+            Feature::Fillet(f) => f.references(),
         }
     }
 
@@ -159,6 +164,7 @@ impl Feature {
             Feature::Revolve(f) => f.set_reference(index, reference),
             Feature::Sweep(f) => f.set_reference(index, reference),
             Feature::Boolean(f) => f.set_reference(index, reference),
+            Feature::Fillet(f) => f.set_reference(index, reference),
         }
     }
 
@@ -186,6 +192,7 @@ impl Feature {
             Feature::Revolve(f) => f.regenerate(ctx),
             Feature::Sweep(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
+            Feature::Fillet(f) => f.regenerate(ctx),
         }
     }
 }

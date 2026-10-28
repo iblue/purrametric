@@ -8,9 +8,8 @@ description = "Bug report 2026-10-28-015228: on Right a circle of radius 30.358 
 # θ · ∫ρ ds over the arc of the smaller inside the larger, 2904.933: 37810.997. The centroid from ∫ρ² dA = 76378173.534
 # and ∫yρ dA = 1150143.675 over the disc without the lens: x = −(1 − cos θ) · ∫ρ² dA / V, y = θ · ∫yρ dA / V,
 # z = 150.68235 − sin θ · ∫ρ² dA / V. Four faces (both ends, the mantle, the groove), six edges (on each end an arc of
-# either circle, and the two circles where the tubes meet), four vertices.
-# The genus is not checked: Shell::genus counts a face on a torus whose loops do not wind as a torus with holes, here
-# the mantle and the groove, which are discs, and gives 2 instead of 0.
+# either circle, and the two circles where the tubes meet), four vertices; genus 0: the mantle and the groove are
+# discs on their tori.
 
 [[bodies]]
 name = "Sweep 2 · Body()"
@@ -18,6 +17,7 @@ shells = 1
 faces = 4
 edges = 6
 vertices = 4
+genus = 0
 volume = 477432.98589979915
 area = 37810.99732496258
 centroid = [-77.59847090291615, 2.4809486396046676, 13.546003320955267]

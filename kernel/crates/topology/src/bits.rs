@@ -29,6 +29,9 @@ impl BitHash for World {
             facing(f.facing).bit_hash(state);
             f.name.bit_hash(state);
             f.blend.as_ref().map(blend).bit_hash(state);
+            if let Some(BlendKind::Section(section)) = &f.blend {
+                section.bit_hash(state);
+            }
         });
         arena(&self.loops, state, |l, state| {
             l.face.index().bit_hash(state);
@@ -106,6 +109,7 @@ fn direction(direction: Direction) -> u32 {
 /// The number of the variant in the order of declaration.
 fn blend(blend: &BlendKind) -> u32 {
     match blend {
-        BlendKind::Corner => 0,
+        BlendKind::Section(_) => 0,
+        BlendKind::Corner => 1,
     }
 }

@@ -12,7 +12,7 @@
 use pm_errors::{BugId, BugKind, BugPayload};
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{BooleanError, ProfileError, SweepError};
+use pm_operations::{BlendError, BooleanError, ProfileError, SweepError};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -51,8 +51,7 @@ pub enum FeatureError {
 
 /// The parameters of a feature do not fit together or to the model.
 ///
-/// Only the variants of the features that exist are present; those of the boolean feature and of fillets come with
-/// them.
+/// Only the variants of the features that exist are present.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParameterError {
     /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
@@ -144,6 +143,15 @@ pub enum ParameterError {
         /// Where the search failed.
         near: Vec3,
     },
+    /// Fillet: an edge lies in two sets with different radii, chosen or through a face.
+    EdgeInTwoSets {
+        /// The edge.
+        edge: Name,
+        /// The indices of the two sets.
+        sets: Vec<usize>,
+    },
+    /// Fillet: no edge was rounded, because all came from faces and are smooth or open.
+    NothingToBlend,
 }
 
 /// An operation of a feature failed.
@@ -163,7 +171,7 @@ pub struct OperationFailure {
 /// An operation a feature calls.
 ///
 /// Lives here, not with the operations: it only says which call of a feature failed or was running when a bug
-/// occurred, and the operations never need it. Only the operations that exist are present; blends come with them.
+/// occurred, and the operations never need it. Only the operations that exist are present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OperationKind {
     /// The planar sheet of a profile.
@@ -178,6 +186,8 @@ pub enum OperationKind {
     Boolean,
     /// Merging the faces on one surface after a boolean.
     MergeFaces,
+    /// A blend.
+    Blend,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -192,6 +202,8 @@ pub enum OperationError {
     Sweep(SweepError),
     /// A boolean; boxed, because its error is the largest and would make every result of a feature larger.
     Boolean(Box<BooleanError>),
+    /// A blend; boxed for the reason of the boolean.
+    Blend(Box<BlendError>),
 }
 
 /// The result of a feature does not keep the minimum size.

@@ -1,0 +1,202 @@
+//! Tests of the fillet feature on the block of the part tests: the lid of the example, a chosen edge that survives a
+//! new length, the names of the faces, and the failures of the parameters.
+
+use std::f64::consts::PI;
+
+use pm_analysis::prelude::*;
+use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
+use pm_numerics::LINEAR_RESOLUTION;
+
+use crate::prelude::*;
+use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
+use crate::{
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, OperationError,
+    ParameterError, Part, ReferenceError, SketchPlacement,
+};
+
+/// The area (1 − π/4)·r² a blend of radius `r` takes from the cross section of a right-angled edge.
+fn spandrel(r: f64) -> f64 {
+    (1.0 - PI / 4.0) * r * r
+}
+
+/// Inserts a fillet with `sets` (references and radius) at the marker and regenerates it; returns its index.
+fn fillet(part: &mut Part, sets: Vec<(Vec<Reference>, f64)>) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::Fillet);
+    let sets = sets
+        .into_iter()
+        .map(|(targets, radius)| FilletSet { targets, radius })
+        .collect();
+    let at = part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The volume of the only body of the state after `at`.
+fn volume(part: &Part, at: usize) -> f64 {
+    let state = part.state_after(at).expect("computed");
+    let body = state.bodies()[0];
+    state
+        .world()
+        .body(body)
+        .mass_properties(LINEAR_RESOLUTION)
+        .expect("converges")
+        .volume
+}
+
+/// The reference to the edge of the state after `at` between the faces with the roles `a` and `b`, the first by name.
+fn edge_reference(part: &Part, at: usize, a: Token, b: Token) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let role = |n: &Name| match n.body() {
+        NameBody::Created { role, .. } => Some(*role),
+        _ => None,
+    };
+    let mut edges: Vec<Name> = state
+        .world()
+        .edges()
+        .iter()
+        .filter(|&(id, _)| {
+            let lanes = state.world().edge(id).lanes();
+            let mut roles: Vec<Option<Token>> = lanes.map(|l| role(l.face().name())).collect();
+            roles.sort();
+            let mut want = vec![Some(a), Some(b)];
+            want.sort();
+            roles == want
+        })
+        .map(|(_, e)| e.name().expect("named").clone())
+        .collect();
+    edges.sort();
+    Reference::new(state, edges[0].clone()).expect("the edge exists")
+}
+
+#[test]
+fn the_lid_of_the_block_is_rounded_with_mitres_at_its_corners() {
+    // The example of the documentation: the face End of the 20 × 10 × 5 block with r = 2. Four chains of one edge,
+    // mitres at the corners: the block loses the spandrel along the perimeter 60, and the overlaps at the four corners,
+    // r³·(5/3 − π/2) each, are counted twice. 10 faces: the smaller lid, 4 shortened sides, 4 blends.
+    let mut block = block();
+    let lid = face_reference(&block.part, 1, Token::End);
+    let at = fillet(&mut block.part, vec![(vec![lid], 2.0)]).expect("the fillet regenerates");
+    let state = block.part.state_after(at).expect("computed");
+    assert_eq!(state.world().faces().live(), 10);
+    let fillet = Name::numbered(None, Token::Fillet, 1);
+    let blends = state
+        .world()
+        .faces()
+        .iter()
+        .filter(|(_, f)| matches!(f.name().body(), NameBody::Created { role: Token::Blend, .. }))
+        .filter(|(_, f)| f.name().features().contains(&fillet))
+        .count();
+    assert_eq!(blends, 4);
+    let r: f64 = 2.0;
+    let exact = 1000.0 - 60.0 * spandrel(r) + 4.0 * r * r * r * (5.0 / 3.0 - PI / 2.0);
+    assert!(
+        (volume(&block.part, at) - exact).abs() < 1e-6,
+        "{}",
+        volume(&block.part, at)
+    );
+}
+
+#[test]
+fn a_chosen_edge_is_rounded_again_after_a_new_length() {
+    // One edge between a side and the lid with r = 1: the block loses the spandrel over the length of the edge.
+    let mut block = block();
+    let edge = edge_reference(&block.part, 1, Token::Side, Token::End);
+    let at = fillet(&mut block.part, vec![(vec![edge], 1.0)]).expect("the fillet regenerates");
+    let before = volume(&block.part, at);
+    let length = 1000.0 - before;
+    assert!(
+        (length - spandrel(1.0) * 10.0).abs() < 1e-9 || (length - spandrel(1.0) * 20.0).abs() < 1e-9,
+        "the spandrel over a side of 10 or 20: {length}"
+    );
+    let Feature::Extrude(extrude) = block.part.features()[1].clone() else {
+        panic!("the second feature is the extrusion");
+    };
+    let longer = crate::ExtrudeFeature::new(
+        extrude.header().name().clone(),
+        extrude.regions().to_vec(),
+        ExtrudeExtent::OneSide(EndCondition::Blind(8.0)),
+        false,
+        extrude.operation().clone(),
+    );
+    block.part.replace(1, Feature::Extrude(longer));
+    block.part.regenerate(1).expect("the part regenerates");
+    assert!((volume(&block.part, at) - (1600.0 - length)).abs() < 1e-9);
+}
+
+#[test]
+fn a_radius_not_above_zero_fails() {
+    let mut block = block();
+    let lid = face_reference(&block.part, 1, Token::End);
+    let error = fillet(&mut block.part, vec![(vec![lid], 0.0)]).expect_err("no radius");
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == 0.0
+    ));
+}
+
+#[test]
+fn an_edge_in_two_sets_with_different_radii_fails_and_with_the_same_counts_once() {
+    let mut block = block();
+    let lid = face_reference(&block.part, 1, Token::End);
+    let edge = edge_reference(&block.part, 1, Token::Side, Token::End);
+    let error = fillet(
+        &mut block.part,
+        vec![(vec![lid.clone()], 1.0), (vec![edge.clone()], 2.0)],
+    )
+    .expect_err("two radii for one edge");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::EdgeInTwoSets { edge: e, sets })
+            if e == edge.name() && sets == &vec![0, 1]),
+        "{error:?}"
+    );
+    let at = block.part.features().len() - 1;
+    block.part.remove(at);
+    fillet(&mut block.part, vec![(vec![lid], 1.0), (vec![edge], 1.0)]).expect("one radius for the edge");
+}
+
+#[test]
+fn a_reference_to_a_body_is_of_the_wrong_kind() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let body = state.world().body(state.bodies()[0]).name().clone();
+    let body = Reference::new(state, body).expect("the body exists");
+    assert_eq!(body.kind(), EntityKind::Body);
+    let error = fillet(&mut block.part, vec![(vec![body], 1.0)]).expect_err("a body");
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_face_with_only_smooth_edges_has_nothing_to_round() {
+    // The rim of a cylinder rounded, then the torus of that round chosen: both its edges are smooth.
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let sketch = sketch_on(
+        &mut part,
+        SketchPlacement::Base(BasePlane::Top),
+        &circle(0.0, 0.0, 10.0),
+    );
+    let cylinder = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+    )
+    .expect("a cylinder");
+    let rim = edge_reference(&part, cylinder, Token::Side, Token::End);
+    let first = fillet(&mut part, vec![(vec![rim], 2.0)]).expect("the rim rounded");
+    let torus = face_reference(&part, first, Token::Blend);
+    let error = fillet(&mut part, vec![(vec![torus.clone()], 1.0)]).expect_err("nothing to round");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::NothingToBlend)),
+        "{error:?}"
+    );
+    let at = part.features().len() - 1;
+    part.remove(at);
+    let smooth = edge_reference(&part, first, Token::Blend, Token::End);
+    let error = fillet(&mut part, vec![(vec![smooth], 1.0)]).expect_err("a smooth edge chosen");
+    assert!(
+        matches!(&error, FeatureError::Operation(failure) if matches!(&failure.error, OperationError::Blend(e) if matches!(**e, pm_operations::BlendError::SmoothEdge(_)))),
+        "{error:?}"
+    );
+}

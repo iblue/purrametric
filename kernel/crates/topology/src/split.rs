@@ -252,6 +252,81 @@ impl World {
         self.loops.get_mut(k).lanes = SmallList::from_slice(&lanes);
     }
 
+    /// Replaces in the loop K of `from` the run of lanes from `from` to `to` (both included, in the direction of travel,
+    /// cyclic) by `path`, which begins at the start vertex of `from` and ends at the end vertex of `to`; the face grows
+    /// or shrinks to the new boundary, which the caller knows. The replaced lanes are removed from their edges; an edge
+    /// left without lanes goes with its vertices that have no edges left, as in [`World::remove_face`]. If the run is
+    /// the whole loop (`to` is the lane before `from`, or `from` = `to` in a loop of one lane), `path` is a closed chain
+    /// that replaces the loop, also a single ring edge. E.g. the rim of a face that a blend cuts back or lets grow up
+    /// to the blend.
+    ///
+    /// The local invariants hold afterwards; the formula of Euler and Poincaré of the shell holds again only once the
+    /// faces on the other side of the replaced lanes are rebuilt too, which the caller does.
+    ///
+    /// # Preconditions
+    /// `from` and `to` lie in the same loop of `face`; `path` is not empty, chained, and every edge of it has at most
+    /// one lane; it begins at the start of `from` and ends at the end of `to`, or is closed if the run is the whole
+    /// loop. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of K + length of `path`); one lane per lane of `path`.
+    pub fn reroute_loop(&mut self, face: FaceId, from: LaneId, to: LaneId, path: Vec<LaneSpec>) {
+        let k = self.lanes.get(from).r#loop;
+        let fail =
+            |world: &World, detail: &str| -> ! { local_invariant([&world.faces.get(face).name], detail.to_string()) };
+        if self.loops.get(k).face != face || self.lanes.get(to).r#loop != k {
+            fail(self, "a rerouted run of lanes lies in one loop of the face");
+        }
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            fail(self, "a rerouted run is replaced by at least one edge");
+        };
+        for (i, lane) in path.iter().enumerate() {
+            if self.edges.get(lane.edge).lane_count() > 1 {
+                fail(self, "the edges of a new boundary have at most one lane yet");
+            }
+            if let Some(next) = path.get(i + 1)
+                && lane.end_vertex(self) != next.start_vertex(self)
+            {
+                fail(
+                    self,
+                    "in a new boundary each edge ends at the vertex at which the next begins",
+                );
+            }
+        }
+        let lanes = self.loops.get(k).lanes.clone();
+        let n = lanes.len();
+        let i = self.position(k, from);
+        let j = self.position(k, to);
+        let count = (j + n - i) % n + 1;
+        let whole = count == n;
+        let ring = path.len() == 1 && self.edges.get(first.edge).is_ring();
+        let closed = ring || last.end_vertex(self) == first.start_vertex(self);
+        let attached = self.lane_start(from) == first.start_vertex(self) && self.lane_end(to) == last.end_vertex(self);
+        if (whole && !closed) || (!whole && (!attached || ring)) {
+            fail(
+                self,
+                "a new boundary begins and ends where the rerouted run does, or replaces a whole loop closed",
+            );
+        }
+        let replaced: Vec<LaneId> = (0..count).map(|m| lanes.get((i + m) % n)).collect();
+        let kept: Vec<LaneId> = (count..n).map(|m| lanes.get((i + m) % n)).collect();
+        let mut bare = Vec::new();
+        for lane in replaced {
+            let edge = self.lanes.get(lane).edge;
+            self.unlink_lane(lane);
+            self.lanes.remove(lane);
+            if self.edges.get(edge).lane_count() == 0 {
+                bare.push(edge);
+            }
+        }
+        let mut list: Vec<LaneId> = path.into_iter().map(|spec| self.create_lane(k, spec)).collect();
+        list.extend(kept);
+        self.loops.get_mut(k).lanes = SmallList::from_slice(&list);
+        for edge in bare {
+            self.remove_edge(edge);
+        }
+    }
+
     /// The position of the lane in its loop, searched.
     ///
     /// # Cost
@@ -334,6 +409,12 @@ impl World {
     fn lane_start(&self, lane: LaneId) -> Option<VertexId> {
         let l: &Lane = self.lanes.get(lane);
         self.edges.get(l.edge).vertices_along(l.direction).0
+    }
+
+    /// The vertex at the end of a created lane, in its direction of travel.
+    fn lane_end(&self, lane: LaneId) -> Option<VertexId> {
+        let l: &Lane = self.lanes.get(lane);
+        self.edges.get(l.edge).vertices_along(l.direction).1
     }
 
     /// True unless the ring does not separate the face: on a surface periodic in both directions, with no loop of

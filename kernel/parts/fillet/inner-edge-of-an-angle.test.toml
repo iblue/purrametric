@@ -1,0 +1,17 @@
+description = "The example of the blend: the concave inner edge of an angle (an L of thickness 4 in a square of 10, 10 deep) rounded with r = 2, capped by both end faces."
+
+# Checked by hand, with A = (1 − π/4)·r² and r = 2: the L of 64 · 10 gains the spandrel over the depth 10: volume
+# 640 + 10·A = 648.58407. Area: the L (2·64 + 10·44 = 568) less a strip of r on both walls over 10, plus the quarter
+# cylinder and a spandrel on each end face: 568 − 40 + 10π + 2·A = 521.13274. Centroid from the moment of the L and of
+# the spandrel prism at (4 + r − d, 4 + r − d, 5), d = r / (6·(1 − π/4)): (3.8825670, 3.8825670, 5).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 648.584073464102
+area = 521.1327412287186
+centroid = [3.882566980101239, 3.882566980101239, 5.0]

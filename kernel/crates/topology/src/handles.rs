@@ -22,6 +22,12 @@ use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Fac
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
 use crate::world::{World, local_tol};
 
+/// Points per lane of the polygon whose area decides the orientation of a loop in the parameter plane
+/// ([`LoopRef::encloses_face`]). Only the sign counts: a lane deviates from the polygon at most by the sagitta of its
+/// pieces, and with eight pieces a quarter arc, the most curved lane of the smallest loops (a piece of a torus between
+/// four quarter arcs, a loop of two half circles), stays within 2 % of its radius, far from changing the sign.
+pub const LOOP_AREA_SAMPLES: usize = 8;
+
 /// Reading handle of a body.
 #[derive(Clone, Copy, Debug)]
 pub struct BodyRef<'w> {
@@ -165,7 +171,9 @@ impl<'w> ShellRef<'w> {
 
     /// The genus G of the shell from the Euler–Poincaré formula V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G − B, with the
     /// genus g_f of every face from the windings of its loops: 1 on a surface periodic in both directions whose loops
-    /// all have winding (0, 0), otherwise 0. E counts edges with vertices only (ring edges contribute nothing), B
+    /// all have winding (0, 0) and are all holes, otherwise 0. A loop of winding (0, 0) that is no hole bounds the
+    /// face from outside: the face is the disc inside it (e.g. a piece of a torus between four edges), not the torus
+    /// around it ([`LoopRef::encloses_face`]). E counts edges with vertices only (ring edges contribute nothing), B
     /// the boundaries (closed chains of edges with one lane). Not stored, like `closedness`.
     ///
     /// # Errors
@@ -177,7 +185,8 @@ impl<'w> ShellRef<'w> {
         let terms = euler_terms(self);
         let mut left = terms.vertices - terms.edges + terms.face_term;
         for face in self.faces() {
-            if face.surface().is_doubly_periodic() && face.loops().all(|l| l.winding() == (0, 0)) {
+            if face.surface().is_doubly_periodic() && face.loops().all(|l| l.winding() == (0, 0) && !l.encloses_face())
+            {
                 left -= 2;
             }
         }
@@ -317,6 +326,29 @@ impl<'w> LoopRef<'w> {
     pub fn lanes(self) -> impl Iterator<Item = LaneRef<'w>> + 'w {
         let world = self.world;
         self.data().lanes.iter().map(move |l| LaneRef::new(world, l))
+    }
+
+    /// True if the loop bounds its face from outside in the parameter plane: the face lies inside it, so it runs
+    /// counterclockwise in (u, v) for a face `Outward` and clockwise for one `Inward` (the face lies left of its loops
+    /// seen from its normal). Decided by the sign of the area the polygon through [`LOOP_AREA_SAMPLES`] points per lane
+    /// encloses; meaningful for a loop of winding (0, 0).
+    ///
+    /// # Cost
+    /// [`LOOP_AREA_SAMPLES`] evaluations of curves in the parameter plane per lane, one allocation.
+    pub fn encloses_face(self) -> bool {
+        let mut corners = Vec::with_capacity(self.data().lanes().len() * LOOP_AREA_SAMPLES);
+        for lane in self.lanes() {
+            let (t0, t1) = lane.range();
+            let pcurve = lane.pcurve();
+            corners.extend(
+                (0..LOOP_AREA_SAMPLES).map(|i| pcurve.eval(t0 + (t1 - t0) * i as f64 / LOOP_AREA_SAMPLES as f64)),
+            );
+        }
+        let area = Vec2::signed_area(corners);
+        match self.face().facing() {
+            Facing::Outward => area > 0.0,
+            Facing::Inward => area < 0.0,
+        }
     }
 
     /// The winding number per periodic direction of the surface: the end of the chain of the curves in the parameter

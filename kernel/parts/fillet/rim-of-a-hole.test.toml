@@ -1,0 +1,18 @@
+description = "A hole of radius 3 through a cube of 10, its top rim chosen as the edge between the lid and the wall of the hole and rounded with r = 1: a torus around the hole."
+
+# Checked by hand, with A = (1 − π/4)·r², d = r / (6·(1 − π/4)), the hole of radius R = 3 and r = 1 (Pappus): the
+# spandrel turns at R + r − d, volume 1000 − 90π − 2π·(R + r − d)·A = 712.91033. Area: the cube less both discs, the
+# wall of the hole up to 10 − r, the lid less the ring out to R + r, the torus 2π·r·((R + r)·π/2 − r): 724.30142.
+# Centroid on the axis of the hole (5, 5), z = 4.9708396 from the moment of the spandrel turned (∫ 2π·ρ·z over it).
+# Genus 1, the hole.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 15
+vertices = 8
+genus = 1
+volume = 712.910326301575
+area = 724.3014192512824
+centroid = [5.0, 5.0, 4.970839626281458]

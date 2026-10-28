@@ -29,8 +29,9 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part,
-    RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
+    FilletFeature, FilletSet, Part, RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement, SweepFeature,
+    ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -227,6 +228,20 @@ enum FeatureFile {
         suppressed: bool,
         spec: BooleanFile,
     },
+    Fillet {
+        name: NameIndex,
+        suppressed: bool,
+        sets: Vec<FilletSetFile>,
+        propagate: bool,
+    },
+}
+
+/// A set of a fillet: its edges or faces and its radius.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FilletSetFile {
+    targets: Vec<ReferenceFile>,
+    radius: f64,
 }
 
 /// What a boolean feature does with which bodies.
@@ -859,6 +874,19 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 spec,
             }
         }
+        Feature::Fillet(f) => FeatureFile::Fillet {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            sets: f
+                .sets()
+                .iter()
+                .map(|s| FilletSetFile {
+                    targets: s.targets.iter().map(|r| reference(r, table)).collect(),
+                    radius: s.radius,
+                })
+                .collect(),
+            propagate: f.propagate(),
+        },
     }
 }
 
@@ -1425,12 +1453,31 @@ impl NameReader<'_> {
                 };
                 Feature::Boolean(BooleanFeature::new(self.at(*name)?, spec))
             }
+            FeatureFile::Fillet {
+                name, sets, propagate, ..
+            } => {
+                if sets.is_empty() {
+                    return Err(bad("a fillet without sets".to_string()));
+                }
+                let sets = sets
+                    .iter()
+                    .map(|s| {
+                        let targets = s.targets.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                        Ok(FilletSet {
+                            targets,
+                            radius: s.radius,
+                        })
+                    })
+                    .collect::<Result<_, Refusal>>()?;
+                Feature::Fillet(FilletFeature::new(self.at(*name)?, sets, *propagate))
+            }
         };
         let (FeatureFile::Sketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
         | FeatureFile::Revolve { suppressed, .. }
         | FeatureFile::Sweep { suppressed, .. }
-        | FeatureFile::Boolean { suppressed, .. }) = feature;
+        | FeatureFile::Boolean { suppressed, .. }
+        | FeatureFile::Fillet { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)
     }

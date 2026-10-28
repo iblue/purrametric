@@ -1,0 +1,18 @@
+description = "The top rim of a cylinder of radius 10 and height 10 rounded with r = 2: a torus, a ring edge without vertices."
+
+# Checked by hand, with A = (1 − π/4)·r², d = r / (6·(1 − π/4)), R = 10 and r = 2 (Pappus): the spandrel turns about
+# the axis at the distance R − r + d of its centroid, volume 1000π − 2π·(R − r + d)·A = 3090.06681. Area: bottom
+# 100π, top π·(R − r)², mantle 2π·R·(H − r), torus ∫ 2π·(R − r + r·sin φ)·r dφ over the quarter = 2π·r·((R − r)·π/2 + r):
+# 1200.92243. Centroid on the axis, z = 4.9242202 from the moment of the spandrel turned (∫ 2π·ρ·z over it). 4 faces,
+# 3 ring edges, no vertex.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3090.066813767905
+area = 1200.922431409241
+centroid = [-0.0000000000000004600522971548321, 0.00000000000000022736175303404827, 4.924220236173121]

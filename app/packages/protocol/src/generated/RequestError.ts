@@ -11,7 +11,7 @@ export type RequestError = { "type": "badRequest",
  */
 detail: string, } | { "type": "unsupported", 
 /**
- * The code of what is missing, e.g. `"Feature.Fillet"`.
+ * The code of what is missing, e.g. `"Sketch.Constraint"`.
  */
 code: string, } | { "type": "wrongState", 
 /**

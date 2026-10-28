@@ -1,0 +1,19 @@
+description = "The example of the fillet feature: the lid of a block of 20 × 10 × 5 chosen as a face and rounded with r = 2; four blends meeting in mitres at the corners."
+
+# Checked by hand, with A = (1 − π/4)·r² and r = 2: every edge loses its spandrel over its length (60 together), and
+# at each corner both regions overlap where the square of side r − √(r² − w²) at the height w above the axes is
+# counted twice, ∫₀^r (r − √(r² − w²))² dw = r³·(5/3 − π/2): volume 1000 − 60·A + 4·r³·(5/3 − π/2) = 951.56341.
+# Area: bottom 200, lid 16·6, sides 2·20·3 + 2·10·3, and per blend ∫ (L − 2r + 2r·sin φ)·r dφ over the quarter,
+# 2·(16π + 8) + 2·(6π + 8): 646.23008. Centroid (10, 5) by symmetry, z = 2.3960816 from the moments of the spandrel
+# prisms at 5 − r + r / (6·(1 − π/4)) and of the overlaps (integrated over w). 10 faces as in the documentation.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 951.5634100912836
+area = 646.230076757951
+centroid = [10.0, 5.0, 2.396081584713794]

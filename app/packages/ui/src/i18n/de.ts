@@ -486,7 +486,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
-  'unsupported.Feature.Fillet': 'Verrundungen kann der Kernel noch nicht bauen.',
   'unsupported.Sketch.Constraint':
     'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
   'wrongState.SketchPlaced':
@@ -653,6 +652,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.NotManifold': 'Die Verrundung hinterließe Kanten mit einer oder drei Flächen.',
   'error.Operation.Blend.Touching': 'Die Verrundung berührt {o0} ohne gemeinsame Kante.',
   'error.Operation.Blend.Unnamed': 'Interner Fehler: Eine Fläche der Verrundung hat keinen Namen.',
+  'error.Operation.Blend.Unsupported.RunOut':
+    'Die Flächen an {o0} werden irgendwo tangential; eine solche Verrundung lässt sich noch nicht bauen.',
+  'error.Operation.Blend.Unsupported.Surface':
+    'Die Verrundung entlang {o0} lässt sich noch nicht bauen: Verrundet werden nur gerade und kreisförmige Kanten zwischen Flächen, die entlang der Kante ihre Form behalten.',
+  'error.Operation.Blend.Unsupported.Overflow':
+    'Die Verrundung entlang {o0} läuft über die Kante {o1}; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
+  'error.Operation.Blend.Unsupported.Vertex':
+    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Gebaut werden Ecken aus drei Kanten mit gleichen Radien und Verrundungen, die an einer Fläche enden.',
+  'error.Operation.Blend.Unsupported.Strip':
+    'Auf {o0} liegt etwas, das die Verrundung entfernen würde, etwa eine Bohrung oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',
   'error.Operation.Boolean.ToleranceExceeded': 'Die Verknüpfung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',

@@ -71,7 +71,7 @@ impl TraceSink for Records {
 }
 
 /// Writes the reproduction file of a bug of a test into the directory of reproduction files, named after the test.
-pub(crate) struct BugFiles {
+pub struct BugFiles {
     directory: PathBuf,
     test: String,
     written: Mutex<Vec<PathBuf>>,
@@ -79,7 +79,7 @@ pub(crate) struct BugFiles {
 
 impl BugFiles {
     /// The sink of the bugs of the test (or part of the library) `test`, writing into `directory`.
-    pub(crate) fn new(directory: PathBuf, test: String) -> BugFiles {
+    pub fn new(directory: PathBuf, test: String) -> BugFiles {
         BugFiles {
             directory,
             test,

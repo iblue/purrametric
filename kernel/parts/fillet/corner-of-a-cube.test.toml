@@ -1,0 +1,19 @@
+description = "The three edges at the corner (0, 0, 10) of a cube of 10 rounded with r = 2: three quarter cylinders meeting in an eighth of a sphere, each capped at its other end."
+
+# Checked by hand, with A = (1 − π/4)·r² and r = 2: each edge loses its spandrel over 10 − r beyond the box of side r
+# at the corner, which keeps only the eighth of the ball: volume 1000 − 3·A·8 − r³·(1 − π/6) = 975.58701. Area: the
+# three faces at the corner lose an L of width r (2·r·10 − r²), the three at the far ends a spandrel each; three
+# quarter cylinders of length 10 − r and the eighth of the sphere: 600 − 3·36 − 3·A + 3·(π/2)·r·8 + π·r²/2 =
+# 571.10619. Centroid from the moments of the prisms, of the box (its centre) and of the eighth (3r/8 from its
+# centre): (5.0737624, 5.0737624, 4.9262376), symmetric under x ↔ 10 − z.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 21
+vertices = 13
+genus = 0
+volume = 975.5870138830509
+area = 571.1061869503948
+centroid = [5.073762424994265, 5.073762424997527, 4.926237575002473]
