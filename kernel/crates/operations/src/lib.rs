@@ -260,7 +260,9 @@ pub trait OperationsWorld {
     /// sheets (see the module of the boolean): a sheet tool subtracted from a solid leaves what lies in front of it,
     /// intersected what lies behind it; a solid subtracted from a sheet target leaves the pieces of the sheet outside
     /// it, intersected those inside. The tools are
-    /// processed one after the other in their order, each against all bodies the previous one left. Per tool: the
+    /// processed one after the other in their order, each against all bodies the previous one left; for a union or a
+    /// subtraction of solids, consecutive tools whose boxes lie apart are processed together, as one step with the
+    /// same result (a pattern of holes). Per step: the
     /// candidate pairs of objects of both operands by their boxes; the events and sections of the pairs below faces
     /// against faces; the cut pieces of the pairs of faces, or that they lie on each other; the groups of all points;
     /// both operands imprinted on their own; every region of their faces inside, outside or on the other operand,
@@ -285,7 +287,8 @@ pub trait OperationsWorld {
     /// result is no error.
     ///
     /// # Cost
-    /// Per tool the boxes of all objects of both operands, O(n log n) for the candidates, an intersection per
+    /// Per step (a tool, or a batch of tools apart) the boxes of all objects of both operands, O(n log n) for the
+    /// candidates, an intersection per
     /// candidate pair, the sections indexed by face once (O(s log n) for s sections) and per pair of faces only those
     /// at its faces, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
     /// plus O(faces of the world) for regrouping the shells.

@@ -38,7 +38,8 @@ use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation,
 };
 use pm_geometry::{Curve, PCurve};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
 use crate::source::Against;
@@ -204,6 +205,22 @@ pub struct FaceIntersection {
     pub points: Vec<IntersectionPoint>,
 }
 
+/// What [`FaceAlgorithmsFaceRef::shares_surface`] reads of a face besides its surface and facing, each a pass over
+/// its lanes: for many pairs with the same faces (merging along the edges of a boolean, where the plate with a
+/// thousand holes meets every hole) computed once per face.
+///
+/// Invariant: the values of one face as [`FaceAlgorithmsFaceRef::extent`] computes them; the face does not change
+/// while the extent is used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceExtent {
+    /// The box in space ([`pm_oriented_geometry::OrientedFaceRef::space_box`]).
+    pub space: Box3,
+    /// The range in the parameter plane ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]).
+    pub uv: Box2,
+    /// The largest tolerance of its edges ([`FaceRef::largest_edge_tolerance`]).
+    pub tolerance: f64,
+}
+
 /// The extension of [`FaceRef`].
 pub trait FaceAlgorithmsFaceRef {
     /// Whether the point (u, v) of the surface lies in the face: `Boundary` if the point lies within the tolerance of
@@ -349,6 +366,25 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// O(1) for equal surfaces; otherwise the boxes of both faces from their lanes and a closed form.
     fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError>;
+
+    /// The box in space, the range and the largest tolerance of the edges of the face, as
+    /// [`FaceAlgorithmsFaceRef::shares_surface`] reads them.
+    ///
+    /// # Cost
+    /// Two passes over the lanes and the layout of the face.
+    fn extent(self) -> FaceExtent;
+
+    /// [`FaceAlgorithmsFaceRef::shares_surface`] with the extents of this face and of `other` computed before.
+    ///
+    /// # Preconditions
+    /// `extents` are those of this face and of `other` ([`FaceAlgorithmsFaceRef::extent`]).
+    ///
+    /// # Errors
+    /// As [`FaceAlgorithmsFaceRef::shares_surface`].
+    ///
+    /// # Cost
+    /// O(1) for equal surfaces; otherwise a closed form.
+    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError>;
 }
 
 /// The extension of [`VertexRef`].
@@ -528,6 +564,18 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError> {
         face_face::shares_surface(self, other)
+    }
+
+    fn extent(self) -> FaceExtent {
+        FaceExtent {
+            space: self.space_box(),
+            uv: self.uv_box(),
+            tolerance: self.largest_edge_tolerance(),
+        }
+    }
+
+    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError> {
+        face_face::shares_surface_with(self, other, extents)
     }
 }
 

@@ -176,6 +176,40 @@ impl<I: pm_arena::Id> IndexValue for I {
 }
 
 #[test]
+fn the_faces_of_many_bodies_in_one_pass_are_those_of_each_body() {
+    // The special case (one pass for all bodies) against the general one (a pass per body).
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::new(3.0, 0.0, 0.0));
+    let c = cube_at(&mut world, 3, Vec3::new(6.0, 0.0, 0.0));
+    let faces = world.faces_of_bodies(&[c, a]);
+    let of = |body: BodyId| world.body(body).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
+    assert_eq!(faces, [of(c), of(a)]);
+    assert_eq!(faces[0].len(), 6);
+    assert!(!faces.concat().iter().any(|f| of(b).contains(f)));
+    assert!(world.faces_of_bodies(&[]).is_empty());
+}
+
+#[test]
+#[should_panic(expected = "the bodies are distinct")]
+fn the_faces_of_a_body_named_twice_is_a_bug() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    world.faces_of_bodies(&[a, a]);
+}
+
+#[test]
+fn the_closedness_of_faces_is_that_of_their_shell() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let shell = world.body(body).outer_shell().expect("one shell");
+    assert_eq!(Closedness::of_faces(shell.faces()), shell.closedness());
+    assert_eq!(Closedness::of_faces(shell.faces().skip(1)), Closedness::Closed);
+    assert_eq!(Closedness::of_faces(world.body(body).faces()), Closedness::Closed);
+    assert_eq!(Closedness::of_faces([]), Closedness::Closed);
+}
+
+#[test]
 fn a_cube_is_valid_closed_and_of_genus_zero() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_face_algorithms::FaceExtent;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
@@ -70,7 +71,8 @@ pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
 /// simplification of a valid result, and faces side by side on one surface are allowed.
 ///
 /// # Cost
-/// O(edges · log) for the pairs and a closed form per pair, see [`FaceAlgorithmsFaceRef::shares_surface`].
+/// O(edges · log) for the pairs, the extent of every face of a pair once ([`FaceAlgorithmsFaceRef::extent`]) and a
+/// closed form per pair, see [`FaceAlgorithmsFaceRef::shares_surface_with`].
 fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
     let mut pairs: BTreeSet<(FaceId, FaceId)> = BTreeSet::new();
     for &e in edges {
@@ -84,9 +86,18 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
             pairs.insert((a.min(b), a.max(b)));
         }
     }
+    // The extent of every face once: a plate with a thousand holes is in a pair with every hole.
+    let mut extents: BTreeMap<FaceId, FaceExtent> = BTreeMap::new();
+    let mut extent = |f: FaceId| *extents.entry(f).or_insert_with(|| world.face(f).extent());
     let shared: Vec<(FaceId, FaceId)> = pairs
         .into_iter()
-        .filter(|&(a, b)| matches!(world.face(a).shares_surface(world.face(b)), Ok(true)))
+        .filter(|&(a, b)| {
+            let (fa, fb) = (world.face(a), world.face(b));
+            if fa.surface() == fb.surface() {
+                return fa.facing() == fb.facing();
+            }
+            matches!(fa.shares_surface_with(fb, [&extent(a), &extent(b)]), Ok(true))
+        })
         .collect();
     let faces: Vec<FaceId> = shared
         .iter()

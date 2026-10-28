@@ -73,7 +73,7 @@
         "NewtonSteps": 737,
         "NotConverged": 5,
         "Projections": 663,
-        "QuadratureIntervals": 348,
+        "QuadratureIntervals": 148,
         "RootSteps": 466,
         "SurfaceEvaluations": 5909
       }
@@ -89,14 +89,14 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 33877,
+        "CurveEvaluations": 33607,
         "LeafCopies": 15,
         "NewtonSolves": 1975,
         "NewtonSteps": 1824,
         "NotConverged": 105,
-        "Projections": 6450,
-        "QuadratureIntervals": 484,
-        "RootSteps": 3598,
+        "Projections": 6319,
+        "QuadratureIntervals": 417,
+        "RootSteps": 3583,
         "SurfaceEvaluations": 33600
       }
     }

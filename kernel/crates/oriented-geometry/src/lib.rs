@@ -32,9 +32,34 @@ mod sign;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
-use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, World};
+use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World};
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
+
+/// The extension of [`ShellRef`].
+pub trait OrientedShellRef {
+    /// A conservative box of the shell in space: the union of the boxes of its faces
+    /// ([`OrientedFaceRef::space_box`]); empty for a shell without faces.
+    ///
+    /// # Cost
+    /// O(lanes of the shell), no allocation besides that of the ranges of the faces.
+    fn space_box(self) -> Box3;
+}
+
+/// A conservative box in space of `faces` together, e.g. of the faces of a body: the union of their boxes
+/// ([`OrientedFaceRef::space_box`]); empty without faces.
+///
+/// # Cost
+/// O(lanes of `faces`), no allocation besides that of the ranges of the faces.
+pub fn faces_space_box<'w>(faces: impl IntoIterator<Item = FaceRef<'w>>) -> Box3 {
+    faces.into_iter().fold(Box3::empty(), |b, f| b.union(&f.space_box()))
+}
+
+impl OrientedShellRef for ShellRef<'_> {
+    fn space_box(self) -> Box3 {
+        faces_space_box(self.faces())
+    }
+}
 
 /// The extension of [`FaceRef`].
 pub trait OrientedFaceRef {
@@ -358,7 +383,7 @@ impl OrientedEdgeRef for EdgeRef<'_> {
 
 /// The extensions of this layer, to import with `use pm_oriented_geometry::prelude::*`.
 pub mod prelude {
-    pub use crate::{OrientedEdgeRef, OrientedFaceRef, OrientedLaneRef, OrientedLoopRef};
+    pub use crate::{OrientedEdgeRef, OrientedFaceRef, OrientedLaneRef, OrientedLoopRef, OrientedShellRef};
 }
 
 #[cfg(test)]

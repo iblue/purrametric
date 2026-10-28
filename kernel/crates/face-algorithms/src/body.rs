@@ -48,8 +48,12 @@ impl FaceIndex {
         FaceIndex::of_faces(shell.world(), shell.faces().map(|f| f.id()).collect())
     }
 
-    /// The index over `faces`, sorted by ID.
-    fn of_faces(world: &World, mut faces: Vec<FaceId>) -> FaceIndex {
+    /// The index over `faces`, e.g. those of a body from [`World::faces_of_bodies`], which finds the faces of many
+    /// bodies in one pass; sorted by ID first.
+    ///
+    /// # Cost
+    /// A box per face, O(n log n) for the tree.
+    pub fn of_faces(world: &World, mut faces: Vec<FaceId>) -> FaceIndex {
         faces.sort_unstable();
         let boxes: Vec<Box3> = faces.iter().map(|&f| world.face(f).space_box()).collect();
         let hull = boxes.iter().fold(Box3::empty(), |h, b| h.union(b));

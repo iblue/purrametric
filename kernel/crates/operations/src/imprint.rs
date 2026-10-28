@@ -11,8 +11,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
-use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, is_tangent_within};
+use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
+use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, is_tangent_within};
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -439,12 +439,17 @@ enum Insertion {
     Slit,
 }
 
-/// The loops of `piece` on which `v` lies (the loops of the lanes that begin there).
+/// The loops of `piece` on which `v` lies (the loops of the lanes that begin there), found through the edges at `v`.
+///
+/// # Cost
+/// O(edges at `v`), independent of the size of the piece: a plate with thousands of holes imprinted at once asks
+/// this for every pending chain after every insertion.
 fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
     world
-        .face(piece)
-        .lanes()
-        .filter(|l| l.start_vertex().map(|x| x.id()) == Some(v))
+        .vertex(v)
+        .edges()
+        .flat_map(|e| e.lanes())
+        .filter(|l| l.face().id() == piece && l.start_vertex().map(|x| x.id()) == Some(v))
         .map(|l| l.r#loop().id())
         .collect()
 }
@@ -605,7 +610,11 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 /// The loops of `piece` other than `except` whose middle of the first lane lies inside the region `planned` would
 /// bound: they fall into the new piece. On a surface without periods, if the region lies within the box of its loop
 /// (a point beyond the box is outside it), a middle outside that box is outside the region without classifying it:
-/// a new hole in a plate with thousands of holes then classifies only the loops near it.
+/// a new hole in a plate with thousands of holes then classifies only the loops near it. If instead the region is
+/// the outside of its loop (the plate around a hole cut into it), its complement, bounded by the loop run the other
+/// way, lies within the box: a middle outside the box is inside the region, and one within it is inside exactly when
+/// it is outside the complement. Rejected: classifying every loop against the outside of the hole, which cost a
+/// classification per hole already cut for every hole cut, O(n²) for a plate with n holes cut at once.
 ///
 /// Two answers follow from the topology of a periodic surface, without classifying (the loops of a face do not cross
 /// the planned one, so each lies wholly on one side):
@@ -623,8 +632,8 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 ///   classified against that band, against which every copy gives the same answer. Without such loops nothing moves.
 ///
 /// # Cost
-/// A classification per loop whose middle neither the box nor the topology decides, plus one for the point beyond
-/// the box.
+/// A classification per loop whose middle neither the box nor the topology decides, plus one or two for the point
+/// beyond the box.
 fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
     let face = world.face(piece);
     let surface = face.surface();
@@ -637,11 +646,13 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
     }
     let region = [ring];
     let reach = face.spec_uv_box(&region);
-    // A loop bounds an area, so its box has width and height, and this point lies beyond it.
-    let beyond = reach.max + (reach.max - reach.min);
-    let bounded = surface.periods() == (None, None)
-        && reach.is_finite()
-        && face.classify_against(&region, beyond) == Containment::Outside;
+    let bounded = bounding_reach(surface, reach, |p| face.classify_against(&region, p)).is_some();
+    let complement = if bounded || surface.periods() != (None, None) {
+        None
+    } else {
+        let reversed = [region[0].reversed()];
+        bounding_reach(surface, reach, |p| face.classify_against(&reversed, p)).map(|_| reversed)
+    };
     let band = |probe: Vec2| -> Option<bool> {
         let (along, turns) = match (surface.periods(), winding) {
             ((Some(_), None), (k, 0)) if k != 0 => (0, k),
@@ -672,6 +683,9 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
             if bounded && !reach.contains(probe) {
                 return false;
             }
+            if let Some(reversed) = &complement {
+                return !reach.contains(probe) || face.classify_against(reversed, probe) == Containment::Outside;
+            }
             if let Some(inside) = band(probe) {
                 return inside;
             }
@@ -687,6 +701,19 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
         })
         .map(|l| l.id())
         .collect()
+}
+
+/// The box `reach` of the loops of a region if no point of the region lies outside it: on a surface without periods,
+/// where the point beyond the box (as far beyond its upper corner as the box is wide and high) is outside the region
+/// by `classify`. Empty if the region reaches beyond its loops (a face with holes only) or the surface has a period.
+///
+/// # Cost
+/// One classification on a surface without periods.
+fn bounding_reach(surface: &Surface, reach: Box2, classify: impl FnOnce(Vec2) -> Containment) -> Option<Box2> {
+    // A loop bounds an area, so its box has width and height, and this point lies beyond it.
+    let beyond = reach.max + (reach.max - reach.min);
+    (surface.periods() == (None, None) && reach.is_finite() && classify(beyond) == Containment::Outside)
+        .then_some(reach)
 }
 
 /// [`loops_inside`] for a planned loop `ring` that winds (`winding`) on a surface periodic in both directions: the
@@ -890,12 +917,15 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
         };
         if let Some(new) = new {
             pieces.push(new);
-            for &c in &pending {
-                if piece_of[c] == piece
-                    && world.face(new).classify(chain_probe(world, &chains[c])) == Containment::Inside
-                {
-                    piece_of[c] = new;
-                }
+            let moved = moved_chains(
+                world,
+                piece,
+                new,
+                pending.iter().filter(|&&c| piece_of[c] == piece),
+                |c| chain_probe(world, &chains[c]),
+            );
+            for c in moved {
+                piece_of[c] = new;
             }
         }
     }
@@ -903,6 +933,47 @@ pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge
         align_loops(world, piece);
     }
     pieces
+}
+
+/// The chains of `pending` (all in `piece` before it was split) that lie in the piece `new` split off it, by the
+/// probe of each: those inside `new`. The two pieces share the inserted chain and part the old piece, and no probe
+/// lies on that chain, so a probe is inside `new` exactly when it is outside what is left of `piece`. Classified is
+/// against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
+/// ([`bounding_reach`]) is outside it without classifying: a hole cut into a plate with thousands of pending holes
+/// splits off either the disc or the plate, and only the probes near the disc are classified, against the disc.
+/// Rejected: classifying against `new` always, which cost a classification against the whole plate per pending hole
+/// per hole, O(n² · k).
+///
+/// # Cost
+/// O(lanes of both pieces) to count them, one classification for the box, and one per probe within it.
+fn moved_chains<'a>(
+    world: &World,
+    piece: FaceId,
+    new: FaceId,
+    pending: impl Iterator<Item = &'a usize>,
+    probe: impl Fn(usize) -> Vec2,
+) -> Vec<usize> {
+    let lanes = |f: FaceId| world.face(f).lanes().count();
+    let against_new = lanes(new) <= lanes(piece);
+    let face = world.face(if against_new { new } else { piece });
+    let mut reach: Option<Option<Box2>> = None;
+    pending
+        .copied()
+        .filter(|&c| {
+            let p = probe(c);
+            let near = reach.get_or_insert_with(|| bounding_reach(face.surface(), face.uv_box(), |x| face.classify(x)));
+            let class = if near.is_none_or(|b| b.contains(p)) {
+                face.classify(p)
+            } else {
+                Containment::Outside
+            };
+            if against_new {
+                class == Containment::Inside
+            } else {
+                class == Containment::Outside
+            }
+        })
+        .collect()
 }
 
 /// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises. The chain is

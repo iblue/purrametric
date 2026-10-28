@@ -77,11 +77,12 @@ pub(crate) fn assemble(
             world.remove_face(face);
         }
     }
-    let tool = ops.bodies[ops.bodies.len() - 1];
     if op == BoolOp::Subtract {
-        let shells: Vec<ShellId> = world.body(tool).shells().map(|s| s.id()).collect();
-        for shell in shells {
-            world.reverse_shell(shell);
+        for &tool in ops.tools() {
+            let shells: Vec<ShellId> = world.body(tool).shells().map(|s| s.id()).collect();
+            for shell in shells {
+                world.reverse_shell(shell);
+            }
         }
     }
     let (unjoined, joined_at) = join(world, stamped);
@@ -336,9 +337,5 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
 /// The diagonal of the box of the faces of a shell: of two outer shells that contain a cavity, the inner one is the
 /// smaller.
 fn shell_size(world: &World, shell: ShellId) -> f64 {
-    world
-        .shell(shell)
-        .faces()
-        .fold(pm_numerics::Box3::empty(), |b, f| b.union(&f.space_box()))
-        .diagonal()
+    world.shell(shell).space_box().diagonal()
 }

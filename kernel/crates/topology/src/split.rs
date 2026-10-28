@@ -7,6 +7,8 @@
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
 
+use std::collections::BTreeSet;
+
 use pm_geometry::SurfaceEval;
 use pm_numerics::same_parameter;
 
@@ -384,18 +386,26 @@ impl World {
         self.loops.get_mut(r#loop).lanes = SmallList::from_slice(&lanes);
     }
 
-    /// Moves the loops from `from` to `to`.
+    /// Moves the loops from `from` to `to`: `from` keeps its other loops in their order, `to` gets `loops` appended
+    /// in their order.
     ///
     /// # Preconditions
-    /// Every loop belongs to `from`, otherwise [`pm_errors::BugKind::LocalInvariant`].
+    /// Every loop belongs to `from`, once, otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O((loops of `from` + `loops`) · log `loops`): the loops of `from` are filtered in one pass. Rejected: finding
+    /// and removing each loop on its own, O(loops of `from`) per loop, which made cutting a hole into a plate with
+    /// thousands of holes, whose ring leaves the plate on its left and so moves all of them, quadratic per hole.
     pub(crate) fn move_loops(&mut self, from: FaceId, to: FaceId, loops: &[LoopId]) {
+        let moving: BTreeSet<LoopId> = loops.iter().copied().collect();
+        let list = &self.faces.get(from).loops;
+        let kept: Vec<LoopId> = list.iter().filter(|l| !moving.contains(l)).collect();
+        if moving.len() != loops.len() || kept.len() + moving.len() != list.len() {
+            let name = self.faces.get(from).name.clone();
+            local_invariant([&name], "only loops of the face move to a piece of it".to_string());
+        }
+        self.faces.get_mut(from).loops = SmallList::from_slice(&kept);
         for &r#loop in loops {
-            let list = &mut self.faces.get_mut(from).loops;
-            let Some(i) = list.position(r#loop) else {
-                let name = self.faces.get(from).name.clone();
-                local_invariant([&name], "only loops of the face move to a piece of it".to_string());
-            };
-            list.remove(i);
             self.faces.get_mut(to).loops.push(r#loop);
             self.loops.get_mut(r#loop).face = to;
         }

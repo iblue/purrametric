@@ -10,6 +10,7 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
 use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
 
+use crate::faces_space_box;
 use crate::prelude::*;
 
 const EPS: f64 = 1e-12;
@@ -169,6 +170,21 @@ fn the_box_in_space_is_the_box_of_the_surface_over_the_box_in_the_parameter_plan
         // The mantle of radius 2 from z = 0 to 1, whichever way it faces.
         assert!(b.min.dist(Vec3::new(-2.0, -2.0, 0.0)) < EPS && b.max.dist(Vec3::new(2.0, 2.0, 1.0)) < EPS);
     }
+}
+
+#[test]
+fn the_box_of_faces_and_of_a_shell_is_the_union_of_the_boxes_of_the_faces() {
+    let mut world = World::new();
+    let (mantle, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let disc = disc(&mut world, Facing::Outward, Direction::Along);
+    let (mantle_box, disc_box) = (world.face(mantle).space_box(), world.face(disc).space_box());
+    let both = mantle_box.union(&disc_box);
+    assert_eq!(faces_space_box([world.face(mantle), world.face(disc)]), both);
+    assert!(faces_space_box([]).is_empty());
+    let shell = world.face(mantle).shell().id();
+    assert_eq!(world.shell(shell).space_box(), mantle_box);
+    world.move_face(disc, shell);
+    assert_eq!(world.shell(shell).space_box(), both);
 }
 
 #[test]

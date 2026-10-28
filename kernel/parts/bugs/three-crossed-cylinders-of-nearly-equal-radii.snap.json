@@ -90,7 +90,7 @@
       "feature": "Extrude 5",
       "counters": {
         "CurveEvaluations": 80063,
-        "LeafCopies": 11,
+        "LeafCopies": 12,
         "NewtonSolves": 2874,
         "NewtonSteps": 3481,
         "NotConverged": 354,

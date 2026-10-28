@@ -139,9 +139,10 @@ pub(crate) struct Table {
     /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
     /// a pattern of holes on a plate).
     lane_indices: BTreeMap<FaceId, LaneIndex>,
-    /// The sections that can lie on a pair with a face, built once the sections are complete (after phase 2): a
-    /// section on a face under that face, a section on an edge under the faces at its own edge. Ascending.
-    sections_by_face: BTreeMap<FaceId, Vec<usize>>,
+    /// The sections that lie on a pair of faces, under the pair with the smaller face first, built once the sections
+    /// are complete (after phase 2): a section on a face under that face with each face at its edge, a section on an
+    /// edge under each face at its edge with each face at the other edge. Ascending.
+    sections_by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>>,
 }
 
 impl Table {
@@ -164,7 +165,7 @@ impl Table {
             },
             used: Vec::new(),
             lane_indices: BTreeMap::new(),
-            sections_by_face: BTreeMap::new(),
+            sections_by_pair: BTreeMap::new(),
         };
         let mut faces = Vec::new();
         for &pair in &pairs {
@@ -355,50 +356,45 @@ impl Table {
         }
     }
 
-    /// Indexes the sections by face for [`Table::sections_on`]: a section on a face under that face, a section on an
-    /// edge under the faces at its own edge.
+    /// Indexes the sections by pair of faces for [`Table::sections_on`]: a section on a face under that face with
+    /// each face at its edge, a section of an edge of the target on an edge of the tool under each face at the one
+    /// with each face at the other.
+    ///
+    /// Decision: by pair, not by face. Under a face alone, the plate a thousand tools are cut from at once holds a
+    /// section per tool, and every pair of the plate with a face of a tool ran through all of them, O(n²).
     ///
     /// # Cost
-    /// O(sections · log faces).
+    /// O(sections · log pairs).
     fn index_sections(&mut self, world: &World) {
-        let mut by_face: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        let mut by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>> = BTreeMap::new();
+        let faces = |e: EdgeId| world.edge(e).lanes().map(|l| l.face().id());
         for (i, s) in self.sections.iter().enumerate() {
+            let mut add = |x: FaceId, y: FaceId| {
+                let list = by_pair.entry((x.min(y), x.max(y))).or_default();
+                if list.last() != Some(&i) {
+                    list.push(i);
+                }
+            };
             match &s.partner {
-                SectionPartner::OnFace { face, .. } => by_face.entry(*face).or_default().push(i),
-                SectionPartner::OnEdge { .. } => {
-                    for lane in world.edge(s.edge).lanes() {
-                        let list = by_face.entry(lane.face().id()).or_default();
-                        if list.last() != Some(&i) {
-                            list.push(i);
-                        }
+                SectionPartner::OnFace { face, .. } => faces(s.edge).for_each(|f| add(*face, f)),
+                SectionPartner::OnEdge { edge, .. } => {
+                    for f in faces(s.edge) {
+                        faces(*edge).for_each(|g| add(f, g));
                     }
                 }
             }
         }
-        self.sections_by_face = by_face;
+        self.sections_by_pair = by_pair;
     }
 
     /// The sections that lie on the pair of faces (a of the target, b of the tool), ascending: edges of one on the
-    /// other face, and edges of a on edges of b. Taken from the sections indexed under a and b, so that phase 3 costs
-    /// O(sections at the faces of a pair) per pair instead of O(sections).
-    fn sections_on(&self, world: &World, a: FaceId, b: FaceId) -> Vec<usize> {
-        let at = |edge: EdgeId, face: FaceId| world.edge(edge).lanes().any(|l| l.face().id() == face);
-        let under = |f: FaceId| self.sections_by_face.get(&f).into_iter().flatten().copied();
-        let mut found: Vec<usize> = under(a)
-            .chain(under(b))
-            .filter(|&i| {
-                let s = &self.sections[i];
-                match &s.partner {
-                    SectionPartner::OnFace { face, .. } => {
-                        (*face == b && at(s.edge, a)) || (*face == a && at(s.edge, b))
-                    }
-                    SectionPartner::OnEdge { edge, .. } => at(s.edge, a) && at(*edge, b),
-                }
-            })
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
+    /// other face, and edges of a on edges of b. Taken from the sections indexed under the pair, so that phase 3
+    /// costs O(log pairs) per pair instead of O(sections).
+    fn sections_on(&self, a: FaceId, b: FaceId) -> Vec<usize> {
+        self.sections_by_pair
+            .get(&(a.min(b), a.max(b)))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// True if the sections form at least one closed ring: a whole ring edge, or a cycle in the graph whose nodes are
@@ -443,7 +439,7 @@ impl Table {
     /// region with their curves on both faces.
     fn cut(&mut self, world: &World, a: FaceId, b: FaceId) -> Result<(), IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
-        let on_pair = self.sections_on(world, a, b);
+        let on_pair = self.sections_on(a, b);
         let mut through: Vec<usize> = (0..self.events.len())
             .filter(|&i| {
                 let ev = &self.events[i];

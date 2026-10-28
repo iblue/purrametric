@@ -60,13 +60,13 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 1397,
+        "CurveEvaluations": 992,
         "LeafCopies": 6,
-        "NewtonSolves": 33,
-        "NewtonSteps": 25,
-        "Projections": 109,
+        "NewtonSolves": 20,
+        "NewtonSteps": 12,
+        "Projections": 58,
         "QuadratureIntervals": 12,
-        "RootSteps": 163,
+        "RootSteps": 132,
         "SurfaceEvaluations": 136
       }
     }

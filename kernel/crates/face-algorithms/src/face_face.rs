@@ -16,7 +16,7 @@ use pm_topology::FaceRef;
 
 use crate::classify::{classify, classify_in};
 use crate::lanes::LaneIndex;
-use crate::{Containment, FaceIntersection, FacePiece};
+use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, FacePiece};
 
 /// The tolerance with which two faces are intersected and measured lying on each other: the largest tolerance of the
 /// edges of both plus the linear resolution, the sum with which an edge of either is cut against the other face (a
@@ -169,16 +169,29 @@ pub(crate) fn encloses_nothing(ring: Box2) -> bool {
 /// in closed form are lengths where they are not angles (the plane, the height of a cylinder, the slant of a cone),
 /// and the angles are taken whole.
 pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, IntersectionError> {
+    if a.surface() == b.surface() {
+        return Ok(a.facing() == b.facing());
+    }
+    shares_surface_with(a, b, [&a.extent(), &b.extent()])
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::shares_surface_with`]; the tolerance is that of [`tolerance`], from the
+/// extents.
+pub(crate) fn shares_surface_with(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    [ea, eb]: [&FaceExtent; 2],
+) -> Result<bool, IntersectionError> {
     let same_facing = a.facing() == b.facing();
     if a.surface() == b.surface() {
         return Ok(same_facing);
     }
-    let tol = tolerance(a, b);
-    let space = a.space_box().union(&b.space_box()).expanded(tol);
-    let range = |f: FaceRef<'_>| f.surface().principal_region(f.uv_box().expanded(space.diagonal()));
+    let tol = ea.tolerance.max(eb.tolerance) + LINEAR_RESOLUTION;
+    let space = ea.space.union(&eb.space).expanded(tol);
+    let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
     let region = SearchRegion {
-        uv_a: range(a),
-        uv_b: range(b),
+        uv_a: range(a, ea.uv),
+        uv_b: range(b, eb.uv),
         space,
     };
     Ok(a.surface()

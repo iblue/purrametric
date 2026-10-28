@@ -1,6 +1,6 @@
 //! The world: the arenas of all objects of a state, and the methods that create objects, from the bottom up.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_arena::Arena;
 use pm_errors::{Bug, BugKind};
@@ -143,6 +143,32 @@ impl World {
     /// The reading handle of a vertex.
     pub fn vertex(&self, id: VertexId) -> VertexRef<'_> {
         VertexRef::new(self, id)
+    }
+
+    /// The faces of each body of `bodies`, each list in the order of their IDs: one pass over all faces of the world
+    /// for all of them, where [`BodyRef::faces`] makes one per body. For the operands of an operation with many
+    /// bodies, e.g. a thousand tools of a boolean.
+    ///
+    /// # Preconditions
+    /// The bodies exist and are distinct.
+    ///
+    /// # Cost
+    /// O(faces of the world · log shells of `bodies`); a list per body.
+    pub fn faces_of_bodies(&self, bodies: &[BodyId]) -> Vec<Vec<FaceId>> {
+        let mut index_of_shell: BTreeMap<ShellId, usize> = BTreeMap::new();
+        for (i, &b) in bodies.iter().enumerate() {
+            for s in self.body(b).shells() {
+                let previous = index_of_shell.insert(s.id(), i);
+                assert!(previous.is_none(), "the bodies are distinct, got {bodies:?}");
+            }
+        }
+        let mut faces = vec![Vec::new(); bodies.len()];
+        for (id, face) in self.faces.iter() {
+            if let Some(&i) = index_of_shell.get(&face.shell) {
+                faces[i].push(id);
+            }
+        }
+        faces
     }
 
     /// The edges and the vertices of `faces`, each once, in the order the loops of the faces reach them first: per face
