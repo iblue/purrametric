@@ -1,0 +1,25 @@
+description = "Bug report 2026-10-28-020501: an arc of radius 47.342 about (−17.463, 44.003) on Right from the origin round to (−64.611, 48.280) and a line from there back to the vertical axis at z = 71.980, turned a full turn about the axis: an apple (a spindle torus, R = 17.463 < r = 47.342) with its pole at the origin under a cone with its apex at z = 71.980. A quadrilateral on Front whose left side runs 0.404 beside the axis, extruded 10 and added. That side cuts the cone in a hyperbola that runs from its vertex near the apex straight off to the model extent in a few ever longer steps; over such a step the interpolated angle about the axis of the cone missed by periods, the exact points of the refinement were unrolled next to it, a period away from their neighbours, refining never converged, and the edge on the hyperbola got the tolerance 18 762, a kernel bug."
+
+# Checked by an independent integration over slices at the height z, with ρ_lo(z) and ρ_hi(z) the bounds of the profile
+# (the disc of the arc below the line at ρ ≥ 0) and the inner integrals in closed form: the body of revolution has
+# π·∫(ρ_hi² − ρ_lo²) dz = 620 120.593, the prism 10 times the area of the quadrilateral, 59 853.645, their overlap
+# ∫∫ (Y(ρ_hi, x) − Y(ρ_lo, x)) dx dz over x ≥ 0.404 with Y(ρ, x) = min(10, √(ρ² − x²)), 35 512.111: 644 462.128. The
+# centroid from the moments of the three likewise. The area: the apple 2π·r·[c·θ + r·sin θ] over the arc and the cone
+# π·ρ·s, 38 922.338, less their part in the prism, ∫ ρ·Φ(ρ) ds along the profile with Φ = min(acos(0.404/ρ), asin(10/ρ)),
+# 1 639.686; the prism 15 107.486 less its left side and its front and back inside the body, 7 789.363: 44 600.776.
+# Faces: the apple, the cone, the front and the back of the prism with a bite each, the left side cut in two by the
+# body, the other three sides outside it. Edges: the 12 of the prism with both left edges cut in two by the body (14),
+# a curve on the apple and one on the cone across the left side, on the front and on the back each (6), and what is
+# left of the circle between apple and cone (1); vertices: the 8 of the prism, 2 on each left edge, 2 on the circle.
+# 9 faces, 21 edges, 14 vertices (V − E + F = 2).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 644462.1278819118
+area = 44600.775650231386
+centroid = [1.56272810954563, -0.19001880648225303, 31.96628003377946]

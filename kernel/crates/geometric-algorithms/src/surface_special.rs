@@ -6,7 +6,7 @@
 //! | plane × cylinder | oblique to the axis | an ellipse: centre where the axis meets the plane, the minor semi-axis the radius along axis × normal, the major the radius over the cosine of the angle between axis and normal |
 //! | plane × cone | oblique, not through the apex | an ellipse where the plane meets every generator of the half cone (by Dandelin's spheres in the plane of symmetry); a parabola or a hyperbola traced from its vertex, which the closed form gives, without a search for start points |
 //! | plane × cone | through the apex | none, one (`Tangential`) or two generators, ending at the apex in a point `Junction`; or only the apex, `Touching` |
-//! | plane × torus | the axis in the plane | the two circles of the tube in the plane, lines of constant u |
+//! | plane × torus | the axis in the plane | the two circles of the tube rotated into the plane (about the axis moved into it, within the tolerance), lines of constant u; on a spindle torus the arcs end at its points on the axis in points `Junction` |
 //! | cone × cone | common apex | the common generators: directions at the half angle of each cone from its axis, none, one (`Tangential`) or two, ending at the apex in a point `Junction` |
 //! | cylinder × cylinder | equal radii, axes crossing in O | every common point has equal distances from both axes, so lies in one of the planes (p − O) · (d₁ ∓ d₂) = 0: two ellipses (plane × cylinder each), crossing at O ± r · (d₁ × d₂) / \|d₁ × d₂\| where the cylinders touch; there each is split, the four arcs ending in two points `Junction` |
 //!
@@ -313,28 +313,50 @@ fn cone_ellipse(top: Vec3, z: Vec3, sin: f64, cos: f64, q: Vec3, m: Vec3, n: Vec
     Some(Ellipse::new(Frame::from_axes(centre, m, minor, m.cross(minor)), a, b))
 }
 
-/// A plane through the axis of a torus: the circles of the tube in the two half planes, lines of constant u; empty in
-/// every other position.
+/// A plane through the axis of a torus: the circles of the tube rotated into the two half planes of the plane, lines
+/// of constant u on the torus; empty in every other position. On a spindle torus both arcs end at its two points on
+/// the axis, where they meet in points `Junction`.
+///
+/// The position is decided with the tolerance, so the axis may miss the plane by up to it. The circles are then built
+/// about the axis moved into the plane (its foot and its direction projected onto the plane): they lie in the plane
+/// exactly, so their curves there are exact, and on the torus within the distance of the moved axis from the axis
+/// over the reach of the tube, which their deviation states.
+///
+/// Decision: the circles of the torus itself, given up for tracing where they miss the plane by more than the
+/// resolutions, were rejected. The position was already decided as "through the axis", and tracing then meets the
+/// branches where the decision placed them, crossing on the axis (at the poles of a spindle torus, singular points
+/// of its parametrization), which it cannot pass: an axis tilted by 4·10⁻¹¹ against a plane 2·10⁻⁸ off it failed.
 fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, f) = (plane.frame().z(), torus.frame());
     let s = size(pair.region);
-    if !n.is_perpendicular_within(f.z(), s, tol) || (f.origin() - plane.frame().origin()).dot(n).abs() > tol {
+    let offset = (f.origin() - plane.frame().origin()).dot(n);
+    if !n.is_perpendicular_within(f.z(), s, tol) || offset.abs() > tol {
         return Ok(None);
     }
+    // The axis moved into the plane, and the direction w in the plane across it, perpendicular to both axes.
+    let origin = f.origin() - n * offset;
+    let axis = (f.z() - n * n.dot(f.z()))
+        .normalized()
+        .expect("the axis runs along the plane");
     let w = n.cross(f.z()).normalized().expect("the plane runs along the axis");
-    let local = f.local_vector(w).xy();
-    let u0 = local.azimuth();
+    let u0 = f.local_vector(w).xy().azimuth();
+    let reach = torus.major().abs() + torus.minor();
+    let deviation = LINEAR_RESOLUTION.max(offset.abs() + f.z().cross(axis).length() * reach);
+    let circles = [(u0, w), (u0 + PI, -w)].map(|(u, r)| {
+        let frame = Frame::from_axes(origin + r * torus.major(), r, axis, r.cross(axis));
+        (u, Curve::Circle(Circle::new(frame, torus.minor())))
+    });
     let mut geometry = Geometry::default();
     let range = if torus.is_spindle() {
         (-torus.spindle_end(), torus.spindle_end(), false)
     } else {
         (-PI, PI, true)
     };
-    // A spindle torus: both circles end at its two points on the axis, where they meet.
     let mut stops = Vec::new();
     if torus.is_spindle() {
         for v in [-torus.spindle_end(), torus.spindle_end()] {
-            let position = torus_point(torus, u0, v);
+            // Both circles pass through this point of the moved axis.
+            let position = circles[0].1.eval(v);
             stops.push(Stop::Shared(v, geometry.points.len()));
             geometry.points.push(IntersectionPoint {
                 position,
@@ -345,32 +367,24 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
             });
         }
     }
-    for u in [u0, u0 + PI] {
-        let r = f.radial(u);
-        let frame = Frame::from_axes(f.origin() + r * torus.major(), r, f.z(), r.cross(f.z()));
-        let circle = Curve::Circle(Circle::new(frame, torus.minor()));
-        if !lies_in_plane(&circle, plane) {
-            return Err(Unclosed::Traced);
-        }
-        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y)));
-        let on_plane_lift = Lift::Exact(on_plane(&circle, plane));
+    for (u, circle) in &circles {
+        assert!(
+            lies_in_plane(circle, plane),
+            "a circle about the axis moved into the plane lies in it: {circle:?}"
+        );
+        let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(*u, 0.0), Vec2::Y)));
+        let on_plane_lift = Lift::Exact(on_plane(circle, plane));
         let lifted = Lifted {
-            curve: &circle,
+            curve: circle,
             range,
             lifts: [&on_plane_lift, &on_torus],
-            stops: &[],
+            stops: &stops,
             contact: Contact::Transversal,
-            deviation: LINEAR_RESOLUTION,
+            deviation,
         };
         emit(pair, &lifted, &mut geometry)?;
     }
     Ok(Some(geometry))
-}
-
-/// The point of a torus at (u, v).
-fn torus_point(torus: &Torus, u: f64, v: f64) -> Vec3 {
-    use pm_geometry::SurfaceEval;
-    torus.eval(u, v)
 }
 
 /// Two cones with a common apex, not about a common axis: their common generators.
@@ -462,7 +476,7 @@ mod tests {
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both, region, same_as_traced};
-    use crate::{BranchEnds, GeometricAlgorithmsSurface, SurfaceIntersection};
+    use crate::{BranchEnds, GeometricAlgorithmsSurface, IntersectionBranch, SurfaceIntersection};
 
     /// A cone with its apex at the origin about z, half angle 30°.
     fn cone() -> Surface {
@@ -570,6 +584,56 @@ mod tests {
         assert_eq!(meeting.len(), 2, "the two points on the axis");
         for &i in &meeting {
             assert!(x.points[i].position.xy().length() < 1e-9);
+        }
+        // Both arcs end in both points.
+        for b in &x.branches {
+            let BranchEnds::Open(s, e) = b.ends else {
+                panic!("an arc of an apple is open: {b:?}");
+            };
+            assert!(meeting.contains(&s) && meeting.contains(&e) && s != e, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn a_plane_through_the_axis_within_the_tolerance_cuts_the_circles_rotated_into_it() {
+        // The axis 2·10⁻⁸ off the plane and tilted against it by 4·10⁻¹¹, as a sketch line on the axis of a revolution
+        // leaves it: through the axis within the tolerance, but the circles of the torus miss the plane by more than
+        // the resolutions allow for their curves in it. They are built in the plane, about the axis moved into it.
+        let (offset, tilt) = (2e-8, 4e-11);
+        let normal = Vec3::new(1.0, 0.0, tilt).normalized().expect("not zero");
+        let near = plane(Vec3::new(offset, 0.0, 0.0), normal);
+        let Surface::Plane(p) = &near else {
+            unreachable!("a plane")
+        };
+        let in_plane = |b: &IntersectionBranch| {
+            (0..=8).all(|k| {
+                let t = b.t0 + (b.t1 - b.t0) * f64::from(k) / 8.0;
+                p.frame().local(b.curve.eval(t)).z.abs() < 1e-12
+            })
+        };
+        // A ring: the same as tracing, the general case.
+        let ring = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 4.0, 1.5));
+        let x = same_as_traced(&near, &ring);
+        assert_eq!(x.branches.len(), 2);
+        for b in &x.branches {
+            assert!(matches!(b.curve, Curve::Circle(_)) && matches!(b.pcurve_b, PCurve::Line2(_)));
+            assert!(b.ends == BranchEnds::Closed && in_plane(b), "{b:?}");
+            assert!(
+                b.deviation >= offset,
+                "the deviation covers the offset of the axis: {b:?}"
+            );
+        }
+        // An apple, which tracing cannot pass at its poles: two arcs in the plane, meeting there.
+        let apple = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 1.0, 2.0));
+        let x = intersect(&near, &apple);
+        assert_eq!(x.branches.len(), 2);
+        let meeting: Vec<usize> = (0..x.points.len())
+            .filter(|&i| x.points[i].kind == PointKind::Junction)
+            .collect();
+        assert_eq!(meeting.len(), 2, "the two points on the axis");
+        for b in &x.branches {
+            assert!(matches!(b.curve, Curve::Circle(_)) && in_plane(b), "{b:?}");
+            assert!(matches!(b.ends, BranchEnds::Open(s, e) if s != e && meeting.contains(&s) && meeting.contains(&e)));
         }
     }
 

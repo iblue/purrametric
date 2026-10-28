@@ -1098,25 +1098,28 @@ impl TracedBranch {
     }
 
     /// The point of the guide at t between two of `nodes` (in the order of tracing, either way): the quintic piece of
-    /// the two nodes around t ([`piece_points`]); with the unit tangent of the piece. The start value of the corrector.
+    /// the two nodes around t ([`piece_points`]); with the unit tangent of the piece, and the chord of the two nodes at
+    /// t in the parameter planes of a and b. The start value of the corrector.
     ///
     /// # Preconditions
     /// t lies between the first and the last node.
-    fn guide_at(nodes: &[GuideNode], t: f64) -> (GuidePoint, Vec3) {
+    fn guide_at(nodes: &[GuideNode], t: f64) -> (GuidePoint, Vec3, [Vec2; 2]) {
         let ascending = nodes[nodes.len() - 1].t >= nodes[0].t;
         let i = nodes
             .partition_point(|n| if ascending { n.t <= t } else { n.t >= t })
             .clamp(1, nodes.len() - 1);
         let (n0, n1) = (&nodes[i - 1], &nodes[i]);
         let l = n1.t - n0.t;
-        let [value, derivative, ..] = polynomial(&piece_polynomial(n0, n1), (t - n0.t) / l, 1);
+        let s = (t - n0.t) / l;
+        let [value, derivative, ..] = polynomial(&piece_polynomial(n0, n1), s, 1);
         let tangent = (derivative.xyz * l.signum()).normalized().unwrap_or(n0.tangent);
         let point = GuidePoint {
             position: value.xyz,
             uv_a: value.a,
             uv_b: value.b,
         };
-        (point, tangent)
+        let chord = [n0.uv_a + (n1.uv_a - n0.uv_a) * s, n0.uv_b + (n1.uv_b - n0.uv_b) * s];
+        (point, tangent, chord)
     }
 
     /// The direction from the seed in which t lies on an open branch: ahead for t > 0, behind for t < 0; the seed
@@ -1186,12 +1189,17 @@ impl TracedBranch {
     /// branch (see [`SurfacePair::off_pole`]).
     ///
     /// Decision: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
-    /// unrolled next to its interpolated (u, v), not that interpolation itself. The position follows the branch in
-    /// space more closely than (u, v) its image, which the nonlinear parametrization bends; where a step is long (a
-    /// branch running straight off, e.g. a parabola on a cone) and the branches lie close in (u, v), the interpolated
-    /// (u, v) can start the corrector on the other branch, and the exact points jump.
+    /// unrolled next to the chord of the two nodes around t in (u, v), neither the interpolated (u, v) itself nor
+    /// unrolled next to it. The position follows the branch in space more closely than (u, v) its image, which the
+    /// nonlinear parametrization bends; where a step is long (a branch running straight off, e.g. a parabola on a cone)
+    /// and the branches lie close in (u, v), the interpolated (u, v) can start the corrector on the other branch, and
+    /// the exact points jump. The representative comes from the nodes, which tracing unrolled one from the other, and
+    /// not from the quintic between them: over a long step whose (u, v) bend sharply (an arm of a hyperbola on a cone,
+    /// whose rates in (u, v) fall like the inverse of the distance travelled), the second derivatives at the nodes
+    /// throw the quintic in (u, v) periods off, an exact point unrolled next to it lands a period away from its
+    /// neighbours, and refining between them never converges. The chord cannot overshoot its nodes.
     fn exact_on(&self, nodes: &[GuideNode], t: f64) -> Result<GuidePoint, SolveError> {
-        let (near, tangent) = TracedBranch::guide_at(nodes, t);
+        let (near, tangent, chord) = TracedBranch::guide_at(nodes, t);
         if self.in_zone(t) {
             // In the zone of touch: the foot of the guide on a, and its foot on b.
             let uv_a = self.pair.foot(Side::A, near.position, near.uv_a)?;
@@ -1199,8 +1207,11 @@ impl TracedBranch {
             let uv_b = self.pair.foot(Side::B, position, near.uv_b)?;
             return Ok(GuidePoint { position, uv_a, uv_b });
         }
-        let inverse = |s: &Surface, uv: Vec2| s.uv_of(near.position, uv).unwrap_or(uv);
-        let (uv_a, uv_b) = (inverse(&self.pair.a, near.uv_a), inverse(&self.pair.b, near.uv_b));
+        let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
+        let (uv_a, uv_b) = (
+            inverse(&self.pair.a, near.uv_a, chord[0]),
+            inverse(&self.pair.b, near.uv_b, chord[1]),
+        );
         let exact = self.pair.correct(near.position, tangent, uv_a, uv_b)?;
         Ok(GuidePoint {
             uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
