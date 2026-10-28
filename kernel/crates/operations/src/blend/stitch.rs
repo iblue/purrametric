@@ -1654,9 +1654,8 @@ fn choose(
             continue;
         };
         let e = world.edge(edge);
-        let t = (e.t0() + e.t1()) / 2.0;
-        let p = e.curve().eval(t);
-        let tangent = e.curve().derivative(t);
+        let p = e.middle();
+        let tangent = e.curve().derivative((e.t0() + e.t1()) / 2.0);
         for (me, other) in [(cut.piece, j), (j, cut.piece)] {
             let other_normal = side_of_edge(traced, other, p);
             for (k, r) in regions.iter().enumerate() {
@@ -1750,7 +1749,7 @@ fn choose(
         if state[k] != Some(true) {
             if state[k].is_none() {
                 let e = world.edge(r.loops[0][0].edge);
-                wrong.push(e.curve().eval((e.t0() + e.t1()) / 2.0));
+                wrong.push(e.middle());
             }
             continue;
         }
@@ -1761,7 +1760,7 @@ fn choose(
     for (&e, &n) in &at_edge {
         if n + lanes_of(e).len() != 2 {
             let x = world.edge(e);
-            wrong.push(x.curve().eval((x.t0() + x.t1()) / 2.0));
+            wrong.push(x.middle());
         }
     }
     // Every edge of a face that stays, also one no region uses (it loses a lane with the lost faces, or is a rim of
@@ -1771,7 +1770,7 @@ fn choose(
             let e = l.edge().id();
             if !at_edge.contains_key(&e) && lanes_of(e).len() != 2 {
                 let x = world.edge(e);
-                wrong.push(x.curve().eval((x.t0() + x.t1()) / 2.0));
+                wrong.push(x.middle());
             }
         }
     }
