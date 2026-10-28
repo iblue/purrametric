@@ -300,17 +300,33 @@ pub trait FaceAlgorithmsFaceRef {
         known: &[IntersectionBranch],
     ) -> Result<FaceIntersection, IntersectionError>;
 
-    /// Whether this face and `other` lie on each other in their common region: the largest distance of the surface of
-    /// the smaller face from that of the other, over the points inside it whose projection lies inside the other,
-    /// within the tolerance of the largest edge of both faces (from the other face if the samples of the smaller find
-    /// no common point). `Same` if their normals point the same way at the first such point, otherwise `Opposite`;
-    /// empty if the distance exceeds the tolerance or the faces have no common point. `indices`: of this face and of
-    /// `other`, built before, for classifying the samples; empty, then without. The measure cannot fail on the
-    /// surfaces there are; where a surface needs a solver for the largest distance, the result becomes a `Result`.
+    /// Whether this face and `other` lie on each other in their common region, which the branches of `ring` bound:
+    /// the largest distance of the surface of the smaller face from that of the other, over the points inside it whose
+    /// projection lies inside the other, sampled over the box of the curves of `ring` on it, within the tolerance of
+    /// the largest edge of both faces (from the other face if the samples of the smaller find no common point).
+    /// `Same` if their normals point the same way at the first such point, otherwise `Opposite`; empty if the
+    /// distance exceeds the tolerance, if the ring encloses nothing (its curves on either face lie on one line of
+    /// constant parameter) or if the faces have no common point. `ring`: the pieces of the edges of either
+    /// face lying on the other, with their curves on this face (`pcurve_a`) and on `other` (`pcurve_b`), as the
+    /// known branches of [`FaceAlgorithmsFaceRef::intersect`]. `indices`: of this face and of `other`, built before,
+    /// for classifying the samples; empty, then without. The measure cannot fail on the surfaces there are; where a
+    /// surface needs a solver for the largest distance, the result becomes a `Result`.
+    ///
+    /// Addition: the ring, because the common region lies inside the box of its boundary, which can be a thin part
+    /// of either face (two discs overlapping in a narrow lens) that the samples over a whole face step over.
+    ///
+    /// # Preconditions
+    /// `ring` is not empty.
     ///
     /// # Cost
-    /// Per sample of the largest distance over the smaller face a classification in both faces.
-    fn coincidence(self, other: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation>;
+    /// Per sample of the largest distance over the box of the ring on the smaller face a classification in both
+    /// faces; a box per branch of the ring.
+    fn coincidence(
+        self,
+        other: FaceRef<'_>,
+        ring: &[IntersectionBranch],
+        indices: [Option<&LaneIndex>; 2],
+    ) -> Option<Orientation>;
 
     /// Whether this face and `other` lie on one surface and face the same way, so that they could be one face, e.g.
     /// two faces side by side across an edge after a boolean. Either both have the same surface (equal values) and
@@ -501,8 +517,13 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         face_face::intersect(self, other, through, known)
     }
 
-    fn coincidence(self, other: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
-        face_face::coincidence(self, other, indices)
+    fn coincidence(
+        self,
+        other: FaceRef<'_>,
+        ring: &[IntersectionBranch],
+        indices: [Option<&LaneIndex>; 2],
+    ) -> Option<Orientation> {
+        face_face::coincidence(self, other, ring, indices)
     }
 
     fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError> {

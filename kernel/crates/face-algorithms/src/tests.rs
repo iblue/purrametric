@@ -5,13 +5,16 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, Orientation};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Orientation};
+use pm_geometry::{
+    Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::prelude::*;
 use crate::{Containment, Containment3, Convexity, FaceIndex, LaneIndex, Transition};
 
@@ -106,9 +109,14 @@ fn cylinder(world: &mut World) -> BodyId {
 
 /// A cylinder about z of radius `r` and height 2 from z = `z0`, as [`cylinder`].
 fn cylinder_at(world: &mut World, z0: f64, r: f64) -> BodyId {
+    cylinder_from(world, Vec3::new(0.0, 0.0, z0), r)
+}
+
+/// A cylinder along z of radius `r` and height 2 whose bottom has its centre at `base`, as [`cylinder`].
+fn cylinder_from(world: &mut World, base: Vec3, r: f64) -> BodyId {
     let body = world.add_body(BodyKind::Solid, name(5));
     let shell = world.add_shell(body);
-    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z0 + z), Vec3::Z, Vec3::X).expect("not parallel");
+    let frame = |z: f64| Frame::new(base + Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
     let ring = |w: &mut World, z: f64| {
         w.add_edge(
             Curve::Circle(Circle::new(frame(z), r)),
@@ -644,6 +652,36 @@ fn a_plane_cutting_a_cylinder_less_deeply_than_an_edge_question_touches_it_as_th
     assert_eq!(x.pieces[0].contact, Contact::Tangential);
 }
 
+/// The ring of two faces as the boolean collects it: the sections of the edges of each face lying on the other, with
+/// their curves on `a` and on `b`.
+fn ring(world: &World, a: FaceId, b: FaceId) -> Vec<IntersectionBranch> {
+    let mut branches = Vec::new();
+    for (own, other) in [(a, b), (b, a)] {
+        for lane in world.face(own).lanes() {
+            let edge = lane.edge();
+            let x = edge.intersect_face(world.face(other)).expect("an edge against a face");
+            for s in x.sections {
+                let (pcurve_a, pcurve_b) = if own == a {
+                    (lane.pcurve().clone(), s.pcurve)
+                } else {
+                    (s.pcurve, lane.pcurve().clone())
+                };
+                branches.push(IntersectionBranch {
+                    curve: edge.curve().clone(),
+                    pcurve_a,
+                    pcurve_b,
+                    t0: s.t0,
+                    t1: s.t1,
+                    ends: BranchEnds::Closed,
+                    contact: Contact::Tangential,
+                    deviation: s.deviation,
+                });
+            }
+        }
+    }
+    branches
+}
+
 #[test]
 fn stacked_boxes_lie_on_each_other_oppositely() {
     let mut world = World::new();
@@ -651,42 +689,107 @@ fn stacked_boxes_lie_on_each_other_oppositely() {
     let b = cuboid(&mut world, 2, Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 2.0));
     let top_a = box_face(&world, a, 1);
     let bottom_b = box_face(&world, b, 0);
+    let around = ring(&world, top_a, bottom_b);
     assert_eq!(
-        world.face(top_a).coincidence(world.face(bottom_b), [None, None]),
+        world
+            .face(top_a)
+            .coincidence(world.face(bottom_b), &around, [None, None]),
         Some(Orientation::Opposite)
     );
     let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
     let top_c = box_face(&world, c, 1);
+    let around = ring(&world, top_a, top_c);
     assert_eq!(
-        world.face(top_a).coincidence(world.face(top_c), [None, None]),
+        world.face(top_a).coincidence(world.face(top_c), &around, [None, None]),
         Some(Orientation::Same)
     );
+    // The side of the upper box meets the top of the lower one only along their common edge.
     let side = box_face(&world, b, 4);
-    assert_eq!(world.face(top_a).coincidence(world.face(side), [None, None]), None);
+    let along = ring(&world, top_a, side);
+    assert!(!along.is_empty(), "the edge lies on both faces");
+    assert_eq!(
+        world.face(top_a).coincidence(world.face(side), &along, [None, None]),
+        None
+    );
 }
 
 #[test]
 fn a_small_face_lying_on_a_large_one_is_found_from_either() {
-    // A small box standing on a large one: the samples of the large top miss the small bottom, so the test measures
-    // from the small face as well; either order gives the same answer.
+    // A small box standing on a large one: either order gives the same answer.
     let mut world = World::new();
     let large = cuboid(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 1.0));
     let small = cuboid(&mut world, 2, Vec3::new(37.3, 61.7, 1.0), Vec3::new(37.4, 61.8, 1.5));
     let (top, bottom) = (box_face(&world, large, 1), box_face(&world, small, 0));
     let indices = [LaneIndex::new(world.face(top)), LaneIndex::new(world.face(bottom))];
     for (a, b) in [(top, bottom), (bottom, top)] {
+        let around = ring(&world, a, b);
         assert_eq!(
-            world.face(a).coincidence(world.face(b), [None, None]),
+            world.face(a).coincidence(world.face(b), &around, [None, None]),
             Some(Orientation::Opposite)
         );
     }
     // With the indices of the faces the same.
+    let around = ring(&world, top, bottom);
     assert_eq!(
         world
             .face(top)
-            .coincidence(world.face(bottom), [Some(&indices[0]), Some(&indices[1])]),
+            .coincidence(world.face(bottom), &around, [Some(&indices[0]), Some(&indices[1])]),
         Some(Orientation::Opposite)
     );
+}
+
+#[test]
+fn discs_overlapping_in_a_thin_lens_lie_on_each_other() {
+    // The tops of two cylinders of radius 10 whose axes lie 19.5 apart: they overlap in a lens 0.5 wide, which falls
+    // between the samples over either disc (20 across, 9 samples per direction). The ring around the lens is the
+    // arc of each rim inside the other disc; that of the left rim crosses the start of its circle, in two pieces.
+    let mut world = World::new();
+    let left = cylinder_from(&mut world, Vec3::ZERO, 10.0);
+    let right = cylinder_from(&mut world, Vec3::new(19.5, 0.0, 0.0), 10.0);
+    let top = |world: &World, body: BodyId| {
+        world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Plane(_)) && f.point(f.inner_point()).z == 2.0)
+            .expect("the top of a cylinder")
+            .id()
+    };
+    let (a, b) = (top(&world, left), top(&world, right));
+    for (from, onto) in [(a, b), (b, a)] {
+        let around = ring(&world, from, onto);
+        assert_eq!(around.len(), 3, "an arc of each rim, the left one in two pieces");
+        assert_eq!(
+            world.face(from).coincidence(world.face(onto), &around, [None, None]),
+            Some(Orientation::Same)
+        );
+    }
+}
+
+#[test]
+fn a_ring_enclosing_nothing_on_one_face_bounds_no_common_region_as_the_samples_find() {
+    // A cylinder standing on a box: the bottom rim of its mantle lies on the top of the box, a circle there and a
+    // line of constant v on the mantle. The special case answers without sampling; the samples over the box of the
+    // ring on either face find no common point.
+    let mut world = World::new();
+    let plate = cuboid(&mut world, 1, Vec3::new(-2.0, -2.0, -1.0), Vec3::new(2.0, 2.0, 0.0));
+    let column = cylinder_at(&mut world, 0.0, 1.0);
+    let (top, mantle) = (box_face(&world, plate, 1), box_face(&world, column, 0));
+    let around = ring(&world, top, mantle);
+    assert_eq!(around.len(), 1, "the bottom rim of the mantle");
+    let (circle, line) = (
+        around[0].pcurve_a.bounding_box(around[0].t0, around[0].t1),
+        around[0].pcurve_b.bounding_box(around[0].t0, around[0].t1),
+    );
+    assert!(encloses_nothing(line) && !encloses_nothing(circle));
+    let (a, b) = (world.face(top), world.face(mantle));
+    assert_eq!(a.coincidence(b, &around, [None, None]), None);
+    let tol = tolerance(a, b);
+    for (from, samples, onto) in [(a, circle, b), (b, line, a)] {
+        assert!(matches!(
+            lying_on((from, None, samples), (onto, None), tol),
+            Lying::NoCommonPoint
+        ));
+    }
 }
 
 #[test]
@@ -811,6 +914,54 @@ fn points_lie_in_on_or_outside_a_box_and_a_cylinder() {
     assert_eq!(r.classify(Vec3::new(0.9, 0.9, 1.0), None), Containment3::Outside);
     assert_eq!(r.classify(Vec3::new(0.0, 0.0, 2.5), None), Containment3::Outside);
     assert_eq!(r.classify(Vec3::new(-0.5, 0.0, 0.1), None), Containment3::Inside);
+}
+
+/// A solid bounded by one face without loops on `torus`.
+fn one_face(world: &mut World, torus: Torus) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(6));
+    let shell = world.add_shell(body);
+    world.add_face(
+        shell,
+        Surface::Torus(torus),
+        Facing::Outward,
+        name(53),
+        None,
+        Vec::new(),
+    );
+    body
+}
+
+#[test]
+fn points_lie_in_or_outside_an_apple_of_one_face() {
+    // A torus about z whose tube (65.65) is wider than its radius (52.47): an apple with dimples at its poles on the
+    // axis, z = ±39.45, and one face without loops. A segment from a point to the inner point of the face meets no
+    // other face; the hit at its end decides.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = one_face(&mut world, Torus::new(frame, 52.47, 65.65));
+    let apple = world.body(body);
+    for inside in [
+        Vec3::new(19.17, 0.0, -22.62),
+        Vec3::new(52.47, 0.0, -60.0),
+        Vec3::new(0.0, 0.0, 0.0),
+    ] {
+        assert_eq!(apple.classify(inside, None), Containment3::Inside, "{inside:?}");
+    }
+    for outside in [Vec3::new(0.0, 0.0, -45.0), Vec3::new(130.0, 0.0, 0.0)] {
+        assert_eq!(apple.classify(outside, None), Containment3::Outside, "{outside:?}");
+    }
+    // The apple of a revolve about a vertical line of the plane Right, and the inner point of a cone inside it: the
+    // intersection of the segment to the inner point of the apple with its surface found no piercing at the end of
+    // the segment, where the distance from the surface is rounding.
+    let frame = Frame::new(
+        Vec3::new(0.0, -4.67007309791588, 83.66920200377362),
+        Vec3::new(0.0, -1.0242094695980065e-10, -1.0),
+        Vec3::new(0.0, 1.0, -1.0242094695980065e-10),
+    )
+    .expect("not parallel");
+    let body = one_face(&mut world, Torus::new(frame, 52.47585532386572, 65.64939653315098));
+    let p = Vec3::new(-2.347897947497473e-15, 14.501968578496154, 61.05031363845055);
+    assert_eq!(world.body(body).classify(p, None), Containment3::Inside);
 }
 
 #[test]

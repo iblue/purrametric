@@ -9,8 +9,8 @@ use std::cell::Cell;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{DistanceCheck, Hints, IntersectionBranch, IntersectionError, Orientation, SearchRegion};
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
@@ -29,7 +29,7 @@ use crate::{Containment, FaceIntersection, FacePiece};
 /// the cylinder touched the plane once, and the lines ended on the boundary of the end where no event was. Rejected:
 /// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
 /// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
-fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
+pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
     a.largest_edge_tolerance().max(b.largest_edge_tolerance()) + LINEAR_RESOLUTION
 }
 
@@ -98,18 +98,45 @@ pub(crate) fn intersect(
 /// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
 /// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
 /// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways,
-/// and the samples of the smaller face land in the larger: those of a large face miss a small one lying on it, and
-/// classifying them in a face with many loops (a plate with thousands of holes) costs as many lanes each.
-pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&LaneIndex>; 2]) -> Option<Orientation> {
+/// and classifying the samples in a face with many loops (a plate with thousands of holes) costs as many lanes each.
+///
+/// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
+/// lies inside its boundary, the ring, so no sample outside that box can be a common point. Decision (the samples
+/// covered the range of the face before): two discs on one plane overlapping in a lens 4.4 mm wide, on faces 38 and
+/// 61 mm across, lay between the samples of either face, so that they were taken as not lying on each other and the
+/// lens had no class; over the box of the lens the samples are as dense as over a face of that size. The samples of
+/// a large face missed a small one lying on it for the same reason, which measuring from the smaller face as well
+/// answered for that case only. Rejected: refining the samples of the range of a face until a common point turns up,
+/// which costs the square of the refinement and still needs a bound; and a point inside the common region from the
+/// loops of both faces, a second algorithm for the inner point of a face.
+pub(crate) fn coincidence(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    ring: &[IntersectionBranch],
+    indices: [Option<&LaneIndex>; 2],
+) -> Option<Orientation> {
+    assert!(
+        !ring.is_empty(),
+        "the common region of two faces is bounded by a ring of edges lying on the other face"
+    );
     let tol = tolerance(a, b);
+    let ring_box = |curve: fn(&IntersectionBranch) -> &PCurve| {
+        ring.iter().fold(Box2::empty(), |all, branch| {
+            all.union(&curve(branch).bounding_box(branch.t0, branch.t1))
+        })
+    };
+    let (ring_a, ring_b) = (ring_box(|branch| &branch.pcurve_a), ring_box(|branch| &branch.pcurve_b));
+    if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
+        return None;
+    }
     let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
     let (small, large) = if size(b, indices[1]) < size(a, indices[0]) {
-        ((b, indices[1]), (a, indices[0]))
+        ((b, indices[1], ring_b), (a, indices[0], ring_a))
     } else {
-        ((a, indices[0]), (b, indices[1]))
+        ((a, indices[0], ring_a), (b, indices[1], ring_b))
     };
     for (from, onto) in [(small, large), (large, small)] {
-        match lying_on(from, onto, tol) {
+        match lying_on(from, (onto.0, onto.1), tol) {
             Lying::Apart => return None,
             Lying::On(p, q) => {
                 return Some(if from.0.normal(p).dot(onto.0.normal(q)) > 0.0 {
@@ -122,6 +149,16 @@ pub(crate) fn coincidence(a: FaceRef<'_>, b: FaceRef<'_>, indices: [Option<&Lane
         }
     }
     None
+}
+
+/// True if the box of a ring on a face is a line of constant parameter, within the parameter resolution: the ring
+/// then encloses nothing on that face, nor on the other, where the region inside it would have to lie. A special case
+/// of [`coincidence`] (the faces meet only along the ring, e.g. the end of a mantle on a plane): every sample over
+/// such a box lies on the ring, on the boundary of one face or the other, so that none is a common point from that
+/// face, and none from the other either, where the region has no inside. Without it the samples over the box of the
+/// ring on the other face were classified in vain, and the samples over the line once per sample across it.
+pub(crate) fn encloses_nothing(ring: Box2) -> bool {
+    same_parameter(ring.min.x, ring.max.x) || same_parameter(ring.min.y, ring.max.y)
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::shares_surface`]. The search region spans both faces: the box of both in
@@ -159,20 +196,21 @@ fn uv_box(face: FaceRef<'_>, index: Option<&LaneIndex>) -> Box2 {
 
 /// How a face lies on another, measured from its samples: farther apart than the tolerance, within it with the first
 /// common point found (on both faces), or no sample inside both.
-enum Lying {
+pub(crate) enum Lying {
     Apart,
     On(Vec2, Vec2),
     NoCommonPoint,
 }
 
-/// See [`coincidence`]: the largest distance of the surface of `from` from that of `onto` over the samples inside
-/// `from` whose projection lies inside `onto`; each face with its index, if any.
-fn lying_on(
-    (from, from_index): (FaceRef<'_>, Option<&LaneIndex>),
+/// See [`coincidence`]: the largest distance of the surface of `from` from that of `onto` over the samples of
+/// `samples` (a box in the parameter plane of `from`) inside `from` whose projection lies inside `onto`; each face
+/// with its index, if any.
+pub(crate) fn lying_on(
+    (from, from_index, samples): (FaceRef<'_>, Option<&LaneIndex>, Box2),
     (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
     tol: f64,
 ) -> Lying {
-    let (uv_from, uv_onto) = (uv_box(from, from_index), uv_box(onto, onto_index));
+    let uv_onto = uv_box(onto, onto_index);
     let first: Cell<Option<(Vec2, Vec2)>> = Cell::new(None);
     let common = |uv: Vec2| {
         if classify_in(from, uv, from_index) != Containment::Inside {
@@ -187,7 +225,7 @@ fn lying_on(
     };
     if let DistanceCheck::Exceeds(..) = from
         .surface()
-        .max_distance(onto.surface(), uv_from, uv_onto, common, tol)
+        .max_distance(onto.surface(), samples, uv_onto, common, tol)
     {
         return Lying::Apart;
     }

@@ -1,0 +1,66 @@
+{
+  "test": "bugs/double-cone-intersected-with-an-apple-around-it",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "66ae1cea65a16c49",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 121472.50142143824,
+      "area": 13289.639749574862,
+      "centroid": [
+        3.609469910947178e-17,
+        -4.670073098212385,
+        80.774206976266
+      ],
+      "min": [
+        -38.344083357457365,
+        -43.01415645596626,
+        44.22141533079436
+      ],
+      "max": [
+        38.344083357457365,
+        33.67401025894847,
+        123.11698867420175
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 4 / Line 1)",
+        "Revolve 1 · Side(Sketch 4 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 16
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 161,
+        "Projections": 16,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 676,
+        "LeafCopies": 2,
+        "Projections": 543,
+        "RootSteps": 408,
+        "SurfaceEvaluations": 517
+      }
+    }
+  ]
+}

@@ -149,6 +149,16 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
 
 /// The decision by the segment from `p` to the inner point `uv` of `target`; empty if it is degenerate: its nearest
 /// hit lies on the boundary of a face, grazes a surface, or another hit lies as near within the sum of the tolerances.
+///
+/// The hit at q itself is known: q lies inside `target` by construction, and the segment grazes there only if it runs
+/// within the angular resolution of the tangent plane. Decision (the intersection of the segment with the surface of
+/// the target was to find it): the intersection reports a piercing at the end of its range only as far as the
+/// rounding of the distance there lets it, which has either sign at a point on the surface. A point inside an apple
+/// (a torus whose tube is wider than its radius), whose only face holds the segment to its inner point, met no
+/// surface at all, and every segment was taken as degenerate. A hit the intersection reports within the linear
+/// resolution of q on the target is the same hit. Rejected: segments running a little beyond q, whose end then
+/// depends on a length chosen for the purpose and may reach other faces; and reporting points at the ends of the
+/// range from the intersection, which every caller of it would have to tell from the points inside.
 fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceIndex) -> Option<Containment3> {
     let q = target.point(uv);
     let length = p.dist(q);
@@ -157,7 +167,14 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
     }
     let direction = (q - p) * (1.0 / length);
     let segment = Curve::Line(Line::new(p, direction));
-    let mut hits: Vec<Hit> = Vec::new();
+    let mut hits: Vec<Hit> = vec![Hit {
+        t: length,
+        face: target.id(),
+        uv,
+        tol: LINEAR_RESOLUTION,
+        boundary: false,
+        grazing: direction.dot(target.normal(uv)).abs() <= ANGULAR_RESOLUTION,
+    }];
     for i in index.tree.query_segment(p, q) {
         let face = world.face(index.faces[i]);
         let x = segment
@@ -167,6 +184,9 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
             return None;
         }
         for point in &x.points {
+            if face.id() == target.id() && point.position.dist(q) <= LINEAR_RESOLUTION {
+                continue;
+            }
             let (boundary, tol) = match classify_in_face(face, point.uv) {
                 Containment::Inside => (false, LINEAR_RESOLUTION),
                 Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
@@ -185,7 +205,7 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         }
     }
     hits.sort_by(|a, b| a.t.total_cmp(&b.t).then(a.face.cmp(&b.face)));
-    let nearest = *hits.first()?;
+    let nearest = hits[0];
     if nearest.t <= nearest.tol {
         return Some(Containment3::OnFace(nearest.face, nearest.uv));
     }

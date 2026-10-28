@@ -163,10 +163,10 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 20960,
+        "CurveEvaluations": 20632,
         "LeafCopies": 4,
-        "Projections": 7120,
-        "SurfaceEvaluations": 6269
+        "Projections": 6980,
+        "SurfaceEvaluations": 6169
       }
     },
     {
@@ -178,10 +178,10 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 23692,
+        "CurveEvaluations": 23364,
         "LeafCopies": 11,
-        "Projections": 7686,
-        "SurfaceEvaluations": 7689
+        "Projections": 7546,
+        "SurfaceEvaluations": 7589
       }
     },
     {
@@ -193,10 +193,10 @@
     {
       "feature": "Extrude 4",
       "counters": {
-        "CurveEvaluations": 25920,
+        "CurveEvaluations": 25592,
         "LeafCopies": 17,
-        "Projections": 7952,
-        "SurfaceEvaluations": 9109
+        "Projections": 7812,
+        "SurfaceEvaluations": 9009
       }
     },
     {
@@ -208,10 +208,10 @@
     {
       "feature": "Extrude 5",
       "counters": {
-        "CurveEvaluations": 28192,
+        "CurveEvaluations": 27864,
         "LeafCopies": 23,
-        "Projections": 8226,
-        "SurfaceEvaluations": 10529
+        "Projections": 8086,
+        "SurfaceEvaluations": 10429
       }
     },
     {
@@ -223,10 +223,10 @@
     {
       "feature": "Extrude 6",
       "counters": {
-        "CurveEvaluations": 30624,
+        "CurveEvaluations": 30296,
         "LeafCopies": 29,
-        "Projections": 8444,
-        "SurfaceEvaluations": 11949
+        "Projections": 8304,
+        "SurfaceEvaluations": 11849
       }
     },
     {
@@ -238,10 +238,10 @@
     {
       "feature": "Extrude 7",
       "counters": {
-        "CurveEvaluations": 32506,
+        "CurveEvaluations": 32178,
         "LeafCopies": 35,
-        "Projections": 8670,
-        "SurfaceEvaluations": 13369
+        "Projections": 8530,
+        "SurfaceEvaluations": 13269
       }
     },
     {
@@ -253,10 +253,10 @@
     {
       "feature": "Extrude 8",
       "counters": {
-        "CurveEvaluations": 35194,
+        "CurveEvaluations": 34866,
         "LeafCopies": 41,
-        "Projections": 8874,
-        "SurfaceEvaluations": 14789
+        "Projections": 8734,
+        "SurfaceEvaluations": 14689
       }
     },
     {
@@ -268,10 +268,10 @@
     {
       "feature": "Extrude 9",
       "counters": {
-        "CurveEvaluations": 37750,
+        "CurveEvaluations": 37398,
         "LeafCopies": 47,
-        "Projections": 9096,
-        "SurfaceEvaluations": 16209
+        "Projections": 8956,
+        "SurfaceEvaluations": 16109
       }
     },
     {
@@ -283,10 +283,10 @@
     {
       "feature": "Extrude 10",
       "counters": {
-        "CurveEvaluations": 40576,
+        "CurveEvaluations": 40200,
         "LeafCopies": 53,
-        "Projections": 9324,
-        "SurfaceEvaluations": 17629
+        "Projections": 9184,
+        "SurfaceEvaluations": 17529
       }
     },
     {
@@ -298,10 +298,10 @@
     {
       "feature": "Extrude 11",
       "counters": {
-        "CurveEvaluations": 41792,
+        "CurveEvaluations": 41512,
         "LeafCopies": 59,
-        "Projections": 9172,
-        "SurfaceEvaluations": 19049
+        "Projections": 9032,
+        "SurfaceEvaluations": 18949
       }
     }
   ]
