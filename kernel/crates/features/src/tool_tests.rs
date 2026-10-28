@@ -275,17 +275,24 @@ fn a_square_sweeps_along_a_line_and_a_bend_with_side_faces_per_segment() {
     part.regenerate(0).expect("the sweep regenerates");
     assert_close(volume(&part), 4.0 * (10.0 + 5.0 * FRAC_PI_2));
     let state = part.state_after(2).expect("computed");
-    assert_eq!(state.world().faces().live(), 4 * 2 + 2);
+    // A side face per edge of the square and segment of the path, but the sides of the edges at z = ±1 lie on one
+    // plane along the line and around the bend, and are merged: two faces less.
+    assert_eq!(state.world().faces().live(), 4 * 2 + 2 - 2);
     let line = &names[5][0];
+    let names_line = |name: &Name| match name.body() {
+        pm_naming::NameBody::Created { sources, .. } => sources.contains(line),
+        _ => false,
+    };
     let sides = state
         .world()
         .faces()
         .iter()
-        .filter(
-            |(_, f)| matches!(f.name().body(), pm_naming::NameBody::Created { sources, .. } if sources.contains(line)),
-        )
+        .filter(|(_, f)| match f.name().body() {
+            pm_naming::NameBody::Merged { parts } => parts.iter().any(names_line),
+            _ => names_line(f.name()),
+        })
         .count();
-    assert_eq!(sides, 4, "each side face along the line names it");
+    assert_eq!(sides, 4, "each side face along the line names it, alone or merged");
 }
 
 #[test]

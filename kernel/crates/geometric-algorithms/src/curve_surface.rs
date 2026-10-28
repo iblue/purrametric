@@ -4,9 +4,10 @@
 //! Closed forms: a line or a conic against a plane (the height of the curve is linear or a sinusoid of its
 //! parameter), a line against a cylinder (a quadratic), a curve against a cylinder or an extrusion when it lies in
 //! a plane perpendicular to their direction, or is a line along it: then the curve meets the cross section of the
-//! surface in that plane, a curve × curve problem; and a line or a conic against a cone, a sphere or a torus when it
-//! is a circle about the axis (it keeps its distance from the surface) or lies in a plane through the axis: then it
-//! meets the surface where it meets the profiles of the surface in that plane, again curve × curve. The closed forms
+//! surface in that plane, a curve × curve problem; a circle about the axis of a cylinder, a cone, a sphere or a torus,
+//! which keeps its distance from the surface; and a line or a conic against a cone, a sphere or a torus when it lies
+//! in a plane through the axis: then it meets the surface where it meets the profiles of the surface in that plane,
+//! again curve × curve. The closed forms
 //! decide by depth as the closed forms of two curves: a curve that cuts the surface less deeply than the tolerance
 //! touches it once where it comes closest, deeper it pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
 //! values of the curve, made denser where the normal at the foot turns ([`FOOT_TURN`]); a sign change is a piercing point (the root refined by the safeguarded root search); an
@@ -351,9 +352,31 @@ impl Job<'_> {
         Ok(self.finish(points, Vec::new()))
     }
 
-    /// A circle or an ellipse against a cylinder: in a plane perpendicular to the axis (rule for directions) against
-    /// the circle the cylinder cuts out of that plane, at the height v of the plane; otherwise the general way.
+    /// A circle or an ellipse against a cylinder. A circle about the axis keeps its distance from the cylinder, as
+    /// about the axis of a cone, a sphere or a torus ([`Job::revolution`]): the whole range a section or nothing.
+    /// Every other conic in a plane perpendicular to the axis (rule for directions) against the circle the cylinder
+    /// cuts out of that plane, at the height v of the plane; otherwise the general way.
+    ///
+    /// Decision: the circle about the axis first, because the cross section is taken over the range of u of the face
+    /// only (so that its points stay in the face): a circle of the cylinder outside that range, e.g. the rim of a
+    /// coaxial face beside the face whose surface is asked, would meet it only at an end, while its section is not
+    /// clipped (see the module) and covers the whole range. Rejected: the cross section over a whole turn, which
+    /// splits a section that crosses the seam of the turn into two overlaps, joined again only where their ends meet
+    /// exactly.
     fn conic_cylinder(&self, cylinder: &Cylinder) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        let f = cylinder.frame();
+        if let Curve::Circle(circle) = self.curve
+            && let Some(found) = self.about_axis(circle, f)
+        {
+            return Ok(found);
+        }
+        self.cross_section(cylinder)
+    }
+
+    /// A conic against a cylinder by the circle the cylinder cuts out of the plane of the conic, over the range of u
+    /// of the face, if the plane is perpendicular to the axis (rule for directions); otherwise the general way. The
+    /// general case of [`Job::conic_cylinder`].
+    fn cross_section(&self, cylinder: &Cylinder) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let f = cylinder.frame();
         let Some(plane) = conic_frame(self.curve) else {
             return self.general();
@@ -498,8 +521,9 @@ impl Job<'_> {
         }
     }
 
-    /// A circle about the axis of the surface with the frame `frame`, see [`Job::revolution`]: the whole range a
-    /// section or nothing; empty if the circle is not about the axis or lies within the tolerance only in part.
+    /// A circle about the axis of the surface of revolution (a cylinder, a cone, a sphere or a torus) with the frame
+    /// `frame`, see [`Job::revolution`]: the whole range a section or nothing; empty if the circle is not about the
+    /// axis or lies within the tolerance only in part.
     fn about_axis(&self, circle: &Circle, frame: &Frame) -> Option<CurveSurfaceIntersection> {
         let c = circle.frame();
         let off_axis = (c.origin() - frame.origin()).perpendicular_to(frame.z()).length();
@@ -1018,6 +1042,50 @@ mod tests {
         on_both(&backwards, &cylinder(), &x.sections[0]);
         let tilted = circle(Vec3::new(2.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 1.0), 1.0);
         assert_eq!(agree(&tilted, &cylinder(), (0.0, TAU), around()).points.len(), 2);
+    }
+
+    #[test]
+    fn a_circle_about_the_axis_of_a_cylinder_lies_on_it_beyond_the_range_of_the_face() {
+        // The rim of a face on the far half of the cylinder, asked against the near half: the whole arc a section,
+        // although it lies outside the range of u of the near half, as the arc of the cross section over that range
+        // would meet it only at its ends.
+        let rim = circle(Vec3::new(0.0, 0.0, 1.5), Vec3::Z, 2.0);
+        let near = Box2::new(Vec2::new(0.0, -10.0), Vec2::new(PI, 10.0));
+        let far = (PI, TAU);
+        let x = intersect(&rim, &cylinder(), far, near);
+        assert!(x.points.is_empty());
+        assert_eq!(x.sections.len(), 1);
+        assert_eq!((x.sections[0].t0, x.sections[0].t1), far);
+        on_both(&rim, &cylinder(), &x.sections[0]);
+        let beside = circle(Vec3::new(0.0, 0.0, 1.5), Vec3::Z, 2.5);
+        assert_eq!(
+            intersect(&beside, &cylinder(), far, near),
+            CurveSurfaceIntersection::default()
+        );
+        // The special case against the cross section over the whole turn, which it does not clip.
+        let surface = cylinder();
+        let job = |range: (f64, f64)| Job {
+            curve: &rim,
+            surface: &surface,
+            t0: range.0,
+            t1: range.1,
+            uv: around(),
+            tol: TOL,
+        };
+        let Surface::Cylinder(c) = &surface else {
+            unreachable!("a cylinder")
+        };
+        for range in [far, (0.5, 2.5)] {
+            let special = job(range).conic_cylinder(c).expect("closed form");
+            let general = job(range).cross_section(c).expect("closed form");
+            assert_eq!(special.sections.len(), 1);
+            assert_eq!(general.sections.len(), 1);
+            let (s, g) = (&special.sections[0], &general.sections[0]);
+            assert_eq!((s.t0, s.t1), (g.t0, g.t1));
+            for t in [s.t0, (s.t0 + s.t1) / 2.0, s.t1] {
+                assert!((s.pcurve.eval(t) - g.pcurve.eval(t)).length() < 1e-12, "at {t}");
+            }
+        }
     }
 
     #[test]

@@ -1838,3 +1838,52 @@ fn a_union_merges_the_faces_on_one_plane_into_one_that_references_to_either_find
     assert_eq!(again.relations, vec![Relation::Same]);
     assert_eq!(again.hits.len(), 1);
 }
+
+#[test]
+fn the_sides_of_two_lines_in_a_row_are_one_face_with_both_names() {
+    // A rectangle of 20 × 10 whose bottom is drawn as two lines meeting at (10, 0): their sides lie on one plane and
+    // are merged after the extrusion, as are the two edges of the bottom on each cap. The same box as from a
+    // rectangle of four lines, with the same volume.
+    let corners = [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..corners.len() {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % corners.len()),
+            }),
+            construction: false,
+        });
+    }
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (feature, _, names) = sketch_feature(&mut part, &edits);
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name.clone(), vec![region], 5.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+    let state = part.state_after(1).expect("computed");
+    let world = state.world();
+    assert_eq!(world.faces().live(), 6, "a box");
+    assert_eq!(world.edges().live(), 12);
+    assert_eq!(world.vertices().live(), 8);
+    let side = |line: usize| Name::created(name.clone(), Token::Side, vec![names[corners.len() + line][0].clone()]);
+    let bottom = Name::merged(vec![side(0), side(1)]);
+    assert!(
+        world.faces().iter().any(|(_, f)| *f.name() == bottom),
+        "the bottom is named after both lines"
+    );
+    let block = block();
+    let volume = |state: &State| {
+        let body = state.world().body(state.bodies()[0]);
+        body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume
+    };
+    let expected = volume(block.part.state_after(1).expect("computed"));
+    assert!((volume(state) - expected).abs() < 1e-9 * expected);
+}

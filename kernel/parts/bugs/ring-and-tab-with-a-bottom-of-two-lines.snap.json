@@ -1,0 +1,72 @@
+{
+  "test": "bugs/ring-and-tab-with-a-bottom-of-two-lines",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "17bfb041b989fa9b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 15,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 64904.74975768966,
+      "area": 17847.917262540785,
+      "centroid": [
+        1.3580635107299846e-15,
+        23.77269300685459,
+        6.840300612777237
+      ],
+      "min": [
+        -31.836315652449382,
+        -35.552085083168684,
+        -7.62
+      ],
+      "max": [
+        31.836315652449382,
+        63.43818422230031,
+        25.4
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Merged(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 1 / Circle 1))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 2 · Side(Sketch 1 / Circle 2))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88,
+        "Projections": 14
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 646,
+        "Projections": 38,
+        "SurfaceEvaluations": 492
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 4622,
+        "LeafCopies": 12,
+        "Projections": 1658,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 1031
+      }
+    }
+  ]
+}

@@ -112,7 +112,8 @@ impl SweepFeature {
     /// 6. **Tools, per profile:** the loops carried from the sketch into space, a planar sheet from them, the sheet
     ///    swept along the path into a new body named `Body()` of this feature, the sheet removed. The faces are named
     ///    `Side(entity, entity of the path)`, `Start(regions)` and `End(regions)` (no caps for a closed path); edges
-    ///    and vertices stay implicit.
+    ///    and vertices stay implicit. Sides on one surface are merged into one face with both names
+    ///    ([`Regeneration::merge_swept`]).
     /// 7. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
@@ -225,8 +226,8 @@ impl SweepFeature {
 }
 
 /// The tool of one profile: the sheet placed by `place` on `plane`, swept along `path` (whose segments are the
-/// entities `names`) into a new body, which is returned with the name of its first face as its marker; the sheet is
-/// removed afterwards.
+/// entities `names`) into a new body, which is returned with the name of its first face (after the merge of the sides
+/// on one surface, [`Regeneration::merge_swept`]) as its marker; the sheet is removed afterwards.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with the error of the sweep.
@@ -248,6 +249,7 @@ fn tool(
         })
     });
     let solid = swept.map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(names)))?;
+    ctx.merge_swept(solid);
     let marker = first_face(ctx.state().world(), solid);
     ctx.state_mut().world_mut().remove_body(sheet);
     Ok(Tool {

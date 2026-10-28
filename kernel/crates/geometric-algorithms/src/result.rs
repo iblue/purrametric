@@ -1,6 +1,6 @@
 //! The results and errors of intersections and distances.
 
-use pm_geometry::{Curve, DomainLimit, PCurve};
+use pm_geometry::{Curve, DomainLimit, PCurve, representative_from};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 
 /// How two objects meet at a point or along a branch.
@@ -72,7 +72,9 @@ pub struct CurvePoint {
 /// tolerance.
 ///
 /// Invariant: t0 < t1; s0 and s1 are the parameters of the second curve at the start and the end of the section of
-/// the first, so s0 > s1 exactly when the curves run in opposite directions.
+/// the first, each in the range the second curve was intersected over, so s0 > s1 exactly when the curves run in
+/// opposite directions, except where the section crosses the end of the range of a closed second curve: then s1 lies
+/// past the seam, and [`CurveOverlap::second_range`] gives the range of the section on the second curve.
 ///
 /// # Cost
 /// 48 bytes.
@@ -90,6 +92,40 @@ pub struct CurveOverlap {
     pub same_direction: bool,
     /// Largest distance of the curves in the section, from the check of the largest distance.
     pub deviation: f64,
+}
+
+impl CurveOverlap {
+    /// The range of the section on the second curve, ascending: from s0 in the direction of the section (along the
+    /// second curve if both run the same way, otherwise against it) to s1. On a closed second curve with the period
+    /// `period`, s1 is moved by periods to the representative that the section reaches from s0 in that direction,
+    /// within one turn, so that a section across the seam of the range of the second curve is one range; otherwise
+    /// it is [s0, s1] or [s1, s0].
+    ///
+    /// Decision: the direction decides, not the length of the section on the first curve: the parameters of two
+    /// curves that lie on each other need not run at the same speed. Rejected: splitting a section at the seam,
+    /// which leaves two sections where the curves lie on each other in one piece.
+    ///
+    /// # Preconditions
+    /// `period`, if given, is positive and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn second_range(&self, period: Option<f64>) -> (f64, f64) {
+        let end = match period {
+            Some(p) => {
+                assert!(p > 0.0 && p.is_finite(), "a period is positive and finite, got {p}");
+                if self.same_direction {
+                    // A section is longer than the tolerance, so an end at s0 itself is a whole turn.
+                    let end = representative_from(self.s1, self.s0, p);
+                    if end == self.s0 { self.s0 + p } else { end }
+                } else {
+                    representative_from(self.s1, self.s0 - p, p)
+                }
+            }
+            None => self.s1,
+        };
+        (self.s0.min(end), self.s0.max(end))
+    }
 }
 
 /// The result of the intersection of two curves.
@@ -370,7 +406,40 @@ impl SurfaceIntersection {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
+
+    fn overlap(s0: f64, s1: f64, same_direction: bool) -> CurveOverlap {
+        CurveOverlap {
+            t0: 0.0,
+            t1: 1.0,
+            s0,
+            s1,
+            same_direction,
+            deviation: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_range_of_a_section_on_the_second_curve_runs_across_the_seam_of_a_closed_one() {
+        // Within the range: as given, ascending, with and without a period.
+        for period in [None, Some(TAU)] {
+            assert_eq!(overlap(1.0, 2.0, true).second_range(period), (1.0, 2.0));
+            assert_eq!(overlap(2.0, 1.0, false).second_range(period), (1.0, 2.0));
+        }
+        // Across the seam of a circle over [1, 1 + 2π]: s1 lies a turn on, or a turn back.
+        let (lo, hi) = overlap(3.0, 1.5, true).second_range(Some(TAU));
+        assert_eq!((lo, hi), (3.0, 1.5 + TAU));
+        let (lo, hi) = overlap(1.5, 3.0, false).second_range(Some(TAU));
+        assert_eq!((lo, hi), (3.0 - TAU, 1.5));
+        // A whole turn in either direction.
+        assert_eq!(overlap(1.0, 1.0 + TAU, true).second_range(Some(TAU)), (1.0, 1.0 + TAU));
+        assert_eq!(overlap(1.0, 1.0, true).second_range(Some(TAU)), (1.0, 1.0 + TAU));
+        assert_eq!(overlap(1.0 + TAU, 1.0, false).second_range(Some(TAU)), (1.0, 1.0 + TAU));
+        // An open curve takes the ends as they are.
+        assert_eq!(overlap(3.0, 1.5, true).second_range(None), (1.5, 3.0));
+    }
 
     #[test]
     fn a_failure_says_where() {

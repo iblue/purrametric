@@ -65,20 +65,21 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 300,
+        "CurveEvaluations": 306,
+        "QuadratureIntervals": 48,
         "SurfaceEvaluations": 260
       }
     },
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 76602,
+        "CurveEvaluations": 76608,
         "LeafCopies": 12,
         "NewtonSolves": 5555,
         "NewtonSteps": 7323,
         "NotConverged": 185,
         "Projections": 47025,
-        "QuadratureIntervals": 4526,
+        "QuadratureIntervals": 4574,
         "RootSteps": 30370,
         "SurfaceEvaluations": 89579
       }

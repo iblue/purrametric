@@ -1,0 +1,22 @@
+description = "Library part 00221970: on Top a ring between circles of radius R = 31.836 and r = 22.110 about (0, 31.602), and a tab outside the outer circle between x = ±18.473, from the circle down to y = −35.552, its bottom drawn as two lines meeting at x = 0. Ring and tab extruded by 7.62 against the normal, then the ring by 25.4 with Add. The union aborted as inconsistent once; then the sides of the two lines of the bottom stayed two faces side by side on one plane, and the feature now merges them after the extrusion."
+
+# The ring z ∈ [−7.62, 25.4] and the tab z ∈ [−7.62, 0]. The tab is the rectangle 2a × (5.673 + 35.552), a = 18.473,
+# less the segment of the outer disk below its chord y = 5.673, at d = 25.929 from the centre, of the angle
+# θ = 2 atan(a / d): A_tab = 1374.700, A_ring = π (R² − r²) = 1648.381. Volume = 7.62 A_tab + 33.02 A_ring; area = the
+# two mantles 2π (R + r) · 33.02 less the arc R θ of the tab times 7.62, the top of the ring, the bottom of ring and
+# tab, the top of the tab, and its sides 2 · 41.226 · 7.62 + 2a · 7.62; centroid from the two prisms (the tab with
+# the centroid of the rectangle less that of the segment, 4R sin³(θ/2) / (3 (θ − sin θ)) from the centre).
+# Eight faces: the top of the ring, both mantles (the outer one notched by the tab), the bottom, the top of the tab and
+# its three sides, the bottom one of both lines. Fifteen edges: four on the top of the ring and the bottom of the
+# mantles (three rings and the long arc), the short arc and the three edges of the top of the tab, three on its
+# bottom, and four upright at its corners. Eight vertices: the four corners of the tab, top and bottom.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 15
+vertices = 8
+genus = 1
+volume = 64904.74975768964
+area = 17847.91726254078
+centroid = [0.0, 23.772693006854595, 6.840300612777235]

@@ -16,6 +16,7 @@
 //! 5. **Bridges:** an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on both its sides lies
 //!    the same. All bridges go at once, which changes nothing for the other edges.
 
+use pm_geometric_algorithms::CurveOverlap;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
@@ -344,16 +345,19 @@ fn middle_in(edge: &Edge, curve: &EntityCurve, lo: f64, hi: f64) -> f64 {
 }
 
 /// Step 4, the edges lying on each other: joined into one edge on the curve of the smallest name, which remembers the
-/// others with their direction.
+/// others with their direction. An edge lies in an overlap if its middle does, on both curves; on a closed second
+/// curve the overlap is taken in its direction across the seam of the range ([`CurveOverlap::second_range`]), e.g.
+/// an arc of a circle that runs over the start of the circle drawn on top of it.
 fn merge_overlapping(
     curves: &[ArrangedCurve],
     edges: Vec<Edge>,
     edges_of: &[Vec<usize>],
-    overlaps: &[(usize, usize, pm_geometric_algorithms::CurveOverlap)],
+    overlaps: &[(usize, usize, CurveOverlap)],
 ) -> Vec<Edge> {
     let mut sets = DisjointSets::new(edges.len());
     for &(a, b, o) in overlaps {
-        let (lo, hi) = (o.s0.min(o.s1), o.s0.max(o.s1));
+        let on_b = &curves[b].curve;
+        let (lo, hi) = o.second_range(on_b.closed.then_some(on_b.t1 - on_b.t0));
         for &ea in &edges_of[a] {
             let ma = middle_in(&edges[ea], &curves[a].curve, o.t0, o.t1);
             if ma < o.t0 || ma > o.t1 {

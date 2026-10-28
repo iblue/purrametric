@@ -25,11 +25,11 @@
       ],
       "min": [
         -97.0,
-        -2.6645352591003757e-15,
+        -3.552713678800501e-15,
         0.0
       ],
       "max": [
-        3.552713678800501e-15,
+        4.440892098500626e-15,
         126.34178394330803,
         10.000000000000004
       ],
@@ -55,8 +55,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 450,
-        "Projections": 6,
+        "CurveEvaluations": 466,
+        "Projections": 10,
         "SurfaceEvaluations": 394
       }
     },

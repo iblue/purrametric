@@ -1,0 +1,80 @@
+{
+  "test": "bugs/rhombus-minus-a-tube-whose-bore-touches-its-top-at-a-corner",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "8da1db629c582198",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 16637.546383516106,
+      "area": 5052.825642452958,
+      "centroid": [
+        -9.414260671245627e-16,
+        30.0,
+        4.665400996895439
+      ],
+      "min": [
+        -30.000000000000004,
+        -6.123233995736766e-15,
+        0.0
+      ],
+      "max": [
+        30.000000000000004,
+        60.00000000000002,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 312,
+        "Projections": 8,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 18,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 4590,
+        "LeafCopies": 11,
+        "NewtonSolves": 127,
+        "NewtonSteps": 74,
+        "Projections": 539,
+        "QuadratureIntervals": 4,
+        "RootSteps": 283,
+        "SurfaceEvaluations": 914
+      }
+    }
+  ]
+}
