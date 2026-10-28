@@ -13,14 +13,25 @@ use std::thread;
 
 use pm_trace::{Module, Trace, TraceBuffer};
 
-/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`.
+/// The fewest items per thread for which a parallel phase starts a thread. Starting a thread costs about 35 µs
+/// (measured with 2,000 mappings in the process, Release build, WSL2: 16 threads in a scope 0.57 ms, started one
+/// after the other by the calling thread), about as much as integrating a simple face or sampling a few edges, the
+/// cheapest items of the phases. With fewer items per thread the starts cost more than they save: a body of six
+/// faces waited for sixteen starts per integral. Four items keep such a body on two threads and one of hundreds on
+/// all. Depends on the cost of starting a thread on the platform and on the cheapest item of a phase.
+const MIN_ITEMS_PER_THREAD: usize = 4;
+
+/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`: on at most one
+/// thread per [`MIN_ITEMS_PER_THREAD`] items, the calling thread among them.
 ///
 /// # Cost
-/// The work of the items spread over the available threads, plus one thread start per thread and the results moved
-/// once; allocations for the results and the trace buffers.
+/// The work of the items spread over the threads, plus one thread start per thread besides the calling one and the
+/// results moved once; allocations for the results and the trace buffers.
 pub(crate) fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let fork = Trace::fork(module, items.len());
-    let threads = thread::available_parallelism().map_or(1, |n| n.get()).min(items.len());
+    let threads = thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(items.len().div_ceil(MIN_ITEMS_PER_THREAD));
     let mut slots: Vec<Option<(R, TraceBuffer)>> = (0..items.len()).map(|_| None).collect();
     if threads <= 1 {
         for (i, item) in items.iter().enumerate() {
@@ -29,24 +40,23 @@ pub(crate) fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl F
     } else {
         let next = AtomicUsize::new(0);
         let done = Mutex::new(Vec::with_capacity(items.len()));
+        let work = || {
+            loop {
+                // Relaxed: the counter only hands out indices; the results travel through the mutex.
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= items.len() {
+                    break;
+                }
+                let result = fork.run_slot(i, || f(&items[i]));
+                done.lock()
+                    .expect("no thread panics while holding the lock")
+                    .push((i, result));
+            }
+        };
         thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    scope.spawn(|| {
-                        loop {
-                            // Relaxed: the counter only hands out indices; the results travel through the mutex.
-                            let i = next.fetch_add(1, Ordering::Relaxed);
-                            if i >= items.len() {
-                                break;
-                            }
-                            let result = fork.run_slot(i, || f(&items[i]));
-                            done.lock()
-                                .expect("no thread panics while holding the lock")
-                                .push((i, result));
-                        }
-                    })
-                })
-                .collect();
+            let handles: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+            // The calling thread works too; an abort here unwinds through the scope, which joins the others first.
+            work();
             for handle in handles {
                 if let Err(abort) = handle.join() {
                     panic::resume_unwind(abort);
@@ -78,6 +88,18 @@ mod tests {
         let squares = map_slots(Module::Analysis, &items, |&x| x * x);
         assert_eq!(squares, items.iter().map(|x| x * x).collect::<Vec<_>>());
         assert!(map_slots(Module::Analysis, &Vec::<u8>::new(), |&x| x).is_empty());
+    }
+
+    #[test]
+    fn few_items_run_on_the_calling_thread_and_give_the_same_results() {
+        // The special case (below the items of a second thread, no thread started) against the general one.
+        let caller = thread::current().id();
+        let items: Vec<u64> = (0..MIN_ITEMS_PER_THREAD as u64).collect();
+        let threads = map_slots(Module::Analysis, &items, |_| thread::current().id());
+        assert!(threads.iter().all(|&t| t == caller));
+        let many: Vec<u64> = (0..1000).collect();
+        let few = map_slots(Module::Analysis, &items, |&x| x * 3);
+        assert_eq!(few, map_slots(Module::Analysis, &many, |&x| x * 3)[..items.len()]);
     }
 
     #[test]

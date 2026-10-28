@@ -307,10 +307,19 @@ impl Matrix {
     /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
     /// ([`Matrix::blocks`]), whose first pivots are smaller than that of the whole.
     ///
+    /// The squares are summed row by row into one sum per column, in row order as [`Matrix::column_norm`] sums them,
+    /// so that the matrix is read in its order in memory instead of a column at a time.
+    ///
     /// # Cost
-    /// O(m · n), no allocation.
+    /// O(m · n), one allocation of n sums.
     pub fn largest_column_norm(&self) -> f64 {
-        (0..self.columns).fold(0.0, |m: f64, j| m.max(self.column_norm(0, j)))
+        let mut squares = vec![0.0; self.columns];
+        for i in 0..self.rows {
+            for (s, &v) in squares.iter_mut().zip(self.row(i)) {
+                *s += v * v;
+            }
+        }
+        squares.into_iter().fold(0.0, |m: f64, s| m.max(sqrt(s)))
     }
 
     /// The blocks of the matrix: the connected components of the graph in which a row and a column are linked when

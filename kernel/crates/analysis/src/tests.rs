@@ -1471,6 +1471,21 @@ fn a_box_has_the_volume_centroid_and_inertia_of_a_box() {
 }
 
 #[test]
+fn the_area_and_the_mass_properties_together_are_those_apart() {
+    // The special case (one triangulation per face for both) against the general one (each on its own), bit for bit.
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
+    let ball = solid_ball(&mut world, Vec3::new(5.0, 0.0, 0.0), 1.0);
+    for body in [cube, cylinder, ball] {
+        let b = world.body(body);
+        let (area, mass) = b.area_and_mass_properties(1e-9, 1e-10).expect("converges");
+        assert_eq!(area, b.area(1e-9).expect("converges"));
+        assert_eq!(mass, b.mass_properties(1e-10).expect("converges"));
+    }
+}
+
+#[test]
 fn a_cavity_is_left_out() {
     let mut world = World::new();
     let (body, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));

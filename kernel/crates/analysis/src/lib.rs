@@ -151,6 +151,20 @@ pub trait AnalysisBodyRef {
     /// # Cost
     /// As for [`AnalysisBodyRef::mass_properties`].
     fn area(self, target: f64) -> Result<f64, SolveError>;
+
+    /// The area and the mass properties of a solid together, the same values as [`AnalysisBodyRef::area`] with
+    /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`, bit for bit: both integrals over one
+    /// triangulation per face instead of one each, e.g. for whoever measures every body of a part.
+    ///
+    /// # Preconditions
+    /// As for both.
+    ///
+    /// # Errors
+    /// As for both.
+    ///
+    /// # Cost
+    /// As for both, but one triangulation of every face and one pass of parallel threads.
+    fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError>;
 }
 
 /// The extension of [`World`].
@@ -236,6 +250,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 
     fn area(self, target: f64) -> Result<f64, SolveError> {
         mass::area(self, target)
+    }
+
+    fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError> {
+        mass::area_and_mass_properties(self, area_target, mass_target)
     }
 }
 
