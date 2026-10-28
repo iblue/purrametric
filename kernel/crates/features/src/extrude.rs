@@ -10,9 +10,10 @@ use pm_sketch::SketchProfile;
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{Tool, ToolOperation, cell_name, resolve_regions, sheet, sweep_failure};
+use crate::tool::{Tool, ToolOperation, cell_name, profile_center, resolve_regions, sheet, sweep_failure};
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -211,13 +212,56 @@ impl ExtrudeFeature {
         let entry = ctx.input().sketch_at(sketch);
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
-        let normal = if self.flip { -frame.z() } else { frame.z() };
+        let normal = self.direction(&frame);
         let (a, b) = self.lengths(ctx, &frame, normal)?;
         let mut tools = Vec::with_capacity(profiles.len());
         for profile in &profiles {
             tools.push(tool(ctx, &frame, profile, normal * a, normal * (b - a))?);
         }
         self.operation.apply(ctx, &targets, &tools)
+    }
+
+    /// Where the lengths of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the line
+    /// from the middle of the profile ([`profile_center`]) along the direction n of step 4 of
+    /// [`ExtrudeFeature::regenerate`], so that the point at a length lies on the plane where that side ends:
+    /// `OneSide` a blind end as [`FeatureParameter::Extent`] along n; `TwoSides` a blind first end along n and a blind
+    /// second end against it; `Symmetric` the total length along n at half the rate, the end of the side along n. An
+    /// end up to a vertex has no length and no location.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a region; [`ParameterError::RegionsFromDifferentSketches`].
+    ///
+    /// # Cost
+    /// The resolution of the regions and a box per segment of their outer loops.
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
+        let frame = *ctx.input().sketch_at(sketch).sketch.frame();
+        let origin = profile_center(ctx.input(), &frame, &regions);
+        let normal = self.direction(&frame);
+        let along = |parameter, direction, rate| ParameterLocation {
+            parameter,
+            geometry: ParameterGeometry::linear(origin, direction, rate),
+        };
+        let blind = |end: &EndCondition| matches!(end, EndCondition::Blind(_));
+        Ok(match &self.extent {
+            ExtrudeExtent::OneSide(end) => blind(end)
+                .then(|| along(FeatureParameter::Extent, normal, 1.0))
+                .into_iter()
+                .collect(),
+            ExtrudeExtent::TwoSides { first, second } => [
+                blind(first).then(|| along(FeatureParameter::First, normal, 1.0)),
+                blind(second).then(|| along(FeatureParameter::Second, -normal, 1.0)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            ExtrudeExtent::Symmetric(_) => vec![along(FeatureParameter::Extent, normal, 0.5)],
+        })
+    }
+
+    /// The direction n of the extrusion: the z axis of the sketch in `frame`, reversed with `flip`.
+    fn direction(&self, frame: &Frame) -> Vec3 {
+        if self.flip { -frame.z() } else { frame.z() }
     }
 
     /// The distances (a, b) of start and end along `normal`, a < b.

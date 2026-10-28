@@ -1,13 +1,14 @@
 // The reusable fields the pages of the feature settings are built from: sections, lengths and angles with their unit
-// in the field, toggle buttons, check boxes, choices as a list or as icons, and selection boxes that take objects
-// picked in the 3D view.
-import { type ReactNode, useId, useState } from 'react';
+// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list or as icons, and selection boxes
+// that take objects picked in the 3D view.
+import { type ReactNode, useEffect, useEffectEvent, useId, useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import { displayValue, evaluateExpression, type ExpressionUnit, wireValue } from './expression';
 import type { PickedItem, SpecField } from './feature-module';
+import { stepped, WheelSteps } from './stepping';
 
 /** Properties of a section. */
 export interface SectionProps {
@@ -49,7 +50,7 @@ export interface MeasureFieldProps {
 }
 
 /** The unit shown in a field of each kind of value. */
-const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = { length: 'unit.mm', angle: 'unit.deg' };
+export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = { length: 'unit.mm', angle: 'unit.deg' };
 
 /** The value the user typed, on the wire: a number or an expression with units, as for a dimension. */
 function entered(text: string, unit: ExpressionUnit): number | null {
@@ -58,11 +59,44 @@ function entered(text: string, unit: ExpressionUnit): number | null {
 }
 
 /**
+ * Steps the value by the wheel turned over the input (see `WheelSteps` and `stepped`): a millimetre or a degree per
+ * notch, up when turned away from the user. The wheel does not scroll the page meanwhile.
+ */
+function useWheelSteps(
+  input: HTMLInputElement | null,
+  unit: ExpressionUnit,
+  value: number,
+  change: (v: number) => void,
+) {
+  const turned = useEffectEvent((event: WheelEvent, wheel: WheelSteps) => {
+    event.preventDefault();
+    const steps = wheel.steps(event);
+    const next = steps === 0 ? value : stepped(unit, value, steps);
+    if (next !== value) {
+      change(next);
+    }
+  });
+  useEffect(() => {
+    if (input === null) {
+      return;
+    }
+    const wheel = new WheelSteps();
+    const listener = (event: WheelEvent) => turned(event, wheel);
+    // Not passive, so that the wheel changes the value instead of scrolling the page.
+    input.addEventListener('wheel', listener, { passive: false });
+    return () => input.removeEventListener('wheel', listener);
+  }, [input]);
+}
+
+/**
  * A positive length or angle, its unit inside the field. The user types a number or an expression with units, as for a
- * dimension (see `evaluateExpression`); an invalid entry is marked and not passed on.
+ * dimension (see `evaluateExpression`); an invalid entry is marked and not passed on. The wheel over the input steps
+ * the value by a millimetre or a degree.
  */
 export function MeasureField({ label, unit, value, change, leading }: MeasureFieldProps) {
   const t = useTranslate();
+  const [input, setInput] = useState<HTMLInputElement | null>(null);
+  useWheelSteps(input, unit, value, change);
   const locale = useUi((state) => state.locale);
   const [text, setText] = useState(() => formatNumber(locale, displayValue(unit, value)));
   const [shown, setShown] = useState(value);
@@ -87,6 +121,7 @@ export function MeasureField({ label, unit, value, change, leading }: MeasureFie
         <span className="pm-unit-input">
           <input
             id={id}
+            ref={setInput}
             className={`pm-input${valid ? '' : ' invalid'}`}
             inputMode="decimal"
             value={text}

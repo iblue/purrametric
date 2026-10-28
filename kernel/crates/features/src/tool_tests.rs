@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Vec3, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
 
 use crate::prelude::*;
-use crate::tests::{Collect, created, failure, rectangle};
+use crate::tests::{Collect, created, distance_to_role, failure, locations_at, rectangle};
 use crate::{
-    BasePlane, Feature, FeatureError, OperationError, ParameterError, Part, RevolveExtent, RevolveFeature,
-    SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, FeatureParameter, OperationError, ParameterError, Part, RevolveExtent,
+    RevolveFeature, SketchFeature, SketchPlacement, SweepFeature, ToolOperation,
 };
 use pm_operations::SweepError;
 
@@ -135,6 +135,51 @@ fn every_extent_turns_its_share_of_the_tube_either_way() {
             assert_eq!(state.world().faces().live(), 4 + caps, "{extent:?}");
         }
     }
+}
+
+#[test]
+fn the_point_at_each_angle_lies_on_the_cap_where_its_side_ends() {
+    let cases = [
+        (
+            RevolveExtent::OneSide(FRAC_PI_2),
+            vec![(FeatureParameter::Extent, FRAC_PI_2, Token::End)],
+        ),
+        (
+            RevolveExtent::TwoSides {
+                first: 1.0,
+                second: 2.0,
+            },
+            vec![
+                (FeatureParameter::First, 1.0, Token::End),
+                (FeatureParameter::Second, 2.0, Token::Start),
+            ],
+        ),
+        (
+            RevolveExtent::Symmetric(PI),
+            vec![(FeatureParameter::Extent, PI, Token::End)],
+        ),
+    ];
+    for (extent, expected) in cases {
+        for flip in [false, true] {
+            let (mut part, _) = revolved(5.0, 10.0, extent.clone(), flip);
+            part.regenerate(1).expect("the revolution regenerates");
+            let locations = locations_at(&part, 1);
+            let state = part.state_after(1).expect("computed");
+            let feature = part.features()[1].name();
+            assert_eq!(locations.len(), expected.len(), "{extent:?}");
+            for (location, &(parameter, value, role)) in locations.iter().zip(&expected) {
+                assert_eq!(location.parameter, parameter);
+                let distance = distance_to_role(state, feature, role, location.geometry.point(value));
+                assert!(distance < LINEAR_RESOLUTION, "{extent:?} flip {flip}: {distance}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_profile_whose_middle_lies_on_the_axis_has_no_circle_for_its_angle() {
+    let (part, _) = revolved(-5.0, 10.0, RevolveExtent::OneSide(FRAC_PI_2), false);
+    assert!(locations_at(&part, 1).is_empty());
 }
 
 #[test]

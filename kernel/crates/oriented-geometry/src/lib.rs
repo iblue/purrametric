@@ -183,8 +183,14 @@ pub trait OrientedLaneRef {
     /// the tangent, and must not derive it from the sign rule again.
     fn uv_range(self) -> (f64, f64);
 
+    /// The normal of the face at pcurve(t): out of the material, as [`OrientedFaceRef::normal`]. Fills a gap: whoever
+    /// looks at an edge from its faces (e.g. the direction between the two faces of an edge) needs the normal of each
+    /// face at a point of the edge, and the parameter on the edge is the parameter of the lane's pcurve.
+    fn normal(self, t: f64) -> Vec3;
+
     /// The direction into the face, in the surface perpendicular to the lane: normal × tangent, with the normal of the
-    /// face at pcurve(t). Left of the tangent, seen from the normal, is normal × tangent, and the face lies left.
+    /// face at pcurve(t) ([`OrientedLaneRef::normal`]). Left of the tangent, seen from the normal, is normal × tangent,
+    /// and the face lies left.
     fn inward(self, t: f64) -> Vec3;
 
     /// The normal curvature of the surface of the face at pcurve(t) in the direction of the lane, for the normal of
@@ -344,9 +350,12 @@ impl OrientedLaneRef for LaneRef<'_> {
         }
     }
 
+    fn normal(self, t: f64) -> Vec3 {
+        self.face().normal(self.pcurve().eval(t))
+    }
+
     fn inward(self, t: f64) -> Vec3 {
-        let uv = self.pcurve().eval(t);
-        self.face().normal(uv).cross(self.tangent(t))
+        OrientedLaneRef::normal(self, t).cross(self.tangent(t))
     }
 
     fn normal_curvature(self, t: f64) -> Option<f64> {

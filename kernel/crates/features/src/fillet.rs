@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use pm_geometry::{BlendSection, CurveEval, Law};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, SewPartner};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 
@@ -174,6 +176,37 @@ impl FilletFeature {
         Ok(())
     }
 
+    /// Where the radii lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): the radius of every set with a
+    /// target as [`FeatureParameter::Radius`], on the line from the middle of the edge of the set's first target (the
+    /// first hit; for a face the edge of its first lane) along the sum of the normals of its faces there, normalized:
+    /// between the faces, away from the material, where the round lies seen from the edge, on a convex edge as on a
+    /// concave one. The radius grows as the point moves away from the edge. A set without targets has no location, nor
+    /// one whose edge has faces with opposite normals at its middle (within the angular resolution), where the sum
+    /// gives no direction.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the first target of a set.
+    ///
+    /// # Cost
+    /// Per set the resolution of its first target and one evaluation per lane of its edge.
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let mut locations = Vec::new();
+        let mut index = 0;
+        for (set, s) in self.sets.iter().enumerate() {
+            if let Some(target) = s.targets.first() {
+                let hits = resolve_target(ctx, index, target)?;
+                if let Some(geometry) = radius_geometry(ctx.input().world(), hits[0]) {
+                    locations.push(ParameterLocation {
+                        parameter: FeatureParameter::Radius(set),
+                        geometry,
+                    });
+                }
+            }
+            index += s.targets.len();
+        }
+        Ok(locations)
+    }
+
     /// Steps 2 and 3: every edge with its radius and whether it was chosen explicitly, ascending by ID.
     ///
     /// # Errors
@@ -183,11 +216,7 @@ impl FilletFeature {
         let mut index = 0;
         for (set, s) in self.sets.iter().enumerate() {
             for target in &s.targets {
-                let kind = target.kind();
-                if kind != EntityKind::Edge && kind != EntityKind::Face {
-                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-                }
-                let hits = ctx.resolve(index, kind, Need::Many)?.hits;
+                let hits = resolve_target(ctx, index, target)?;
                 index += 1;
                 let world = ctx.input().world();
                 let mut found: Vec<(EdgeId, bool)> = Vec::new();
@@ -221,6 +250,35 @@ impl FilletFeature {
         }
         Ok(edges)
     }
+}
+
+/// The hits of `target`, reference number `index` of the fillet, resolved with [`Need::Many`] (step 2 of
+/// [`FilletFeature::regenerate`]).
+///
+/// # Errors
+/// [`FeatureError::Reference`] with [`ReferenceError::WrongKind`] for a target that is neither an edge nor a face,
+/// otherwise with the error of resolving it.
+fn resolve_target(ctx: &mut Regeneration<'_>, index: usize, target: &Reference) -> Result<Vec<Located>, FeatureError> {
+    let kind = target.kind();
+    if kind != EntityKind::Edge && kind != EntityKind::Face {
+        return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+    }
+    Ok(ctx.resolve(index, kind, Need::Many)?.hits)
+}
+
+/// The line of the radius at the hit of a target, as [`FilletFeature::parameter_locations`] describes it.
+fn radius_geometry(world: &World, hit: Located) -> Option<ParameterGeometry> {
+    let edge = match hit {
+        Located::Edge(edge) => world.edge(edge),
+        Located::Face(face) => world.face(face).lanes().next()?.edge(),
+        other => panic!("a reference to an edge or a face hit {other:?}"),
+    };
+    let t = (edge.t0() + edge.t1()) / 2.0;
+    let normals = edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.normal(t));
+    if normals.length() <= ANGULAR_RESOLUTION {
+        return None;
+    }
+    Some(ParameterGeometry::linear(edge.point(t), normals.normalized()?, 1.0))
 }
 
 /// How an edge was chosen: its radius, whether explicitly, and the first set it came from.

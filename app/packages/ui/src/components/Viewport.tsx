@@ -1,6 +1,7 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
-// viewer on its canvases, feeds it the model views, and passes pointer and key events to the controller of the mode.
+// viewer on its canvases, feeds it the model views, and passes pointer, wheel and key events to the controller of the
+// mode.
 import { activeView, hoveredObjects, shownAnswer } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
@@ -20,7 +21,7 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import { Icon } from '../icons';
 import { fieldBasePlanes, placementCommands } from '../features/registry';
 import { MODES } from '../modes/registry';
-import type { ModeController, PointerInput } from '../modes/controller';
+import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
@@ -221,6 +222,40 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
   return controller;
 }
 
+/**
+ * Passes turns of the wheel over the overlay to the controller first; one it handles (e.g. over the knob of a mark)
+ * does not reach the viewer's navigation, which would zoom. The listener sits on the viewport in the capture phase, so
+ * that it runs before the navigation's on the overlay, and is not passive, so that it can keep the page from scrolling.
+ */
+function useWheel(
+  viewport: HTMLElement | null,
+  overlay: HTMLCanvasElement | null,
+  controller: RefObject<ModeController | null>,
+) {
+  useEffect(() => {
+    if (viewport === null || overlay === null) {
+      return;
+    }
+    const listener = (event: WheelEvent) => {
+      if (event.target !== overlay) {
+        return;
+      }
+      const rect = overlay.getBoundingClientRect();
+      const input: WheelInput = {
+        screen: { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+      };
+      if (controller.current?.wheel(input) === true) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    viewport.addEventListener('wheel', listener, { capture: true, passive: false });
+    return () => viewport.removeEventListener('wheel', listener, { capture: true });
+  }, [viewport, overlay, controller]);
+}
+
 /** Passes keys to the controller first, then to the shortcuts of the commands. */
 function useKeyboard(controller: RefObject<ModeController | null>) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
@@ -348,15 +383,17 @@ export function Viewport() {
   const unavailable = useUi((state) => state.viewerUnavailable);
   const [model, setModel] = useState<HTMLCanvasElement | null>(null);
   const [overlay, setOverlay] = useState<HTMLCanvasElement | null>(null);
+  const [section, setSection] = useState<HTMLElement | null>(null);
   const viewer = useViewer(model, overlay);
   const menu = useContextMenu(viewer);
   const controller = useController(viewer);
   useViewerState(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controller);
+  useWheel(section, overlay, controller);
   const logOpen = useUi((state) => state.logOpen);
   return (
-    <section className="viewport" aria-label={t('viewport.label')}>
+    <section className="viewport" ref={setSection} aria-label={t('viewport.label')}>
       <canvas className="gl" ref={setModel} />
       <canvas
         className="overlay"

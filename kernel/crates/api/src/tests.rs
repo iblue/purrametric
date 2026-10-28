@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureSpec, FilletSet, RevolveExtent, SketchPlacement,
-    ToolOperation,
+    BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
+    ParameterGeometryView, ParameterView, RevolveExtent, SketchPlacement, ToolOperation,
 };
 use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -137,6 +137,18 @@ fn part(body: ReplyBody) -> (PartView, Vec<ModelView>) {
             views,
         } => (part, views),
         other => panic!("not a part: {other:?}"),
+    }
+}
+
+/// The part, the changes of the views and the locations of the parameters of the answer to a preview.
+fn previewed(body: ReplyBody) -> (PartView, Vec<ModelView>, Vec<ParameterView>) {
+    match body {
+        ReplyBody::Previewed {
+            part,
+            views,
+            parameters,
+        } => (part, views, parameters),
+        other => panic!("not a preview: {other:?}"),
     }
 }
 
@@ -392,12 +404,26 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
         feature: extrude,
         spec: blind(vec![region], 20.0),
     };
-    let (previewed, views) = part(ui.send(RequestBody::Preview { edit: edit.clone() }));
+    let (previewed, views, parameters) = previewed(ui.send(RequestBody::Preview { edit: edit.clone() }));
     assert_eq!(previewed.features[1].spec, blind(vec![region], 20.0));
     assert_eq!(views[0].kind, ViewKind::Preview);
     assert!(views[0].reset);
     assert_eq!(views[0].bodies[0].faces, faces);
     assert_eq!(views[1].kind, ViewKind::Base);
+    let [
+        ParameterView {
+            parameter: FeatureParameter::Extent,
+            geometry: ParameterGeometryView::Linear { frame, rate: 1.0 },
+        },
+    ] = parameters[..]
+    else {
+        panic!("the one length of the extrusion: {parameters:?}");
+    };
+    assert_eq!(
+        (frame.origin, frame.x),
+        ([10.0, 5.0, 0.0], [0.0, 0.0, 1.0]),
+        "the length from the middle of the rectangle up along the normal of Top"
+    );
     let (ended, views) = part(ui.send(RequestBody::EndPreview));
     assert_eq!(ended.features[1].spec, blind(vec![region], 10.0));
     assert!(views.is_empty());
@@ -502,7 +528,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         "hiding regenerates nothing, so no mesh is sent again"
     );
 
-    let (previewed, views) = part(ui.send(RequestBody::Preview {
+    let (previewed, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![region], 20.0),
@@ -743,6 +769,22 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
     };
     assert_eq!(error.code, "Parameter.LengthNotPositive");
     assert_eq!(error.numbers, vec![-1.0]);
+    let (too_large, _, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: rounded.features[2].name,
+            spec: fillet(20.0),
+        },
+    }));
+    assert!(matches!(too_large.features[2].status, FeatureStatus::Failed { .. }));
+    assert_eq!(parameters.len(), 1, "a failed fillet still tells where its radius lies");
+    assert_eq!(parameters[0].parameter, FeatureParameter::Radius { set: 0 });
+    let (_, _, none) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Suppress {
+            feature: rounded.features[2].name,
+            suppressed: true,
+        },
+    }));
+    assert!(none.is_empty(), "an edit that changes no parameters has no locations");
 }
 
 #[test]
@@ -1822,7 +1864,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         flip: false,
         operation: ToolOperation::Remove { scope },
     };
-    let (empty, _) = part(ui.send(RequestBody::Preview {
+    let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: remove(Vec::new()),
         },

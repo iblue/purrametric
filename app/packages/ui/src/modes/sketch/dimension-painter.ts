@@ -96,7 +96,7 @@ export function paintDimension(
   const label = layout(context, project, pixel, paint);
   context.restore();
   const screen = project(inSketch(label));
-  return screen && drawText(context, screen, paint);
+  return screen && paintValueLabel(context, screen, paint);
 }
 
 /** Draws the lines and arrows of a dimension and returns where its label is, in the sketch's coordinates. */
@@ -198,11 +198,37 @@ function strokePolyline(context: CanvasRenderingContext2D, project: Project, poi
   context.stroke();
 }
 
-/** Draws the text of a dimension in its box at the label and returns the box. */
-function drawText(context: CanvasRenderingContext2D, center: ScreenPoint, paint: DimensionPaint): ScreenBox {
+/**
+ * The width of the box of a value's label with `text`, in CSS pixels; its height is `DIMENSION_BOX_HEIGHT`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function valueLabelWidth(context: CanvasRenderingContext2D, text: string): number {
   context.save();
   context.font = DIMENSION_FONT;
-  const width = context.measureText(paint.text).width + 2 * DIMENSION_BOX_PADDING;
+  const width = context.measureText(text).width + 2 * DIMENSION_BOX_PADDING;
+  context.restore();
+  return width;
+}
+
+/** How a value's label looks: its text, its colour, whether its box is tinted as selected and outlined. */
+export type ValueLabelPaint = Pick<DimensionPaint, 'text' | 'color' | 'selected' | 'outlined'>;
+
+/**
+ * Draws the text of a value in its box centred at `center`, as a dimension's label, and returns the box: the labels of
+ * the dimensions of a sketch, and of the lengths and angles of a feature in the 3D view.
+ *
+ * # Preconditions
+ * None.
+ */
+export function paintValueLabel(
+  context: CanvasRenderingContext2D,
+  center: ScreenPoint,
+  paint: ValueLabelPaint,
+): ScreenBox {
+  const width = valueLabelWidth(context, paint.text);
+  context.save();
   const box: ScreenBox = {
     left: center.x - width / 2,
     top: center.y - DIMENSION_BOX_HEIGHT / 2,
@@ -215,6 +241,7 @@ function drawText(context: CanvasRenderingContext2D, center: ScreenPoint, paint:
   context.fillRect(box.left, box.top, width, DIMENSION_BOX_HEIGHT);
   context.strokeRect(box.left, box.top, width, DIMENSION_BOX_HEIGHT);
   context.fillStyle = paint.color;
+  context.font = DIMENSION_FONT;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillText(paint.text, center.x, center.y + DIMENSION_TEXT_DROP);

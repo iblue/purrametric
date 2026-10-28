@@ -4,7 +4,8 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface, SurfaceEval, Torus,
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface,
+    SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
@@ -129,6 +130,25 @@ fn inward_reverses_normal_curvature_and_the_tangent_in_the_plane() {
         (top.uv_tangent(0.0) - Vec2::new(-1.0, 0.0)).length() < EPS,
         "Inward and Along: −pcurve′"
     );
+}
+
+#[test]
+fn the_normal_of_a_lane_is_that_of_its_face_at_the_point_of_the_lane() {
+    let mut world = World::new();
+    for facing in [Facing::Outward, Facing::Inward] {
+        let (face, _) = mantle(&mut world, facing, Direction::Against);
+        let f = world.face(face);
+        let lane = f.lanes().next().expect("the bottom ring");
+        for t in [0.0, 1.0, 4.0] {
+            let expected = f.normal(lane.pcurve().eval(t));
+            assert!((lane.normal(t) - expected).length() < EPS, "{facing:?} at {t}");
+        }
+        let outside = if facing == Facing::Outward { Vec3::X } else { -Vec3::X };
+        assert!(
+            (lane.normal(0.0) - outside).length() < EPS,
+            "out of the material, {facing:?}"
+        );
+    }
 }
 
 #[test]

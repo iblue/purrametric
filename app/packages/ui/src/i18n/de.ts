@@ -286,6 +286,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'unit.mm': 'mm',
   'unit.deg': '°',
+  'parameterMark.length': '{value} mm',
+  'parameterMark.angle': '{value}°',
 
   'hint.model':
     'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, ' +

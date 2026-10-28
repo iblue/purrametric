@@ -384,7 +384,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   const applyViewsOf = (body: Revived<ReplyBody>) => {
-    if (body.type === 'part' || body.type === 'sketchClosed' || body.type === 'sketch') {
+    if (body.type === 'part' || body.type === 'previewed' || body.type === 'sketchClosed' || body.type === 'sketch') {
       applyViews(body.views);
     }
   };
@@ -525,8 +525,9 @@ export function createApp(dependencies: AppDependencies): App {
     if (number !== draftNumber || !current) {
       return;
     }
-    if (outcome.kind === 'ok' && outcome.body.type === 'part') {
-      setDraft({ ...current, preview: { status: 'shown', feature: previewedFeature(current, outcome.body.part) } });
+    if (outcome.kind === 'ok' && outcome.body.type === 'previewed') {
+      const { part, parameters } = outcome.body;
+      setDraft({ ...current, preview: { status: 'shown', feature: previewedFeature(current, part), parameters } });
     } else if (outcome.kind === 'failed') {
       setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });
     } else if (outcome.kind === 'unavailable') {

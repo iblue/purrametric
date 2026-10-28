@@ -1,10 +1,12 @@
 // The controllers of the model, of a feature's page and of a bug report: hovering emphasizes the object under the
 // pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
-// model), puts it into the page's active field, or marks it in the report.
+// model), puts it into the page's active field, or marks it in the report. On a feature's page the marks of its lengths
+// and angles come first: their knobs are dragged and stepped by the wheel.
 import type { BugReporter } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
+import { marksController } from './parameter-marks';
 import {
   type ControllerDependencies,
   hitName,
@@ -41,6 +43,7 @@ function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: 
       app.actions.setHover(null);
       ui.setState({ hoverPlane: null, debugHover: null });
     },
+    wheel: () => false,
     keyDown: () => false,
     paint() {},
     dispose() {},
@@ -77,17 +80,40 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
 }
 
 /**
- * A feature's page: a click puts the object under the pointer into the active selection field, or takes it out.
+ * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
+ * elsewhere a click puts the object under the pointer into the active selection field, or takes it out.
  *
  * # Preconditions
  * The mode is `editFeature`.
  */
 export function featureController(dependencies: ControllerDependencies): ModeController {
   const { app, ui, viewer } = dependencies;
+  const hover = hoverController(dependencies, () => pickableOnPage(app, ui));
+  const marks = marksController(dependencies);
   return {
-    ...hoverController(dependencies, () => pickableOnPage(app, ui)),
+    ...hover,
+    pointerMove(input) {
+      if (marks.pointerMove(input)) {
+        // The knob is in front of the model: nothing of the model is under the pointer.
+        hover.pointerLeave();
+      } else {
+        hover.pointerMove(input);
+      }
+    },
+    pointerUp() {
+      marks.pointerUp();
+    },
+    pointerLeave() {
+      marks.pointerLeave();
+      hover.pointerLeave();
+    },
+    wheel: (input) => marks.wheel(input),
+    paint: (overlay) => marks.paint(overlay),
+    dispose() {
+      marks.dispose();
+    },
     pointerDown(input) {
-      if (input.button !== PRIMARY_BUTTON) {
+      if (input.button !== PRIMARY_BUTTON || marks.pointerDown(input)) {
         return;
       }
       const hit = viewer.pick(input.screen);

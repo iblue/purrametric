@@ -4,6 +4,7 @@ import {
   type FeatureView,
   type ModelView,
   type NameNode,
+  type ParameterView,
   type PartView,
   PROTOCOL_VERSION,
   type Request,
@@ -19,6 +20,11 @@ import { REGION_NAMES } from './held.fixture';
 
 const FRAME = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } satisfies SketchView['frame'];
 const SKETCH_NAME = 10;
+/** Where the length of a previewed extrusion lies: up from the origin. */
+const PARAMETER: ParameterView = {
+  parameter: { type: 'extent' },
+  geometry: { type: 'linear', frame: { origin: [0, 0, 0], x: [0, 0, 1], y: [1, 0, 0], z: [0, 1, 0] }, rate: 1 },
+};
 
 /** A view change that resets the view to nothing of the kind. */
 function emptyView(kind: ModelView['kind']): ModelView {
@@ -99,9 +105,10 @@ class FakeKernel {
         return {
           kind: 'ok',
           body: {
-            type: 'part',
+            type: 'previewed',
             part: { ...this.part(), features, rollback: features.length },
             views: [emptyView('Preview')],
+            parameters: [PARAMETER],
           },
         };
       }
@@ -364,6 +371,7 @@ describe('createApp', () => {
     expect(mode.kind === 'editFeature' && mode.draft.preview).toMatchObject({
       status: 'shown',
       feature: { status: { type: 'failed' } },
+      parameters: [PARAMETER],
     });
     expect(app.store.getState().views.Preview.faces.size).toBe(0);
   });

@@ -235,6 +235,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       app.actions.setHover(null);
       viewer.requestRender();
     },
+    wheel: () => false,
     keyDown(key: KeyInput) {
       if (key.key === 'Escape') {
         dispatch({ type: 'escape' });

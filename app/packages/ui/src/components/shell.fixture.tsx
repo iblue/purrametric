@@ -8,6 +8,7 @@ import {
   type ModelView,
   type ModelViews,
   type NameNode,
+  type ParameterView,
   type PartView,
   PROTOCOL_VERSION,
   type Request,
@@ -120,6 +121,17 @@ const SKETCH: SketchView = {
 /** Where the names of objects created in the test sketch start. */
 export const CREATED_NAMES = 1000;
 
+/**
+ * Where the kernel says the lengths of a previewed feature lie: the one length of an extrusion along the world's x axis
+ * from the origin, so that its knob is seen at the length on the screen of the viewer double.
+ */
+const PREVIEWED_PARAMETERS: readonly ParameterView[] = [
+  {
+    parameter: { type: 'extent' },
+    geometry: { type: 'linear', frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, rate: 1 },
+  },
+];
+
 /** Answers the requests of the UI for the test part. */
 export function answer(request: Request): ScriptedAnswer {
   const body = request.body;
@@ -180,6 +192,7 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
     case 'edit':
     case 'preview':
+      return { kind: 'ok', body: { type: 'previewed', part: PART, views: [], parameters: [...PREVIEWED_PARAMETERS] } };
     case 'endPreview':
     case 'undo':
     case 'redo':
