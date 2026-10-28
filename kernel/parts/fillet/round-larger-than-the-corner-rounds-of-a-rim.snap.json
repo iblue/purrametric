@@ -111,13 +111,13 @@
       "counters": {
         "CurveEvaluations": 9037,
         "LeafCopies": 26,
-        "NewtonSolves": 826,
+        "NewtonSolves": 830,
         "NewtonSteps": 898,
         "NotConverged": 11,
-        "Projections": 2323,
+        "Projections": 2331,
         "QuadratureIntervals": 77,
         "RootSteps": 1777,
-        "SurfaceEvaluations": 10065
+        "SurfaceEvaluations": 10097
       }
     },
     {

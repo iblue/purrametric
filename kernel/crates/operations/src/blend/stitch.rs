@@ -618,7 +618,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         support_pieces.insert(face, pieces);
     }
-    let strips = strips(world, traced, &support_pieces, &contact_edges);
+    let strips = strips(world, traced, &support_pieces, &contact_edges, &split_pieces);
 
     // C5: crossing faces rerouted along their cuts.
     let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
@@ -1121,6 +1121,14 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 /// blended edges without crossing a contact curve of the run and without entering a face that is not a piece of one
 /// of their supports. Ascending.
 ///
+/// Deviation: from a piece of one support to a piece of another the strip passes only a blended edge of the run or a
+/// smooth edge (a change of support), never a sharp edge between two supports. At a mitre whose blends run on
+/// different supports beside a sharp edge between them (the tip of a teardrop profile, rounded all around), the
+/// contact curves of the two blends reach that edge at two different points; between them the edge borders the
+/// strip on one side and the rest of the other support on the other, and the strip would spread over that rest and
+/// every face beyond it. The architecture asks only that no face that is no support be entered; a strip ends at every
+/// sharp edge of its support anyway (a cap, a mitre or an overflow), so the rule only states what it means.
+///
 /// Decision: the barrier is the contact curves of the run, not of the chain or of all pieces. A contact curve of
 /// another piece may run through a strip (two rounds on a face narrower than both, two chains whose strips overlap),
 /// and the strip continues beyond it; the contact curves of joined pieces continue each other and bound their strips
@@ -1130,8 +1138,13 @@ fn strips(
     traced: &Traced,
     support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
     contact_edges: &BTreeMap<EdgeId, usize>,
+    split_pieces: &[EdgePieces],
 ) -> Vec<FaceId> {
     let sheet = &traced.sheet;
+    let support_of: BTreeMap<FaceId, FaceId> = support_pieces
+        .iter()
+        .flat_map(|(&s, pieces)| pieces.iter().map(move |&f| (f, s)))
+        .collect();
     let mut runs = DisjointSets::new(traced.pieces.len());
     let mut cross_of: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate().take(traced.pieces.len()) {
@@ -1162,6 +1175,10 @@ fn strips(
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
             .filter(|&f| world.faces().try_get(f).is_some())
             .collect();
+        let blended: BTreeSet<EdgeId> = members
+            .iter()
+            .flat_map(|&p| pieces_of(split_pieces, traced.pieces[p].edge))
+            .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
             .flat_map(|&p| {
@@ -1181,9 +1198,11 @@ fn strips(
                 if contact_edges.get(&l.edge().id()).is_some_and(|&p| run_of[p] == run) {
                     continue;
                 }
+                let passes = l.edge().is_smooth() || blended.contains(&l.edge().id());
                 for o in l.edge().lanes() {
                     let g = o.face().id();
-                    if g != f && allowed.contains(&g) && !seen.contains(&g) {
+                    let same_support = support_of.get(&g).is_some_and(|s| support_of.get(&f) == Some(s));
+                    if g != f && allowed.contains(&g) && !seen.contains(&g) && (passes || same_support) {
                         stack.push(g);
                     }
                 }

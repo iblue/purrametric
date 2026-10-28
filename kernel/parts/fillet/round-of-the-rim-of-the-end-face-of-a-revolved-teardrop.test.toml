@@ -1,0 +1,20 @@
+description = "Bug report 2026-10-28-191843: a teardrop on Right (the circle of radius 101.476 about the origin and its tangents from (−82.692, 58.816) and (−58.816, −82.692) to the tip (−141.508, −23.877)) revolved by π about the line x = −306.490, and the rim of its end face rounded with r = 4: by propagation the arc and both tangents, which meet in a mitre at the tip. The cut of the blend of one tangent with a face, intersected with the blend of the other, came within the tolerance of it in a shallow cut over a few start values and failed as unsupported; past that, the strip of one tangent spread over the sharp edge at the tip onto the other cone and every face beyond, and the fillet failed with Unclosed."
+
+# Checked by hand in cylindrical coordinates about the axis (rho, z, and psi from the end face). The solid by Pappus: the
+# profile (circle, plus the kite of the origin, P1, P2 and P3, less the sector of the circle on the side of the tip)
+# has the area 34559.743222 and the integral of rho 10349355.835019, times π 32513460.260683 (the kernel's before the
+# round 32513460.260839). The round: per piece of the rim (each tangent and the arc) the ball touches the end face
+# and the side, its centre in the meridian at the point of the rim moved by r inwards and at the angle asin(r / rho)
+# from the end face; a point near the corner of a piece that no ball of that piece covers goes, and at the tip the
+# deepest wedge of both tangents (the mitre). Integrated over the band of each piece by Gauss-Legendre (across with
+# t = r (1 − cos θ), which takes the root out of the depth), the angle up to which a point goes by bisection and the
+# nearest ball by golden section: the tangents take 336.566228 and 339.391814, the arc 1633.679330, together
+# 2309.637371; the volume 32511150.623312 agrees with the kernel's to 1.2 · 10⁻⁴, the round itself to 4 · 10⁻⁵. Ten
+# faces: the five of the body and five pieces of the round.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 10
+genus = 0
+volume = 32511150.623431377

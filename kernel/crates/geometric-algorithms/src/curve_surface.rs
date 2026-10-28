@@ -760,8 +760,7 @@ impl Job<'_> {
     /// fitted curve in the parameter plane if the curve lies on the surface ([`Job::lying_on`]); otherwise sign
     /// changes are piercing points, extrema towards the surface touches within the tolerance and two piercings beyond
     /// it; points between which the curve stays within the tolerance are joined. On a procedural surface, which has
-    /// no inverse to measure the curve against the whole surface and to fit on, a run within the tolerance that the
-    /// denser check confirms fails as unsupported.
+    /// no inverse to fit on, a curve that lies on it over the whole range fails as unsupported ([`Job::check_whole`]).
     ///
     /// A start value on the surface (within [`PROJECTION_TARGET`], where the root search is done) is a point of its
     /// own, with its contact; the gaps beside it are searched from where the curve has left the surface
@@ -777,7 +776,7 @@ impl Job<'_> {
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
         } else {
-            self.check_runs(&ts, &probes)?;
+            self.check_whole(&probes)?;
         }
         let mut points: Vec<CurveSurfacePoint> = Vec::new();
         let mut add = |t: f64, contact: Contact| {
@@ -939,29 +938,19 @@ impl Job<'_> {
         self.fitted(self.t0, self.t1, largest).map(Some)
     }
 
-    /// Every run of at least two start values within the tolerance whose piece is longer than the tolerance and stays
-    /// within it at the denser start values of the piece is a section, which the general way cannot represent on a
-    /// procedural surface.
+    /// A section of the whole range on a procedural surface, which has no inverse to fit its curve in the parameter
+    /// plane on: the curve lies within the tolerance of the surface at every start value and at the denser start
+    /// values of the range. A run within the tolerance over a part of the range only is a shallow cut, a touch, as on
+    /// every other surface (see the module).
     ///
     /// # Errors
-    /// [`IntersectionError::Unsupported`] at the middle of the first such section.
-    fn check_runs(&self, ts: &[f64], probes: &[Probe]) -> Result<(), IntersectionError> {
-        let n = ts.len();
-        let mut i = 0;
-        while i < n {
-            if probes[i].signed.abs() > self.tol {
-                i += 1;
-                continue;
-            }
-            let mut j = i;
-            while j + 1 < n && probes[j + 1].signed.abs() <= self.tol {
-                j += 1;
-            }
-            let (lo, hi) = (ts[i], ts[j]);
-            if j > i && is_longer_than(self.curve, lo, hi, self.tol) && self.stays_within(lo, hi) {
-                return Err(IntersectionError::Unsupported(self.curve.eval((lo + hi) / 2.0)));
-            }
-            i = j + 1;
+    /// [`IntersectionError::Unsupported`] at the middle of the range if the curve lies on the surface.
+    fn check_whole(&self, probes: &[Probe]) -> Result<(), IntersectionError> {
+        let within = probes.iter().all(|p| p.signed.abs() <= self.tol);
+        if within && is_longer_than(self.curve, self.t0, self.t1, self.tol) && self.stays_within(self.t0, self.t1) {
+            return Err(IntersectionError::Unsupported(
+                self.curve.eval((self.t0 + self.t1) / 2.0),
+            ));
         }
         Ok(())
     }
@@ -1346,6 +1335,22 @@ mod tests {
             intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL),
             Err(IntersectionError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_curve_grazing_a_procedural_surface_over_a_part_of_its_range_touches_it() {
+        // The tangent x = 3 of an extruded ellipse with the semi-axes 3 and 1.5 at its vertex, whose radius of
+        // curvature is 1.5² / 3 = 0.75: it stays within the tolerance of the surface for 2 · √(2 · 0.75 · tol), about
+        // 0.008, a run of start values over a part of the range only. A touch, as on every other surface, not a
+        // section that the procedural surface could not represent.
+        let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
+        let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let tangent = line(Vec3::new(3.0, 0.0, 1.0), Vec3::Y);
+        let x = intersect_surface(&tangent, &surface, -0.01, 0.01, around(), TOL).expect("a touch");
+        assert!(x.sections.is_empty(), "{x:?}");
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Tangential);
+        assert!(x.points[0].position.dist(Vec3::new(3.0, 0.0, 1.0)) < 1e-3, "{x:?}");
     }
 
     #[test]
