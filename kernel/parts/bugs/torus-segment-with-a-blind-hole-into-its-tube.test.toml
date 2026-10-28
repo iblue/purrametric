@@ -1,0 +1,22 @@
+description = "Bug report 2026-10-28-014626: a circle of radius 10 on Right about the origin swept along an arc on Front about (0, 50) by 90°, and a circle of radius 6 on Front about the middle of the arc extruded 30 along the normal and removed: a blind hole from the middle plane of the tube, closed on its mantle. The mantle is a strip along v; the closed chains of its loops were put into the period from its seam on, but its bands span the period before the seam along v, so that the hole lay outside the band and was counted with it instead of taken from it."
+
+# Checked by hand: the segment is π·r²·R·θ = 2500·π² (θ = π/2), its first moment along the bisector of the arc
+# π·r²·(R² + r²/4)·2·sin(θ/2). The hole removes the half tube above the middle plane over the disc of radius s = 6
+# about the centre circle: with h(ρ) = √(r² − (ρ − R)²) the height of the tube at the distance ρ from the axis and
+# L(ρ) = 2·acos((ρ² + R² − s²) / (2ρR)) the angle of the circle of radius ρ inside the disc, it removes ∫ h·ρ·L dρ =
+# 1077.514 over ρ from R − s to R + s (Simpson in ρ = R + s·sin t), with the first moments ∫ h²/2·ρ·L dρ along the
+# normal of Front and ∫ h·ρ²·2·sin(L/2) dρ along the bisector: 23 596.497. The area: the mantle 500·π² and both ends
+# 200·π, less the mantle over the disc ∫ (r/h)·ρ·L dρ = 119.037, plus the wall of the hole ∫ h·s dα = 340.374 and its
+# bottom 36·π: 5897.556. Five faces (both ends, the mantle, the wall and the bottom of the hole) and four edges, all
+# closed.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 23596.496665030092
+area = 5897.555565738312
+centroid = [32.00309500897248, 0.21809317848116788, 17.996904991036537]

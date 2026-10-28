@@ -69,10 +69,10 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1490,
+        "CurveEvaluations": 1572,
         "LeafCopies": 6,
-        "Projections": 468,
-        "SurfaceEvaluations": 595
+        "Projections": 482,
+        "SurfaceEvaluations": 623
       }
     }
   ]

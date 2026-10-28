@@ -229,10 +229,18 @@ impl Quadrature {
         Ok(sum)
     }
 
-    /// The integral of `f` over the triangle a, b, c: the unit square mapped onto the triangle (Duffy), (ξ, η) ↦
-    /// a + ξ (b − a) + ξ η (c − b), with Jacobian 2 · area · ξ, and integrated with [`Quadrature::integrate_2d`]. The
-    /// side ξ = 0 collapses into the corner a; the integrand stays smooth there, because the Jacobian vanishes with
-    /// it. For example the mass properties over the triangulation of a face in its parameter space.
+    /// The integral of `f` over the triangle a, b, c, with the sign of its orientation: negative if a, b, c run
+    /// clockwise. The unit square is mapped onto the triangle (Duffy), (ξ, η) ↦ a + ξ (b − a) + ξ η (c − b), with
+    /// Jacobian 2 · area · ξ (signed), and integrated with [`Quadrature::integrate_2d`]. The side ξ = 0 collapses into
+    /// the corner a; the integrand stays smooth there, because the Jacobian vanishes with it. For example the mass
+    /// properties over the triangulation of a face in its parameter space.
+    ///
+    /// Signed, so that the triangles of a triangulation sum to the integral over its region whatever their shape:
+    /// every inner side is run once each way. A triangulation made in another plane and taken over by its corners (a
+    /// face triangulated in a chart of its surface, whose sides are straight in the chart but not in the parameter
+    /// plane) can have a thin triangle that runs the other way round there; its integral then cancels the overlap of
+    /// its neighbours. Rejected: the integral over the point set (the area unsigned), which counts such an overlap
+    /// twice.
     ///
     /// Rejected: a symmetric rule for triangles with division into four (e.g. Radon's 7 points of degree 5). Its error
     /// falls with the sixth power of the size only; a smooth integrand over a large triangle (a sphere in two triangles
@@ -259,7 +267,7 @@ impl Quadrature {
             "integration over a finite triangle"
         );
         assert!(target > 0.0, "the target of an integration is positive, got {target}");
-        let double_area = (b - a).cross(c - a).abs();
+        let double_area = (b - a).cross(c - a);
         if double_area == 0.0 {
             return Ok(T::ZERO);
         }
@@ -357,6 +365,36 @@ mod tests {
         assert!((area - 0.5).abs() <= 1e-15);
         let moment = Quadrature::integrate_triangle(|x, y| x * x * y, a, b, c, 1e-12).expect("converges");
         assert!((moment - 1.0 / 60.0).abs() <= 1e-15);
+    }
+
+    #[test]
+    fn a_clockwise_triangle_has_the_negated_integral() {
+        let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
+        let f = |x: f64, y: f64| exp(x) * y + 1.0;
+        let counterclockwise = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
+        let clockwise = Quadrature::integrate_triangle(f, a, c, b, 1e-12).expect("converges");
+        assert!(counterclockwise > 0.0);
+        assert!((clockwise + counterclockwise).abs() <= 1e-12);
+    }
+
+    #[test]
+    fn the_triangles_of_a_quad_sum_to_its_integral_also_where_one_is_folded() {
+        // The rectangle a, b, c, d split along a–c, and fanned from a over a point e outside it: (b, c, e) runs
+        // clockwise and cancels the triangle (b, e, c) that the fan covers outside the rectangle.
+        let (a, b, c, d) = (
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        );
+        let e = Vec2::new(3.0, 0.5);
+        let f = |x: f64, y: f64| exp(x) * y + x * x;
+        let integral = |p, q, r| Quadrature::integrate_triangle(f, p, q, r, 1e-13).expect("converges");
+        let split = integral(a, b, c) + integral(a, c, d);
+        let fanned = integral(a, b, e) + integral(a, e, c) + integral(a, c, d) + integral(b, c, e);
+        let exact = Quadrature::integrate_2d(f, Box2::new(a, c), 1e-13).expect("converges");
+        assert!((split - exact).abs() <= 1e-12);
+        assert!((fanned - exact).abs() <= 1e-12);
     }
 
     #[test]

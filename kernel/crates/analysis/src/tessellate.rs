@@ -364,7 +364,8 @@ impl Chain {
 /// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
 /// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`; `tri` lies in
 /// `chart`, and `uvs` holds the (u, v) of each of its vertices; `twins` are sides of `tri`; the samples of `request`
-/// on the seam are samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and [`PlaneRegion::shared`].
+/// on the seam are samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and
+/// [`PlaneRegion::shared`].
 pub(crate) struct PlaneRegion<'w> {
     face: FaceRef<'w>,
     lanes: Vec<LanePoints<'w>>,
@@ -410,6 +411,14 @@ impl BoundaryRequest {
 /// The line where the mesh of a strip closes in the parameter plane: the direction d (0 for u, 1 for v), the
 /// coordinate a along it and the period p, the line being where the coordinate d is a modulo p.
 type SeamLine = (usize, f64, f64);
+
+/// The direction in d (+1 or −1) in which the lower boundary of a band of a strip with its seam across d runs, from the
+/// seam at a to its copy one period on: counterclockwise around the band, along its bottom (+u) when d is u, the
+/// direction v then lying above it, and along its left side (−v) when d is v. A band spans [a, a + p] in u, but
+/// [a − p, a] in v.
+fn lower_direction(d: usize) -> f64 {
+    if d == 0 { 1.0 } else { -1.0 }
+}
 
 /// Where the samples of the lanes of a [`PlaneRegion`] come from.
 #[derive(Clone, Copy)]
@@ -962,9 +971,9 @@ fn seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> f6
 /// Moves the chains into the copy of the parameter plane the polygons use. First by the shifts of the layout of the
 /// face ([`OrientedFaceRef::uv_layout`], one per loop and chain), where the topology fixes the copy: across a strip
 /// above the chain that bounds the face from below, and the holes of a disc in the copy of its outer loop. Then where
-/// it leaves the copy open: along a strip the closed chains go between its seams (the winding ones begin on the seam
-/// already); without a strip and an outer loop (`outer`, the index of the loop the face lies inside), beyond the
-/// line that cuts no loop.
+/// it leaves the copy open: along a strip the closed chains go between its seams, into the period its bands span
+/// ([`lower_direction`]; the winding ones begin on the seam already); without a strip and an outer loop (`outer`, the
+/// index of the loop the face lies inside), beyond the line that cuts no loop.
 fn place_chains(
     chains: &mut [Chain],
     shifts: &[Vec2],
@@ -983,7 +992,7 @@ fn place_chains(
             continue;
         };
         let reference = match seam {
-            Some((sd, a, _)) if sd == d => a,
+            Some((sd, a, _)) if sd == d => a.min(a + lower_direction(d) * p),
             Some(_) => continue,
             None => {
                 if outer.is_some() {
@@ -1295,10 +1304,11 @@ fn polygons(
                         invalid_face(face, "it is unbounded below in its strip".to_string());
                     }
                     let a = seam.map_or(0.0, |s| s.1);
-                    let sign = if d == 0 { 1.0 } else { -1.0 };
                     vec![
                         Vec2::ZERO.with_component(o, lo).with_component(d, a),
-                        Vec2::ZERO.with_component(o, lo).with_component(d, a + sign * p),
+                        Vec2::ZERO
+                            .with_component(o, lo)
+                            .with_component(d, a + lower_direction(d) * p),
                     ]
                 }
             };

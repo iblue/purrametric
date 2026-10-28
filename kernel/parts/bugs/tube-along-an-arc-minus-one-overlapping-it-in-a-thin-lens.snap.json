@@ -13,12 +13,12 @@
       "edges": 6,
       "vertices": 4,
       "genus": 2,
-      "volume": 477432.985899799,
+      "volume": 477432.98589979915,
       "area": 37810.997324962584,
       "centroid": [
         -77.59847090291613,
-        2.4809486396046685,
-        13.546003320955268
+        2.480948639604668,
+        13.54600332095527
       ],
       "min": [
         -165.6105224891225,
@@ -71,9 +71,9 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 3833,
+        "CurveEvaluations": 3831,
         "LeafCopies": 12,
-        "Projections": 2122,
+        "Projections": 2120,
         "QuadratureIntervals": 64,
         "RootSteps": 382,
         "SurfaceEvaluations": 1456

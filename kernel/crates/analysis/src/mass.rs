@@ -6,7 +6,9 @@
 //! mirrored, i.e. on an `Inward` face). D is integrated in two parts, on the exact surface, not on flat triangles:
 //!
 //! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the tessellation without
-//!    its refinement), each adaptive with the rule for triangles.
+//!    its refinement), each adaptive with the rule for triangles. The triangulation is made in a chart of the surface
+//!    and taken straight in (u, v) by its corners, where a thin triangle can run the other way round; each counts
+//!    with the sign of its orientation, so that they sum to the polygons all the same.
 //! 2. Per side of a triangle on a lane, the region between the side (a chord in the parameter plane) and the curve
 //!    of the lane, with sign: the map H(τ, s) = chord(τ) + s · (curve(τ) − chord(τ)) of the unit square, integrated
 //!    with its Jacobian H_s × H_τ, adaptive with the rule for rectangles. By Green's theorem that is the integral
