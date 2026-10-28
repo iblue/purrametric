@@ -79,12 +79,53 @@ impl InnerProductSpace for Vec3 {
 /// longer forms asserts against it.
 pub const BERNSTEIN_CAPACITY: usize = 64;
 
+/// The size of the table of binomial coefficients: n up to 51, as far as the product of [`binomial_product`] is exact
+/// (every intermediate binom(n, i) · (n − i) below 2⁵³). Covers every degree the kernel builds (up to 33, see
+/// [`BERNSTEIN_CAPACITY`]).
+const BINOMIAL_TABLE_SIZE: usize = 52;
+
+/// binom(n, k) for n < [`BINOMIAL_TABLE_SIZE`] (0 for k > n), by Pascal's triangle in integers: every value is below
+/// 2⁵³ and so exact as `f64`, the value [`binomial_product`] rounds to.
+static BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE] = {
+    let mut ints = [[0u64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE];
+    let mut table = [[0.0; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE];
+    let mut n = 0;
+    while n < BINOMIAL_TABLE_SIZE {
+        ints[n][0] = 1;
+        let mut k = 1;
+        while k <= n {
+            ints[n][k] = ints[n - 1][k - 1] + ints[n - 1][k];
+            k += 1;
+        }
+        let mut k = 0;
+        while k <= n {
+            table[n][k] = ints[n][k] as f64;
+            k += 1;
+        }
+        n += 1;
+    }
+    table
+};
+
 /// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product
 /// binom(n, i) · (n − i) stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
 ///
+/// Addition: from a table up to n = 51, the rounded product beyond ([`binomial_product`]). The subdivision of an
+/// intersection calls it in the inner loops of the coefficients of the normal of a patch (about a thousand calls per
+/// patch), where the product with its rounding took a third of the time of the normal.
+///
 /// # Cost
-/// O(min(k, n − k)).
+/// O(1) up to n = 51, O(min(k, n − k)) beyond.
 pub fn binomial(n: usize, k: usize) -> f64 {
+    if n < BINOMIAL_TABLE_SIZE {
+        return if k > n { 0.0 } else { BINOMIAL_TABLE[n][k] };
+    }
+    binomial_product(n, k)
+}
+
+/// The binomial coefficient n over k as the rounded product Π (n − i) / (i + 1), 0 for k > n: the general case of
+/// [`binomial`].
+fn binomial_product(n: usize, k: usize) -> f64 {
     if k > n {
         return 0.0;
     }
@@ -268,6 +309,19 @@ mod tests {
         let mut b = [0.0; 4];
         power_to_bernstein(&CUBIC, &mut b);
         b
+    }
+
+    #[test]
+    fn the_table_of_binomials_is_the_rounded_product() {
+        for n in 0..BINOMIAL_TABLE_SIZE + 2 {
+            for k in 0..=n + 1 {
+                assert_eq!(
+                    binomial(n, k).to_bits(),
+                    binomial_product(n, k).to_bits(),
+                    "binom({n}, {k})"
+                );
+            }
+        }
     }
 
     #[test]

@@ -355,12 +355,12 @@ impl Patch {
     /// direction.
     pub fn normal_coefficients(&self, poles: [bool; 4]) -> NormalBuffer {
         let (a, b) = (self.degree_u, self.degree_v);
-        let mut out = NormalBuffer::new(0, 0);
         if a == 0 || b == 0 {
-            return out;
+            return NormalBuffer::new(0, 0);
         }
         let du = |i: usize, j: usize| self.points[self.index(i + 1, j)] - self.points[self.index(i, j)];
         let dv = |i: usize, j: usize| self.points[self.index(i, j + 1)] - self.points[self.index(i, j)];
+        let mut out;
         if !self.rational {
             out = NormalBuffer::new(2 * a - 1, 2 * b - 1);
             for i1 in 0..a {
