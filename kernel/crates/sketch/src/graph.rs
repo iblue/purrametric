@@ -23,7 +23,7 @@ use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
-use crate::id::SketchPointId;
+use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
 /// A curve of the arrangement with its entity.
@@ -80,7 +80,56 @@ struct Occurrence {
     end: bool,
 }
 
+/// A point where two entities of a sketch meet, as step 2 finds it: a crossing, a touching or an end of a section
+/// where they lie on each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntityIntersection {
+    /// The parameter on the first entity's curve.
+    pub t: f64,
+    /// The parameter on the second entity's curve.
+    pub s: f64,
+    /// The point, in the coordinates of the sketch.
+    pub position: Vec3,
+}
+
 impl Sketch {
+    /// The points where the entities `a` and `b` meet, as the regions intersect them (step 2 with the linear
+    /// resolution as the tolerance, construction geometry included), ascending by the parameter on `a`. Empty if
+    /// either is a point entity.
+    ///
+    /// # Preconditions
+    /// Both entities exist in this sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
+    /// intersection fails.
+    ///
+    /// # Cost
+    /// One intersection of two curves; the list is allocated.
+    pub fn entity_intersections(&self, a: EntityId, b: EntityId) -> Result<Vec<EntityIntersection>, SketchError> {
+        let mut curves = Vec::with_capacity(2);
+        for id in [a, b] {
+            match self.entity_curve(id)? {
+                Some(curve) => curves.push(ArrangedCurve {
+                    name: self.entity(id).name.clone(),
+                    curve,
+                }),
+                None => return Ok(Vec::new()),
+            }
+        }
+        let (hits, _) = intersections(&curves, true)?;
+        let mut points: Vec<EntityIntersection> = hits
+            .iter()
+            .map(|h| EntityIntersection {
+                t: h.t,
+                s: h.s,
+                position: h.position,
+            })
+            .collect();
+        points.sort_by(|p, q| p.t.total_cmp(&q.t));
+        Ok(points)
+    }
+
     /// Steps 1 to 5 of the regions (see the module).
     ///
     /// # Errors

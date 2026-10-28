@@ -390,3 +390,36 @@ fn a_crescent_tapering_to_a_tip_lies_in_the_hole_of_a_large_region() {
     assert!(inside.iter().all(|r| r.lies_in_hole_of(ring)));
     assert!(inside.iter().all(|r| inside.iter().all(|o| !r.lies_in_hole_of(o))));
 }
+
+#[test]
+fn the_intersections_of_two_entities_come_along_the_first() {
+    // A circle of radius 2 about the origin, a line across it at y = 1 along +x, a line from the circle outwards, a
+    // line apart.
+    let mut s = empty();
+    let m = point(&mut s, 0.0, 0.0);
+    let k = circle(&mut s, m, 2.0);
+    let (a, b) = (point(&mut s, -5.0, 1.0), point(&mut s, 5.0, 1.0));
+    let across = line(&mut s, a, b);
+    let (c, d) = (point(&mut s, 0.0, -2.0), point(&mut s, 0.0, -5.0));
+    let ending = line(&mut s, c, d);
+    let (e, f) = (point(&mut s, 3.0, 3.0), point(&mut s, 4.0, 4.0));
+    let apart = line(&mut s, e, f);
+    let root3 = pm_numerics::sqrt(3.0);
+    let (west, east) = (Vec3::new(-root3, 1.0, 0.0), Vec3::new(root3, 1.0, 0.0));
+    let along_line = s.entity_intersections(across, k).expect("intersects");
+    assert_eq!(along_line.len(), 2);
+    assert!(along_line[0].position.dist(west) < 1e-9 && along_line[1].position.dist(east) < 1e-9);
+    assert!(along_line[0].t < along_line[1].t);
+    // Along the circle, counterclockwise from +x: the other order, and the parameters swapped.
+    let along_circle = s.entity_intersections(k, across).expect("intersects");
+    assert!(along_circle[0].position.dist(east) < 1e-9 && along_circle[1].position.dist(west) < 1e-9);
+    assert_eq!(
+        (along_circle[0].t, along_circle[0].s),
+        (along_line[1].s, along_line[1].t)
+    );
+    // An end on the other entity is an intersection; entities apart have none.
+    let at_end = s.entity_intersections(ending, k).expect("intersects");
+    assert_eq!(at_end.len(), 1);
+    assert!(at_end[0].position.dist(Vec3::new(0.0, -2.0, 0.0)) < 1e-9);
+    assert!(s.entity_intersections(apart, k).expect("intersects").is_empty());
+}

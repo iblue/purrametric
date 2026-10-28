@@ -793,7 +793,7 @@ mod tests {
         assert_eq!(
             outcome(&unknown, BOX),
             LibraryOutcome::TranslationFailed {
-                reason: "no feature F7".to_string()
+                reason: "a region: qUnion".to_string()
             }
         );
         let result = build("00010001", &block(5.0, ""), BOX, &bugs);

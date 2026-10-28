@@ -9,10 +9,12 @@
 //! - `qCreatedBy(makeId("Top.planeOp"))`, `Front`, `Right`: the base plane.
 //! - `qSketchRegion(sketch, filterInnerLoops)`: the regions of the sketch; with the filter without those in a hole of
 //!   another and those inside a closed curve that lies inside the area of the sketch.
-//! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1: the region bounded by these entities on
-//!   the side.
-//! - The `SWEPT_FACE` of an extrude from an entity: the face `Side` of the extrude from the entity.
-//! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities.
+//! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1, each told by the vertices at its ends
+//!   (intersections with other entities, by their order where several): the region bounded by these pieces of the
+//!   entities on the side.
+//! - The `SWEPT_FACE` of an extrude from entities: the faces `Side` of the extrude from them.
+//! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities;
+//!   for a sketch plane the faces whose regions most of them bound.
 //! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
 //!   plane; for a fillet: every face that derives from what it names.
 //! - The `CAP_EDGE` of an extrude from entities: the edges between the face `Side` from the entities and the face
@@ -28,9 +30,15 @@
 //! original names of the features, which the programs no longer carry, and matching sketches by coordinates is
 //! ambiguous for 8 % of them.
 //!
+//! A query of an object the program does not have (yet) names nothing, as Onshape evaluates it at its feature: an
+//! entity no sketch has, a sketch the program creates later, an intersection of entities that do not meet, a face of
+//! an entity on the side where it bounds no region.
+//!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
-//! so does a region Onshape closes with the edges of the face a sketch lies on, which the kernel's sketch does not
-//! do; a query that does not resolve makes the translation fail.
+//! so does a query whose faces the kernel's regions do not reproduce: a region Onshape closes with the edges of the
+//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a piece of
+//! entities lying on each other, a face several regions match. A query that does not resolve otherwise makes the
+//! translation fail.
 //!
 //! Where Onshape's extrude does more than the kernel's, the translation builds what Onshape builds from features of
 //! the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are extruded one
@@ -43,16 +51,21 @@ use std::sync::Arc;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
-    FilletFeature, FilletSet, ParameterError, Part, SketchFeature, SketchPlacement, State, ToolOperation,
+    FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
 };
-use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
+use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
-    SketchRef, SketchSegment,
+    SketchObject, SketchRef, SketchSegment,
 };
 
 use crate::featurescript::{Call, Expr, read_program};
+
+/// The most orders of the intersections named by their order in the queries of one extrude that the translation
+/// tries (see `Builder::regions`): 4! for four intersections of one pair, or two pairs of two and one of three. The
+/// regions are resolved once per order; the library's extrudes name at most a few pairs of two.
+const MAX_INTERSECTION_ORDERS: usize = 24;
 
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
@@ -300,6 +313,9 @@ impl Builder {
                 | "operationType"
                 | "oppositeDirection"
                 | "symmetric"
+                // The offset of an end bound up to a face, which acts only with `hasOffset`; without it, it is the
+                // default (25 mm or 1 in) that the later programs of the library write. Measured: 142 of 150 parts
+                // built right among those programs carry it.
                 | "offsetDistance"
                 | "hasSecondDirection"
                 | "secondDirectionDepth"
@@ -383,13 +399,18 @@ impl Builder {
             } else {
                 self.part.new_feature_name(Token::Extrude)
             };
+            let all = self.body_names();
+            let scope = if kind == "ADD" {
+                self.touched(&name, &regions, &extent, flip, all.clone())
+            } else {
+                all.clone()
+            };
             let bodies = |names: &[Name]| -> Result<Vec<Reference>, TranslationError> {
                 names.iter().map(|n| reference(self.state(), n.clone())).collect()
             };
-            let all = self.body_names();
             let operation = match kind {
-                "ADD" if all.is_empty() => ToolOperation::NewBody,
-                "ADD" => ToolOperation::Add(bodies(&all)?),
+                "ADD" if scope.is_empty() => ToolOperation::NewBody,
+                "ADD" => ToolOperation::Add(bodies(&scope)?),
                 "REMOVE" => ToolOperation::Remove(bodies(&all)?),
                 "INTERSECT" => ToolOperation::Intersect(bodies(&all)?),
                 _ => ToolOperation::NewBody,
@@ -597,6 +618,61 @@ impl Builder {
             .collect()
     }
 
+    /// The bodies of `all` that the tools of an extrude `Add` named `name` of `regions` touch, as Onshape adds them:
+    /// a part the tools do not touch stays as it is, also where it touches another part that they touch. Each body
+    /// is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with `NoContact` for all
+    /// regions exactly if no tool touches the body. A preview that fails otherwise keeps the body in the scope, so
+    /// that the extrude itself reports the failure.
+    ///
+    /// Decision: the kernel's `Add` unites every body of its scope with the tools and so with each other, by its
+    /// documented rule; Onshape's (`booleanBodies` with the tools grouped with the parts they touch) leaves parts
+    /// that only touch each other apart. The translation narrows the scope to what Onshape unites. Rejected: the
+    /// boxes of the bodies, which overlap for bodies that do not touch.
+    ///
+    /// # Cost
+    /// For one body none; otherwise one preview of the extrude per body.
+    fn touched(
+        &mut self,
+        name: &Name,
+        regions: &[Reference],
+        extent: &ExtrudeExtent,
+        flip: bool,
+        all: Vec<Name>,
+    ) -> Vec<Name> {
+        if all.len() < 2 {
+            return all;
+        }
+        let trial = |scope: Vec<Reference>| {
+            Feature::Extrude(ExtrudeFeature::new(
+                name.clone(),
+                regions.to_vec(),
+                extent.clone(),
+                flip,
+                ToolOperation::Add(scope),
+            ))
+        };
+        let at = self.part.insert(trial(Vec::new()));
+        let mut touched = Vec::new();
+        for body in all {
+            let Ok(scope) = reference(self.state(), body.clone()) else {
+                continue;
+            };
+            self.part.replace(at, trial(vec![scope]));
+            let apart = match self.part.preview(at) {
+                Err(FeatureFailure {
+                    error: FeatureError::Parameter(ParameterError::NoContact(apart)),
+                    ..
+                }) => apart.len() == regions.len(),
+                _ => false,
+            };
+            if !apart {
+                touched.push(body);
+            }
+        }
+        self.part.remove(at);
+        touched
+    }
+
     /// The names of the bodies of the current state.
     fn body_names(&self) -> Vec<Name> {
         let state = self.state();
@@ -695,6 +771,25 @@ impl Builder {
 
     /// The references to the regions an extrude takes: `qUnion([…])` of region queries, grouped by the sketch the
     /// query names, the groups in the order in which the queries name their sketches first.
+    ///
+    /// Decision for imprint edges named by the order of an intersection (`OD(k)`): Onshape numbers the
+    /// intersections of two entities in an order the program does not carry. Measured on the library, no rule
+    /// predicts it for every part whose shape depends on it: along the first or the second entity, along a circle
+    /// from any of its quadrant points, by the coordinates in the sketch, or with the ends of the entities last.
+    /// The regions are therefore resolved under every order of the intersections the queries name; where they all
+    /// give the same regions (most often because the queries name the pieces on both sides of every intersection),
+    /// those are the regions, and otherwise the extrude is unsupported. Rejected: a fixed order. Of the 81 parts of
+    /// the library whose regions depend on it, the order along the first entity builds 6 right and 20 wrong, the
+    /// reversed order 11 right and 11 wrong.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for anything but a union; those of [`Builder::region_names`];
+    /// [`TranslationError::Unsupported`] if the regions depend on the order of intersections, or more orders than
+    /// [`MAX_INTERSECTION_ORDERS`] would have to be tried.
+    ///
+    /// # Cost
+    /// The resolution of the queries once per order of the intersections they name, at most
+    /// [`MAX_INTERSECTION_ORDERS`] times.
     fn regions(&self, entities: &Expr) -> Result<Vec<Vec<Reference>>, TranslationError> {
         let Expr::Call(f, args) = entities else {
             return Err(syntax("a union of regions"));
@@ -705,33 +800,61 @@ impl Builder {
         if f != "qUnion" {
             return Err(syntax("a union of regions"));
         }
+        let mut ordered = BTreeMap::new();
+        let first = self.region_groups(queries, &BTreeMap::new(), &mut ordered);
+        for orders in intersection_orders(&ordered)? {
+            if self.region_groups(queries, &orders, &mut BTreeMap::new()) != first {
+                return Err(unsupported("an imprint edge named by the order of intersections"));
+            }
+        }
+        let state = self.state();
+        first?
+            .into_iter()
+            .map(|names| names.into_iter().map(|n| reference(state, n)).collect())
+            .collect()
+    }
+
+    /// The names of the regions the queries select under the orders of intersections `orders`, grouped by the
+    /// sketch the query names, each group sorted, the groups in the order in which the queries name their sketches
+    /// first. A query that selects no region, e.g. of an empty sketch, adds nothing. `ordered` collects the pairs of
+    /// entities whose intersections the queries name by their order, with the number of intersections.
+    fn region_groups(
+        &self,
+        queries: &[Expr],
+        orders: &IntersectionOrders,
+        ordered: &mut BTreeMap<EntityPair, usize>,
+    ) -> Result<Vec<Vec<Name>>, TranslationError> {
         let mut groups: Vec<(Option<&str>, Vec<Name>)> = Vec::new();
         for q in queries {
             let sketch = match q {
                 Expr::Call(_, args) => args.first().and_then(Expr::feature_id).map(|(id, _)| id),
                 _ => None,
             };
-            let names = self.region_names(q)?;
+            let names = self.region_names(q, orders, ordered)?;
             match groups.iter_mut().find(|(s, _)| *s == sketch) {
                 Some((_, group)) => group.extend(names),
                 None => groups.push((sketch, names)),
             }
         }
-        let state = self.state();
-        // A query that selects no region, e.g. of an empty sketch, adds nothing.
-        groups
+        Ok(groups
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
             .map(|(_, mut names)| {
                 names.sort();
                 names.dedup();
-                names.into_iter().map(|n| reference(state, n)).collect()
+                names
             })
-            .collect()
+            .collect())
     }
 
-    /// The names of the regions a query selects.
-    fn region_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+    /// The names of the regions a query selects, intersections named by their order taken in `orders` (see
+    /// [`Builder::region_groups`]).
+    fn region_names(
+        &self,
+        query: &Expr,
+        orders: &IntersectionOrders,
+        ordered: &mut BTreeMap<EntityPair, usize>,
+    ) -> Result<Vec<Name>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("a region query", query));
         };
@@ -741,6 +864,11 @@ impl Builder {
                     .first()
                     .and_then(Expr::feature_id)
                     .ok_or_else(|| query_error("the sketch of qSketchRegion", query))?;
+                // A sketch that does not exist yet, e.g. one the program creates later, has no regions, as Onshape
+                // evaluates the query at this feature.
+                if !self.features.contains_key(id) {
+                    return Ok(Vec::new());
+                }
                 let regions = self.sketch_regions(id)?;
                 let inner = if args.get(1) == Some(&Expr::Bool(true)) {
                     self.inner_regions(id)?
@@ -758,27 +886,9 @@ impl Builder {
                     .first()
                     .and_then(Expr::feature_id)
                     .ok_or_else(|| query_error("the sketch of an imprint", query))?;
-                let bounds = self.imprint_bounds(id, args.get(3), query)?;
-                let regions = self.sketch_regions(id)?;
-                let matching: Vec<&Region> = regions
-                    .iter()
-                    .filter(|r| {
-                        bounds.iter().all(|(b, neighbours)| {
-                            r.bounds.contains(b) && neighbours.iter().all(|n| r.bounds.iter().any(|x| x.entity == *n))
-                        })
-                    })
-                    .collect();
-                let unbounded = bounds
-                    .iter()
-                    .any(|(b, _)| !regions.iter().any(|r| r.bounds.iter().any(|x| x.entity == b.entity)));
-                match matching.as_slice() {
-                    [one] => Ok(vec![one.name.clone()]),
-                    // Onshape closes the curves of a sketch on a face with the edges of the face; the regions of the
-                    // kernel's sketch are bounded by its own entities only, so an entity that bounds none of them
-                    // bounds such a region.
-                    [] if unbounded => Err(unsupported("a region closed by the face of the sketch")),
-                    [] => Err(query_error("a region bounded so", query)),
-                    _ => Err(query_error("a single region bounded so", query)),
+                match self.imprint_edges(id, args.get(3), query, orders, ordered)? {
+                    Some(edges) => Ok(self.imprint_region(id, &edges)?.into_iter().collect()),
+                    None => Ok(Vec::new()),
                 }
             }
             _ => Err(TranslationError::Unsupported(format!(
@@ -788,7 +898,61 @@ impl Builder {
         }
     }
 
-    /// The regions of the sketch with the id `id` in the program, in the current state.
+    /// The region of the sketch `id` that the imprint edges `edges` of an imprint face query bound; empty if the
+    /// query names no face.
+    ///
+    /// Onshape's imprint faces are the regions of the sketch, also where the sketch lies on a face of the part,
+    /// where the edges of the face bound them too. A query names one face. Where no region matches, or several,
+    /// the regions of the kernel's sketch are not the faces of Onshape's imprint, for one of these reasons, which
+    /// make the program unsupported:
+    ///
+    /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
+    ///   on the side of the query.
+    /// - Entities lie on each other where the region is bounded: the kernel's region names one of them for the
+    ///   piece they share, Onshape derives the edge from one of them, and which one it takes follows, measured on
+    ///   the library, neither the first nor the last entity.
+    /// - An entity bounds no region on a base plane: it lies inside a region, which Onshape's face has as an edge
+    ///   on both its sides; the kernel's regions leave such bridges out.
+    /// - Several regions match: Onshape's faces differ from the regions, e.g. where an entity added after the face
+    ///   was selected divides it. Measured on the library, taking all of them builds two of three of these parts
+    ///   wrong.
+    ///
+    /// Otherwise, if the entities bound regions on the side of the query but none at its vertices, the query names
+    /// no face, as Onshape evaluates a query that was made for a face the sketch no longer has (e.g. both sides of a
+    /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
+    /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
+    fn imprint_region(&self, id: &str, edges: &[ImprintEdge]) -> Result<Option<Name>, TranslationError> {
+        let regions = self.sketch_regions(id)?;
+        let matching: Vec<&Region> = regions.iter().filter(|r| edges.iter().all(|e| e.bounds(r))).collect();
+        match matching.as_slice() {
+            [one] => return Ok(Some(one.name.clone())),
+            [_, _, ..] => return Err(unsupported("an imprint face that names several regions")),
+            [] => {}
+        }
+        let sided = |e: &ImprintEdge, r: &Region| r.bounds.iter().any(|b| b.entity == e.entity && b.side == e.side);
+        if self.on_face(id) && edges.iter().any(|e| !regions.iter().any(|r| sided(e, r))) {
+            return Err(unsupported("a region closed by the face of the sketch"));
+        }
+        let overlapped = edges.iter().any(|e| {
+            regions
+                .iter()
+                .any(|r| sided(e, r) && !r.loops.iter().flat_map(|l| &l.segments).any(|s| s.entity == e.entity))
+        });
+        if overlapped {
+            return Err(unsupported("an imprint edge of entities lying on each other"));
+        }
+        if edges
+            .iter()
+            .any(|e| !regions.iter().any(|r| r.bounds.iter().any(|b| b.entity == e.entity)))
+        {
+            return Err(unsupported("an imprint edge that bounds no region"));
+        }
+        Ok(None)
+    }
+
     /// The regions `qSketchRegion` leaves out with its filter of inner loops: those in a hole of another region, and
     /// those inside a closed curve (a circle or an ellipse) whose every edge lies between two regions, so that it lies
     /// inside the area of the sketch, also where lines divide the area inside it.
@@ -851,98 +1015,229 @@ impl Builder {
             .collect())
     }
 
+    /// The regions of the sketch with the id `id` in the program, in the current state.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if `id` names no feature or no sketch.
     fn sketch_regions(&self, id: &str) -> Result<&[Region], TranslationError> {
+        Ok(self.sketch_entry(id)?.regions.as_slice())
+    }
+
+    /// True if the sketch with the id `id` in the program lies on a face of the part.
+    fn on_face(&self, id: &str) -> bool {
+        let Some(name) = self.features.get(id) else {
+            return false;
+        };
+        self.part.features().iter().any(|f| {
+            f.name() == name && matches!(f, Feature::Sketch(s) if matches!(s.placement(), SketchPlacement::OnFace(_)))
+        })
+    }
+
+    /// The sketch with the id `id` in the program, solved, with its regions, in the current state.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if `id` names no feature or no sketch.
+    fn sketch_entry(&self, id: &str) -> Result<&SketchEntry, TranslationError> {
         let name = self
             .features
             .get(id)
             .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?;
         self.state()
             .sketch(name)
-            .map(|entry| entry.regions.as_slice())
             .ok_or_else(|| TranslationError::Query(format!("{id} is no sketch")))
     }
 
-    /// The bounds an imprint face query names: per imprint edge of an entity with a sense, the entity and the side
-    /// (sense +1 runs along the entity with the face to its left), and the other entities of the sketch at whose
-    /// intersections with it the edge ends, where the query names the piece of the entity by them. The region the
-    /// query names is bounded by the entity on that side and by each of those other entities: at a vertex where two
-    /// entities cross, each region around it lies at both.
+    /// The imprint edges an imprint face query of the sketch `sketch` names in `data`: per edge the entity it
+    /// derives from, the side of the entity its face lies on (sense +1: to the left in the direction of the entity)
+    /// and the vertices that tell the piece of the entity: an intersection with another entity (`INTERSECT`, by its
+    /// order `OD(k)` among the intersections of the two, taken in `orders`, see [`Builder::regions`]) or an end of
+    /// an entity (`IMPRINT` of one entity), sense +1 at the end of the piece in the direction of the entity, -1 at
+    /// its start. Vertices of geometry of the model tell nothing the sketch knows and are left out. `ordered`
+    /// collects the pairs whose intersections are named by their order.
     ///
-    /// Decision: the side follows the sense in the direction of the entity on every plane. Measured on the library,
-    /// that names a region for 98 % of these queries on every orientation of the plane; for the others the opposite
-    /// side would, without a property of the program that tells them apart. They fail as queries instead of a second
-    /// rule that guesses.
-    fn imprint_bounds(
+    /// Decisions, measured on the library:
+    /// - The side follows the sense in the direction of the entity on every plane. That names a region for 98 % of
+    ///   these queries on every orientation of the plane; for the others the opposite side would, without a
+    ///   property of the program that tells them apart.
+    /// - The sense of a vertex: +1 at the end of the piece. The start builds 30 parts right where the end builds
+    ///   76 of the parts these queries decide.
+    /// - The intersections of two entities are those of the regions (the linear resolution), along the first entity
+    ///   of the query.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a malformed query, an entity the sketch does not have, an order beyond the
+    /// intersections; [`TranslationError::Unsupported`] for an edge of geometry of the model.
+    fn imprint_edges(
         &self,
         sketch: &str,
         data: Option<&Expr>,
         query: &Expr,
-    ) -> Result<Vec<(Bound, Vec<Name>)>, TranslationError> {
-        let entities = self
-            .sketches
-            .get(sketch)
-            .ok_or_else(|| TranslationError::Query(format!("no sketch {sketch}")))?;
-        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
-            return Err(query_error("the edges of an imprint", query));
+        orders: &IntersectionOrders,
+        ordered: &mut BTreeMap<EntityPair, usize>,
+    ) -> Result<Option<Vec<ImprintEdge>>, TranslationError> {
+        // A sketch that does not exist (yet) has no imprint faces.
+        let Some(entities) = self.sketches.get(sketch) else {
+            return Ok(None);
         };
-        let mut bounds = Vec::new();
-        for item in items {
-            let Expr::Call(td, td_args) = item else {
-                return Err(query_error("a topology disambiguation", query));
+        let solved = &self.sketch_entry(sketch)?.sketch;
+        let id_of = |name: &Name| match solved.object(name) {
+            Ok(SketchObject::Entity(id)) => Ok(id),
+            _ => Err(TranslationError::Query(format!("no entity {}", name.to_text()))),
+        };
+        let mut edges = Vec::new();
+        for (edge, sense) in topology(data).ok_or_else(|| query_error("the edges of an imprint", query))? {
+            let entity = imprinted_entity(edge).ok_or_else(|| {
+                TranslationError::Unsupported(format!("imprint of model geometry {}", describe(edge)))
+            })?;
+            // An entity the sketch does not have has no imprint edges.
+            let Some(entity) = entities.get(entity).cloned() else {
+                return Ok(None);
             };
-            let [Expr::List(pairs)] = td_args.as_slice() else {
-                return Err(query_error("a topology disambiguation", query));
+            let edge_data = match edge {
+                Expr::Call(_, args) => args.get(3),
+                _ => None,
             };
-            if td != "TD" {
-                return Err(query_error("a topology disambiguation", query));
-            }
-            for pair in pairs {
-                let Expr::List(pair) = pair else {
-                    return Err(query_error("an edge with its sense", query));
+            let mut vertices = Vec::new();
+            for (vertex, vertex_sense) in topology(edge_data).unwrap_or_default() {
+                let Expr::Call(_, vertex_args) = vertex else {
+                    return Err(query_error("a vertex of an imprint edge", query));
                 };
-                let [edge, sense] = pair.as_slice() else {
-                    return Err(query_error("an edge with its sense", query));
+                let vertex_data = vertex_args.get(3);
+                let derived: Vec<&Expr> = match vertex_data.and_then(|d| d.get("derivedFrom")) {
+                    Some(Expr::List(list)) => list.iter().collect(),
+                    Some(one) => vec![one],
+                    None => Vec::new(),
                 };
-                let sense = sense
-                    .number()
-                    .ok_or_else(|| query_error("the sense of an edge", query))?;
-                let entity = imprinted_entity(edge).ok_or_else(|| {
-                    TranslationError::Unsupported(format!("imprint of model geometry {}", describe(edge)))
-                })?;
-                let lookup = |entity: &str| {
-                    entities
-                        .get(entity)
-                        .cloned()
-                        .ok_or_else(|| TranslationError::Query(format!("no entity {entity} in {sketch}")))
+                let sources: Option<Vec<&str>> = derived
+                    .iter()
+                    .map(|d| sketch_entity(d).filter(|(s, _)| *s == sketch).map(|(_, e)| e))
+                    .collect();
+                let Some(sources) = sources else {
+                    continue;
                 };
-                let bound = Bound {
-                    entity: lookup(entity)?,
-                    side: if sense > 0.0 {
-                        RegionSide::Left
-                    } else {
-                        RegionSide::Right
+                let ids = sources;
+                let Some(sources) = ids
+                    .iter()
+                    .map(|e| entities.get(*e).cloned())
+                    .collect::<Option<Vec<Name>>>()
+                else {
+                    return Ok(None);
+                };
+                let points = match (kind_of(vertex_args), sources.as_slice()) {
+                    (Some("INTERSECT"), [a, b, others @ ..]) => {
+                        let intersections = |x: &Name, y: &Name| {
+                            solved
+                                .entity_intersections(id_of(x)?, id_of(y)?)
+                                .map_err(|e| TranslationError::Query(format!("{e:?}")))
+                        };
+                        let mut hits = intersections(a, b)?;
+                        // A vertex of more entities lies on each of them.
+                        for c in others {
+                            let on_c = intersections(a, c)?;
+                            hits.retain(|h| on_c.iter().any(|o| o.position.dist(h.position) <= LINEAR_RESOLUTION));
+                        }
+                        match order(vertex_data) {
+                            Some(k) => {
+                                let pair = (sketch.to_string(), ids[0].to_string(), ids[1].to_string());
+                                let at = orders.get(&pair).map_or(Some(k), |order| order.get(k).copied());
+                                if hits.len() > 1 {
+                                    ordered.insert(pair, hits.len());
+                                }
+                                at.and_then(|i| hits.get(i)).map(|h| h.position).into_iter().collect()
+                            }
+                            None => hits.iter().map(|h| h.position).collect(),
+                        }
+                    }
+                    (Some("IMPRINT"), [a]) => match solved.entity(id_of(a)?).geometry.ends() {
+                        Some((start, end)) => vec![solved.point(start).position, solved.point(end).position],
+                        None => Vec::new(),
                     },
+                    _ => return Err(query_error("a vertex of an imprint edge", query)),
                 };
-                let neighbours = crossing_entities(edge, entity)
-                    .into_iter()
-                    .map(lookup)
-                    .collect::<Result<Vec<Name>, TranslationError>>()?;
-                bounds.push((bound, neighbours));
+                // The entities do not meet (there): the query names a vertex the sketch does not have.
+                if points.is_empty() {
+                    return Ok(None);
+                }
+                vertices.push(ImprintVertex {
+                    points,
+                    at_end: vertex_sense > 0.0,
+                });
             }
+            edges.push(ImprintEdge {
+                entity,
+                side: if sense > 0.0 {
+                    RegionSide::Left
+                } else {
+                    RegionSide::Right
+                },
+                vertices,
+            });
         }
-        Ok(bounds)
+        Ok(Some(edges))
     }
 
-    /// The reference to the face a query names, as a sketch plane.
+    /// The reference to the face a query names, as a sketch plane: of the faces the query names (see
+    /// [`Builder::face_names`]) the first, if a sketch lies on each of them in the same frame.
+    ///
+    /// Decision: Onshape names a face it merged from coplanar pieces, e.g. the side of an extrude along several
+    /// lines in a row, or a cap that lies in the plane of a face of the part it was added to, by all the entities of
+    /// its pieces. The kernel keeps the pieces apart. Each of them places a sketch alike where the kernel gives each
+    /// the same frame, which decides the plane; the first is taken. Rejected: requiring one face, which leaves these
+    /// sketches unplaced although their plane is determined.
+    ///
+    /// # Errors
+    /// Those of [`Builder::face_names`]; [`TranslationError::Query`] if the faces give different frames.
     fn face(&self, query: &Expr) -> Result<Reference, TranslationError> {
         let state = self.state();
-        let name = self.face_name(query)?;
-        reference(state, name)
+        let names = self.face_names(query)?;
+        let references = names
+            .into_iter()
+            .map(|n| reference(state, n))
+            .collect::<Result<Vec<Reference>, TranslationError>>()?;
+        let frame = |r: &Reference| {
+            // A sketch that is never inserted, to ask the kernel for the frame on the face.
+            let probe = Sketch::new(
+                Name::numbered(None, Token::Sketch, FIRST_NUMBER),
+                BasePlane::Top.frame(false),
+            );
+            SketchFeature::new(probe.name().clone(), SketchPlacement::OnFace(r.clone()), false, probe)
+                .frame(state)
+                .ok()
+        };
+        let first = frame(&references[0]);
+        let alike = first.as_ref().is_some_and(|f| {
+            references[1..].iter().all(|r| {
+                frame(r).is_some_and(|g| {
+                    f.origin().dist(g.origin()) <= LINEAR_RESOLUTION
+                        && f.x().dist(g.x()) <= ANGULAR_RESOLUTION
+                        && f.z().dist(g.z()) <= ANGULAR_RESOLUTION
+                })
+            })
+        });
+        if references.len() > 1 && !alike {
+            return Err(query_error("a single plane named so", query));
+        }
+        Ok(references
+            .into_iter()
+            .next()
+            .expect("face_names names at least one face"))
     }
 
-    /// The name of a face in the current state that a query of a face names, for a sketch plane: any piece of it
-    /// lies in the same plane.
-    fn face_name(&self, query: &Expr) -> Result<Name, TranslationError> {
+    /// The names of the faces in the current state that a query of a face names, at least one, sorted, for a sketch
+    /// plane: any piece of a face lies in its plane.
+    ///
+    /// - `COPY`, `MERGE`, `SPLIT` of a boolean: the faces the first face it derives from names.
+    /// - `SWEPT_FACE` of an extrude from entities: the faces `Side` of the extrude from them.
+    /// - `CAP_FACE` of an extrude from entities, `isStart`: the faces `Start` or `End` whose regions most of the
+    ///   entities bound.
+    ///
+    /// A face a boolean merged is named by each of its parts. An entity the sketch does not have (any more) names
+    /// nothing, as Onshape evaluates a query of it: the other entities of the set decide.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a query of another operation or kind; [`TranslationError::Query`] if no
+    /// face matches or the query is malformed.
+    fn face_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("a face query", query));
         };
@@ -963,17 +1258,28 @@ impl Builder {
                 Expr::List(list) => list.first().ok_or_else(|| query_error("a derived face", query))?,
                 one => one,
             };
-            return self.face_name(first);
+            return self.face_names(first);
         }
-        let hits = self.faces_matching(&[self.extrude_face(query)?]);
-        let mut stems: Vec<Name> = hits.iter().map(Name::stem).collect();
-        stems.sort();
-        stems.dedup();
-        match (hits.first(), stems.len()) {
-            (Some(first), 1) => Ok(first.clone()),
-            (None, _) => Err(query_error("a face named so", query)),
-            _ => Err(query_error("a single face named so", query)),
+        let criterion = self.extrude_face(query)?;
+        let scored: Vec<(usize, Name)> = self
+            .state()
+            .world()
+            .faces()
+            .iter()
+            .map(|(_, face)| (criterion.score(face.name()), face.name().clone()))
+            .filter(|(score, _)| *score > 0)
+            .collect();
+        let best = scored.iter().map(|(score, _)| *score).max();
+        let mut names: Vec<Name> = scored
+            .into_iter()
+            .filter(|(score, _)| Some(*score) == best)
+            .map(|(_, name)| name)
+            .collect();
+        names.sort();
+        if names.is_empty() {
+            return Err(query_error("a face named so", query));
         }
+        Ok(names)
     }
 
     /// The criterion of the faces an extrude face query names: `SWEPT_FACE` the face `Side` from its entity, `CAP_FACE`
@@ -1018,7 +1324,11 @@ impl Builder {
             .collect())
     }
 
-    /// The entities of the sketch an `OSD([sQuery(…), …])` names.
+    /// The entities of the sketches an `OSD([sQuery(…), …])` names that the sketches have.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for malformed data or if it names no entity a sketch has;
+    /// [`TranslationError::Unsupported`] for another disambiguation.
     fn disambiguation_entities(&self, data: Option<&Expr>, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
             return Err(query_error("the entities of a face", query));
@@ -1036,15 +1346,56 @@ impl Builder {
             }
             for s in set {
                 let (sketch, entity) = sketch_entity(s).ok_or_else(|| query_error("an entity of a sketch", query))?;
-                let name = self
-                    .sketches
-                    .get(sketch)
-                    .and_then(|e| e.get(entity))
-                    .ok_or_else(|| TranslationError::Query(format!("no entity {entity} in {sketch}")))?;
-                names.push(name.clone());
+                names.extend(self.sketches.get(sketch).and_then(|e| e.get(entity)).cloned());
             }
         }
+        if names.is_empty() {
+            return Err(query_error("an entity a sketch has", query));
+        }
         Ok(names)
+    }
+}
+
+/// A piece of an entity that an imprint face query names as a boundary of its region.
+struct ImprintEdge {
+    /// The entity.
+    entity: Name,
+    /// The side of the entity, seen in its direction, on which the region lies.
+    side: RegionSide,
+    /// The vertices that tell the piece from the other pieces of the entity.
+    vertices: Vec<ImprintVertex>,
+}
+
+/// A vertex of an imprint edge.
+struct ImprintVertex {
+    /// Where the vertex may lie, in the coordinates of the sketch: the intersection the query names, or each of
+    /// several where it names none of them.
+    points: Vec<Vec3>,
+    /// The vertex is the end of the piece in the direction of the entity, not its start.
+    at_end: bool,
+}
+
+impl ImprintEdge {
+    /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
+    /// at the ends of the piece.
+    fn bounds(&self, region: &Region) -> bool {
+        region.loops.iter().any(|l| {
+            l.segments.iter().enumerate().any(|(i, s)| {
+                // The region lies to the left of its loops: on the left of the entity where the loop runs along it.
+                if s.entity != self.entity || s.reversed != (self.side == RegionSide::Right) {
+                    return false;
+                }
+                self.vertices.iter().all(|v| {
+                    let Some(&first) = l.corners.get(i) else {
+                        return false;
+                    };
+                    let second = l.corners[(i + 1) % l.corners.len()];
+                    let (start, end) = if s.reversed { (second, first) } else { (first, second) };
+                    let corner = if v.at_end { end } else { start };
+                    v.points.iter().any(|p| p.dist(corner) <= LINEAR_RESOLUTION)
+                })
+            })
+        })
     }
 }
 
@@ -1053,7 +1404,9 @@ impl Builder {
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
     creators: Vec<Name>,
+    /// The roles of the face.
     roles: &'static [Token],
+    /// The entities that name the face, not empty (`Builder::disambiguation_entities`).
     entities: Vec<Name>,
 }
 
@@ -1094,25 +1447,35 @@ impl EdgeCriterion {
 impl FaceCriterion {
     /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.
     fn matches(&self, name: &Name) -> bool {
+        self.score(name) == self.entities.len()
+    }
+
+    /// How many of the entities name the face named `name`: of its stem, or for a merged face of the part with the
+    /// most, if it was created by one of the creators in one of the roles; 0 otherwise.
+    fn score(&self, name: &Name) -> usize {
         let stem = name.stem();
         let parts = match stem.body() {
             NameBody::Merged { parts } => parts.iter().map(Name::stem).collect(),
             _ => vec![stem],
         };
-        parts.iter().any(|part| {
-            let NameBody::Created { creator, role, sources } = part.body() else {
-                return false;
-            };
-            if !self.creators.contains(creator) || !self.roles.contains(role) {
-                return false;
-            }
-            let bounded: Vec<Name> = if *role == Token::Side {
-                sources.clone()
-            } else {
-                sources.iter().flat_map(region_entities).collect()
-            };
-            self.entities.iter().all(|e| bounded.contains(e))
-        })
+        parts
+            .iter()
+            .filter_map(|part| {
+                let NameBody::Created { creator, role, sources } = part.body() else {
+                    return None;
+                };
+                if !self.creators.contains(creator) || !self.roles.contains(role) {
+                    return None;
+                }
+                let bounded: Vec<Name> = if *role == Token::Side {
+                    sources.clone()
+                } else {
+                    sources.iter().flat_map(region_entities).collect()
+                };
+                Some(self.entities.iter().filter(|e| bounded.contains(e)).count())
+            })
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -1274,50 +1637,101 @@ fn imprinted_entity(edge: &Expr) -> Option<&str> {
     sketch_entity(derived).map(|(_, entity)| entity)
 }
 
-/// The other entities of the sketch at whose intersections with `entity` the imprint edge `edge` ends: the
-/// `INTERSECT` vertices of its disambiguation that derive from two entities of the sketch. Vertices that derive from
-/// geometry of the model give none.
-fn crossing_entities<'e>(edge: &'e Expr, entity: &str) -> Vec<&'e str> {
-    let Expr::Call(_, args) = edge else {
-        return Vec::new();
+/// Per pair of entities whose intersections a query names by their order (`OD(k)`): which of the intersections,
+/// counted along the first entity, is the k-th in Onshape's order. A pair without an entry is in the order along the
+/// first entity.
+type IntersectionOrders = BTreeMap<EntityPair, Vec<usize>>;
+
+/// A pair of entities of a sketch by their ids in the program: the sketch, the first and the second entity.
+type EntityPair = (String, String, String);
+
+/// The orders of intersections other than along the first entity: every permutation of the intersections of every
+/// pair in `ordered` (with their number), combined over the pairs.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] if there are more than [`MAX_INTERSECTION_ORDERS`] combinations.
+fn intersection_orders(ordered: &BTreeMap<EntityPair, usize>) -> Result<Vec<IntersectionOrders>, TranslationError> {
+    let mut count: usize = 1;
+    for &n in ordered.values() {
+        count = (1..=n).try_fold(count, usize::checked_mul).unwrap_or(usize::MAX);
+        if count > MAX_INTERSECTION_ORDERS {
+            return Err(unsupported("an imprint edge named by the order of many intersections"));
+        }
+    }
+    let mut all = vec![IntersectionOrders::new()];
+    for (pair, &n) in ordered {
+        let mut next = Vec::with_capacity(all.len());
+        for orders in &all {
+            for permutation in permutations(n) {
+                let mut more = orders.clone();
+                more.insert(pair.clone(), permutation);
+                next.push(more);
+            }
+        }
+        all = next;
+    }
+    let identity = |o: &IntersectionOrders| o.values().all(|p| p.iter().enumerate().all(|(i, &j)| i == j));
+    Ok(all.into_iter().filter(|o| !identity(o)).collect())
+}
+
+/// Every permutation of 0..n, the identity first.
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    let mut all = Vec::new();
+    for shorter in permutations(n - 1) {
+        for at in (0..n).rev() {
+            let mut p = shorter.clone();
+            p.insert(at, n - 1);
+            all.push(p);
+        }
+    }
+    all
+}
+
+/// The pairs of a topology disambiguation in the data of a query, `{"disambiguationData": [TD([[q, sense], …]), …]}`:
+/// each adjacent object with its sense. None if the data has no such list or one of its pairs is malformed.
+fn topology(data: Option<&Expr>) -> Option<Vec<(&Expr, f64)>> {
+    let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+        return None;
     };
-    let Some(Expr::List(items)) = args.get(3).and_then(|d| d.get("disambiguationData")) else {
-        return Vec::new();
-    };
-    let mut others = Vec::new();
+    let mut pairs = Vec::new();
     for item in items {
         let Expr::Call(td, td_args) = item else {
-            continue;
-        };
-        let [Expr::List(pairs)] = td_args.as_slice() else {
-            continue;
+            return None;
         };
         if td != "TD" {
             continue;
         }
-        for pair in pairs {
+        let [Expr::List(list)] = td_args.as_slice() else {
+            return None;
+        };
+        for pair in list {
             let Expr::List(pair) = pair else {
-                continue;
+                return None;
             };
-            let Some(Expr::Call(f, vertex)) = pair.first() else {
-                continue;
+            let [object, sense] = pair.as_slice() else {
+                return None;
             };
-            if f != "makeQuery" || kind_of(vertex) != Some("INTERSECT") {
-                continue;
-            }
-            let Some(Expr::List(sources)) = vertex.get(3).and_then(|d| d.get("derivedFrom")) else {
-                continue;
-            };
-            others.extend(
-                sources
-                    .iter()
-                    .filter_map(sketch_entity)
-                    .map(|(_, e)| e)
-                    .filter(|&e| e != entity),
-            );
+            pairs.push((object, sense.number()?));
         }
     }
-    others
+    Some(pairs)
+}
+
+/// The order of an order disambiguation in the data of a query, `{"disambiguationData": [OD(k)]}`; None without one.
+fn order(data: Option<&Expr>) -> Option<usize> {
+    let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+        return None;
+    };
+    items.iter().find_map(|item| match item {
+        Expr::Call(od, args) if od == "OD" => match args.as_slice() {
+            [k] => k.number().map(|k| k as usize),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// The entities that bound a region, from the evidence of its name.
@@ -1407,11 +1821,37 @@ mod tests {
 
     /// The imprint face of the sketch `F0` bounded by the entity `entity` on the side of `sense`.
     fn imprint(entity: &str, sense: f64) -> String {
+        format!("qUnion([{}])", imprint_face(entity, sense, ""))
+    }
+
+    /// The imprint face query of the sketch `F0` bounded by the entity `entity` on the side of `sense`, its edge
+    /// told by the vertices `vertices` (see [`vertex`]).
+    fn imprint_face(entity: &str, sense: f64, vertices: &str) -> String {
+        let told = if vertices.is_empty() {
+            String::new()
+        } else {
+            format!("\"disambiguationData\" : [TD([{vertices}])], ")
+        };
         format!(
-            "qUnion([makeQuery(id + \"F0.imprint\", \"IMPRINT\", FACE, {{\"disambiguationData\" : [TD([[makeQuery(id + \
-             \"F0.imprint\", \"IMPRINT\", EDGE, {{\"derivedFrom\" : sQuery(id + \"F0.wireOp\", EDGE, \"{entity}\")}}), \
-             {sense:?}]])]}})])"
+            "makeQuery(id + \"F0.imprint\", \"IMPRINT\", FACE, {{\"disambiguationData\" : [TD([[makeQuery(id + \
+             \"F0.imprint\", \"IMPRINT\", EDGE, {{{told}\"derivedFrom\" : sQuery(id + \"F0.wireOp\", EDGE, \
+             \"{entity}\")}}), {sense:?}]])]}})"
         )
+    }
+
+    /// A vertex of an imprint edge with its sense: the intersection of the entities `a` and `b` of the sketch `F0`,
+    /// the `order`-th if given.
+    fn vertex(a: &str, b: &str, order: Option<usize>, sense: f64) -> String {
+        let order = order.map_or(String::new(), |k| format!("\"disambiguationData\" : [OD({k:?}.0)], "));
+        format!(
+            "[makeQuery(id + \"F0.imprint\", \"INTERSECT\", VERTEX, {{{order}\"derivedFrom\" : [sQuery(id + \
+             \"F0.wireOp\", EDGE, \"{a}\"), sQuery(id + \"F0.wireOp\", EDGE, \"{b}\")]}}), {sense:?}]"
+        )
+    }
+
+    /// The union of queries.
+    fn union(queries: &[String]) -> String {
+        format!("qUnion([{}])", queries.join(", "))
     }
 
     fn translate(statements: &str) -> Result<Translation, TranslationError> {
@@ -1652,7 +2092,8 @@ mod tests {
         ))
         .expect("ok");
         assert_volumes(&inside, &[400.0]);
-        // Right of E0, which runs along x, lies no region of the sketch.
+        // Right of E0, which runs along x, lies no region of the sketch: the query names nothing, and the extrude
+        // has no region.
         let outside = translate(&format!(
             "{}\n{}",
             rectangle(""),
@@ -1663,15 +2104,165 @@ mod tests {
             "{:?}",
             outside.err()
         );
-        // An entity that bounds no region bounds one Onshape closes with the face of the sketch.
+        // An entity on a base plane that bounds no region lies inside a region Onshape's face has as an edge.
         let open = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(30, 0) * mm, \"end\": v(40, 0) * mm});");
-        let closed_by_face = translate(&format!("{open}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        let dangling = translate(&format!("{open}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
         assert_eq!(
-            closed_by_face.err(),
+            dangling.err(),
             Some(TranslationError::Unsupported(
-                "a region closed by the face of the sketch".to_string()
+                "an imprint edge that bounds no region".to_string()
             ))
         );
+    }
+
+    /// The rectangle 20 × 10 divided by the line `E4` at x = 5 into a left part of 50 and a right one of 150.
+    fn divided() -> String {
+        rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(5, 0) * mm, \"end\": v(5, 10) * mm});")
+    }
+
+    #[test]
+    fn a_vertex_of_an_imprint_edge_tells_the_piece_of_the_entity_by_its_end() {
+        // E0 runs along x: the piece ending at E4 is the left one, the piece starting there the right one.
+        let at_end = imprint_face("E0", 1.0, &vertex("E0", "E4", None, 1.0));
+        let left = translate(&format!("{}\n{}", divided(), extrude("F1", &union(&[at_end]), 2.0))).expect("ok");
+        assert_volumes(&left, &[100.0]);
+        let at_start = imprint_face("E0", 1.0, &vertex("E0", "E4", None, -1.0));
+        let right = translate(&format!("{}\n{}", divided(), extrude("F1", &union(&[at_start]), 2.0))).expect("ok");
+        assert_volumes(&right, &[300.0]);
+        // Without a vertex, E0 bounds both parts: Onshape's faces are not the regions.
+        let both = translate(&format!("{}\n{}", divided(), extrude("F1", &imprint("E0", 1.0), 2.0)));
+        assert_eq!(
+            both.err(),
+            Some(TranslationError::Unsupported(
+                "an imprint face that names several regions".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn an_imprint_query_of_what_the_sketch_does_not_have_names_nothing() {
+        let left = imprint_face("E0", 1.0, &vertex("E0", "E4", None, 1.0));
+        // No region right of E0; no entity E9; no intersection of E0 with the line E5 above it; no sketch F7 yet.
+        let apart = "skLineSegment(sketch, \"E5\", {\"start\": v(0, 20) * mm, \"end\": v(20, 20) * mm});";
+        let sketch = divided().replace("skSolve(sketch);", &format!("{apart}\nskSolve(sketch);"));
+        for stale in [
+            imprint_face("E0", -1.0, ""),
+            imprint_face("E9", 1.0, ""),
+            imprint_face("E0", 1.0, &vertex("E0", "E5", Some(0), 1.0)),
+            "qSketchRegion(id + \"F7\", false)".to_string(),
+        ] {
+            let program = format!(
+                "{sketch}\n{}",
+                extrude("F1", &union(&[left.clone(), stale.clone()]), 2.0)
+            );
+            let translation = translate(&program).unwrap_or_else(|e| panic!("{stale}: {e:?}"));
+            assert_volumes(&translation, &[100.0]);
+        }
+    }
+
+    #[test]
+    fn an_imprint_edge_named_by_the_order_of_intersections_resolves_only_where_the_order_does_not_matter() {
+        // A circle inside the rectangle, cut by the chord E5 at y = 6 into a small cap above and the rest below.
+        let chord = rectangle(
+            "skCircle(sketch, \"E4\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(4, 6) * mm, \"end\": v(16, 6) * mm});",
+        );
+        let piece = |k: usize| imprint_face("E4", 1.0, &vertex("E4", "E5", Some(k), 1.0));
+        let one = translate(&format!("{chord}\n{}", extrude("F1", &union(&[piece(0)]), 1.0)));
+        assert_eq!(
+            one.err(),
+            Some(TranslationError::Unsupported(
+                "an imprint edge named by the order of intersections".to_string()
+            ))
+        );
+        // Both pieces: the whole disc under either order.
+        let both = translate(&format!(
+            "{chord}\n{}",
+            extrude("F1", &union(&[piece(0), piece(1)]), 1.0)
+        ))
+        .expect("ok");
+        assert_volumes(&both, &[std::f64::consts::PI * 4.0]);
+    }
+
+    #[test]
+    fn an_imprint_edge_of_entities_lying_on_each_other_is_unsupported() {
+        // E4 lies on the first half of E0; the region names E0 for that piece.
+        let on = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});");
+        let translation = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        assert_eq!(
+            translation.err(),
+            Some(TranslationError::Unsupported(
+                "an imprint edge of entities lying on each other".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_intersection_orders_are_every_other_permutation_up_to_the_limit() {
+        let pair = |a: &str| ("F0".to_string(), a.to_string(), "E9".to_string());
+        assert!(intersection_orders(&BTreeMap::new()).expect("none").is_empty());
+        let two = intersection_orders(&BTreeMap::from([(pair("E1"), 2)])).expect("one");
+        assert_eq!(two, vec![BTreeMap::from([(pair("E1"), vec![1, 0])])]);
+        let six = intersection_orders(&BTreeMap::from([(pair("E1"), 2), (pair("E2"), 3)])).expect("eleven");
+        assert_eq!(six.len(), 2 * 6 - 1);
+        assert_eq!(permutations(3).len(), 6);
+        assert_eq!(permutations(3)[0], vec![0, 1, 2]);
+        let many = BTreeMap::from([(pair("E1"), 5)]);
+        assert!(matches!(
+            intersection_orders(&many),
+            Err(TranslationError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn a_sketch_on_a_side_merged_from_entities_in_a_row_lies_in_its_plane() {
+        // The bottom of the rectangle in two lines in a row; Onshape names its one side face by both.
+        let split = rectangle("").replace(
+            "skLineSegment(sketch, \"E0\", {\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm});",
+            "skLineSegment(sketch, \"E0\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(10, 0) * mm, \"end\": v(20, 0) * mm});",
+        );
+        let program = format!(
+            "{split}\n{}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", EDGE, \
+             \"E0\"), sQuery(id + \"F0.wireOp\", EDGE, \"E5\")])]}})])}});\n\
+             skCircle(sketch, \"E0\", {{\"center\": v(2, 2) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);",
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(translation.result.is_ok());
+        let state = translation.part.current();
+        let feature = translation.part.features()[2].name().clone();
+        let frame = state.sketch(&feature).expect("the sketch").sketch.frame();
+        assert!(frame.z().dist(-Vec3::Y) < 1e-12, "{:?}", frame.z());
+    }
+
+    #[test]
+    fn an_added_tool_unites_only_with_the_bodies_it_touches() {
+        // The box 20 × 10 × 5 and beside it, touching it, the box of the rectangle moved by 20 along x as a body of
+        // its own; a disc added inside the first joins it, the second stays apart.
+        let beside = rectangle("")
+            .replace("F0", "F2")
+            .replace("v(20, ", "v(40, ")
+            .replace("v(0, ", "v(20, ");
+        let disc = "var sketch = newSketch(context, id + \"F4\", \
+                    {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+                    skCircle(sketch, \"E9\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
+        let program = format!(
+            "{}\n{}\n{beside}\n{}\n{disc}\nextrude(context, id + \"F5\", {{\"entities\" : qUnion([qSketchRegion(id + \
+             \"F4\", false)]), \"depth\" : 8 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0),
+            extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        let disc = std::f64::consts::PI * 4.0 * 3.0;
+        assert_volumes(&translation, &[1000.0, 1000.0 + disc]);
     }
 
     #[test]
@@ -1782,10 +2373,11 @@ mod tests {
             translate(&unsolved).err(),
             Some(TranslationError::Syntax("a sketch without skSolve".to_string()))
         );
+        // A sketch that does not exist has no regions, and an extrude without regions fails.
         let no_sketch = extrude("F1", "qUnion([qSketchRegion(id + \"F9\", false)])", 5.0);
         assert_eq!(
             translate(&no_sketch).err(),
-            Some(TranslationError::Query("no feature F9".to_string()))
+            Some(TranslationError::Query("a region: qUnion".to_string()))
         );
     }
 
