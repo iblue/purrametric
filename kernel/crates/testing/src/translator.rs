@@ -48,17 +48,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
     FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, atan2, bridges, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2, bridges,
+    sin_cos,
+};
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
     SketchEdit, SketchObject, SketchRef,
 };
+use pm_topology::BodyRef;
 
 use crate::featurescript::{Call, Expr, read_program};
 
@@ -634,18 +639,29 @@ impl Builder<'_> {
     }
 
     /// The bodies of `all` that the tools of an extrude `Add` named `name` of `regions` touch, as Onshape adds them:
-    /// a part the tools do not touch stays as it is, also where it touches another part that they touch. Each body
-    /// is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with `NoContact` for all
-    /// regions exactly if no tool touches the body. A preview that fails otherwise keeps the body in the scope, so
-    /// that the extrude itself reports the failure.
+    /// a part the tools do not touch stays as it is, also where it touches another part that they touch.
+    ///
+    /// First the tools alone, from a preview of the extrude without a boolean: a body whose box misses the boxes of
+    /// all tools (each grown by the largest tolerance) touches none of them. If at most one body is left, it is the
+    /// scope: a tool that does not touch it after all stays a body of its own through [`Builder::separate`]. Otherwise
+    /// each of the bodies left is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with
+    /// `NoContact` for all regions exactly if no tool touches the body. A preview that fails otherwise keeps the body
+    /// in the scope, so that the extrude itself reports the failure.
     ///
     /// Decision: the kernel's `Add` unites every body of its scope with the tools and so with each other, by its
     /// documented rule; Onshape's (`booleanBodies` with the tools grouped with the parts they touch) leaves parts
-    /// that only touch each other apart. The translation narrows the scope to what Onshape unites. Rejected: the
-    /// boxes of the bodies, which overlap for bodies that do not touch.
+    /// that only touch each other apart. The translation narrows the scope to what Onshape unites. Whether a tool
+    /// touches a body is the boolean's decision, within the tolerances of both; the boxes only spare the booleans
+    /// of the bodies far from the tools. Measured on the library: the 15 parts traced to the scope of `Add` build as
+    /// with a preview per body, with 12 previews with a boolean instead of 72, and of 500 parts none changes, with
+    /// 35 such previews instead of 69. Rejected: the boxes alone, which overlap for bodies that do not touch; one
+    /// preview with every body, whose union also joins the bodies that only touch each other; and a contact test of
+    /// its own, which would repeat the first phases of the boolean (its candidates, events and cut curves) in the
+    /// translator, a second implementation of what the boolean decides.
     ///
     /// # Cost
-    /// For one body none; otherwise one preview of the extrude per body.
+    /// For one body none; otherwise a preview of the extrude without a boolean, the box of every body, and a preview
+    /// with a boolean per body whose box meets that of a tool, if there are two or more.
     fn touched(
         &mut self,
         name: &Name,
@@ -657,22 +673,49 @@ impl Builder<'_> {
         if all.len() < 2 {
             return all;
         }
-        let trial = |scope: Vec<Reference>| {
+        let trial = |operation: ToolOperation| {
             Feature::Extrude(ExtrudeFeature::new(
                 name.clone(),
                 regions.to_vec(),
                 extent.clone(),
                 flip,
-                ToolOperation::Add(scope),
+                operation,
             ))
         };
-        let at = self.part.insert(trial(Vec::new()));
+        let at = self.part.insert(trial(ToolOperation::NewBody));
+        let reach = |body: BodyRef<'_>| body.bounding_box(&Transform::IDENTITY).expanded(MAX_LOCAL_TOL);
+        let tools: Vec<Box3> = match self.part.preview(at) {
+            Ok(state) => state
+                .bodies()
+                .iter()
+                .map(|&b| state.world().body(b))
+                .filter(|b| !all.contains(b.name()))
+                .map(reach)
+                .collect(),
+            Err(_) => {
+                // The extrude fails without a boolean: it reports its failure itself.
+                self.part.remove(at);
+                return all;
+            }
+        };
+        let state = self.state();
+        let near: Vec<Name> = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .filter(|&b| all.contains(b.name()) && tools.iter().any(|t| t.intersects(&reach(b))))
+            .map(|b| b.name().clone())
+            .collect();
+        if near.len() < 2 {
+            self.part.remove(at);
+            return near;
+        }
         let mut touched = Vec::new();
-        for body in all {
+        for body in near {
             let Ok(scope) = reference(self.state(), body.clone()) else {
                 continue;
             };
-            self.part.replace(at, trial(vec![scope]));
+            self.part.replace(at, trial(ToolOperation::Add(vec![scope])));
             let apart = match self.part.preview(at) {
                 Err(FeatureFailure {
                     error: FeatureError::Parameter(ParameterError::NoContact(apart)),
@@ -1896,6 +1939,7 @@ mod tests {
 
     use super::*;
     use crate::runner::figures;
+    use pm_numerics::{acos, sqrt};
 
     /// A sink for programs that cause no bug.
     struct NoBugs;
@@ -2380,8 +2424,8 @@ mod tests {
                 "var sketch = newSketch(context, id + \"F0\", \
                  {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
                  skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
-                 skArc(sketch, \"E1\", {{\"start\": v({from}) * mm, \"mid\": v(10, 10) * mm, \"end\": v({to}) * mm}});\n\
-                 skSolve(sketch);\n{}",
+                 skArc(sketch, \"E1\", {{\"start\": v({from}) * mm, \"mid\": v(10, 10) * mm, \"end\": v({to}) * \
+                 mm}});\nskSolve(sketch);\n{}",
                 extrude("F1", &imprint("E1", 1.0), 1.0)
             );
             let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
@@ -2432,29 +2476,41 @@ mod tests {
     #[test]
     fn an_added_tool_unites_only_with_the_bodies_it_touches() {
         // The box 20 × 10 × 5 and beside it, touching it, the box of the rectangle moved by 20 along x as a body of
-        // its own; a disc added inside the first joins it, the second stays apart.
+        // its own; a disc added that overlaps the first joins it, the second stays apart. The disc of radius 2 inside
+        // the first lies far from the box of the second; the disc of radius 3 about (17.5, 12.5) reaches into the
+        // box of the second, beyond its corner (20, 10) at the distance √12.5 > 3, and into the first below y = 10
+        // by the circular segment of the chord 2.5 from the centre.
         let beside = rectangle("")
             .replace("F0", "F2")
             .replace("v(20, ", "v(40, ")
             .replace("v(0, ", "v(20, ");
-        let disc = "var sketch = newSketch(context, id + \"F4\", \
-                    {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
-                    skCircle(sketch, \"E9\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
-        let program = format!(
-            "{}\n{}\n{beside}\n{}\n{disc}\nextrude(context, id + \"F5\", {{\"entities\" : qUnion([qSketchRegion(id + \
-             \"F4\", false)]), \"depth\" : 8 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
-            rectangle(""),
-            extrude("F1", ALL_REGIONS, 5.0),
-            extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
-        );
-        let translation = translate(&program).expect("ok");
-        assert!(
-            translation.result.is_ok(),
-            "{:?}",
-            translation.result.err().map(|f| f.error)
-        );
-        let disc = std::f64::consts::PI * 4.0 * 3.0;
-        assert_volumes(&translation, &[1000.0, 1000.0 + disc]);
+        let segment = 9.0 * acos(2.5 / 3.0) - 2.5 * sqrt(9.0 - 6.25);
+        let pi = std::f64::consts::PI;
+        for (center, radius, joined) in [
+            ("10, 5", 2.0, 1000.0 + pi * 4.0 * 8.0 - pi * 4.0 * 5.0),
+            ("17.5, 12.5", 3.0, 1000.0 + pi * 9.0 * 8.0 - segment * 5.0),
+        ] {
+            let disc = format!(
+                "var sketch = newSketch(context, id + \"F4\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+                 skCircle(sketch, \"E9\", {{\"center\": v({center}) * mm, \"radius\": {radius:?} * mm}});\n\
+                 skSolve(sketch);"
+            );
+            let program = format!(
+                "{}\n{}\n{beside}\n{}\n{disc}\nextrude(context, id + \"F5\", {{\"entities\" : qUnion([qSketchRegion(id \
+                 + \"F4\", false)]), \"depth\" : 8 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+                rectangle(""),
+                extrude("F1", ALL_REGIONS, 5.0),
+                extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
+            );
+            let translation = translate(&program).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[1000.0, joined]);
+        }
     }
 
     #[test]
