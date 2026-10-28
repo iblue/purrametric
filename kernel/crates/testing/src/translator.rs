@@ -23,12 +23,11 @@
 //!   from both, the edges of a boolean faces of two extrudes). `COPY`, `MERGE`, `SPLIT` of a boolean: the edges it
 //!   derives from; `INTERSECT`: the edges between the faces it derives from.
 //!
-//! Decisions for the frame of a sketch: the kernel's rule for the frame of a sketch on a face is taken as Onshape's,
-//! and the coordinates of the program are used as they are. Measured on the frames the library stores with its
-//! sketches, the rules agree for 99.8 % of the sketches; the others lie on tilted planes, whose parts the comparison
-//! with the reference shows as wrong. Rejected: reading the stored frames, because the library stores them by the
-//! original names of the features, which the programs no longer carry, and matching sketches by coordinates is
-//! ambiguous for 8 % of them.
+//! Decisions for the frame of a sketch: the coordinates of the program are those of Onshape's frame, which the
+//! translation turns into the kernel's frame on the same plane ([`onshape_turn`]). Both frames have the projection
+//! of the world origin as their origin and the normal of the face; they differ in the x axis on tilted planes.
+//! Rejected: reading the stored frames, because the library stores them by the original names of the features, which
+//! the programs no longer carry, and matching sketches by coordinates is ambiguous for 8 % of them.
 //!
 //! A query of an object the program does not have (yet) names nothing, as Onshape evaluates it at its feature: an
 //! entity no sketch has, a sketch the program creates later, an intersection of entities that do not meet, a face of
@@ -36,29 +35,35 @@
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a region Onshape closes with the edges of the
-//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a piece of
-//! entities lying on each other, a face several regions match. A query that does not resolve otherwise makes the
-//! translation fail.
+//! face a sketch lies on, a face Onshape names by the order of intersections where that order decides, a face several
+//! regions match. A piece of entities lying on each other is named by the entity the kernel's region names it by; a
+//! query of another of them names nothing. A query that does not resolve otherwise makes the translation fail.
 //!
 //! Where Onshape's extrude does more than the kernel's, the translation builds what Onshape builds from features of
 //! the kernel, instead of the kernel taking over Onshape's rules: the regions of several sketches are extruded one
 //! sketch after the other, a tool that adds to no part becomes a body of its own, and an extrude that removes nothing
 //! is suppressed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
     FilletFeature, FilletSet, ParameterError, Part, SketchEntry, SketchFeature, SketchPlacement, State, ToolOperation,
 };
+use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
-use pm_sketch::{
-    ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSegment,
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan2, bridges,
+    sin_cos,
 };
+use pm_sketch::{
+    ArcEntity, CircleEntity, EllipseEntity, Entity, EntityGeometry, EntityId, LineEntity, PointEntity, Region, Sketch,
+    SketchEdit, SketchObject, SketchRef,
+};
+use pm_topology::BodyRef;
 
 use crate::featurescript::{Call, Expr, read_program};
 
@@ -149,6 +154,8 @@ struct OpenSketch {
     id: String,
     /// Where it lies.
     placement: SketchPlacement,
+    /// From the coordinates of the program to those of the kernel's frame.
+    turn: PlaneTurn,
     /// The edits that create its points and entities.
     edits: Vec<SketchEdit>,
     /// Per point of the program (by its bits) the edit that creates it, so that entities that meet share a point.
@@ -206,13 +213,22 @@ impl Builder<'_> {
             .and_then(|m| m.get("sketchPlane"))
             .and_then(single)
             .ok_or_else(|| syntax("the plane of a sketch"))?;
-        let placement = match base_plane(plane) {
-            Some(base) => SketchPlacement::Base(base),
-            None => SketchPlacement::OnFace(self.face(plane)?),
+        let (placement, turn) = match base_plane(plane) {
+            Some(base) => (SketchPlacement::Base(base), PlaneTurn::NONE),
+            None => {
+                let face = self.face(plane)?;
+                // A face without a frame is no plane: the sketch fails as it regenerates.
+                let turn = match self.face_frame(&face) {
+                    Some(frame) => onshape_turn(&frame),
+                    None => PlaneTurn::NONE,
+                };
+                (SketchPlacement::OnFace(face), turn)
+            }
         };
         self.open = Some(OpenSketch {
             id: id.to_string(),
             placement,
+            turn,
             edits: Vec::new(),
             points: BTreeMap::new(),
             entities: Vec::new(),
@@ -253,12 +269,12 @@ impl Builder<'_> {
             }),
             "skArc" => {
                 let (start, through, end) = (point("start")?, point("mid")?, point("end")?);
-                let (center, mid) = arc(start, through, end).ok_or_else(|| unsupported("a degenerate arc"))?;
+                let arc = arc(start, through, end).ok_or_else(|| unsupported("a degenerate arc"))?;
                 EntityGeometry::Arc(ArcEntity {
-                    center: sketch.point(center),
-                    start: sketch.point(start),
-                    mid: sketch.mid_point(mid),
-                    end: sketch.point(end),
+                    center: sketch.point(arc.center),
+                    start: sketch.point(arc.start),
+                    mid: sketch.mid_point(arc.mid),
+                    end: sketch.point(arc.end),
                 })
             }
             "skEllipse" => {
@@ -634,18 +650,29 @@ impl Builder<'_> {
     }
 
     /// The bodies of `all` that the tools of an extrude `Add` named `name` of `regions` touch, as Onshape adds them:
-    /// a part the tools do not touch stays as it is, also where it touches another part that they touch. Each body
-    /// is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with `NoContact` for all
-    /// regions exactly if no tool touches the body. A preview that fails otherwise keeps the body in the scope, so
-    /// that the extrude itself reports the failure.
+    /// a part the tools do not touch stays as it is, also where it touches another part that they touch.
+    ///
+    /// First the tools alone, from a preview of the extrude without a boolean: a body whose box misses the boxes of
+    /// all tools (each grown by the largest tolerance) touches none of them. If at most one body is left, it is the
+    /// scope: a tool that does not touch it after all stays a body of its own through [`Builder::separate`]. Otherwise
+    /// each of the bodies left is tried as the only scope of the extrude in a preview: the kernel's `Add` fails with
+    /// `NoContact` for all regions exactly if no tool touches the body. A preview that fails otherwise keeps the body
+    /// in the scope, so that the extrude itself reports the failure.
     ///
     /// Decision: the kernel's `Add` unites every body of its scope with the tools and so with each other, by its
     /// documented rule; Onshape's (`booleanBodies` with the tools grouped with the parts they touch) leaves parts
-    /// that only touch each other apart. The translation narrows the scope to what Onshape unites. Rejected: the
-    /// boxes of the bodies, which overlap for bodies that do not touch.
+    /// that only touch each other apart. The translation narrows the scope to what Onshape unites. Whether a tool
+    /// touches a body is the boolean's decision, within the tolerances of both; the boxes only spare the booleans
+    /// of the bodies far from the tools. Measured on the library: the 15 parts traced to the scope of `Add` build as
+    /// with a preview per body, with 12 previews with a boolean instead of 72, and of 500 parts none changes, with
+    /// 35 such previews instead of 69. Rejected: the boxes alone, which overlap for bodies that do not touch; one
+    /// preview with every body, whose union also joins the bodies that only touch each other; and a contact test of
+    /// its own, which would repeat the first phases of the boolean (its candidates, events and cut curves) in the
+    /// translator, a second implementation of what the boolean decides.
     ///
     /// # Cost
-    /// For one body none; otherwise one preview of the extrude per body.
+    /// For one body none; otherwise a preview of the extrude without a boolean, the box of every body, and a preview
+    /// with a boolean per body whose box meets that of a tool, if there are two or more.
     fn touched(
         &mut self,
         name: &Name,
@@ -657,22 +684,49 @@ impl Builder<'_> {
         if all.len() < 2 {
             return all;
         }
-        let trial = |scope: Vec<Reference>| {
+        let trial = |operation: ToolOperation| {
             Feature::Extrude(ExtrudeFeature::new(
                 name.clone(),
                 regions.to_vec(),
                 extent.clone(),
                 flip,
-                ToolOperation::Add(scope),
+                operation,
             ))
         };
-        let at = self.part.insert(trial(Vec::new()));
+        let at = self.part.insert(trial(ToolOperation::NewBody));
+        let reach = |body: BodyRef<'_>| body.bounding_box(&Transform::IDENTITY).expanded(MAX_LOCAL_TOL);
+        let tools: Vec<Box3> = match self.part.preview(at) {
+            Ok(state) => state
+                .bodies()
+                .iter()
+                .map(|&b| state.world().body(b))
+                .filter(|b| !all.contains(b.name()))
+                .map(reach)
+                .collect(),
+            Err(_) => {
+                // The extrude fails without a boolean: it reports its failure itself.
+                self.part.remove(at);
+                return all;
+            }
+        };
+        let state = self.state();
+        let near: Vec<Name> = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .filter(|&b| all.contains(b.name()) && tools.iter().any(|t| t.intersects(&reach(b))))
+            .map(|b| b.name().clone())
+            .collect();
+        if near.len() < 2 {
+            self.part.remove(at);
+            return near;
+        }
         let mut touched = Vec::new();
-        for body in all {
+        for body in near {
             let Ok(scope) = reference(self.state(), body.clone()) else {
                 continue;
             };
-            self.part.replace(at, trial(vec![scope]));
+            self.part.replace(at, trial(ToolOperation::Add(vec![scope])));
             let apart = match self.part.preview(at) {
                 Err(FeatureFailure {
                     error: FeatureError::Parameter(ParameterError::NoContact(apart)),
@@ -923,9 +977,6 @@ impl Builder<'_> {
     ///
     /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
     ///   on the side of the query.
-    /// - Entities lie on each other where the region is bounded: the kernel's region names one of them for the
-    ///   piece they share, Onshape derives the edge from one of them, and which one it takes follows, measured on
-    ///   the library, neither the first nor the last entity.
     /// - An entity bounds no region on a base plane: it lies inside a region, which Onshape's face has as an edge
     ///   on both its sides; the kernel's regions leave such bridges out.
     /// - Several regions match: Onshape's faces differ from the regions, e.g. where an entity added after the face
@@ -936,6 +987,15 @@ impl Builder<'_> {
     /// no face, as Onshape evaluates a query that was made for a face the sketch no longer has (e.g. both sides of a
     /// line of which only one bounds a region): it selects nothing. Measured on the library, those parts build
     /// right where they build at all (4 of 5); the extrude still needs a region from its other queries.
+    ///
+    /// Decision for entities lying on each other where the region is bounded: the kernel's region names the piece
+    /// they share by one of them (the entity of the smallest name, see the arrangement of the sketch), and a query
+    /// of another of them names no face, as Onshape derives the edge of the shared piece from one entity only and
+    /// finds no edge derived from the other. Measured on the library: of the 28 parts the classification traced to
+    /// such a query, 27 build right, the other wrong by an extrude elsewhere; of 480 parts that failed or differed
+    /// otherwise, 4 more build right and 1 wrong, where a line lies on two others, one of them a rectangle of no
+    /// height. Rejected: refusing these queries as unsupported, which left all these parts unbuilt; and naming no face
+    /// also for a query of the entity the region keeps, which builds none of the 28 right.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
@@ -951,13 +1011,15 @@ impl Builder<'_> {
         if self.on_face(id) && edges.iter().any(|e| !regions.iter().any(|r| sided(e, r))) {
             return Err(unsupported("a region closed by the face of the sketch"));
         }
+        // An entity on the side of a region whose loops do not run along it lies on another entity there, which
+        // the region names for the shared piece: the query names no face.
         let overlapped = edges.iter().any(|e| {
             regions
                 .iter()
                 .any(|r| sided(e, r) && !r.loops.iter().flat_map(|l| &l.segments).any(|s| s.entity == e.entity))
         });
         if overlapped {
-            return Err(unsupported("an imprint edge of entities lying on each other"));
+            return Ok(None);
         }
         if edges
             .iter()
@@ -969,64 +1031,120 @@ impl Builder<'_> {
     }
 
     /// The regions `qSketchRegion` leaves out with its filter of inner loops: those in a hole of another region, and
-    /// those inside a closed curve (a circle or an ellipse) whose every edge lies between two regions, so that it lies
-    /// inside the area of the sketch, also where lines divide the area inside it.
+    /// those enclosed by closed chains of entities that lie inside the area of the sketch, also where other entities
+    /// divide the area inside them.
+    ///
+    /// A closed chain is a closed curve (a circle, an ellipse) or a cycle of lines and arcs joined at their ends; it
+    /// lies inside the area of the sketch if every edge its entities lie on lies between two regions, an entity lying
+    /// on another counting with the edges it shares ([`Region::entities_on`]). The regions not enclosed by such
+    /// chains are those reached from a region on the outer boundary of the sketch (one with an edge that has no region
+    /// on its other side) across edges on which no chain lies; the others are left out.
     ///
     /// Decision (only the regions in a hole of another region were left out): Onshape leaves out the regions inside
-    /// such a curve whether or not another curve divides them; measured on the library, a circle inside a rectangle
+    /// such a chain whether or not another entity divides them; measured on the library, a circle inside a rectangle
     /// and halved by a line across both, a circle inside a triangle crossed by a line from a corner, and two
     /// concentric circles on the diameter of a rectangle each built without the whole disc, which the regions in a
-    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it. Rejected:
-    /// leaving out every region the union of the others encloses, which would also leave out the lower half of the
-    /// ring between the two concentric circles, which Onshape keeps. Not covered: closed chains of lines and arcs as
-    /// such curves (a frame of two rectangles joined by two short lines, whose inner rectangle Onshape leaves out),
-    /// which need the cycles among the ends of the entities.
+    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it; and a
+    /// frame of two rectangles joined by two short lines, or four strips drawn as rectangles along the sides of a
+    /// rectangle, whose inner rectangle no hole holds. The chains are closed by the ends of the entities, not by their
+    /// intersections: a line through a circle closes no chain with it, and the regions on both its sides inside the
+    /// circle are enclosed by the circle alone. Measured on the library: of the 11 parts whose difference the
+    /// classification traced to chains of lines, 7 build right, and none of the 240 parts with this filter among
+    /// 500 changes. Rejected: leaving out every region the union of the others encloses, which also leaves out the
+    /// lower half of the ring between the two concentric circles, and the pieces between the circle of a gear and the
+    /// bases of its teeth, which Onshape keeps (2 of those 240 parts built wrong); and only closed curves as chains,
+    /// which keeps the inner rectangle of the frame.
     ///
     /// # Errors
     /// [`TranslationError::Query`] if `id` is no sketch.
     ///
     /// # Cost
-    /// O(s²) comparisons for the s segments of the loops of all regions, and the tests of [`Region::lies_in_hole_of`]
+    /// O(s log s) for the s segments of the loops of all regions, per edge the entities on it
+    /// ([`Region::entities_on`]), linear in the entities for the chains, and the tests of [`Region::lies_in_hole_of`]
     /// for every pair of regions; sketches of the library have at most a few hundred segments.
     fn inner_regions(&self, id: &str) -> Result<Vec<Name>, TranslationError> {
-        let regions = self.sketch_regions(id)?;
-        let name = self
-            .features
-            .get(id)
-            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?;
-        let sketch = &self
-            .state()
-            .sketch(name)
-            .ok_or_else(|| TranslationError::Query(format!("{id} is no sketch")))?
-            .sketch;
-        // The closed curves whose every edge, by its range, lies on the loops of two regions. A closed curve of the
-        // sketch runs counterclockwise: the area inside lies on its left.
-        let segments: Vec<&SketchSegment> = regions
-            .iter()
-            .flat_map(|r| r.loops.iter().flat_map(|l| &l.segments))
-            .collect();
-        let inner: Vec<&Name> = sketch
+        let entry = self.sketch_entry(id)?;
+        let (regions, sketch) = (&entry.regions, &entry.sketch);
+        let entity = |name: &Name| match sketch.object(name) {
+            Ok(SketchObject::Entity(id)) => id,
+            _ => panic!(
+                "{} bounds a region of the sketch but is no entity of it",
+                name.to_text()
+            ),
+        };
+        // Per edge of the plane graph of the sketch, by its entity and range, which are the same on both its sides:
+        // the regions it bounds and the entities lying on it.
+        let mut edges: BTreeMap<(EntityId, u64, u64), RegionEdge> = BTreeMap::new();
+        for (i, region) in regions.iter().enumerate() {
+            for s in region.loops.iter().flat_map(|l| &l.segments) {
+                edges
+                    .entry((entity(&s.entity), s.t0.to_bits(), s.t1.to_bits()))
+                    .or_insert_with(|| RegionEdge {
+                        regions: Vec::new(),
+                        on: region.entities_on(s, sketch).iter().map(entity).collect(),
+                    })
+                    .regions
+                    .push(i);
+            }
+        }
+        // The entities on an edge and with every edge they lie on between two regions.
+        let mut between: BTreeMap<EntityId, bool> = BTreeMap::new();
+        for edge in edges.values() {
+            for &e in &edge.on {
+                *between.entry(e).or_insert(true) &= edge.regions.len() == 2;
+            }
+        }
+        // The chains among them: closed curves, and lines and arcs that are no bridge of the graph of their ends. Ends
+        // within the linear resolution of each other are one node: the program's ends of a chain differ in the last
+        // bits where a pattern or a mirror drew it.
+        let inside: Vec<(EntityId, &Entity)> = sketch
             .entities()
-            .filter(|(_, e)| !e.construction)
-            .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Circle(_) | EntityGeometry::Ellipse(_)))
-            .map(|(_, e)| &e.name)
-            .filter(|&c| {
-                let on = |s: &&&SketchSegment| s.entity == *c;
-                segments.iter().filter(on).all(|s| {
-                    let same = |o: &&&SketchSegment| on(o) && o.t0 == s.t0 && o.t1 == s.t1;
-                    segments.iter().filter(same).count() == 2
-                })
+            .filter(|(e, _)| between.get(e) == Some(&true))
+            .collect();
+        let positions: Vec<Vec3> = inside
+            .iter()
+            .filter_map(|(_, e)| e.geometry.ends())
+            .flat_map(|(a, b)| [sketch.point(a).position, sketch.point(b).position])
+            .collect();
+        let mut nodes = DisjointSets::new(positions.len());
+        nodes.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
+        // The ends of the k-th entity with ends are the positions 2k and 2k + 1.
+        let mut with_ends = 0;
+        let mut ends: Vec<Option<(usize, usize)>> = Vec::with_capacity(inside.len());
+        for (_, e) in &inside {
+            ends.push(e.geometry.ends().map(|_| {
+                let at = 2 * with_ends;
+                with_ends += 1;
+                (nodes.find(at), nodes.find(at + 1))
+            }));
+        }
+        let chains: BTreeSet<EntityId> = inside
+            .iter()
+            .zip(bridges(positions.len(), &ends))
+            .filter(|(_, bridge)| !bridge)
+            .map(|(&(e, _), _)| e)
+            .collect();
+        // The regions reached from the outer boundary across the edges on which no chain lies.
+        let mut reached = DisjointSets::new(regions.len());
+        for edge in edges.values() {
+            if let [a, b] = edge.regions[..]
+                && !edge.on.iter().any(|e| chains.contains(e))
+            {
+                reached.union(a, b);
+            }
+        }
+        let outer: BTreeSet<usize> = edges
+            .values()
+            .filter_map(|edge| match edge.regions[..] {
+                [one] => Some(reached.find(one)),
+                _ => None,
             })
             .collect();
         Ok(regions
             .iter()
-            .filter(|r| {
-                regions.iter().any(|other| r.lies_in_hole_of(other))
-                    || r.bounds
-                        .iter()
-                        .any(|b| b.side == RegionSide::Left && inner.contains(&&b.entity))
-            })
-            .map(|r| r.name.clone())
+            .enumerate()
+            .filter(|&(i, r)| !outer.contains(&reached.find(i)) || regions.iter().any(|other| r.lies_in_hole_of(other)))
+            .map(|(_, r)| r.name.clone())
             .collect())
     }
 
@@ -1209,16 +1327,7 @@ impl Builder<'_> {
             .into_iter()
             .map(|n| reference(state, n))
             .collect::<Result<Vec<Reference>, TranslationError>>()?;
-        let frame = |r: &Reference| {
-            // A sketch that is never inserted, to ask the kernel for the frame on the face.
-            let probe = Sketch::new(
-                Name::numbered(None, Token::Sketch, FIRST_NUMBER),
-                BasePlane::Top.frame(false),
-            );
-            SketchFeature::new(probe.name().clone(), SketchPlacement::OnFace(r.clone()), false, probe)
-                .frame(state)
-                .ok()
-        };
+        let frame = |r: &Reference| self.face_frame(r);
         let first = frame(&references[0]);
         let alike = first.as_ref().is_some_and(|f| {
             references[1..].iter().all(|r| {
@@ -1236,6 +1345,27 @@ impl Builder<'_> {
             .into_iter()
             .next()
             .expect("face_names names at least one face"))
+    }
+
+    /// The kernel's frame of a sketch on the face `face` in the current state; empty if the face is no plane or the
+    /// reference does not resolve to one face.
+    ///
+    /// # Cost
+    /// The resolution of the reference and a box of the face.
+    fn face_frame(&self, face: &Reference) -> Option<Frame> {
+        // A sketch that is never inserted, to ask the kernel for the frame on the face.
+        let probe = Sketch::new(
+            Name::numbered(None, Token::Sketch, FIRST_NUMBER),
+            BasePlane::Top.frame(false),
+        );
+        SketchFeature::new(
+            probe.name().clone(),
+            SketchPlacement::OnFace(face.clone()),
+            false,
+            probe,
+        )
+        .frame(self.state())
+        .ok()
     }
 
     /// The names of the faces in the current state that a query of a face names, at least one, sorted, for a sketch
@@ -1371,6 +1501,14 @@ impl Builder<'_> {
     }
 }
 
+/// An edge of the plane graph of a sketch, as the loops of its regions run along it.
+struct RegionEdge {
+    /// The indices of the regions on its sides: one on the outer boundary of the sketch, two inside its area.
+    regions: Vec<usize>,
+    /// The entities lying on it, the one it comes from first ([`Region::entities_on`]).
+    on: Vec<EntityId>,
+}
+
 /// A piece of an entity that an imprint face query names as a boundary of its region.
 struct ImprintEdge {
     /// The entity.
@@ -1503,7 +1641,7 @@ impl OpenSketch {
             None => {
                 let edit = self.edits.len();
                 self.edits.push(SketchEdit::AddPoint {
-                    position: Vec3::new(p.0, p.1, 0.0),
+                    position: self.turn.apply(p),
                 });
                 self.points.insert(key, edit);
                 edit
@@ -1544,16 +1682,107 @@ impl OpenSketch {
     fn mid_point(&mut self, p: (f64, f64)) -> SketchRef {
         let edit = self.edits.len();
         self.edits.push(SketchEdit::AddPoint {
-            position: Vec3::new(p.0, p.1, 0.0),
+            position: self.turn.apply(p),
         });
         SketchRef::Created { edit, index: 0 }
     }
 }
 
-/// The centre of the arc from `start` through `through` to `end`, and the middle of the arc between `start` and
-/// `end` (the kernel's arc has its middle point halfway along it; the program's third point lies anywhere on it).
-/// Empty for three points on a line.
-fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+/// A turn about the normal of a sketch plane, from the coordinates of Onshape's frame to those of the kernel's.
+///
+/// Invariant: cos² + sin² = 1 within the rounding of a unit vector. Established by [`onshape_turn`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlaneTurn {
+    /// The cosine of the angle from the kernel's x axis to Onshape's.
+    cos: f64,
+    /// Its sine, towards the kernel's y axis.
+    sin: f64,
+}
+
+impl PlaneTurn {
+    /// No turn: the frames agree, as on the base planes.
+    const NONE: PlaneTurn = PlaneTurn { cos: 1.0, sin: 0.0 };
+
+    /// The point (u, v) of Onshape's frame in the kernel's frame, on the plane (z = 0).
+    fn apply(self, (u, v): (f64, f64)) -> Vec3 {
+        if self == PlaneTurn::NONE {
+            return Vec3::new(u, v, 0.0);
+        }
+        Vec3::new(self.cos * u - self.sin * v, self.sin * u + self.cos * v, 0.0)
+    }
+}
+
+/// The turn from Onshape's frame of a sketch on a face to the kernel's frame `frame` on the same plane.
+///
+/// Onshape's frame, reconstructed from the frames the library stores with its sketches: the base plane whose normal
+/// lies nearest to the normal of the face (Top, Front or Right, either way) gives its x axis of a sketch on it with
+/// that orientation, and the projection of that axis onto the plane is the x axis. Where the normal lies equally near
+/// to two base planes, within the angular resolution, Front goes before Right and Right before Top. The origin is the
+/// projection of the world origin, as the kernel's. On a plane parallel to a base plane the frames agree, and on one
+/// parallel to Z as well.
+///
+/// Decision, measured on the library: of the 2768 sketches on tilted planes among 40,000 parts, the rule gives the
+/// stored x axis of 2689 and the kernel's rule (the horizontal direction Z × n) of 1974; the others lie at the same
+/// angle to two base planes, where Onshape follows the last bits of its normal, which the program does not carry and
+/// the kernel's normal does not reproduce. For exactly equal components Onshape takes the base planes in the order of
+/// the rule, as the kernel's rule does. On 300 parts with sketches at such angles the order builds the 19 parts right
+/// that the kernel's rule builds right, the strict comparison of the kernel's components 11; on 300 parts with other
+/// tilted sketches the rule builds 17 right and none wrong, the kernel's rule 14 right and 3 wrong. Rejected: the
+/// kernel's rule for Onshape's, which built 6 parts of the library wrong; refusing the ties as unsupported, which
+/// left those 19 parts unbuilt; and changing the kernel's rule, whose frame depends only on the plane as Onshape's
+/// does and serves the kernel's own sketches.
+fn onshape_turn(frame: &Frame) -> PlaneTurn {
+    let normal = frame.z();
+    let planes: Vec<(f64, BasePlane)> = [BasePlane::Front, BasePlane::Right, BasePlane::Top]
+        .into_iter()
+        .map(|plane| (normal.dot(plane.normal()).abs(), plane))
+        .collect();
+    let nearest = planes.iter().map(|p| p.0).fold(0.0, f64::max);
+    let plane = planes
+        .iter()
+        .find(|p| nearest - p.0 <= ANGULAR_RESOLUTION)
+        .expect("one is nearest")
+        .1;
+    let x = Frame::new(
+        frame.origin(),
+        normal,
+        plane.frame(normal.dot(plane.normal()) < 0.0).x(),
+    )
+    .expect("the x axis of the nearest base plane is not parallel to the normal")
+    .x();
+    if x.dist(frame.x()) <= ANGULAR_RESOLUTION {
+        return PlaneTurn::NONE;
+    }
+    PlaneTurn {
+        cos: x.dot(frame.x()),
+        sin: x.dot(frame.y()),
+    }
+}
+
+/// The points of an arc of a program as the kernel's arc takes them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ArcPoints {
+    /// The centre.
+    center: (f64, f64),
+    /// The start, from which the arc runs counterclockwise.
+    start: (f64, f64),
+    /// The middle of the arc, halfway between start and end.
+    mid: (f64, f64),
+    /// The end.
+    end: (f64, f64),
+}
+
+/// The arc from `start` through `through` to `end` as the kernel's arc of Onshape's: its centre, its ends in the
+/// counterclockwise order, and its middle (the kernel's arc has its middle point halfway along it; the program's third
+/// point lies anywhere on it). Empty for three points on a line.
+///
+/// Decision: Onshape runs every arc of a sketch counterclockwise, whichever way the program draws it, as the kernel
+/// runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that direction. The
+/// translation swaps the ends of an arc drawn clockwise, so that the kernel's arc runs as Onshape's. Measured on the
+/// library: of the 8 parts whose difference the classification traced to the sense of a clockwise arc, 7 build right,
+/// and none of 500 parts changes otherwise. Rejected: keeping the program's direction and turning the sense of the
+/// queries of clockwise arcs, which would have to follow the arc into every query that tells a piece or a side of it.
+fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoints> {
     let (a, b, c) = (
         Vec2::new(start.0, start.1),
         Vec2::new(through.0, through.1),
@@ -1579,7 +1808,13 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64,
     };
     let (sin, cos) = sin_cos(from + sweep / 2.0);
     let mid = center + Vec2::new(cos, sin) * radius;
-    Some(((center.x, center.y), (mid.x, mid.y)))
+    let (start, end) = if turn > 0.0 { (start, end) } else { (end, start) };
+    Some(ArcPoints {
+        center: (center.x, center.y),
+        start,
+        mid: (mid.x, mid.y),
+        end,
+    })
 }
 
 /// The base plane a query of a plane names, if it is one.
@@ -1799,6 +2034,7 @@ mod tests {
 
     use super::*;
     use crate::runner::figures;
+    use pm_numerics::{acos, sqrt};
 
     /// A sink for programs that cause no bug.
     struct NoBugs;
@@ -2098,6 +2334,58 @@ mod tests {
         assert_volumes(&kept, &[200.0 + disk / 2.0]);
     }
 
+    /// A line of a program: its id, start and end.
+    type ProgramLine = (&'static str, (f64, f64), (f64, f64));
+
+    /// The lines `lines` as statements of a sketch.
+    fn lines(lines: &[ProgramLine]) -> String {
+        lines
+            .iter()
+            .map(|(id, (x0, y0), (x1, y1))| {
+                format!(
+                    "skLineSegment(sketch, \"{id}\", {{\"start\": v({x0:?}, {y0:?}) * mm, \"end\": v({x1:?}, {y1:?}) * \
+                     mm}});\n"
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_filter_of_inner_loops_leaves_out_a_chain_of_lines_inside_the_sketch() {
+        // The square from (5, 2) to (15, 8) inside the rectangle, its vertical sides split at y = 5 where the lines
+        // E8 and E9 join them to the sides of the rectangle: the square touches both halves of the frame, so it lies
+        // in no hole, but its sides close a chain inside the area of the sketch.
+        let square = [
+            ("E5", (15.0, 2.0), (15.0, 5.0)),
+            ("E6", (15.0, 5.0), (15.0, 8.0)),
+            ("E7", (15.0, 8.0), (5.0, 8.0)),
+            ("E10", (5.0, 8.0), (5.0, 5.0)),
+            ("E11", (5.0, 5.0), (5.0, 2.0)),
+            ("E8", (0.0, 5.0), (5.0, 5.0)),
+            ("E9", (15.0, 5.0), (20.0, 5.0)),
+        ];
+        let bottom = ("E4", (5.0, 2.0), (15.0, 2.0));
+        let outer = "qUnion([qSketchRegion(id + \"F0\", true)])";
+        let frame = rectangle(&lines(&[&[bottom], &square[..]].concat()));
+        let filtered = translate(&format!("{frame}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[140.0]);
+        // The bottom of the square lies on the longer line E12 drawn before it, which names the edge they share: the
+        // chain still closes, through the line lying on E12.
+        let longer = ("E12", (3.0, 2.0), (17.0, 2.0));
+        let covered = rectangle(&lines(&[&[longer, bottom], &square[..]].concat()));
+        let filtered = translate(&format!("{covered}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[140.0]);
+        // Lines across the rectangle surround the cell between them, but close no chain at their ends: it stays.
+        let grid = rectangle(&lines(&[
+            ("E4", (5.0, 0.0), (5.0, 10.0)),
+            ("E5", (15.0, 0.0), (15.0, 10.0)),
+            ("E6", (0.0, 2.0), (20.0, 2.0)),
+            ("E7", (0.0, 8.0), (20.0, 8.0)),
+        ]));
+        let kept = translate(&format!("{grid}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&kept, &[200.0]);
+    }
+
     #[test]
     fn an_imprint_face_is_the_region_on_the_side_of_its_entity() {
         let inside = translate(&format!(
@@ -2200,16 +2488,44 @@ mod tests {
     }
 
     #[test]
-    fn an_imprint_edge_of_entities_lying_on_each_other_is_unsupported() {
-        // E4 lies on the first half of E0; the region names E0 for that piece.
+    fn an_imprint_edge_of_an_entity_lying_on_the_one_the_region_keeps_names_nothing() {
+        // E4 lies on the first half of E0; the region names E0 for that piece, so a query of E4 names nothing and a
+        // query of E0 the rectangle.
         let on = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});");
-        let translation = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
-        assert_eq!(
-            translation.err(),
-            Some(TranslationError::Unsupported(
-                "an imprint edge of entities lying on each other".to_string()
-            ))
-        );
+        let kept = translate(&format!("{on}\n{}", extrude("F1", &imprint("E0", 1.0), 2.0))).expect("ok");
+        assert_volumes(&kept, &[400.0]);
+        let both = union(&[imprint_face("E4", 1.0, ""), imprint_face("E0", 1.0, "")]);
+        let with_other = translate(&format!("{on}\n{}", extrude("F1", &both, 2.0))).expect("ok");
+        assert_volumes(&with_other, &[400.0]);
+        // Alone, the query of E4 leaves the extrude without a region.
+        let only = translate(&format!("{on}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        assert!(matches!(only.err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
+    fn an_arc_runs_counterclockwise_however_the_program_draws_it() {
+        let ccw = arc((20.0, 0.0), (10.0, 10.0), (0.0, 0.0)).expect("an arc");
+        let cw = arc((0.0, 0.0), (10.0, 10.0), (20.0, 0.0)).expect("an arc");
+        assert_eq!(ccw.start, (20.0, 0.0));
+        assert_eq!(ccw.end, (0.0, 0.0));
+        assert_eq!(cw, ccw, "the ends of the clockwise arc swapped");
+        assert!(Vec2::new(ccw.center.0 - 10.0, ccw.center.1).length() < 1e-12);
+        assert!(Vec2::new(ccw.mid.0 - 10.0, ccw.mid.1 - 10.0).length() < 1e-12);
+        assert_eq!(arc((0.0, 0.0), (1.0, 1.0), (2.0, 2.0)), None);
+        // The half disc above the diameter E0, its arc E1 drawn either way: the sense +1 of the arc is its inside.
+        let half = std::f64::consts::PI * 100.0 / 2.0;
+        for (from, to) in [("20, 0", "0, 0"), ("0, 0", "20, 0")] {
+            let program = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+                 skLineSegment(sketch, \"E0\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+                 skArc(sketch, \"E1\", {{\"start\": v({from}) * mm, \"mid\": v(10, 10) * mm, \"end\": v({to}) * \
+                 mm}});\nskSolve(sketch);\n{}",
+                extrude("F1", &imprint("E1", 1.0), 1.0)
+            );
+            let translation = translate(&program).unwrap_or_else(|e| panic!("from {from}: {e:?}"));
+            assert_volumes(&translation, &[half]);
+        }
     }
 
     #[test]
@@ -2255,29 +2571,41 @@ mod tests {
     #[test]
     fn an_added_tool_unites_only_with_the_bodies_it_touches() {
         // The box 20 × 10 × 5 and beside it, touching it, the box of the rectangle moved by 20 along x as a body of
-        // its own; a disc added inside the first joins it, the second stays apart.
+        // its own; a disc added that overlaps the first joins it, the second stays apart. The disc of radius 2 inside
+        // the first lies far from the box of the second; the disc of radius 3 about (17.5, 12.5) reaches into the
+        // box of the second, beyond its corner (20, 10) at the distance √12.5 > 3, and into the first below y = 10
+        // by the circular segment of the chord 2.5 from the centre.
         let beside = rectangle("")
             .replace("F0", "F2")
             .replace("v(20, ", "v(40, ")
             .replace("v(0, ", "v(20, ");
-        let disc = "var sketch = newSketch(context, id + \"F4\", \
-                    {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
-                    skCircle(sketch, \"E9\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
-        let program = format!(
-            "{}\n{}\n{beside}\n{}\n{disc}\nextrude(context, id + \"F5\", {{\"entities\" : qUnion([qSketchRegion(id + \
-             \"F4\", false)]), \"depth\" : 8 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
-            rectangle(""),
-            extrude("F1", ALL_REGIONS, 5.0),
-            extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
-        );
-        let translation = translate(&program).expect("ok");
-        assert!(
-            translation.result.is_ok(),
-            "{:?}",
-            translation.result.err().map(|f| f.error)
-        );
-        let disc = std::f64::consts::PI * 4.0 * 3.0;
-        assert_volumes(&translation, &[1000.0, 1000.0 + disc]);
+        let segment = 9.0 * acos(2.5 / 3.0) - 2.5 * sqrt(9.0 - 6.25);
+        let pi = std::f64::consts::PI;
+        for (center, radius, joined) in [
+            ("10, 5", 2.0, 1000.0 + pi * 4.0 * 8.0 - pi * 4.0 * 5.0),
+            ("17.5, 12.5", 3.0, 1000.0 + pi * 9.0 * 8.0 - segment * 5.0),
+        ] {
+            let disc = format!(
+                "var sketch = newSketch(context, id + \"F4\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+                 skCircle(sketch, \"E9\", {{\"center\": v({center}) * mm, \"radius\": {radius:?} * mm}});\n\
+                 skSolve(sketch);"
+            );
+            let program = format!(
+                "{}\n{}\n{beside}\n{}\n{disc}\nextrude(context, id + \"F5\", {{\"entities\" : qUnion([qSketchRegion(id \
+                 + \"F4\", false)]), \"depth\" : 8 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+                rectangle(""),
+                extrude("F1", ALL_REGIONS, 5.0),
+                extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
+            );
+            let translation = translate(&program).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[1000.0, joined]);
+        }
     }
 
     #[test]
@@ -2305,6 +2633,77 @@ mod tests {
         }
         let unknown = on("CAP_FACE", ", \"isStart\" : true").replace("\"E0\")])]", "\"E9\")])]");
         assert!(matches!(translate(&unknown).err(), Some(TranslationError::Query(_))));
+    }
+
+    /// The kernel's frame of a sketch on the plane with the normal `normal`: its x axis the horizontal Z × n.
+    fn kernel_frame(normal: Vec3) -> Frame {
+        Frame::new(Vec3::ZERO, normal, Vec3::Z.cross(normal)).expect("a plane not parallel to Top")
+    }
+
+    #[test]
+    fn onshape_turns_the_frame_on_a_plane_nearer_to_top_than_to_the_others() {
+        // Nearer to Top: Onshape's x axis is the projection of X, (2, 0, −1) / √5, which is −y of the kernel's frame
+        // with x = Y.
+        let tilted = kernel_frame(Vec3::new(1.0, 0.0, 2.0).normalized().expect("not zero"));
+        let turn = onshape_turn(&tilted);
+        assert!((turn.cos).abs() < 1e-12 && (turn.sin + 1.0).abs() < 1e-12, "{turn:?}");
+        let onshape_x = Vec3::new(2.0, 0.0, -1.0).normalized().expect("not zero");
+        let mapped = turn.apply((1.0, 0.0));
+        let world = tilted.x() * mapped.x + tilted.y() * mapped.y;
+        assert!(world.dist(onshape_x) < 1e-12, "{world:?}");
+        // Parallel to Z, or nearer to Front or Right: the frames agree.
+        for normal in [
+            Vec3::new(0.6, 0.8, 0.0),
+            Vec3::new(2.0, 0.0, 1.0),
+            Vec3::new(0.0, -2.0, 1.0),
+        ] {
+            let frame = kernel_frame(normal.normalized().expect("not zero"));
+            assert_eq!(onshape_turn(&frame), PlaneTurn::NONE, "{normal:?}");
+        }
+        // At the same angle to Right and Top, Right goes first: the frames agree as well.
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(onshape_turn(&kernel_frame(Vec3::new(half, 0.0, half))), PlaneTurn::NONE);
+        assert_eq!(PlaneTurn::NONE.apply((3.0, 4.0)), Vec3::new(3.0, 4.0, 0.0));
+    }
+
+    #[test]
+    fn a_sketch_on_a_face_nearer_to_top_takes_onshapes_frame() {
+        // The triangle (0, 0), (20, 0), (0, 10) on Front extruded by 5 along −Y; on the side of its hypotenuse E1,
+        // with the outer normal (1, 0, 2) / √5, the disc of radius 1 about (5, −2.5) in Onshape's frame: the origin
+        // (4, 0, 8), x = (2, 0, −1) / √5 and y = Y. Extruded by 1 along the normal, its centroid lies half of that
+        // above the centre (4 + √20, −2.5, 8 − √5).
+        let program = format!(
+            "var sketch = newSketch(context, id + \"F0\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])}});\n{}skSolve(sketch);\n{}\n\
+             var sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", \
+             EDGE, \"E1\")])]}})])}});\n\
+             skCircle(sketch, \"E3\", {{\"center\": v(5, -2.5) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);\n{}",
+            lines(&[
+                ("E0", (0.0, 0.0), (20.0, 0.0)),
+                ("E1", (20.0, 0.0), (0.0, 10.0)),
+                ("E2", (0.0, 10.0), (0.0, 0.0)),
+            ]),
+            extrude("F1", ALL_REGIONS, 5.0),
+            extrude("F3", "qUnion([qSketchRegion(id + \"F2\", false)])", 1.0)
+        );
+        let translation = translate(&program).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[std::f64::consts::PI, 500.0]);
+        let state = translation.part.current();
+        let disc = state
+            .bodies()
+            .iter()
+            .map(|&b| figures(state.world().body(b)).expect("measurable"))
+            .find(|f| f.volume < 500.0)
+            .expect("the disc");
+        let normal = Vec3::new(1.0, 0.0, 2.0) * (1.0 / sqrt(5.0));
+        let expected = Vec3::new(4.0 + sqrt(20.0), -2.5, 8.0 - sqrt(5.0)) + normal * 0.5;
+        assert!(Vec3::from(disc.centroid).dist(expected) < 1e-6, "{:?}", disc.centroid);
     }
 
     /// A fillet `F2` of the extrude `F1` from the sketch `F0` with radius `radius` on the queries `queries`, with
