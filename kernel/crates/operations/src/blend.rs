@@ -69,7 +69,8 @@ use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 /// How far the search for the end of a sheet reaches beyond the end of its chain and beyond the vertex of an edge that
-/// grows to it, as a multiple of the width of the strip.
+/// grows to it, as a multiple of the width of the strip; at a vertex where several chains end (a mitre), of the widest
+/// strip of their blends, which is what the sheet of each meets beyond the vertex.
 ///
 /// Everything a sheet meets lies within one width of the strip from it; two cover every perpendicular and moderately
 /// oblique cap: a cap whose plane deviates by 60° from the plane of the cross section needs tan 60° ≈ 1.7 widths, and a

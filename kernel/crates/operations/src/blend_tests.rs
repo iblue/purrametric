@@ -1174,6 +1174,13 @@ fn rounds_of_different_radii_at_the_foot_of_a_convex_corner_meet_in_a_mitre() {
     round_the_foot_of_a_convex_corner(1.5);
 }
 
+#[test]
+fn a_round_half_as_wide_as_the_other_at_a_mitre_reaches_it_beyond_the_corner() {
+    // The contact curves on the floor meet at (1, 2, 0), two widths of the narrower strip beyond the corner: the end
+    // of its extension if that were measured by its own strip.
+    round_the_foot_of_a_convex_corner(1.0);
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;

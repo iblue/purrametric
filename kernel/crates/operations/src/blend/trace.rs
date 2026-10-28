@@ -234,6 +234,28 @@ struct Crossed {
     tol: f64,
 }
 
+/// The widths of the strip of the blend of `edge` at its start and its end: the larger distance of the edge from its
+/// contact points there.
+///
+/// # Errors
+/// [`BlendError::TooBig`] where the blend has no cross section at an end.
+fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 2], BlendError> {
+    let e = world.edge(edge);
+    let width_at = |t: f64| -> Result<f64, BlendError> {
+        let p = e.curve().eval(t);
+        let mut w: f64 = 0.0;
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let c = blend
+                .blended
+                .contact_at(side, t)
+                .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
+            w = w.max(c.dist(p));
+        }
+        Ok(w)
+    };
+    Ok([width_at(e.t0())?, width_at(e.t1())?])
+}
+
 /// What lies at an end of a piece.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PieceEnd {
@@ -387,9 +409,23 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
         continued: BTreeMap::new(),
         free_mitres: BTreeSet::new(),
     };
+    let mut widths: Vec<[f64; 2]> = Vec::with_capacity(edges.len());
+    for (i, &(_, edge)) in edges.iter().enumerate() {
+        widths.push(end_widths(world, edge, &blends[i])?);
+    }
     let mut traced: Vec<TracedPiece> = Vec::with_capacity(edges.len());
     for (i, &(c, edge)) in edges.iter().enumerate() {
-        traced.push(builder.piece(edge, c, &blends[i], ends[i])?);
+        // The extension beyond a vertex where several chains end (a mitre) is measured by the widest strip of the
+        // blends there: the strip of the other blend is what the sheet meets beyond the vertex.
+        let reach = [0, 1].map(|k| match ends[i][k] {
+            PieceEnd::Open(v) => (0..edges.len())
+                .flat_map(|j| [(j, 0), (j, 1)])
+                .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
+                .map(|(j, l)| widths[j][l])
+                .fold(widths[i][k], f64::max),
+            PieceEnd::Joint(..) | PieceEnd::Section | PieceEnd::Around => widths[i][k],
+        });
+        traced.push(builder.piece(edge, c, &blends[i], ends[i], widths[i], reach)?);
     }
     change_supports(world, chains, &mut traced, &mut ends, &mut builder.crossings)?;
     let crossed = builder.crossed(&traced)?;
@@ -957,35 +993,25 @@ struct Continued {
 }
 
 impl Builder<'_> {
-    /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end by
-    /// [`BLEND_EXTENSION_LIMIT`] widths of the strip there, and its contact curves over it.
+    /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end k by
+    /// [`BLEND_EXTENSION_LIMIT`] times `reach[k]`, and its contact curves over it; `widths` the widths of its strip at
+    /// the ends of the edge ([`end_widths`]).
     fn piece(
         &self,
         edge: EdgeId,
         c: usize,
         blend: &EdgeBlended,
         ends: [PieceEnd; 2],
+        widths: [f64; 2],
+        reach: [f64; 2],
     ) -> Result<TracedPiece, BlendError> {
         let e = self.world.edge(edge);
         let (t0, t1) = (e.t0(), e.t1());
-        let width_at = |t: f64| -> Result<f64, BlendError> {
-            let p = e.curve().eval(t);
-            let mut w: f64 = 0.0;
-            for side in [SupportSide::Left, SupportSide::Right] {
-                let c = blend
-                    .blended
-                    .contact_at(side, t)
-                    .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
-                w = w.max(c.dist(p));
-            }
-            Ok(w)
-        };
-        let widths = [width_at(t0)?, width_at(t1)?];
         let mut range = (t0, t1);
         for (k, end) in ends.iter().enumerate() {
             if let PieceEnd::Open(_) = end {
                 let t = if k == 0 { t0 } else { t1 };
-                let length = BLEND_EXTENSION_LIMIT * widths[k];
+                let length = BLEND_EXTENSION_LIMIT * reach[k];
                 let reach = contact_reach(&blend.blended, e.curve(), t, if k == 0 { -1.0 } else { 1.0 }, length);
                 if k == 0 {
                     range.0 = t0 - reach;
