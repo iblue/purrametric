@@ -2,11 +2,13 @@
 //! where it lies on it, decided with a tolerance.
 //!
 //! Closed forms: a line or a conic against a plane (the height of the curve is linear or a sinusoid of its
-//! parameter), a line against a cylinder (a quadratic), and a curve against a cylinder or an extrusion when it lies in
+//! parameter), a line against a cylinder (a quadratic), a curve against a cylinder or an extrusion when it lies in
 //! a plane perpendicular to their direction, or is a line along it: then the curve meets the cross section of the
-//! surface in that plane, a curve × curve problem. The closed forms decide by depth as the closed forms of two curves:
-//! a curve that cuts the surface less deeply than the tolerance touches it once where it comes closest, deeper it
-//! pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
+//! surface in that plane, a curve × curve problem; and a line or a conic against a cone, a sphere or a torus when it
+//! is a circle about the axis (it keeps its distance from the surface) or lies in a plane through the axis: then it
+//! meets the surface where it meets the profiles of the surface in that plane, again curve × curve. The closed forms
+//! decide by depth as the closed forms of two curves: a curve that cuts the surface less deeply than the tolerance
+//! touches it once where it comes closest, deeper it pierces it. Every other pair by the general way: the signed distance of the curve from the surface at the start
 //! values of the curve, made denser where the normal at the foot turns ([`FOOT_TURN`]); a sign change is a piercing point (the root refined by the safeguarded root search); an
 //! extremum of the signed distance towards the surface between two start values of the same sign is a touch where it
 //! lies within the tolerance and two piercings, one on each side of it, where it lies beyond the surface (so that two
@@ -15,19 +17,20 @@
 //! tolerance and are tested against the general way.
 //!
 //! **Sections** have their curve in the parameter plane exactly where a closed form has it: a curve in a plane on the
-//! plane, a line along a cylinder or an extrusion as a line of constant u, the cross section itself as a line of
-//! constant v. A section the general way finds would need a curve fitted in the parameter plane, which the geometry
-//! does not have yet; the intersection then fails with [`IntersectionError::Unsupported`].
+//! plane, a line along a cylinder or an extrusion as a line of constant u, the cross section itself and a circle about
+//! the axis of a surface of revolution as a line of constant v, a profile (a circle of the tube, half a meridian, a
+//! generator) as a line of constant u. A section the general way finds would need a curve fitted in the parameter
+//! plane, which the geometry does not have yet; the intersection then fails with [`IntersectionError::Unsupported`].
 //!
 //! Deviation: points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped to
 //! it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the loops
 //! of its face anyway; clipping a circle in the parameter plane to a rectangle would be a second trimming.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval,
-    representative_from, representative_in,
+    Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, ParameterAxis, Plane, Surface,
+    SurfaceEval, representative_from, representative_in,
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, sqrt};
 
@@ -35,6 +38,7 @@ use crate::create::in_plane;
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
+use crate::surface_axial::Turn;
 use crate::surface_distance;
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection,
@@ -76,8 +80,9 @@ pub(crate) fn intersect_surface(
         }
         (
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
-            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Nurbs(_),
-        )
+            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
+        ) => job.revolution(),
+        (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Nurbs(_))
         | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => job.general(),
     }
 }
@@ -357,7 +362,7 @@ impl Job<'_> {
             cylinder.radius(),
         );
         let (s0, s1) = self.u_range(Some(TAU));
-        self.cross_section(&Curve::Circle(section), s0, s1, v)
+        self.along_line(&Curve::Circle(section), (s0, s1), ParameterAxis::U, v)
     }
 
     /// A curve against an extrusion whose profile lies in a plane perpendicular to its direction (as every extrusion
@@ -390,7 +395,7 @@ impl Job<'_> {
         }
         let v = (self.curve.eval(self.t0) - base).dot(d);
         let section = profile.transformed(&Transform::from_translation(d * v));
-        self.cross_section(&section, self.uv.min.x, self.uv.max.x, v)
+        self.along_line(&section, (self.uv.min.x, self.uv.max.x), ParameterAxis::U, v)
     }
 
     /// A line along the direction of an extrusion: a section on the line of constant u through the foot of the line on
@@ -412,38 +417,178 @@ impl Job<'_> {
         self.finish(Vec::new(), vec![self.whole(pcurve, deviation)])
     }
 
-    /// The curve against `section`, the cross section of the surface at the height `v` over [s0, s1], whose parameter
-    /// is u: every point (t, s) lies at (s, v), every overlap of curves of the same type (whose parameters then differ
-    /// by s = ±t + c) is a section on the line of constant v. An overlap of curves of different types would need a
-    /// fitted curve in the parameter plane: [`IntersectionError::Unsupported`].
-    fn cross_section(
+    /// The curve against `line`, a parameter line of the surface along `axis` at the value `at` of the other parameter
+    /// over [s0, s1], whose parameter is that of `axis` (e.g. the cross section of a cylinder or an extrusion at the
+    /// height v = `at`, parametrized by u): every point (t, s) lies at s along `axis` and `at` across it, every overlap
+    /// of curves of the same type (whose parameters then differ by s = ±t + c) is a section on the line. An overlap of
+    /// curves of different types would need a fitted curve in the parameter plane: [`IntersectionError::Unsupported`].
+    fn along_line(
         &self,
-        section: &Curve,
-        s0: f64,
-        s1: f64,
-        v: f64,
+        line: &Curve,
+        (s0, s1): (f64, f64),
+        axis: ParameterAxis,
+        at: f64,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        let x = self
-            .curve
-            .intersect_curve(section, self.t0, self.t1, s0, s1, self.tol)?;
+        let x = self.curve.intersect_curve(line, self.t0, self.t1, s0, s1, self.tol)?;
+        let uv = |s: f64| {
+            Vec2::ZERO
+                .with_component(axis.index(), s)
+                .with_component(axis.other().index(), at)
+        };
         let points = x
             .points
             .iter()
-            .filter_map(|p| self.lifted(p.t, Vec2::new(p.s, v), p.contact))
+            .filter_map(|p| self.lifted(p.t, uv(p.s), p.contact))
             .collect();
         let mut sections = Vec::with_capacity(x.overlaps.len());
         for o in &x.overlaps {
-            if std::mem::discriminant(self.curve) != std::mem::discriminant(section) {
+            if std::mem::discriminant(self.curve) != std::mem::discriminant(line) {
                 return Err(IntersectionError::Unsupported(self.curve.eval((o.t0 + o.t1) / 2.0)));
             }
             let rate = if o.same_direction { 1.0 } else { -1.0 };
-            let pcurve = PCurve::Line2(Line2::new(Vec2::new(o.s0 - rate * o.t0, v), Vec2::new(rate, 0.0)));
+            let direction = Vec2::ZERO.with_component(axis.index(), rate);
+            let pcurve = PCurve::Line2(Line2::new(uv(o.s0 - rate * o.t0), direction));
             sections.push(CurveSurfaceSection {
                 t0: o.t0,
                 t1: o.t1,
                 pcurve,
                 deviation: o.deviation.max(LINEAR_RESOLUTION),
             });
+        }
+        Ok(self.finish(points, sections))
+    }
+
+    /// A line or a conic against a cone, a sphere or a torus, where it is a parameter line or lies in a plane through
+    /// the axis; every other position by the general way.
+    ///
+    /// - **A circle about the axis** (its axis along that of the surface by the rule for directions, its centre on it
+    ///   within the tolerance) keeps its distance from the surface: the whole range a section on the line of constant
+    ///   v through the foot of its middle, u = φ + s · t, if it stays within the tolerance at its start values;
+    ///   nothing if it stays beyond it; otherwise (a circle tilted or moved off the axis by about the tolerance) the
+    ///   general way.
+    /// - **A curve in a plane through the axis** (a conic whose normal is perpendicular to the axis by the rule for
+    ///   directions and whose plane passes the origin of the surface within the tolerance; a line coplanar with the
+    ///   axis within the tolerance, not on it): the nearest point of the surface to a point of that plane lies on the
+    ///   profile of the surface in the plane, in one of its two half planes, so the curve meets the surface where it
+    ///   meets the two profiles, the parameter lines of constant u in both halves (the circles of the tube of a torus,
+    ///   the halves of the meridian of a sphere, the generators of a cone), each over its range on the surface. A
+    ///   curve of the same type as a profile that lies on it is a section on its line of constant u.
+    fn revolution(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        let frame = match self.surface {
+            Surface::Cone(c) => c.frame(),
+            Surface::Sphere(s) => s.frame(),
+            Surface::Torus(t) => t.frame(),
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+                unreachable!("only a cone, a sphere and a torus are taken about their axis here")
+            }
+        };
+        if let Curve::Circle(circle) = self.curve
+            && let Some(found) = self.about_axis(circle, frame)
+        {
+            return Ok(found);
+        }
+        match self.meridian(frame) {
+            Some(u) => self.meridians(u),
+            None => self.general(),
+        }
+    }
+
+    /// A circle about the axis of the surface with the frame `frame`, see [`Job::revolution`]: the whole range a
+    /// section or nothing; empty if the circle is not about the axis or lies within the tolerance only in part.
+    fn about_axis(&self, circle: &Circle, frame: &Frame) -> Option<CurveSurfaceIntersection> {
+        let c = circle.frame();
+        let off_axis = (c.origin() - frame.origin()).perpendicular_to(frame.z()).length();
+        if !c.z().is_parallel_within(frame.z(), self.size(), self.tol) || off_axis > self.tol {
+            return None;
+        }
+        let foot = |t: f64| {
+            let p = self.curve.eval(t);
+            let uv = self
+                .surface
+                .uv_of(p, Vec2::ZERO)
+                .expect("a surface of revolution is analytic");
+            (uv, self.surface.eval(uv.x, uv.y).dist(p))
+        };
+        let (nearest, farthest) = samples(self.curve, self.t0, self.t1)
+            .into_iter()
+            .map(|t| foot(t).1)
+            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), d| (lo.min(d), hi.max(d)));
+        if nearest > self.tol {
+            return Some(CurveSurfaceIntersection::default());
+        }
+        if farthest > self.tol {
+            return None;
+        }
+        let middle = (self.t0 + self.t1) / 2.0;
+        let v = foot(middle).0.y;
+        let v = representative_in(v, self.uv.min.y, self.uv.max.y, self.surface.periods().1).unwrap_or(v);
+        let turn = Turn::of(frame, c.x(), c.y());
+        // u = φ + s · t, with φ moved by turns so that the middle of the section lies in the range of u.
+        let phi = self.u_in_range(turn.phi + turn.sign * middle) - turn.sign * middle;
+        let pcurve = Turn { phi, ..turn }.line(v);
+        Some(self.finish(Vec::new(), vec![self.whole(pcurve, farthest)]))
+    }
+
+    /// The angle u of a half plane through the axis of the surface with the frame `frame` in whose plane the curve
+    /// lies, see [`Job::revolution`]; empty if it lies in none, or on the axis.
+    fn meridian(&self, frame: &Frame) -> Option<f64> {
+        let (o, z) = (frame.origin(), frame.z());
+        let across = match self.curve {
+            Curve::Circle(_) | Curve::Ellipse(_) => {
+                let plane = conic_frame(self.curve).expect("a conic has a frame");
+                let n = plane.z();
+                let through = (plane.origin() - o).dot(n).abs() <= self.tol;
+                if !through || !n.is_perpendicular_within(z, self.size(), self.tol) {
+                    return None;
+                }
+                n.cross(z)
+            }
+            Curve::Line(line) => {
+                let offset = line.origin() - o;
+                if line.direction().is_parallel_within(z, self.size(), self.tol) {
+                    offset.perpendicular_to(z)
+                } else {
+                    let n = line.direction().cross(z).normalized()?;
+                    if offset.dot(n).abs() > self.tol {
+                        return None;
+                    }
+                    n.cross(z)
+                }
+            }
+            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+        };
+        (across.length() > self.tol).then(|| frame.local_vector(across).xy().azimuth())
+    }
+
+    /// The curve in the plane through the axis at the angle `u` against the profiles of the surface in both half
+    /// planes, see [`Job::revolution`].
+    fn meridians(&self, u: f64) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        let range = match self.surface {
+            Surface::Torus(t) if t.is_spindle() => (-t.spindle_end(), t.spindle_end()),
+            Surface::Torus(_) => (-PI, PI),
+            Surface::Sphere(_) => (-FRAC_PI_2, FRAC_PI_2),
+            // The generator from the apex outwards, as far as the farthest point of the curve from the apex.
+            Surface::Cone(c) => {
+                let apex = self.surface.eval(0.0, c.apex_v());
+                let reach = self.curve.bounding_box(self.t0, self.t1);
+                let far = reach.corners().iter().map(|p| p.dist(apex)).fold(0.0, f64::max);
+                (c.apex_v(), c.apex_v() + far + self.tol)
+            }
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Nurbs(_) | Surface::Extrusion(_) => {
+                unreachable!("only a cone, a sphere and a torus are taken about their axis here")
+            }
+        };
+        let mut points = Vec::new();
+        let mut sections = Vec::new();
+        for half in [u, u + PI] {
+            let at = self.u_in_range(half);
+            let profile = self
+                .surface
+                .parameter_line(ParameterAxis::V, at)
+                .expect("a line of constant u on a cone, a sphere or a torus exists everywhere");
+            let x = self.along_line(&profile, range, ParameterAxis::V, at)?;
+            points.extend(x.points);
+            sections.extend(x.sections);
         }
         Ok(self.finish(points, sections))
     }
@@ -630,7 +775,7 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
-    use pm_geometry::{Ellipse, PCurveEval, Sphere, Torus};
+    use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
@@ -783,11 +928,12 @@ mod tests {
             tol: TOL,
         };
         assert!(matches!(job.general(), Err(IntersectionError::Unsupported(_))));
-        let equator = circle(Vec3::ZERO, Vec3::Z, 3.0);
+        // A great circle tilted against the axis of the sphere is no parameter line: its curve would be fitted.
+        let tilted = circle(Vec3::ZERO, Vec3::new(1.0, 0.0, 1.0), 3.0);
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 3.0));
         let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
         assert!(matches!(
-            intersect_surface(&equator, &sphere, 0.0, TAU, range, TOL),
+            intersect_surface(&tilted, &sphere, 0.0, TAU, range, TOL),
             Err(IntersectionError::Unsupported(_))
         ));
     }
@@ -896,5 +1042,179 @@ mod tests {
             assert!((x - e).abs() < TOL, "{xs:?} against {expected:?}");
         }
         assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
+    }
+
+    /// A ring torus about z through (1, 2, 3) with R = 5 and r = 2, its frame turned so that u = 0 does not lie along
+    /// x.
+    fn ring() -> Torus {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel");
+        Torus::new(f, 5.0, 2.0)
+    }
+
+    /// The range of a whole surface of revolution: u and v over a turn.
+    fn turn_around() -> Box2 {
+        Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI))
+    }
+
+    /// The circle of the tube of `torus` at `u`, running the way of v or against it.
+    fn tube(torus: &Torus, u: f64, forwards: bool) -> Curve {
+        let line = torus.parameter_line(ParameterAxis::V, u).expect("a circle of the tube");
+        let Curve::Circle(c) = line else {
+            unreachable!("the line of constant u on a torus is a circle")
+        };
+        let f = c.frame();
+        let z = if forwards { f.z() } else { -f.z() };
+        Curve::Circle(Circle::new(
+            Frame::from_axes(f.origin(), f.x(), z.cross(f.x()), z),
+            c.radius(),
+        ))
+    }
+
+    /// Asserts that the section has a line of constant u (`along_v`) or of constant v as its curve in the parameter
+    /// plane.
+    fn on_line(section: &CurveSurfaceSection, along_v: bool) {
+        let (a, b) = (section.pcurve.eval(section.t0), section.pcurve.eval(section.t1));
+        let fixed = if along_v { (a.x, b.x) } else { (a.y, b.y) };
+        assert!(
+            (fixed.0 - fixed.1).abs() < 1e-12,
+            "{section:?} lies on a parameter line"
+        );
+    }
+
+    #[test]
+    fn a_circle_of_the_tube_lies_on_a_torus_along_a_line_of_constant_u() {
+        let torus = ring();
+        let surface = Surface::Torus(torus);
+        for (u, forwards) in [(1.0, true), (1.0, false), (4.5, true), (4.5 - PI, false)] {
+            let circle = tube(&torus, u, forwards);
+            let x = intersect(&circle, &surface, (0.0, TAU), turn_around());
+            assert!(x.points.is_empty(), "{x:?}");
+            assert_eq!(x.sections.len(), 1, "{x:?}");
+            let s = &x.sections[0];
+            assert_eq!((s.t0, s.t1), (0.0, TAU));
+            on_both(&circle, &surface, s);
+            on_line(s, true);
+        }
+        // The arc of the tube that lies in the range of a face, against the face over its range.
+        let arc = tube(&torus, 1.0, true);
+        let face = Box2::new(Vec2::new(1.0, -0.5), Vec2::new(2.0, 0.6));
+        let x = intersect(&arc, &surface, (-0.5, 0.6), face);
+        assert_eq!(x.sections.len(), 1);
+        on_both(&arc, &surface, &x.sections[0]);
+        let u = x.sections[0].pcurve.eval(0.0).x;
+        assert!(
+            (u - 1.0).abs() < 1e-12,
+            "the line of constant u lies in the range, got {u}"
+        );
+    }
+
+    #[test]
+    fn a_circle_about_the_axis_lies_on_a_torus_along_a_line_of_constant_v() {
+        let torus = ring();
+        let surface = Surface::Torus(torus);
+        let f = *torus.frame();
+        for v in [0.0, 0.7, FRAC_PI_2, 2.5, -PI] {
+            for axis in [f.z(), -f.z()] {
+                let (s, c) = pm_numerics::sin_cos(v);
+                let about = circle(f.origin() + f.z() * (2.0 * s), axis, 5.0 + 2.0 * c);
+                let x = intersect(&about, &surface, (0.0, TAU), turn_around());
+                assert_eq!(x.sections.len(), 1, "at v = {v}: {x:?}");
+                on_both(&about, &surface, &x.sections[0]);
+                on_line(&x.sections[0], false);
+            }
+        }
+        // Outside the outer equator by twice the tolerance the circle keeps that distance: nothing, as the general way
+        // finds.
+        let off = circle(f.origin(), f.z(), 7.0 + 2.0 * TOL);
+        assert!(agree(&off, &surface, (0.0, TAU), turn_around()).points.is_empty());
+        assert!(intersect(&off, &surface, (0.0, TAU), turn_around()).sections.is_empty());
+    }
+
+    #[test]
+    fn a_curve_in_a_plane_through_the_axis_meets_a_torus_where_it_meets_the_circles_of_its_tube() {
+        let torus = ring();
+        let surface = Surface::Torus(torus);
+        let f = *torus.frame();
+        let (r, n) = (f.radial(0.8), f.radial(0.8 + FRAC_PI_2));
+        let c = f.origin() + r * 5.0;
+        // A circle about a point of the tube crosses it twice; one beside it touches it from outside.
+        let crossing = Curve::Circle(Circle::new(Frame::from_axes(c + r * 2.0, r, f.z(), n), 1.0));
+        let x = agree(&crossing, &surface, (0.0, TAU), turn_around());
+        assert_eq!(x.points.len(), 2);
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
+        let touching = Curve::Circle(Circle::new(Frame::from_axes(c + r * 3.0, r, f.z(), n), 1.0));
+        let x = agree(&touching, &surface, (0.0, TAU), turn_around());
+        assert_eq!(x.points.len(), 1);
+        assert_eq!(x.points[0].contact, Contact::Tangential);
+        // A line through the axis pierces both tubes twice, a line along the axis through the tube twice.
+        let through = line(f.origin() + f.z() * 0.5, r);
+        assert_eq!(agree(&through, &surface, (-10.0, 10.0), turn_around()).points.len(), 4);
+        let along = line(c + r * 0.5, f.z());
+        assert_eq!(agree(&along, &surface, (-10.0, 10.0), turn_around()).points.len(), 2);
+        // An ellipse across the tube in both halves.
+        let wide = Curve::Ellipse(Ellipse::new(Frame::from_axes(f.origin(), r, f.z(), n), 6.0, 1.0));
+        assert_eq!(agree(&wide, &surface, (0.0, TAU), turn_around()).points.len(), 4);
+    }
+
+    #[test]
+    fn a_circle_of_the_tube_of_an_apple_lies_on_it_only_where_it_is_the_surface() {
+        // R = 1 < r = 2: the circle of the tube crosses the axis, and only its arc |v| ≤ v_end is the surface.
+        let apple = Torus::new(frame(Vec3::ZERO, Vec3::Z), 1.0, 2.0);
+        let surface = Surface::Torus(apple);
+        let end = apple.spindle_end();
+        let circle = tube(&apple, 0.3, true);
+        let range = Box2::new(Vec2::new(0.0, -end), Vec2::new(TAU, end));
+        let x = intersect(&circle, &surface, (-PI, PI), range);
+        assert_eq!(x.sections.len(), 1, "{x:?}");
+        let s = &x.sections[0];
+        assert!((s.t0 + end).abs() < 1e-9 && (s.t1 - end).abs() < 1e-9, "{s:?}");
+        on_both(&circle, &surface, s);
+    }
+
+    #[test]
+    fn circles_about_the_axis_and_halves_of_meridians_lie_on_a_sphere() {
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(1.0, 0.0, -1.0), Vec3::Z), 3.0));
+        let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let (s, c) = pm_numerics::sin_cos(0.4);
+        let latitude = circle(Vec3::new(1.0, 0.0, -1.0 + 3.0 * s), -Vec3::Z, 3.0 * c);
+        let x = intersect(&latitude, &sphere, (0.0, TAU), range);
+        assert_eq!(x.sections.len(), 1);
+        on_both(&latitude, &sphere, &x.sections[0]);
+        on_line(&x.sections[0], false);
+        // A great circle through both poles is two halves of a meridian, each a line of constant u (one of them split
+        // where the range of the circle begins).
+        let meridian = circle(Vec3::new(1.0, 0.0, -1.0), Vec3::new(1.0, 1.0, 0.0), 3.0);
+        let x = intersect(&meridian, &sphere, (0.0, TAU), range);
+        let covered: f64 = x.sections.iter().map(|s| s.t1 - s.t0).sum();
+        assert!(x.sections.len() >= 2 && (covered - TAU).abs() < 1e-12, "{x:?}");
+        for section in &x.sections {
+            on_both(&meridian, &sphere, section);
+            on_line(section, true);
+        }
+        // A smaller circle in a plane through the axis crosses the meridian twice.
+        let crossing = circle(Vec3::new(4.0, 0.0, -1.0), Vec3::Y, 1.0);
+        assert_eq!(agree(&crossing, &sphere, (0.0, TAU), range).points.len(), 2);
+    }
+
+    #[test]
+    fn circles_about_the_axis_and_generators_lie_on_a_cone() {
+        let half_angle = 0.5;
+        let cone = Cone::new(frame(Vec3::ZERO, Vec3::Z), 1.0, half_angle);
+        let surface = Surface::Cone(cone);
+        let range = Box2::new(Vec2::new(0.0, cone.apex_v()), Vec2::new(TAU, 10.0));
+        let (s, c) = pm_numerics::sin_cos(half_angle);
+        let about = circle(Vec3::new(0.0, 0.0, 2.0 * c), Vec3::Z, 1.0 + 2.0 * s);
+        let x = intersect(&about, &surface, (0.0, TAU), range);
+        assert_eq!(x.sections.len(), 1);
+        on_both(&about, &surface, &x.sections[0]);
+        on_line(&x.sections[0], false);
+        let generator = cone.parameter_line(ParameterAxis::V, 2.0).expect("a generator");
+        let x = intersect(&generator, &surface, (-1.0, 3.0), range);
+        assert_eq!(x.sections.len(), 1);
+        on_both(&generator, &surface, &x.sections[0]);
+        on_line(&x.sections[0], true);
+        // A line through the axis pierces both generators of its plane, above the apex.
+        let across = line(Vec3::new(-5.0, 0.0, 3.0), Vec3::X);
+        assert_eq!(agree(&across, &surface, (0.0, 10.0), range).points.len(), 2);
     }
 }

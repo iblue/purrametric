@@ -55,11 +55,10 @@
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 676,
+        "CurveEvaluations": 169,
         "LeafCopies": 2,
-        "Projections": 543,
-        "RootSteps": 408,
-        "SurfaceEvaluations": 517
+        "Projections": 40,
+        "SurfaceEvaluations": 39
       }
     }
   ]

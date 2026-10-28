@@ -1,0 +1,88 @@
+{
+  "test": "bugs/swept-circle-removed-from-a-swept-crescent-it-touches",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "05a585a9c5f72173",
+  "bodies": [
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 13,
+      "vertices": 9,
+      "genus": 3,
+      "volume": 364682.72841419734,
+      "area": 41217.066728386184,
+      "centroid": [
+        -49.807103154324146,
+        2.9150248579507805,
+        27.000317699946525
+      ],
+      "min": [
+        -117.8876695196682,
+        -27.90010822931564,
+        -42.51100426416188
+      ],
+      "max": [
+        1.409161792027114e-18,
+        32.81634474345255,
+        120.651908589046
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Sweep 2 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2)",
+        "Sweep 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 2)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 30
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 12,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 201,
+        "SurfaceEvaluations": 164
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 332,
+        "SurfaceEvaluations": 292
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CurveEvaluations": 99688,
+        "LeafCopies": 15,
+        "NewtonSolves": 4268,
+        "NewtonSteps": 5712,
+        "NotConverged": 179,
+        "Projections": 34670,
+        "QuadratureIntervals": 2242,
+        "RootSteps": 16421,
+        "SurfaceEvaluations": 64500
+      }
+    }
+  ]
+}

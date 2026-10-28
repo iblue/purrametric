@@ -1,0 +1,23 @@
+description = "Bug report 2026-10-28-014906: of the two circles of bugs/two-crescents-swept-along-arcs-and-united, the whole first swept along the arc of radius 122.79 and the crescent of the second outside the first along the arc of radius 69.10, and the first removed from the second. The circle where the first sweep starts lies on the inner torus of the second along the arc of the first circle inside the second, where the two tori touch. The boolean failed as Unsupported: a circle of the tube of a torus against a torus whose axis lies in its plane had no closed form, and the general way cannot represent the section; with that section known, tracing the two tori halved the pairs of pieces along the touch until it ran out of pairs."
+
+# Checked by hand, numerically and independent of the kernel, as for bugs/two-crescents-swept-along-arcs-and-united:
+# volume 448 911.086 − 84 228.357 (the common part) = 364 682.729; area the tori of the second outside the first,
+# 30 127.324 − 3 618.335, the torus of the first inside the second, 8 879.480, the crescent at start and end of the
+# second, 2 · 2 836.847, and the piece of the end of the first inside the second, 154.902: 41 217.067; centroid
+# (−49.80710, 2.91502, 27.00032).
+#
+# Six faces: of the second sweep its start, its end, its outer torus with a hole where the first passes out of it, and
+# its inner torus beyond the groove the first cuts into it; of the first its torus inside the second, a band around
+# the tube from the groove to the hole, and the piece of its end inside the second. The band makes a tunnel: with 13
+# edges and 9 vertices, V − E + F − (L − F) = 9 − 13 + 6 − 2 = 0 = 2 − 2 · 1, a ring. Its genus is not checked: the
+# genus of a shell counts a patch of a torus whose loops do not wind as a torus with holes.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 6
+edges = 13
+vertices = 9
+volume = 364682.7284141975
+area = 41217.0667283862
+centroid = [-49.80710315432417, 2.915024857950783, 27.000317699946535]

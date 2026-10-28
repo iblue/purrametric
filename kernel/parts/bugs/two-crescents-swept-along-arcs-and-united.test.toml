@@ -1,0 +1,26 @@
+description = "Bug report 2026-10-28-014747: two circles on Right (r = 19.116 about (0.325, 32.876) and r = 30.358 about (2.458, −12.153)) cross in two points. The crescent of the first outside the second is swept along an arc on Front of radius 122.79 about z = 150.68 turning by 59.0°, the crescent of the second outside the first along an arc of radius 69.10 about z = 57.39 turning by 129.3°, both from the plane of the sketch, and the second added to the first. The two tori swept from one circle touch along it where they start, and within their faces only at the two points where the circles cross. The boolean failed as Tangential: nothing knew the curve of that touch, because a circle of the tube of a torus against a torus whose axis lies in its plane had no closed form, and tracing never intersected the rims of the region that carry it."
+
+# Checked by hand, numerically and independent of the kernel: each sweep turns its region about its axis (along y in
+# the plane x = 0). Volume and first moments by the divergence theorem with fields about the axis of a sweep that are
+# tangent to every plane through it, so that only the tori count: for each sweep alone, and for the common part from
+# the pieces of the tori of each sweep inside the other (for every circle of a tube the intervals of the angle inside
+# the other sweep, found by bisection, integrated with Gauss-Legendre). Volume 131 166.563 + 448 911.086 − 78 474.356
+# = 501 603.293; area the tori outside the other sweep, 14 422.374 − 8 460.385 + 30 127.324 − 3 151.075, the regions at
+# start and end, 2 · (1 089.468 + 2 836.847) (π · r² less the lens of the circles), less the piece of the end of the
+# first sweep inside the second, 154.902: 40 635.967; centroid (−51.37202, 2.20463, 33.81725).
+#
+# Twelve faces: the first sweep keeps its start, its end and, where the second passes through it, its outer torus in
+# three pieces (along the start, and at the end on both sides of the second) and its inner torus in two; the second
+# keeps its start, its end, its outer torus with a hole where the first passes out of it, and its inner torus in two.
+# With 21 edges and 12 vertices, V − E + F − (L − F) = 12 − 21 + 12 − 1 = 2: a ball. Its genus is not checked: the
+# genus of a shell counts a patch of a torus whose loops do not wind as a torus with holes.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 12
+edges = 21
+vertices = 12
+volume = 501603.2932355749
+area = 40635.966903418055
+centroid = [-51.37201744982126, 2.2046337972820442, 33.8172491500805]

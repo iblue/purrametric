@@ -681,7 +681,9 @@ impl SurfacePair {
         let (rate_a, rate_b) = (da.parameters_of(tangent)?, db.parameters_of(tangent)?);
         let (ka, kb) = (fa.normal_curvature(rate_a), fb.normal_curvature(rate_b));
         let c = na.dot(nb);
-        let det = 1.0 - c * c;
+        // sin² θ = 1 − c², taken from the cross product: 1 − c² cancels to nothing where the normals are within about
+        // 10⁻⁸ of parallel (c rounds to 1), and the curvature would be infinite or not a number.
+        let det = cross.dot(cross);
         let (alpha, beta) = ((ka - c * kb) / det, (kb - c * ka) / det);
         let curvature = na * alpha + nb * beta;
         // The second derivatives of (u, v): κ = S_u u″ + S_v v″ + S_uu u′² + 2 S_uv u′v′ + S_vv v′², solved for the
