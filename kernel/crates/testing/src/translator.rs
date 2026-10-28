@@ -82,15 +82,25 @@ pub struct FeatureScriptTranslator;
 
 impl FeatureScriptTranslator {
     /// Translates `program` into a part whose bugs go to `sink`. The features are inserted and regenerated one by
-    /// one; the translation stops at the first feature that fails, which the result carries.
+    /// one; the translation stops at the first feature that fails, which the result carries. Before the work of each
+    /// feature (resolving its queries, solving its sketch, regenerating it) `started` gets the index the feature
+    /// takes in the part, e.g. so that a caller can give every feature its own timeout.
+    ///
+    /// Decision: a callback, not a translation that returns after each feature. The caller only watches; the
+    /// translation stays one call that the library and the tests use alike.
     ///
     /// # Errors
     /// [`TranslationError`] for a program that is not supported, a query that does not resolve, or a program that
     /// cannot be read.
     ///
     /// # Cost
-    /// One regeneration per feature, of that feature only.
-    pub fn translate(&self, program: &str, sink: Arc<dyn BugSink>) -> Result<Translation, TranslationError> {
+    /// One regeneration per feature, of that feature only; a call of `started` per feature.
+    pub fn translate(
+        &self,
+        program: &str,
+        sink: Arc<dyn BugSink>,
+        started: &mut dyn FnMut(usize),
+    ) -> Result<Translation, TranslationError> {
         let calls =
             read_program(program).map_err(|e| TranslationError::Syntax(format!("{} at {}", e.expected, e.offset)))?;
         let mut builder = Builder {
@@ -98,6 +108,7 @@ impl FeatureScriptTranslator {
             features: BTreeMap::new(),
             sketches: BTreeMap::new(),
             open: None,
+            started,
         };
         for call in calls {
             if let Err(failure) = builder.call(call)? {
@@ -132,19 +143,21 @@ struct OpenSketch {
 }
 
 /// The state of a translation.
-struct Builder {
+struct Builder<'a> {
     part: Part,
     /// Per id of a feature of the program the name of the feature of the kernel.
     features: BTreeMap<String, Name>,
     /// Per id of a sketch of the program the names of its entities by their ids in the program.
     sketches: BTreeMap<String, BTreeMap<String, Name>>,
     open: Option<OpenSketch>,
+    /// Told the index of every feature before its work, see [`FeatureScriptTranslator::translate`].
+    started: &'a mut dyn FnMut(usize),
 }
 
 /// The outcome of a call: done, or the failure of the feature it inserted.
 type Step = Result<Result<(), FeatureFailure>, TranslationError>;
 
-impl Builder {
+impl Builder<'_> {
     fn call(&mut self, call: Call) -> Step {
         let f = call.function.as_str();
         match f {
@@ -252,6 +265,7 @@ impl Builder {
     /// Builds the open sketch, inserts it and regenerates it.
     fn solve(&mut self) -> Step {
         let open = self.open.take().ok_or_else(|| syntax("skSolve outside a sketch"))?;
+        (self.started)(self.part.features().len());
         let name = self.part.new_feature_name(Token::Sketch);
         let at = self.part.features().len();
         let (sketch, names) = match Sketch::new(name.clone(), BasePlane::Top.frame(false)).edit(&open.edits) {
@@ -277,6 +291,7 @@ impl Builder {
     }
 
     fn extrude(&mut self, args: &[Expr]) -> Step {
+        (self.started)(self.part.features().len());
         let (id, _) = args
             .get(1)
             .and_then(Expr::feature_id)
@@ -928,7 +943,7 @@ mod tests {
     }
 
     fn translate(statements: &str) -> Result<Translation, TranslationError> {
-        FeatureScriptTranslator.translate(&program(statements), Arc::new(NoBugs))
+        FeatureScriptTranslator.translate(&program(statements), Arc::new(NoBugs), &mut |_| {})
     }
 
     /// The volumes of the bodies of the last state of a translation, sorted.
