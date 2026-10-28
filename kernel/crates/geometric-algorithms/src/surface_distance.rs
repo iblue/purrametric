@@ -7,7 +7,7 @@
 //! and every side of the rim is a line or a circle, where the same holds once more. The general way samples and
 //! refines; the closed form is an optimization tested against it.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::f64::consts::TAU;
 
 use pm_geometry::{
@@ -232,11 +232,22 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 }
 
 /// What the general projection onto a surface over a range needs of it besides the point: the start values per
-/// direction, the number of spans per direction and the boxes of the span areas, u outer, v inner.
+/// direction, the number of spans per direction, the boxes of the span areas, u outer, v inner, and the points of the
+/// surface at the start values, evaluated on first use and kept for every later projection.
+///
+/// Decision: the points at the start values do not depend on the point projected, and the many projections onto one
+/// range (the probes of the intersection of a curve with the surface) visit mostly the same areas near the curve. Kept
+/// per area, each allocated when the area is first touched, so that a single projection pays only for the areas it
+/// visits. Each is the same evaluation as before, so every distance has the same bits. Rejected: one array over the
+/// whole grid, which a single projection onto a blend surface (over a thousand by thirty start values) would allocate
+/// and fill in full.
 struct General {
     starts: [Vec<f64>; 2],
     spans: [usize; 2],
     boxes: Vec<Box3>,
+    /// Per span area (u outer, v inner) the points at the start values it owns (see [`General::owned`]), u outer,
+    /// each NaN until evaluated; the area unallocated until touched.
+    points: Vec<OnceCell<Box<[Cell<Vec3>]>>>,
 }
 
 impl General {
@@ -246,7 +257,7 @@ impl General {
     /// `uv` is finite.
     ///
     /// # Cost
-    /// The spans and a box per span area; three allocations.
+    /// The spans and a box per span area; four allocations.
     fn new(s: &Surface, uv: Box2) -> General {
         assert!(
             uv.is_finite(),
@@ -263,8 +274,39 @@ impl General {
         General {
             starts: [distance_samples(&us), distance_samples(&vs)],
             spans,
+            points: (0..boxes.len()).map(|_| OnceCell::new()).collect(),
             boxes,
         }
+    }
+
+    /// The indices of the start values in direction `axis` that span `k` owns: [`DISTANCE_SAMPLES`] from its start,
+    /// the last span also its end.
+    fn owned(&self, axis: usize, k: usize) -> std::ops::Range<usize> {
+        let count = self.starts[axis].len();
+        let lo = k * DISTANCE_SAMPLES;
+        let hi = if k + 1 == self.spans[axis] {
+            count
+        } else {
+            lo + DISTANCE_SAMPLES
+        };
+        lo..hi.min(count)
+    }
+
+    /// The point of `s` at the start values (i, j), evaluated on first use.
+    fn point(&self, s: &Surface, i: usize, j: usize) -> Vec3 {
+        let (a, b) = (
+            (i / DISTANCE_SAMPLES).min(self.spans[0] - 1),
+            (j / DISTANCE_SAMPLES).min(self.spans[1] - 1),
+        );
+        let (is, js) = (self.owned(0, a), self.owned(1, b));
+        let area = self.points[a * self.spans[1] + b].get_or_init(|| {
+            vec![Cell::new(Vec3::new(f64::NAN, f64::NAN, f64::NAN)); is.len() * js.len()].into_boxed_slice()
+        });
+        let cell = &area[(i - is.start) * js.len() + (j - js.start)];
+        if cell.get().x.is_nan() {
+            cell.set(s.eval(self.starts[0][i], self.starts[1][j]));
+        }
+        cell.get()
     }
 
     /// [`project_general`] of `p` onto `s` over `uv`, for which this was prepared.
@@ -276,15 +318,7 @@ impl General {
         let starts = &self.starts;
         let [su, sv] = starts;
         let (nu, nv) = (su.len(), sv.len());
-        // The distances at the start values, evaluated on first use (NaN until then).
-        let grid: Vec<Cell<f64>> = vec![Cell::new(f64::NAN); nu * nv];
-        let at = |i: usize, j: usize| {
-            let cell = &grid[i * nv + j];
-            if cell.get().is_nan() {
-                cell.set(p.dist(s.eval(su[i], sv[j])));
-            }
-            cell.get()
-        };
+        let at = |i: usize, j: usize| p.dist(self.point(s, i, j));
         let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
         // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside, the
         // rim does not count (see the decision).
@@ -296,12 +330,7 @@ impl General {
                     _ => true,
                 })
         };
-        // The span areas by the distance of their boxes, nearest first; per area the start values it owns, by index.
-        let owned = |count: usize, spans: usize, k: usize| {
-            let lo = k * DISTANCE_SAMPLES;
-            let hi = if k + 1 == spans { count } else { lo + DISTANCE_SAMPLES };
-            lo..hi.min(count)
-        };
+        // The span areas by the distance of their boxes, nearest first.
         let [spans_u, spans_v] = self.spans;
         let boxes = &self.boxes;
         let mut areas: Vec<(f64, usize, usize)> = Vec::with_capacity(spans_u * spans_v);
@@ -319,7 +348,7 @@ impl General {
             if best.is_some_and(|(_, d): (Vec2, f64)| reach > d) {
                 break;
             }
-            let (is, js) = (owned(nu, spans_u, a), owned(nv, spans_v, b));
+            let (is, js) = (self.owned(0, a), self.owned(1, b));
             for i in is.clone() {
                 for j in js.clone() {
                     better(&mut best, Vec2::new(su[i], sv[j]), at(i, j));
