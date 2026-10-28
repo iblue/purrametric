@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-181943: the part of fillet/round-where-two-swept-tori-meet with the same geometry and another edge where the two tori meet rounded with radius 1, about twice as long: the volume grows by 47.4 instead of 24.3. The fillet failed with CannotExtend, as the one of that test."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume grows by 47.41 and
+# the area shrinks by 86.15, in the ratio of fillet/round-where-two-swept-tori-meet (24.26 and 44.98) along an edge
+# about twice as long.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 1073409.9639143297
+area = 156017.94701066826
+centroid = [-336.2918337134433, -60.61109345633011, 9.638289696994114]

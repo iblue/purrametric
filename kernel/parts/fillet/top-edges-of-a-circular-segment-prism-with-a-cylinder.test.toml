@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-114116: on Top the segment of the circle of radius 75.8 about (6.368, −31.540) cut off by the chord y = 22.448 (x from −46.836 to 59.573), extruded 100; a circle of radius 22.289 about (2.147, 50.915) on Front, extruded 100 to the other side and added. The top edges of the arc and the chord rounded with r = 3; they meet at the corners of the segment at 45°, not tangentially, where the fillet failed with Unsupported.Vertex."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume shrinks by 418.4
+# and the area by 296.2; a convex round of radius 3 between perpendicular faces along the 224.4 of the arc and the
+# chord takes (1 − π/4)·r²·L = 433.4 and (2 − π/2)·r·L = 288.9, the rest from the corners of the segment.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 14
+vertices = 6
+genus = 0
+volume = 282901.9353548168
+area = 36517.37791920389
+centroid = [4.486218000320693, 41.427541474050756, 50.32649604868553]

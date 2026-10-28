@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-151515: on Right the rectangle (−44.858, −28.979)…(67.951, 45.674) and the segment of the circle of radius 44.37 about (−20.872, 8.347) beyond its left side, extruded 49 as one body; the four edges of its top rounded with r = 3. The arc meets the lines at 33°, not tangentially; the fillet failed with IntersectionFailed."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume shrinks by 742.0
+# and the area by 505.4; a convex round of radius 3 between perpendicular faces along the 389.0 of the three lines and
+# the arc takes (1 − π/4)·r²·L = 751.3 and (2 − π/2)·r·L = 500.9, the rest from the corners at the arc.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 464466.4027647694
+area = 37542.485765478115
+centroid = [24.461937111072018, 4.228918075077592, 8.34711266573144]

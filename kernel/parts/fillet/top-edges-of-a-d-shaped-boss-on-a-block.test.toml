@@ -1,0 +1,16 @@
+description = "Bug report 2026-10-28-180454: a block 36 high on the rectangle (−63.343, −40.829)…(89.517, 49.702) of Top; on its top face the rectangle (−3.6, −13.006)…(64.491, 19.828) and the segment of the circle of radius 18.59 about (5.119, 3.411) beyond its left side, extruded 10 and united with the block; the four edges of the top of the boss rounded with r = 1, convex. The arc meets the lines at 28°, not tangentially; the fillet failed with NoCap."
+
+# Not checked by hand: the values are the kernel's. Against the body without the round, the volume shrinks by 44.57
+# and the area by 90.32; a convex round of radius 1 between perpendicular faces along the 209.2 of the three lines and
+# the arc takes (1 − π/4)·r²·L = 44.89 and (2 − π/2)·r·L = 89.79, the rest from the corners at the arc.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 32
+vertices = 20
+genus = 0
+volume = 522813.70337744534
+area = 47203.826714963194
+centroid = [13.736392731586564, 4.388421457389521, 19.082791278332095]
