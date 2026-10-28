@@ -61,6 +61,16 @@ use pm_trace::{Module, Span, Trace};
 /// into the chain.
 pub const BLEND_EXTENSION_LIMIT: f64 = 2.0;
 
+/// Points of a contact curve, its ends excluded, at which it is tested whether it runs inside the strip of another
+/// blend on the same support.
+///
+/// The strips of two folded blends are bounded by lines and circles; where one contact curve enters the strip of the
+/// other without crossing its contact curve, it stays inside over a part of its length: two rounds side by side on a
+/// face too narrow for both, or a round along the rim of the strip of another. Three points at the quarters find
+/// every such part longer than a quarter of the curve; a shorter one crosses the contact curve of the other blend,
+/// which the intersection of the two finds.
+pub const STRIP_SAMPLES: usize = 3;
+
 /// Samples per edge for its opening, the ends included.
 ///
 /// The opening between G1 faces is smooth along the edge; two zeros between neighbouring samples would mean that the

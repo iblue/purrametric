@@ -601,3 +601,29 @@ fn the_edges_between_two_cylinders_become_cylinders() {
         triangle + 2.0 * segment_area(10.0, arc_angle(o1, t1, top)) - segment_area(r, arc_angle(centre, t1, t2));
     assert_valid_with_volume(&mut world, body, (lens - 2.0 * corner) * 10.0);
 }
+
+#[test]
+fn two_rounds_on_a_face_too_narrow_for_both_are_not_resolved_yet() {
+    // The face y = 0 of a block 6 wide between its two vertical edges: rounds of 2.9 fit beside each other, of 3 they
+    // meet in the middle and of 4 each overlaps the strip of the other; both would consume the face.
+    for (r, fits) in [(2.9, true), (3.0, false), (4.0, false)] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(6.0, 10.0, 10.0));
+        name_all(&mut world);
+        let edges = vec![
+            edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0)),
+            edge_between(&world, body, Vec3::new(6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 10.0)),
+        ];
+        let result = fillet(&mut world, body, &[(edges, r)]);
+        if fits {
+            assert_eq!(result.expect("the rounds fit").faces.len(), 2);
+            assert_valid_with_volume(&mut world, body, 600.0 - 2.0 * spandrel(r) * 10.0);
+        } else {
+            let error = result.expect_err("the rounds overlap");
+            assert!(
+                matches!(error, BlendError::Unsupported(BlendUnsupported::Strip(_))),
+                "r = {r}: {error:?}"
+            );
+        }
+    }
+}

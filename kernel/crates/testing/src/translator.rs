@@ -14,7 +14,10 @@
 //! - The `SWEPT_FACE` of an extrude from an entity: the face `Side` of the extrude from the entity.
 //! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities.
 //! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
-//!   plane.
+//!   plane; for a fillet: every face that derives from what it names.
+//! - The `CAP_EDGE` of an extrude from an entity: the edges between the face `Side` from the entity and the face
+//!   `Start` or `End`; the `SWEPT_EDGE` from two entities: the edges between their faces `Side`. `COPY`, `MERGE`,
+//!   `SPLIT` of a boolean: the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
 //!
 //! Decisions for the frame of a sketch: the kernel's rule for the frame of a sketch on a face is taken as Onshape's,
 //! and the coordinates of the program are used as they are. Measured on the frames the library stores with its
@@ -32,8 +35,8 @@ use std::sync::Arc;
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure, Part,
-    SketchFeature, SketchPlacement, State, ToolOperation,
+    BasePlane, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure,
+    FilletFeature, FilletSet, Part, SketchFeature, SketchPlacement, State, ToolOperation,
 };
 use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{Vec2, Vec3, atan2, sin_cos};
@@ -56,7 +59,7 @@ const REGION_ANGLE: f64 = 0.1;
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TranslationError {
-    /// An operation, an option or an entity the kernel does not have yet, e.g. `fillet` or `extrude endBound
+    /// An operation, an option or an entity the kernel does not have yet, e.g. `chamfer` or `extrude endBound
     /// THROUGH_ALL`; the program is not supported, which is no failure.
     Unsupported(String),
     /// A query does not resolve to an object of the kernel.
@@ -153,6 +156,7 @@ impl Builder {
             "skSetInitialGuess" => Ok(Ok(())),
             "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" => self.entity(f, &call.args),
             "extrude" => self.extrude(&call.args),
+            "fillet" => self.fillet(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
             _ => Err(TranslationError::Unsupported(f.to_string())),
@@ -371,6 +375,202 @@ impl Builder {
         Ok(self.part.regenerate(at))
     }
 
+    /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
+    ///
+    /// Decision: `allowEdgeOverflow` is taken as given; the kernel's blend does not overflow, so a fillet that needs
+    /// it fails visibly instead of being refused here. A conic cross section, variable radii, a partial fillet and
+    /// settings per vertex are unsupported, each with its own reason; chamfers are another operation.
+    fn fillet(&mut self, args: &[Expr]) -> Step {
+        let (id, _) = args
+            .get(1)
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| syntax("the id of a fillet"))?;
+        let map = args.get(2).ok_or_else(|| syntax("the parameters of a fillet"))?;
+        let Expr::Map(entries) = map else {
+            return Err(syntax("the parameters of a fillet"));
+        };
+        for (key, value) in entries {
+            let supported = match key.as_str() {
+                "entities" | "radius" | "tangentPropagation" | "allowEdgeOverflow" | "defaultsChanged" => true,
+                "crossSection" => matches!(value, Expr::Name(n) if n.ends_with(".CIRCULAR")),
+                "vertexSettings" => *value == Expr::List(Vec::new()),
+                "isVariable" | "isPartial" => *value == Expr::Bool(false),
+                _ => false,
+            };
+            if !supported {
+                return Err(TranslationError::Unsupported(format!(
+                    "fillet {key} {}",
+                    describe(value)
+                )));
+            }
+        }
+        let radius = map
+            .get("radius")
+            .and_then(Expr::number)
+            .ok_or_else(|| syntax("the radius of a fillet"))?;
+        let propagate = map.get("tangentPropagation") != Some(&Expr::Bool(false));
+        let Some(Expr::Call(f, union)) = map.get("entities") else {
+            return Err(syntax("the entities of a fillet"));
+        };
+        let [Expr::List(queries)] = union.as_slice() else {
+            return Err(syntax("the entities of a fillet"));
+        };
+        if f != "qUnion" {
+            return Err(syntax("the entities of a fillet"));
+        }
+        let mut names = Vec::new();
+        for query in queries {
+            let hits = match query {
+                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
+                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
+                    self.faces_matching(&self.face_criteria(query)?)
+                }
+                _ => return Err(query_error("an edge or a face", query)),
+            };
+            if hits.is_empty() {
+                return Err(query_error("an edge or a face named so", query));
+            }
+            names.extend(hits);
+        }
+        names.sort();
+        names.dedup();
+        let state = self.state();
+        let targets = names
+            .into_iter()
+            .map(|n| reference(state, n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let name = self.part.new_feature_name(Token::Fillet);
+        self.features.insert(id.to_string(), name.clone());
+        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate);
+        let at = self.part.insert(Feature::Fillet(feature));
+        Ok(self.part.regenerate(at))
+    }
+
+    /// The names of the edges in the current state an edge query names: per pair of face criteria, the edges between
+    /// a face of the first and a face of the second.
+    fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        let pairs = self.edge_criteria(query)?;
+        let world = self.state().world();
+        let mut names = Vec::new();
+        for (_, edge) in world.edges().iter() {
+            let faces: Vec<Name> = edge.lanes().map(|l| world.lane(l).face().name().clone()).collect();
+            let [a, b] = faces.as_slice() else {
+                continue;
+            };
+            let between = |x: &[FaceCriterion], y: &[FaceCriterion]| {
+                x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b))
+            };
+            if pairs.iter().any(|(x, y)| between(x, y) || between(y, x)) {
+                names.push(edge.name().cloned().ok_or_else(|| syntax("a named edge"))?);
+            }
+        }
+        Ok(names)
+    }
+
+    /// The pairs of face criteria an edge query names: the faces on both sides of the edges.
+    fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriteria>, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Err(query_error("an edge query", query));
+        };
+        if f != "makeQuery" {
+            return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
+        }
+        let (id, op) = args
+            .first()
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| query_error("the feature of an edge query", query))?;
+        let data = args.get(3);
+        let kind = kind_of(args);
+        let derived = || -> Result<Vec<&Expr>, TranslationError> {
+            match data.and_then(|d| d.get("derivedFrom")) {
+                Some(Expr::List(list)) => Ok(list.iter().collect()),
+                Some(one) => Ok(vec![one]),
+                None => Err(query_error("what a boolean edge derives from", query)),
+            }
+        };
+        if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
+            let mut pairs = Vec::new();
+            for d in derived()? {
+                pairs.extend(self.edge_criteria(d)?);
+            }
+            return Ok(pairs);
+        }
+        if op.ends_with("opBoolean") && kind == Some("INTERSECT") {
+            let [a, b] = derived()?[..] else {
+                return Err(query_error("the two faces of an intersection", query));
+            };
+            return Ok(vec![(self.face_criteria(a)?, self.face_criteria(b)?)]);
+        }
+        if op != "opExtrude" {
+            return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
+        }
+        let creator = self
+            .features
+            .get(id)
+            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?
+            .clone();
+        let entities = self.disambiguation_entities(data, query)?;
+        let side = |entity: &Name| FaceCriterion {
+            creator: creator.clone(),
+            roles: &[Token::Side],
+            entities: vec![entity.clone()],
+        };
+        match (kind, entities.as_slice()) {
+            (Some("CAP_EDGE"), [entity]) => {
+                let roles: &'static [Token] = match data.and_then(|d| d.get("isStart")) {
+                    Some(Expr::Bool(true)) => &[Token::Start],
+                    Some(Expr::Bool(false)) => &[Token::End],
+                    _ => &[Token::Start, Token::End],
+                };
+                let cap = FaceCriterion {
+                    creator: creator.clone(),
+                    roles,
+                    entities: vec![entity.clone()],
+                };
+                Ok(vec![(vec![side(entity)], vec![cap])])
+            }
+            (Some("SWEPT_EDGE"), [a, b]) => Ok(vec![(vec![side(a)], vec![side(b)])]),
+            _ => Err(TranslationError::Unsupported(format!("edge query {}", describe(query)))),
+        }
+    }
+
+    /// The criteria of the faces a face query names, for a fillet: those of an extrude, or of what a face of a
+    /// boolean derives from.
+    fn face_criteria(&self, query: &Expr) -> Result<Vec<FaceCriterion>, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Err(query_error("a face query", query));
+        };
+        let op = args.first().and_then(Expr::feature_id).map(|(_, op)| op);
+        if f == "makeQuery"
+            && op.is_some_and(|op| op.ends_with("opBoolean"))
+            && matches!(kind_of(args), Some("COPY" | "MERGE" | "SPLIT"))
+        {
+            let derived = match args.get(3).and_then(|d| d.get("derivedFrom")) {
+                Some(Expr::List(list)) => list.iter().collect(),
+                Some(one) => vec![one],
+                None => return Err(query_error("what a boolean face derives from", query)),
+            };
+            let mut criteria = Vec::new();
+            for d in derived {
+                criteria.extend(self.face_criteria(d)?);
+            }
+            return Ok(criteria);
+        }
+        Ok(vec![self.extrude_face(query)?])
+    }
+
+    /// The names of the faces of the current state that meet one of `criteria`.
+    fn faces_matching(&self, criteria: &[FaceCriterion]) -> Vec<Name> {
+        self.state()
+            .world()
+            .faces()
+            .iter()
+            .map(|(_, face)| face.name())
+            .filter(|name| criteria.iter().any(|c| c.matches(name)))
+            .cloned()
+            .collect()
+    }
+
     /// The references to the regions an extrude takes: `qUnion([…])` of region queries.
     fn regions(&self, entities: &Expr) -> Result<Vec<Reference>, TranslationError> {
         let Expr::Call(f, args) = entities else {
@@ -561,46 +761,8 @@ impl Builder {
             };
             return self.face_name(first);
         }
-        if op != "opExtrude" {
-            return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
-        }
-        let creator = self
-            .features
-            .get(id)
-            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?;
-        let entities = self.disambiguation_entities(data, query)?;
-        let roles: &[Token] = match (kind, data.and_then(|d| d.get("isStart"))) {
-            (Some("SWEPT_FACE"), _) => &[Token::Side],
-            (Some("CAP_FACE"), Some(Expr::Bool(true))) => &[Token::Start],
-            (Some("CAP_FACE"), Some(Expr::Bool(false))) => &[Token::End],
-            (Some("CAP_FACE"), _) => &[Token::Start, Token::End],
-            _ => return Err(TranslationError::Unsupported(format!("face query {}", describe(query)))),
-        };
-        let state = self.state();
-        let mut hits: Vec<Name> = Vec::new();
-        for (_, face) in state.world().faces().iter() {
-            let name = face.name();
-            let stem = name.stem();
-            let NameBody::Created {
-                creator: c,
-                role,
-                sources,
-            } = stem.body()
-            else {
-                continue;
-            };
-            if c != creator || !roles.contains(role) {
-                continue;
-            }
-            let bounded: Vec<Name> = if *role == Token::Side {
-                sources.clone()
-            } else {
-                sources.iter().flat_map(region_entities).collect()
-            };
-            if entities.iter().all(|e| bounded.contains(e)) {
-                hits.push(name.clone());
-            }
-        }
+        let _ = id;
+        let hits = self.faces_matching(&[self.extrude_face(query)?]);
         let mut stems: Vec<Name> = hits.iter().map(Name::stem).collect();
         stems.sort();
         stems.dedup();
@@ -609,6 +771,39 @@ impl Builder {
             (None, _) => Err(query_error("a face named so", query)),
             _ => Err(query_error("a single face named so", query)),
         }
+    }
+
+    /// The criterion of the faces an extrude face query names: `SWEPT_FACE` the face `Side` from its entity, `CAP_FACE`
+    /// the face `Start` or `End` (both without `isStart`) whose regions its entities bound.
+    fn extrude_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
+        let Expr::Call(_, args) = query else {
+            return Err(query_error("a face query", query));
+        };
+        let (id, op) = args
+            .first()
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| query_error("the feature of a face query", query))?;
+        if op != "opExtrude" {
+            return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
+        }
+        let data = args.get(3);
+        let roles: &'static [Token] = match (kind_of(args), data.and_then(|d| d.get("isStart"))) {
+            (Some("SWEPT_FACE"), _) => &[Token::Side],
+            (Some("CAP_FACE"), Some(Expr::Bool(true))) => &[Token::Start],
+            (Some("CAP_FACE"), Some(Expr::Bool(false))) => &[Token::End],
+            (Some("CAP_FACE"), _) => &[Token::Start, Token::End],
+            _ => return Err(TranslationError::Unsupported(format!("face query {}", describe(query)))),
+        };
+        let creator = self
+            .features
+            .get(id)
+            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?
+            .clone();
+        Ok(FaceCriterion {
+            creator,
+            roles,
+            entities: self.disambiguation_entities(data, query)?,
+        })
     }
 
     /// The entities of the sketch an `OSD([sQuery(…), …])` names.
@@ -638,6 +833,42 @@ impl Builder {
             }
         }
         Ok(names)
+    }
+}
+
+/// What a face query of an extrude names, structurally: a face the feature `creator` created in one of `roles`, whose
+/// sources (for `Side`) or whose regions' bounds (for `Start` and `End`) contain all `entities`.
+struct FaceCriterion {
+    creator: Name,
+    roles: &'static [Token],
+    entities: Vec<Name>,
+}
+
+/// The faces on both sides of the edges an edge query names: each side meets one of its criteria.
+type EdgeCriteria = (Vec<FaceCriterion>, Vec<FaceCriterion>);
+
+impl FaceCriterion {
+    /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.
+    fn matches(&self, name: &Name) -> bool {
+        let stem = name.stem();
+        let parts = match stem.body() {
+            NameBody::Merged { parts } => parts.iter().map(Name::stem).collect(),
+            _ => vec![stem],
+        };
+        parts.iter().any(|part| {
+            let NameBody::Created { creator, role, sources } = part.body() else {
+                return false;
+            };
+            if *creator != self.creator || !self.roles.contains(role) {
+                return false;
+            }
+            let bounded: Vec<Name> = if *role == Token::Side {
+                sources.clone()
+            } else {
+                sources.iter().flat_map(region_entities).collect()
+            };
+            self.entities.iter().all(|e| bounded.contains(e))
+        })
     }
 }
 
@@ -1041,13 +1272,73 @@ mod tests {
         assert!(matches!(translate(&unknown).err(), Some(TranslationError::Query(_))));
     }
 
+    /// A fillet `F2` of the extrude `F1` from the sketch `F0` with radius `radius` on the queries `queries`, with
+    /// `more` parameters.
+    fn fillet(queries: &[String], radius: f64, more: &str) -> String {
+        format!(
+            "fillet(context, id + \"F2\", {{\"entities\" : qUnion([{}]), \"radius\" : {radius:?} * mm, \
+             \"tangentPropagation\" : true, \"allowEdgeOverflow\" : false{more}}});",
+            queries.join(", ")
+        )
+    }
+
+    /// The query of an edge or face `kind` of the extrude `F1` from the entities `entities` of the sketch `F0`.
+    fn extrude_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
+        let set: Vec<String> = entities
+            .iter()
+            .map(|e| format!("sQuery(id + \"F0.wireOp\", EDGE, \"{e}\")"))
+            .collect();
+        format!(
+            "makeQuery(id + \"F1.opExtrude\", \"{kind}\", {entity}, {{\"disambiguationData\" : [OSD([{}])]{start}}})",
+            set.join(", ")
+        )
+    }
+
+    #[test]
+    fn a_fillet_rounds_the_edges_and_faces_its_queries_name() {
+        // The block 20 × 10 × 5. One cap edge along E0 at the top with r = 1: the block loses (1 − π/4)·1 over 20.
+        // The side edge between E0 and E1 with r = 1: (1 − π/4)·1 over the height 5. The top face with r = 1: the
+        // spandrel along the perimeter 60 and the overlaps r³·(5/3 − π/2) at the four corners counted twice.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let swept = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let overlap = 5.0 / 3.0 - std::f64::consts::PI / 2.0;
+        for (query, volume) in [
+            (cap, 1000.0 - spandrel * 20.0),
+            (swept, 1000.0 - spandrel * 5.0),
+            (top, 1000.0 - spandrel * 60.0 + 4.0 * overlap),
+        ] {
+            let translation = translate(&format!("{base}\n{}", fillet(&[query], 1.0, ""))).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            assert_eq!(translation.part.features().len(), 3);
+            assert_volumes(&translation, &[volume]);
+        }
+    }
+
     #[test]
     fn what_the_kernel_lacks_is_unsupported_and_a_broken_program_fails() {
-        let fillet = format!("{}\nfillet(context, id + \"F1\", {{}});", rectangle(""));
+        let chamfer = format!("{}\nchamfer(context, id + \"F1\", {{}});", rectangle(""));
         assert_eq!(
-            translate(&fillet).err(),
-            Some(TranslationError::Unsupported("fillet".to_string()))
+            translate(&chamfer).err(),
+            Some(TranslationError::Unsupported("chamfer".to_string()))
         );
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        for (more, reason) in [
+            (
+                ", \"crossSection\" : FilletCrossSection.CONIC, \"rho\" : 0.5",
+                "fillet crossSection FilletCrossSection.CONIC",
+            ),
+            (", \"isVariable\" : true", "fillet isVariable true"),
+        ] {
+            let program = format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, more));
+            assert_eq!(
+                translate(&program).err(),
+                Some(TranslationError::Unsupported(reason.to_string()))
+            );
+        }
         let through = format!(
             "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm, \
              \"endBound\" : BoundingType.THROUGH_ALL}});",

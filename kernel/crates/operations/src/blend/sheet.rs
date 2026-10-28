@@ -25,7 +25,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use super::definition::{Chain, End};
-use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner};
+use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, STRIP_SAMPLES, SewPartner};
 
 /// The sheet of one call: all pieces of all chains with the curves of their rims, before they are in the body.
 ///
@@ -176,6 +176,15 @@ struct EdgeBlend {
     ends: [[Option<(f64, usize)>; 2]; 2],
     /// Per end: the curves from the corner of the left contact to that of the right, with their curves on the blend.
     closings: [Vec<SheetUse>; 2],
+}
+
+/// A contact curve of the sheet on its support, for the check that the strips stay apart.
+struct StripRim {
+    face: FaceId,
+    /// The index of the blend.
+    blend: usize,
+    /// The index of the curve in the sheet.
+    curve: usize,
 }
 
 /// The corner face at a vertex where three blends meet: a piece of a sphere and the cross curves that bound it.
@@ -975,6 +984,7 @@ impl Builder<'_> {
     fn finish(mut self) -> Result<Sheet, BlendError> {
         let mut pieces = Vec::new();
         let mut uses_of_arc: BTreeMap<usize, SheetUse> = BTreeMap::new();
+        let mut contact_curves: Vec<StripRim> = Vec::with_capacity(2 * self.blends.len());
         for b in 0..self.blends.len() {
             let mut contacts = [0usize; 2];
             let ring = self.world.edge(self.blends[b].edge).is_ring();
@@ -1004,6 +1014,11 @@ impl Builder<'_> {
                     end,
                     tol: LINEAR_RESOLUTION,
                     kind: SheetCurveKind::Contact(face, on_face),
+                });
+                contact_curves.push(StripRim {
+                    face,
+                    blend: b,
+                    curve: *contact,
                 });
             }
             let blend = &self.blends[b];
@@ -1071,6 +1086,7 @@ impl Builder<'_> {
                 loops: vec![align_uses(&corner.sphere, &uses, &self.curves)],
             });
         }
+        self.check_strips_apart(&contact_curves)?;
         let mut supports: Vec<FaceId> = self.blends.iter().flat_map(|b| b.faces).collect();
         supports.sort_unstable();
         supports.dedup();
@@ -1085,6 +1101,91 @@ impl Builder<'_> {
             caps: self.caps,
             consumed,
             supports,
+        })
+    }
+
+    /// Checks that the strips of different blends stay apart: two contact curves on one support meet only at a corner
+    /// they share (a joint, a mitre, a sphere), neither runs inside the strip of the other, and two corners on one
+    /// edge of the body lie apart. Otherwise one strip holds the rim of the other, e.g. two rounds whose radii add up
+    /// to more than the width of the face between them, which would consume the face.
+    ///
+    /// Inside the strip of a blend lies a point of its support whose cross section of the blend meets the blend
+    /// within its range, and which lies nearer to the edge than the contact point of that cross section; tested at
+    /// [`STRIP_SAMPLES`] points of the other contact curve.
+    ///
+    /// # Errors
+    /// [`BlendUnsupported::Strip`] with the support, or with a face of the edge.
+    ///
+    /// # Cost
+    /// Per support with k contact curves k² / 2 intersections of curves, in closed form for lines and circles, and
+    /// k² evaluations at the samples; the corners on edges sorted once.
+    fn check_strips_apart(&self, rims: &[StripRim]) -> Result<(), BlendError> {
+        for (k, a) in rims.iter().enumerate() {
+            let face = a.face;
+            let strip = || BlendError::Unsupported(BlendUnsupported::Strip(face));
+            for b in &rims[k + 1..] {
+                if b.face != face || b.blend == a.blend {
+                    continue;
+                }
+                if self.runs_inside(a, b) || self.runs_inside(b, a) {
+                    return Err(strip());
+                }
+                let (i, j) = (a.curve, b.curve);
+                let (a, b) = (&self.curves[i], &self.curves[j]);
+                let tol = a.tol.max(b.tol);
+                let x = a
+                    .curve
+                    .intersect_curve(&b.curve, a.t0, a.t1, b.t0, b.t1, tol)
+                    .map_err(|_| strip())?;
+                let shared = |p: &CurvePoint| {
+                    [a.start, a.end].into_iter().flatten().any(|c| {
+                        (b.start == Some(c) || b.end == Some(c))
+                            && self.corners[c].position.dist(p.position) <= self.corners[c].tol + tol
+                    })
+                };
+                if !x.overlaps.is_empty() || !x.points.iter().all(shared) {
+                    return Err(strip());
+                }
+            }
+        }
+        let mut on_edges: Vec<(EdgeId, f64, usize)> = self
+            .corners
+            .iter()
+            .enumerate()
+            .filter_map(|(c, corner)| match corner.on {
+                CornerOn::Edge(edge, t) => Some((edge, t, c)),
+                CornerOn::Nothing | CornerOn::Vertex(_) => None,
+            })
+            .collect();
+        on_edges.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for pair in on_edges.windows(2) {
+            let [(edge, _, c), (other, _, d)] = pair else {
+                continue;
+            };
+            let (p, q) = (&self.corners[*c], &self.corners[*d]);
+            if edge == other && p.position.dist(q.position) <= p.tol + q.tol {
+                return Err(BlendError::Unsupported(BlendUnsupported::Strip(self.faces(*edge)[0])));
+            }
+        }
+        Ok(())
+    }
+
+    /// True if the contact curve `rim` runs inside the strip of the blend of `of` on the same support, at one of
+    /// [`STRIP_SAMPLES`] points.
+    fn runs_inside(&self, rim: &StripRim, of: &StripRim) -> bool {
+        let blend = &self.blends[of.blend];
+        let (c, r) = (&self.curves[of.curve], &self.curves[rim.curve]);
+        let edge = self.world.edge(blend.edge).curve();
+        let middle = (c.t0 + c.t1) / 2.0;
+        (1..=STRIP_SAMPLES).any(|i| {
+            let t = r.t0 + (r.t1 - r.t0) * i as f64 / (STRIP_SAMPLES + 1) as f64;
+            let p = r.curve.eval(t);
+            let u = blend.blended.section_through(p, middle);
+            if !inside(c.t0, c.t1, u) {
+                return false;
+            }
+            let e = edge.eval(u);
+            p.dist(e) < c.curve.eval(u).dist(e) - c.tol - r.tol
         })
     }
 

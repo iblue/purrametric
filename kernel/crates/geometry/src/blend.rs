@@ -214,6 +214,27 @@ impl Symmetry {
             Symmetry::Rotation(frame) => Transform::from_rotation_about(frame.origin(), frame.z(), dt),
         }
     }
+
+    /// The dt whose motion carries the cross section through `from` into the one through `to`: the distance along
+    /// the direction for a translation, the angle about the axis for a rotation, in (−π, π].
+    ///
+    /// Addition: where along a folded blend a point lies, e.g. whether a point of a support lies in the strip of a
+    /// blend.
+    ///
+    /// # Preconditions
+    /// For a rotation neither point lies on the axis.
+    pub fn shift(&self, from: Vec3, to: Vec3) -> f64 {
+        match self {
+            Symmetry::Translation(d) => (to - from).dot(*d),
+            Symmetry::Rotation(frame) => {
+                let angle = |p: Vec3| {
+                    let q = p - frame.origin();
+                    atan2(q.dot(frame.y()), q.dot(frame.x()))
+                };
+                unroll(angle(to) - angle(from), 0.0, TAU)
+            }
+        }
+    }
 }
 
 /// A point where the cross section touches a support.
@@ -652,6 +673,19 @@ impl Blended {
         Vec2::new(u, unroll(v, 0.0, TAU))
     }
 
+    /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
+    /// perpendicular to the edge, or the half plane through the axis; unrolled next to `near_u` for a rotation.
+    ///
+    /// Addition: whether a point of a support lies in the strip of the blend, between the edge and the contact curve
+    /// of the same cross section.
+    pub fn section_through(&self, p: Vec3, near_u: f64) -> f64 {
+        let u = self.t_ref + self.symmetry.shift(self.contact_ref[0].position, p);
+        match self.symmetry {
+            Symmetry::Translation(_) => u,
+            Symmetry::Rotation(_) => unroll(u, near_u, TAU),
+        }
+    }
+
     /// The centre of the cross section at u.
     ///
     /// Addition: where the ball is, e.g. for the centre of a sphere at a corner where three blends meet.
@@ -859,6 +893,13 @@ mod tests {
                 (shoulder - m).normalized().expect("off the centre").dist(n) < tol,
                 "the normal leaves the centre"
             );
+            for p in [shoulder, shoulder + (shoulder - m) * 2.0] {
+                let section = b.section_through(p, u);
+                assert!(
+                    (section - u).abs() < tol,
+                    "the cross section through a point of it: {section} for {u}"
+                );
+            }
         }
     }
 
@@ -1145,5 +1186,8 @@ mod tests {
         assert!(!Surface::Torus(tilted).invariant_under(&Symmetry::Rotation(
             Frame::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X, Vec3::Y).expect("frame")
         )));
+        assert_eq!(t.shift(Vec3::X, Vec3::new(5.0, 3.0, 1.0)), 3.0);
+        assert!((r.shift(Vec3::X, Vec3::new(0.0, -2.0, 7.0)) + FRAC_PI_2).abs() < 1e-15);
+        assert!((r.shift(Vec3::new(-1.0, 1e-9, 0.0), Vec3::new(-1.0, -1e-9, 0.0)) - 2e-9).abs() < 1e-15);
     }
 }
