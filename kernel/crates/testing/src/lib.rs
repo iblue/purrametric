@@ -27,7 +27,7 @@ pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
-pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, TestRunner};
+pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
 };

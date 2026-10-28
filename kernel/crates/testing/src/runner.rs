@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_analysis::prelude::*;
 use pm_api::errors::error_view;
-use pm_api::file::{read_part, write_bug};
+use pm_api::file::{OpenedPart, read_part, write_bug};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_face_algorithms::prelude::*;
-use pm_features::{FeatureError, FeatureFailure, Part, State};
+use pm_features::{Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3};
 use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
@@ -178,30 +178,8 @@ impl TestRunner {
                 failures.push(failure(format!("the trace at {level} changes the result")));
             }
         }
-        let mut bodies = Vec::new();
-        for &b in state.bodies() {
-            let body = state.world().body(b);
-            for error in state.world().deep_check(Some(b)) {
-                failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
-            }
-            for edge in body.edges().filter(|e| e.is_slit()) {
-                failures.push(failure(format!(
-                    "{}: the slit {:?} remains in the result",
-                    body.name().to_text(),
-                    edge.id()
-                )));
-            }
-            for [a, b] in side_by_side_on_one_surface(body) {
-                failures.push(failure(format!(
-                    "{}: the faces {a:?} and {b:?} lie side by side on one surface",
-                    body.name().to_text()
-                )));
-            }
-            match figures(body) {
-                Ok(figures) => bodies.push(figures),
-                Err(f) => failures.push(f),
-            }
-        }
+        let (bodies, invalid) = checked_bodies(state);
+        failures.extend(invalid);
         failures.extend(expectations(&test.expectations, &outcome, &bodies));
         let snapshot = Snapshot {
             test: test.name.clone(),
@@ -339,12 +317,60 @@ impl TestRunner {
         }
     }
 
+    /// Regenerates the part of `test` once per radius of `radii` with the radius of every set of its fillet `fillet`
+    /// (its name as text, e.g. `Fillet 4`) replaced by it, and checks each result for what always holds (validity,
+    /// see [`TestRunner::run`]): the sweep of a parameter, which shows that a feature builds over a range and how its
+    /// result follows the parameter there. Neither expectations nor snapshots: the test that sweeps judges the
+    /// figures.
+    ///
+    /// # Errors
+    /// A text for the developer if the part cannot be read or is refused, or has no fillet named `fillet`.
+    ///
+    /// # Cost
+    /// Per radius one regeneration of the part, the full check and the mass properties of every body.
+    pub fn sweep_fillet(&self, test: &PartTest, fillet: &str, radii: &[f64]) -> Result<Vec<SweepPoint>, String> {
+        let PartSource::File(path) = &test.source;
+        let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let read = || read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"));
+        let at = read()?
+            .features
+            .iter()
+            .position(|f| matches!(f, Feature::Fillet(_)) && f.name().to_text() == fillet)
+            .ok_or_else(|| format!("{} has no fillet {fillet}", test.name))?;
+        let mut points = Vec::with_capacity(radii.len());
+        for &radius in radii {
+            let mut opened = read()?;
+            let old = &opened.features[at];
+            let Feature::Fillet(f) = old else {
+                unreachable!("the feature at {at} is the fillet found in the same file");
+            };
+            let sets = f.sets().iter().map(|s| FilletSet { radius, ..s.clone() }).collect();
+            let mut changed = Feature::Fillet(FilletFeature::new(f.header().name().clone(), sets, f.propagate()));
+            changed.adopt_settings(old);
+            opened.features[at] = changed;
+            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off);
+            let (bodies, failures) = checked_bodies(regenerated.part.current());
+            points.push(SweepPoint {
+                radius,
+                outcome: outcome(&regenerated.result),
+                bodies,
+                failures,
+            });
+        }
+        Ok(points)
+    }
+
     /// Regenerates the part of `content` from the start with the trace at `level`.
     ///
     /// # Errors
     /// A text for the developer if the file is refused.
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
         let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        Ok(self.regenerate_opened(test, opened, level))
+    }
+
+    /// Regenerates the part `opened` from the start with the trace at `level`.
+    fn regenerate_opened(&self, test: &PartTest, opened: OpenedPart, level: TraceLevel) -> Regenerated {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
         let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
         let records = Arc::new(Mutex::new(Records::default()));
@@ -352,8 +378,51 @@ impl TestRunner {
         let result = part.regenerate(0);
         part.set_trace(TraceLevel::Off, None, monotonic_clock);
         let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);
-        Ok(Regenerated { part, result, records })
+        Regenerated { part, result, records }
     }
+}
+
+/// One result of a sweep (see [`TestRunner::sweep_fillet`]).
+#[derive(Clone, Debug)]
+pub struct SweepPoint {
+    /// The value of the parameter.
+    pub radius: f64,
+    /// How the regeneration ended.
+    pub outcome: TestOutcome,
+    /// The figures of every body of the result, also where a feature failed (the state before it).
+    pub bodies: Vec<BodySnapshot>,
+    /// What always holds and does not (see [`checked_bodies`]).
+    pub failures: Vec<TestFailure>,
+}
+
+/// The figures of every body of `state` with the failures of what always holds for them: the full check, no slit left,
+/// no two faces side by side on one surface, and mass properties and area that converge.
+fn checked_bodies(state: &State) -> (Vec<BodySnapshot>, Vec<TestFailure>) {
+    let (mut bodies, mut failures) = (Vec::new(), Vec::new());
+    for &b in state.bodies() {
+        let body = state.world().body(b);
+        for error in state.world().deep_check(Some(b)) {
+            failures.push(failure(format!("{}: {error:?}", body.name().to_text())));
+        }
+        for edge in body.edges().filter(|e| e.is_slit()) {
+            failures.push(failure(format!(
+                "{}: the slit {:?} remains in the result",
+                body.name().to_text(),
+                edge.id()
+            )));
+        }
+        for [a, b] in side_by_side_on_one_surface(body) {
+            failures.push(failure(format!(
+                "{}: the faces {a:?} and {b:?} lie side by side on one surface",
+                body.name().to_text()
+            )));
+        }
+        match figures(body) {
+            Ok(figures) => bodies.push(figures),
+            Err(f) => failures.push(f),
+        }
+    }
+    (bodies, failures)
 }
 
 /// The pairs of different faces of the body across one of its edges that share their surface
