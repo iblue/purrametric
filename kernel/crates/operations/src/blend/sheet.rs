@@ -1408,7 +1408,10 @@ impl Builder<'_> {
         (1..=STRIP_SAMPLES).any(|i| {
             let t = r.t0 + (r.t1 - r.t0) * i as f64 / (STRIP_SAMPLES + 1) as f64;
             let p = r.curve.eval(t);
-            let u = blend.blended.section_through(p, middle);
+            let u = blend
+                .blended
+                .section_through(p, middle)
+                .expect("the blends of the closed form fold, with their cross sections in closed form");
             if !inside(c.t0, c.t1, u) {
                 return false;
             }
