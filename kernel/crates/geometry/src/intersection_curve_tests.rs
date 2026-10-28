@@ -460,6 +460,24 @@ fn the_node_of_a_great_circle_has_its_tangent_and_curvature() {
 }
 
 #[test]
+fn the_node_of_two_planes_within_a_hair_of_parallel_is_straight() {
+    // Two planes through the x axis at an angle of 10⁻⁹ (above the angular resolution): their line along x, with
+    // the curvature zero. Their normals are within 10⁻⁹ of parallel, where 1 − (n_a · n_b)² cancels to nothing.
+    let angle = 1e-9;
+    let a = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let b = Frame::new(Vec3::ZERO, Vec3::new(0.0, -angle, 1.0), Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(Surface::Plane(Plane::new(a)), Surface::Plane(Plane::new(b)), None);
+    let p = GuidePoint {
+        position: Vec3::new(1.0, 0.0, 0.0),
+        uv_a: Vec2::new(1.0, 0.0),
+        uv_b: Vec2::new(1.0, 0.0),
+    };
+    let node = pair.node(p, 0.0).expect("they cut across");
+    assert!((node.tangent.x.abs() - 1.0).abs() < 1e-12, "{:?}", node.tangent);
+    assert_eq!(node.curvature, Vec3::ZERO);
+}
+
+#[test]
 fn the_node_has_the_second_derivatives_of_both_parameters() {
     // A plane through the centre of a sphere of radius 3: on the plane (u, v) are the coordinates of the point, so
     // d²(u, v)/dt² is the curvature vector −x / 9 in the plane; on the sphere the great circle is the equator, along

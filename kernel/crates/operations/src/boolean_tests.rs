@@ -991,20 +991,16 @@ fn a_cavity_touching_the_top_face_from_inside_fails() {
 }
 
 #[test]
-fn an_edge_lying_in_a_sphere_is_an_intersection_the_kernel_does_not_have_yet() {
-    // The top circle of a cylinder of radius 3 is the equator of a ball of radius 3: the section of the edge on the
-    // sphere needs a fitted curve in its parameter plane.
+fn a_column_whose_top_circle_is_the_equator_of_a_ball_unites_with_its_upper_half() {
+    // The top circle of a column of radius 3 from z = −5 to 0 is the equator of a ball of radius 3: a line of
+    // constant latitude of the sphere, the section of the edge on it exact. The lower half of the ball lies in the
+    // column, its top in the ball: the column 45π with the half ball 18π on top, 63π. Three faces: the bottom, the
+    // side of the column and the upper half of the sphere; the bottom circle and the equator.
     let mut world = World::new();
     let target = column(&mut world, 1, 0.0, 0.0, 3.0, -5.0, 5.0);
     let tool = ball(&mut world, 2, Vec3::ZERO, 3.0);
-    let error = world.boolean(target, &[tool], BoolOp::Unite).expect_err("fails");
-    assert!(
-        matches!(
-            error,
-            crate::BooleanError::IntersectionFailed(_, pm_geometric_algorithms::IntersectionError::Unsupported(_))
-        ),
-        "{error:?}"
-    );
+    let result = run(&mut world, target, &[tool], BoolOp::Unite, &[63.0 * PI]);
+    assert_eq!(counts(&world, result.bodies[0]), (3, 2, 0));
 }
 
 #[test]

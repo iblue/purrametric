@@ -1,0 +1,87 @@
+{
+  "test": "bugs/two-crescents-swept-along-arcs-and-united",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "2f445c2318d1cb90",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 21,
+      "vertices": 12,
+      "genus": 8,
+      "volume": 501603.293235575,
+      "area": 40635.966903418055,
+      "centroid": [
+        -51.37201744982126,
+        2.2046337972820442,
+        33.81724915008049
+      ],
+      "min": [
+        -115.84463864997383,
+        -27.90010822931564,
+        -42.51100426416188
+      ],
+      "max": [
+        1.4555509342328596,
+        32.81634474345255,
+        120.651908589046
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)), Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)), Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›), Sweep 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 2))›",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›)",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Sweep 2 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1), Sweep 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 2), Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›))›",
+        "Sweep 2 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1), Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›))›",
+        "Sweep 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 2)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 30
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 12,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 300,
+        "SurfaceEvaluations": 260
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 76602,
+        "LeafCopies": 12,
+        "NewtonSolves": 5555,
+        "NewtonSteps": 7323,
+        "NotConverged": 185,
+        "Projections": 47025,
+        "QuadratureIntervals": 4526,
+        "RootSteps": 30370,
+        "SurfaceEvaluations": 89579
+      }
+    }
+  ]
+}

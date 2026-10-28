@@ -31,7 +31,8 @@
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a ·
 //!    n_b), its eigenvalues λ₁, λ₂ (|λ₁| ≤ |λ₂|) and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the
 //!    tolerance along each eigenvector, and D half the diagonal of the space of the region: farther apart than the
-//!    tolerance there, `NotConverged`; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential`; Q definite, an
+//!    tolerance there, `NotConverged`; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential` (unless a touch
+//!    explains it, see the deviations); Q definite, an
 //!    isolated point `Touching`, without a closed branch that lies in the ball of radius w₂ around it (a cut shallower
 //!    than the tolerance), and `NotConverged` if a branch ends there; Q indefinite, two branches cross: a point
 //!    `Junction`. Its four half directions x (Q(x, x) = 0) each have the zone s₀ = √(tol / |Q · x|), in which the
@@ -39,14 +40,26 @@
 //!    from a seed at s₀ along them, a branch that passes the crossing within the tolerance is split there, and every
 //!    branch ends there with its zone of touch, in which its exact points are the foot of its guide.
 //! 6. **Assembling** into branches with both curves in the parameter planes as sides of the intersection curve, always
-//!    `Transversal`, in the order of their seeds.
+//!    `Transversal`, in the order of their seeds; before them the touches along rims, `Tangential`.
 //!
 //! Deviations, where the documentation leaves the choice open:
 //! - A branch is cut at the parameter ranges of the region, not at its space, which only bounds the search: as the
 //!   closed forms do with their circles. The caller trims the branches with the loops of its faces anyway.
-//! - A section of a rim that lies on the other surface contributes its middle as a start point, and tracing follows
-//!   it like any branch, instead of becoming a branch of its own with the parameter line as its curve: a transversal
-//!   one is traced alike, and a tangential one ends in singular points and fails as `Tangential`.
+//! - A transversal section of a rim that lies on the other surface contributes its middle as a start point, and
+//!   tracing follows it like any branch, instead of becoming a branch of its own with the parameter line as its
+//!   curve. A tangential section (the normals parallel within the angular resolution) is a **touch** along the rim:
+//!   a branch with the parameter line as its curve, `Tangential`, cut to the parameter ranges, as the documentation
+//!   has it. No branch starts on a touch, and a singular point whose zone of touch (w₂ around it) a touch or a
+//!   tangential branch of `known` passes is no failure `Tangential`: the curve along which the surfaces touch is
+//!   known. It is no point of its own either, unless branches end there (a point `Junction`, where they change from
+//!   crossing to touching). The rims of the region itself carry the common touch (the edge where two faces touch),
+//!   but the subdivision never makes them rims of a leaf there; they are intersected only when a singular point needs
+//!   a touch to explain it.
+//! - A seed whose band across the branch, tol / sin θ, is wider than half the space of the region lies in a zone of
+//!   touch too: beside a touch the direction n_a × n_b runs along it, where θ does not grow.
+//! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
+//!   distance of the surfaces follows its second order across the branch (see [`Strip`]): the normal cones of pieces
+//!   on a touch never separate.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
 //!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
@@ -68,17 +81,18 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, PCurve, PCurveEval,
-    ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
+    Condition, Curve, CurveEval, Direction, DomainLimit, GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve,
+    PCurveEval, ParameterAxis, Side, Surface, SurfaceEval, SurfacePair, TouchZone,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, Vec2, Vec3, acos,
-    sin_cos, sqrt,
+    same_parameter, sin_cos, sqrt,
 };
 
-use crate::curve_distance::{project, project_from};
+use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::surface_distance;
-use crate::surface_surface::{Geometry, Raw};
+use crate::surface_lift::{Lift, Lifted, Pair, emit};
+use crate::surface_surface::{Geometry, Raw, Unclosed};
 use crate::{Contact, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind, SearchRegion};
 
 /// The most pairs of pieces the search for start points lays out for a pair of surfaces. Guards against endless
@@ -146,6 +160,72 @@ struct Pieces {
     b: Box2,
 }
 
+/// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
+/// order, ½ · |λ₂| · s², within a strip about the curve (see [`Search::verified_reach`]). Two: a branch beside the
+/// curve needs the distance to fall to zero, far below its second order, and within a factor of two the higher orders
+/// change it by less than the second order itself, so the samples are far from such a zero. Depends on nothing else.
+const STRIP_MODEL_FACTOR: f64 = 2.0;
+
+/// The factor between neighbouring distances across a touch at which the strip about it is checked (see
+/// [`Search::verified_reach`]): doubling reaches the width of the strip from the band of the touch in about
+/// log₂(width / band) samples and overshoots it at most twofold. Depends on nothing else.
+const STRIP_GROWTH: f64 = 2.0;
+
+/// A strip about a curve along which both surfaces touch: the points within `radius` of the curve whose foot on it
+/// lies inside its range. Within it the distance of the surfaces follows its second order across the curve (checked at
+/// samples, see [`Search::verified_reach`]), so they meet nowhere else in it; inside the band in which they lie within
+/// the tolerance across the curve every cut is shallower than the tolerance, part of the touch. The subdivision drops a
+/// pair whose pieces both lie in a strip: the normal cones of two pieces on a touch never separate, and halving them
+/// down to the minimum size along the whole curve would cost its length over the minimum size in pairs.
+///
+/// Decision (the documentation leaves open how the subdivision passes a known touch): rejected are halving down to the
+/// band alone, which is rigorous but costs pairs in proportion to the length of the curve over the width of the band
+/// (beyond 16,384 pairs for a touch of 20 mm with a band of 0.05 mm), because beside the band the normals of both
+/// surfaces stay parallel at points apart by little more than the distance from the curve; and factoring the touch out
+/// of the distance, which needs a tracer of its own. The strip is checked at samples, as the general way of a curve
+/// against a surface finds its start values, not with the guarantee of the normal cones.
+///
+/// The radius is checked per sample of the curve: where the surfaces stop separating as their second order says
+/// (towards a point where a branch crosses the touch, λ₂ = 0) the strip narrows to nothing there, and the subdivision
+/// halves the pairs about that point as about a singular point.
+///
+/// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
+/// the strip runs from the first to the last. Established by [`Search::strips`].
+#[derive(Clone, Debug)]
+struct Strip {
+    curve: Curve,
+    samples: Vec<(f64, f64)>,
+}
+
+impl Strip {
+    /// True if the box lies in the strip: its centre within the radius less half its diagonal of the curve, with its
+    /// foot at least half the diagonal (along the curve) from the ends of the range. The radius there is the smallest
+    /// of the samples on both sides of the foot and of those within half the diagonal of it.
+    fn holds(&self, b: &Box3) -> bool {
+        let half = b.diagonal() / 2.0;
+        let (t0, t1) = (self.samples[0].0, self.samples[self.samples.len() - 1].0);
+        let (t, distance) = project(&self.curve, b.center(), t0, t1);
+        let margin = |from: f64| is_longer_than(&self.curve, from.min(t), from.max(t), half);
+        if !margin(t0) || !margin(t1) {
+            return false;
+        }
+        let foot = self.curve.eval(t);
+        let radius = self
+            .samples
+            .windows(2)
+            .filter(|w| w[0].0 <= t && t <= w[1].0)
+            .flat_map(|w| [w[0].1, w[1].1])
+            .chain(
+                self.samples
+                    .iter()
+                    .filter(|&&(s, _)| self.curve.eval(s).dist(foot) <= half)
+                    .map(|&(_, r)| r),
+            )
+            .fold(f64::INFINITY, f64::min);
+        distance + half <= radius
+    }
+}
+
 /// How a traced branch ends in one direction.
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -193,8 +273,10 @@ pub(crate) fn traced(
     let Some(search) = Search::new(a, b, region, tol) else {
         return Ok(Geometry::default());
     };
-    let (starts, candidates) = search.start_points()?;
-    search.trace(starts, candidates, hints)
+    let strips = search.strips(hints);
+    let mut touches = Vec::new();
+    let (starts, candidates) = search.start_points(&strips, &mut touches)?;
+    search.trace(starts, candidates, touches, hints)
 }
 
 /// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
@@ -218,7 +300,7 @@ pub(crate) fn traced_from(
         return Ok(Geometry::default());
     };
     let starts = starts.iter().map(|&p| search.through(p)).collect();
-    search.trace(starts, Vec::new(), hints)
+    search.trace(starts, Vec::new(), Vec::new(), hints)
 }
 
 /// The search of one call: the pair with its form, the region cut to the domains with the reasons at its sides, and
@@ -287,17 +369,20 @@ impl<'s> Search<'s> {
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then
-    /// classifies the singular points: steps 4 to 6 of the module.
+    /// classifies the singular points: steps 4 to 6 of the module. The touches along rims (see
+    /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region.
     fn trace(
         &self,
         mut starts: Vec<GuidePoint>,
         mut candidates: Vec<Candidate>,
+        mut touches: Vec<Raw>,
         hints: &Hints,
     ) -> Result<Geometry, IntersectionError> {
         starts.extend(hints.through.iter().map(|&p| self.through(p)));
-        let starts = self.cleaned(starts, hints);
+        let starts = self.cleaned(starts, &touches, hints);
         let mut branches: Vec<Raw> = Vec::new();
-        let mut known: Vec<Known> = Vec::new();
+        self.touch_branches(&touches, &mut branches)?;
+        let mut known: Vec<Known> = branches.iter().map(|r| Known::of(r, self.tol)).collect();
         for start in starts {
             let on_known =
                 |p: Vec3, branches: &[Raw]| branches.iter().zip(&known).any(|(r, k)| k.holds(r, p, self.tol));
@@ -312,8 +397,13 @@ impl<'s> Search<'s> {
                 continue;
             };
             // Beside a crossing the band in which the surfaces lie within the tolerance is wide, and a start there
-            // can lie farther than the tolerance from the branch its seed lies on.
-            if on_known(seed.position, &branches) || !self.within_ranges(&seed) {
+            // can lie farther than the tolerance from the branch its seed lies on. Beside a curve along which the
+            // surfaces touch the band is as wide, and the direction n_a × n_b runs along that curve, where the
+            // surfaces stay together: no branch starts there.
+            if on_known(seed.position, &branches)
+                || !self.within_ranges(&seed)
+                || self.on_touch(seed.position, self.reaches(&seed).1, &touches, hints)
+            {
                 continue;
             }
             let (raw, singular) = self.branch(seed)?;
@@ -339,7 +429,7 @@ impl<'s> Search<'s> {
             known.push(Known::of(&raw, self.tol));
             branches.push(raw);
         }
-        let points = self.singular_points(candidates, &mut branches)?;
+        let points = self.singular_points(candidates, &mut branches, &mut touches, hints)?;
         Ok(Geometry {
             branches,
             regions: Vec::new(),
@@ -355,8 +445,46 @@ impl<'s> Search<'s> {
         }
     }
 
-    /// The start points from the subdivision, and the candidates for singular points from its suspicious leaves.
-    fn start_points(&self) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
+    /// Adds the touches along rims to `branches`: tangential, with their exact curves in the parameter planes, cut to
+    /// the parameter ranges of the region.
+    ///
+    /// # Errors
+    /// None in fact: the curves are exact, and only a fit could fail.
+    fn touch_branches(&self, touches: &[Raw], branches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
+        let mut along = Geometry::default();
+        for touch in touches {
+            let (on_a, on_b) = (Lift::Exact(touch.pcurve_a.clone()), Lift::Exact(touch.pcurve_b.clone()));
+            let lifted = Lifted {
+                curve: &touch.curve,
+                range: (touch.t0, touch.t1, touch.closed),
+                lifts: [&on_a, &on_b],
+                stops: &[],
+                contact: Contact::Tangential,
+                deviation: touch.deviation,
+            };
+            let pair = Pair {
+                a: self.a,
+                b: self.b,
+                region: &self.region,
+                tol: self.tol,
+            };
+            emit(pair, &lifted, &mut along).map_err(|e| match e {
+                Unclosed::Failed(e) => e,
+                Unclosed::Traced => unreachable!("exact curves in the parameter planes need no closed form"),
+            })?;
+        }
+        branches.extend(along.branches);
+        Ok(())
+    }
+
+    /// The start points from the subdivision and the candidates for singular points from its suspicious leaves; the
+    /// touches along the rims of the leaves go to `touches` (see [`Search::line_starts`]). A pair whose pieces both
+    /// lie in one of `strips` falls away (see [`Search::strips`]).
+    fn start_points(
+        &self,
+        strips: &[Strip],
+        touches: &mut Vec<Raw>,
+    ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
         let mut pairs = vec![Pieces {
             a: self.region.uv_a,
@@ -374,6 +502,9 @@ impl<'s> Search<'s> {
                 || !wide_a.intersects(&self.region.space)
                 || !wide_b.intersects(&self.region.space)
             {
+                continue;
+            }
+            if strips.iter().any(|s| s.holds(&box_a) && s.holds(&box_b)) {
                 continue;
             }
             if self.a.normal_cone(p.a).is_separated(&self.b.normal_cone(p.b)) {
@@ -412,21 +543,148 @@ impl<'s> Search<'s> {
         rims.sort_by_key(|x| x.line.key());
         let mut starts = Vec::new();
         for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
-            self.line_starts(group, &mut starts)?;
+            self.line_starts(group[0].line, group, &mut starts, touches)?;
         }
         Ok((starts, candidates))
     }
 
-    /// The start points on the rims `rims` of leaves on one parameter line, see the module: the line over the whole
-    /// range of its surface against the other surface over its whole range, once; of its points, and of the middles of
-    /// its sections, those on a rim with their point of the other surface in the piece of that rim; also the middle of
-    /// a section that the intersection of a curve and a surface cannot represent (e.g. where the line passes through
-    /// the zone of touch of a crossing within the tolerance): it reports the middle as the point of its failure.
+    /// The touches along the rims of the region itself (see [`Search::line_starts`]): the subdivision never makes
+    /// them rims of a leaf (the normal cones of pieces on both sides of a touch never separate), while a touch along a
+    /// rim of the region is the common case, the edge where two faces touch or the contact curve of a blend. Looked
+    /// for only when a singular point needs a touch to explain it (see [`Search::singular_points`]), so that a pair
+    /// without one pays nothing for them.
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsCurve::intersect_surface`], see [`Search::line_starts`].
+    ///
+    /// # Cost
+    /// One intersection of a parameter line with the other surface per bounded rim, at most eight.
+    fn region_touches(&self, touches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
+        for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
+            let range = self.uv(side);
+            for line in ParameterAxis::ALL {
+                let across = line.other().index();
+                if !self.bounded[i][across] {
+                    continue;
+                }
+                for at in [range.min.component(across), range.max.component(across)] {
+                    self.line_starts(RimLine { side, axis: line, at }, &[], &mut Vec::new(), touches)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The strips about the tangential branches of the hints `known`, see [`Strip`]: at each of its samples as wide as
+    /// the distance of the surfaces follows its second order across the branch there (up to half the diagonal of the
+    /// space of the region), with samples added between two neighbours that lie farther apart than the narrower of
+    /// them is wide, so that the samples check the distance on a grid of about equal spacing both along and across the
+    /// branch. A branch where that fails at every sample gives none.
+    ///
+    /// # Cost
+    /// Per branch [`Search::verified_reach`] at its samples ([`samples`]) and at about its length over the width of
+    /// its strip more.
+    fn strips(&self, hints: &Hints) -> Vec<Strip> {
+        let half = self.region.space.diagonal() / 2.0;
+        hints
+            .known
+            .iter()
+            .filter(|k| k.contact == Contact::Tangential)
+            .filter_map(|k| {
+                let reach = |t: f64| {
+                    let p = GuidePoint {
+                        position: k.curve.eval(t),
+                        uv_a: k.pcurve_a.eval(t),
+                        uv_b: k.pcurve_b.eval(t),
+                    };
+                    (t, self.verified_reach(&p, k.curve.derivative(t), half))
+                };
+                let mut samples: Vec<(f64, f64)> = samples(&k.curve, k.t0, k.t1).into_iter().map(reach).collect();
+                let mut i = 0;
+                while i + 1 < samples.len() {
+                    let ((s, r), (u, q)) = (samples[i], samples[i + 1]);
+                    let narrower = r.min(q);
+                    if narrower > 0.0 && is_longer_than(&k.curve, s, u, narrower) {
+                        samples.insert(i + 1, reach((s + u) / 2.0));
+                    } else {
+                        i += 1;
+                    }
+                }
+                samples.iter().any(|&(_, r)| r > 0.0).then(|| Strip {
+                    curve: k.curve.clone(),
+                    samples,
+                })
+            })
+            .collect()
+    }
+
+    /// How far, up to `limit`, from the point `p` of a curve along which the surfaces touch (with the tangent
+    /// `tangent`) the distance of a from b follows its second order across the curve, ½ · |λ₂| · s² (λ₂ of
+    /// [`Search::separation`]), within the factor [`STRIP_MODEL_FACTOR`]: on a across the curve to both sides from
+    /// s = w₂ (of [`Search::reaches`]) on, [`STRIP_GROWTH`] times as far each time, the largest s that holds on both
+    /// sides; a side holds as far as `limit` or as far as it stays in the parameter range of a. Zero where the surfaces
+    /// do not separate across the curve, or not as their second order says already at w₂.
+    ///
+    /// # Cost
+    /// One projection onto b per sample, at most 2 · log₂(`limit` / w₂).
+    fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64) -> f64 {
+        let (_, l2) = self.separation(p);
+        let w2 = self.reaches(p).1;
+        if l2 == 0.0 || !w2.is_finite() {
+            return 0.0;
+        }
+        let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 1);
+        let Some(across) = da
+            .normal()
+            .and_then(|n| n.cross(tangent).normalized())
+            .and_then(|e| da.parameters_of(e))
+        else {
+            return 0.0;
+        };
+        let mut reach = limit;
+        for sign in [1.0, -1.0] {
+            let mut verified = 0.0;
+            let mut s = w2;
+            let side = loop {
+                let uv = p.uv_a + across * (sign * s);
+                if s > limit || !self.region.uv_a.contains(uv) {
+                    break limit;
+                }
+                let q = self.a.eval(uv.x, uv.y);
+                let distance = surface_distance::project(self.b, q, self.region.uv_b).1;
+                let offset = q.dist(p.position);
+                let model = 0.5 * l2.abs() * offset * offset;
+                if distance * STRIP_MODEL_FACTOR < model || distance > model * STRIP_MODEL_FACTOR {
+                    break verified;
+                }
+                verified = offset;
+                s *= STRIP_GROWTH;
+            };
+            reach = reach.min(side);
+        }
+        reach
+    }
+
+    /// The start points on the rims `rims` of leaves on the parameter line `rim`, see the module: the line over the
+    /// whole range of its surface against the other surface over its whole range, once; of its points, and of the
+    /// middles of its transversal sections, those on a rim with their point of the other surface in the piece of that
+    /// rim; also the middle of a section that the intersection of a curve and a surface cannot represent (e.g. where
+    /// the line passes through the zone of touch of a crossing within the tolerance): it reports the middle as the
+    /// point of its failure. A section along which the normals of both surfaces are parallel within the angular
+    /// resolution (at its middle) is a touch along the line: it goes to `touches`, with the line in its own parameter
+    /// plane and the curve of the section in the other, unless a touch found before holds its ends and its middle
+    /// (the same line seen from both surfaces). Without `rims` (a rim of the region itself) only the touches.
     ///
     /// # Preconditions
-    /// `rims` is not empty and lies on one line.
-    fn line_starts(&self, rims: &[Rim], starts: &mut Vec<GuidePoint>) -> Result<(), IntersectionError> {
-        let RimLine { side, axis: line, at } = rims[0].line;
+    /// `rims` lie on `rim`.
+    fn line_starts(
+        &self,
+        rim: RimLine,
+        rims: &[Rim],
+        starts: &mut Vec<GuidePoint>,
+        touches: &mut Vec<Raw>,
+    ) -> Result<(), IntersectionError> {
+        let RimLine { side, axis: line, at } = rim;
         let (own, other_range) = match side {
             Side::A => (self.region.uv_a, self.region.uv_b),
             Side::B => (self.region.uv_b, self.region.uv_a),
@@ -439,12 +697,14 @@ impl<'s> Search<'s> {
         };
         let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {
             Err(IntersectionError::Unsupported(middle)) => {
-                starts.push(self.through(middle));
+                if !rims.is_empty() {
+                    starts.push(self.through(middle));
+                }
                 return Ok(());
             }
             x => x?,
         };
-        let uv_at = |t: f64| Vec2::new(0.0, 0.0).with_component(axis, t).with_component(across, at);
+        let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, at);
         let mut push = |t: f64, position: Vec3, uv: Vec2| {
             if rims.iter().any(|r| r.t0 <= t && t <= r.t1 && r.other.contains(uv)) {
                 let start = GuidePoint {
@@ -460,7 +720,41 @@ impl<'s> Search<'s> {
         }
         for s in &x.sections {
             let t = (s.t0 + s.t1) / 2.0;
-            push(t, curve.eval(t), s.pcurve.eval(t));
+            let (own_uv, other_uv) = (uv_at(t), s.pcurve.eval(t));
+            let parallel = surface
+                .normal(own_uv.x, own_uv.y)
+                .cross(other.normal(other_uv.x, other_uv.y))
+                .length()
+                <= ANGULAR_RESOLUTION;
+            if !parallel {
+                push(t, curve.eval(t), other_uv);
+                continue;
+            }
+            let held = |r: &Raw| {
+                [s.t0, t, s.t1]
+                    .iter()
+                    .all(|&x| project(&r.curve, curve.eval(x), r.t0, r.t1).1 <= self.tol + r.deviation)
+            };
+            if touches.iter().any(held) {
+                continue;
+            }
+            let own_line = PCurve::Line2(Line2::new(uv_at(0.0), Vec2::ZERO.with_component(axis, 1.0)));
+            let (pcurve_a, pcurve_b) = match side {
+                Side::A => (own_line, s.pcurve.clone()),
+                Side::B => (s.pcurve.clone(), own_line),
+            };
+            let closed = curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p));
+            touches.push(Raw {
+                deviation: s.deviation,
+                ..Raw::exact(
+                    curve.clone(),
+                    pcurve_a,
+                    pcurve_b,
+                    (s.t0, s.t1),
+                    closed,
+                    Contact::Tangential,
+                )
+            });
         }
         Ok(())
     }
@@ -474,15 +768,18 @@ impl<'s> Search<'s> {
         }
     }
 
-    /// The start points without those on a known branch, the later of two within the tolerance, sorted by (u_a, v_a,
-    /// u_b, v_b).
-    fn cleaned(&self, starts: Vec<GuidePoint>, hints: &Hints) -> Vec<GuidePoint> {
+    /// The start points without those on a known branch or on a touch along a rim, the later of two within the
+    /// tolerance, sorted by (u_a, v_a, u_b, v_b).
+    fn cleaned(&self, starts: Vec<GuidePoint>, touches: &[Raw], hints: &Hints) -> Vec<GuidePoint> {
         let mut kept: Vec<GuidePoint> = Vec::new();
         for s in starts {
             let known = hints
                 .known
                 .iter()
-                .any(|k| project(&k.curve, s.position, k.t0, k.t1).1 <= self.tol + k.deviation);
+                .any(|k| project(&k.curve, s.position, k.t0, k.t1).1 <= self.tol + k.deviation)
+                || touches
+                    .iter()
+                    .any(|r| project(&r.curve, s.position, r.t0, r.t1).1 <= self.tol + r.deviation);
             if !known && kept.iter().all(|k| k.position.dist(s.position) > self.tol) {
                 kept.push(s);
             }
@@ -525,9 +822,11 @@ impl<'s> Search<'s> {
     /// True if the point `p` of both surfaces with the tangent `tangent` of their intersection lies in a zone of touch:
     /// where the band across the branch in which the surfaces lie within the tolerance, tol / sin θ (θ the angle of
     /// their normals), is wider than the way to where their normals would be parallel, sin θ / c with c = |Q · x| the
-    /// rate at which θ grows along the branch (Q of [`Search::second_order`], x the tangent): sin² θ ≤ tol · c. There
-    /// tangent and curvature of the intersection are not determined, a seed there belongs to the singular point; at
-    /// the distance s₀ of a crossing both sides are equal.
+    /// rate at which θ grows along the branch (Q of [`Search::second_order`], x the tangent): sin² θ ≤ tol · c; or
+    /// where that band is wider than half the diagonal of the space of the region, beside a curve along which the
+    /// surfaces touch (there the tangent runs along the curve, where θ does not grow, and c vanishes). There tangent
+    /// and curvature of the intersection are not determined, a seed there belongs to the singular point (or the
+    /// touch); at the distance s₀ of a crossing both sides are equal.
     fn in_touch_zone(&self, p: &GuidePoint, tangent: Vec3) -> bool {
         let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
             return true;
@@ -535,7 +834,7 @@ impl<'s> Search<'s> {
         let sine = self.sine(p);
         let (c, s) = (tangent.dot(e1), tangent.dot(e2));
         let rate = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
-        sine * sine <= self.tol * rate
+        sine * sine <= self.tol * rate || 2.0 * self.tol >= sine * self.region.space.diagonal()
     }
 
     /// sin θ of the normals of both surfaces at `p`: how far they are from touching.
@@ -706,7 +1005,10 @@ impl<'s> Search<'s> {
         &self,
         candidates: Vec<Candidate>,
         branches: &mut Vec<Raw>,
+        touches: &mut Vec<Raw>,
+        hints: &Hints,
     ) -> Result<Vec<IntersectionPoint>, IntersectionError> {
+        let mut rims_searched = false;
         let mut queue: Vec<Candidate> = Vec::new();
         for c in candidates {
             merge(&mut queue, c, self.tol);
@@ -734,19 +1036,40 @@ impl<'s> Search<'s> {
                 return Err(IntersectionError::NotConverged(p.position));
             }
             let (l1, l2) = self.separation(&p);
-            let reach = |l: f64| {
-                if l == 0.0 {
-                    f64::INFINITY
-                } else {
-                    sqrt(2.0 * self.tol / l.abs())
-                }
-            };
-            let (w1, w2) = (reach(l1), reach(l2));
+            let (w1, w2) = self.reaches(&p);
             if w1 >= half && w2 >= half {
                 return Err(IntersectionError::Coincident(p.position));
             }
-            if w1 >= half {
+            // A singular point in the zone of a touch belongs to it, whatever its second order says: beside the curve
+            // along which the surfaces touch they lie within the tolerance, and Q there is that of the touch, nearly
+            // singular, its small eigenvalue of either sign.
+            let mut on_touch = self.on_touch(p.position, w2, touches, hints);
+            if w1 >= half && !on_touch && !rims_searched {
+                rims_searched = true;
+                let before = touches.len();
+                self.region_touches(touches)?;
+                self.touch_branches(&touches[before..], branches)?;
+                on_touch = self.on_touch(p.position, w2, touches, hints);
+            }
+            if w1 >= half && !on_touch {
                 return Err(IntersectionError::Tangential(p.position));
+            }
+            if on_touch {
+                // On a curve along which the surfaces touch: no isolated point. Branches that end here change from
+                // crossing to touching.
+                if !c.ends.is_empty() {
+                    for &(b, end) in &c.ends {
+                        branches[b].ends[end] = Some(points.len());
+                    }
+                    points.push(IntersectionPoint {
+                        position: p.position,
+                        uv_a: p.uv_a,
+                        uv_b: p.uv_b,
+                        kind: PointKind::Junction,
+                        hint: None,
+                    });
+                }
+                continue;
             }
             if l1 * l2 < 0.0 {
                 // The candidates in the zone of the crossing are one with it; its point is the one where the normals
@@ -800,6 +1123,34 @@ impl<'s> Search<'s> {
             });
         }
         Ok(points)
+    }
+
+    /// True if a curve along which the surfaces are known to touch passes within `reach` of `p` (the distance across
+    /// which they stay within the tolerance of each other around `p`), or within the tolerance and its deviation: a
+    /// tangential branch of the hints `known` over its range, or the parameter line of a touch along a rim over its
+    /// whole extent in the region (a whole period, or the range of the line grown by the diagonal of the space of the
+    /// region). The reach, because the critical point of the distance of two surfaces touching along a curve lies
+    /// anywhere in the band around it in which they stay within the tolerance; the extent, because a touch along a rim
+    /// ends where the range of its own surface ends, while the surfaces touch on along the line, and a singular point
+    /// found by the subdivision there lies up to the minimum size beyond that end.
+    fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
+        let grow = self.region.space.diagonal();
+        let near = |distance: f64, deviation: f64| distance <= reach.max(self.tol + deviation);
+        hints
+            .known
+            .iter()
+            .filter(|k| k.contact == Contact::Tangential)
+            .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.deviation))
+            || touches.iter().any(|r| {
+                let (t0, t1) = match r.curve.period() {
+                    Some(period) => (r.t0, r.t0 + period),
+                    None => {
+                        let along = grow / r.curve.derivative(r.t0).length();
+                        (r.t0 - along, r.t1 + along)
+                    }
+                };
+                near(project(&r.curve, p, t0, t1).1, r.deviation)
+            })
     }
 
     /// The largest length s₀ of the half directions of a crossing at `p`, see [`Search::crossing_directions`]; the
@@ -1037,6 +1388,20 @@ impl<'s> Search<'s> {
         Some(([e1, e2], [q(e1, e1), q(e1, e2), q(e2, e2)]))
     }
 
+    /// How far the surfaces stay within the tolerance of each other from `p` along both eigenvectors of Q (see
+    /// [`Search::separation`]): w_i = √(2 · tol / |λ_i|), infinite where λ_i is zero; w₁ ≥ w₂.
+    fn reaches(&self, p: &GuidePoint) -> (f64, f64) {
+        let (l1, l2) = self.separation(p);
+        let reach = |l: f64| {
+            if l == 0.0 {
+                f64::INFINITY
+            } else {
+                sqrt(2.0 * self.tol / l.abs())
+            }
+        };
+        (reach(l1), reach(l2))
+    }
+
     /// The eigenvalues (λ₁, λ₂), |λ₁| ≤ |λ₂|, of Q at `p` (see [`Search::second_order`]); zero where it is not
     /// defined.
     fn separation(&self, p: &GuidePoint) -> (f64, f64) {
@@ -1230,9 +1595,9 @@ impl Known {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_geometry::{Cylinder, Plane, Sphere, Torus};
+    use pm_geometry::{Cylinder, Frame, Plane, Sphere, Torus};
     use pm_numerics::Box3;
-    use pm_numerics::sin_cos;
+    use pm_numerics::{acos, sin_cos};
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both};
@@ -1443,5 +1808,125 @@ mod tests {
         };
         let x = traced(&plane, &cylinder, &region, &hints, TOL).expect("nothing to trace");
         assert!(x.branches.is_empty(), "{:?}", x.branches.len());
+    }
+
+    /// Two tori about parallel axes along y through (0, ·, 20) and (0, ·, 8), with the same circle of tube (radius 2
+    /// about the origin, in the plane x = 0) at u = 0 with the same v: they touch along it and turn away from it about
+    /// their axes, the second faster. The search region: u over [0, `u`] on both and v over the ranges given.
+    fn tori_on_one_tube(u: f64, v_a: (f64, f64), v_b: (f64, f64)) -> (Surface, Surface, SearchRegion) {
+        let torus = |height: f64| {
+            let f = Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Y, -Vec3::Z).expect("not parallel");
+            Surface::Torus(Torus::new(f, height, 2.0))
+        };
+        let (a, b) = (torus(20.0), torus(8.0));
+        let uv_a = Box2::new(Vec2::new(0.0, v_a.0), Vec2::new(u, v_a.1));
+        let uv_b = Box2::new(Vec2::new(0.0, v_b.0), Vec2::new(u, v_b.1));
+        let space = a.bounding_box(uv_a).intersection(&b.bounding_box(uv_b)).expanded(TOL);
+        (a, b, SearchRegion { uv_a, uv_b, space })
+    }
+
+    /// The common circle of the tube of [`tori_on_one_tube`] over v in [v0, v1] as a known tangential branch, with
+    /// its ends as the points of the hints.
+    fn known_tube(a: &Surface, (v0, v1): (f64, f64)) -> Hints {
+        let curve = a.parameter_line(ParameterAxis::V, 0.0).expect("a circle of the tube");
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+        Hints {
+            through: vec![curve.eval(v0), curve.eval(v1)],
+            known: vec![crate::IntersectionBranch {
+                curve,
+                pcurve_a: line.clone(),
+                pcurve_b: line,
+                t0: v0,
+                t1: v1,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Tangential,
+                deviation: LINEAR_RESOLUTION,
+            }],
+        }
+    }
+
+    #[test]
+    fn tori_on_one_tube_whose_ranges_meet_on_it_in_a_point_touch_there_only() {
+        // The ranges meet on the tube at v = 0 only: the surfaces touch along the tube, but within the ranges just in
+        // that point, which is no failure; beside it the second torus turns away to the inside of the first.
+        let (a, b, region) = tori_on_one_tube(0.5, (0.0, 1.0), (-1.0, 0.0));
+        let x = a
+            .intersect(&b, &region, &Hints::default(), TOL)
+            .expect("the touch along the rim explains the point");
+        assert!(
+            x.branches.iter().all(|br| br.contact == Contact::Tangential),
+            "{:?}",
+            x.branches
+        );
+    }
+
+    #[test]
+    fn a_known_touch_along_the_tube_is_kept_and_nothing_is_found_beside_it() {
+        // Within |v| ≤ 0.5 and u ≤ 0.5 on the second torus the tori meet only along the tube: its circles of the tube
+        // are moved towards its axis against those of the first by up to about 0.7 there, and cross them near v = ±π/2.
+        let (a, b, region) = tori_on_one_tube(0.5, (-1.0, 1.0), (-0.5, 0.5));
+        let hints = known_tube(&a, (-0.5, 0.5));
+        let x = a
+            .intersect(&b, &region, &hints, TOL)
+            .expect("the strip holds the touch");
+        assert_eq!(x.branches.len(), 1, "{:?}", x.branches);
+        assert_eq!(x.branches[0].contact, Contact::Tangential);
+    }
+
+    #[test]
+    fn a_branch_beside_a_known_touch_is_found() {
+        // The circles of the tube of the second torus (ρ_b = 8 + 2 · cos v from its axis) turn into the tube of the
+        // first and leave it on its inner side, where their distance from the axis of the first, √(ρ_b² + 144 + 24 ·
+        // ρ_b · cos u), falls to 20 − 2 · cos v: a branch across |v| ≤ 0.5 at u ≈ 1.2, cut in two where the range of
+        // the first ends at v = ±3 on its inner side, mirror images in y, beside the known touch.
+        let (a, b, region) = tori_on_one_tube(1.5, (-3.0, 3.0), (-0.5, 0.5));
+        let hints = known_tube(&a, (-0.5, 0.5));
+        let x = a
+            .intersect(&b, &region, &hints, TOL)
+            .expect("the strip holds the touch");
+        on_both(&a, &b, &x);
+        assert_eq!(x.branches.len(), 3, "{:?}", x.branches);
+        assert_eq!(x.branches[0].contact, Contact::Tangential);
+        let (_, c) = sin_cos(0.5);
+        let rho = 8.0 + 2.0 * c;
+        let inner = 20.0 - 2.0 * c;
+        let expected = acos((inner * inner - rho * rho - 144.0) / (24.0 * rho));
+        for br in &x.branches[1..] {
+            assert_eq!(br.contact, Contact::Transversal);
+            let on_rim = [br.t0, br.t1]
+                .map(|t| br.pcurve_b.eval(t))
+                .into_iter()
+                .find(|uv| (uv.y.abs() - 0.5).abs() < 1e-9)
+                .expect("an end on the rim v = ±0.5 of the second torus");
+            assert!((on_rim.x - expected).abs() < 1e-6, "{on_rim:?} against u = {expected}");
+        }
+        let side = |br: &crate::IntersectionBranch| br.curve.eval((br.t0 + br.t1) / 2.0).y;
+        assert!(
+            side(&x.branches[1]) * side(&x.branches[2]) < 0.0,
+            "one branch on each side"
+        );
+    }
+
+    #[test]
+    fn a_strip_holds_boxes_within_its_radius_and_away_from_its_ends() {
+        // The line along x over [0, 10], 1 wide on [0, 5] and 0.25 wide on [5, 10].
+        let strip = Strip {
+            curve: Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+            samples: vec![(0.0, 1.0), (2.5, 1.0), (5.0, 1.0), (7.5, 0.25), (10.0, 0.25)],
+        };
+        let cube = |x: f64, y: f64, half: f64| {
+            Box3::new(
+                Vec3::new(x - half, y - half, -half),
+                Vec3::new(x + half, y + half, half),
+            )
+        };
+        assert!(strip.holds(&cube(2.0, 0.3, 0.1)));
+        assert!(
+            !strip.holds(&cube(2.0, 0.9, 0.1)),
+            "beyond the radius less half the diagonal"
+        );
+        assert!(!strip.holds(&cube(8.0, 0.3, 0.1)), "where the strip is narrower");
+        assert!(!strip.holds(&cube(5.1, 0.3, 0.1)), "between a wide and a narrow sample");
+        assert!(!strip.holds(&cube(0.05, 0.0, 0.1)), "at the end of the range");
     }
 }

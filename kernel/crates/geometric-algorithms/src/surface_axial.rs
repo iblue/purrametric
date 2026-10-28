@@ -234,28 +234,40 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
 
 /// How the parameter t of a circle about the axis maps to u on a surface with an exact curve: u = φ + s · t.
 #[derive(Clone, Copy, Debug)]
-struct Turn {
-    phi: f64,
-    sign: f64,
+pub(crate) struct Turn {
+    pub(crate) phi: f64,
+    pub(crate) sign: f64,
 }
 
-/// The turn of a periodic surface about the axis whose frame is `frame`: φ the angle of the x of the axis in the frame,
-/// s the sign of the turn of (x, y) of the axis seen in the frame.
-fn turn(frame: &Frame, axis: &Axis) -> Turn {
-    let x = frame.local_vector(axis.x).xy();
-    let y = frame.local_vector(axis.y).xy();
-    Turn {
-        phi: x.azimuth(),
-        sign: if x.cross(y) >= 0.0 { 1.0 } else { -1.0 },
+impl Turn {
+    /// The turn of a circle whose frame has the axes `x` and `y` across the axis of a periodic surface with the frame
+    /// `frame`: φ the angle of `x` in the frame, s the sign of the turn of (`x`, `y`) seen in the frame.
+    ///
+    /// # Preconditions
+    /// `x` and `y` are perpendicular unit vectors perpendicular to the z of `frame`.
+    pub(crate) fn of(frame: &Frame, x: Vec3, y: Vec3) -> Turn {
+        let x = frame.local_vector(x).xy();
+        let y = frame.local_vector(y).xy();
+        Turn {
+            phi: x.azimuth(),
+            sign: if x.cross(y) >= 0.0 { 1.0 } else { -1.0 },
+        }
+    }
+
+    /// The exact curve of the circle on the surface at `v`: the line of constant v with u = φ + s · t.
+    pub(crate) fn line(self, v: f64) -> PCurve {
+        PCurve::Line2(Line2::new(Vec2::new(self.phi, v), Vec2::new(self.sign, 0.0)))
     }
 }
 
-/// The exact curve of a circle about the axis on a periodic surface: the line of constant v with u = φ + s · t.
+/// The turn of a periodic surface about the axis whose frame is `frame`, see [`Turn::of`].
+fn turn(frame: &Frame, axis: &Axis) -> Turn {
+    Turn::of(frame, axis.x, axis.y)
+}
+
+/// The exact curve of a circle about the axis on a periodic surface, see [`Turn::line`].
 fn line(turn: Turn, v: f64) -> Lift {
-    Lift::Exact(PCurve::Line2(Line2::new(
-        Vec2::new(turn.phi, v),
-        Vec2::new(turn.sign, 0.0),
-    )))
+    Lift::Exact(turn.line(v))
 }
 
 /// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`.
