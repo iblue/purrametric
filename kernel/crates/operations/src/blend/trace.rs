@@ -174,12 +174,14 @@ struct Corners {
 
 impl Corners {
     /// The corner at `position` on `on`, with at least the tolerance `tol`: a corner on the same vertex, or on the
-    /// same edge within both tolerances, is the same corner.
+    /// same edge or on nothing within both tolerances, is the same corner (three contact curves crossing in one point
+    /// meet there pairwise, B6, and make one corner).
     fn add(&mut self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> usize {
         let tol = tol.max(LINEAR_RESOLUTION);
         let known = self.corners.iter().position(|c| match (c.on, on) {
             (CornerOn::Vertex(a), CornerOn::Vertex(b)) => a == b,
             (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => x == y && c.position.dist(position) <= c.tol + tol,
+            (CornerOn::Nothing, CornerOn::Nothing) => c.position.dist(position) <= c.tol + tol,
             _ => false,
         });
         if let Some(i) = known {

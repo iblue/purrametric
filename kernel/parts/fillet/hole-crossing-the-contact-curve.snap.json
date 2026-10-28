@@ -1,0 +1,76 @@
+{
+  "test": "fillet/hole-crossing-the-contact-curve",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "c66e437ddd524fb2",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 19,
+      "vertices": 12,
+      "genus": 1,
+      "volume": 898800.1580532549,
+      "area": 63118.541233096475,
+      "centroid": [
+        12.749511819061794,
+        3.6393212147115777,
+        49.87321014271568
+      ],
+      "min": [
+        -43.51851044508517,
+        -39.169967489898525,
+        0.0
+      ],
+      "max": [
+        68.57915403981688,
+        44.25153782758763,
+        100.00090296105287
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 54,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 465,
+        "Projections": 8,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 3310,
+        "LeafCopies": 12,
+        "NewtonSolves": 786,
+        "NewtonSteps": 866,
+        "NotConverged": 2,
+        "Projections": 1634,
+        "QuadratureIntervals": 34,
+        "RootSteps": 1137,
+        "SurfaceEvaluations": 8236
+      }
+    }
+  ]
+}

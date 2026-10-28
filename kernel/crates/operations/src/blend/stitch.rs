@@ -33,7 +33,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
 use super::trace::Traced;
@@ -144,9 +144,9 @@ struct Region {
 /// search over its cuts; C6 O(regions + edges) for the choice.
 pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Vec<FaceId>, BlendError> {
     let sheet = &traced.sheet;
+    let body = world.face(sheet.supports[0]).body().id();
     let body_faces: Vec<FaceId> = {
-        let first = world.face(sheet.supports[0]);
-        let mut faces: Vec<FaceId> = first.body().faces().map(|f| f.id()).collect();
+        let mut faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
         faces.sort_unstable();
         faces
     };
@@ -526,8 +526,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut lost: BTreeSet<FaceId> = strips.iter().copied().collect();
     let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let crossing: Vec<FaceId> = world
-        .face(sheet.supports[0])
-        .body()
+        .body(body)
         .faces()
         .map(|f| f.id())
         .filter(|f| !lost.contains(f))
@@ -573,7 +572,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .filter(|(_, c)| matches!(c.kind, SheetCurveKind::Free))
         .flat_map(|(i, _)| pieces_of(&split_pieces, curve_edges[i]))
         .collect();
-    let chosen = choose(world, traced, &all_regions, &lost, &cuts, &free_edges)?;
+    let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
 
     // C7: assembly.
     for &f in &lost {
@@ -635,7 +634,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    let body = world.face(faces.first().map_or(sheet.supports[0], |f| f.1)).body().id();
     if world.body(body).shells().count() > 0 {
         world.regroup_shells(body);
     }
@@ -1169,7 +1167,7 @@ fn reroute(
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };
-        let mut lanes = Vec::with_capacity(path.len());
+        let mut lanes: Vec<PlannedLane> = Vec::with_capacity(path.len());
         for &(k, forward) in &path {
             let edge = match cuts[k].edge {
                 Some(e) => e,
@@ -1179,13 +1177,22 @@ fn reroute(
                     e
                 }
             };
-            lanes.push(LaneSpec {
+            lanes.push(PlannedLane {
                 edge,
                 direction: if forward { Direction::Along } else { Direction::Against },
                 pcurve: cuts[k].on_other.clone(),
             });
         }
-        world.reroute_loop(c, from, to, lanes);
+        // The path attaches where the gap began: its curves moved by whole periods to start there.
+        let first = world.lane(from);
+        let e = first.edge();
+        let anchor = first.pcurve().eval(match first.direction() {
+            Direction::Along => e.t0(),
+            Direction::Against => e.t1(),
+        });
+        let surface = world.face(c).surface().clone();
+        let lanes = align(&surface, &lanes, world, Some(anchor));
+        world.reroute_loop(c, from, to, lanes.iter().map(PlannedLane::spec).collect());
     }
     Err(BlendError::Unclosed(c))
 }
@@ -1314,7 +1321,7 @@ fn split_region(world: &World, traced: &Traced, region: Region, cuts: &[&SewCut]
         let mut second = run(i, j);
         second.extend(chord.iter().rev().map(PlannedLane::reversed));
         for loop_lanes in [first, second] {
-            let aligned = align(surface, &loop_lanes, world);
+            let aligned = align(surface, &loop_lanes, world, None);
             regions.push(Region {
                 piece,
                 loops: vec![aligned],
@@ -1451,8 +1458,9 @@ fn holds(world: &World, surface: &Surface, lanes: &[PlannedLane], probe: Vec2) -
     })
 }
 
-/// The lanes of a loop with their curves in the parameter plane moved by whole periods so that they form a chain.
-fn align(surface: &Surface, lanes: &[PlannedLane], world: &World) -> Vec<PlannedLane> {
+/// The lanes of a loop or a path with their curves in the parameter plane moved by whole periods so that they form a
+/// chain, starting at `anchor` (up to whole periods) or where the first lane starts.
+fn align(surface: &Surface, lanes: &[PlannedLane], world: &World, anchor: Option<Vec2>) -> Vec<PlannedLane> {
     let pieces: Vec<pm_geometric_algorithms::LoopPiece> = lanes
         .iter()
         .map(|l| {
@@ -1466,7 +1474,7 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World) -> Vec<Planned
         })
         .collect();
     let first = &pieces[0];
-    let anchor = first.pcurve.eval(if first.reversed { first.t1 } else { first.t0 });
+    let anchor = anchor.unwrap_or_else(|| first.pcurve.eval(if first.reversed { first.t1 } else { first.t0 }));
     surface
         .align_loop(&pieces, Some(anchor))
         .into_iter()
@@ -1482,8 +1490,10 @@ fn align(surface: &Surface, lanes: &[PlannedLane], world: &World) -> Vec<Planned
 ///
 /// # Errors
 /// [`BlendError::NotManifold`] with the middles of the edges whose lanes do not come out at two.
+#[allow(clippy::too_many_arguments, reason = "the tables of the sewing the choice reads")]
 fn choose(
     world: &World,
+    body: BodyId,
     traced: &Traced,
     regions: &[Region],
     lost: &BTreeSet<FaceId>,
@@ -1611,6 +1621,17 @@ fn choose(
         if n + lanes_of(e).len() != 2 {
             let x = world.edge(e);
             wrong.push(x.curve().eval((x.t0() + x.t1()) / 2.0));
+        }
+    }
+    // Every edge of a face that stays, also one no region uses (it loses a lane with the lost faces, or is a rim of
+    // the sheet no region took): the body would be open there.
+    for f in world.body(body).faces().filter(|f| !lost.contains(&f.id())) {
+        for l in f.lanes() {
+            let e = l.edge().id();
+            if !at_edge.contains_key(&e) && lanes_of(e).len() != 2 {
+                let x = world.edge(e);
+                wrong.push(x.curve().eval((x.t0() + x.t1()) / 2.0));
+            }
         }
     }
     if !wrong.is_empty() {

@@ -1,0 +1,24 @@
+description = "A block 112.1 by 83.4 by 100 with a hole of radius 10.4 through it, 5 from its side y = −39.17; the top edge on that side rounded with r = 10, whose contact curve on the lid crosses the hole: the hole opens on the blend."
+
+# Checked by hand, with the width W = 112.0977, the depth D = 83.4215, the hole of radius R = 10.3953 at the distance
+# c = 15.4045 of its axis from the side, r = 10, the spandrel A = (1 − π/4)·r² and the height h(s) = r − √(r² − (r − s)²)
+# of the blend above its surface at the distance s from the side. Volume: W·D·100 − πR²·100 − A·W plus what the hole
+# took from the spandrel already, ∫ chord(s)·h(s) ds over s in [c − R, r] = 19.1162: 898800.15805. Area: both lids less
+# the disc, the top lid less the strip W·r outside the disc (62.6709 of the strip lie in it), the side less W·r, the
+# other three sides, both ends less A, the wall of the hole less the part above the blend (14.5071), the quarter
+# cylinder π/2·r·W less the part over the disc (64.7166): 63118.5412. Centroid from the same pieces as moments:
+# (12.7495118, 3.6393212, 49.8732101). The block has 12 edges and 8 vertices; the blend takes one edge, adds two
+# contact curves and two arcs on the ends (15 edges, 10 vertices); the hole splits the contact curve on the lid and its
+# top rim into an arc on the lid and a curve on the blend at two new vertices, its bottom rim is a ring: 19 edges, 12
+# vertices, 8 faces, genus 1.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 19
+vertices = 12
+genus = 1
+volume = 898800.1580532549
+area = 63118.541233096475
+centroid = [12.749511819061794, 3.6393212147115777, 49.87321014271568]
