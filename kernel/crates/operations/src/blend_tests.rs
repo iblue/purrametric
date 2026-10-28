@@ -1135,6 +1135,45 @@ fn chains_of_different_radii_at_a_vertex_meet_in_a_mitre() {
     );
 }
 
+/// A block from −10 to 10 in x and y, 5 thick under z = 0, and on it a boss from −5 to 0 in x and y, 5 high, the
+/// edges of its foot along the wall y = 0 rounded with r = 2 and along the wall x = 0 with `rb` (at most 2). They meet
+/// at the convex corner at the origin, whose vertical edge stays sharp. The contact curve on the wall x = 0 (z = rb)
+/// reaches the vertical edge below the cut of the other blend with that wall, which grows beyond the edge between that
+/// cut and the contact curve beyond it. At their other ends the blends end at their cross sections, in the planes of
+/// the walls there. The rounds add the spandrels of both over their length 5, and beyond the corner what lies under
+/// both: at the height z the rectangle of y < 2 − √(4 − (2 − z)²) and x < rb − √(rb² − (rb − z)²), with
+/// z = rb·(1 − cos θ).
+fn round_the_foot_of_a_convex_corner(rb: f64) {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(-10.0, -10.0, -5.0), Vec3::new(10.0, 10.0, 0.0));
+    let boss = block(&mut world, 2, Vec3::new(-5.0, -5.0, 0.0), Vec3::new(0.0, 0.0, 5.0));
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(&mut world);
+    let a = edge_between(&world, body, Vec3::new(-5.0, 0.0, 0.0), Vec3::ZERO);
+    let b = edge_between(&world, body, Vec3::new(0.0, -5.0, 0.0), Vec3::ZERO);
+    let result = fillet(&mut world, body, &[(vec![a], 2.0), (vec![b], rb)]).expect("the mitre");
+    assert_eq!(result.faces.len(), 2);
+    let under_both = integral(
+        |theta| {
+            let (s, c) = sin_cos(theta);
+            let height = 2.0 - rb + rb * c;
+            (2.0 - sqrt(4.0 - height * height)) * rb * (1.0 - s) * rb * s
+        },
+        0.0,
+        PI / 2.0,
+    );
+    assert_valid_with_volume(
+        &mut world,
+        body,
+        2000.0 + 125.0 + spandrel(2.0) * 5.0 + spandrel(rb) * 5.0 + under_both,
+    );
+}
+
+#[test]
+fn rounds_of_different_radii_at_the_foot_of_a_convex_corner_meet_in_a_mitre() {
+    round_the_foot_of_a_convex_corner(1.5);
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;

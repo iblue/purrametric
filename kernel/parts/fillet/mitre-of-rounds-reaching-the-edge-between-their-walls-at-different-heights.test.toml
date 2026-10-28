@@ -1,0 +1,11 @@
+description = "Bug report 2026-10-28-185222: a ring with the cross section of a circular segment (the arc about (−54.972, 15.716) on Right from (−117.698, 0) to (7.755, 0), and its chord), revolved by ±179° about the line x = −227.909; removed from it the same kind of ring on Front (the arc about (5.249, −18.101) from (−58.103, 0) to (68.602, 0)) revolved by ±99° about x = −244.514. Two edges of the bottom face z = 0 rounded with r = 3: along the planar end face of the removed ring and along its torus, which meet at a sharp edge above the corner of both. Their contact curves reach that edge at different heights (z = 3 on the plane, 2.08 on the torus); the torus is the support of the one round and a crossing face of the other. Its cuts were still those of the torus before the imprint of its contact curve, the piece of the contact curve of its own round beyond the edge was no link of its path, and the fillet failed with Unclosed."
+
+# Not checked by hand: the rounds along the tori of the rings have no closed form, and the counts are the kernel's.
+# The test pins that the part builds a valid body; the analytic case of the same mitre (the foot of a convex corner
+# rounded with two radii, whose wall grows beyond the corner) is checked by hand in the tests of the blend.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+genus = 0

@@ -2,18 +2,22 @@
 //!
 //! - **C1 Rim:** the corners and curves of the sheet become vertices and edges; edges of the body are split at the
 //!   corners on them; the pieces are planned faces, loops of lanes not yet entered into their edges.
-//! - **C2 Cuts:** every piece against every face of the body near it that is not its support (with the corners on the
-//!   edges of that face and the places where the free rims of the piece meet its surface as hints), and against every
-//!   other piece near it; of each branch the parts inside the piece (and inside the other piece) stay.
+//! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
+//!   the pieces. Then every piece against every face of the body near it that is not its support (with the corners
+//!   on the edges of that face, the events on its edges and on the curves of the sheet on its surface, and the places
+//!   where the free rims of the piece meet its surface as hints), and against every other piece near it (with the
+//!   events of the rims of each on the other); of each branch the parts inside the piece (and inside the other piece)
+//!   stay. At every event of a curve on a piece, the side of the curve in the wedge of that piece is no rim.
 //! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once.
 //! - **C4 Imprint:** edges split at the groups on them, every support imprinted with its contact curves, the strips
 //!   found by reaching from the blended edges.
 //! - **C5 Reroute:** every crossing face (a face with a lane on an edge whose other lane lies in a strip) gets the
-//!   path along its cuts with the sheet between the anchors of each gap in its rim; the lost faces are the strips,
-//!   the consumed faces and what hangs only on them.
-//! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim goes, at a cut with another
-//!   piece the region on the side of the edge of that piece goes, and from there every edge asks for exactly two
-//!   lanes.
+//!   path along its cuts with the sheet (and along the continuations of its edges and the contact curves beyond it)
+//!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
+//!   only on them.
+//! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim (or at a contact curve beyond
+//!   its support that no face grew over) goes, at a cut with another piece the region on the side of the edge of that
+//!   piece goes, and from there every edge asks for exactly two lanes.
 //! - **C7 Assembly:** the lost faces removed, the chosen regions added, the edges nobody uses removed, the tangential
 //!   edges marked smooth.
 //!
@@ -40,7 +44,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, LaneSpec, LoopSpec, VertexId, World};
 
 use super::sheet::{CornerOn, SheetCurveKind};
-use super::trace::Traced;
+use super::trace::{Traced, mitre_end};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, SewPartner};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups, imprint_face, split_edges,
@@ -96,19 +100,22 @@ struct RerouteTables<'a> {
     sheet_edges: &'a BTreeSet<EdgeId>,
     /// The points of the table.
     points: &'a [SewPoint],
-    /// The continuations of edges.
-    extensions: &'a [Extension],
+    /// The edges that exist before C5 and join the paths of the faces they lie on.
+    links: &'a [Link],
+    /// The face of the body before C4 that every piece of an imprinted support comes from.
+    origin: &'a BTreeMap<FaceId, FaceId>,
 }
 
-/// The continuation of an edge of the body beyond its vertex up to the sheet, as a link of the path of the face
-/// beyond the edge, which grows along it (the anchor `Beyond`).
+/// An edge that exists before C5 and is a link of the path of a face that grows along it: the continuation of an edge
+/// of the body beyond its vertex up to the sheet, on the face beyond the edge (the anchor `Beyond`), or a piece of a
+/// contact curve beyond its support (`Off`), on that support.
 #[derive(Clone, Debug)]
-struct Extension {
-    /// The face beyond the edge.
+struct Link {
+    /// The face whose path it joins, as it was before C4.
     face: FaceId,
-    /// The edge of the continuation.
+    /// The edge.
     edge: EdgeId,
-    /// Its curve on that face: the curve of the lane of the edge there, defined beyond the edge.
+    /// Its curve on that face, defined beyond the face.
     pcurve: PCurve,
 }
 
@@ -276,6 +283,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
+    let events = rim_events(traced, &curve_edges, &mut points)?;
     let mut cuts: Vec<SewCut> = Vec::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
         // The band of the piece (with its margin), as the architecture asks and as for the cuts between pieces:
@@ -293,7 +301,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .filter(|&c| {
                 matches!(
                     sheet.curves[c].kind,
-                    SheetCurveKind::Free | SheetCurveKind::Cross | SheetCurveKind::Section
+                    SheetCurveKind::Free | SheetCurveKind::Off(..) | SheetCurveKind::Cross | SheetCurveKind::Section
                 )
             })
             .collect();
@@ -369,35 +377,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     through.push((position, k));
                 }
             }
-            // The contact curves of the other pieces on the face become its edges in C4 (and so do the rims of end
-            // faces on it): where the piece meets one, its cut with the face ends (two cuts of a mitre of different
-            // radii meet there).
-            let own: BTreeSet<usize> = sheet.pieces[i].loops.iter().flatten().map(|u| u.curve).collect();
-            for (k, c) in sheet.curves.iter().enumerate() {
-                let on_face = matches!(
-                    &c.kind,
-                    SheetCurveKind::Contact(on, _) | SheetCurveKind::EndOn(on, _) if *on == f
-                );
-                if own.contains(&k) || !on_face {
-                    continue;
-                }
-                if !c.curve.bounding_box(c.t0, c.t1).intersects(&space) {
-                    continue;
-                }
-                let x = c
-                    .curve
-                    .intersect_surface(&piece.blended.surface, c.t0, c.t1, region, c.tol)
-                    .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
-                for p in x.points {
-                    if is_interior(c.t0, c.t1, p.t) && piece.contains(p.uv) {
-                        points.push(SewPoint {
-                            position: p.position,
-                            tol: c.tol,
-                            vertex: None,
-                            on_edge: Some((curve_edges[k], p.t)),
-                        });
-                        through.push((p.position, points.len() - 1));
-                    }
+            // The curves of the other pieces on the surface of the face become its edges in C4 or bound it where it
+            // grows (the contact curves and the rims of end faces on it, and the contact curves beyond it): where the
+            // piece meets one, its cut with the face ends (two cuts of a mitre of different radii meet there).
+            for (&(_, k), found) in events.range((i, 0)..(i + 1, 0)) {
+                if sheet.curves[k].kind.surface_of() == Some(f) {
+                    through.extend(found.iter().map(|&q| (points[q].position, q)));
                 }
             }
             for &rim in &rims {
@@ -478,7 +463,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
-    cut_pieces(traced, &curve_edges, &mut points, &mut cuts)?;
+    cut_pieces(traced, &events, &mut points, &mut cuts)?;
 
     // C3: groups of all points with the vertices of the body near them.
     let mut members: Vec<GroupMember> = points
@@ -574,7 +559,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     // The continuations of edges: on the support (imprinted with the curve of the edge there, bounding the strip with
     // the contact curve they end) and on the face beyond the edge (a link of its path in C5).
-    let mut extensions: Vec<Extension> = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
     for (i, c) in sheet.curves.iter().enumerate() {
         let SheetCurveKind::Extension(e) = c.kind else {
             continue;
@@ -607,11 +592,27 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             edge: curve_edges[i],
             pcurve: on_support,
         });
-        extensions.push(Extension {
+        links.push(Link {
             face: beyond,
             edge: curve_edges[i],
             pcurve: on_beyond,
         });
+    }
+    let wedged = wedged(world, traced, &events, &points, &curve_edges, &split_pieces);
+    // The pieces of the contact curves beyond their supports: links of the paths of their supports in C5.
+    for (i, c) in sheet.curves.iter().enumerate() {
+        if let SheetCurveKind::Off(face, pcurve) = &c.kind {
+            for edge in pieces_of(&split_pieces, curve_edges[i])
+                .into_iter()
+                .filter(|e| !wedged.contains(e))
+            {
+                links.push(Link {
+                    face: *face,
+                    edge,
+                    pcurve: pcurve.clone(),
+                });
+            }
+        }
     }
     let mut support_pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for &face in &sheet.supports {
@@ -621,11 +622,21 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         support_pieces.insert(face, pieces);
     }
-    let strips = strips(world, traced, &support_pieces, &contact_edges, &split_pieces);
+    // The support every piece of a support comes from.
+    let origin: BTreeMap<FaceId, FaceId> = support_pieces
+        .iter()
+        .flat_map(|(&s, pieces)| pieces.iter().map(move |&f| (f, s)))
+        .collect();
+    let strips = strips(world, traced, &support_pieces, &origin, &contact_edges, &split_pieces);
 
     // C5: crossing faces rerouted along their cuts.
     let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
-    let sheet_edges: BTreeSet<EdgeId> = curve_edges.iter().copied().collect();
+    // The rims: the pieces of the curves of the sheet that are not in the wedge of another piece.
+    let sheet_edges: BTreeSet<EdgeId> = curve_edges
+        .iter()
+        .flat_map(|&e| pieces_of(&split_pieces, e))
+        .filter(|e| !wedged.contains(e))
+        .collect();
     let mut lost: BTreeSet<FaceId> = strips.iter().copied().collect();
     let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
     let crossing: Vec<FaceId> = world
@@ -652,7 +663,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         sheet_vertices: &sheet_vertices,
         sheet_edges: &sheet_edges,
         points: &points,
-        extensions: &extensions,
+        links: &links,
+        origin: &origin,
     };
     for c in crossing {
         match reroute(world, c, &tables, &mut cuts)? {
@@ -680,13 +692,19 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .collect();
         all_regions.extend(split_region(world, traced, r, &on_piece));
     }
-    let free_edges: BTreeSet<EdgeId> = sheet
-        .curves
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| matches!(c.kind, SheetCurveKind::Free))
-        .flat_map(|(i, _)| pieces_of(&split_pieces, curve_edges[i]))
-        .collect();
+    // The rims that border nothing: the free curves, and the pieces of contact curves beyond their supports that no
+    // face grew over in C5.
+    let mut free_edges: BTreeSet<EdgeId> = BTreeSet::new();
+    for (i, c) in sheet.curves.iter().enumerate() {
+        let free = matches!(c.kind, SheetCurveKind::Free);
+        if free || matches!(c.kind, SheetCurveKind::Off(..)) {
+            free_edges.extend(
+                pieces_of(&split_pieces, curve_edges[i])
+                    .into_iter()
+                    .filter(|&e| free || !world.edge(e).lanes().any(|l| !lost.contains(&l.face().id()))),
+            );
+        }
+    }
     let chosen = choose(world, body, traced, &all_regions, &lost, &cuts, &free_edges)?;
 
     // C7: assembly.
@@ -753,7 +771,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     }
     for (i, c) in sheet.curves.iter().enumerate() {
-        if matches!(c.kind, SheetCurveKind::Contact(..) | SheetCurveKind::Cross) {
+        if matches!(
+            c.kind,
+            SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::Cross
+        ) {
             for e in pieces_of(&split_pieces, curve_edges[i]) {
                 if world.edges().try_get(e).is_some() {
                     world.edge_mut(e).set_smooth(true);
@@ -907,14 +928,144 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
     out.into_iter().collect()
 }
 
+/// C2, the events of the rims of the sheet on its pieces: every curve of the sheet against every piece of a blend
+/// whose box it meets, except the curves of the piece itself, of the pieces joined to it at a cross curve (they meet
+/// it there) and on its supports (a contact curve on a support of the piece meets the piece where it crosses the
+/// contact curve of the piece there: a corner from B6). Every point inside the curve and inside the piece becomes a
+/// point of the table on the edge of the curve. The points per (piece, curve), each question asked once: the hints of
+/// the cuts of the piece with the faces on whose surfaces the curves lie (stage 1) and with the pieces of the curves
+/// (stage 3).
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`].
+///
+/// # Cost
+/// One intersection of a curve and a surface per piece and curve whose boxes meet.
+fn rim_events(
+    traced: &Traced,
+    curve_edges: &[EdgeId],
+    points: &mut Vec<SewPoint>,
+) -> Result<BTreeMap<(usize, usize), Vec<usize>>, BlendError> {
+    let sheet = &traced.sheet;
+    let blends = traced.pieces.len();
+    // The blends whose pieces (theirs or their end faces) the curve bounds, and the cross curves of every blend.
+    let mut owners: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); sheet.curves.len()];
+    let mut crosses: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blends];
+    for (p, piece) in sheet.pieces.iter().enumerate() {
+        let blend = p.checked_sub(blends).map_or(p, |end| traced.end_faces[end].piece);
+        for u in piece.loops.iter().flatten() {
+            owners[u.curve].insert(blend);
+            if p < blends && matches!(sheet.curves[u.curve].kind, SheetCurveKind::Cross) {
+                crosses[p].insert(u.curve);
+            }
+        }
+    }
+    let mut events: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (i, piece) in traced.pieces.iter().enumerate() {
+        let region = piece.band();
+        let own = piece.blended.surface.bounding_box(region);
+        for (k, c) in sheet.curves.iter().enumerate() {
+            let joined = owners[k]
+                .iter()
+                .any(|&j| j == i || !crosses[j].is_disjoint(&crosses[i]));
+            let on_support = c.kind.surface_of().is_some_and(|f| piece.supports.contains(&f));
+            if joined || on_support || !c.curve.bounding_box(c.t0, c.t1).expanded(c.tol).intersects(&own) {
+                continue;
+            }
+            let x = c
+                .curve
+                .intersect_surface(&piece.blended.surface, c.t0, c.t1, region, c.tol)
+                .map_err(|why| {
+                    let j = *owners[k].first().expect("every curve of the sheet bounds a piece");
+                    failed(
+                        piece.edge,
+                        SewPartner::Sheet(BlendCell::Blend(traced.pieces[j].edge)),
+                        why,
+                    )
+                })?;
+            for p in x.points {
+                if is_interior(c.t0, c.t1, p.t) && piece.contains(p.uv) {
+                    points.push(SewPoint {
+                        position: p.position,
+                        tol: c.tol,
+                        vertex: None,
+                        on_edge: Some((curve_edges[k], p.t)),
+                    });
+                    events.entry((i, k)).or_default().push(points.len() - 1);
+                }
+            }
+        }
+    }
+    Ok(events)
+}
+
+/// The pieces of the curves of the sheet in the wedge of another piece: at every event of a curve on a piece (see
+/// [`rim_events`]), the piece of the curve on the side of the event that lies inside the wedge of that piece. Such a
+/// piece is no rim: the face it bounds is rerouted across it in C5 like across its strip, and no piece of the sheet
+/// stays beside it in C6.
+///
+/// Which side that is: between pieces whose chains end at the same vertex (a mitre), the side towards the end of the
+/// range of the piece of the curve beyond that vertex, for a contact curve (inside or beyond its support), whose
+/// parameter is that of its blend. That part of the sheet lies beyond the mitre and goes in C6 by its free rims.
+/// Elsewhere the local rule of C2, stage 2, for two cuts on a face: the side to which the curve runs towards the edge
+/// of the other piece.
+///
+/// Deviation: the side of the edge decides only between pieces that do not meet in a mitre. At a mitre the wedges of
+/// both blends lie together, and whether the result loses (or gains) their union or their common part depends on the
+/// edge at the vertex that is not blended: at the convex corner of a boss whose foot is rounded on two sides, the
+/// two concave blends add only what lies under both, and the contact curve of the one beyond the corner bounds the
+/// wall of the other that grows there although it lies in the wedge of the other. The end of the range beyond the
+/// vertex decides that without the convexity of the edges.
+///
+/// # Cost
+/// O(pieces of the curve) per event, one tangent and one normal.
+fn wedged(
+    world: &World,
+    traced: &Traced,
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+    points: &[SewPoint],
+    curve_edges: &[EdgeId],
+    split_pieces: &[EdgePieces],
+) -> BTreeSet<EdgeId> {
+    let sheet = &traced.sheet;
+    let mut out = BTreeSet::new();
+    for (&(i, k), found) in events {
+        let c = &sheet.curves[k];
+        // The end of the range of the piece of the curve at a vertex where the chain of piece i ends too.
+        let mitre_end = sheet.pieces[..traced.pieces.len()]
+            .iter()
+            .enumerate()
+            .filter(|(j, p)| *j != i && p.loops.iter().flatten().any(|u| u.curve == k))
+            .find_map(|(j, _)| mitre_end(&traced.ends[j], &traced.ends[i]).map(|(e, _)| e))
+            .filter(|_| matches!(c.kind, SheetCurveKind::Contact(..) | SheetCurveKind::Off(..)));
+        for &q in found {
+            let point = &points[q];
+            let (_, t) = point.on_edge.expect("an event lies inside the edge of its curve");
+            let v = point.vertex.expect("every point has its vertex after C3");
+            let forward = match mitre_end {
+                Some(e) => e == 1,
+                None => c.curve.derivative(t).dot(side_of_edge(traced, i, point.position)) > 0.0,
+            };
+            let next = pieces_of(split_pieces, curve_edges[k]).into_iter().find(|&e| {
+                let x = world.edge(e);
+                let at = if forward { x.start() } else { x.end() };
+                at.is_some_and(|w| w.id() == v)
+            });
+            out.extend(next);
+        }
+    }
+    out
+}
+
 /// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, intersected
-/// with the places where the rims of each meet the surface of the other as hints; the parts inside both stay.
+/// with the places where the rims of each meet the other (`events`, see [`rim_events`]) as hints; the parts inside
+/// both stay.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
 fn cut_pieces(
     traced: &Traced,
-    curve_edges: &[EdgeId],
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
     points: &mut Vec<SewPoint>,
     cuts: &mut Vec<SewCut>,
 ) -> Result<(), BlendError> {
@@ -949,26 +1100,10 @@ fn cut_pieces(
                     through.push((sheet.corners[k].position, k));
                 }
             }
-            for (rims, other, other_region) in [(&ci, b, rj), (&cj, a, ri)] {
+            for (rims, other) in [(&ci, j), (&cj, i)] {
                 for &rim in rims {
-                    if cj.contains(&rim) && ci.contains(&rim) {
-                        continue;
-                    }
-                    let c = &sheet.curves[rim];
-                    let x = c
-                        .curve
-                        .intersect_surface(&other.blended.surface, c.t0, c.t1, other_region, c.tol)
-                        .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
-                    for p in x.points {
-                        if is_interior(c.t0, c.t1, p.t) && other.contains(p.uv) {
-                            points.push(SewPoint {
-                                position: p.position,
-                                tol: c.tol,
-                                vertex: None,
-                                on_edge: Some((curve_edges[rim], p.t)),
-                            });
-                            through.push((p.position, points.len() - 1));
-                        }
+                    for &q in events.get(&(other, rim)).into_iter().flatten() {
+                        through.push((points[q].position, q));
                     }
                 }
             }
@@ -1122,7 +1257,7 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 
 /// The strips: per run of pieces joined at their cross curves, the pieces of their supports reachable from their
 /// blended edges without crossing a contact curve of the run and without entering a face that is not a piece of one
-/// of their supports. Ascending.
+/// of their supports (`support_of`: the support of every piece of one). Ascending.
 ///
 /// Deviation: from a piece of one support to a piece of another the strip passes only a blended edge of the run or a
 /// smooth edge (a change of support), never a sharp edge between two supports. At a mitre whose blends run on
@@ -1140,14 +1275,11 @@ fn strips(
     world: &World,
     traced: &Traced,
     support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+    support_of: &BTreeMap<FaceId, FaceId>,
     contact_edges: &BTreeMap<EdgeId, usize>,
     split_pieces: &[EdgePieces],
 ) -> Vec<FaceId> {
     let sheet = &traced.sheet;
-    let support_of: BTreeMap<FaceId, FaceId> = support_pieces
-        .iter()
-        .flat_map(|(&s, pieces)| pieces.iter().map(move |&f| (f, s)))
-        .collect();
     let mut runs = DisjointSets::new(traced.pieces.len());
     let mut cross_of: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate().take(traced.pieces.len()) {
@@ -1226,8 +1358,17 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
 }
 
 /// C5 for the crossing face `c`: every gap in its loops (a maximal run of lanes whose edges have their other lane in
-/// a strip and are no curves of the sheet) replaced by the path along the cuts of `c` between its anchors. True if
-/// `c` was rerouted; false if it is consumed (a gap without an anchor).
+/// a strip and are no curves of the sheet) replaced by the path along the cuts of `c` and the edges that lie on it
+/// already (its [`Link`]s) between its anchors. True if `c` was rerouted; false if it is consumed (a gap without an
+/// anchor).
+///
+/// Deviation: the links of a path are the cuts of `c` and the continuations of its edges, and also the pieces of the
+/// contact curves of other blends that have left their support `c` (`Off`). At a mitre of two blends on different
+/// supports beside the sharp edge between those supports, one support is a crossing face of the other blend; where
+/// the contact curve of its own blend reaches the edge below the cut with the other blend, the face grows beyond the
+/// edge between that cut and the contact curve, which goes on beyond the edge on the surface of the face up to the
+/// mitre. The architecture takes the contact curves of the sheet as rims that never change; beyond its support a
+/// contact curve borders nothing unless its support grows over it.
 ///
 /// # Errors
 /// [`BlendError::Unclosed`] if a gap has anchors but not exactly one path between them. No path at all is no
@@ -1241,8 +1382,13 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
         sheet_vertices,
         sheet_edges,
         points,
-        extensions,
+        links,
+        origin,
     } = *tables;
+    // The cuts and continuations of c are those of the face it comes from: a support of one blend that is a crossing
+    // face of another (a mitre of blends on different supports) is split in C4 after its cuts were found, and the
+    // path between the anchors of a gap picks those of its piece.
+    let source = origin.get(&c).copied().unwrap_or(c);
     // Every round replaces one gap by a path that is no gap: at most as many rounds as the face has lanes.
     let rounds = world.face(c).lanes().count();
     for _ in 0..=rounds {
@@ -1293,18 +1439,18 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
         };
         let start = world.lane(from).start_vertex().map(|v| v.id());
         let end = world.lane(to).end_vertex().map(|v| v.id());
-        // The links of the paths: the cuts of c, then the continuations of its edges (index from the count of cuts).
+        // The links of the paths: the cuts of c, then the edges that lie on it already (index from the count of cuts).
         let n = cuts.len();
-        let ext: Vec<(&Extension, [Option<VertexId>; 2])> = extensions
+        let ext: Vec<(&Link, [Option<VertexId>; 2])> = links
             .iter()
-            .filter(|x| x.face == c)
+            .filter(|x| x.face == source)
             .map(|x| {
                 let e = world.edge(x.edge);
                 (x, [e.start().map(|v| v.id()), e.end().map(|v| v.id())])
             })
             .collect();
         let mine: Vec<usize> = (0..n)
-            .filter(|&k| cuts[k].other == SewOther::Face(c))
+            .filter(|&k| cuts[k].other == SewOther::Face(source))
             .chain(n..n + ext.len())
             .collect();
         let vertex_of = |k: usize, side: usize| match k.checked_sub(n) {
@@ -1315,7 +1461,10 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
             let ring: Vec<usize> = mine
                 .iter()
                 .copied()
-                .filter(|&k| k < n && cuts[k].ends.is_none())
+                .filter(|&k| match k.checked_sub(n) {
+                    None => cuts[k].ends.is_none(),
+                    Some(j) => ext[j].1 == [None, None],
+                })
                 .collect();
             match ring[..] {
                 [k] => vec![(k, true)],
@@ -1331,15 +1480,15 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };
-        let links: Vec<(EdgeId, PCurve)> = ext.iter().map(|(x, _)| (x.edge, x.pcurve.clone())).collect();
+        let fixed: Vec<(EdgeId, PCurve)> = ext.iter().map(|(x, _)| (x.edge, x.pcurve.clone())).collect();
         let mut lanes: Vec<PlannedLane> = Vec::with_capacity(path.len());
         for &(k, forward) in &path {
             let direction = if forward { Direction::Along } else { Direction::Against };
             if let Some(j) = k.checked_sub(n) {
                 lanes.push(PlannedLane {
-                    edge: links[j].0,
+                    edge: fixed[j].0,
                     direction,
-                    pcurve: links[j].1.clone(),
+                    pcurve: fixed[j].1.clone(),
                 });
                 continue;
             }

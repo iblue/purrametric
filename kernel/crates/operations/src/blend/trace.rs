@@ -2,7 +2,7 @@
 //! range of its piece, its contact curves traced against the loops of their supports (B2), the sheet extended beyond
 //! every end of a chain that is not a joint (B4) or ended at its cross section where no face caps it
 //! ([`SectionEnd`]), and from that the sheet: its pieces with their loops, the curves of their rims split at every
-//! crossing of a contact curve with the boundary of its support (`Contact` inside, `OnEdge` along an edge, `Free`
+//! crossing of a contact curve with the boundary of its support (`Contact` inside, `OnEdge` along an edge, `Off`
 //! outside) and the corners there. The body is only read.
 //!
 //! Every surface that touches a sheet beyond its supports (the faces at the ends of a chain, the wall of a hole that
@@ -17,7 +17,7 @@
 //! end of the chain, changes the support of its piece there ([`change_supports`]). At a joint the support may change
 //! across the smooth edge through the vertex; the corners of the shared cross curve then lie on that edge. The piece
 //! of a ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge resolved by a
-//! notch needs nothing of its own: the contact curve becomes `Free` beyond the edge and the face behind it is cut in
+//! notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind it is cut in
 //! phase C, like a cap.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,6 +187,8 @@ pub(super) struct Traced {
     /// Per piece of the sheet that is a blend, in the same order; the end faces ([`SectionEnd`]) follow them in the
     /// pieces of the sheet.
     pub pieces: Vec<TracedPiece>,
+    /// Per piece what lies at the start and the end of its range.
+    pub ends: Vec<[PieceEnd; 2]>,
     /// Per end face, in the order of the pieces of the sheet after the blends.
     pub end_faces: Vec<EndFace>,
     /// The pairs of pieces (indices, the smaller first) whose chains end at the same vertex and whose contact curves
@@ -234,7 +236,7 @@ struct Crossed {
 
 /// What lies at an end of a piece.
 #[derive(Clone, Copy, Debug)]
-enum PieceEnd {
+pub(super) enum PieceEnd {
     /// The chain continues into the end `.1` of the piece `.0`.
     Joint(usize, usize),
     /// The chain ends at the vertex: the piece reaches beyond it and ends with a free cross curve.
@@ -521,6 +523,7 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
             },
         },
         pieces: traced,
+        ends,
         end_faces,
         mitres: builder.free_mitres.into_iter().collect(),
     })
@@ -1168,7 +1171,7 @@ impl Builder<'_> {
     }
 
     /// The segments of the contact curve `side` of a piece between the corners at its ends: split at every crossing
-    /// with the boundary of its support, each `Contact` inside, `OnEdge` where it lies along an edge, `Free` outside.
+    /// with the boundary of its support, each `Contact` inside, `OnEdge` where it lies along an edge, `Off` outside.
     /// Checks the overflows and the ends of the chain, those of `piece_ends` that are open: an end beyond the edge is
     /// not always one, the piece before a change of support in the extension ends at a joint there.
     #[allow(
@@ -1266,7 +1269,7 @@ impl Builder<'_> {
         let mut from = (a, ends[0]);
         for &(c0, c1, first, last, crossing) in &places {
             if c0 > from.0 && first != from.1 {
-                out.push(self.inside_or_free(face, contact, from, (c0, first)));
+                out.push(self.inside_or_off(face, contact, from, (c0, first)));
             }
             if let Some(crossing) = crossing
                 && c1 > c0
@@ -1277,14 +1280,14 @@ impl Builder<'_> {
             from = (c1, last);
         }
         if b > from.0 {
-            out.push(self.inside_or_free(face, contact, from, (b, ends[1])));
+            out.push(self.inside_or_off(face, contact, from, (b, ends[1])));
         }
         // A contact curve outside its support beside the edge itself without a crossing where it left (it never lay
         // on the support there): the strip overflows the edge of the support between the blended edge and it.
         for segment in &out {
             let (lo, hi) = (segment.t0.max(t0), segment.t1.min(t1));
             let unbounded = same_parameter(segment.t0, a) || same_parameter(segment.t1, b);
-            if !matches!(segment.kind, SheetCurveKind::Free) || !unbounded || lo >= hi {
+            if !matches!(segment.kind, SheetCurveKind::Off(..)) || !unbounded || lo >= hi {
                 continue;
             }
             if let Some(crossed) = self.strip_crossing(piece, side, (lo + hi) / 2.0)? {
@@ -1382,7 +1385,7 @@ impl Builder<'_> {
             .find(|&e| e != piece.edge))
     }
 
-    /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support or `Free` beyond it
+    /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support or `Off` beyond it
     /// (an overflow, checked as for an open piece), as a loop of its own, none at a pole inside the support; the two loops run as the sides of an open
     /// piece do, the left one along the edge and the right one against it, both reversed for a concave blend.
     ///
@@ -1425,7 +1428,7 @@ impl Builder<'_> {
                     if let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
                         self.overflow(piece, chain, self.world.edge(crossed), false)?;
                     }
-                    SheetCurveKind::Free
+                    SheetCurveKind::Off(support, contact.on_support.clone())
                 }
                 Containment::Inside | Containment::Boundary(..) => {
                     SheetCurveKind::Contact(support, contact.on_support.clone())
@@ -1951,7 +1954,7 @@ impl Builder<'_> {
 
     /// The segment from `from` to `to` (parameter and corner) inside or outside the support, by the side of its
     /// middle.
-    fn inside_or_free(
+    fn inside_or_off(
         &self,
         face: pm_topology::FaceRef<'_>,
         contact: &ContactCurve,
@@ -1960,7 +1963,7 @@ impl Builder<'_> {
     ) -> Segment {
         let middle = (from.0 + to.0) / 2.0;
         let kind = match face.classify(contact.on_support.eval(middle)) {
-            Containment::Outside => SheetCurveKind::Free,
+            Containment::Outside => SheetCurveKind::Off(face.id(), contact.on_support.clone()),
             Containment::Inside | Containment::Boundary(..) => {
                 SheetCurveKind::Contact(face.id(), contact.on_support.clone())
             }
@@ -2126,7 +2129,7 @@ fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
 
 /// The ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both end
 /// beyond which both reach (`Open`): the two blends meet there in a mitre. None if there is no such vertex.
-fn mitre_end(first: &[PieceEnd; 2], second: &[PieceEnd; 2]) -> Option<(usize, usize)> {
+pub(super) fn mitre_end(first: &[PieceEnd; 2], second: &[PieceEnd; 2]) -> Option<(usize, usize)> {
     (0..2)
         .flat_map(|k| (0..2).map(move |l| (k, l)))
         .find(|&(k, l)| matches!((first[k], second[l]), (PieceEnd::Open(v), PieceEnd::Open(w)) if v == w))

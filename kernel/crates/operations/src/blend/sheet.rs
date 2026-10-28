@@ -115,14 +115,38 @@ pub(super) enum SheetCurveKind {
     /// The continuation of an edge of the body beyond its vertex up to the sheet, on the curve of the edge.
     Extension(EdgeId),
     /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, and the piece of a contact
-    /// curve where it has left its support. A piece at such a rim never stays. Only the general path builds it.
+    /// curve beyond the place where the mitre of its blend begins. A piece at such a rim never stays. Only the general
+    /// path builds it.
     Free,
+    /// The piece of a contact curve where it has left its support: on the surface of that face, outside the face, with
+    /// its curve there. It borders no face of the body, unless that face grows over it as a crossing face of another
+    /// blend: at a mitre of two blends on different supports, the face beyond the edge between those supports grows
+    /// up to the sheet of the other blend, and the contact curve of its own blend beyond that edge bounds the growth.
+    /// A piece at such a rim stays only where the face borders it. Only the general path builds it.
+    Off(FaceId, PCurve),
     /// The cross section of a blend at the end of its chain where no face of the body caps it: the edge between the
     /// blend and the planar end face that closes it there, sharp. Only the general path builds it.
     Section,
     /// The rim of an end face on a support of its blend, a line from the vertex where the chain ends to the contact
     /// curve: on that face with its curve there, it ends the strip on it; sharp. Only the general path builds it.
     EndOn(FaceId, PCurve),
+}
+
+impl SheetCurveKind {
+    /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
+    /// it or beyond it, and the support on which the rim of an end face lies.
+    pub(super) fn surface_of(&self) -> Option<FaceId> {
+        match self {
+            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::EndOn(f, _) => Some(*f),
+            SheetCurveKind::Cross
+            | SheetCurveKind::Cut(_)
+            | SheetCurveKind::Mitre
+            | SheetCurveKind::OnEdge(_)
+            | SheetCurveKind::Extension(_)
+            | SheetCurveKind::Free
+            | SheetCurveKind::Section => None,
+        }
+    }
 }
 
 /// Where a corner of the sheet lies on the body.

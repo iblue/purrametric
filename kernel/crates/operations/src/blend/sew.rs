@@ -63,6 +63,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
             | SheetCurveKind::Cut(..)
             | SheetCurveKind::Mitre
             | SheetCurveKind::Free
+            | SheetCurveKind::Off(..)
             | SheetCurveKind::Section
             | SheetCurveKind::EndOn(..)
             | SheetCurveKind::Extension(..) => world.add_edge(
@@ -123,6 +124,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
             | SheetCurveKind::Mitre
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Free
+            | SheetCurveKind::Off(..)
             | SheetCurveKind::Section
             | SheetCurveKind::EndOn(..) => {}
         }
@@ -179,6 +181,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
             | SheetCurveKind::Mitre
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Free
+            | SheetCurveKind::Off(..)
             | SheetCurveKind::Section
             | SheetCurveKind::EndOn(..) => {}
         }
