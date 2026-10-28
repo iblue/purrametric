@@ -562,6 +562,25 @@ fn an_edge_pierces_lies_in_or_runs_along_a_face() {
 }
 
 #[test]
+fn a_point_projects_onto_an_edge_within_its_range() {
+    let mut world = World::new();
+    let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let a = world.add_vertex(Vec3::ZERO, None, None);
+    let b = world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None);
+    let edge = world.add_edge(line, 0.0, 1.0, Some(a), Some(b), None, None);
+    let (t, distance) = world.edge(edge).project(Vec3::new(0.5, 0.0, 3.0));
+    assert!(
+        (t - 0.5).abs() < 1e-12 && (distance - 3.0).abs() < 1e-12,
+        "beside the edge: {t}, {distance}"
+    );
+    let (t, distance) = world.edge(edge).project(Vec3::new(2.0, 1.0, 0.0));
+    assert!(
+        (t - 1.0).abs() < 1e-12 && (distance * distance - 2.0).abs() < 1e-12,
+        "beyond its end the nearest point is the end: {t}, {distance}"
+    );
+}
+
+#[test]
 fn a_curve_crossing_a_face_enters_and_leaves() {
     let mut world = World::new();
     let body = unit(&mut world);
@@ -590,6 +609,54 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
     assert_eq!(places.len(), 2, "each corner is one place with two lanes");
     assert!(places.iter().all(|c| c.lanes.len() == 2));
     assert_eq!(places[0].kind, Transition::Entering);
+    for place in &places {
+        for span in &place.lanes {
+            assert!(
+                (span.t0 - place.t0).abs() < 1e-12 && span.t1 == span.t0,
+                "a hit in a point has the parameter of its place on the curve: {span:?} at {place:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_ring_on_the_rim_of_a_face_meets_its_lane_all_round() {
+    // Two cylinders of radius 1 stacked: the top ring of the lower one lies on the bottom ring of the upper one, the
+    // rim of its bottom cap and of its mantle. The curve and the lane are closed, so both ends of the common part are
+    // one point; its range on the curve is that of the hit, the whole period.
+    let mut world = World::new();
+    let lower = cylinder_at(&mut world, 0.0, 1.0);
+    let upper = cylinder_at(&mut world, 2.0, 1.0);
+    let ring = world
+        .body(lower)
+        .edges()
+        .find(|e| e.curve().eval(0.0).z == 2.0)
+        .expect("the top ring of the lower cylinder")
+        .id();
+    let curve = world.edge(ring).curve().clone();
+    let (mantle, bottom) = (box_face(&world, upper, 0), box_face(&world, upper, 1));
+    let Surface::Plane(plane) = world.face(bottom).surface().clone() else {
+        panic!("a planar cap");
+    };
+    let places = world
+        .face(bottom)
+        .crossings(&curve, &curve.on_plane(&plane), 0.0, TAU, LINEAR_RESOLUTION)
+        .expect("two circles");
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert_eq!(places[0].lanes.len(), 1);
+    let span = places[0].lanes[0];
+    assert!(span.t0.abs() < 1e-12 && (span.t1 - TAU).abs() < 1e-12, "{span:?}");
+    for face in [bottom, mantle] {
+        let x = world
+            .edge(ring)
+            .intersect_face(world.face(face))
+            .expect("a circle on the face");
+        assert!(x.points.is_empty(), "{:?}", x.points);
+        assert_eq!(x.sections.len(), 1, "one section along the rim of {face:?}");
+        let s = &x.sections[0];
+        assert!(s.along.is_some(), "the section runs along the lane of the bottom ring");
+        assert!(s.t0.abs() < 1e-12 && (s.t1 - TAU).abs() < 1e-12, "[{}, {}]", s.t0, s.t1);
+    }
 }
 
 #[test]

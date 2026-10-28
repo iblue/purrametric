@@ -47,7 +47,6 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
-use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
@@ -258,7 +257,7 @@ pub(crate) fn boolean(
 fn rim_inside(world: &World, target: &[BodyId], tool: BodyId) -> bool {
     let indices: Vec<(BodyId, FaceIndex)> = target.iter().map(|&b| (b, FaceIndex::new(world.body(b)))).collect();
     world.body(tool).edges().filter(|e| e.lanes().count() == 1).any(|e| {
-        let p = e.curve().eval((e.t0() + e.t1()) / 2.0);
+        let p = e.middle();
         indices
             .iter()
             .any(|(b, index)| world.body(*b).classify(p, Some(index)) == Containment3::Inside)

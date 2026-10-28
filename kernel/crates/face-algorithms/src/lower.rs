@@ -5,14 +5,14 @@
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveIntersection, IntersectionError};
-use pm_geometry::{CurveEval, PCurveEval};
+use pm_geometry::PCurveEval;
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, VertexRef};
 
 use crate::classify::classify;
 use crate::crossings::crossings;
-use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection};
+use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection, FaceAlgorithmsEdgeRef};
 
 /// True if `p`, with the tolerance `tol`, lies at an end vertex of the edge: within the sum of `tol` and the tolerance
 /// of that vertex. A ring edge has no ends.
@@ -24,7 +24,7 @@ fn at_end(edge: EdgeRef<'_>, p: Vec3, tol: f64) -> bool {
 pub(crate) fn on_edge(vertex: VertexRef<'_>, edge: EdgeRef<'_>) -> Option<f64> {
     let p = vertex.point();
     let tol = vertex.tolerance();
-    let (t, distance) = edge.curve().project(p, edge.t0(), edge.t1());
+    let (t, distance) = edge.project(p);
     (distance <= tol + edge.tolerance() && !at_end(edge, p, tol)).then_some(t)
 }
 
@@ -78,20 +78,14 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
         };
         for place in &places {
             interior(at, place.t0, &mut sections);
-            for span in place.lanes.iter().filter(|span| span.lane_t1 != span.lane_t0) {
-                let lane = face.lane_at(span.lane);
-                let ends =
-                    [span.lane_t0, span.lane_t1].map(|t| curve.project(lane.edge().curve().eval(t), s.t0, s.t1).0);
-                let (t0, t1) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
-                if t1 > t0 {
-                    sections.push(EdgeFaceSection {
-                        t0,
-                        t1,
-                        pcurve: s.pcurve.clone(),
-                        deviation: s.deviation,
-                        along: Some(span.lane),
-                    });
-                }
+            for span in place.lanes.iter().filter(|span| span.t1 > span.t0) {
+                sections.push(EdgeFaceSection {
+                    t0: span.t0,
+                    t1: span.t1,
+                    pcurve: s.pcurve.clone(),
+                    deviation: s.deviation,
+                    along: Some(span.lane),
+                });
             }
             at = place.t1;
         }

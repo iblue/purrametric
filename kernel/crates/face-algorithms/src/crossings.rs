@@ -113,6 +113,8 @@ fn hits<'w, S: FaceSource<'w>>(
                 t1: p.t,
                 span: LaneSpan {
                     lane,
+                    t0: p.t,
+                    t1: p.t,
                     lane_t0: p.s,
                     lane_t1: p.s,
                 },
@@ -124,6 +126,8 @@ fn hits<'w, S: FaceSource<'w>>(
                 t1: o.t1,
                 span: LaneSpan {
                     lane,
+                    t0: o.t0,
+                    t1: o.t1,
                     lane_t0: o.s0,
                     lane_t1: o.s1,
                 },

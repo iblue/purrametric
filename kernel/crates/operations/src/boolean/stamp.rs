@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
@@ -207,12 +208,23 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
                     let (partner, opposite) = match ends(world, p, 0) {
                         None => (*edge, !same_direction),
                         Some((a, b)) => {
-                            let found = tool_pieces.iter().find_map(|&q| match ends(world, q, 1) {
-                                Some((x, y)) if (x, y) == (a, b) && a != b => Some((q, false)),
-                                Some((x, y)) if (x, y) == (b, a) && a != b => Some((q, true)),
-                                Some((x, y)) if (x, y) == (a, b) => Some((q, !same_direction)),
-                                _ => None,
-                            });
+                            // The ends alone are ambiguous on a closed curve: a ring of the tool split at the two
+                            // groups of the piece has two pieces between them, on either side of the ring. The
+                            // counterpart is the one that runs along the piece, through its middle. Rejected: the
+                            // parameter range of the section, which on a ring is a representative modulo the period
+                            // and so would need the same disambiguation.
+                            let middle = world.edge(p).middle();
+                            let found = tool_pieces
+                                .iter()
+                                .filter_map(|&q| match ends(world, q, 1) {
+                                    Some((x, y)) if (x, y) == (a, b) && a != b => Some((q, false)),
+                                    Some((x, y)) if (x, y) == (b, a) && a != b => Some((q, true)),
+                                    Some((x, y)) if (x, y) == (a, b) => Some((q, !same_direction)),
+                                    _ => None,
+                                })
+                                .map(|(q, opposite)| (world.edge(q).project(middle).1, q, opposite))
+                                .min_by(|x, y| x.0.total_cmp(&y.0))
+                                .map(|(_, q, opposite)| (q, opposite));
                             found.unwrap_or_else(|| {
                                 inconsistent(
                                     names_at(world, *edge),

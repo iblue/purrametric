@@ -1,0 +1,72 @@
+{
+  "test": "bugs/pin-standing-in-a-hole-of-a-plate",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "46f568d86f272dc6",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 14,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 4829.177277764084,
+      "area": 1939.0706630826944,
+      "centroid": [
+        -0.06972289984101748,
+        -3.9455090333863274,
+        4.795037353259142
+      ],
+      "min": [
+        -15.875,
+        -11.90625,
+        0.0
+      ],
+      "max": [
+        15.875,
+        3.96875,
+        11.1125
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 1 / Circle 1)",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›), Extrude 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 453,
+        "Projections": 2,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 9815,
+        "LeafCopies": 9,
+        "Projections": 4325,
+        "RootSteps": 467,
+        "SurfaceEvaluations": 2671
+      }
+    }
+  ]
+}

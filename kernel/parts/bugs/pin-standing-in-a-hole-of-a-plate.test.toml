@@ -1,0 +1,19 @@
+description = "Library part 00222893, reduced to one of its eight holes: a plate with a hole, and a pin of the radius of the hole extruded from the same sketch plane and added. The bottom ring of the pin lies on the bottom ring of the hole, a ring edge on a ring edge; the curve along the lane was projected back from the ends of the lane, both the same point of the closed curve, so the section along the lane got lost and the boolean stopped as inconsistent."
+
+# Checked by hand: the plate is 31.75 × 15.875 (x from -15.875 to 15.875, y from -11.90625 to 3.96875), 9.525 thick;
+# the hole and the pin have r = 2.38125 about (-11.90625, 0), the pin is 11.1125 high. The pin fills the hole, so the
+# body is the whole block, 504.03125 · 9.525 = 4800.8977, and the pin above it, π r² · 1.5875 = 28.2796: 4829.1773.
+# Area: the bottom 504.0313 whole, the top 504.0313 − π r² = 486.2174, the sides 95.25 · 9.525 = 907.2563, the top of
+# the pin π r² = 17.8139 and its mantle above the plate 2π r · 1.5875 = 23.7517: 1939.0706. Centroid: the block at
+# (0, -3.96875, 4.7625) and the pin above it at (-11.90625, 0, 10.31875), weighted by their volumes.
+
+[[bodies]]
+name ="Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 4829.177277764084
+area = 1939.0706630826944
+centroid = [-0.06972289984101748, -3.9455090333863274, 4.795037353259142]

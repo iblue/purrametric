@@ -35,7 +35,8 @@ pub use body::FaceIndex;
 pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation,
+    BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, IntersectionBranch, IntersectionError,
+    IntersectionPoint, Orientation,
 };
 use pm_geometry::{Curve, PCurve};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
@@ -96,11 +97,23 @@ pub enum Convexity {
     Smooth,
 }
 
-/// A lane of a face that a curve meets: where it meets it in the parameter of the edge.
+/// A lane of a face that a curve meets: where it meets it, in the parameter of the curve and in that of the edge.
+///
+/// Invariants: `t0 <= t1`, equal for a hit in a point; both come from the same hit of curve × curve as `lane_t0` and
+/// `lane_t1`. Established by [`FaceAlgorithmsFaceRef::crossings`].
+///
+/// The range on the curve is carried with each lane, although a crossing has the range of the whole place: a place
+/// along a chain of lanes needs the range of each, and that range is known only from the hit itself. Rejected:
+/// projecting the ends of the lane back onto the curve. Where curve and lane are closed and lie on each other (a ring
+/// edge on a ring edge), both ends are the same point, and the projection cannot tell the start from the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaneSpan {
     /// The place of the lane.
     pub lane: LanePos,
+    /// The parameter of the curve where it meets the lane.
+    pub t0: f64,
+    /// Where it leaves it; equal to `t0` for a hit in a point.
+    pub t1: f64,
     /// The parameter of the edge where the curve meets the lane.
     pub lane_t0: f64,
     /// Where it leaves it; equal to `lane_t0` for a hit in a point.
@@ -389,6 +402,13 @@ pub trait FaceAlgorithmsEdgeRef {
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] and
     /// [`FaceAlgorithmsFaceRef::crossings`].
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError>;
+
+    /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance
+    /// between them; see [`pm_geometric_algorithms::GeometricAlgorithmsCurve::project`].
+    ///
+    /// # Cost
+    /// One projection onto the curve of the edge.
+    fn project(self, point: Vec3) -> (f64, f64);
 }
 
 /// The extension of [`BodyRef`].
@@ -552,6 +572,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
         lower::intersect_face(self, face)
+    }
+
+    fn project(self, point: Vec3) -> (f64, f64) {
+        self.curve().project(point, self.t0(), self.t1())
     }
 }
 

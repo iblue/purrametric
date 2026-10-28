@@ -312,7 +312,7 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
         return None;
     }
     if let Some(p) = curve.period() {
-        let middle = o.curve().eval((o.t0() + o.t1()) / 2.0);
+        let middle = o.middle();
         let (lo, hi) = if at_end { (at, t) } else { (t, at) };
         let (t0, t1) = if at_end { (k.t0(), t) } else { (t, k.t1()) };
         if curve.project(middle, lo, hi).1 > tol || (t1 - t0 > p && !same_parameter(t1 - t0, p)) {

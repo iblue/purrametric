@@ -1167,3 +1167,91 @@ fn a_box_cuts_a_torus_across_its_tube_all_round() {
         crate::tests::assert_mesh_encloses(&world, result.bodies[0], kept);
     }
 }
+
+#[test]
+fn a_pin_standing_in_a_hole_of_a_plate_fills_it() {
+    // A plate 30 × 30 × 10 with a hole of radius 2 about (8, 8), and a pin of radius 2 in the hole from z = 0 to 15,
+    // added: the bottom ring of the pin lies on the bottom ring of the hole, the rim of the bottom of the plate and of
+    // the wall of the hole. The pin fills the hole and stands out by 5.
+    let mut world = World::new();
+    let c = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(30.0, 0.0, 0.0),
+        Vec3::new(30.0, 30.0, 0.0),
+        Vec3::new(0.0, 30.0, 0.0),
+    ];
+    let around = Frame::new(Vec3::new(8.0, 8.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let loops = [
+        ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        },
+        ProfileLoop {
+            segments: vec![ProfileSegment {
+                curve: Curve::Circle(Circle::new(around, 2.0)),
+                t0: 0.0,
+                t1: TAU,
+                direction: Direction::Against,
+                name: Name::numbered(None, Token::Circle, 1),
+            }],
+            corners: vec![],
+        },
+    ];
+    let plate = extruded(&mut world, 1, 0.0, &loops, 10.0);
+    let pin = column(&mut world, 2, 8.0, 8.0, 2.0, 0.0, 15.0);
+    let hole = PI * 4.0;
+    run(
+        &mut world,
+        plate,
+        &[pin],
+        BoolOp::Unite,
+        &[9000.0 - hole * 10.0 + hole * 15.0],
+    );
+}
+
+#[test]
+fn a_column_on_the_round_end_of_a_keyhole_plate_meets_its_rim_on_either_side() {
+    // A keyhole from z = -10 to 0: the arc of radius 20 about the z axis from (10, -h) over the top to (-10, -h),
+    // h = √300, closed by a tail of width 20 down to y = -40. A column of radius 20 about the z axis from z = 0 to 20,
+    // added. Its bottom ring is split where the tail meets the arc into two pieces between the same two points: the
+    // long one lies on the arc of the plate, the short one across the tail in the top of the plate.
+    let mut world = World::new();
+    let h = sqrt(300.0);
+    let corner = |x: f64, y: f64| Vec3::new(x, y, -10.0);
+    let (a, b, bl, br) = (
+        corner(10.0, -h),
+        corner(-10.0, -h),
+        corner(-10.0, -40.0),
+        corner(10.0, -40.0),
+    );
+    let start = Vec3::new(0.5, -h / 20.0, 0.0);
+    let frame = Frame::new(corner(0.0, 0.0), Vec3::Z, start).expect("not parallel");
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(frame, 20.0)),
+                t0: 0.0,
+                t1: 5.0 * PI / 3.0,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Arc, 1),
+            },
+            segment(b, bl, 1),
+            segment(bl, br, 2),
+            segment(br, a, 3),
+        ],
+        corners: vec![a, b, bl, br],
+    }];
+    let plate = extruded(&mut world, 1, -10.0, &loops, 10.0);
+    let column = column(&mut world, 2, 0.0, 0.0, 20.0, 0.0, 20.0);
+    // The keyhole is the disc and the rectangle of the tail below the chord y = -h, less the segment of the disc below
+    // the chord, which both cover: the segment of the angle π/3 has the area r² (π/3 − sin(π/3)) / 2.
+    let below_chord = 400.0 * (PI / 3.0 - sqrt(3.0) / 2.0) / 2.0;
+    let keyhole = PI * 400.0 + 20.0 * (40.0 - h) - below_chord;
+    run(
+        &mut world,
+        plate,
+        &[column],
+        BoolOp::Unite,
+        &[keyhole * 10.0 + PI * 400.0 * 20.0],
+    );
+}

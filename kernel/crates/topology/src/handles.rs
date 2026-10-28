@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use pm_geometry::{Curve, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
 use pm_numerics::{DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3};
 
@@ -618,6 +618,15 @@ impl<'w> EdgeRef<'w> {
     /// The parameter at the end.
     pub fn t1(self) -> f64 {
         self.data().t1
+    }
+
+    /// The point of the curve in the middle of the range of the edge, by parameter: a point that lies on the edge
+    /// away from its ends.
+    ///
+    /// # Cost
+    /// One evaluation of the curve.
+    pub fn middle(self) -> Vec3 {
+        self.curve().eval((self.t0() + self.t1()) / 2.0)
     }
 
     /// The stored local tolerance; empty means the linear resolution.

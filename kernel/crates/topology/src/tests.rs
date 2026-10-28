@@ -207,6 +207,24 @@ fn a_body_knows_its_edges_and_vertices_once() {
     assert_eq!(world.body(round).vertices().count(), 0);
 }
 
+#[test]
+fn the_middle_of_an_edge_lies_halfway_along_its_range() {
+    let mut world = World::new();
+    let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y));
+    let a = world.add_vertex(Vec3::new(1.0, 2.0, 0.0), None, None);
+    let b = world.add_vertex(Vec3::new(1.0, 6.0, 0.0), None, None);
+    let edge = world.add_edge(line, 2.0, 6.0, Some(a), Some(b), None, None);
+    assert_eq!(world.edge(edge).middle(), Vec3::new(1.0, 4.0, 0.0));
+    let round = cylinder(&mut world);
+    for ring in world.body(round).edges() {
+        assert_eq!(
+            ring.middle(),
+            ring.curve().eval(TAU / 2.0),
+            "a ring over [0, 2π] is halved at π"
+        );
+    }
+}
+
 /// The hash of the bits of a world.
 fn bits(world: &World) -> u64 {
     use pm_numerics::BitHash;
