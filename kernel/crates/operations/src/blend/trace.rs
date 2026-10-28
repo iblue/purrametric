@@ -27,13 +27,14 @@ use std::sync::Arc;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, Crossing, Transition};
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{BranchEnds, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{
     BlendStart, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval, DomainLimit, Frame, Line,
     Line2, PCurve, PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, World};
 
 use super::definition::Chain;
 use super::sheet::{
@@ -256,6 +257,91 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
     Ok([width_at(e.t0())?, width_at(e.t1())?])
 }
 
+/// The rim of an end face on a support on which the contact curve stays ([`SectionEnd`]): the cut of the plane of
+/// the cross section with the support, from the vertex where the chain ends to the contact point.
+struct SectionRim {
+    /// The curve, over [t0, t1].
+    curve: Curve,
+    t0: f64,
+    t1: f64,
+    /// The curve runs from the vertex to the contact point.
+    forward: bool,
+    /// Its curve on the support.
+    on_support: PCurve,
+    /// Its deviation from the support, zero for an exact curve.
+    deviation: f64,
+}
+
+/// See [`SectionRim`]: on a planar support the line from `from` to `to`; on any other the branch of the cut of
+/// `plane` with the surface of `support` that runs between both points, searched over the face and over the box of
+/// both points grown by their distance (the cut of a plane with a surface curved less than the blend bulges by less
+/// than its chord).
+///
+/// # Errors
+/// [`IntersectionError`] if the cut fails, [`IntersectionError::NotConverged`] at `to` if no branch runs between
+/// both points.
+///
+/// # Cost
+/// On a plane O(1); otherwise one intersection of two surfaces.
+fn section_rim(
+    plane: &Plane,
+    support: FaceRef<'_>,
+    from: Vec3,
+    to: Vec3,
+    tol: f64,
+) -> Result<SectionRim, IntersectionError> {
+    let chord = to - from;
+    if let Surface::Plane(on) = support.surface() {
+        let direction = chord
+            .normalized()
+            .expect("the contact point of a blend lies a strip width from the vertex where it ends");
+        let line = Curve::Line(Line::new(from, direction));
+        let on_support = line.on_plane(on);
+        return Ok(SectionRim {
+            curve: line,
+            t0: 0.0,
+            t1: chord.length(),
+            forward: true,
+            on_support,
+            deviation: 0.0,
+        });
+    }
+    let reach = chord.length();
+    let in_plane = |p: Vec3| plane.frame().local(p).xy();
+    let search = SearchRegion {
+        uv_a: Box2::from_points([in_plane(from), in_plane(to)]).expanded(reach),
+        uv_b: support.uv_box(),
+        space: Box3::from_points([from, to]).expanded(reach),
+    };
+    let hints = Hints {
+        through: vec![from, to],
+        known: Vec::new(),
+    };
+    let x = Surface::Plane(*plane).intersect(support.surface(), &search, &hints, tol)?;
+    x.branches
+        .into_iter()
+        .find_map(|b| {
+            let BranchEnds::Open(start, end) = b.ends else {
+                return None;
+            };
+            let ends = [x.points[start].hint, x.points[end].hint];
+            let forward = match ends {
+                [Some(0), Some(1)] => true,
+                [Some(1), Some(0)] => false,
+                _ => return None,
+            };
+            Some(SectionRim {
+                curve: b.curve,
+                t0: b.t0,
+                t1: b.t1,
+                forward,
+                on_support: b.pcurve_b,
+                deviation: b.deviation,
+            })
+        })
+        .ok_or(IntersectionError::NotConverged(to))
+}
+
 /// What lies at an end of a piece.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PieceEnd {
@@ -287,16 +373,17 @@ pub(super) enum PieceEnd {
 /// Resolution: the blend ends there as the rolling ball does, at its cross section at the vertex. The piece ends at
 /// the cross curve there (`Section`), and a planar face in the plane of the cross section closes the wedge between
 /// the blend and its supports (the end face, [`pm_topology::BlendKind::End`]): bounded by the cross curve and, per
-/// support, the line from the vertex to the contact point, which is either new on a planar support whose contact
-/// curve stays on it (`EndOn`, it ends the strip there) or the edge of the support through the vertex that the
-/// contact curve leaves at the end of the chain (`OnEdge`, the vertical edge at the corner of an extruded boss).
+/// support, the rim from the vertex to the contact point, which is either new on a support whose contact curve stays
+/// on it (`EndOn`, the cut of the plane with the support, it ends the strip there) or the edge of the support through
+/// the vertex that the contact curve leaves at the end of the chain (`OnEdge`, the vertical edge at the corner of an
+/// extruded boss).
 /// Where the face beyond such an edge lies in the plane of the cross section (a wall that rises flush with it, as
 /// where a rib meets a wall), that face grows over the end face in phase C and keeps its name, as a cap grows at the
 /// inner corner of an L: no face lies beside another on the same plane. Where the conditions do not hold (the vertex
-/// lies off the plane of the cross section, a support that the contact curve stays on is not planar or the contact
-/// curve runs along its boundary, the other contact curve does not leave its support along such an edge right at
-/// the end), the blend fails with `NoCap` as before. Rounding without these ends is unchanged: every contact curve
-/// that something ends beyond the vertex goes the way of B4.
+/// lies off the plane of the cross section, the contact curve runs along the boundary of a support that it stays
+/// on, the other contact curve does not leave its support along such an edge right at the end), the blend fails
+/// with `NoCap` as before. Rounding without these ends is unchanged: every contact curve that something ends beyond
+/// the vertex goes the way of B4.
 ///
 /// Rejected: only relaxing B4 (the cap is any face that cuts the sheet): the band along the top face stays open, see
 /// above.
@@ -307,8 +394,8 @@ struct SectionEnd {
     /// Per side, where the contact point at the end lies: inside the support (`Nothing`), or on the edge of the
     /// support through the vertex that the contact curve leaves there (its interior or its far vertex).
     on: [CornerOn; 2],
-    /// Per side, that edge, along which the end face meets the support; none where the contact curve stays on a
-    /// planar support.
+    /// Per side, that edge, along which the end face meets the support; none where the contact curve stays on its
+    /// support, which the end face meets along the cut of its plane with the support.
     along: [Option<EdgeId>; 2],
     /// The plane of the cross section.
     plane: Plane,
@@ -1677,9 +1764,9 @@ impl Builder<'_> {
     /// curve leaves its support or is ended by the continuation of an edge (the faces at the vertex cap the blend, in
     /// phase C), or if the last place of a contact curve at that end is a meeting with the contact curve of another
     /// blend (a mitre, left to the segments); the end at the cross section ([`SectionEnd`]) if a contact curve stays
-    /// on its support there and the end face can close the blend: that support is planar, the other contact curve
-    /// leaves its support right at the end of the chain across an edge through v that is a line, or stays on a planar
-    /// support too, and v lies in the plane of the cross section.
+    /// on its support there and the end face can close the blend: the other contact curve leaves its support right
+    /// at the end of the chain across an edge through v that is a line, or stays on its support too, and v lies in
+    /// the plane of the cross section.
     ///
     /// # Errors
     /// [`BlendError::NoCap`] where a contact curve stays on its support and the end face cannot close the blend;
@@ -1717,14 +1804,13 @@ impl Builder<'_> {
                 continue;
             }
             // Nothing ends it beyond v: the end face crosses it at the end of the chain, where it must lie inside its
-            // support still (not along its boundary, where the line from v would run along an edge), and the line
-            // from v to it lies on the support only if that is planar.
+            // support still (not along its boundary, where the rim from v would run along an edge).
             let reaches = if k == 0 {
                 to >= u || same_parameter(to, u)
             } else {
                 from <= u || same_parameter(from, u)
             };
-            if containment != Containment::Inside || !reaches || !matches!(face.surface(), Surface::Plane(_)) {
+            if containment != Containment::Inside || !reaches {
                 return Err(BlendError::NoCap(v));
             }
             stays[side] = true;
@@ -1814,8 +1900,8 @@ impl Builder<'_> {
 
     /// The end face of a piece at its end at the cross section `section`, whose cross curve there is the curve
     /// `cross` of the sheet: per side its rim from the vertex to the corner of the cross curve (the edge of the support
-    /// along which it meets it, or a new line on a planar support), and the face in the plane of the cross section
-    /// bounded by them, with its normal out of the material.
+    /// along which it meets it, or the cut of the plane of the cross section with the support), and the face in the
+    /// plane of the cross section bounded by them, with its normal out of the material.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if a rim that is no exact curve in the plane cannot be fitted there.
@@ -1863,25 +1949,24 @@ impl Builder<'_> {
                 }
                 None => {
                     let support = self.world.face(piece.supports[side]);
-                    let Surface::Plane(plane) = support.surface() else {
-                        unreachable!(
-                            "a contact curve stays on its support at an end at the cross section only on a plane"
-                        )
-                    };
-                    let chord = target.position - vertex.point();
-                    let direction = chord
-                        .normalized()
-                        .expect("the contact point of a blend lies a strip width from the vertex where it ends");
-                    let line = Curve::Line(Line::new(vertex.point(), direction));
-                    let on_support = line.on_plane(plane);
+                    let tol = vertex.tolerance().max(target.tol);
+                    let rim =
+                        section_rim(&section.plane, support, vertex.point(), target.position, tol).map_err(|why| {
+                            BlendError::IntersectionFailed(
+                                BlendCell::End(piece.edge, v),
+                                super::SewPartner::Face(support.id()),
+                                why,
+                            )
+                        })?;
+                    let (start, end) = if rim.forward { (at_v, to) } else { (to, at_v) };
                     SheetCurve {
-                        curve: line,
-                        t0: 0.0,
-                        t1: chord.length(),
-                        start: Some(at_v),
-                        end: Some(to),
-                        tol: vertex.tolerance().max(target.tol),
-                        kind: SheetCurveKind::EndOn(support.id(), on_support),
+                        curve: rim.curve,
+                        t0: rim.t0,
+                        t1: rim.t1,
+                        start: Some(start),
+                        end: Some(end),
+                        tol: tol.max(rim.deviation),
+                        kind: SheetCurveKind::EndOn(support.id(), rim.on_support),
                     }
                 }
             };
