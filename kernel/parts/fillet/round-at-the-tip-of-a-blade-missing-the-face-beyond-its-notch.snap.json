@@ -1,0 +1,92 @@
+{
+  "test": "fillet/round-at-the-tip-of-a-blade-missing-the-face-beyond-its-notch",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unclosed"
+  },
+  "hash": "c59f5454212a266a",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 23,
+      "edges": 62,
+      "vertices": 40,
+      "genus": 1,
+      "volume": 26366.74683926013,
+      "area": 11819.78070809756,
+      "centroid": [
+        1.1869644599596479e-14,
+        -4.0781439163459574e-16,
+        3.5
+      ],
+      "min": [
+        -54.50327041407724,
+        -54.503270414077264,
+        0.0
+      ],
+      "max": [
+        54.503270414077264,
+        54.50327041407726,
+        7.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 9 Right, Sketch 1 / Arc 10 Right, Sketch 1 / Arc 11 Right, Sketch 1 / Arc 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Right, Sketch 1 / Arc 6 Right, Sketch 1 / Arc 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 6 Right, Sketch 1 / Arc 13 Right, Sketch 1 / Arc 17 Right, Sketch 1 / Arc 18 Right, Sketch 1 / Arc 19 Left, Sketch 1 / Arc 20 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 8 Right, Sketch 1 / Arc 9 Right, Sketch 1 / Arc 14 Right, Sketch 1 / Arc 15 Right, Sketch 1 / Arc 16 Left, Sketch 1 / Arc 20 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 10)",
+        "Extrude 1 · Side(Sketch 1 / Arc 11)",
+        "Extrude 1 · Side(Sketch 1 / Arc 12)",
+        "Extrude 1 · Side(Sketch 1 / Arc 13)",
+        "Extrude 1 · Side(Sketch 1 / Arc 14)",
+        "Extrude 1 · Side(Sketch 1 / Arc 15)",
+        "Extrude 1 · Side(Sketch 1 / Arc 16)",
+        "Extrude 1 · Side(Sketch 1 / Arc 17)",
+        "Extrude 1 · Side(Sketch 1 / Arc 18)",
+        "Extrude 1 · Side(Sketch 1 / Arc 19)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 20)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Arc 5)",
+        "Extrude 1 · Side(Sketch 1 / Arc 6)",
+        "Extrude 1 · Side(Sketch 1 / Arc 7)",
+        "Extrude 1 · Side(Sketch 1 / Arc 8)",
+        "Extrude 1 · Side(Sketch 1 / Arc 9)",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 9 Right, Sketch 1 / Arc 10 Right, Sketch 1 / Arc 11 Right, Sketch 1 / Arc 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Right, Sketch 1 / Arc 6 Right, Sketch 1 / Arc 7 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 6 Right, Sketch 1 / Arc 13 Right, Sketch 1 / Arc 17 Right, Sketch 1 / Arc 18 Right, Sketch 1 / Arc 19 Left, Sketch 1 / Arc 20 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Arc 8 Right, Sketch 1 / Arc 9 Right, Sketch 1 / Arc 14 Right, Sketch 1 / Arc 15 Right, Sketch 1 / Arc 16 Left, Sketch 1 / Arc 20 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 530,
+        "Projections": 162
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 2301,
+        "Projections": 204,
+        "SurfaceEvaluations": 1580
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 5207,
+        "LeafCopies": 22,
+        "NewtonSolves": 158,
+        "NewtonSteps": 88,
+        "Projections": 498,
+        "RootSteps": 59,
+        "SurfaceEvaluations": 4401
+      }
+    }
+  ]
+}

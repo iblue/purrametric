@@ -1170,10 +1170,13 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> EdgeId {
 
 /// C5 for the crossing face `c`: every gap in its loops (a maximal run of lanes whose edges have their other lane in
 /// a strip and are no curves of the sheet) replaced by the path along the cuts of `c` between its anchors. True if
-/// `c` was rerouted; false if it is consumed (a gap without an anchor, or a path beyond its other loops).
+/// `c` was rerouted; false if it is consumed (a gap without an anchor).
 ///
 /// # Errors
-/// [`BlendError::Unclosed`] if a gap has anchors but no single path between them.
+/// [`BlendError::Unclosed`] if a gap has anchors but not exactly one path between them. No path at all is no
+/// consumption: the face has anchors on the sheet, but the sheet misses it between them (a notch over a sharp edge
+/// whose blend runs on along the continuation of its support beyond the point where that continuation re-enters the
+/// face behind the edge). Taking such a face as consumed would spread the loss over every face it borders.
 fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut [SewCut]) -> Result<bool, BlendError> {
     let RerouteTables {
         strips,
@@ -1268,7 +1271,6 @@ fn reroute(world: &mut World, c: FaceId, tables: &RerouteTables<'_>, cuts: &mut 
             let paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end);
             match &paths[..] {
                 [p] => p.clone(),
-                [] => return Ok(false),
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };

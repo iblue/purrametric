@@ -1,0 +1,23 @@
+description = "Kernel bug reports 60 to 89: a throwing star of four curved blades around a hole, extruded 7, and the edge at the tip of each blade rounded with radius 7 (the reports run from 7 to 12). The tip is 35° sharp, so the round needs 3.1 times its radius along each side, more than the short arc of 8.4 at the tip has: its contact curve overflows the convex edge of 6.3° behind it and runs on along the continuation of that arc. From a radius of 6.2 on, that continuation has left the arc beyond the edge again, the cross section of the round no longer reaches it, and there is no notch to cut. The sewing took the faces whose rim it could not close as consumed, the loss spread over the whole body, and the blend left a body without a shell."
+
+# The fillet fails with Unclosed, the error of a face whose gap has no path along the sheet. Checked by hand: the round
+# of radius r at the tip of a blade is the circle tangent inside the outer arc (radius 54.938) and outside the
+# continuation of the tip arc (radius 65.521); at r = 6.5 its centre lies 6.618 from the circle of the arc behind the
+# edge (radius 28.206), farther than r. The body is the extrusion before the fillet: the outer loop of twenty arcs,
+# sampled in 200 000 steps each, encloses 4167.828086 by the shoelace formula, less the hole of radius 11.3 leaves
+# 3766.678120, times 7 is 26366.746839. Twenty sides, the caps and the hole: 23 faces, genus 1.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 62
+vertices = 40
+genus = 1
+volume = 26366.74683926013
+area = 11819.78070809756
+centroid = [0.000000000000011869644599596479, -0.00000000000000040781439163459574, 3.5]
