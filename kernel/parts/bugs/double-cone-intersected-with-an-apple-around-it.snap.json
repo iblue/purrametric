@@ -40,24 +40,24 @@
     {
       "feature": "Sketch 4",
       "counters": {
-        "CurveEvaluations": 67,
-        "Projections": 16
+        "CurveEvaluations": 72,
+        "Projections": 18
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 164,
-        "Projections": 16,
+        "CurveEvaluations": 169,
+        "Projections": 18,
         "SurfaceEvaluations": 66
       }
     },
     {
       "feature": "Revolve 2",
       "counters": {
-        "CurveEvaluations": 169,
+        "CurveEvaluations": 174,
         "LeafCopies": 2,
-        "Projections": 40,
+        "Projections": 42,
         "SurfaceEvaluations": 39
       }
     }

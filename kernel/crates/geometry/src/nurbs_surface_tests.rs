@@ -340,3 +340,40 @@ fn the_quarter_cylinder_has_its_normal_cone() {
     );
     assert!(CurveEval::eval(&s.parameter_line(ParameterAxis::V, 0.5).expect("a line"), 0.5).z - 1.5 < 1e-12);
 }
+
+#[test]
+fn a_range_a_rounding_beside_a_knot_has_no_sliver_piece() {
+    // The tube with its knots moved by a rounding, as a file writes them: a range from 0 meets the period before the
+    // knots in a sliver of 2.7e-17. Its box and cone are those of the range without the sliver, as on the knot.
+    let shift = 2.7e-17;
+    let knots = (0..6).map(|k| k as f64 + shift).collect();
+    let u = Arc::new(KnotVector::new(3, knots, true).expect("periodic"));
+    let original = tube();
+    let moved = NurbsSurface::new(
+        u,
+        Arc::clone(original.v_knots()),
+        original.points().to_vec(),
+        Vec::new(),
+    )
+    .expect("a regular tube");
+    let cone = moved.normal_cone(region(0.0, 0.05, 0.2, 0.3));
+    let on_the_knot = moved.normal_cone(region(shift, 0.05, 0.2, 0.3));
+    assert!(cone.half_angle() < FRAC_PI_2, "{cone:?}");
+    assert!(
+        (cone.half_angle() - on_the_knot.half_angle()).abs() < 1e-9,
+        "{cone:?} against {on_the_knot:?}"
+    );
+    // A range as short as the sliver itself still has its piece.
+    let b = moved.bounding_box(region(0.0, shift, 0.2, 0.3));
+    assert!(b.contains(moved.eval(0.0, 0.25)), "{b:?}");
+}
+
+#[test]
+fn the_knot_range_is_the_range_of_the_knots_one_period_where_periodic() {
+    assert_eq!(wave().knot_range(), region(0.0, 1.0, 0.0, 1.0));
+    // Periodic in u: one period of the knots. The extension in v reaches beyond the knots, the knot range does not.
+    let tube = tube();
+    assert_eq!(tube.knot_range(), region(0.0, 5.0, 0.0, 1.0));
+    let d = tube.domain(region(-10.0, 10.0, -0.5, 1.5));
+    assert!(d.range.max.y > tube.knot_range().max.y, "{d:?}");
+}

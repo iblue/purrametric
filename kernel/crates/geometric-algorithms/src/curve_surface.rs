@@ -5,7 +5,8 @@
 //! parameter), a line against a cylinder (a quadratic), a curve against a cylinder or an extrusion when it lies in
 //! a plane perpendicular to their direction, or is a line along it: then the curve meets the cross section of the
 //! surface in that plane, a curve × curve problem; a circle about the axis of a cylinder, a cone, a sphere or a torus,
-//! which keeps its distance from the surface; and a line or a conic against a cone, a sphere or a torus when it lies
+//! which keeps its distance from the surface; an ellipse that is an oblique plane section of a cylinder, which lies on
+//! it; and a line or a conic against a cone, a sphere or a torus when it lies
 //! in a plane through the axis: then it meets the surface where it meets the profiles of the surface in that plane,
 //! again curve × curve. The closed forms
 //! decide by depth as the closed forms of two curves: a curve that cuts the surface less deeply than the tolerance
@@ -20,8 +21,29 @@
 //! **Sections** have their curve in the parameter plane exactly where a closed form has it: a curve in a plane on the
 //! plane, a line along a cylinder or an extrusion as a line of constant u, the cross section itself and a circle about
 //! the axis of a surface of revolution as a line of constant v, a profile (a circle of the tube, half a meridian, a
-//! generator) as a line of constant u. A section the general way finds would need a curve fitted in the parameter
-//! plane, which the geometry does not have yet; the intersection then fails with [`IntersectionError::Unsupported`].
+//! generator) as a line of constant u, an oblique plane section of a cylinder as its sinusoid. Every other section
+//! (one the general way finds, a conic within the tolerance of a plane but not within the resolutions of the exact
+//! conversion, an overlap of a curve with a cross section of another type) gets its curve in the parameter plane
+//! fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the largest
+//! distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural surface
+//! (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
+//! [`IntersectionError::Unsupported`].
+//!
+//! **A section of the general way is the whole range**: the curve lies on the surface where it comes within the
+//! tolerance of it at a start value and lies within the tolerance of the whole surface (unbounded by `uv`, as sections
+//! are not clipped) at every start value of the range. A run of start values within the tolerance that does not
+//! extend to the whole range is where the curve passes the surface in a shallow cut: a touch where it comes closest,
+//! as the closed forms decide a conic that is not parallel to a plane.
+//!
+//! Deviation: the documentation makes every run of start values within the tolerance a section from where the
+//! distance reaches the tolerance to where it leaves it. How many start values such a run holds depends on the spans
+//! of the curve, not on the geometry: an intersection curve that ends tangentially on a plane (the end of the curve of
+//! two cylinders on the tangent plane of one of them) has dense spans there, and the run became a section of a few
+//! hundredths of a millimetre, where a conic in the same position touches. Edges lie on the faces of another body over
+//! their whole range or not at all; a curve that lies on a surface over a part of its range only and leaves it is a
+//! free-form curve the boolean does not meet. Rejected: deciding a run by the curvature of the curve relative to the
+//! surface (a section has none, a touch bends away), which has no threshold that agrees with a tolerant edge drifting
+//! across the tolerance band.
 //!
 //! Deviation: points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped to
 //! it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the loops
@@ -30,19 +52,21 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, ParameterAxis, Plane, Surface,
-    SurfaceEval, representative_from, representative_in,
+    Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval, ParameterAxis, Plane,
+    Surface, SurfaceEval, representative_from, representative_in,
 };
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, sqrt};
+use pm_numerics::{
+    Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Roots, Transform, Vec2, Vec3, acos, is_finite_range, same_parameter, sqrt,
+};
 
-use crate::create::{in_plane, line_on_plane};
+use crate::create::{distance_along, has_inverse, in_plane, line_on_plane, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
 use crate::surface_distance;
 use crate::{
-    CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection,
+    CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck,
     GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
 };
 
@@ -119,13 +143,44 @@ struct Probe {
     bend: f64,
     /// The normal of the surface at the foot.
     normal: Vec3,
+    /// (u, v) of the foot.
+    foot: Vec2,
 }
 
 impl Job<'_> {
+    /// The range of the surface over which the general way measures the signed distance: the whole domain of an
+    /// analytic surface, whose projection is in closed form; the range `uv` of the face on a NURBS or a procedural
+    /// surface, whose general projection samples a finite range. Points whose foot lies outside `uv` are dropped all
+    /// the same ([`Job::located`]).
+    ///
+    /// Decision: on an analytic surface not the range of the face. A foot clamped to the rim of the range turns the
+    /// distance into the distance from the rim, which grows linearly and whose rate the normal of the surface does
+    /// not give: where a circle crosses the tangent line of a fillet in the plane beside it (the rim of a hole across
+    /// the line), the signed distance from the fillet is flat with rate zero on the side of the plane, and the touch
+    /// was placed anywhere there, a few 10⁻⁴ mm from the crossing of the circle with the line, where the edge of the
+    /// line meets the hole. Unclamped, it is a parabola with its vertex on the line.
+    fn probed(&self) -> Box2 {
+        if self.probes_whole_surface() {
+            self.surface.domain(Box2::unbounded()).range
+        } else {
+            self.uv
+        }
+    }
+
+    /// True if the general way measures the distance from the whole surface ([`Job::probed`]): on an analytic one.
+    fn probes_whole_surface(&self) -> bool {
+        match self.surface {
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
+                true
+            }
+            Surface::Nurbs(_) | Surface::Extrusion(_) => false,
+        }
+    }
+
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
-        let (uv, distance) = surface_distance::project(self.surface, d.at(0), self.uv);
+        let (uv, distance) = surface_distance::project(self.surface, d.at(0), self.probed());
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
@@ -134,6 +189,7 @@ impl Job<'_> {
             rate: normal.dot(d.at(1)),
             bend: normal.dot(d.at(2)),
             normal,
+            foot: uv,
         }
     }
 
@@ -235,11 +291,11 @@ impl Job<'_> {
     }
 
     /// A line or a conic against a plane, by the height of the curve above it. Parallel by the rule for directions:
-    /// the whole range a section if the height stays within the tolerance (with the curve on the plane exactly, which
-    /// needs the curve in the plane within the resolutions), a touch where it comes closest if only that is within,
-    /// otherwise nothing. A line otherwise pierces once. A conic h₀ + R·cos(t − φ) reaches the plane by the depth
-    /// R − |h₀|: two piercing points where it is above the tolerance, a touch at the extremum nearer to the plane
-    /// where its size is within it.
+    /// the whole range a section if the height stays within the tolerance (with the curve on the plane exactly where
+    /// the curve lies in the plane within the resolutions, fitted otherwise), a touch where it comes closest if only
+    /// that is within, otherwise nothing. A line otherwise pierces once. A conic h₀ + R·cos(t − φ) reaches the plane
+    /// by the depth R − |h₀|: two piercing points where it is above the tolerance, a touch at the extremum nearer to
+    /// the plane where its size is within it.
     fn plane(&self, plane: &Plane) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let frame = plane.frame();
         let height = Height::of(self.curve, frame).expect("a line or a conic has its height in closed form");
@@ -249,11 +305,14 @@ impl Job<'_> {
             if highest <= self.tol {
                 // A line is projected: it may lie within the tolerance of the plane but not within the resolution
                 // the exact conversion of a conic needs.
-                let pcurve = match self.curve {
-                    Curve::Line(line) => line_on_plane(line, plane),
-                    _ => in_plane(self.curve, plane).ok_or_else(|| self.unsupported())?,
+                let section = match self.curve {
+                    Curve::Line(line) => self.whole(line_on_plane(line, plane), highest),
+                    _ => match in_plane(self.curve, plane) {
+                        Some(pcurve) => self.whole(pcurve, highest),
+                        None => self.fitted(self.t0, self.t1, highest)?,
+                    },
                 };
-                return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, highest)]));
+                return Ok(self.finish(Vec::new(), vec![section]));
             }
             if lowest.1 <= self.tol {
                 candidates.push((lowest.0, Contact::Tangential));
@@ -354,8 +413,10 @@ impl Job<'_> {
 
     /// A circle or an ellipse against a cylinder. A circle about the axis keeps its distance from the cylinder, as
     /// about the axis of a cone, a sphere or a torus ([`Job::revolution`]): the whole range a section or nothing.
-    /// Every other conic in a plane perpendicular to the axis (rule for directions) against the circle the cylinder
-    /// cuts out of that plane, at the height v of the plane; otherwise the general way.
+    /// An ellipse that is an oblique plane section of the cylinder (within the linear resolution, see
+    /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other conic
+    /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
+    /// plane, at the height v of the plane; otherwise the general way.
     ///
     /// Decision: the circle about the axis first, because the cross section is taken over the range of u of the face
     /// only (so that its points stay in the face): a circle of the cylinder outside that range, e.g. the rim of a
@@ -369,6 +430,9 @@ impl Job<'_> {
             && let Some(found) = self.about_axis(circle, f)
         {
             return Ok(found);
+        }
+        if let Some(pcurve) = on_cylinder(self.curve, cylinder) {
+            return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, LINEAR_RESOLUTION)]));
         }
         self.cross_section(cylinder)
     }
@@ -449,7 +513,8 @@ impl Job<'_> {
     /// over [s0, s1], whose parameter is that of `axis` (e.g. the cross section of a cylinder or an extrusion at the
     /// height v = `at`, parametrized by u): every point (t, s) lies at s along `axis` and `at` across it, every overlap
     /// of curves of the same type (whose parameters then differ by s = ±t + c) is a section on the line. An overlap of
-    /// curves of different types would need a fitted curve in the parameter plane: [`IntersectionError::Unsupported`].
+    /// curves of different types (e.g. an ellipse within the tolerance of a circle) is a section with its curve fitted
+    /// ([`Job::fitted`]).
     fn along_line(
         &self,
         line: &Curve,
@@ -471,7 +536,8 @@ impl Job<'_> {
         let mut sections = Vec::with_capacity(x.overlaps.len());
         for o in &x.overlaps {
             if std::mem::discriminant(self.curve) != std::mem::discriminant(line) {
-                return Err(IntersectionError::Unsupported(self.curve.eval((o.t0 + o.t1) / 2.0)));
+                sections.push(self.fitted(o.t0, o.t1, o.deviation)?);
+                continue;
             }
             let rate = if o.same_direction { 1.0 } else { -1.0 };
             let direction = Vec2::ZERO.with_component(axis.index(), rate);
@@ -648,28 +714,74 @@ impl Job<'_> {
         }
     }
 
-    /// The failure of a section that needs a fitted curve in the parameter plane, at the middle of the range.
-    fn unsupported(&self) -> IntersectionError {
-        IntersectionError::Unsupported(self.curve.eval((self.t0 + self.t1) / 2.0))
+    /// The section over [t0, t1] with its curve in the parameter plane fitted with the same parameter
+    /// ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), where no closed form has it. Its deviation is the largest of
+    /// `deviation` (the distance of the curve from the surface, as the caller measured it) and the distance of the
+    /// curve from the image of the fit at the start values of the section, so that the error of the fit counts
+    /// against the tolerance as the parametrization of a curve in the parameter plane asks.
+    ///
+    /// # Preconditions
+    /// The curve lies on the surface within the tolerance over [t0, t1].
+    ///
+    /// # Errors
+    /// [`IntersectionError::Unsupported`] on a procedural surface (an extrusion), which has no inverse to fit on;
+    /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// The fit, and one evaluation of curve, curve in the parameter plane and surface per start value.
+    fn fitted(&self, t0: f64, t1: f64, deviation: f64) -> Result<CurveSurfaceSection, IntersectionError> {
+        if !has_inverse(self.surface) {
+            return Err(IntersectionError::Unsupported(self.curve.eval((t0 + t1) / 2.0)));
+        }
+        let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
+        let (pcurve, _) = self.curve.pcurve_on(self.surface, t0, t1, closed)?;
+        let off_fit = samples(self.curve, t0, t1)
+            .into_iter()
+            .map(|t| {
+                let uv = pcurve.eval(t);
+                self.curve.eval(t).dist(self.surface.eval(uv.x, uv.y))
+            })
+            .fold(deviation, f64::max);
+        Ok(CurveSurfaceSection {
+            t0,
+            t1,
+            pcurve,
+            deviation: off_fit.max(LINEAR_RESOLUTION),
+        })
     }
 
-    /// The general way (see the module): the signed distance at the start values; runs within the tolerance that the
-    /// denser check confirms are sections, which fail as unsupported; sign changes are piercing points, extrema
-    /// towards the surface touches within the tolerance and two piercings beyond it; points between which the curve
-    /// stays within the tolerance are joined.
+    /// The general way (see the module): the signed distance at the start values; the whole range a section with a
+    /// fitted curve in the parameter plane if the curve lies on the surface ([`Job::lying_on`]); otherwise sign
+    /// changes are piercing points, extrema towards the surface touches within the tolerance and two piercings beyond
+    /// it; points between which the curve stays within the tolerance are joined. On a procedural surface, which has
+    /// no inverse to measure the curve against the whole surface and to fit on, a run within the tolerance that the
+    /// denser check confirms fails as unsupported.
+    ///
+    /// A start value on the surface (within [`PROJECTION_TARGET`], where the root search is done) is a point of its
+    /// own, with its contact; the gaps beside it are searched from where the curve has left the surface
+    /// ([`Job::off_surface`]). Taken as an end of a bracket, it would itself be the root the search returns, and a
+    /// piercing inside the gap would be lost: e.g. a segment ending on a torus whose tube it enters a little before,
+    /// the segment of the classification of a point towards the inner point of a face of a fillet.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let (ts, probes) = self.start_values();
         let n = ts.len();
         let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
-        self.check_runs(&ts, &probes)?;
+        if has_inverse(self.surface) {
+            if let Some(section) = self.lying_on(&ts, &probes)? {
+                return Ok(self.finish(Vec::new(), vec![section]));
+            }
+        } else {
+            self.check_runs(&ts, &probes)?;
+        }
         let mut points: Vec<CurveSurfacePoint> = Vec::new();
         let mut add = |t: f64, contact: Contact| {
             if let Some(p) = self.located(t, contact) {
                 points.push(p);
             }
         };
+        let on = |p: &Probe| p.signed.abs() <= PROJECTION_TARGET;
         for i in 0..n {
-            if probes[i].signed == 0.0 {
+            if on(&probes[i]) {
                 add(ts[i], self.contact(ts[i]));
             } else if probes[i].rate == 0.0 && probes[i].signed.abs() <= self.tol {
                 // An extremum on the start value itself.
@@ -678,13 +790,22 @@ impl Job<'_> {
             if i + 1 == n {
                 continue;
             }
-            let (a, b) = (probes[i], probes[i + 1]);
+            let (ta, a) = if on(&probes[i]) {
+                self.off_surface(ts[i], ts[i + 1])
+            } else {
+                (ts[i], probes[i])
+            };
+            let (tb, b) = if on(&probes[i + 1]) {
+                self.off_surface(ts[i + 1], ts[i])
+            } else {
+                (ts[i + 1], probes[i + 1])
+            };
             if a.signed != 0.0 && b.signed != 0.0 && (a.signed < 0.0) != (b.signed < 0.0) {
                 let signed = |x: f64| {
                     let p = self.probe(x);
                     (p.signed, p.rate)
                 };
-                let t = Roots::find_in(signed, ts[i], ts[i + 1], PROJECTION_TARGET).map_err(|_| fail(ts[i]))?;
+                let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
                 add(t, Contact::Transversal);
             } else if a.signed != 0.0 && a.rate != 0.0 && b.rate != 0.0 && (a.rate < 0.0) != (b.rate < 0.0) {
                 // An extremum of the signed distance between the start values: towards the surface a touch within the
@@ -693,12 +814,12 @@ impl Job<'_> {
                     let p = self.probe(x);
                     (p.rate, p.bend)
                 };
-                let m = Roots::find_in(rate, ts[i], ts[i + 1], 0.0).map_err(|_| fail(ts[i]))?;
+                let m = Roots::find_in(rate, ta, tb, 0.0).map_err(|_| fail(ta))?;
                 let extremum = self.probe(m);
                 // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
                 let towards = extremum.signed.abs() < a.signed.abs().max(b.signed.abs());
                 if extremum.signed != 0.0 && (extremum.signed < 0.0) != (a.signed < 0.0) {
-                    for (lo, hi) in [(ts[i], m), (m, ts[i + 1])] {
+                    for (lo, hi) in [(ta, m), (m, tb)] {
                         let signed = |x: f64| {
                             let p = self.probe(x);
                             (p.signed, p.rate)
@@ -713,6 +834,32 @@ impl Job<'_> {
         }
         let points = self.join_shallow(points);
         Ok(self.finish(points, Vec::new()))
+    }
+
+    /// Where the curve, from the start value t on the surface towards the start value `toward`, has left the surface:
+    /// the first point at least [`CONTACT_PROBE_FACTOR`] tolerances from it, stepping as [`Job::contact`] does, with
+    /// its probe; the middle of the gap if the curve stays nearer up to there. Between t and that point the curve lies
+    /// in the zone of the point at t, where a piercing would be the same point.
+    ///
+    /// # Cost
+    /// About log₂(gap / tolerance) probes at most, usually a few.
+    fn off_surface(&self, t: f64, toward: f64) -> (f64, Probe) {
+        let probe = CONTACT_PROBE_FACTOR * self.tol;
+        let half = (toward - t) / 2.0;
+        let speed = self.curve.derivative(t).length();
+        if speed > 0.0 {
+            let mut step = self.tol / speed;
+            while step < half.abs() {
+                let x = t + step * half.signum();
+                let p = self.probe(x);
+                if p.signed.abs() >= probe {
+                    return (x, p);
+                }
+                step *= PROBE_GROWTH;
+            }
+        }
+        let middle = t + half;
+        (middle, self.probe(middle))
     }
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
@@ -743,8 +890,52 @@ impl Job<'_> {
         }
     }
 
+    /// The whole range as a section of the general way, if the curve lies on the surface (see the module): within
+    /// the tolerance of the whole surface at every start value; its curve in the parameter plane fitted. Empty where
+    /// it does not. The probes measure the distance from the whole domain of an analytic surface ([`Job::probed`]),
+    /// and from the range `uv` otherwise, which is at least the distance from the whole surface: where they are all
+    /// within the tolerance the curve lies on the surface, where none is it does not come near the face; in between
+    /// a NURBS surface measures again without the range ([`crate::create::distance_along`]), from the foot of the
+    /// first start value.
+    ///
+    /// # Preconditions
+    /// The surface has an inverse ([`crate::create::has_inverse`]).
+    ///
+    /// # Errors
+    /// As for [`Job::fitted`].
+    ///
+    /// # Cost
+    /// Nothing beyond the probes where no start value or every one comes within the tolerance, and on an analytic
+    /// surface. On a NURBS surface between, a Newton solve per start value up to the first beyond the tolerance. For a
+    /// curve that lies on the surface, the fit.
+    fn lying_on(&self, ts: &[f64], probes: &[Probe]) -> Result<Option<CurveSurfaceSection>, IntersectionError> {
+        let within = |p: &Probe| p.signed.abs() <= self.tol;
+        if !probes.iter().any(within) {
+            return Ok(None);
+        }
+        let largest = if probes.iter().all(within) {
+            probes.iter().map(|p| p.signed.abs()).fold(0.0, f64::max)
+        } else if !self.probes_whole_surface() {
+            match distance_along(
+                self.curve,
+                self.surface,
+                ts,
+                (self.t0, self.t1),
+                self.tol,
+                probes[0].foot,
+            ) {
+                DistanceCheck::Exceeds(..) => return Ok(None),
+                DistanceCheck::Within(largest) => largest,
+            }
+        } else {
+            return Ok(None);
+        };
+        self.fitted(self.t0, self.t1, largest).map(Some)
+    }
+
     /// Every run of at least two start values within the tolerance whose piece is longer than the tolerance and stays
-    /// within it at the denser start values of the piece is a section, which the general way cannot represent.
+    /// within it at the denser start values of the piece is a section, which the general way cannot represent on a
+    /// procedural surface.
     ///
     /// # Errors
     /// [`IntersectionError::Unsupported`] at the middle of the first such section.
@@ -809,7 +1000,7 @@ fn conic_frame(curve: &Curve) -> Option<&Frame> {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
     use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
@@ -969,26 +1160,211 @@ mod tests {
         on_both(&flat, &ground(), &x.sections[0]);
     }
 
-    #[test]
-    fn a_section_of_the_general_way_is_unsupported() {
-        let flat = circle(Vec3::new(1.0, 1.0, 0.0), Vec3::Z, 2.0);
-        let job = Job {
-            curve: &flat,
-            surface: &ground(),
-            t0: 0.0,
-            t1: TAU,
-            uv: region(),
+    /// Asserts that a fitted section lies on the curve and on the surface at the same parameter within its deviation,
+    /// and that the deviation is within the tolerance.
+    fn fitted_on_both(c: &Curve, s: &Surface, section: &CurveSurfaceSection) {
+        assert!(section.deviation <= TOL, "{section:?}");
+        for k in 0..=64 {
+            let t = section.t0 + (section.t1 - section.t0) * (k as f64 / 64.0);
+            let uv = section.pcurve.eval(t);
+            let d = s.eval(uv.x, uv.y).dist(c.eval(t));
+            assert!(d <= section.deviation, "at {t}: {d} beyond {}", section.deviation);
+        }
+    }
+
+    /// The general way on the job of `c` against `s`.
+    fn job<'g>(c: &'g Curve, s: &'g Surface, (t0, t1): (f64, f64), uv: Box2) -> Job<'g> {
+        Job {
+            curve: c,
+            surface: s,
+            t0,
+            t1,
+            uv,
             tol: TOL,
-        };
-        assert!(matches!(job.general(), Err(IntersectionError::Unsupported(_))));
-        // A great circle tilted against the axis of the sphere is no parameter line: its curve would be fitted.
+        }
+    }
+
+    /// The section of the closed form and the fitted one of the general way cover the same range, and their curves in
+    /// the parameter plane give the same points within the tolerance.
+    fn sections_agree(c: &Curve, s: &Surface, range: (f64, f64), uv: Box2) -> CurveSurfaceSection {
+        let closed = intersect(c, s, range, uv);
+        let fitted = job(c, s, range, uv).general().expect("the fit converges");
+        assert!(
+            closed.points.is_empty() && fitted.points.is_empty(),
+            "{closed:?} {fitted:?}"
+        );
+        assert_eq!((closed.sections.len(), fitted.sections.len()), (1, 1));
+        let (exact, general) = (&closed.sections[0], &fitted.sections[0]);
+        assert!(matches!(general.pcurve, PCurve::Nurbs2(_)), "the general way fits");
+        assert_eq!((exact.t0, exact.t1), (general.t0, general.t1));
+        fitted_on_both(c, s, general);
+        for k in 0..=16 {
+            let t = exact.t0 + (exact.t1 - exact.t0) * (k as f64 / 16.0);
+            let (a, b) = (exact.pcurve.eval(t), general.pcurve.eval(t));
+            assert!(s.eval(a.x, a.y).dist(s.eval(b.x, b.y)) <= TOL, "at {t}");
+        }
+        general.clone()
+    }
+
+    #[test]
+    fn a_section_of_the_general_way_is_the_whole_range_with_a_fitted_curve_as_the_closed_forms_have_it() {
+        // A circle in the plane, about the axis of a sphere, and an oblique section of a cylinder, each against the
+        // exact curve of its closed form.
+        let flat = circle(Vec3::new(1.0, 1.0, 0.0), Vec3::Z, 2.0);
+        sections_agree(&flat, &ground(), (0.0, TAU), region());
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(1.0, 0.0, -1.0), Vec3::Z), 3.0));
+        let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let (s, c) = pm_numerics::sin_cos(0.4);
+        let latitude = circle(Vec3::new(1.0, 0.0, -1.0 + 3.0 * s), -Vec3::Z, 3.0 * c);
+        sections_agree(&latitude, &sphere, (0.5, 2.5), range);
+        let (s, c) = pm_numerics::sin_cos(0.7);
+        let normal = Vec3::new(s, 0.0, c);
+        let major = Vec3::new(c, 0.0, -s);
+        let oblique = Curve::Ellipse(Ellipse::new(
+            Frame::from_axes(Vec3::new(0.0, 0.0, 1.0), major, Vec3::Y, normal),
+            2.0 / c,
+            2.0,
+        ));
+        let section = sections_agree(&oblique, &cylinder(), (0.0, TAU), around());
+        assert_eq!(section.pcurve.period(), None, "it winds once around the cylinder");
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_without_a_closed_form_gets_a_fitted_section() {
+        // A great circle tilted against the axis of the sphere is no parameter line.
         let tilted = circle(Vec3::ZERO, Vec3::new(1.0, 0.0, 1.0), 3.0);
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 3.0));
         let range = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let x = intersect(&tilted, &sphere, (0.0, TAU), range);
+        assert!(x.points.is_empty() && x.sections.len() == 1, "{x:?}");
+        assert_eq!((x.sections[0].t0, x.sections[0].t1), (0.0, TAU));
+        fitted_on_both(&tilted, &sphere, &x.sections[0]);
+        // The same circle lifted off the sphere by more than the tolerance only touches it nowhere.
+        let lifted = circle(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0), 3.0 + 10.0 * TOL);
+        assert!(intersect(&lifted, &sphere, (0.0, TAU), range).sections.is_empty());
+    }
+
+    #[test]
+    fn a_section_reaches_beyond_the_range_of_the_face_on_the_whole_surface() {
+        // An oblique section of the cylinder of which only the lowest part lies in the range of the face (v up to
+        // 0.5): the whole range lies on the surface, and the section is not clipped. In the general way the curve
+        // comes within the tolerance of the face at one start value only.
+        let (s, c) = pm_numerics::sin_cos(0.7);
+        let oblique = Curve::Ellipse(Ellipse::new(
+            Frame::from_axes(
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(c, 0.0, -s),
+                Vec3::Y,
+                Vec3::new(s, 0.0, c),
+            ),
+            2.0 / c,
+            2.0,
+        ));
+        let low = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, 0.5));
+        let x = job(&oblique, &cylinder(), (0.0, FRAC_PI_2), low)
+            .general()
+            .expect("the fit converges");
+        assert_eq!(x.sections.len(), 1, "{x:?}");
+        assert_eq!((x.sections[0].t0, x.sections[0].t1), (0.0, FRAC_PI_2));
+        fitted_on_both(&oblique, &cylinder(), &x.sections[0]);
+    }
+
+    #[test]
+    fn a_curve_ending_tangentially_on_a_surface_touches_it_however_dense_its_start_values() {
+        // A circle of radius 3 standing on the plane, over a short range ending where it touches the plane: the start
+        // values lie dense, several of them within the tolerance, but the circle leaves the plane within its range. A
+        // touch at its end, as the closed form decides.
+        let standing = circle(Vec3::new(0.0, 0.0, 3.0), Vec3::Y, 3.0);
+        let touch = (0..4)
+            .map(|k| FRAC_PI_2 * k as f64)
+            .find(|&t| standing.eval(t).z.abs() < 1e-12)
+            .expect("the circle reaches the plane at a quarter");
+        let range = (touch - 0.005, touch);
+        let (ts, probes) = job(&standing, &ground(), range, region()).start_values();
+        let near = ts.iter().zip(&probes).filter(|(_, p)| p.signed.abs() <= TOL).count();
+        assert!(
+            near >= 2 && near < ts.len(),
+            "a run of {near} start values within the tolerance"
+        );
+        let general = job(&standing, &ground(), range, region()).general().expect("converges");
+        let closed = intersect(&standing, &ground(), range, region());
+        for x in [&general, &closed] {
+            assert!(x.sections.is_empty(), "{x:?}");
+            assert_eq!(x.points.len(), 1, "{x:?}");
+            assert_eq!(x.points[0].contact, Contact::Tangential);
+            assert!(x.points[0].position.dist(standing.eval(touch)) <= TOUCH_ZONE);
+        }
+    }
+
+    #[test]
+    fn a_conic_within_the_tolerance_of_a_plane_but_not_its_resolution_gets_a_fitted_section() {
+        // Tilted by 10⁻⁹ against the plane: within the tolerance, but beyond the angular resolution of the exact
+        // conversion.
+        let tilted = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::new(1e-9, 0.0, 1.0), Vec3::X).expect("not parallel"),
+            1.5,
+        ));
+        let x = intersect(&tilted, &ground(), (0.0, TAU), region());
+        assert_eq!(x.sections.len(), 1, "{x:?}");
+        assert!(matches!(x.sections[0].pcurve, PCurve::Nurbs2(_)));
+        fitted_on_both(&tilted, &ground(), &x.sections[0]);
+    }
+
+    #[test]
+    fn an_ellipse_within_the_tolerance_of_the_cross_section_of_a_cylinder_gets_a_fitted_section() {
+        // Round within the tolerance but an ellipse: it overlaps the circle of the cross section, a curve of another
+        // type.
+        let round = Curve::Ellipse(Ellipse::new(
+            frame(Vec3::new(0.0, 0.0, 1.5), Vec3::Z),
+            2.0 + 0.4 * TOL,
+            2.0,
+        ));
+        let x = intersect(&round, &cylinder(), (0.0, TAU), around());
+        assert_eq!(x.sections.len(), 1, "{x:?}");
+        fitted_on_both(&round, &cylinder(), &x.sections[0]);
+    }
+
+    #[test]
+    fn a_section_on_an_extrusion_without_a_closed_form_is_unsupported() {
+        // An oblique line in the parameter plane of an extruded ellipse: a curve on the surface no closed form has,
+        // and an extrusion has no inverse to fit on.
+        let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
+        let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.5))),
+        )));
         assert!(matches!(
-            intersect_surface(&tilted, &sphere, 0.0, TAU, range, TOL),
+            intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL),
             Err(IntersectionError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_circle_crossing_the_tangent_line_of_a_fillet_touches_it_on_the_line() {
+        // The quarter of the cylinder of radius 4 about z through (16, 16) between the planes x = 20 and y = 20 (a
+        // fillet), and a circle of radius 6 in the plane x = 20 about (20, 19, 10), which crosses the tangent line
+        // y = 16 of the fillet at z = 10 ± √27. Measured from the face only, the distance beside the line is the
+        // distance from the line, flat in the direction of the normal, and the touch strayed from the line.
+        let fillet = Surface::Cylinder(Cylinder::new(frame(Vec3::new(16.0, 16.0, 0.0), Vec3::Z), 4.0));
+        let quarter = {
+            let at = |p: Vec3| fillet.uv_of(p, Vec2::ZERO).expect("a cylinder is analytic");
+            let (a, b) = (at(Vec3::new(20.0, 16.0, 0.0)), at(Vec3::new(16.0, 20.0, 20.0)));
+            Box2::new(Vec2::new(a.x.min(b.x), 0.0), Vec2::new(a.x.max(b.x), 20.0))
+        };
+        let rim = circle(Vec3::new(20.0, 19.0, 10.0), Vec3::X, 6.0);
+        let x = intersect(&rim, &fillet, (0.0, TAU), quarter);
+        let root = 27.0_f64;
+        let expected = [10.0 - sqrt(root), 10.0 + sqrt(root)].map(|z| Vec3::new(20.0, 16.0, z));
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        for p in &x.points {
+            assert_eq!(p.contact, Contact::Tangential);
+            let off = expected
+                .iter()
+                .map(|e| e.dist(p.position))
+                .fold(f64::INFINITY, f64::min);
+            assert!(off <= 1e-7, "{p:?} lies {off} from the crossing");
+        }
     }
 
     #[test]
@@ -1313,5 +1689,29 @@ mod tests {
         // A line through the axis pierces both generators of its plane, above the apex.
         let across = line(Vec3::new(-5.0, 0.0, 3.0), Vec3::X);
         assert_eq!(agree(&across, &surface, (0.0, 10.0), range).points.len(), 2);
+    }
+
+    #[test]
+    fn a_line_ending_on_a_torus_also_pierces_it_shortly_before() {
+        // From the classification of a point against a filleted ring: the segment towards the inner point of the
+        // fillet (a torus of radii 26.5 and 5) enters the tube 2.53 before its end, where it leaves the tube again.
+        // Its last start value lies on the surface; the root search between it and the start value before, which lies
+        // outside, would return it and lose the piercing inside the gap. Both piercings, as a polynomial of the
+        // distance along the line confirms (238.0787).
+        let torus = Surface::Torus(Torus::new(
+            frame(Vec3::new(0.0, -5.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
+            26.5,
+            5.0,
+        ));
+        let p = Vec3::new(136.73407464861037, 105.23407464861036, 136.73407464861037);
+        let q = torus.eval(PI, -FRAC_PI_4);
+        let length = p.dist(q);
+        let segment = line(p, (q - p) * (1.0 / length));
+        let quarter = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, 0.0));
+        let x = intersect(&segment, &torus, (0.0, length), quarter);
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        assert!((x.points[0].t - 238.0787).abs() < 1e-3, "{x:?}");
+        assert!((x.points[1].t - length).abs() < TOL);
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal));
     }
 }

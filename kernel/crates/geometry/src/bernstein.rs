@@ -9,7 +9,7 @@
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, InnerProductSpace, Vec3, VectorSpace, bernstein_split_left,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, InnerProductSpace, Vec2, Vec3, VectorSpace, bernstein_split_left,
     bernstein_split_right, binomial, sqrt,
 };
 
@@ -303,9 +303,12 @@ impl Patch {
     }
 
     /// The same piece over `part` ⊆ `region`, with de Casteljau first in u, then in v.
+    ///
+    /// Decision (the region was set to `part` before the step in v): a row takes its range in v from the region of
+    /// the patch, so the step in v saw a row already over `part` and kept it whole; the box of a NURBS surface over a
+    /// thin band in v was that of the whole knot interval, and an intersection with it subdivided without end.
     pub fn subdivided(&self, part: Box2) -> Patch {
         let mut out = *self;
-        out.region = part;
         for j in 0..=self.degree_v {
             let c = self.column(j).subdivided(part.min.x, part.max.x);
             for i in 0..=self.degree_u {
@@ -314,7 +317,13 @@ impl Patch {
                 out.weights[k] = c.weights[i];
             }
         }
+        // Subdivided in u; in v still over the region of the patch.
+        out.region = Box2::new(
+            Vec2::new(part.min.x, self.region.min.y),
+            Vec2::new(part.max.x, self.region.max.y),
+        );
         let tmp = out;
+        out.region = part;
         for i in 0..=self.degree_u {
             let r = tmp.row(i).subdivided(part.min.y, part.max.y);
             for j in 0..=self.degree_v {
@@ -562,7 +571,7 @@ impl NormalBuffer {
 
 #[cfg(test)]
 mod tests {
-    use pm_numerics::{Vec2, bernstein_value_and_slope};
+    use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
 
@@ -596,6 +605,44 @@ mod tests {
             assert!((eval(&part, t) - eval(&s, t)).length() < 1e-14);
         }
         assert!(part.hull().all(|p| (0.0..=4.0).contains(&p.x)));
+    }
+
+    /// The patch at (u, v): its columns at u, then the segment in v through them, projected.
+    fn eval_patch(p: &Patch, u: f64, v: f64) -> Vec3 {
+        let mut s = Segment::empty(p.degree_v, p.region.min.y, p.region.max.y, p.rational);
+        for j in 0..=p.degree_v {
+            let c = p.column(j);
+            let x = (u - c.t0) / (c.t1 - c.t0);
+            s.points[j] = bernstein_value_and_slope(&c.points[..=c.degree], x).0;
+            s.weights[j] = bernstein_value_and_slope(&c.weights[..=c.degree], x).0;
+        }
+        eval(&s, v)
+    }
+
+    #[test]
+    fn a_patch_subdivided_in_both_directions_is_the_same_surface_over_the_part() {
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+        let mut p = Patch::new(2, 1, region, false);
+        for i in 0..=2 {
+            for j in 0..=1 {
+                let k = p.index(i, j);
+                p.points[k] = Vec3::new(i as f64, (i * j) as f64 + 0.5 * j as f64, (i + 3 * j) as f64 * 0.7);
+                p.weights[k] = 1.0;
+            }
+        }
+        let part = Box2::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 0.6));
+        let q = p.subdivided(part);
+        assert_eq!(q.region, part);
+        for (u, v) in [(0.25, 0.5), (0.5, 0.55), (0.75, 0.6), (0.3, 0.58)] {
+            assert!(
+                (eval_patch(&q, u, v) - eval_patch(&p, u, v)).length() < 1e-14,
+                "at ({u}, {v})"
+            );
+        }
+        // The hull lies near the part in v too: a thin band in v has a thin box.
+        let (lo, hi) = (eval_patch(&p, 0.25, 0.5), eval_patch(&p, 0.75, 0.6));
+        let b = Box3::from_points(q.hull());
+        assert!(b.max.z - b.min.z <= (hi.z - lo.z).abs() + 1e-12, "{b:?}");
     }
 
     #[test]

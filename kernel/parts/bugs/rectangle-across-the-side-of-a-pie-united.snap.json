@@ -48,14 +48,14 @@
       "feature": "Sketch 1",
       "counters": {
         "CurveEvaluations": 36,
-        "Projections": 4
+        "Projections": 5
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
         "CurveEvaluations": 309,
-        "Projections": 6,
+        "Projections": 7,
         "SurfaceEvaluations": 262
       }
     },

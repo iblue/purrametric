@@ -16,11 +16,11 @@
 //! 5. **Bridges:** an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on both its sides lies
 //!    the same. All bridges go at once, which changes nothing for the other edges.
 
-use pm_geometric_algorithms::CurveOverlap;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
 use pm_geometry::{CurveEval, representative_from, unroll};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, BoxTree, DisjointSets, LINEAR_RESOLUTION, Vec3, bridges};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
@@ -245,7 +245,51 @@ impl Sketch {
                 o.item = node_of[o.item];
             }
         }
+        passes_through_nodes(curves, &nodes, &mut occurrences);
         Ok((nodes, occurrences))
+    }
+}
+
+/// The boxes of the curves over their ranges, grown by the linear resolution: whatever lies on a curve within the
+/// resolution lies in its box.
+fn curve_boxes(curves: &[ArrangedCurve]) -> Vec<Box3> {
+    curves
+        .iter()
+        .map(|c| {
+            c.curve
+                .curve
+                .bounding_box(c.curve.t0, c.curve.t1)
+                .expanded(LINEAR_RESOLUTION)
+        })
+        .collect()
+}
+
+/// Step 3, the nodes on curves: a curve passes every node that lies on it within the linear resolution, also where
+/// no intersection of its own put it there. Where three curves meet within the resolution, the intersection of each
+/// pair can find its point a little apart from the others: e.g. two arcs touching each other and a short line tangent
+/// to both, which runs within the resolution past the point where the arcs touch, but meets each arc only at its own
+/// point of tangency. The points of the arcs become a node the line does not pass, and the order at the nodes no
+/// longer describes a plane graph: tracing gives a cycle that runs along both sides of every edge.
+///
+/// Rejected: intersecting with a larger tolerance (it moves the problem to the next larger chain); merging the nodes
+/// of a curve with nodes near it (a node is where curves meet, and moving it moves the curves).
+///
+/// # Cost
+/// A query of a tree over the boxes of the curves per node and a projection (closed form for lines and circles) per
+/// curve whose box contains the node, which outside such chains are the curves through it.
+fn passes_through_nodes(curves: &[ArrangedCurve], nodes: &[Vec3], occurrences: &mut [Vec<Occurrence>]) {
+    let tree = BoxTree::new(curve_boxes(curves));
+    for (n, &node) in nodes.iter().enumerate() {
+        for c in tree.query(&Box3::from_point(node)) {
+            if occurrences[c].iter().any(|o| o.item == n) {
+                continue;
+            }
+            let curve = &curves[c].curve;
+            let (t, distance) = curve.curve.project(node, curve.t0, curve.t1);
+            if distance <= LINEAR_RESOLUTION {
+                occurrences[c].push(Occurrence { t, item: n, end: false });
+            }
+        }
     }
 }
 
@@ -267,15 +311,7 @@ pub(crate) fn intersections(
     if curves.is_empty() {
         return Ok((hits, overlaps));
     }
-    let boxes: Vec<Box3> = curves
-        .iter()
-        .map(|c| {
-            c.curve
-                .curve
-                .bounding_box(c.curve.t0, c.curve.t1)
-                .expanded(LINEAR_RESOLUTION)
-        })
-        .collect();
+    let boxes = curve_boxes(curves);
     let tree = BoxTree::new(boxes.clone());
     let firsts = if first_only { 1 } else { boxes.len() };
     for (i, b) in boxes.iter().enumerate().take(firsts) {
@@ -429,6 +465,7 @@ fn merge_overlapping(
             }
         }
     }
+    unite_parallel(curves, &edges, &mut sets);
     let mut groups: Vec<Vec<usize>> = vec![Vec::new(); edges.len()];
     for e in 0..edges.len() {
         groups[sets.find(e)].push(e);
@@ -460,61 +497,55 @@ fn merge_overlapping(
     merged
 }
 
-/// Step 5: the edges without the bridges (Tarjan's algorithm, iteratively). Loops of a single edge and edges
-/// without nodes are never bridges; parallel edges between the same nodes are distinguished by the edge.
-fn without_bridges(edges: Vec<Edge>, nodes: usize) -> Vec<Edge> {
-    let mut adjacent: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nodes];
-    for (i, e) in edges.iter().enumerate() {
-        if let (Some(a), Some(b)) = (e.from, e.to) {
-            adjacent[a].push((i, b));
-            if a != b {
-                adjacent[b].push((i, a));
-            }
-        }
-    }
-    let unvisited = usize::MAX;
-    let mut discovered = vec![unvisited; nodes];
-    let mut low = vec![0; nodes];
-    let mut bridge = vec![false; edges.len()];
-    let mut time = 0;
-    for root in 0..nodes {
-        if discovered[root] != unvisited {
-            continue;
-        }
-        discovered[root] = time;
-        low[root] = time;
-        time += 1;
-        let mut stack: Vec<(usize, Option<usize>, usize)> = vec![(root, None, 0)];
-        while let Some(top) = stack.last_mut() {
-            let (v, parent_edge, next) = *top;
-            if next < adjacent[v].len() {
-                top.2 += 1;
-                let (e, w) = adjacent[v][next];
-                if Some(e) == parent_edge {
+/// Step 4, the edges lying on each other without an overlap of their curves: two edges of different curves between
+/// the same two nodes lie on each other if every point of each lies within the linear resolution of the other, e.g.
+/// a short line tangent to an arc and the piece of the arc between the same nodes, which bend apart by less than the
+/// resolution. The intersection of their curves sees a touching point there, not an overlap; between them would lie a
+/// region narrower than the resolution, which nothing can be built from.
+///
+/// Edges from a node back to itself are left as they are: their direction does not follow from their nodes, and two
+/// such loops lying on each other are pieces of equal closed curves, which overlap.
+///
+/// # Cost
+/// O(e log e) to find the edges between equal nodes, and for each such pair two measurements of the largest distance
+/// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stop at the first point off the other; edges between
+/// equal nodes are rare.
+fn unite_parallel(curves: &[ArrangedCurve], edges: &[Edge], sets: &mut DisjointSets) {
+    let mut between: Vec<((usize, usize), usize)> = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match (e.from, e.to) {
+            (Some(a), Some(b)) if a != b => Some(((a.min(b), a.max(b)), i)),
+            _ => None,
+        })
+        .collect();
+    between.sort();
+    for group in between.chunk_by(|x, y| x.0 == y.0) {
+        for (k, &(_, i)) in group.iter().enumerate() {
+            for &(_, j) in &group[k + 1..] {
+                let (x, y) = (&edges[i], &edges[j]);
+                if x.curve == y.curve || sets.find(i) == sets.find(j) {
                     continue;
                 }
-                if discovered[w] == unvisited {
-                    discovered[w] = time;
-                    low[w] = time;
-                    time += 1;
-                    stack.push((w, Some(e), 0));
-                } else {
-                    low[v] = low[v].min(discovered[w]);
-                }
-            } else {
-                stack.pop();
-                if let (Some(e), Some(&(u, _, _))) = (parent_edge, stack.last()) {
-                    low[u] = low[u].min(low[v]);
-                    if low[v] > discovered[u] {
-                        bridge[e] = true;
-                    }
+                let (cx, cy) = (&curves[x.curve].curve.curve, &curves[y.curve].curve.curve);
+                let within = |check: DistanceCheck| matches!(check, DistanceCheck::Within(_));
+                if within(cx.max_distance_to_piece(cy, x.t0, x.t1, y.t0, y.t1, LINEAR_RESOLUTION))
+                    && within(cy.max_distance_to_piece(cx, y.t0, y.t1, x.t0, x.t1, LINEAR_RESOLUTION))
+                {
+                    sets.union_oriented(i, j, x.from == y.from);
                 }
             }
         }
     }
+}
+
+/// Step 5: the edges without the bridges ([`bridges`]). Loops of a single edge and edges without nodes are never
+/// bridges; parallel edges between the same nodes are distinguished by the edge.
+fn without_bridges(edges: Vec<Edge>, nodes: usize) -> Vec<Edge> {
+    let ends: Vec<Option<(usize, usize)>> = edges.iter().map(|e| e.from.zip(e.to)).collect();
     edges
         .into_iter()
-        .zip(bridge)
+        .zip(bridges(nodes, &ends))
         .filter(|(_, b)| !b)
         .map(|(e, _)| e)
         .collect()

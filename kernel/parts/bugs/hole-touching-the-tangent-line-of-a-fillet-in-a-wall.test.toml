@@ -1,0 +1,12 @@
+description = "A wall 5 x 20, 80 long, with a fillet of 2 on its outer top edge, and a hole of radius 10 drilled 25 deep from its outer face whose rim touches the tangent line of the fillet on that face: the intersection with the fillet leaves the rim with a contact of the fourth order. The hole removes the segments of the circle above the material, 72.6568 by integrating over the wall, from 8000 - 80 (4 - pi) = 7931.3274: volume 7858.6707."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 7858.670653345615
+area = 4109.115830086356
+centroid = [2.484402688700888, -0.000000000005883542732853728, 9.832000669050192]

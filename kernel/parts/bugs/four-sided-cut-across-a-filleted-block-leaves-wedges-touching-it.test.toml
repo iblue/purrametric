@@ -1,0 +1,44 @@
+description = "Bug report 2026-10-28-121037: a block (x in [−43.52, 68.58], y in [−39.17, 44.25], z in [0, 100]) with its front and left top edges filleted (radius 10), and a quadrilateral sketched on the front face, (−33.52, 100), (−43.52, 20.79), (68.58, 26.41), (56.33, 100) in x and z, removed through the block. What remains is the block below the cut and a wedge on either side, each touching the block only along a line at the side (z = 20.79 left, 26.41 right). Each operand's edge at such a line held a face of either piece, and the boolean failed with NotManifold; paired by the wedges of material, the pieces are three bodies."
+
+# Checked by hand, independently by quadrature over z in Python: the block below the cut is the trapezoid
+# (20.7868 + 26.4111) / 2 · 112.0977 times the depth 83.4215, 220681.8316, with the centroid of the trapezoid at
+# y = 2.5408. A wedge is the triangle between the side, the slanted side of the cut and the top, times the depth, less
+# where the fillets take away the corners: per height z above 90 the depth starts at y = −29.17 − √(100 − (z − 90)²),
+# and on the left the width at x = −33.52 − √(100 − (z − 90)²); the left fillet lies entirely inside the left wedge,
+# whose slanted side ends at its tangent line on the top. Right 37335.8528, left 31137.5125, centroids alike. Areas face
+# by face, with the fillets as integrals over their quarter arcs: 27942.5543, 14188.1374, 14435.8566. Counts: a box of
+# 6 faces; on the right a triangular prism with its front top edge rounded (6 faces, 12 edges, 8 vertices); on the left
+# a prism whose top face shrinks to the tangent line, with both fillets (6 faces, 11 edges, 7 vertices).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 220681.83158400428
+area = 27942.55430051963
+centroid = [14.756655723648397, 2.5407851688445575, 11.85530730683044]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3))›, Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›, Extrude 1 · Side(Sketch 1 / Line 3) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Line 3), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›, Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Line 3))›)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 37335.852833109384
+area = 14188.137434833186
+centroid = [64.50960599697743, 2.8100418344026297, 75.31783141486224]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›, Extrude 1 · Side(Sketch 1 / Line 3) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›, Extrude 1 · Side(Sketch 1 / Line 4) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›, Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›)›"
+shells = 1
+faces = 6
+edges = 11
+vertices = 7
+genus = 0
+volume = 31137.512534855334
+area = 14435.856628426605
+centroid = [-40.13366109564154, 2.6853798092794996, 72.12097914097903]

@@ -1,18 +1,30 @@
-description = "The cylinder about x of equal-cylinders-added removed from the one about z: what remains falls into a top and a bottom part that touch only at the two junctions (0, ±10, 0), which is not a manifold."
+description = "The cylinder about x of equal-cylinders-added removed from the one about z: what remains falls into a top and a bottom part that touch only at the two junctions (0, ±10, 0). Two bodies that touch are two bodies: each part gets its own vertices there."
 
-# Expected to fail: the parts above and below the cylinder about x touch only at the junctions.
-
-[fails]
-feature = "Extrude 2"
-error = "Operation.Boolean.NotManifold"
+# Checked by hand: π · 10² · 40 − 16/3 · 10³ = 7233.0372810 (the Steinmetz solid removed), half of it per part,
+# 3616.5186405. Area per part: the disc π · 10² plus half the mantle 2π · 10 · 40 less the 800 inside the other
+# cylinder (∫ 2 · 10 |cos θ| · 10 dθ) plus the 800 of the other cylinder inside this one, halved: 500π = 1570.7963268.
+# Centroid: ∫ z dV of the top part = ∫∫ (20² − (10² − y²)) / 2 dA over the disc = (300 · 100π + π · 10⁴ / 4) / 2 =
+# 16250π, so z = ±14.1160286. Each part: the disc, the rest of the mantle and a saddle of the other cylinder between
+# the two halves of the ellipses that cross at the junctions.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 3
-edges = 2
-vertices = 0
+edges = 3
+vertices = 2
 genus = 0
-volume = 12566.37061435918
-area = 3141.592653589789
-centroid = [-4.969616689786742e-16, 4.130993873385229e-16, 0.0]
+volume = 3616.518640512921
+area = 1570.7963267948958
+centroid = [2.8869938078224897e-16, 2.072160041502497e-15, -14.116028616292091]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›)›"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 3616.518640512921
+area = 1570.7963267948955
+centroid = [-3.7132946056221506e-16, -2.967937559443681e-17, 14.11602861629209]

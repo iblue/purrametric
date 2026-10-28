@@ -132,6 +132,32 @@ fn inward_reverses_normal_curvature_and_the_tangent_in_the_plane() {
 }
 
 #[test]
+fn the_material_angle_turns_from_the_face_against_its_normal() {
+    // The bottom ring at t = 0 lies at (2, 0, 0): the face goes up (+z) from it, its normal points out (+x), so its
+    // material lies towards −x.
+    let mut world = World::new();
+    let (face, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let lane = world.face(face).lanes().next().expect("the bottom ring");
+    let cases = [
+        (Vec3::Z, 0.0),
+        (-Vec3::X, FRAC_PI_2),
+        (-Vec3::Z, PI),
+        (Vec3::X, 3.0 * FRAC_PI_2),
+        (Vec3::new(-1.0, 5.0, 1.0), FRAC_PI_2 / 2.0),
+    ];
+    for (d, want) in cases {
+        let got = lane.material_angle(0.0, d);
+        assert!((got - want).abs() < EPS, "{d:?}: {got} against {want}");
+    }
+    // Reversed, the material lies towards +x and the turn runs the other way.
+    let mut world = World::new();
+    let (face, _) = mantle(&mut world, Facing::Inward, Direction::Against);
+    let lane = world.face(face).lanes().next().expect("the bottom ring");
+    assert!((lane.material_angle(0.0, Vec3::X) - FRAC_PI_2).abs() < EPS);
+    assert!((lane.material_angle(0.0, -Vec3::X) - 3.0 * FRAC_PI_2).abs() < EPS);
+}
+
+#[test]
 fn the_box_in_the_parameter_plane() {
     let mut world = World::new();
     let (face, _) = mantle(&mut world, Facing::Outward, Direction::Along);

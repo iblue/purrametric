@@ -1,0 +1,12 @@
+description = "A cube of 20 with a fillet of 4 on a vertical edge, and a hole of radius 6, 10 deep, from the face beside the fillet whose rim touches the tangent line of the fillet on that face and reaches beyond the cube: the mantle of the hole is only the piece in the material. Integrating the segments of the circle under the filleted section over the depth, the hole removes 294.4685 from 8000 - 20 (16 - 4 pi) = 7931.3274: volume 7636.8589."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 7636.85890702656
+area = 2405.8729425332967
+centroid = [9.744237703083328, 9.600311591229024, 9.999999999996803]

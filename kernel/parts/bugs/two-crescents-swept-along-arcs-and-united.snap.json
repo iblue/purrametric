@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "2f445c2318d1cb90",
+  "hash": "ea38ae1b2dff6497",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -50,7 +50,8 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 30
+        "CurveEvaluations": 50,
+        "Projections": 8
       }
     },
     {
@@ -59,13 +60,14 @@
         "CurveEvaluations": 12,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "Projections": 2
+        "Projections": 3
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 306,
+        "CurveEvaluations": 326,
+        "Projections": 8,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 260
       }
@@ -73,15 +75,15 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 75696,
+        "CurveEvaluations": 95655,
         "LeafCopies": 12,
-        "NewtonSolves": 5535,
-        "NewtonSteps": 7301,
+        "NewtonSolves": 5516,
+        "NewtonSteps": 7155,
         "NotConverged": 183,
-        "Projections": 46888,
+        "Projections": 39821,
         "QuadratureIntervals": 1934,
-        "RootSteps": 30261,
-        "SurfaceEvaluations": 88791
+        "RootSteps": 16880,
+        "SurfaceEvaluations": 107770
       }
     }
   ]

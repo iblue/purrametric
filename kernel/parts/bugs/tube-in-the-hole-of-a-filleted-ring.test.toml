@@ -1,0 +1,23 @@
+description = "A ring (radii 16 and 31.5, 56 long) with a fillet of 5 on its outer start edge, and a tube (radii 4 and 8.5) through its hole united with it: two solids. The orientation of the ring's shell is decided by a segment to the inner point of the fillet, which enters the torus shortly before it ends on it; that piercing was lost and the ring taken as a cavity."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 5
+vertices = 0
+genus = 1
+volume = 128503.66160546191
+area = 20903.40675991068
+centroid = [-0.0000000000000006596050893913673, -28.2141292780589, 0.0000000000000006854719556420091]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 12546.735660274226
+area = 5929.756133650734
+centroid = [-0.0000000000000003154636579851433, -28.5, 0.00000000000000031120063557993863]

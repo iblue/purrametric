@@ -1,18 +1,31 @@
-description = "The round cylinder of round-in-elliptic-added removed: at both crossings the material is left in opposite wedges that touch at their tips, which is not a manifold."
+description = "The round cylinder of round-in-elliptic-added removed: what remains falls into a top and a bottom part, whose opposite wedges touch at their tips at both crossings (0, ±6, 0). Two bodies that touch are two bodies: each part gets its own vertices there."
 
-# Expected to fail: walls of no thickness at both crossings.
-
-[fails]
-feature = "Extrude 2"
-error = "Operation.Boolean.NotManifold"
+# Checked by hand: π · 12 · 6 · 40 − 2304 = 6743.7868423 (the common part of round-in-elliptic-added removed), half of
+# it per part, 3371.8934212. Area per part: the ellipse π · 72, half the mantle of round-in-elliptic-removed before
+# (2777.6169150 − 2 · π · 72 = 2325.2271286) less the 397.4898235 inside the round cylinder (∫ 12 |cos t| ·
+# √(144 sin² t + 36 cos² t) dt, computed separately), plus the 576 of the round cylinder inside the ellipse
+# (∫ 2 · 12 |sin φ| · 6 dφ), halved: 1478.0635458. Centroid: ∫ z dV of the top part = ∫∫ (20² − (6² − y²)) / 2 dA over
+# the ellipse = (364 · 72π + π · 12 · 6³ / 4) / 2, so z = ±12.5108658. The traced intersection changes the volume by
+# 2 · 10⁻⁹ of it and moves the centroid off the axis by less than 10⁻⁸.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 3
-edges = 2
-vertices = 0
+edges = 3
+vertices = 2
 genus = 0
-volume = 9047.7868423386
-area = 2777.616915048373
-centroid = [3.2248824352705663e-16, 2.186873401417853e-16, 0.0]
+volume = 3371.893427542102
+area = 1478.063545515491
+centroid = [8.899902263998036e-10, -4.822514682464088e-9, -12.510865823652527]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Extrude 1 · Side(Sketch 1 / Ellipse 1) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›, Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Rank 2›)›"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 3371.8934274184962
+area = 1478.0635440104406
+centroid = [8.912240004148309e-10, -4.8289737503474734e-9, 12.510865824257095]

@@ -103,9 +103,16 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 }
 
 /// The signed sum of the crossings of the path from `start` (on the reference lane, at its parameter) to `end`; empty
-/// if the path is degenerate: through a vertex, touching or along a lane, or ending on a lane in (u, v). The path
-/// begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only if
-/// the path leaves to its right, the partner on a slit only if it leaves to its left.
+/// if the path is degenerate: through a vertex, touching or along a lane, or ending exactly on a lane in (u, v). The
+/// path begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only
+/// if the path leaves to its right, the partner on a slit only if it leaves to its left.
+///
+/// A point within [`UV_CROSSING_TOL`] of a lane in (u, v) need not lie within the tolerance of its edge in space,
+/// which decided the boundary before: on a cylinder of radius 2 a point 1.3·10⁻⁵ from an edge along u lies
+/// 6.6·10⁻⁶ from its lane. Every path to it ends at the lane, and were that degenerate, no path would decide. The
+/// hit at the end counts if the point lies on the side of the lane the path turned to: then the path crossed it.
+/// Rejected: a tolerance in (u, v) scaled by the largest length of a unit step of the surface, which would keep such
+/// a point clear of its lanes but costs a measurement of the surface per test.
 ///
 /// The path also runs along a lane where it meets it at an angle within what the curvature of the lane leaves open
 /// ([`is_tangent_within`] with [`UV_CROSSING_TOL`], the path being straight): there the lane, bending, crosses back
@@ -148,8 +155,19 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             sum += i32::from(to_left) - i32::from(from_left);
             return Some(());
         }
-        if hit.contact == Contact::Tangential || hit.at_vertex || hit.t >= length - UV_CROSSING_TOL {
+        if hit.contact == Contact::Tangential || hit.at_vertex {
             return None;
+        }
+        if hit.t >= length - UV_CROSSING_TOL {
+            // The point lies off the boundary in space (decided before), but within the tolerance of the lane in
+            // (u, v): the path crossed it if the point lies on the side the path turned to.
+            let side = tangent.cross(end - hit.on_lane);
+            if side == 0.0 {
+                return None;
+            }
+            if (side > 0.0) != to_left {
+                return Some(());
+            }
         }
         sum += if to_left { 1 } else { -1 };
         Some(())
@@ -172,6 +190,8 @@ pub(crate) struct UvHit {
     pub(crate) at_vertex: bool,
     /// True if the lane was shifted by a period to meet the segment.
     pub(crate) shifted: bool,
+    /// The point of the (shifted) lane at `s`.
+    pub(crate) on_lane: Vec2,
 }
 
 /// Visits the hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop
@@ -220,6 +240,7 @@ pub(crate) fn for_each_hit<'w, S: FaceSource<'w>>(
                 contact: p.contact,
                 at_vertex: !edge.is_ring() && (near(t0) || near(t1)),
                 shifted: shift != Vec2::ZERO,
+                on_lane: pcurve.eval(p.s),
             })?;
         }
         Some(())

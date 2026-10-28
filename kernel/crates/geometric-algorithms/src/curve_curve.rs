@@ -12,6 +12,17 @@
 //! as one tangential point. The closed forms are optimizations that give the same within the tolerance and are tested
 //! against the general way.
 //!
+//! **An overlap of the general way ends only where a range ends.** Coincident curves lie on each other beyond their
+//! ranges too, so the run of start values within the tolerance where they overlap reaches an end of the range of one
+//! of them at each of its ends. A run that ends where the curves part inside both ranges is where they pass each other
+//! in a shallow cut, however many start values it holds: a touch where they come closest, as the closed forms decide
+//! a circle tangent to a line. How many start values such a run holds depends on the spans, not on the geometry: an
+//! intersection curve that ends tangentially on a line (the end of the curve of two cylinders on a line of the tangent
+//! plane of one of them) has dense spans there, and its run was an overlap of a few thousandths of a millimetre that
+//! the curve against the surfaces at the line did not confirm. The same rule decides the sections of a curve on a
+//! surface (see [`crate::GeometricAlgorithmsCurve::intersect_surface`]). Rejected: keeping every confirmed run, as the
+//! documentation does.
+//!
 //! Deviation: the start values come from both curves, not only from the first. A long line has a single span, and
 //! its start values would lie too far apart to see a small ellipse crossing it twice; from both curves the search
 //! does not depend on which curve comes first or how their sizes compare.
@@ -28,7 +39,7 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     Circle, Curve, CurveEval, Line, periods_from, periods_up_to, representative_from, representative_in,
 };
-use pm_numerics::{Box3, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, sqrt};
+use pm_numerics::{Box3, MODEL_EXTENT, Roots, Vec2, Vec3, acos, atan2, is_finite_range, same_parameter, sqrt};
 
 use crate::curve_distance::{
     Onto, distance_samples, is_longer_than, max_distance_between, project, separation, separation_slope,
@@ -578,7 +589,11 @@ impl Pair<'_> {
                 _ => joined.push(run),
             }
         }
-        let overlaps: Vec<CurveOverlap> = joined.into_iter().filter_map(|(lo, hi)| self.overlap(lo, hi)).collect();
+        let overlaps: Vec<CurveOverlap> = joined
+            .into_iter()
+            .filter(|&(lo, hi)| self.may_end_overlap(lo) && self.may_end_overlap(hi))
+            .filter_map(|(lo, hi)| self.overlap(lo, hi))
+            .collect();
         candidates.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
         let mut points: Vec<CurvePoint> = Vec::new();
         for (t, s) in candidates {
@@ -593,6 +608,21 @@ impl Pair<'_> {
         }
         Ok(self.finish(self.join_shallow(points), overlaps))
     }
+    /// True if an overlap of the general way may end at t on `a` (see the module): at an end of the range of `a`, or
+    /// within the tolerance of an end of the range of `b` (the target of the root search that found the end added),
+    /// where the curves lie on each other beyond the end. Elsewhere they part inside both ranges.
+    ///
+    /// # Cost
+    /// Three evaluations.
+    fn may_end_overlap(&self, t: f64) -> bool {
+        let p = self.a.eval(t);
+        let limit = self.tol + PROJECTION_TARGET;
+        same_parameter(t, self.t0)
+            || same_parameter(t, self.t1)
+            || p.dist(self.b.eval(self.s0)) <= limit
+            || p.dist(self.b.eval(self.s1)) <= limit
+    }
+
     /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of
     /// the chain: the curves cut each other less deeply than the tolerance there, the case the closed forms report
     /// as one touch where they come closest.
@@ -1058,6 +1088,38 @@ mod tests {
         );
         let oblique = agree(&line(at(-5.0, -3.0), dir(3.0, 2.0)), &c, (0.0, 12.0), (0.1, 4.0));
         assert_eq!(oblique.points.len(), 1);
+    }
+
+    #[test]
+    fn a_circle_ending_tangentially_on_a_line_touches_it_however_dense_its_start_values() {
+        // The arc of a circle of radius 2 up to its top, where the line y = 4 touches it, over a range so short that
+        // several start values lie within the tolerance of the line: the curves part inside both ranges, a touch at the
+        // end of the arc, as the closed form decides.
+        let c = circle(1.0, 2.0, 2.0);
+        let top = line(at(-5.0, 4.0), dir(1.0, 0.0));
+        let arc = (FRAC_PI_2 - 0.005, FRAC_PI_2);
+        let near = distance_samples(&c.spans(arc.0, arc.1))
+            .into_iter()
+            .filter(|&t| project(&top, c.eval(t), 0.0, 12.0).1 <= TOL)
+            .count();
+        assert!(near >= 2, "a run of {near} start values within the tolerance");
+        let x = agree(&c, &top, arc, (0.0, 12.0));
+        assert!(x.overlaps.is_empty(), "{x:?}");
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Tangential);
+    }
+
+    #[test]
+    fn an_overlap_of_the_general_way_ends_where_a_range_ends() {
+        // The same ellipse over two ranges that overlap in [1, 2]: the run ends at the start of the range of one and at
+        // the end of the other, an overlap.
+        let e = ellipse(0.5, -1.0, 3.0, 1.5);
+        let x = general(&e, &e, (0.0, 2.0), (1.0, 3.0));
+        assert!(x.points.is_empty(), "{x:?}");
+        assert_eq!(x.overlaps.len(), 1, "{x:?}");
+        let o = x.overlaps[0];
+        assert!((o.t0 - 1.0).abs() < 1e-4 && (o.t1 - 2.0).abs() < 1e-9, "{o:?}");
+        assert!(o.same_direction);
     }
 
     #[test]

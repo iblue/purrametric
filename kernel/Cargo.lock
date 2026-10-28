@@ -416,6 +416,7 @@ dependencies = [
  "pm-exchange",
  "pm-face-algorithms",
  "pm-features",
+ "pm-geometry",
  "pm-naming",
  "pm-numerics",
  "pm-protocol",

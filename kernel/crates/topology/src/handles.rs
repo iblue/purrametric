@@ -792,6 +792,56 @@ impl<'w> VertexRef<'w> {
         }
         (0..incoming.len()).filter(|&i| sets.find(i) == i).count()
     }
+
+    /// The edges at the vertex grouped by the fans of faces around it ([`VertexRef::fans`]), as far as edges can be:
+    /// at every corner the edges of both lanes belong to one group. A closed edge reaches the vertex at both of its
+    /// ends and so joins the fans at both into one group, e.g. a loop of a figure eight whose two ends lie in two
+    /// cones that touch at their tips: its two ends are one vertex, and the faces of both fans hang together through
+    /// it. So there are as many groups as fans, or fewer where closed edges join fans. Edges without lanes belong to
+    /// no group. Each group lists its edges ascending, and the groups come in the order of their smallest edge.
+    ///
+    /// Addition: an edge is what moves when a fan gets a vertex of its own ([`World::separate_fans`]).
+    ///
+    /// # Cost
+    /// O(lanes at the vertex · their loops) for the positions in the loops; one allocation per list.
+    pub fn fan_edges(self) -> Vec<Vec<EdgeId>> {
+        let edges: Vec<EdgeId> = self
+            .edges()
+            .filter(|e| e.data().lane_count() > 0)
+            .map(|e| e.id())
+            .collect();
+        let mut sets = DisjointSets::new(edges.len());
+        for (i, &edge) in edges.iter().enumerate() {
+            for lane in EdgeRef::new(self.world, edge).lanes() {
+                if !lane.end_vertex().is_some_and(|v| v.id == self.id) {
+                    continue;
+                }
+                let next = lane.next().edge().id();
+                let j = edges
+                    .iter()
+                    .position(|&e| e == next)
+                    .expect("the next lane of a loop begins where the lane ends, kept by every method");
+                sets.union(i, j);
+            }
+        }
+        let mut fans: Vec<Vec<EdgeId>> = Vec::new();
+        let mut roots: Vec<usize> = Vec::new();
+        for (i, &edge) in edges.iter().enumerate() {
+            let root = sets.find(i);
+            match roots.iter().position(|&r| r == root) {
+                Some(k) => fans[k].push(edge),
+                None => {
+                    roots.push(root);
+                    fans.push(vec![edge]);
+                }
+            }
+        }
+        for fan in &mut fans {
+            fan.sort_unstable();
+        }
+        fans.sort_unstable_by_key(|fan| fan[0]);
+        fans
+    }
 }
 
 /// Writing handle of a body.

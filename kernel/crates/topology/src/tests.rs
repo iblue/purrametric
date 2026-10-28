@@ -1825,6 +1825,186 @@ fn faces_around_a_vertex_form_one_fan_on_a_solid_and_two_where_cubes_touch_at_a_
     assert_eq!(world.vertex(corner).fans(), 1);
 }
 
+#[test]
+fn the_edges_at_a_vertex_fall_into_one_group_per_fan_in_the_order_of_their_ids() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::new(1.0, 1.0, 1.0));
+    let shared = Vec3::new(1.0, 1.0, 1.0);
+    let (va, vb) = (vertex_at(&world, a, shared), vertex_at(&world, b, shared));
+    let edges = |world: &World, v: VertexId| {
+        let mut e: Vec<EdgeId> = world.vertex(v).edges().map(|e| e.id()).collect();
+        e.sort_unstable();
+        e
+    };
+    let (of_a, of_b) = (edges(&world, va), edges(&world, vb));
+    assert_eq!(world.vertex(va).fan_edges(), vec![of_a.clone()]);
+    world.merge_vertices(va, vb, LINEAR_RESOLUTION);
+    assert_eq!(world.vertex(va).fan_edges(), vec![of_a, of_b]);
+}
+
+#[test]
+fn separating_the_fans_of_two_cubes_touching_at_a_corner_gives_each_its_vertex_again() {
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::new(1.0, 1.0, 1.0));
+    let shared = Vec3::new(1.0, 1.0, 1.0);
+    let (va, vb) = (vertex_at(&world, a, shared), vertex_at(&world, b, shared));
+    let of_b: Vec<EdgeId> = world.vertex(vb).edges().map(|e| e.id()).collect();
+    world.merge_vertices(va, vb, 2.0 * LINEAR_RESOLUTION);
+    world.vertex_mut(va).set_name(name(7));
+    let vertices = world.separate_fans(va);
+    assert_eq!(vertices.len(), 2);
+    assert_eq!(vertices[0], va, "the first fan keeps the vertex");
+    let piece = world.vertex(vertices[1]);
+    assert_eq!(piece.point(), shared);
+    assert_eq!(piece.tol(), world.vertex(va).tol(), "the tolerance of the original");
+    assert_eq!(piece.name(), Some(&name(7)), "a piece carries the name of the original");
+    let mut moved: Vec<EdgeId> = piece.edges().map(|e| e.id()).collect();
+    moved.sort_unstable();
+    assert_eq!(moved, {
+        let mut e = of_b.clone();
+        e.sort_unstable();
+        e
+    });
+    assert!(world.vertex(va).edges().all(|e| !of_b.contains(&e.id())));
+    assert_valid(&world, a, 0);
+    assert_valid(&world, b, 0);
+    assert_eq!(world.vertices().live(), 16);
+    // A manifold vertex keeps its edges.
+    let corner = vertex_at(&world, a, Vec3::ZERO);
+    assert_eq!(world.separate_fans(corner), vec![corner]);
+    assert_eq!(world.vertex(corner).edges().count(), 3);
+}
+
+#[test]
+fn a_detached_lane_gets_an_edge_of_its_own_and_merges_back() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    world.edge_mut(edge).set_name(name(5));
+    world.edge_mut(edge).set_smooth(true);
+    let lanes: Vec<LaneId> = world.edge(edge).lanes().map(|l| l.id()).collect();
+    let pcurve = world.lane(lanes[1]).pcurve().clone();
+    let position = world.lane(lanes[1]).position();
+    let detached = world.detach_lane(lanes[1]);
+    let (e, d) = (world.edge(edge), world.edge(detached));
+    assert_eq!(e.lanes().map(|l| l.id()).collect::<Vec<_>>(), vec![lanes[0]]);
+    assert_eq!(d.lanes().map(|l| l.id()).collect::<Vec<_>>(), vec![lanes[1]]);
+    assert_eq!(
+        (
+            d.t0(),
+            d.t1(),
+            d.curve(),
+            d.start().map(|v| v.id()),
+            d.end().map(|v| v.id())
+        ),
+        (
+            e.t0(),
+            e.t1(),
+            e.curve(),
+            e.start().map(|v| v.id()),
+            e.end().map(|v| v.id())
+        )
+    );
+    assert_eq!((d.name(), d.is_smooth()), (Some(&name(5)), true));
+    let lane = world.lane(lanes[1]);
+    assert_eq!((lane.pcurve(), lane.position()), (&pcurve, position));
+    assert!(e.vertices().all(|v| v.edges().any(|x| x.id() == detached)));
+    assert_eq!(
+        world.body(body).outer_shell().expect("a shell").closedness(),
+        Closedness::Open
+    );
+    let mut other = world.clone();
+    let payload = Bug::guard(move || other.detach_lane(lanes[0])).expect_err("an edge of one lane");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    world.merge_edges(edge, detached, false, Vec::new(), LINEAR_RESOLUTION);
+    assert_valid(&world, body, 0);
+    assert_eq!(world.edges().live(), 12);
+}
+
+#[test]
+fn lanes_paired_across_two_cubes_touching_along_an_edge_join_them_and_paired_back_part_them() {
+    // a and b touch along the line x = y = 1; their edges there run along z and are merged at both ends. Paired
+    // across, each edge holds a face of a and a face of b: one shell, a sphere pinched along the line, with one fan at
+    // each end. Paired back, the vertices at the ends have two fans each, and separated there the cubes part.
+    let mut world = World::new();
+    let a = cube(&mut world, 1);
+    let b = cube_at(&mut world, 2, Vec3::new(1.0, 1.0, 0.0));
+    let along_z = |world: &World, body: BodyId| {
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.vertices().all(|v| v.point().x == 1.0 && v.point().y == 1.0))
+            .expect("the edge")
+            .id()
+    };
+    let (ea, eb) = (along_z(&world, a), along_z(&world, b));
+    let ends = |world: &World, e: EdgeId| {
+        let e = world.edge(e);
+        (e.start().expect("a vertex").id(), e.end().expect("a vertex").id())
+    };
+    let ((sa, ta), (sb, tb)) = (ends(&world, ea), ends(&world, eb));
+    world.merge_vertices(sa, sb, LINEAR_RESOLUTION);
+    world.merge_vertices(ta, tb, LINEAR_RESOLUTION);
+    let shell = world.body(a).outer_shell().expect("a shell").id();
+    let faces: Vec<FaceId> = world.body(b).faces().map(|f| f.id()).collect();
+    for face in faces {
+        world.move_face(face, shell);
+    }
+    world.remove_body(b);
+    // Pairs the first lane of `keep` with the lane of `other` that runs against it, and the rest with each other.
+    let cross = |world: &mut World, keep: EdgeId, other: EdgeId| -> EdgeId {
+        let lanes: Vec<LaneRef<'_>> = world.edge(keep).lanes().collect();
+        let (first, second) = (lanes[0].direction(), lanes[1].id());
+        let against = world
+            .edge(other)
+            .lanes()
+            .find(|l| l.direction() != first)
+            .expect("one lane each way")
+            .id();
+        let with = world
+            .edge(other)
+            .lanes()
+            .map(|l| l.id())
+            .find(|&l| l != against)
+            .expect("two lanes");
+        let kept_second = world.detach_lane(second);
+        let other_second = world.detach_lane(with);
+        world.merge_edges(keep, other, false, Vec::new(), LINEAR_RESOLUTION);
+        world.merge_edges(kept_second, other_second, false, Vec::new(), LINEAR_RESOLUTION);
+        kept_second
+    };
+    let eb = cross(&mut world, ea, eb);
+    assert_eq!(world.regroup_shells(a).len(), 1, "joined across the line");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!((world.vertex(sa).fans(), world.vertex(ta).fans()), (1, 1));
+    let faces_of = |world: &World, e: EdgeId| -> Vec<FaceId> { world.edge(e).lanes().map(|l| l.face().id()).collect() };
+    let a_faces: Vec<FaceId> = faces_of(&world, ea);
+    let eb = cross(&mut world, ea, eb);
+    assert_eq!(faces_of(&world, ea)[0], a_faces[0]);
+    assert_eq!((world.vertex(sa).fans(), world.vertex(ta).fans()), (2, 2));
+    for v in [sa, ta] {
+        assert_eq!(world.separate_fans(v).len(), 2);
+    }
+    let shells = world.regroup_shells(a);
+    assert_eq!(shells.len(), 2, "parted");
+    let b = world.add_body(BodyKind::Solid, name(2));
+    world.move_shell(shells[1], b);
+    assert_valid(&world, a, 0);
+    assert_valid(&world, b, 0);
+    assert_eq!(
+        (world.vertices().live(), world.edges().live(), world.faces().live()),
+        (16, 24, 12)
+    );
+    assert!(
+        world
+            .edge(ea)
+            .vertices()
+            .all(|v| !world.edge(eb).vertices().any(|w| w.id() == v.id()))
+    );
+}
+
 /// The vertex of the body at `p`.
 fn vertex_at(world: &World, body: BodyId, p: Vec3) -> VertexId {
     world

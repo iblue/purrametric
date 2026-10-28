@@ -77,7 +77,7 @@
       "feature": "Sketch 3",
       "counters": {
         "CurveEvaluations": 102,
-        "Projections": 25
+        "Projections": 26
       }
     },
     {
@@ -85,7 +85,7 @@
       "counters": {
         "CurveEvaluations": 5505,
         "LeafCopies": 6,
-        "Projections": 2403,
+        "Projections": 2404,
         "RootSteps": 546,
         "SurfaceEvaluations": 1098
       }

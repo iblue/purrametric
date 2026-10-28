@@ -30,6 +30,8 @@
 mod layout;
 mod sign;
 
+use std::f64::consts::TAU;
+
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World};
@@ -186,6 +188,17 @@ pub trait OrientedLaneRef {
     /// The direction into the face, in the surface perpendicular to the lane: normal × tangent, with the normal of the
     /// face at pcurve(t). Left of the tangent, seen from the normal, is normal × tangent, and the face lies left.
     fn inward(self, t: f64) -> Vec3;
+
+    /// The angle about the lane at t from the face to the direction `d`, turning into the material of the face
+    /// (against its normal): 0 along [`OrientedLaneRef::inward`], π/2 against the normal, in [0, 2π). Only the part of
+    /// `d` perpendicular to the lane counts. Where several faces meet along one line, the face whose inward direction
+    /// makes the smallest angle is the first that the material of this face reaches: both bound the same wedge.
+    ///
+    /// Addition: the boolean pairs the faces at a line where two solids touch by these wedges.
+    ///
+    /// # Preconditions
+    /// The tangent of the lane at t is not zero.
+    fn material_angle(self, t: f64, d: Vec3) -> f64;
 
     /// The normal curvature of the surface of the face at pcurve(t) in the direction of the lane, for the normal of
     /// the face: the normal curvature of the surface for S_u × S_v, negated for `Inward`. Positive where the surface
@@ -347,6 +360,15 @@ impl OrientedLaneRef for LaneRef<'_> {
     fn inward(self, t: f64) -> Vec3 {
         let uv = self.pcurve().eval(t);
         self.face().normal(uv).cross(self.tangent(t))
+    }
+
+    fn material_angle(self, t: f64, d: Vec3) -> f64 {
+        let normal = self.face().normal(self.pcurve().eval(t));
+        let inward = normal.cross(self.tangent(t));
+        let x = d.dot(inward) / inward.length();
+        let y = -d.dot(normal) / normal.length();
+        let angle = Vec2::new(x, y).azimuth();
+        if angle < 0.0 { angle + TAU } else { angle }
     }
 
     fn normal_curvature(self, t: f64) -> Option<f64> {

@@ -133,16 +133,18 @@ pub trait GeometricAlgorithmsCurve {
     /// fits one with [`Self::pcurve_on`] where this is empty.
     fn in_plane(&self, plane: &Plane) -> Option<PCurve>;
 
-    /// The curve in the parameter plane of the analytic `surface` on which the curve lies, over [t0, t1], with the same
-    /// parameter, where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at the
-    /// points of the curve, unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
-    /// within [`pm_geometry::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit
-    /// along the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of
-    /// the unrolled coordinates over it. With the largest deviation of the fit, measured in space.
+    /// The curve in the parameter plane of the analytic or NURBS `surface` on which the curve lies, over [t0, t1], with
+    /// the same parameter, where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at
+    /// the points of the curve (on a NURBS surface their feet, sought from the point before), unrolled along it (a
+    /// periodic coordinate runs on across the seam), fitted until it lies within [`pm_geometry::FIT_ACCURACY`] in
+    /// space. At a pole at an end of the range the longitude is the limit along the curve. `closed`: the range is one
+    /// period of the curve, and the result is periodic with the winding of the unrolled coordinates over it. With the
+    /// largest deviation of the fit, measured in space.
     ///
     /// # Preconditions
-    /// The surface is analytic; the curve lies on it within the linear resolution over the range and passes through
-    /// no pole of it inside the range; the range is finite, and one period of the curve if `closed`.
+    /// The surface is analytic or a NURBS surface; the curve lies on it within the linear resolution over the range
+    /// (a curve beside it gets the curve of the feet of its points, whose distance the caller measures) and passes
+    /// through no pole of it inside the range; the range is finite, and one period of the curve if `closed`.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
@@ -151,6 +153,24 @@ pub trait GeometricAlgorithmsCurve {
     /// A table of the inverse at [`pm_geometry::FIT_SAMPLES_PER_SPAN`] places per span of the curve, refined where it
     /// turns fast, and the fit: a few rounds of least squares with the inverse at twice as many places per span.
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
+
+    /// The box in the parameter plane of the analytic or NURBS `surface` of its points within `reach` of the curve over
+    /// [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls it (its table of the inverse,
+    /// without the fit), grown in u and in v by `reach` over the smallest length of a unit step of the surface in that
+    /// direction at the samples of the table. Where the curve runs on the surface, e.g. the range of a search near it.
+    /// Not a bound: between its samples the inverse may bulge out a little, and the length of a step may be smaller
+    /// elsewhere; at a pole (a step of length zero) the box is unbounded in that direction.
+    ///
+    /// # Preconditions
+    /// As for [`Self::pcurve_on`]; `reach` ≥ 0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the inverse cannot be followed along the curve.
+    ///
+    /// # Cost
+    /// The table of [`Self::pcurve_on`] (the inverse at [`pm_geometry::FIT_SAMPLES_PER_SPAN`] places per span of the
+    /// curve, refined where it turns fast) and the first derivatives of the surface at its samples.
+    fn uv_box_on(&self, surface: &Surface, t0: f64, t1: f64, reach: f64) -> Result<Box2, IntersectionError>;
 
     /// The nearest point of the curve over [t0, t1] to `point`: (t, distance). Analytic types in closed form; in
     /// general [`DISTANCE_SAMPLES`] start values per span and Newton on the derivative of the squared distance from
@@ -202,6 +222,18 @@ pub trait GeometricAlgorithmsCurve {
     /// t0 ≤ t1, finite; `tol` > 0.
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck;
 
+    /// The largest distance of the curve over [t0, t1] from `other` over [s0, s1], measured as by
+    /// [`GeometricAlgorithmsCurve::max_distance_to_curve`] but by the projection onto the range of `other`, its ends
+    /// included: whether two pieces of curves lie on each other, where the rest of `other` (e.g. the other side of a
+    /// circle) must not count.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1 and s0 ≤ s1, finite; `tol` > 0.
+    ///
+    /// # Cost
+    /// As [`GeometricAlgorithmsCurve::max_distance_to_curve`].
+    fn max_distance_to_piece(&self, other: &Curve, t0: f64, t1: f64, s0: f64, s1: f64, tol: f64) -> DistanceCheck;
+
     /// Intersects the curve over [t0, t1] with `other` over [s0, s1]. `tol` decides between crossing, touching and
     /// overlapping. Closed forms for line × line, line × circle and circle × circle; otherwise the minima of the
     /// distance from start values on both curves, overlapping sections confirmed by the largest distance.
@@ -226,18 +258,23 @@ pub trait GeometricAlgorithmsCurve {
     /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
     /// direction or is a line along it; otherwise the general way by the signed distance at start values. Points
     /// whose foot lies outside `uv` are dropped; sections are not clipped to `uv` (their curve in the parameter plane
-    /// is exact over the whole section, and the caller trims them).
+    /// holds over the whole section, and the caller trims them). A section without a closed form has its curve in the
+    /// parameter plane fitted ([`GeometricAlgorithmsCurve::pcurve_on`]), with the deviation of the fit in its
+    /// deviation; a section of the general way is the whole range.
     ///
     /// # Preconditions
     /// t0 ≤ t1, finite; `uv` is not empty, and bounded in u for an extrusion whose profile is not periodic; `tol` > 0.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers);
-    /// [`IntersectionError::Unsupported`] for a section whose curve in the parameter plane would have to be fitted.
+    /// [`IntersectionError::NotConverged`] also if the fit of a section does not reach its accuracy;
+    /// [`IntersectionError::Unsupported`] for a section without a closed form on an extrusion, which has no inverse
+    /// to fit on.
     ///
     /// # Cost
     /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise
-    /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point.
+    /// O(spans · [`DISTANCE_SAMPLES`]) projections onto the surface and a root search per point, and the fit of a
+    /// section.
     fn intersect_surface(
         &self,
         surface: &Surface,
@@ -480,6 +517,10 @@ impl GeometricAlgorithmsCurve for Curve {
         create::pcurve_on(self, surface, t0, t1, closed)
     }
 
+    fn uv_box_on(&self, surface: &Surface, t0: f64, t1: f64, reach: f64) -> Result<Box2, IntersectionError> {
+        create::uv_box_on(self, surface, t0, t1, reach)
+    }
+
     fn on_plane(&self, plane: &Plane) -> PCurve {
         create::on_plane(self, plane)
     }
@@ -498,6 +539,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
         curve_distance::max_distance_to_curve(self, other, t0, t1, tol)
+    }
+
+    fn max_distance_to_piece(&self, other: &Curve, t0: f64, t1: f64, s0: f64, s1: f64, tol: f64) -> DistanceCheck {
+        curve_distance::max_distance_to_piece(self, other, t0, t1, s0, s1, tol)
     }
 
     fn leading_on(

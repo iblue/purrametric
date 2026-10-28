@@ -3,6 +3,10 @@
 //! faces (boolean, blend) insert their chains with these methods; which of them, the order of the chains and the
 //! geometric decisions (where a chain attaches to a loop, which loops fall into which piece) are the caller's.
 //!
+//! Also the inverses of merging, where two solids only touch: a lane taken off its edge onto an edge of its own, so
+//! that the lanes at a line where four faces meet can be paired anew, and a vertex given once to every fan of faces
+//! around it. Which lanes pair is the caller's geometric decision.
+//!
 //! All of them are combinatorial: the parameter and the vertex of a split, the lanes where a chain attaches and the
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
@@ -92,6 +96,84 @@ impl World {
             self.new_lane(l.r#loop, at, spec);
         }
         Some(piece)
+    }
+
+    /// Takes `lane` off its edge, which has two lanes, onto a new edge with the same curve, range, vertices,
+    /// tolerance, `smooth` and name, and returns the new edge. The lane keeps its direction, its curve in the
+    /// parameter plane (the parameter of the curve does not change) and its place in its loop; the other lane stays.
+    /// Both edges then have one lane, and the caller gives each a partner with [`World::merge_edges`]: the inverse of
+    /// merging two edges of one lane each. The name is that of the original, as for every piece of a split object.
+    ///
+    /// Addition: the boolean needs it where two solids touch along a line and the lanes of both operands there have
+    /// to be paired by the wedges of material between their faces, not by operand (see the boolean, phase 7). An edge
+    /// never holds more than two lanes, so the pairs are exchanged through edges of one lane.
+    ///
+    /// Euler–Poincaré: one edge more; the shells of both lanes are open until the caller merges the edges.
+    ///
+    /// # Preconditions
+    /// The edge of `lane` has two lanes. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(edges of the vertices of the edge) for listing the new edge there; one new edge.
+    pub fn detach_lane(&mut self, lane: LaneId) -> EdgeId {
+        let edge = self.lanes.get(lane).edge;
+        let e = self.edges.get(edge).clone();
+        if e.lane_count() != 2 {
+            local_invariant(&e.name, "a lane is detached from an edge with two lanes".to_string());
+        }
+        let other = e.lanes().find(|&l| l != lane);
+        let detached = self.add_edge(e.curve, e.t0, e.t1, e.start, e.end, e.tol, e.name);
+        let d = self.edges.get_mut(detached);
+        d.smooth = e.smooth;
+        d.lanes = [Some(lane), None];
+        self.edges.get_mut(edge).lanes = [other, None];
+        self.lanes.get_mut(lane).edge = detached;
+        detached
+    }
+
+    /// Gives every fan of faces around `vertex` a vertex of its own, as far as the edges of the fans can be told apart
+    /// ([`crate::VertexRef::fan_edges`]): the first group of edges keeps `vertex`, every further one gets a new vertex
+    /// at the same point with the same tolerance and name, and its edges end there instead. Edges without lanes, which
+    /// belong to no fan, stay at `vertex`. Returns the vertices, `vertex` first, one per group; `vertex` alone if it
+    /// has at most one. Fans joined by a closed edge stay at one vertex, which then still has several fans
+    /// ([`crate::VertexRef::fans`]): the shell is pinched there whatever is separated. The inverse of
+    /// [`World::merge_vertices`] where two cones of faces touch at their tips; lanes do not change, they reach
+    /// vertices through their edges. The new vertices are pieces of `vertex` and carry its name, as every piece of a
+    /// split object does; the feature tells them apart.
+    ///
+    /// Addition: the boolean needs it where two solids touch in a point, or along a line whose lanes it paired anew,
+    /// so that the pieces become bodies of their own (see the boolean, phase 7).
+    ///
+    /// Euler–Poincaré: a vertex more per further fan. A shell through one fan of the vertex counts it once, before and
+    /// after; a shell pinched at the vertex (through two of its fans) counts one vertex more, as a manifold shell must.
+    ///
+    /// # Cost
+    /// That of [`crate::VertexRef::fan_edges`], plus O(edges of the vertex) per moved edge; one new vertex per further
+    /// fan.
+    pub fn separate_fans(&mut self, vertex: VertexId) -> Vec<VertexId> {
+        let fans = self.vertex(vertex).fan_edges();
+        let v = self.vertices.get(vertex).clone();
+        let mut vertices = vec![vertex];
+        for fan in fans.iter().skip(1) {
+            let piece = self.add_vertex(v.point, v.tol, v.name.clone());
+            for &edge in fan {
+                let e = self.edges.get_mut(edge);
+                if e.start == Some(vertex) {
+                    e.start = Some(piece);
+                }
+                if e.end == Some(vertex) {
+                    e.end = Some(piece);
+                }
+                let listed = &mut self.vertices.get_mut(vertex).edges;
+                let i = listed
+                    .position(edge)
+                    .expect("an edge is listed at its vertices, kept by every method");
+                listed.remove(i);
+                self.vertices.get_mut(piece).edges.push(edge);
+            }
+            vertices.push(piece);
+        }
+        vertices
     }
 
     /// Splits the face along a chain of edges (created, without lanes) that begins and ends at vertices of the same

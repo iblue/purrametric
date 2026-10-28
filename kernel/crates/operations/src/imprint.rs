@@ -535,29 +535,80 @@ impl Departure {
     /// without a tangent there has no curvature to tell.
     fn of_spec(face: FaceRef<'_>, world: &World, lane: &LaneSpec, reversed: bool) -> Departure {
         let (start, end) = lane.range(world);
-        let t = if reversed { end } else { start };
+        let (t, other) = if reversed { (end, start) } else { (start, end) };
         let sign = if reversed { -1.0 } else { 1.0 };
+        let tangent = face.spec_uv_tangent(lane, t) * sign;
         Departure::new(
             face,
             lane.pcurve.eval(t),
-            face.spec_uv_tangent(lane, t) * sign,
+            tangent,
             face.spec_uv_curvature(lane, t).unwrap_or(0.0) * sign,
             world.edge(lane.edge).tolerance(),
         )
+        .resolved(tangent, &lane.pcurve, t, other)
     }
 
     /// As [`Departure::of_spec`] for a lane of the world.
     fn of_lane(lane: LaneRef<'_>, reversed: bool) -> Departure {
         let (start, end) = lane.range();
-        let t = if reversed { end } else { start };
+        let (t, other) = if reversed { (end, start) } else { (start, end) };
         let sign = if reversed { -1.0 } else { 1.0 };
+        let tangent = lane.uv_tangent(t) * sign;
         Departure::new(
             lane.face(),
             lane.pcurve().eval(t),
-            lane.uv_tangent(t) * sign,
+            tangent,
             lane.uv_curvature(t).unwrap_or(0.0) * sign,
             lane.edge().tolerance(),
         )
+        .resolved(tangent, lane.pcurve(), t, other)
+    }
+
+    /// The departure with the curvature the curve shows where it leaves its tangent by the tolerance across it: twice
+    /// the deviation of the chord from the tangent over the square of the chord, at the shortest chord from the vertex
+    /// (halving the piece of the lane from `t` towards `other`) whose end lies at least `across` off the tangent,
+    /// signed as the curvature of `tangent` (the face-left tangent in the direction of travel, before mirroring). As
+    /// it is if the lane stays within `across` of its tangent (a straight lane).
+    ///
+    /// Where a curve touches its neighbour to a higher order than the second, its curvature at the vertex is 0 up to
+    /// rounding, and the side it bends to at the vertex was decided by the sign of that rounding: a hole whose rim
+    /// touches the tangent line of a fillet on the face it is drilled into has its intersection with the fillet leave
+    /// the rim with a contact of the fourth order, and the chain of that intersection was inserted the wrong way round,
+    /// so that the mantle of the hole kept the piece outside the material. Measured at the distance at which the curve
+    /// leaves its tangent by the tolerance, the curvature tells the side the curve lies on where the tolerance can tell
+    /// it, and for a curve of nonzero curvature it is that curvature within the change of the curvature over that
+    /// distance. The distance is the one the tolerance fixes, unlike a fixed chord, which no length of the model fixes.
+    ///
+    /// # Cost
+    /// About log₂(length of the lane / `across`) evaluations of the curve in the parameter plane.
+    fn resolved(self, tangent: Vec2, pcurve: &PCurve, t: f64, other: f64) -> Departure {
+        let Some(unit) = tangent.normalized() else {
+            return self;
+        };
+        if self.across <= 0.0 {
+            return self;
+        }
+        let origin = pcurve.eval(t);
+        let mut fraction = 1.0;
+        let mut found: Option<f64> = None;
+        loop {
+            // Clamped to the range: the rounding of the step must not leave it, where a curve may end.
+            let s = (t + (other - t) * fraction).clamp(t.min(other), t.max(other));
+            let chord = pcurve.eval(s) - origin;
+            let length = chord.length();
+            if length < self.across {
+                break;
+            }
+            let deviation = unit.cross(chord);
+            if deviation.abs() >= self.across {
+                found = Some(2.0 * deviation / (length * length));
+            }
+            fraction /= 2.0;
+        }
+        match found {
+            Some(curvature) => Departure { curvature, ..self },
+            None => self,
+        }
     }
 
     /// True if the two leave along the same tangent within the tolerance (see the type and [`is_tangent_within`]).
@@ -863,20 +914,28 @@ fn leftmost_next(
 }
 
 /// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
-/// turns most to the left, until the path comes back. Returns the ring and the indices of the chains in it.
+/// turns most to the left, until the path comes back to a node it passed, the start or one after it. Returns the ring
+/// and the indices of the chains in it. Coming back to a later node, the chains before it are no part of the ring and
+/// stay pending: e.g. a line that touches two circles of the net at their tangent points, as the line along which a
+/// cylinder touches a plane runs between the circles where the cylinder meets two other planes. From the line the path
+/// runs around the second circle back to its tangent point; that circle is the ring, and the line joins the loops the
+/// circles become.
 fn leftmost_ring(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> (Vec<LaneSpec>, Vec<usize>) {
     let face = world.face(piece);
     let first = &chains[pending[0]];
     let start = first.lanes[0].start_vertex(world).expect("a chain of a net has ends");
     let mut ring: Vec<LaneSpec> = first.lanes.clone();
     let mut used = vec![pending[0]];
+    // The nodes passed, with the length of the path and the number of chains there.
+    let mut passed: Vec<(VertexId, usize, usize)> = vec![(start, 0, 0)];
     let mut current = first.clone();
     for _ in 0..pending.len() {
         let last = &current.lanes[current.lanes.len() - 1];
         let v = last.end_vertex(world).expect("a chain of a net has ends");
-        if v == start {
-            return (ring, used);
+        if let Some(&(_, lanes, count)) = passed.iter().find(|(x, _, _)| *x == v) {
+            return (ring[lanes..].to_vec(), used[count..].to_vec());
         }
+        passed.push((v, ring.len(), used.len()));
         let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
             break;
         };

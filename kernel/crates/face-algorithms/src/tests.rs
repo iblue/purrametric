@@ -953,6 +953,99 @@ fn polygon_sheet(world: &mut World, loops: &[&[(f64, f64)]]) -> FaceId {
     world.add_face(shell, Surface::Plane(plane), Facing::Outward, name(80), None, specs)
 }
 
+/// A quarter of the mantle of a cylinder of radius `r` about z, from u = 0 to π/2 and z = 0 to `height`, as a sheet:
+/// arcs at the bottom and the top, lines at u = 0 and u = π/2.
+fn quarter_mantle(world: &mut World, r: f64, height: f64) -> FaceId {
+    let body = world.add_body(BodyKind::Sheet, name(9));
+    let shell = world.add_shell(body);
+    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let corner = |u: f64, z: f64| Vec3::new(r * pm_numerics::cos(u), r * pm_numerics::sin(u), z);
+    let corners = [
+        corner(0.0, 0.0),
+        corner(FRAC_PI_2, 0.0),
+        corner(FRAC_PI_2, height),
+        corner(0.0, height),
+    ];
+    let v: Vec<VertexId> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let arc = |w: &mut World, z: f64, a: VertexId, b: VertexId| {
+        w.add_edge(
+            Curve::Circle(Circle::new(frame(z), r)),
+            0.0,
+            FRAC_PI_2,
+            Some(a),
+            Some(b),
+            None,
+            None,
+        )
+    };
+    let side = |w: &mut World, u: f64, a: VertexId, b: VertexId| {
+        w.add_edge(
+            Curve::Line(Line::new(corner(u, 0.0), Vec3::Z)),
+            0.0,
+            height,
+            Some(a),
+            Some(b),
+            None,
+            None,
+        )
+    };
+    let (bottom, top) = (arc(world, 0.0, v[0], v[1]), arc(world, height, v[3], v[2]));
+    let (right, left) = (side(world, FRAC_PI_2, v[1], v[2]), side(world, 0.0, v[0], v[3]));
+    let line = |at: Vec2, along: Vec2| PCurve::Line2(Line2::new(at, along));
+    let lanes = vec![
+        LaneSpec {
+            edge: bottom,
+            direction: Direction::Along,
+            pcurve: line(Vec2::ZERO, Vec2::X),
+        },
+        LaneSpec {
+            edge: right,
+            direction: Direction::Along,
+            pcurve: line(Vec2::new(FRAC_PI_2, 0.0), Vec2::Y),
+        },
+        LaneSpec {
+            edge: top,
+            direction: Direction::Against,
+            pcurve: line(Vec2::new(0.0, height), Vec2::X),
+        },
+        LaneSpec {
+            edge: left,
+            direction: Direction::Against,
+            pcurve: line(Vec2::ZERO, Vec2::Y),
+        },
+    ];
+    world.add_face(
+        shell,
+        Surface::Cylinder(Cylinder::new(frame(0.0), r)),
+        Facing::Outward,
+        name(90),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+#[test]
+fn a_point_near_a_lane_in_the_parameter_plane_but_off_its_edge_in_space_is_classified() {
+    // On a cylinder of radius 2 a step of 6.6·10⁻⁶ in u is 1.3·10⁻⁵ in space: off the edge at u = π/2 by more than
+    // its tolerance, but within the tolerance of the paths in (u, v) of its lane. Every path to the point ends at the
+    // lane; the side of the point decides whether it crossed. From a library part, where an intersect found every
+    // path degenerate.
+    let mut world = World::new();
+    let id = quarter_mantle(&mut world, 2.0, 10.0);
+    let face = world.face(id);
+    let off = 1.3e-5 / 2.0;
+    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
+    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + off, 7.9)), Containment::Outside);
+    // The general case: farther from the lane, the same answers.
+    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - 0.1, 7.9)), Containment::Inside);
+    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + 0.1, 7.9)), Containment::Outside);
+    // Within the tolerance in space it lies on the boundary.
+    assert!(matches!(
+        face.classify(Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
+        Containment::Boundary(..)
+    ));
+}
+
 #[test]
 fn the_inner_point_lies_between_levels_that_all_run_along_lanes() {
     // A plate notched from the top down to the middle of its height, with a square hole whose top and bottom lie at

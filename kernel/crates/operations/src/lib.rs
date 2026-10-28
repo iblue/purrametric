@@ -338,7 +338,10 @@ pub trait OperationsWorld {
     ///    periodic curve the end is the first parameter after the start, a whole period for an edge that starts and
     ///    ends at the same vertex.
     /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the resolutions, otherwise
-    ///    fitted on the analytic surface, and per loop aligned so that they form a chain in the parameter plane.
+    ///    fitted on the analytic or NURBS surface, and per loop aligned so that they form a chain in the parameter
+    ///    plane. An edge between two faces whose curve lies beside them by more than the largest local tolerance (or
+    ///    misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its vertices
+    ///    instead, with its curves on both, where that lies near the curve: an exporter's approximation of it.
     /// 3. **Orientation.** The facing and the loops are taken as given; a shell whose faces then point the wrong way
     ///    (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as a whole.
     /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
@@ -355,7 +358,8 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// Per edge a projection of its two vertices, per lane on a plane O(1) and otherwise a fit, per shell the test of
-    /// its orientation, per edge and vertex the measurement of its deviation.
+    /// its orientation, per edge and vertex the measurement of its deviation; per edge replaced by an intersection
+    /// the intersection of the two surfaces near it.
     fn import_solids(
         &mut self,
         spec: &BoundarySpec,

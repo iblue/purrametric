@@ -9,8 +9,10 @@
 //!   identity (an assembly: `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`, `MAPPED_ITEM`) is refused
 //!   ([`StepError::Unsupported`]); placements that move nothing, as exporters of single parts write them, are
 //!   accepted.
-//! - **Surfaces:** plane, cylinder, cone, sphere, torus and the degenerate torus. B-spline surfaces and surfaces of
-//!   extrusion or revolution are refused ([`StepError::Unsupported`]): the import cannot fit curves on them yet.
+//! - **Surfaces:** plane, cylinder, cone, sphere, torus, the degenerate torus and B-spline surfaces (also rational,
+//!   simple or complex instances, a closed direction in the unclamped form periodic), with the knot rules of the
+//!   kernel. Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of the library
+//!   (Onshape writes them as B-spline surfaces) has needed them.
 //! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
@@ -34,8 +36,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Cone, Curve, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsError, Plane, Sphere, Surface,
-    Torus,
+    Circle, Cone, Curve, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Plane,
+    Sphere, Surface, Torus,
 };
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, same_parameter};
@@ -112,7 +114,8 @@ mod position {
     pub(super) const LINE_VECTOR: usize = 2;
     /// The direction of a `VECTOR`.
     pub(super) const VECTOR_DIRECTION: usize = 1;
-    /// The number of attributes a simple instance of a B-spline curve lists before those of `B_SPLINE_CURVE`: the name.
+    /// The number of attributes a simple instance of a B-spline curve or surface lists before those of
+    /// `B_SPLINE_CURVE` or `B_SPLINE_SURFACE`: the name.
     pub(super) const SPLINE_NAME_ATTRIBUTES: usize = 1;
     /// The degree of a `B_SPLINE_CURVE`, among its own attributes.
     pub(super) const SPLINE_DEGREE: usize = 0;
@@ -127,7 +130,29 @@ mod position {
     pub(super) const KNOT_MULTIPLICITIES: usize = 0;
     /// The values of the knots, among the own attributes of a `B_SPLINE_CURVE_WITH_KNOTS`.
     pub(super) const KNOT_VALUES: usize = 1;
-    /// The weights of a `RATIONAL_B_SPLINE_CURVE`, its only own attribute.
+    /// The degree in u of a `B_SPLINE_SURFACE`, among its own attributes.
+    pub(super) const SPLINE_U_DEGREE: usize = 0;
+    /// The degree in v of a `B_SPLINE_SURFACE`, among its own attributes.
+    pub(super) const SPLINE_V_DEGREE: usize = 1;
+    /// The rows of control points of a `B_SPLINE_SURFACE` (one list per index in u), among its own attributes.
+    pub(super) const SPLINE_SURFACE_POINTS: usize = 2;
+    /// `u_closed` of a `B_SPLINE_SURFACE`, among its own attributes.
+    pub(super) const SPLINE_U_CLOSED: usize = 4;
+    /// `v_closed` of a `B_SPLINE_SURFACE`, among its own attributes.
+    pub(super) const SPLINE_V_CLOSED: usize = 5;
+    /// The number of the own attributes of a `B_SPLINE_SURFACE` (two degrees, control points, form, two closed
+    /// flags, self-intersecting), after which a simple `B_SPLINE_SURFACE_WITH_KNOTS` lists its own.
+    pub(super) const SPLINE_SURFACE_ATTRIBUTES: usize = 7;
+    /// The multiplicities of the knots in u, among the own attributes of a `B_SPLINE_SURFACE_WITH_KNOTS`.
+    pub(super) const U_KNOT_MULTIPLICITIES: usize = 0;
+    /// The multiplicities of the knots in v, among the own attributes of a `B_SPLINE_SURFACE_WITH_KNOTS`.
+    pub(super) const V_KNOT_MULTIPLICITIES: usize = 1;
+    /// The values of the knots in u, among the own attributes of a `B_SPLINE_SURFACE_WITH_KNOTS`.
+    pub(super) const U_KNOT_VALUES: usize = 2;
+    /// The values of the knots in v, among the own attributes of a `B_SPLINE_SURFACE_WITH_KNOTS`.
+    pub(super) const V_KNOT_VALUES: usize = 3;
+    /// The weights of a `RATIONAL_B_SPLINE_CURVE` (a list) or a `RATIONAL_B_SPLINE_SURFACE` (a list of rows), its
+    /// only own attribute.
     pub(super) const WEIGHTS: usize = 0;
     /// The units of a `GLOBAL_UNIT_ASSIGNED_CONTEXT`, its only own attribute.
     pub(super) const UNITS: usize = 0;
@@ -627,6 +652,9 @@ impl Reader<'_> {
     /// A surface.
     fn surface(&self, number: u64) -> Result<Surface, StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
+        if instance.part("B_SPLINE_SURFACE_WITH_KNOTS").is_some() {
+            return self.spline_surface(number, instance);
+        }
         let Some(name) = instance.simple_name() else {
             return Err(StepError::Unsupported(number, instance.first_part().0.to_string()));
         };
@@ -720,78 +748,30 @@ impl Reader<'_> {
         })
     }
 
-    /// A B-spline curve with knots, rational if the instance has the rational part: the knots expanded by their
-    /// multiplicities, the control points in millimetres. A simple instance lists the attributes of `B_SPLINE_CURVE`
-    /// after its name and those of `B_SPLINE_CURVE_WITH_KNOTS` after them; a complex one has a part for each.
+    /// A B-spline curve with knots, rational if the instance has the rational part: the knots as [`spline_knots`] reads
+    /// them (a closed curve in the unclamped form of STEP periodic, its repeated control points dropped), the control
+    /// points in millimetres. A simple instance lists the attributes of `B_SPLINE_CURVE` after its name and those of
+    /// `B_SPLINE_CURVE_WITH_KNOTS` after them; a complex one has a part for each.
     ///
     /// # Errors
-    /// [`StepError::Malformed`] for missing attributes, and for multiplicities that are not positive integers of at
-    /// most degree + 1, or whose sum exceeds the number of knots of the control points (n + degree + 1), so that no
-    /// file makes the reader allocate more than its own size; [`StepError::Nurbs`] for knots and weights that break
-    /// the rules of the kernel.
+    /// [`StepError::Malformed`] for missing attributes and as [`spline_knots`]; [`StepError::Unsupported`] and
+    /// [`StepError::Nurbs`] as [`spline_knots`], and [`StepError::Nurbs`] for weights that break the rules of the kernel.
     fn spline(&self, number: u64, instance: &Instance) -> Result<Curve, StepError> {
-        let with_knots = instance
-            .part("B_SPLINE_CURVE_WITH_KNOTS")
-            .ok_or(StepError::Malformed(number, "B_SPLINE_CURVE_WITH_KNOTS"))?;
-        let (curve, knots) = match instance.simple_name() {
-            Some(_) => {
-                let own = position::SPLINE_NAME_ATTRIBUTES;
-                let knots = with_knots
-                    .get(own + position::SPLINE_ATTRIBUTES..)
-                    .ok_or(StepError::Malformed(number, "the attributes of a B-spline curve"))?;
-                (&with_knots[own..], knots)
-            }
-            None => (
-                instance
-                    .part("B_SPLINE_CURVE")
-                    .ok_or(StepError::Malformed(number, "B_SPLINE_CURVE"))?,
-                with_knots,
-            ),
-        };
-        let degree = match curve.get(position::SPLINE_DEGREE) {
-            Some(Parameter::Integer(d)) if *d > 0 => *d as usize,
-            _ => return Err(StepError::Malformed(number, "the degree of a B-spline curve")),
-        };
+        let (curve, knots) = spline_parts(
+            number,
+            instance,
+            "B_SPLINE_CURVE",
+            "B_SPLINE_CURVE_WITH_KNOTS",
+            position::SPLINE_ATTRIBUTES,
+        )?;
+        let degree = spline_degree(curve, position::SPLINE_DEGREE, number)?;
         let points = match curve.get(position::SPLINE_POINTS) {
-            Some(Parameter::List(list)) => list
-                .iter()
-                .map(|p| match p {
-                    Parameter::Reference(r) => self.point(*r),
-                    _ => Err(StepError::Malformed(number, "control points")),
-                })
-                .collect::<Result<Vec<Vec3>, StepError>>()?,
+            Some(Parameter::List(list)) => self.points(list, number)?,
             _ => return Err(StepError::Malformed(number, "control points")),
         };
-        let (Some(Parameter::List(multiplicities)), Some(Parameter::List(values))) = (
-            knots.get(position::KNOT_MULTIPLICITIES),
-            knots.get(position::KNOT_VALUES),
-        ) else {
-            return Err(StepError::Malformed(number, "knots with multiplicities"));
-        };
-        if multiplicities.len() != values.len() {
-            return Err(StepError::Malformed(number, "a multiplicity per knot"));
-        }
-        let most = points.len() + degree + 1;
-        let mut expanded = Vec::new();
-        for (m, k) in multiplicities.iter().zip(values) {
-            let (&Parameter::Integer(m), Some(k)) = (m, self::number(k)) else {
-                return Err(StepError::Malformed(number, "knots with multiplicities"));
-            };
-            let m = usize::try_from(m)
-                .ok()
-                .filter(|&m| (1..=degree + 1).contains(&m) && expanded.len() + m <= most)
-                .ok_or(StepError::Malformed(
-                    number,
-                    "multiplicities from 1 to degree + 1, at most n + degree + 1 knots in all",
-                ))?;
-            expanded.extend(std::iter::repeat_n(k, m));
-        }
         let weights = match instance.part("RATIONAL_B_SPLINE_CURVE") {
             Some(rational) => match rational.get(position::WEIGHTS) {
-                Some(Parameter::List(list)) => list
-                    .iter()
-                    .map(|w| self::number(w).ok_or(StepError::Malformed(number, "weights")))
-                    .collect::<Result<Vec<f64>, StepError>>()?,
+                Some(Parameter::List(list)) => reals(list, number, "weights")?,
                 _ => return Err(StepError::Malformed(number, "weights")),
             },
             None => Vec::new(),
@@ -802,57 +782,254 @@ impl Reader<'_> {
             number,
             "the closed flag of a B-spline curve",
         )?;
-        let clamped = expanded.len() > 2 * degree
-            && expanded[..=degree].iter().all(|&k| k == expanded[0])
-            && expanded[expanded.len() - degree - 1..]
-                .iter()
-                .all(|&k| k == expanded[expanded.len() - 1]);
-        let (knots, points, weights) = if closed && !clamped {
-            periodic(number, degree, &expanded, points, weights)?
-        } else {
-            (expanded, points, weights)
-        };
-        let knots = KnotVector::new(degree, knots, closed && !clamped).map_err(|e| StepError::Nurbs(number, e))?;
+        let (knots, first) = spline_knots(
+            number,
+            SplineAxis {
+                degree,
+                count: points.len(),
+                closed,
+                multiplicities: knots.get(position::KNOT_MULTIPLICITIES),
+                values: knots.get(position::KNOT_VALUES),
+            },
+            |i, k| {
+                points[i].dist(points[k]) <= LINEAR_RESOLUTION
+                    && (weights.is_empty() || same_weight(weights[i], weights[k]))
+            },
+        )?;
+        let weights = weights.get(first..).map_or_else(Vec::new, <[f64]>::to_vec);
+        let points = points[first..].to_vec();
         let curve = NurbsCurve::new(Arc::new(knots), points, weights).map_err(|e| StepError::Nurbs(number, e))?;
         Ok(Curve::Nurbs(Arc::new(curve)))
     }
+
+    /// A B-spline surface with knots, rational if the instance has the rational part, read per direction as
+    /// [`Reader::spline`] reads a curve: a closed direction in the unclamped form of STEP periodic, its repeated rows
+    /// (in u) or columns (in v) dropped. The control points in millimetres, row by row with u the outer list, as STEP
+    /// and the kernel both order them.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] for missing attributes, rows of different lengths, weights that do not match the
+    /// control points, and as [`spline_knots`]; [`StepError::Unsupported`] and [`StepError::Nurbs`] as [`spline_knots`],
+    /// and [`StepError::Nurbs`] for weights or a surface that break the rules of the kernel.
+    fn spline_surface(&self, number: u64, instance: &Instance) -> Result<Surface, StepError> {
+        let (surface, knots) = spline_parts(
+            number,
+            instance,
+            "B_SPLINE_SURFACE",
+            "B_SPLINE_SURFACE_WITH_KNOTS",
+            position::SPLINE_SURFACE_ATTRIBUTES,
+        )?;
+        let rows: Vec<Vec<Vec3>> = match surface.get(position::SPLINE_SURFACE_POINTS) {
+            Some(Parameter::List(rows)) => rows
+                .iter()
+                .map(|row| match row {
+                    Parameter::List(row) => self.points(row, number),
+                    _ => Err(StepError::Malformed(number, "rows of control points")),
+                })
+                .collect::<Result<_, _>>()?,
+            _ => return Err(StepError::Malformed(number, "rows of control points")),
+        };
+        let columns = rows.first().map_or(0, Vec::len);
+        if rows.iter().any(|row| row.len() != columns) {
+            return Err(StepError::Malformed(number, "rows of control points of equal length"));
+        }
+        let weights: Vec<Vec<f64>> = match instance.part("RATIONAL_B_SPLINE_SURFACE") {
+            Some(rational) => match rational.get(position::WEIGHTS) {
+                Some(Parameter::List(rows)) => rows
+                    .iter()
+                    .map(|row| match row {
+                        Parameter::List(row) => reals(row, number, "rows of weights"),
+                        _ => Err(StepError::Malformed(number, "rows of weights")),
+                    })
+                    .collect::<Result<_, _>>()?,
+                _ => return Err(StepError::Malformed(number, "rows of weights")),
+            },
+            None => Vec::new(),
+        };
+        if !weights.is_empty() && (weights.len() != rows.len() || weights.iter().any(|row| row.len() != columns)) {
+            return Err(StepError::Malformed(number, "a weight per control point"));
+        }
+        // The control points (i, j) and (k, l) and their weights agree.
+        let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
+            rows[i][j].dist(rows[k][l]) <= LINEAR_RESOLUTION
+                && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
+        };
+        let axis = |degree: usize, count: usize, closed: usize, own: [usize; 2]| -> Result<SplineAxis<'_>, StepError> {
+            Ok(SplineAxis {
+                degree: spline_degree(surface, degree, number)?,
+                count,
+                closed: flag(surface, closed, number, "the closed flags of a B-spline surface")?,
+                multiplicities: knots.get(own[0]),
+                values: knots.get(own[1]),
+            })
+        };
+        let u = axis(
+            position::SPLINE_U_DEGREE,
+            rows.len(),
+            position::SPLINE_U_CLOSED,
+            [position::U_KNOT_MULTIPLICITIES, position::U_KNOT_VALUES],
+        )?;
+        let v = axis(
+            position::SPLINE_V_DEGREE,
+            columns,
+            position::SPLINE_V_CLOSED,
+            [position::V_KNOT_MULTIPLICITIES, position::V_KNOT_VALUES],
+        )?;
+        let (u_knots, u_first) = spline_knots(number, u, |i, k| (0..columns).all(|j| agree((i, j), (k, j))))?;
+        let (v_knots, v_first) = spline_knots(number, v, |j, l| (0..rows.len()).all(|i| agree((i, j), (i, l))))?;
+        let kept = || (u_first..rows.len()).flat_map(|i| (v_first..columns).map(move |j| (i, j)));
+        let points = kept().map(|(i, j)| rows[i][j]).collect();
+        let weights = if weights.is_empty() {
+            Vec::new()
+        } else {
+            kept().map(|(i, j)| weights[i][j]).collect()
+        };
+        let surface = NurbsSurface::new(Arc::new(u_knots), Arc::new(v_knots), points, weights)
+            .map_err(|e| StepError::Nurbs(number, e))?;
+        Ok(Surface::Nurbs(Arc::new(surface)))
+    }
+
+    /// The `CARTESIAN_POINT`s of a list of references, in millimetres.
+    fn points(&self, list: &[Parameter], number: u64) -> Result<Vec<Vec3>, StepError> {
+        list.iter()
+            .map(|p| match p {
+                Parameter::Reference(r) => self.point(*r),
+                _ => Err(StepError::Malformed(number, "control points")),
+            })
+            .collect()
+    }
 }
 
-/// A closed B-spline curve in the unclamped form of STEP (n control points, n + p + 1 knots, the last p points
-/// repeating the first p) in the periodic form of the kernel: one period of knots, k_p to k_n, and the n − p distinct
-/// points. On the first interval of the period the kernel reads the points −p to 0 (modulo their number), STEP the
-/// points 0 to p, so the kernel's point i is the STEP point i + p. Checked: the repeated points and weights agree
-/// within the linear resolution (relative for weights), and the knots outside the period continue it.
-#[allow(clippy::type_complexity)]
-fn periodic(
+/// The attributes of a B-spline with knots, a curve or a surface: those of the general entity `general` (e.g.
+/// `B_SPLINE_CURVE`, from the degree on) and the own ones of `with_knots` (from the multiplicities on). A simple
+/// instance of `with_knots` lists the name, then the `attributes` of the general entity, then its own; a complex one
+/// has a part for each.
+///
+/// # Errors
+/// [`StepError::Malformed`] if a part is missing or a simple instance has too few attributes.
+fn spline_parts<'i>(
     number: u64,
+    instance: &'i Instance,
+    general: &'static str,
+    with_knots: &'static str,
+    attributes: usize,
+) -> Result<(&'i [Parameter], &'i [Parameter]), StepError> {
+    let own = instance
+        .part(with_knots)
+        .ok_or(StepError::Malformed(number, with_knots))?;
+    if instance.simple_name().is_none() {
+        let general = instance.part(general).ok_or(StepError::Malformed(number, general))?;
+        return Ok((general, own));
+    }
+    let first = position::SPLINE_NAME_ATTRIBUTES;
+    let knots = own
+        .get(first + attributes..)
+        .ok_or(StepError::Malformed(number, "the attributes of a B-spline"))?;
+    Ok((&own[first..], knots))
+}
+
+/// The degree at `index` among the attributes of a B-spline: a positive integer.
+fn spline_degree(parameters: &[Parameter], index: usize, number: u64) -> Result<usize, StepError> {
+    match parameters.get(index) {
+        Some(&Parameter::Integer(d)) if d > 0 => {
+            usize::try_from(d).map_err(|_| StepError::Malformed(number, "a degree"))
+        }
+        _ => Err(StepError::Malformed(number, "the degree of a B-spline")),
+    }
+}
+
+/// The reals of a list, e.g. weights.
+fn reals(list: &[Parameter], number: u64, name: &'static str) -> Result<Vec<f64>, StepError> {
+    list.iter()
+        .map(|w| self::number(w).ok_or(StepError::Malformed(number, name)))
+        .collect()
+}
+
+/// True if two weights agree within the linear resolution relative to the first: weights are ratios without unit.
+fn same_weight(a: f64, b: f64) -> bool {
+    (a - b).abs() <= LINEAR_RESOLUTION * a.abs()
+}
+
+/// One direction of a B-spline as a file states it: the degree, the number of control points (or rows of them)
+/// along it, whether STEP calls it closed, and the lists of the multiplicities and the values of its knots.
+#[derive(Clone, Copy)]
+struct SplineAxis<'f> {
     degree: usize,
-    knots: &[f64],
-    points: Vec<Vec3>,
-    weights: Vec<f64>,
-) -> Result<(Vec<f64>, Vec<Vec3>, Vec<f64>), StepError> {
-    let n = points.len();
-    if n <= degree || knots.len() != n + degree + 1 {
-        return Err(StepError::Malformed(number, "n + p + 1 knots for n control points"));
-    }
-    let distinct = n - degree;
-    let period = knots[n] - knots[degree];
-    let repeats_points = (0..degree).all(|i| points[i].dist(points[i + distinct]) <= LINEAR_RESOLUTION);
-    let repeats_weights = weights.is_empty()
-        || (0..degree).all(|i| (weights[i] - weights[i + distinct]).abs() <= LINEAR_RESOLUTION * weights[i].abs());
-    let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
-    if !(repeats_points && repeats_weights && continues) {
-        return Err(StepError::Unsupported(
-            number,
-            "a closed B-spline curve that is not periodic".to_string(),
-        ));
-    }
-    let weights = if weights.is_empty() {
-        weights
-    } else {
-        weights[degree..].to_vec()
+    count: usize,
+    closed: bool,
+    multiplicities: Option<&'f Parameter>,
+    values: Option<&'f Parameter>,
+}
+
+/// The knots of one direction of a B-spline in the form of the kernel, and the index of the first control point (or
+/// row) the kernel keeps. The knots are expanded by their multiplicities. A direction that STEP calls closed and that
+/// is not clamped (both end knots of multiplicity degree + 1) is in the unclamped form of STEP: n control points and
+/// n + p + 1 knots, the last p points repeating the first p. It becomes periodic: one period of the knots, k_p to k_n,
+/// and the n − p distinct points from index p on. On the first interval of the period the kernel reads the points −p
+/// to 0 (modulo their number), STEP the points 0 to p, so the kernel's point i is the STEP point i + p. Checked:
+/// `repeats(i, i + n − p)` (the item i of the direction agrees with the item i + n − p) for the first p items, and the
+/// knots outside the period continue it. A clamped direction stays open even where STEP calls it closed: its ends meet
+/// at a clamped knot.
+///
+/// # Errors
+/// [`StepError::Malformed`] for missing lists, a multiplicity without its knot, multiplicities that are not positive
+/// integers of at most degree + 1 or whose sum exceeds the number of knots of the control points (n + degree + 1), so
+/// that no file makes the reader allocate more than its own size, and for a closed direction without n + p + 1 knots
+/// for n > p items; [`StepError::Unsupported`] for a closed direction whose items or knots do not repeat;
+/// [`StepError::Nurbs`] for knots that break the rules of the kernel.
+fn spline_knots(
+    number: u64,
+    axis: SplineAxis<'_>,
+    repeats: impl Fn(usize, usize) -> bool,
+) -> Result<(KnotVector, usize), StepError> {
+    let SplineAxis { degree, count: n, .. } = axis;
+    let (Some(Parameter::List(multiplicities)), Some(Parameter::List(values))) = (axis.multiplicities, axis.values)
+    else {
+        return Err(StepError::Malformed(number, "knots with multiplicities"));
     };
-    Ok((knots[degree..=n].to_vec(), points[degree..].to_vec(), weights))
+    if multiplicities.len() != values.len() {
+        return Err(StepError::Malformed(number, "a multiplicity per knot"));
+    }
+    let most = n + degree + 1;
+    let mut knots = Vec::new();
+    for (m, k) in multiplicities.iter().zip(values) {
+        let (&Parameter::Integer(m), Some(k)) = (m, self::number(k)) else {
+            return Err(StepError::Malformed(number, "knots with multiplicities"));
+        };
+        let m = usize::try_from(m)
+            .ok()
+            .filter(|&m| (1..=degree + 1).contains(&m) && knots.len() + m <= most)
+            .ok_or(StepError::Malformed(
+                number,
+                "multiplicities from 1 to degree + 1, at most n + degree + 1 knots in all",
+            ))?;
+        knots.extend(std::iter::repeat_n(k, m));
+    }
+    let clamped = knots.len() > 2 * degree
+        && knots[..=degree].iter().all(|&k| k == knots[0])
+        && knots[knots.len() - degree - 1..]
+            .iter()
+            .all(|&k| k == knots[knots.len() - 1]);
+    let periodic = axis.closed && !clamped;
+    let (knots, first) = if periodic {
+        if n <= degree || knots.len() != most {
+            return Err(StepError::Malformed(number, "n + p + 1 knots for n control points"));
+        }
+        let distinct = n - degree;
+        let period = knots[n] - knots[degree];
+        let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
+        if !((0..degree).all(|i| repeats(i, i + distinct)) && continues) {
+            return Err(StepError::Unsupported(
+                number,
+                "a closed B-spline that is not periodic".to_string(),
+            ));
+        }
+        (knots[degree..=n].to_vec(), degree)
+    } else {
+        (knots, 0)
+    };
+    let knots = KnotVector::new(degree, knots, periodic).map_err(|e| StepError::Nurbs(number, e))?;
+    Ok((knots, first))
 }
 
 /// The three numbers in the list of the coordinates of a point or the ratios of a direction.
@@ -873,7 +1050,7 @@ mod tests {
     use std::fmt::Write;
 
     use pm_analysis::prelude::*;
-    use pm_geometry::CurveEval;
+    use pm_geometry::{CurveEval, SurfaceEval};
     use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Token};
     use pm_numerics::Transform;
 
@@ -1118,13 +1295,99 @@ mod tests {
     }
 
     #[test]
-    fn a_spline_surface_is_unsupported() {
-        let data =
-            box_instances(Vec3::new(1.0, 1.0, 1.0), false).replacen("PLANE('',", "B_SPLINE_SURFACE_WITH_KNOTS('',", 1);
-        assert!(matches!(
-            read(&file(&data)).err(),
-            Some(StepError::Unsupported(_, name)) if name == "B_SPLINE_SURFACE_WITH_KNOTS"
-        ));
+    fn a_box_with_its_top_on_a_spline_surface_reads_as_the_box() {
+        // The top of the unit box (the second plane of the file) as the bilinear B-spline surface of the same square:
+        // u along x, v along y, its normal +z out of the box.
+        let corners = "#9001=CARTESIAN_POINT('',(0.,0.,1.));\n#9002=CARTESIAN_POINT('',(0.,1.,1.));\n\
+                       #9003=CARTESIAN_POINT('',(1.,0.,1.));\n#9004=CARTESIAN_POINT('',(1.,1.,1.));\n";
+        let spline = "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#9001,#9002),(#9003,#9004)),.UNSPECIFIED.,.F.,.F.,.F.,\
+                      (2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);";
+        let data = box_instances(Vec3::new(1.0, 1.0, 1.0), false);
+        let top = data
+            .lines()
+            .filter(|l| l.contains("=PLANE("))
+            .nth(1)
+            .expect("a box has six planes");
+        let (number, _) = top.split_once('=').expect("an instance");
+        let data = data.replace(top, &format!("{number}={spline}")) + corners;
+        let (world, bodies) = read(&file(&data)).expect("reads");
+        assert_eq!(world.deep_check(None), vec![]);
+        assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
+        let nurbs = world
+            .body(bodies[0])
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Nurbs(_)));
+        assert_eq!(nurbs.count(), 1);
+    }
+
+    /// The control points of a ring of four points around the z axis, the first three repeated (the unclamped form of
+    /// a closed cubic), at z = 0 and z = 1, as rows of the list of a B-spline surface; the points from #10 on.
+    fn ring_surface(data: &mut String) -> String {
+        let ring = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        let mut rows = Vec::new();
+        for (i, &(x, y)) in ring.iter().chain(&ring[..3]).enumerate() {
+            let (low, high) = (10 + 2 * i, 11 + 2 * i);
+            let _ = writeln!(data, "#{low}=CARTESIAN_POINT('',({x:?},{y:?},0.));");
+            let _ = writeln!(data, "#{high}=CARTESIAN_POINT('',({x:?},{y:?},1.));");
+            rows.push(format!("(#{low},#{high})"));
+        }
+        rows.join(",")
+    }
+
+    #[test]
+    fn a_closed_spline_surface_becomes_periodic_in_its_closed_direction() {
+        let mut data = String::new();
+        let rows = ring_surface(&mut data);
+        let _ = writeln!(
+            data,
+            "#5=B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({rows}),.SURF_OF_LINEAR_EXTRUSION.,.T.,.F.,.F.,\
+             (1,1,1,1,1,1,1,1,1,1,1),(2,2),(0.,1.,2.,3.,4.,5.,6.,7.,8.,9.,10.),(0.,1.),.UNSPECIFIED.);"
+        );
+        let file = geometry(&data);
+        let surface = reader(&file).surface(5).expect("reads");
+        assert_eq!(surface.periods(), (Some(4.0), None));
+        // As for the closed curve: at u = 3 STEP blends the points 0 to 2 with 1/6, 4/6, 1/6, here at the height v.
+        let at =
+            |v: f64| (Vec3::new(1.0, 0.0, v) + Vec3::new(0.0, 1.0, v) * 4.0 + Vec3::new(-1.0, 0.0, v)) * (1.0 / 6.0);
+        for v in [0.0, 0.4, 1.0] {
+            assert!(surface.eval(3.0, v).dist(at(v)) < 1e-12, "at v = {v}");
+            assert!(surface.eval(7.0, v).dist(at(v)) < 1e-12, "a period later at v = {v}");
+        }
+        // A row that does not repeat its first is no periodic surface: the third row moved at z = 1.
+        let broken = data.replace(
+            "#15=CARTESIAN_POINT('',(-1.0,0.0,1.));",
+            "#15=CARTESIAN_POINT('',(-1.0,0.5,1.));",
+        );
+        assert_ne!(broken, data);
+        let file = geometry(&broken);
+        assert!(matches!(reader(&file).surface(5), Err(StepError::Unsupported(5, _))));
+    }
+
+    #[test]
+    fn a_rational_spline_surface_in_a_complex_instance_has_its_weights() {
+        // The bilinear square from (0, 0) to (2, 2) with the weight 3 at (2, 0): at u = 1/2, v = 0 the point is
+        // (1 · 0 + 3 · 2) / (1 + 3) = 1.5 along x.
+        let data = "#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(0.,2.,0.));\n\
+                    #3=CARTESIAN_POINT('',(2.,0.,0.));\n#4=CARTESIAN_POINT('',(2.,2.,0.));\n\
+                    #5=( BOUNDED_SURFACE() B_SPLINE_SURFACE(1,1,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.) \
+                    B_SPLINE_SURFACE_WITH_KNOTS((2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) \
+                    GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(((1.,1.),(3.,1.))) \
+                    REPRESENTATION_ITEM('') SURFACE() );\n";
+        let file = geometry(data);
+        let surface = reader(&file).surface(5).expect("reads");
+        assert!(surface.eval(0.5, 0.0).dist(Vec3::new(1.5, 0.0, 0.0)) < 1e-12);
+        assert!(surface.eval(1.0, 1.0).dist(Vec3::new(2.0, 2.0, 0.0)) < 1e-12);
+        // A weight per control point, and rows of equal length.
+        let few = data.replace("((1.,1.),(3.,1.))", "((1.,1.),(3.))");
+        assert_eq!(
+            reader(&geometry(&few)).surface(5).err(),
+            Some(StepError::Malformed(5, "a weight per control point"))
+        );
+        let ragged = data.replace("((#1,#2),(#3,#4))", "((#1,#2),(#3))");
+        assert_eq!(
+            reader(&geometry(&ragged)).surface(5).err(),
+            Some(StepError::Malformed(5, "rows of control points of equal length"))
+        );
     }
 
     /// The reader of an instance file with the given extra instances, for the geometry alone.
@@ -1279,7 +1542,7 @@ mod tests {
             geometry("#1=CARTESIAN_POINT('',(0.,0.,0.));\n#5=B_SPLINE_CURVE_WITH_KNOTS('',1,(#1,#1),.UNSPECIFIED.);\n");
         assert_eq!(
             reader(&short).curve(5).err(),
-            Some(StepError::Malformed(5, "the attributes of a B-spline curve"))
+            Some(StepError::Malformed(5, "the attributes of a B-spline"))
         );
         let bad = "multiplicities from 1 to degree + 1, at most n + degree + 1 knots in all";
         for multiplicities in ["-1,2", "0,2", "3,2", "2,2000000000000"] {

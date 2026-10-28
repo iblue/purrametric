@@ -215,6 +215,14 @@ impl NurbsSurface {
         !self.weights.is_empty()
     }
 
+    /// The range of the knots in u and in v: the part of the surface its control points define, without the
+    /// extension; one period in a periodic direction. Finite, e.g. for searching the whole surface as a file defines
+    /// it.
+    pub fn knot_range(&self) -> Box2 {
+        let ((u0, u1), (v0, v1)) = (self.u_knots.range(), self.v_knots.range());
+        Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+    }
+
     /// Per side in the order of [`SurfaceSide`]: the row of control points there is one point.
     pub fn poles(&self) -> [bool; 4] {
         self.poles

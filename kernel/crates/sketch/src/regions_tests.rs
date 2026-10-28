@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 
 use pm_naming::{Name, RegionSide};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, asin, cos, sin};
 
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
@@ -455,4 +455,85 @@ fn the_intersections_of_two_entities_come_along_the_first() {
     assert_eq!(at_end.len(), 1);
     assert!(at_end[0].position.dist(Vec3::new(0.0, -2.0, 0.0)) < 1e-9);
     assert!(s.entity_intersections(apart, k).expect("intersects").is_empty());
+}
+
+#[test]
+fn a_short_line_tangent_to_two_touching_arcs_lies_on_both() {
+    // From a library part: a concave fillet and a convex one meet where their circles touch (4.8·10⁻⁶ apart), joined
+    // by a line of 0.003 tangent to both at its ends. The line bends away from each arc by less than the linear
+    // resolution, so it lies on both and passes the node where the arcs touch. Closed by two lines, the S of the arcs
+    // bounds one region of area 0.5 with the square; no cycle runs along both sides of the line.
+    let mut s = empty();
+    let line_start = point(&mut s, 5.592485011152226, -1.0015481268733701);
+    let line_end = point(&mut s, 5.592494597985443, -0.9984518731266296);
+    line(&mut s, line_start, line_end);
+    let top = point(&mut s, 5.092487407854785, -0.5);
+    let centre = point(&mut s, 5.092487407854787, -1.0);
+    let mid = point(&mut s, 5.44658772092771, -0.6469943792491999);
+    arc(&mut s, centre, line_start, mid, top);
+    let second_start = point(&mut s, 5.592494597985443, -0.9984518731266299);
+    let bottom = point(&mut s, 6.092492201282883, -1.5);
+    let centre = point(&mut s, 6.092492201282883, -1.0);
+    let mid = point(&mut s, 5.738391888209959, -1.3530056207507999);
+    arc(&mut s, centre, second_start, mid, bottom);
+    let corner = point(&mut s, 6.092492201282883, -0.5);
+    line(&mut s, bottom, corner);
+    line(&mut s, corner, top);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    let area: f64 = regions[0].loops.iter().map(|l| l.signed_area()).sum();
+    assert!((area - 0.5).abs() < 1e-4, "area {area}");
+    let profiles = s.profiles(&[regions[0].name.clone()]).expect("profiles");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].loops.len(), 1);
+    assert!((profiles[0].loops[0].signed_area() - 0.5).abs() < 1e-4);
+}
+
+#[test]
+fn an_arc_and_its_chord_are_one_edge_below_the_resolution_apart() {
+    // An arc of radius 0.5 and the line between its ends bend apart by the sagitta c²/8r for a chord c. At c = 0.005
+    // (6.25·10⁻⁶) they lie on each other: one edge, which as a bridge goes, and no region. At c = 0.01 (2.5·10⁻⁵)
+    // they bound a lens.
+    for (chord, lens) in [(0.005, false), (0.01, true)] {
+        let mut s = empty();
+        let half = asin(chord / 2.0 / 0.5);
+        let start = point(&mut s, 0.5 * cos(-half), 0.5 * sin(-half));
+        let end = point(&mut s, 0.5 * cos(half), 0.5 * sin(half));
+        let centre = point(&mut s, 0.0, 0.0);
+        let mid = point(&mut s, 0.5, 0.0);
+        arc(&mut s, centre, start, mid, end);
+        line(&mut s, end, start);
+        let regions = s.regions().expect("regions");
+        assert_eq!(regions.len(), usize::from(lens), "chord {chord}");
+    }
+}
+
+#[test]
+fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
+    // The rectangle 10 × 5 and the line from (2, 0) to (5, 0) on its bottom side, which names the edges.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    edits.extend(line_edits(12, 2.0, 0.0, 5.0, 0.0));
+    let (s, c) = build(&edits);
+    let (bottom, on) = (&c[4][0], &c[14][0]);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    let region = &regions[0];
+    let along: Vec<(f64, Vec<Name>)> = region.loops[0]
+        .segments
+        .iter()
+        .filter(|seg| seg.entity == *bottom)
+        .map(|seg| (seg.t1 - seg.t0, region.entities_on(seg, &s)))
+        .collect();
+    assert_eq!(along.len(), 3, "the bottom side in three pieces");
+    for (length, entities) in along {
+        if (length - 3.0).abs() < 1e-9 {
+            assert_eq!(entities, vec![bottom.clone(), on.clone()]);
+        } else {
+            assert_eq!(entities, vec![bottom.clone()]);
+        }
+    }
+    // The other sides carry no other entity.
+    for seg in region.loops[0].segments.iter().filter(|seg| seg.entity != *bottom) {
+        assert_eq!(region.entities_on(seg, &s), vec![seg.entity.clone()]);
+    }
 }

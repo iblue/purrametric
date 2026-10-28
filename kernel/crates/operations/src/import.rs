@@ -2,15 +2,17 @@
 //! edges on curves, faces on surfaces with loops of oriented edges), built into bodies of a world. Independent of the
 //! format: a reader (e.g. of STEP) produces the description, this operation adds what the kernel needs and a file does
 //! not carry: the range of every edge on its curve, the curve of every lane in the parameter plane of its face, and
-//! the tolerances the geometry of the file actually needs.
+//! the tolerances the geometry of the file actually needs. Where the curve of an edge between two faces lies beside
+//! them by more than the largest local tolerance (an exporter's approximation of their intersection), the edge gets
+//! the intersection of their surfaces instead (see [`edge_geometry`]).
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, PCurve, Surface, representative_from};
+use pm_geometric_algorithms::{BranchEnds, DistanceCheck, Hints, IntersectionError, SearchRegion};
+use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative_from};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, same_parameter};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, same_parameter};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
@@ -89,7 +91,8 @@ pub enum ImportError {
     EmptyEdge(usize),
     /// The curve of an edge has a type a file does not give (an intersection curve or a curve on a surface).
     UnsupportedCurve(usize),
-    /// The surface of a face is not analytic: the curves of its lanes in the parameter plane cannot be fitted yet.
+    /// The surface of a face is a surface of extrusion: the curves of its lanes in the parameter plane cannot be
+    /// fitted yet.
     UnsupportedSurface(usize),
     /// A face runs through the same edge twice (a seam), which the topology does not have.
     Seam(usize),
@@ -109,6 +112,43 @@ pub enum ImportError {
     },
 }
 
+/// The largest distance of the curve of an edge in a file from the intersection of the surfaces of its two faces at
+/// which the import still reads the curve as an approximation of that intersection and replaces it by the
+/// intersection (see [`intersected`]): the minimum size of features at the largest local tolerance,
+/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm. A curve farther from where its faces meet would describe a shape
+/// of its own at the largest tolerance, not a rounding of the exporter; exporters such as that of Onshape approximate
+/// intersection curves by B-splines to a few 10⁻³ mm (up to 7.1 · 10⁻³ mm in the 28 parts of a run of 10,000 of the
+/// library whose files failed for it). Depends on `MAX_LOCAL_TOL` and `MIN_FEATURE_FACTOR`.
+const MAX_CURVE_APPROXIMATION: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+
+/// The geometry of an edge as the import builds it: its curve and range, and the curve of each of its lanes in the
+/// parameter plane of its face.
+///
+/// Invariant: t0 < t1; one curve per face that runs through the edge, on the surface of that face with the parameter
+/// of `curve`. Established by [`edge_geometry`].
+struct EdgeGeometry {
+    curve: Curve,
+    t0: f64,
+    t1: f64,
+    /// The curve runs from the vertex at the end of the edge in the description to the one at its start: the edge
+    /// swaps them, and every lane runs through it against the direction the description gives.
+    reversed: bool,
+    /// Per face that runs through the edge (its index, counted as [`ImportCell::Face`]): the curve of its lane.
+    pcurves: Vec<(usize, PCurve)>,
+}
+
+impl EdgeGeometry {
+    /// The curve of the lane of the face with this index.
+    fn pcurve(&self, face: usize) -> &PCurve {
+        &self
+            .pcurves
+            .iter()
+            .find(|(f, _)| *f == face)
+            .expect("the geometry of an edge has a curve for every face that runs through it")
+            .1
+    }
+}
+
 /// See [`crate::OperationsWorld::import_solids`].
 pub(crate) fn import_solids(
     world: &mut World,
@@ -116,8 +156,19 @@ pub(crate) fn import_solids(
     mut name: impl FnMut(ImportCell) -> Option<Name>,
 ) -> Result<Vec<BodyId>, ImportError> {
     Trace::span(Span::Import, Module::Operations, || {
-        let ranges = edge_ranges(spec)?;
         check_faces(spec)?;
+        let faces: Vec<&BoundaryFace> = spec.solids.iter().flat_map(|s| &s.shells).flatten().collect();
+        let mut lanes: Vec<Vec<(usize, &Surface)>> = vec![Vec::new(); spec.edges.len()];
+        for (f, face) in faces.iter().enumerate() {
+            for &(e, _) in face.loops.iter().flatten() {
+                lanes[e].push((f, &face.surface));
+            }
+        }
+        let geometry: Vec<EdgeGeometry> = lanes
+            .iter()
+            .enumerate()
+            .map(|(i, lanes)| edge_geometry(spec, i, lanes))
+            .collect::<Result<_, _>>()?;
         let vertices: Vec<VertexId> = spec
             .vertices
             .iter()
@@ -127,15 +178,16 @@ pub(crate) fn import_solids(
         let edges: Vec<EdgeId> = spec
             .edges
             .iter()
-            .zip(&ranges)
+            .zip(&geometry)
             .enumerate()
-            .map(|(i, (e, &(t0, t1)))| {
+            .map(|(i, (e, g))| {
+                let (start, end) = if g.reversed { (e.end, e.start) } else { (e.start, e.end) };
                 world.add_edge(
-                    e.curve.clone(),
-                    t0,
-                    t1,
-                    Some(vertices[e.start]),
-                    Some(vertices[e.end]),
+                    g.curve.clone(),
+                    g.t0,
+                    g.t1,
+                    Some(vertices[start]),
+                    Some(vertices[end]),
                     None,
                     name(ImportCell::Edge(i)),
                 )
@@ -149,27 +201,27 @@ pub(crate) fn import_solids(
             for (s, faces) in solid.shells.iter().enumerate() {
                 let shell = world.add_shell(body);
                 for face in faces {
-                    let mut loops = Vec::with_capacity(face.loops.len());
-                    for lanes in &face.loops {
-                        let mut pieces = Vec::with_capacity(lanes.len());
-                        for &(e, direction) in lanes {
-                            let (t0, t1) = ranges[e];
-                            let pcurve =
-                                lane_curve(spec, e, t0, t1, &face.surface).map_err(|error| ImportError::Fit {
-                                    face: face_index,
-                                    error,
-                                })?;
-                            let lane = LaneSpec {
-                                edge: edges[e],
-                                direction,
-                                pcurve,
-                            };
-                            pieces.push((lane, t0, t1));
-                        }
-                        loops.push(LoopSpec {
-                            lanes: aligned(&face.surface, pieces, None),
-                        });
-                    }
+                    let loops = face
+                        .loops
+                        .iter()
+                        .map(|lanes| {
+                            let pieces = lanes
+                                .iter()
+                                .map(|&(e, direction)| {
+                                    let g = &geometry[e];
+                                    let lane = LaneSpec {
+                                        edge: edges[e],
+                                        direction: if g.reversed { direction.reversed() } else { direction },
+                                        pcurve: g.pcurve(face_index).clone(),
+                                    };
+                                    (lane, g.t0, g.t1)
+                                })
+                                .collect();
+                            LoopSpec {
+                                lanes: aligned(&face.surface, pieces, None),
+                            }
+                        })
+                        .collect();
                     let cell = ImportCell::Face(face_index);
                     let face_name = name(cell).unwrap_or_else(|| unnamed(cell));
                     world.add_face(shell, face.surface.clone(), face.facing, face_name, None, loops);
@@ -208,41 +260,186 @@ fn check_tolerance(deviation: f64, cell: ImportCell) -> Result<(), ImportError> 
     Ok(())
 }
 
-/// The range [t0, t1] of every edge on its curve: the parameters of its vertices, projected onto the curve. On a
-/// periodic curve the end is the first parameter of the end vertex after the start, one whole period for a closed
-/// edge. An edge whose two vertices project to the same parameter within the parameter resolution (on a periodic
-/// curve modulo the period), or whose end lies before its start, has no length: [`ImportError::EmptyEdge`].
-fn edge_ranges(spec: &BoundarySpec) -> Result<Vec<(f64, f64)>, ImportError> {
-    spec.edges
+/// The geometry of edge `i`, through which the faces `lanes` run (their index and surface): as the file gives it
+/// ([`given`]) where its curve lies on every face within the largest local tolerance; otherwise, where the edge joins
+/// two faces, the intersection of their surfaces that the curve approximates ([`intersected`]).
+///
+/// Decision: a curve beside its faces is replaced by their intersection, not kept with a larger tolerance and not
+/// defined anew as a curve on one of the two surfaces. Exporters write an intersection curve (e.g. of two cylinders,
+/// or of a plane and a B-spline surface that approximates an elliptic cylinder) as a B-spline or a conic that lies up
+/// to a few 10⁻³ mm beside the surfaces, above the largest local tolerance, while their vertices lie on all their
+/// surfaces: the solid the file describes is the one its surfaces bound, and its edges are where they meet. The
+/// intersection lies on both surfaces within its fit, so the edge needs no tolerance beyond it. Rejected: a tolerance
+/// above `MAX_LOCAL_TOL` for imported edges, against the upper bound of the tolerance model; the curve on one of the
+/// two surfaces (the foot of the curve of the file on it), which the geometry foresees for a curve that lies on one
+/// side only: it removes the distance from one surface, but the curves of two cylinders in the library lie beside
+/// both, and their feet on either still lay 1.2 · 10⁻³ to 5.9 · 10⁻³ mm from the other.
+///
+/// # Errors
+/// As for [`given`] where the intersection does not replace the curve: [`ImportError::OutOfTolerance`] with the
+/// deviation of the curve from its faces.
+fn edge_geometry(spec: &BoundarySpec, i: usize, lanes: &[(usize, &Surface)]) -> Result<EdgeGeometry, ImportError> {
+    let (range, offset) = edge_range(spec, i)?;
+    let failure = match given(spec, i, lanes, range, offset) {
+        Ok((geometry, deviation)) if deviation <= MAX_LOCAL_TOL => return Ok(geometry),
+        Ok((_, deviation)) => ImportError::OutOfTolerance {
+            cell: ImportCell::Edge(i),
+            deviation,
+        },
+        Err(error) => error,
+    };
+    intersected(spec, i, lanes, range).ok_or(failure)
+}
+
+/// The geometry of edge `i` as the file gives it: its curve over the range of its vertices, the curve of every lane
+/// exact where the curve lies in the plane of the face, otherwise fitted, with the largest deviation of the curve from
+/// the lanes ([`GeometricAlgorithmsCurve::deviation_on_surface`], as the full check measures it). `offset` is the
+/// largest distance of the vertices from the curve.
+///
+/// # Errors
+/// [`ImportError::VertexOffCurve`] if `offset` exceeds the largest local tolerance; [`ImportError::Fit`] if the
+/// curve of a lane cannot be fitted.
+fn given(
+    spec: &BoundarySpec,
+    i: usize,
+    lanes: &[(usize, &Surface)],
+    (t0, t1): (f64, f64),
+    offset: f64,
+) -> Result<(EdgeGeometry, f64), ImportError> {
+    if offset > MAX_LOCAL_TOL {
+        return Err(ImportError::VertexOffCurve {
+            edge: i,
+            distance: offset,
+        });
+    }
+    let curve = &spec.edges[i].curve;
+    let mut pcurves = Vec::with_capacity(lanes.len());
+    let mut deviation: f64 = 0.0;
+    for &(face, surface) in lanes {
+        let pcurve = lane_curve(spec, i, t0, t1, surface).map_err(|error| ImportError::Fit { face, error })?;
+        deviation = deviation.max(curve.deviation_on_surface(surface, &pcurve, t0, t1));
+        pcurves.push((face, pcurve));
+    }
+    let geometry = EdgeGeometry {
+        curve: curve.clone(),
+        t0,
+        t1,
+        reversed: false,
+        pcurves,
+    };
+    Ok((geometry, deviation))
+}
+
+/// The geometry of edge `i` as the intersection of the surfaces of the two faces that run through it, which its curve
+/// over `range` approximates: the branch between its vertices, the intersection split at them, that lies nearest to
+/// the curve, with its curves on both surfaces. Searched near the curve (its box grown by
+/// [`MAX_CURVE_APPROXIMATION`]) with the vertices' distance from the surfaces as the tolerance. Empty where it cannot
+/// replace the curve: an edge not between two faces, vertices farther than the largest local tolerance from a
+/// surface, no branch between them, or one farther than [`MAX_CURVE_APPROXIMATION`] from the curve.
+///
+/// # Cost
+/// The tables of the curve on both surfaces, the intersection in the region (traced where it has no closed form) and
+/// the largest distance of the curve from the branch.
+fn intersected(
+    spec: &BoundarySpec,
+    i: usize,
+    lanes: &[(usize, &Surface)],
+    (t0, t1): (f64, f64),
+) -> Option<EdgeGeometry> {
+    let &[(face_a, a), (face_b, b)] = lanes else {
+        return None;
+    };
+    let edge = &spec.edges[i];
+    let closed = edge.start == edge.end;
+    let through: Vec<Vec3> = if closed {
+        vec![spec.vertices[edge.start]]
+    } else {
+        vec![spec.vertices[edge.start], spec.vertices[edge.end]]
+    };
+    let space = edge
+        .curve
+        .bounding_box(t0, t1)
+        .union(&Box3::from_points(through.iter().copied()))
+        .expanded(MAX_CURVE_APPROXIMATION);
+    let range = |s: &Surface| -> Option<Box2> {
+        let uv = edge.curve.uv_box_on(s, t0, t1, MAX_CURVE_APPROXIMATION).ok()?;
+        Some(s.principal_region(uv))
+    };
+    let region = SearchRegion {
+        uv_a: range(a)?,
+        uv_b: range(b)?,
+        space,
+    };
+    let reach = through
         .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let (lo, hi) = natural_range(&e.curve).ok_or(ImportError::UnsupportedCurve(i))?;
-            let parameter = |v: usize| -> Result<f64, ImportError> {
-                let (t, distance) = e.curve.project(spec.vertices[v], lo, hi);
-                if distance > MAX_LOCAL_TOL {
-                    return Err(ImportError::VertexOffCurve { edge: i, distance });
-                }
-                Ok(t)
-            };
-            let t0 = parameter(e.start)?;
-            let t1 = match e.curve.period() {
-                Some(period) if e.start == e.end => t0 + period,
-                Some(period) => {
-                    let t1 = representative_from(parameter(e.end)?, t0, period);
-                    if same_parameter(t1, t0 + period) {
-                        return Err(ImportError::EmptyEdge(i));
-                    }
-                    t1
-                }
-                None => parameter(e.end)?,
-            };
-            if t1 <= t0 || same_parameter(t1, t0) {
+        .flat_map(|&p| [a.project(p, region.uv_a).1, b.project(p, region.uv_b).1])
+        .fold(0.0, f64::max);
+    if reach > MAX_LOCAL_TOL {
+        return None;
+    }
+    let hints = Hints {
+        through,
+        known: Vec::new(),
+    };
+    let x = a.intersect(b, &region, &hints, reach + LINEAR_RESOLUTION).ok()?;
+    let hint = |p: usize| x.points[p].hint;
+    // Per branch between the vertices: whether it runs from the end to the start, and the distance of its middle
+    // from the curve.
+    let candidates = x.branches.iter().filter_map(|branch| {
+        let BranchEnds::Open(s, e) = branch.ends else {
+            return None;
+        };
+        let reversed = match (hint(s), hint(e)) {
+            (Some(0), Some(0)) if closed => branch.curve.derivative(branch.t0).dot(edge.curve.derivative(t0)) < 0.0,
+            (Some(0), Some(1)) if !closed => false,
+            (Some(1), Some(0)) if !closed => true,
+            _ => return None,
+        };
+        let middle = branch.curve.eval((branch.t0 + branch.t1) / 2.0);
+        Some((branch, reversed, edge.curve.project(middle, t0, t1).1))
+    });
+    let (branch, reversed, _) = candidates.min_by(|x, y| x.2.total_cmp(&y.2))?;
+    if !matches!(
+        edge.curve
+            .max_distance_to_curve(&branch.curve, t0, t1, MAX_CURVE_APPROXIMATION),
+        DistanceCheck::Within(_)
+    ) {
+        return None;
+    }
+    Some(EdgeGeometry {
+        curve: branch.curve.clone(),
+        t0: branch.t0,
+        t1: branch.t1,
+        reversed,
+        pcurves: vec![(face_a, branch.pcurve_a.clone()), (face_b, branch.pcurve_b.clone())],
+    })
+}
+
+/// The range [t0, t1] of edge `i` on its curve: the parameters of its vertices, projected onto the curve, and the
+/// larger distance of the two from it. On a periodic curve the end is the first parameter of the end vertex after
+/// the start, one whole period for a closed edge. An edge whose two vertices project to the same parameter within the
+/// parameter resolution (on a periodic curve modulo the period), or whose end lies before its start, has no length:
+/// [`ImportError::EmptyEdge`].
+fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), ImportError> {
+    let e = &spec.edges[i];
+    let (lo, hi) = natural_range(&e.curve).ok_or(ImportError::UnsupportedCurve(i))?;
+    let (t0, start) = e.curve.project(spec.vertices[e.start], lo, hi);
+    let (t1, end) = match e.curve.period() {
+        Some(period) if e.start == e.end => (t0 + period, start),
+        Some(period) => {
+            let (t, distance) = e.curve.project(spec.vertices[e.end], lo, hi);
+            let t1 = representative_from(t, t0, period);
+            if same_parameter(t1, t0 + period) {
                 return Err(ImportError::EmptyEdge(i));
             }
-            Ok((t0, t1))
-        })
-        .collect()
+            (t1, distance)
+        }
+        None => e.curve.project(spec.vertices[e.end], lo, hi),
+    };
+    if t1 <= t0 || same_parameter(t1, t0) {
+        return Err(ImportError::EmptyEdge(i));
+    }
+    Ok(((t0, t1), start.max(end)))
 }
 
 /// The range in which the parameters of the vertices of an edge on `curve` are sought: one period of a periodic
@@ -261,7 +458,7 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
 fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
     let faces = spec.solids.iter().flat_map(|s| &s.shells).flatten();
     for (i, face) in faces.enumerate() {
-        if matches!(face.surface, Surface::Nurbs(_) | Surface::Extrusion(_)) {
+        if matches!(face.surface, Surface::Extrusion(_)) {
             return Err(ImportError::UnsupportedSurface(i));
         }
         let mut edges: Vec<usize> = face.loops.iter().flatten().map(|&(e, _)| e).collect();
@@ -586,6 +783,66 @@ mod tests {
         spec.solids[0].shells[0][1].surface = Surface::Sphere(pm_geometry::Sphere::new(frame, 1.0));
         let error = World::new().import_solids(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::Fit { face: 1, .. }), "{error:?}");
+    }
+
+    /// The unit box with the curve of its edge from corner 4 (0, 0, 1) to corner 5 (1, 0, 1) bent out of both its
+    /// faces: a parabola through the corners whose middle lies `bulge` beside the edge along (0, −1, 1) / √2.
+    fn bent(bulge: f64) -> (BoundarySpec, usize) {
+        let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+        let e = spec
+            .edges
+            .iter()
+            .position(|e| (e.start, e.end) == (4, 5))
+            .expect("the box has the edge");
+        let knots = pm_geometry::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let out = Vec3::new(0.0, -1.0, 1.0).normalized().expect("not zero");
+        // The middle of a quadratic Bézier curve is half way from the chord to its middle control point.
+        let middle = Vec3::new(0.5, 0.0, 1.0) + out * (2.0 * bulge);
+        let points = vec![spec.vertices[4], middle, spec.vertices[5]];
+        let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
+        spec.edges[e].curve = Curve::Nurbs(std::sync::Arc::new(curve));
+        (spec, e)
+    }
+
+    #[test]
+    fn an_edge_beside_both_its_faces_is_replaced_by_their_intersection() {
+        // Twice the largest tolerance out of both faces: the curve stands for the line where the faces meet.
+        let (spec, e) = bent(2.0 * MAX_LOCAL_TOL);
+        let mut world = World::new();
+        let bodies = world.import_solids(&spec, named).expect("imports");
+        assert_eq!(world.deep_check(None), vec![]);
+        assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
+        let edge = world
+            .body(bodies[0])
+            .edges()
+            .find(|x| x.name() == named(ImportCell::Edge(e)).as_ref())
+            .expect("the edge");
+        assert!(edge.tolerance() <= LINEAR_RESOLUTION, "{}", edge.tolerance());
+        assert!(
+            edge.curve()
+                .eval((edge.t0() + edge.t1()) / 2.0)
+                .dist(Vec3::new(0.5, 0.0, 1.0))
+                < 1e-9
+        );
+        // A line beside both faces misses its vertices as well: replaced the same way.
+        let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+        let shifted = Line::new(Vec3::new(0.0, -2e-3, 1.0 + 2e-3), Vec3::X);
+        spec.edges[e].curve = Curve::Line(shifted);
+        let mut world = World::new();
+        let bodies = world.import_solids(&spec, named).expect("imports");
+        assert_eq!(world.deep_check(None), vec![]);
+        assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_curve_farther_from_the_meeting_of_its_faces_than_an_approximation_stays_out_of_tolerance() {
+        let (spec, e) = bent(2.0 * MAX_CURVE_APPROXIMATION);
+        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let ImportError::OutOfTolerance { cell, deviation } = error else {
+            panic!("out of tolerance, got {error:?}");
+        };
+        assert_eq!(cell, ImportCell::Edge(e));
+        assert!(deviation > MAX_CURVE_APPROXIMATION, "{deviation}");
     }
 
     #[test]
