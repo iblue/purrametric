@@ -1641,7 +1641,8 @@ impl Known {
                     let (nearest, _) = run.iter().fold(run[0], |m, &x| if x.1 < m.1 { x } else { m });
                     let c = &chords[nearest];
                     let share = p.segment_parameter(c.a, c.b);
-                    let start = c.t.0 + (c.t.1 - c.t.0) * share;
+                    // Clamped to the chord: at a share of 1 the rounding of the interpolation can step past its end.
+                    let start = (c.t.0 + (c.t.1 - c.t.0) * share).clamp(c.t.0, c.t.1);
                     let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
                     project_from(&raw.curve, p, lo, hi, start).1 <= limit
                 })
@@ -2039,5 +2040,22 @@ mod tests {
         assert!(!strip.holds(&cube(8.0, 0.3, 0.1)), "where the strip is narrower");
         assert!(!strip.holds(&cube(5.1, 0.3, 0.1)), "between a wide and a narrow sample");
         assert!(!strip.holds(&cube(0.05, 0.0, 0.1)), "at the end of the range");
+    }
+
+    #[test]
+    fn a_point_at_the_end_of_a_chord_is_held_by_its_branch() {
+        // The parameters of the chord from kernel bug report 117: lo + (hi − lo) · 1 rounds to beyond hi.
+        let (lo, hi) = (-0.6239111581735174, -0.11298004578946655);
+        assert!(lo + (hi - lo) > hi, "the case needs the rounding past the end");
+        let curve = Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X));
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let raw = Raw::exact(curve.clone(), line.clone(), line, (lo, hi), false, Contact::Transversal);
+        let (a, b) = (curve.eval(lo), curve.eval(hi));
+        let known = Known::Chords {
+            chords: vec![Chord { a, b, t: (lo, hi) }],
+            tree: BoxTree::new(vec![Box3::from_points([a, b]).expanded(TOL)]),
+        };
+        assert!(known.holds(&raw, b, TOL));
+        assert!(!known.holds(&raw, b + Vec3::Y, TOL), "a point off the branch");
     }
 }
