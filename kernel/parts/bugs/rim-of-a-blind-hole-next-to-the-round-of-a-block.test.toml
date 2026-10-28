@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-150834: a block 105 × 31 × 62 with a blind hole of radius 9.6 and depth 10 in its top, next to the round r = 17 of an edge of the top (Fillet 1); the rim of the hole rounded with r = 3 (Fillet 2), which runs over the earlier round. When reported, Fillet 2 failed with Operation.Blend.Unsupported.Support; today it fails with Operation.Blend.Unsupported.Overflow. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Overflow"

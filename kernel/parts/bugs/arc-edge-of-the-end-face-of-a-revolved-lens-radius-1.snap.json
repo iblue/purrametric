@@ -1,0 +1,74 @@
+{
+  "test": "bugs/arc-edge-of-the-end-face-of-a-revolved-lens-radius-1",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "cc22eebe41d1dff6",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 234383.80892301726,
+      "area": 24807.881954484666,
+      "centroid": [
+        -15.03567167219621,
+        8.449050955515649,
+        -3.8345850898877094
+      ],
+      "min": [
+        -54.133438588931874,
+        -53.01460200943245,
+        -32.36365171080255
+      ],
+      "max": [
+        42.29479712442291,
+        55.2522751684313,
+        27.42408428696774
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 314,
+        "Projections": 8,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 260
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 89222,
+        "LeafCopies": 7,
+        "NewtonSolves": 23121,
+        "NewtonSteps": 41513,
+        "NotConverged": 9924,
+        "Projections": 8293,
+        "QuadratureIntervals": 885,
+        "RootSteps": 2446,
+        "SurfaceEvaluations": 3147473
+      }
+    }
+  ]
+}

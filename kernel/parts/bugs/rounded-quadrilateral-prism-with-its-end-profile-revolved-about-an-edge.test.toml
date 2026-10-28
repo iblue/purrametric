@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-142547: a quadrilateral on Right extruded by 167, its four long edges rounded with r = 20 (Fillet 1), and the outline of the rounded end face, sketched on it, revolved by 360° about one of its edges and added (Revolve 1): the boolean of the revolve against the blend faces fails. Today Revolve 1 fails with Operation.Boolean.IntersectionFailed.NotConverged. Expected: the revolve builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Revolve 1"
+error = "Operation.Boolean.IntersectionFailed.NotConverged"

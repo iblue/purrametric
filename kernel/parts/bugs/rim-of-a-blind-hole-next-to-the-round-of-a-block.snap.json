@@ -1,0 +1,105 @@
+{
+  "test": "bugs/rim-of-a-blind-hole-next-to-the-round-of-a-block",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.Unsupported.Overflow"
+  },
+  "hash": "38629fa590336fc5",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 19,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 196974.90980325197,
+      "area": 23449.091372561154,
+      "centroid": [
+        0.0359793549685667,
+        3.8186975959541734,
+        16.379297828979507
+      ],
+      "min": [
+        -31.0,
+        -47.22772830377811,
+        1.1188264877077134
+      ],
+      "max": [
+        31.0,
+        57.760147821335565,
+        32.402853094709236
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1185,
+        "LeafCopies": 3,
+        "Projections": 330,
+        "SurfaceEvaluations": 623
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 3657,
+        "LeafCopies": 12,
+        "NewtonSolves": 441,
+        "NewtonSteps": 537,
+        "NotConverged": 2,
+        "Projections": 939,
+        "QuadratureIntervals": 49,
+        "RootSteps": 598,
+        "SurfaceEvaluations": 6335
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 331787,
+        "NewtonSolves": 23668,
+        "NewtonSteps": 22497,
+        "NotConverged": 4164,
+        "Projections": 1721,
+        "RootSteps": 1167,
+        "SurfaceEvaluations": 387475
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-184538: a circular segment of radius 65.89 on Front, extruded symmetrically by 500, with a circular segment on Right revolved by 179° about a line 228 away added across it; one of the two edges where they cross rounded with r = 12 (Fillet 1). The reporter notes that r = 11 builds. Today Fillet 1 fails with Operation.Blend.IntersectionFailed after 2.4 s in the release build (measured 2026-10-28; target below 100 ms). Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.IntersectionFailed"

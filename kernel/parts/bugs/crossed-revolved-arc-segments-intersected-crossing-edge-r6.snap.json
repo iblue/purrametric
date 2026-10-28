@@ -1,0 +1,96 @@
+{
+  "test": "bugs/crossed-revolved-arc-segments-intersected-crossing-edge-r6",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "ac1774a159687ce8",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 657975.5676543855,
+      "area": 55230.597775310394,
+      "centroid": [
+        -13.52016722994302,
+        -67.05023770520998,
+        19.437982730566578
+      ],
+      "min": [
+        -126.48883486350462,
+        -242.36197746412864,
+        -5.736328143464075
+      ],
+      "max": [
+        69.94397606541048,
+        9.693520801399274,
+        48.17333945832271
+      ],
+      "faceNames": [
+        "Fillet 10 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›))",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 25,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 271,
+        "Projections": 6,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 76017,
+        "LeafCopies": 11,
+        "NewtonSolves": 5285,
+        "NewtonSteps": 6664,
+        "NotConverged": 131,
+        "Projections": 8935,
+        "QuadratureIntervals": 737,
+        "RootSteps": 5868,
+        "SurfaceEvaluations": 70918
+      }
+    },
+    {
+      "feature": "Fillet 10",
+      "counters": {
+        "CurveEvaluations": 820124,
+        "LeafCopies": 16,
+        "NewtonSolves": 61343,
+        "NewtonSteps": 74838,
+        "NotConverged": 10798,
+        "Projections": 12185,
+        "QuadratureIntervals": 1844,
+        "RootSteps": 2800,
+        "SurfaceEvaluations": 2238928
+      }
+    }
+  ]
+}

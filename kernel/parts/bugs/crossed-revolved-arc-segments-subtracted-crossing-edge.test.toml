@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-185349: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, the second subtracted from the first; the edge where the arc faces cross rounded with r = 6 (Fillet 7). Today Fillet 7 fails with Operation.Blend.NoCap. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 7"
+error = "Operation.Blend.NoCap"

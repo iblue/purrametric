@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-151338: a block 105 × 31 × 62 with a blind hole in its top and two edges of the top rounded (r = 28 and r = 6), a D-shaped boss 10 high added on the top, the foot of its arc rounded with r = 6 (Fillet 5), then the edge between a straight side of the boss and that round rounded with r = 9 (Fillet 6), which runs over the earlier round. When reported, Fillet 6 failed with Operation.Blend.Unsupported.Support; today it fails with Operation.Blend.CannotExtend. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 6"
+error = "Operation.Blend.CannotExtend"

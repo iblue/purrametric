@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-210321: a block 126 × 67 × 33 with a D-shaped boss 10 high on its top (a rectangle with a flat arc of radius 97 on one long side); a vertical corner edge of the boss and the two foot edges meeting it rounded together with r = 4 (Fillet 2). Today Fillet 2 fails with Operation.Blend.Unsupported.Vertex at the corner where the three rounds meet. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Vertex"
