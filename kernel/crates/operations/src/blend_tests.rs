@@ -6,17 +6,21 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface};
+use pm_face_algorithms::Containment;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, Law, Line, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, acos, atan2, sin, sqrt, tan};
+use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos, sin, sqrt, tan};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, World};
 
+use crate::blend::{Path, blend_by};
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, ProfileLoop,
-    ProfileSegment, SweepCell,
+    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, OverflowPolicy,
+    ProfileLoop, ProfileSegment, SweepCell,
 };
 
 /// The relative target of the volumes.
@@ -38,8 +42,30 @@ fn radius(r: f64) -> Arc<BlendSection> {
     Arc::new(BlendSection::Circular(Law::Constant(r)))
 }
 
-/// Blends the chains of `r` on `body`, naming every face after its edge or vertex as the feature does.
+/// Blends the chains of `r` on `body` with the default options, naming every face after its edge or vertex as the
+/// feature does.
 fn fillet(world: &mut World, body: BodyId, chains: &[(Vec<EdgeId>, f64)]) -> Result<BlendResult, BlendError> {
+    fillet_with(world, body, chains, BlendOptions::default())
+}
+
+/// [`fillet`] with `options`.
+fn fillet_with(
+    world: &mut World,
+    body: BodyId,
+    chains: &[(Vec<EdgeId>, f64)],
+    options: BlendOptions,
+) -> Result<BlendResult, BlendError> {
+    fillet_by(world, body, chains, options, Path::Any)
+}
+
+/// [`fillet_with`] along `path`.
+fn fillet_by(
+    world: &mut World,
+    body: BodyId,
+    chains: &[(Vec<EdgeId>, f64)],
+    options: BlendOptions,
+    path: Path,
+) -> Result<BlendResult, BlendError> {
     let feature = Name::numbered(None, Token::Fillet, 1);
     let specs: Vec<BlendChainSpec> = chains
         .iter()
@@ -49,17 +75,24 @@ fn fillet(world: &mut World, body: BodyId, chains: &[(Vec<EdgeId>, f64)]) -> Res
             skip_unblendable: false,
         })
         .collect();
-    world.blend(body, &specs, BlendOptions::default(), |w, cell| {
-        let source = match cell {
-            BlendCell::Blend(e) => w.edge(e).name().cloned(),
-            BlendCell::Corner(v) => w.vertex(v).name().cloned(),
-        };
-        let token = match cell {
-            BlendCell::Blend(_) => Token::Blend,
-            BlendCell::Corner(_) => Token::Corner,
-        };
-        Some(Name::created(feature.clone(), token, source.into_iter().collect()))
-    })
+    blend_by(
+        world,
+        body,
+        &specs,
+        options,
+        |w: &World, cell| {
+            let source = match cell {
+                BlendCell::Blend(e) => w.edge(e).name().cloned(),
+                BlendCell::Corner(v) => w.vertex(v).name().cloned(),
+            };
+            let token = match cell {
+                BlendCell::Blend(_) => Token::Blend,
+                BlendCell::Corner(_) => Token::Corner,
+            };
+            Some(Name::created(feature.clone(), token, source.into_iter().collect()))
+        },
+        path,
+    )
 }
 
 /// Checks the body after a blend: valid topology and geometry, and its volume against `volume`.
@@ -326,8 +359,8 @@ fn one_edge_of_a_rounded_rim_propagates_around_it() {
 
 #[test]
 fn a_chain_ending_where_its_support_continues_tangentially_is_not_resolved_yet() {
-    // The same edge without propagation: at its ends the side face continues tangentially into the faces of the arcs,
-    // which would cap the blend along a tangency; a blend that carries on over the next support resolves it.
+    // The same edge without propagation: at its ends the side face continues tangentially into the faces of the arcs.
+    // The contact curve crosses that smooth edge in the extension, where the blend would change its support.
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
@@ -336,12 +369,15 @@ fn a_chain_ending_where_its_support_continues_tangentially_is_not_resolved_yet()
         section: radius(1.0),
         skip_unblendable: false,
     };
-    let options = BlendOptions { propagate: false };
+    let options = BlendOptions {
+        propagate: false,
+        ..BlendOptions::default()
+    };
     let error = world
         .blend(body, &[spec], options, |_, _| None)
         .expect_err("not resolved");
     assert!(
-        matches!(error, BlendError::Unsupported(BlendUnsupported::Vertex(_))),
+        matches!(error, BlendError::Unsupported(BlendUnsupported::Support(e, _)) if e == edge),
         "{error:?}"
     );
 }
@@ -381,70 +417,204 @@ fn a_radius_below_the_minimum_size_is_too_small() {
 }
 
 #[test]
-fn a_blend_wider_than_its_faces_overflows() {
-    // r = 12 on a cube of 10: the contact curves lie beyond the faces.
+fn a_blend_wider_than_its_faces_overflows_into_a_notch() {
+    // r = 12 on a cube of 10: both supports are narrower than the radius, the contact curves lie beyond their far
+    // edges (same convexity), and the default resolution is the notch: the sheet runs on over the supports, which
+    // vanish, and the back and the bottom face are cut back to it. The cross section keeps the part of the square
+    // inside the circle about (y, z) = (12, −2) of radius 12: z < −2 + √(144 − (y − 12)²) from y0 = 12 − √140, where
+    // that height is 0, to 10. With ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 12.0)]).expect("the notch");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(
+        world.body(body).faces().count(),
+        5,
+        "the blend, the back, the bottom and the two ends"
+    );
+    let primitive = |u: f64| (u * sqrt(144.0 - u * u) + 144.0 * asin(u / 12.0)) / 2.0;
+    let y0 = 12.0 - sqrt(140.0);
+    let area = primitive(-2.0) - primitive(y0 - 12.0) - 2.0 * (10.0 - y0);
+    assert_valid_with_volume(&mut world, body, area * 10.0);
+}
+
+#[test]
+fn an_overflow_without_an_allowed_resolution_fails() {
     let mut world = World::new();
     let body = cube(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
     let faces = world.body(body).faces().count();
-    let error = fillet(&mut world, body, &[(vec![edge], 12.0)]).expect_err("the blend does not fit");
-    assert!(
-        matches!(error, BlendError::NoCap(_)),
-        "the contact curves do not reach the edges of the caps near the vertices: {error:?}"
-    );
+    let options = BlendOptions {
+        overflow: OverflowPolicy {
+            cliff: false,
+            notch: false,
+        },
+        ..BlendOptions::default()
+    };
+    let error = fillet_with(&mut world, body, &[(vec![edge], 12.0)], options).expect_err("neither notch nor cliff");
+    assert!(matches!(error, BlendError::Overflow(e, _) if e == edge), "{error:?}");
     assert_eq!(world.body(body).faces().count(), faces, "the body is unchanged");
 }
 
 #[test]
 fn a_hole_in_the_strip_is_not_removed_with_it() {
-    // A hole of radius 0.5 at (5, 1) through the cube lies in the strip of the top face that r = 2 removes.
+    // A hole of radius 0.5 at (5, 1) through the cube lies in the strip of the top face that r = 2 removes: it ends
+    // in the blend, whose height over y is 8 + √(4 − (y − 2)²). The cube loses the spandrel over the length 10 and
+    // the hole up to the blend, the integral of that height over the disk, with y = 1 + 0.5·sin θ (chord cos θ).
     let mut world = World::new();
     let body = cube(&mut world);
     let tool = column(&mut world, 2, 5.0, 1.0, 0.5, -1.0, 12.0);
     world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
     name_all(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
-    let error = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect_err("the hole is in the way");
-    assert!(
-        matches!(error, BlendError::Unsupported(BlendUnsupported::Strip(_))),
-        "{error:?}"
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the hole is cut into the blend");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(
+        world.body(body).faces().count(),
+        8,
+        "the faces of the cube, the wall of the hole and the blend"
     );
+    let hole = integral(
+        |theta| {
+            let y = 1.0 + 0.5 * sin(theta);
+            let height = 8.0 + sqrt(4.0 - (y - 2.0) * (y - 2.0));
+            cos(theta) * height * 0.5 * cos(theta)
+        },
+        -PI / 2.0,
+        PI / 2.0,
+    );
+    assert_valid_with_volume(&mut world, body, 1000.0 - spandrel(2.0) * 10.0 - hole);
+}
+
+/// The integral of `f` over [a, b] to the relative target of the volumes.
+fn integral(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
+    Quadrature::integrate(f, a, b, VOLUME_TARGET).expect("a smooth integrand converges")
 }
 
 #[test]
-fn chains_of_different_radii_at_a_vertex_are_not_resolved_yet() {
+fn chains_of_different_radii_at_a_vertex_meet_in_a_mitre() {
+    // Edge a along x (r = 2) and edge b along y (r = 1) meet at the corner (0, 0, 10); the vertical edge there stays
+    // sharp. The blends cut each other: the cube loses the spandrels of both over their length 10 and gets back what
+    // both take, the corner where both remove material: for z in [9, 10] the rectangle of y < 2 − √(4 − (z − 8)²)
+    // and x < 1 − √(1 − (z − 9)²), integrated with z = 9 + sin θ.
     let mut world = World::new();
     let body = cube(&mut world);
     let corner = Vec3::new(0.0, 0.0, 10.0);
     let a = edge_between(&world, body, corner, Vec3::new(10.0, 0.0, 10.0));
     let b = edge_between(&world, body, corner, Vec3::new(0.0, 10.0, 10.0));
-    let error = fillet(&mut world, body, &[(vec![a], 2.0), (vec![b], 1.0)]).expect_err("two rounds");
-    assert!(
-        matches!(error, BlendError::Unsupported(BlendUnsupported::Vertex(_))),
-        "{error:?}"
+    let result = fillet(&mut world, body, &[(vec![a], 2.0), (vec![b], 1.0)]).expect("the mitre");
+    assert_eq!(result.faces.len(), 2);
+    assert_eq!(world.body(body).faces().count(), 8);
+    let both = integral(
+        |theta| {
+            let s = sin(theta);
+            let c = cos(theta);
+            (2.0 - sqrt(4.0 - (1.0 + s) * (1.0 + s))) * (1.0 - c) * c
+        },
+        0.0,
+        PI / 2.0,
+    );
+    assert_valid_with_volume(
+        &mut world,
+        body,
+        1000.0 - spandrel(2.0) * 10.0 - spandrel(1.0) * 10.0 + both,
     );
 }
 
-#[test]
-fn an_elliptic_edge_needs_the_procedural_blend_surface() {
-    // A hole drilled at 30° through the top face meets it in an ellipse.
-    let mut world = World::new();
-    let body = cube(&mut world);
-    let axis = Vec3::new(0.0, 0.5, 1.0).normalized().expect("not zero");
-    let frame = Frame::new(Vec3::new(5.0, 5.0, 5.0) - axis * 10.0, axis, Vec3::X).expect("not parallel");
-    let tool = column_on(&mut world, 2, frame, 2.0, 20.0);
+/// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
+/// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
+const FACE_SAMPLES: usize = 16;
+
+/// The largest deviation of a fitted blend surface from its exact cross sections the tests accept: ten times the
+/// linear resolution, which the fit of the procedural blend surface keeps.
+const FIT_MATCH: f64 = 10.0 * LINEAR_RESOLUTION;
+
+/// A hole of radius 2 drilled through the cube along `axis`, which meets the top face at (5, `y`, 10), with the top
+/// rim of the hole: an ellipse.
+fn tilted_hole(world: &mut World, axis: Vec3, y: f64) -> (BodyId, EdgeId) {
+    let body = cube(world);
+    let axis = axis.normalized().expect("not zero");
+    let frame = Frame::new(Vec3::new(5.0, y, 10.0) - axis * 15.0, axis, Vec3::X).expect("not parallel");
+    let tool = column_on(world, 2, frame, 2.0, 20.0);
     world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
-    name_all(&mut world);
+    name_all(world);
     let rim = world
         .body(body)
         .edges()
         .find(|e| e.is_ring() && e.curve().eval(0.0).z > 9.0)
         .map(|e| e.id())
         .expect("the top rim of the hole");
+    (body, rim)
+}
+
+#[test]
+fn an_elliptic_edge_needs_the_procedural_blend_surface() {
+    // A hole tilted by atan(1/4) meets the top face in an ellipse; r = 1 rounds it with a procedural blend whose
+    // contact curves stay on the top face and the wall. Every point of the blend face lies at r from the centre of a
+    // ball that touches both: at r below the top face and at 2 + r from the axis of the hole.
+    let mut world = World::new();
+    let axis = Vec3::new(0.0, 0.25, 1.0);
+    let (body, rim) = tilted_hole(&mut world, axis, 5.0);
+    let faces = world.body(body).faces().count();
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let result = fillet(&mut world, body, &[(vec![rim], 1.0)]).expect("the procedural blend");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), faces + 1);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    assert!(after < before, "the round removes material: {after} against {before}");
+    let face = world.face(result.faces[0]);
+    assert!(matches!(face.surface(), Surface::Blend(_)), "{}", face.surface());
+    let axis = axis.normalized().expect("not zero");
+    let through = Vec3::new(5.0, 5.0, 10.0);
+    let uv = face.uv_box();
+    let mut checked = 0;
+    for i in 0..=FACE_SAMPLES {
+        for j in 0..=FACE_SAMPLES {
+            let (fu, fv) = (i as f64 / FACE_SAMPLES as f64, j as f64 / FACE_SAMPLES as f64);
+            let at = Vec2::new(
+                uv.min.x + (uv.max.x - uv.min.x) * fu,
+                uv.min.y + (uv.max.y - uv.min.y) * fv,
+            );
+            if face.classify(at) != Containment::Inside {
+                continue;
+            }
+            let centre = face.surface().eval(at.x, at.y) - face.normal(at) * 1.0;
+            let off = centre - through;
+            let from_axis = (off - axis * off.dot(axis)).length();
+            assert!((10.0 - centre.z - 1.0).abs() < FIT_MATCH, "below the top: {centre:?}");
+            assert!(
+                (from_axis - 3.0).abs() < FIT_MATCH,
+                "off the axis: {centre:?} at {from_axis}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > FACE_SAMPLES, "points inside the face: {checked}");
+}
+
+#[test]
+fn a_ring_whose_contact_curve_leaves_its_support_is_not_resolved_yet() {
+    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of
+    // r = 1 on the top face crosses that edge, which would split the closed curve at corners.
+    let mut world = World::new();
+    let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), 7.5);
+    let faces = world.body(body).faces().count();
     assert_eq!(
         fillet(&mut world, body, &[(vec![rim], 1.0)]),
-        Err(BlendError::Unsupported(BlendUnsupported::Surface(rim)))
+        Err(BlendError::Unsupported(BlendUnsupported::Ring(rim)))
     );
+    assert_eq!(world.body(body).faces().count(), faces, "the body is unchanged");
 }
 
 #[test]
@@ -610,10 +780,12 @@ fn the_edges_between_two_cylinders_become_cylinders() {
 }
 
 #[test]
-fn two_rounds_on_a_face_too_narrow_for_both_are_not_resolved_yet() {
-    // The face y = 0 of a block 6 wide between its two vertical edges: rounds of 2.9 fit beside each other, and of 4
-    // each overlaps the strip of the other, which would consume the face and cut the rounds against each other.
-    for (r, fits) in [(2.9, true), (4.0, false)] {
+fn two_rounds_on_a_face_too_narrow_for_both_cut_each_other() {
+    // The face y = 0 of a block 6 wide between its two vertical edges: rounds of 2.9 fit beside each other. Rounds of
+    // 4 overlap: each contact curve on y = 0 lies in the strip of the other, the face vanishes, and the blends cut
+    // each other along x = 3. The cross section loses both spandrels and gets back their overlap, over x in [2, 4]
+    // below both arcs: twice ∫ (4 − √(16 − s²)) ds over s = x − 2 in [0, 1].
+    for r in [2.9, 4.0] {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(6.0, 10.0, 10.0));
         name_all(&mut world);
@@ -621,17 +793,14 @@ fn two_rounds_on_a_face_too_narrow_for_both_are_not_resolved_yet() {
             edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0)),
             edge_between(&world, body, Vec3::new(6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 10.0)),
         ];
-        let result = fillet(&mut world, body, &[(edges, r)]);
-        if fits {
-            assert_eq!(result.expect("the rounds fit").faces.len(), 2);
-            assert_valid_with_volume(&mut world, body, 600.0 - 2.0 * spandrel(r) * 10.0);
+        let result = fillet(&mut world, body, &[(edges, r)]).expect("the rounds");
+        assert_eq!(result.faces.len(), 2, "r = {r}");
+        let overlap = if 2.0 * r > 6.0 {
+            2.0 * integral(|s| r - sqrt(r * r - s * s), 0.0, r - 3.0)
         } else {
-            let error = result.expect_err("the rounds overlap");
-            assert!(
-                matches!(error, BlendError::Unsupported(BlendUnsupported::Strip(_))),
-                "r = {r}: {error:?}"
-            );
-        }
+            0.0
+        };
+        assert_valid_with_volume(&mut world, body, (60.0 - 2.0 * spandrel(r) + overlap) * 10.0);
     }
 }
 
@@ -748,4 +917,169 @@ fn an_edge_cut_back_at_one_end_grows_at_the_other() {
     // The rest of the edge and its continuation are one edge again.
     edge_between(&world, body, Vec3::new(25.0, 3.0, 10.0), Vec3::new(17.0, 3.0, 10.0));
     assert_valid_with_volume(&mut world, body, 1890.0 - spandrel(5.0) * 7.5);
+}
+
+/// The relative target of the comparison of the closed form with the general path: the volumes and the centroids of
+/// both bodies, which the general path reaches through fitted blend surfaces and intersections within the linear
+/// resolution, far below this.
+const PATHS_MATCH: f64 = 1e-6;
+
+/// Builds a body with its chains by `build` twice, blends one by the closed form alone and the other by the general
+/// path alone, and compares them: both valid, with the same number of new faces and of faces of the body, and the
+/// same volume and centroid within [`PATHS_MATCH`]. A special case is an optimisation and gives what the general case
+/// gives.
+fn assert_paths_agree(build: impl Fn(&mut World) -> (BodyId, Vec<(Vec<EdgeId>, f64)>)) {
+    let mut out = Vec::new();
+    for path in [Path::Closed, Path::General] {
+        let mut world = World::new();
+        let (body, chains) = build(&mut world);
+        let result = fillet_by(&mut world, body, &chains, BlendOptions::default(), path)
+            .unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(body)),
+            vec![],
+            "{path:?}: the full check of the body"
+        );
+        let mass = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET * 1000.0)
+            .expect("converges");
+        out.push((
+            result.faces.len(),
+            world.body(body).faces().count(),
+            mass.volume,
+            mass.centroid,
+        ));
+    }
+    let (closed, general) = (out[0], out[1]);
+    assert_eq!(
+        (closed.0, closed.1),
+        (general.0, general.1),
+        "new faces and faces of the body"
+    );
+    assert!(
+        (closed.2 - general.2).abs() <= PATHS_MATCH * closed.2,
+        "volume {} by the closed form against {} by the general path",
+        closed.2,
+        general.2
+    );
+    let size = cbrt(closed.2);
+    assert!(
+        closed.3.dist(general.3) <= PATHS_MATCH * size,
+        "centroid {:?} against {:?}",
+        closed.3,
+        general.3
+    );
+}
+
+#[test]
+fn the_general_path_gives_the_closed_form_of_a_convex_and_a_concave_edge() {
+    assert_paths_agree(|world| {
+        let body = cube(world);
+        let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        (body, vec![(vec![edge], 2.0)])
+    });
+    assert_paths_agree(|world| {
+        let body = l_block(world);
+        let edge = edge_between(world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+        (body, vec![(vec![edge], 2.0)])
+    });
+}
+
+#[test]
+fn the_general_path_does_not_grow_a_cap_along_the_continuation_of_an_edge_yet() {
+    // The top edge of the L along y = 4 from x = 4: beyond the vertex the contact curve on the top face stays on it,
+    // and only the continuation of the edge x = 4 of the top face would end it (the closed form builds that edge).
+    let mut world = World::new();
+    let body = l_block(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 10.0), Vec3::new(10.0, 4.0, 10.0));
+    let error = fillet_by(
+        &mut world,
+        body,
+        &[(vec![edge], 2.0)],
+        BlendOptions::default(),
+        Path::General,
+    )
+    .expect_err("no cap");
+    assert!(matches!(error, BlendError::NoCap(_)), "{error:?}");
+}
+
+#[test]
+fn the_general_path_gives_the_closed_form_of_mitres() {
+    assert_paths_agree(|world| {
+        let body = cube(world);
+        let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+        let edges = vec![
+            edge_between(world, body, p(0.0, 0.0), p(10.0, 0.0)),
+            edge_between(world, body, p(10.0, 0.0), p(10.0, 10.0)),
+            edge_between(world, body, p(10.0, 10.0), p(0.0, 10.0)),
+            edge_between(world, body, p(0.0, 10.0), p(0.0, 0.0)),
+        ];
+        (body, vec![(edges, 2.0)])
+    });
+}
+
+#[test]
+fn the_general_path_gives_the_closed_form_of_rims() {
+    let ring = |world: &World, body: BodyId, z: f64| {
+        world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && (e.curve().eval(0.0).z - z).abs() < 1e-9)
+            .map(|e| e.id())
+            .expect("the rim")
+    };
+    assert_paths_agree(|world| {
+        let body = column(world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+        name_all(world);
+        (body, vec![(vec![ring(world, body, 10.0)], 2.0)])
+    });
+    assert_paths_agree(|world| {
+        let body = cube(world);
+        let tool = column(world, 2, 5.0, 5.0, 3.0, -1.0, 12.0);
+        world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+        name_all(world);
+        (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
+    });
+    assert_paths_agree(|world| {
+        let body = cube(world);
+        let tool = column(world, 2, 5.0, 5.0, 3.0, 10.0, 5.0);
+        world.boolean(body, &[tool], BoolOp::Unite).expect("the boss");
+        name_all(world);
+        (body, vec![(vec![ring(world, body, 10.0)], 1.0)])
+    });
+}
+
+#[test]
+fn the_general_path_gives_the_closed_form_of_a_tangential_chain() {
+    assert_paths_agree(|world| {
+        let body = rounded_block(world);
+        let edge = edge_between(world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+        (body, vec![(vec![edge], 1.0)])
+    });
+}
+
+#[test]
+fn the_general_path_leaves_the_corner_of_three_blends_to_the_closed_form() {
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    let edges = vec![
+        edge_between(&world, body, corner, Vec3::new(10.0, 0.0, 10.0)),
+        edge_between(&world, body, corner, Vec3::new(0.0, 10.0, 10.0)),
+        edge_between(&world, body, corner, Vec3::new(0.0, 0.0, 0.0)),
+    ];
+    let error = fillet_by(
+        &mut world,
+        body,
+        &[(edges, 2.0)],
+        BlendOptions::default(),
+        Path::General,
+    )
+    .expect_err("the setback patch is missing");
+    assert!(
+        matches!(error, BlendError::Unsupported(BlendUnsupported::Vertex(_))),
+        "{error:?}"
+    );
 }

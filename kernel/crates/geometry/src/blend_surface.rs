@@ -925,13 +925,15 @@ impl BlendSurface {
     }
 
     /// The fitted point of the cross section at u and its derivatives by u up to `order`, in the space of the
-    /// definition. Outside the range of u the cross section at its nearest end.
+    /// definition. Outside the range of u the cross section at its nearest end; for a closed edge the periodic fit at
+    /// u itself, whose parameters on periodic supports move by their winding per period, so that the contact curves
+    /// stay continuous in the parameter planes of the supports beyond one period.
     fn fitted(&self, u: f64, order: usize) -> [SectionPoint; 4] {
-        let (chunk, u) = self.chunk_at(u);
+        let (chunk, reduced) = self.chunk_at(u);
         let u = if self.is_closed() {
             u
         } else {
-            u.clamp(chunk.lo, chunk.hi)
+            reduced.clamp(chunk.lo, chunk.hi)
         };
         chunk.spline.derivatives_at(u, order)
     }
@@ -988,7 +990,7 @@ impl BlendSurface {
     ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
-        let breaks = self.knots_in(u0, u1);
+        let breaks = self.knots(u0, u1);
         let exact = |u: f64| self.contact(u, side).map_err(|_| SolveError::NotConverged);
         let (on_blend, e1) = Nurbs::fit(
             breaks.clone(),
@@ -1014,7 +1016,10 @@ impl BlendSurface {
 
     /// The knots of the fit within [u0, u1], with u0 and u1: the start breaks of fits along the blend and the spans
     /// of the surface in u.
-    fn knots_in(&self, u0: f64, u1: f64) -> Vec<f64> {
+    ///
+    /// # Cost
+    /// The chunks of the fit over [u0, u1], built on first use.
+    pub fn knots(&self, u0: f64, u1: f64) -> Vec<f64> {
         let mut out = vec![u0, u1];
         for (chunk, shift) in self.chunks_over(u0, u1) {
             let (lo, hi) = ((u0 - shift).max(chunk.lo), (u1 - shift).min(chunk.hi));
@@ -1174,7 +1179,7 @@ impl SurfaceEval for BlendSurface {
     /// In u the knots of the chunks of the fit within the region with its bounds; in v the quarters of the period.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
-        let us = if u1 > u0 { self.knots_in(u0, u1) } else { vec![u0, u1] };
+        let us = if u1 > u0 { self.knots(u0, u1) } else { vec![u0, u1] };
         (us, angle_spans(region.min.y, region.max.y))
     }
 

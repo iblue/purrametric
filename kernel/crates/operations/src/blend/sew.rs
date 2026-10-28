@@ -62,6 +62,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
             | SheetCurveKind::Cross
             | SheetCurveKind::Cut(..)
             | SheetCurveKind::Mitre
+            | SheetCurveKind::Free
             | SheetCurveKind::Extension(..) => world.add_edge(
                 c.curve.clone(),
                 c.t0,
@@ -115,7 +116,11 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
                     }
                 }
             }
-            SheetCurveKind::Cross | SheetCurveKind::Cut(..) | SheetCurveKind::Mitre | SheetCurveKind::OnEdge(_) => {}
+            SheetCurveKind::Cross
+            | SheetCurveKind::Cut(..)
+            | SheetCurveKind::Mitre
+            | SheetCurveKind::OnEdge(_)
+            | SheetCurveKind::Free => {}
         }
     }
     // A support without a curve to imprint lies whole in its strips: its contact curves lie on its edges or are
@@ -166,7 +171,7 @@ pub(super) fn sew(world: &mut World, sheet: &Sheet, names: Vec<Name>) -> Result<
         match curve.kind {
             SheetCurveKind::Extension(x) => merge_extension(world, x, &splits, edges[i], curve.t0, curve.t1),
             SheetCurveKind::Contact(..) | SheetCurveKind::Cross => world.edge_mut(edges[i]).set_smooth(true),
-            SheetCurveKind::Cut(..) | SheetCurveKind::Mitre | SheetCurveKind::OnEdge(_) => {}
+            SheetCurveKind::Cut(..) | SheetCurveKind::Mitre | SheetCurveKind::OnEdge(_) | SheetCurveKind::Free => {}
         }
     }
     Ok(faces)

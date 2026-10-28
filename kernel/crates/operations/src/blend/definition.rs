@@ -28,10 +28,43 @@ pub(super) struct Chain {
     pub closed: bool,
     /// The cross section along the chain.
     pub section: Arc<BlendSection>,
-    /// The radius of the cross section, constant along the chain.
+    /// The largest radius of the cross section along the chain, its radius where it is constant: the lever of the rule
+    /// of tangency and the measure of the strip.
     pub radius: f64,
     /// The faces bend outwards at the edges: the ball lies in the material.
     pub convex: bool,
+}
+
+impl Chain {
+    /// The part of the cross section of the chain over `edge`: every course restricted to the fraction of the arc
+    /// length of the chain that the edge covers ([`BlendSection::restricted`]); a constant one stays itself.
+    ///
+    /// # Preconditions
+    /// `edge` belongs to the chain.
+    ///
+    /// # Cost
+    /// For a course that is not constant the arc length of every edge of the chain.
+    pub fn section_of(&self, world: &World, edge: EdgeId) -> Arc<BlendSection> {
+        if self.section.constant_size().is_some() {
+            return self.section.clone();
+        }
+        let lengths: Vec<f64> = self
+            .edges
+            .iter()
+            .map(|&e| {
+                let x = world.edge(e);
+                x.curve().length(x.t0(), x.t1()).unwrap_or(x.t1() - x.t0())
+            })
+            .collect();
+        let total: f64 = lengths.iter().sum();
+        let at = self
+            .edges
+            .iter()
+            .position(|&e| e == edge)
+            .expect("the edge belongs to the chain");
+        let before: f64 = lengths[..at].iter().sum();
+        self.section.restricted(before / total, (before + lengths[at]) / total)
+    }
 }
 
 /// A vertex inside a chain, where two of its edges continue each other.
@@ -76,20 +109,18 @@ pub(super) fn chains(
     world: &World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    options: BlendOptions,
+    options: &BlendOptions,
 ) -> Result<Vec<Chain>, BlendError> {
     let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
     for spec in specs {
-        let radius = spec
-            .section
-            .constant_size()
-            .expect("every cross section the geometry has is constant");
+        let radius = spec.section.max_size();
+        let smallest = spec.section.min_size();
         for &edge in &spec.edges {
             assert!(
                 world.edge(edge).lanes().all(|l| l.face().body().id() == body),
                 "the edges of a blend belong to its body"
             );
-            let opening = match check(world, edge, radius) {
+            let opening = match check(world, edge, radius, smallest) {
                 Ok(opening) => opening,
                 Err(BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_))
                     if spec.skip_unblendable =>
@@ -126,7 +157,7 @@ pub(super) fn chains(
 ///
 /// The opening counts as zero where its angle times the radius is at most the tolerance of the edge: there the
 /// contact points lie closer than the tolerance, and the blend has no width.
-fn check(world: &World, edge: EdgeId, radius: f64) -> Result<Opening, BlendError> {
+fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Opening, BlendError> {
     let e = world.edge(edge);
     let mut lanes = e.lanes();
     let (Some(a), Some(b)) = (lanes.next(), lanes.next()) else {
@@ -143,7 +174,7 @@ fn check(world: &World, edge: EdgeId, radius: f64) -> Result<Opening, BlendError
         .vertices()
         .map(|v| v.tolerance())
         .fold(tol.max(LINEAR_RESOLUTION), f64::max);
-    if radius < MIN_FEATURE_FACTOR * largest {
+    if smallest < MIN_FEATURE_FACTOR * largest {
         return Err(BlendError::TooSmall(edge));
     }
     let (t0, t1) = (e.t0(), e.t1());
@@ -238,7 +269,7 @@ fn propagate(world: &World, edges: &mut BTreeMap<EdgeId, Chosen>) {
                 .filter(|&f| f != e && !edges.contains_key(&f) && continues(world, e, f, v, blended.radius))
                 .collect();
             if let [f] = candidates[..]
-                && let Ok(opening) = check(world, f, blended.radius)
+                && let Ok(opening) = check(world, f, blended.radius, blended.section.min_size())
                 && opening.convex == blended.opening.convex
             {
                 edges.insert(

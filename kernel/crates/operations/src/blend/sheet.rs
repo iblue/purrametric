@@ -19,14 +19,15 @@ use pm_geometric_algorithms::{
     BranchEnds, CurvePoint, Hints, IntersectionBranch, IntersectionError, LoopPiece, SearchRegion,
 };
 use pm_geometry::{
-    BlendSection, BlendSupport, BlendSurfaceError, Blended, ContactCurve, Curve, CurveEval, Frame, Line2, NormalSide,
-    PCurve, PCurveEval, Sphere, SupportSide, Surface, SurfaceEval,
+    BlendSection, Blended, ContactCurve, Curve, CurveEval, Frame, Line2, NormalSide, PCurve, PCurveEval, Sphere,
+    SupportSide, Surface, SurfaceEval,
 };
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, same_parameter};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
 
 use super::definition::{Chain, End};
+use super::trace::blend_of_edge;
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, STRIP_SAMPLES, SewPartner};
 
 /// The sheet of one call: all pieces of all chains with the curves of their rims, before they are in the body.
@@ -113,6 +114,9 @@ pub(super) enum SheetCurveKind {
     OnEdge(EdgeId),
     /// The continuation of an edge of the body beyond its vertex up to the sheet, on the curve of the edge.
     Extension(EdgeId),
+    /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, and the piece of a contact
+    /// curve where it has left its support. A piece at such a rim never stays. Only the general path builds it.
+    Free,
 }
 
 /// Where a corner of the sheet lies on the body.
@@ -278,65 +282,39 @@ fn unsupported_vertex(v: VertexId) -> BlendError {
 
 /// The side of the normal of the surface of `facing` on which the centre lies: in the material for a convex blend,
 /// in the air for a concave one.
-fn centre_side(facing: Facing, convex: bool) -> NormalSide {
+pub(super) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
     match (facing, convex) {
         (Facing::Outward, true) | (Facing::Inward, false) => NormalSide::Negative,
         (Facing::Inward, true) | (Facing::Outward, false) => NormalSide::Positive,
     }
 }
 
-/// The folded blend of one edge of a chain. The face of the lane along the edge is the right support of a convex
-/// blend and the left one of a concave blend: it lies left of its lane seen from outside, and v grows on the
-/// blend towards e × T, which points out of a convex edge and into a concave one.
+/// The folded blend of one edge of a chain, from B1 of the general path ([`super::trace::blend_of_edge`]).
+///
+/// # Errors
+/// Those of B1; [`BlendUnsupported::Surface`] for a blend that does not fold or a cross section that is not
+/// constant, which the closed form does not resolve.
 fn edge_blend(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlend, BlendError> {
+    let not_folded = BlendError::Unsupported(BlendUnsupported::Surface(edge));
+    if chain.section.constant_size().is_none() {
+        return Err(not_folded);
+    }
+    let b = blend_of_edge(world, edge, chain)?;
+    if b.blended.symmetry.is_none() {
+        return Err(not_folded);
+    }
     let e = world.edge(edge);
-    let mut along = None;
-    let mut against = None;
-    for lane in e.lanes() {
-        match lane.direction() {
-            Direction::Along => along = Some(lane),
-            Direction::Against => against = Some(lane),
-        }
-    }
-    let (Some(along), Some(against)) = (along, against) else {
-        panic!("an edge checked by phase A has a lane in each direction");
-    };
-    let (left, right) = if chain.convex {
-        (against, along)
-    } else {
-        (along, against)
-    };
-    let support = |lane: LaneRef<'_>| {
-        BlendSupport::Surface(
-            lane.face().surface().clone(),
-            centre_side(lane.face().facing(), chain.convex),
-        )
-    };
-    let blended = Surface::blend(
-        &support(left),
-        &support(right),
-        &chain.section,
-        e.curve(),
-        e.t0(),
-        e.t1(),
-        true,
-        [left.pcurve().eval(e.t0()), right.pcurve().eval(e.t0())],
-    )
-    .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
-    if blended.symmetry.is_none() {
-        return Err(BlendError::Unsupported(BlendUnsupported::Surface(edge)));
-    }
     let folded = |side| {
-        blended
+        b.blended
             .contact(side, e.t0(), e.t1())
             .expect("the contact curves of a folded blend are exact")
     };
     let contacts = [folded(SupportSide::Left), folded(SupportSide::Right)];
     Ok(EdgeBlend {
         edge,
-        faces: [left.face().id(), right.face().id()],
-        lanes: [left.id(), right.id()],
-        blended,
+        faces: b.faces,
+        lanes: b.lanes,
+        blended: b.blended,
         contacts,
         convex: chain.convex,
         radius: chain.radius,
@@ -1432,7 +1410,7 @@ fn inside(t0: f64, t1: f64, t: f64) -> bool {
 
 /// The change of the parameter of `curve` at t that covers the length `length`, from the speed there; for a closed
 /// curve at most half a period, so that a range about t does not wind.
-fn param_reach(curve: &Curve, t: f64, length: f64) -> f64 {
+pub(super) fn param_reach(curve: &Curve, t: f64, length: f64) -> f64 {
     let speed = curve.derivative(t).length();
     let d = if speed > 0.0 { length / speed } else { length };
     match curve.period() {
@@ -1535,7 +1513,7 @@ fn aligned(surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64, reversed: bool,
 }
 
 /// The uses in the opposite direction of travel: reversed in order and direction.
-fn reversed(uses: &[SheetUse]) -> Vec<SheetUse> {
+pub(super) fn reversed(uses: &[SheetUse]) -> Vec<SheetUse> {
     uses.iter()
         .rev()
         .map(|u| SheetUse {
@@ -1566,7 +1544,7 @@ fn chain_uses(uses: &mut [SheetUse], curves: &[SheetCurve]) {
 
 /// The curves of the uses of a loop on `surface` moved by whole periods so that they form a chain, the first left as
 /// it is.
-fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCurve]) -> Vec<SheetUse> {
+pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCurve]) -> Vec<SheetUse> {
     let pieces: Vec<LoopPiece> = uses
         .iter()
         .map(|u| LoopPiece {

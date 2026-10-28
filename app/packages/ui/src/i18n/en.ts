@@ -633,9 +633,13 @@ export const en = {
   'error.Operation.Blend.Unsupported.Surface':
     'The round along {o0} cannot be built yet: only straight and circular edges between faces that keep their shape along them are rounded.',
   'error.Operation.Blend.Unsupported.Overflow':
-    'The round along {o0} runs over the edge {o1}; such a round cannot be built yet. Choose a smaller radius.',
+    'The round along {o0} would roll along the edge {o1} as a cliff edge; such a round cannot be built yet. Choose a smaller radius.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'The rounds cannot be joined at {o0} yet: only corners of three edges with equal radii, or rounds ending at a face, are built.',
+    'The rounds cannot be joined at {o0} yet: a corner where all edges are rounded is built only as a sphere of equal radii, and rounds of convex and concave edges meeting there are not built.',
+  'error.Operation.Blend.Unsupported.Support':
+    'The round along {o0} would pass from one face to the next across the smooth edge {o1}; such a round cannot be built yet.',
+  'error.Operation.Blend.Unsupported.Ring':
+    'The round of the closed edge {o0} is cut by something on its way; such a round cannot be built yet.',
   'error.Operation.Blend.Unsupported.Strip':
     'Something lies on {o0} where the round would remove it, such as a hole or another edge; such a round cannot be built yet.',
   'error.Operation.Boolean.OpenOperand': '{o0} is not closed.',

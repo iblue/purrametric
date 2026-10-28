@@ -8,7 +8,7 @@ use pm_geometry::{BlendSection, CurveEval, Law};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, SewPartner};
+use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, SewPartner};
 use pm_topology::{BodyId, EdgeId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -139,6 +139,7 @@ impl FilletFeature {
         bodies.sort();
         let options = BlendOptions {
             propagate: self.propagate,
+            ..BlendOptions::default()
         };
         let feature = ctx.feature().clone();
         let mut faces = 0;
@@ -163,7 +164,9 @@ impl FilletFeature {
                     .name()
                     .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
             };
-            let result = ctx.operation(OperationKind::Blend, |world| world.blend(body, &chains, options, name));
+            let result = ctx.operation(OperationKind::Blend, |world| {
+                world.blend(body, &chains, options.clone(), name)
+            });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
             faces += new.len();
             ctx.merge_blended(&new);
@@ -259,9 +262,23 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
             };
             (vec![cell(*c), partner], Some(why.near()))
         }
+        BlendError::Overflow(e, x) => (vec![edge(*e), edge(*x)], None),
+        BlendError::CannotExtend(what, _) => (
+            vec![match *what {
+                ExtendTarget::Face(f) => face(f),
+                ExtendTarget::Edge(e) => edge(e),
+            }],
+            None,
+        ),
+        BlendError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
+        BlendError::BelowMinimumSize(a, b) => (vec![vertex(*a), vertex(*b)], None),
+        BlendError::Unclosed(f) => (vec![face(*f)], None),
+        BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
         BlendError::Unsupported(reason) => match *reason {
-            BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) => (vec![edge(e)], None),
-            BlendUnsupported::Overflow(e, x) => (vec![edge(e), edge(x)], None),
+            BlendUnsupported::RunOut(e) | BlendUnsupported::Surface(e) | BlendUnsupported::Ring(e) => {
+                (vec![edge(e)], None)
+            }
+            BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => (vec![edge(e), edge(x)], None),
             BlendUnsupported::Vertex(v) => (vec![vertex(v)], None),
             BlendUnsupported::Strip(f) => (vec![face(f)], None),
         },

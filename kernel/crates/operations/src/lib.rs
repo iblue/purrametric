@@ -28,7 +28,7 @@ mod sweep;
 
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
-    CONVEXITY_SAMPLES, STRIP_SAMPLES, SewPartner,
+    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, OverflowPolicy, STRIP_SAMPLES, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};

@@ -344,6 +344,24 @@ impl Coded for BlendError {
             BlendError::IntersectionFailed(..) => {
                 data.segment("IntersectionFailed");
             }
+            BlendError::Overflow(..) => {
+                data.segment("Overflow");
+            }
+            BlendError::CannotExtend(..) => {
+                data.segment("CannotExtend");
+            }
+            BlendError::ToleranceExceeded(_, needed) => {
+                data.segment("ToleranceExceeded").number(*needed);
+            }
+            BlendError::BelowMinimumSize(..) => {
+                data.segment("BelowMinimumSize");
+            }
+            BlendError::Unclosed(_) => {
+                data.segment("Unclosed");
+            }
+            BlendError::NotManifold(_) => {
+                data.segment("NotManifold");
+            }
             BlendError::Unsupported(reason) => {
                 data.segment("Unsupported");
                 data.segment(match reason {
@@ -352,6 +370,8 @@ impl Coded for BlendError {
                     BlendUnsupported::Overflow(..) => "Overflow",
                     BlendUnsupported::Vertex(_) => "Vertex",
                     BlendUnsupported::Strip(_) => "Strip",
+                    BlendUnsupported::Support(..) => "Support",
+                    BlendUnsupported::Ring(_) => "Ring",
                 });
             }
         }

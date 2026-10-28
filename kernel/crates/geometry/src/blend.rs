@@ -845,6 +845,43 @@ impl Blended {
         Vec2::new(u, unroll(v, 0.0, TAU))
     }
 
+    /// The place (u, v) of the blend at the parameters `s` of its surface, the inverse of [`Blended::on_surface`]: u
+    /// unrolled next to `near_u` where the surface is periodic along the edge, v in (−π, π] about the shoulder point.
+    ///
+    /// Addition: where a point of an intersection with the blend lies relative to its contact and cross curves, without
+    /// inverting the surface.
+    pub fn place_of(&self, s: Vec2, near_u: f64) -> Vec2 {
+        let (u, v) = match self.symmetry {
+            Some(Symmetry::Translation(_)) => (-s.y, s.x),
+            Some(Symmetry::Rotation(_)) => (unroll(s.x, near_u, TAU), s.y - self.beta),
+            None => match self.surface.periods().0 {
+                Some(p) => (unroll(s.x, near_u, p), s.y),
+                None => (s.x, s.y),
+            },
+        };
+        Vec2::new(u, unroll(v, 0.0, TAU))
+    }
+
+    /// The first u in [u0, u1] at which a contact curve runs backwards along the edge (its motion against the tangent
+    /// of the edge), at the knots of the fit of a blend surface: there the support on the side of the ball is more
+    /// tightly curved than the radius, and the contact curve forms a loop. Never for a folded blend, whose contact
+    /// curves are lines and circles in the direction of the edge.
+    ///
+    /// Addition: the check of the operation for the second self-intersection, from the rates the cross sections know.
+    ///
+    /// # Cost
+    /// An exact cross section per knot of the fit.
+    pub fn contact_reverses(&self, u0: f64, u1: f64) -> Option<f64> {
+        let b = self.procedural()?;
+        b.knots(u0, u1).into_iter().find(|&u| match b.section_at(u) {
+            Ok(c) => {
+                let t = b.edge().derivative(u);
+                c.contact_rates.iter().any(|r| r.dot(t) < 0.0)
+            }
+            Err(_) => false,
+        })
+    }
+
     /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
     /// perpendicular to the edge, or the half plane through the axis; unrolled next to `near_u` for a rotation.
     ///
@@ -867,6 +904,25 @@ impl Blended {
                 .section_at(u)
                 .map_or(self.centre, |c| b.placement().apply_point(c.ball)),
             None => self.folded().motion(u - self.t_ref).apply_point(self.centre),
+        }
+    }
+
+    /// The contact point with the support `side` at u: of the exact cross section of a blend surface, or the contact
+    /// point of the reference moved by the symmetry.
+    ///
+    /// Addition: the width of the strip at a place, without fitting a contact curve over a range.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section at u.
+    pub fn contact_at(&self, side: SupportSide, u: f64) -> Result<Vec3, BlendSurfaceError> {
+        match self.procedural() {
+            Some(b) => Ok(b
+                .placement()
+                .apply_point(b.section_at(u)?.contacts[side.index()].position)),
+            None => Ok(self
+                .folded()
+                .motion(u - self.t_ref)
+                .apply_point(self.contact_ref[side.index()].position)),
         }
     }
 
@@ -1406,6 +1462,34 @@ mod tests {
             c.ball.dist(Vec3::new(0.5, R, -R)) < 1e-9,
             "the ball between the front and the top"
         );
+    }
+
+    #[test]
+    fn the_contact_points_of_the_procedural_blend_match_the_folded_one() {
+        let top = plane(Vec3::ZERO, Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let blend = |on_supports: bool| {
+            Surface::blend(
+                &support(&front, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(R),
+                &edge,
+                0.0,
+                1.0,
+                on_supports,
+                [Vec2::ZERO, Vec2::ZERO],
+            )
+            .expect("builds")
+        };
+        let (folded, procedural) = (blend(true), blend(false));
+        assert!(folded.symmetry.is_some() && procedural.symmetry.is_none());
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let a = folded.contact_at(side, 0.25).expect("a cross section");
+            let b = procedural.contact_at(side, 0.25).expect("a cross section");
+            assert!(a.dist(b) < 1e-9, "{side:?}: {a:?} against {b:?}");
+            assert!((a.x - 0.25).abs() < 1e-12, "in the plane of the cross section");
+        }
     }
 
     #[test]

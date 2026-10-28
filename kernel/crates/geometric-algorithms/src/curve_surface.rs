@@ -173,7 +173,7 @@ impl Job<'_> {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
                 true
             }
-            Surface::Nurbs(_) | Surface::Extrusion(_) => false,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => false,
         }
     }
 

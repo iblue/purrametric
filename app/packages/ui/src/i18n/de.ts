@@ -657,9 +657,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Unsupported.Surface':
     'Die Verrundung entlang {o0} lässt sich noch nicht bauen: Verrundet werden nur gerade und kreisförmige Kanten zwischen Flächen, die entlang der Kante ihre Form behalten.',
   'error.Operation.Blend.Unsupported.Overflow':
-    'Die Verrundung entlang {o0} läuft über die Kante {o1}; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
+    'Die Verrundung entlang {o0} würde als Klippenkante an der Kante {o1} entlangrollen; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Gebaut werden Ecken aus drei Kanten mit gleichen Radien und Verrundungen, die an einer Fläche enden.',
+    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten verrundet werden, entsteht nur als Kugel bei gleichen Radien, und konvexe und konkave Verrundungen, die sich dort treffen, werden nicht gebaut.',
+  'error.Operation.Blend.Unsupported.Support':
+    'Die Verrundung entlang {o0} würde über die glatte Kante {o1} auf die nächste Fläche wechseln; das lässt sich noch nicht bauen.',
+  'error.Operation.Blend.Unsupported.Ring':
+    'Die Verrundung der geschlossenen Kante {o0} wird unterwegs von etwas geschnitten; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Strip':
     'Auf {o0} liegt etwas, das die Verrundung entfernen würde, etwa eine Bohrung oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',

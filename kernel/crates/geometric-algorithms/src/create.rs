@@ -538,7 +538,7 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
 }
 
 /// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic or a NURBS surface,
-/// which has an inverse; a procedural surface (an extrusion) has none.
+/// which has an inverse; a procedural surface (an extrusion, a blend surface) has none.
 pub(crate) fn has_inverse(surface: &Surface) -> bool {
     match surface {
         Surface::Plane(_)
@@ -547,7 +547,7 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_) => true,
-        Surface::Extrusion(_) => false,
+        Surface::Extrusion(_) | Surface::Blend(_) => false,
     }
 }
 
