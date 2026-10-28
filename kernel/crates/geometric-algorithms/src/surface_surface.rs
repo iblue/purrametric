@@ -308,20 +308,36 @@ fn assemble(
     }
 }
 
-/// The pieces of a branch not covered by a known branch: a known branch covers the range between the feet of its
-/// ends on the branch if its ends and its middle lie within the tolerance of the branch (and its deviation). A closed
-/// branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
+/// The pieces of a branch not covered by a known branch. On a closed branch a known branch covers the range between
+/// the feet of its ends on the branch if its ends and its middle lie within the tolerance of the branch (and its
+/// deviation). On an open branch it covers the range the two share: from the foot of each of its ends that lies on
+/// the branch, or else from the end of the branch that lies on it, if the middle of that range lies on it as well. A
+/// closed branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
 ///
 /// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
 /// of the range: a known branch covers the arc from one end through the foot of its middle to the other, which may
 /// run across the seam. Rejected: the range between the smaller and the larger foot, which turns a known arc ending
 /// on the seam into the complement of itself.
+///
+/// Decision (on an open branch a known branch covered nothing unless it lay on the branch entirely, as on a closed
+/// one): a known branch is an edge of a face, and the face's range in (u, v), which bounds the search, ends at its
+/// edges. A line along such an edge is clipped where its direction, off the axis of (u, v) by a rounding of 1e-16,
+/// leaves the range: a line of two planes along an edge 110 mm long ended in the middle of the edge, the known
+/// branch reached beyond that end, covered nothing, and the rest of the line lay on the edge as a second branch that
+/// both faces found on their boundary. Rejected: growing the ranges in (u, v) by the tolerance, which needs the
+/// tolerance as a parameter on every kind of surface, and moves where every branch that leaves a face ends.
 fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: f64) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
         let limit = tol + k.deviation;
-        let middle = (k.t0 + k.t1) / 2.0;
-        let feet = [k.t0, middle, k.t1].map(|t| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1));
+        let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
+        let Some(p) = period else {
+            if let Some(range) = shared_range(raw, k, limit) {
+                covered.push(range);
+            }
+            continue;
+        };
+        let feet = [k.t0, (k.t0 + k.t1) / 2.0, k.t1].map(on_raw);
         if feet.iter().any(|&(_, distance)| distance > limit) {
             continue;
         }
@@ -329,23 +345,18 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
             return Vec::new();
         }
         let (s, m, e) = (feet[0].0, feet[1].0, feet[2].0);
-        covered.push(match period {
-            Some(p) => {
-                let from = if representative_from(m, s, p) <= representative_from(e, s, p) {
-                    s
-                } else {
-                    e
-                };
-                let to = if from == s { e } else { s };
-                let start = representative_from(from, raw.t0, p);
-                let mut end = representative_from(to, start, p);
-                if end < representative_from(m, start, p) {
-                    end += p;
-                }
-                (start, end)
-            }
-            None => (s.min(e), s.max(e)),
-        });
+        let from = if representative_from(m, s, p) <= representative_from(e, s, p) {
+            s
+        } else {
+            e
+        };
+        let to = if from == s { e } else { s };
+        let start = representative_from(from, raw.t0, p);
+        let mut end = representative_from(to, start, p);
+        if end < representative_from(m, start, p) {
+            end += p;
+        }
+        covered.push((start, end));
     }
     if covered.is_empty() {
         return vec![(raw.t0, raw.t1, period.is_some())];
@@ -383,6 +394,34 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
     }
     pieces.retain(|&(t0, t1, _)| is_longer_than(&raw.curve, t0, t1, tol));
     pieces
+}
+
+/// The range of the open branch `raw` that the known branch `k` lies on within `limit`: between the feet of the ends
+/// of `k` that lie on `raw` and the ends of `raw` that lie on `k`, if there are two of them and the middle of the
+/// range lies on `k`. A closed `k` lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
+///
+/// # Cost
+/// Up to five projections.
+fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f64)> {
+    let on_known = |p: Vec3| project(&k.curve, p, k.t0, k.t1).1 <= limit;
+    let mut ends: Vec<f64> = Vec::with_capacity(4);
+    if !matches!(k.ends, BranchEnds::Closed) {
+        for t in [k.t0, k.t1] {
+            let (foot, distance) = project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
+            if distance <= limit {
+                ends.push(foot);
+            }
+        }
+    }
+    for t in [raw.t0, raw.t1] {
+        if on_known(raw.curve.eval(t)) {
+            ends.push(t);
+        }
+    }
+    let (s, e) = ends
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), &t| (s.min(t), e.max(t)));
+    (ends.len() >= 2 && s < e && on_known(raw.curve.eval((s + e) / 2.0))).then_some((s, e))
 }
 
 /// Splits a piece of a branch at the hint points on it and adds its branches: a hint point within the tolerance of
@@ -824,6 +863,40 @@ mod tests {
             "the known one and the two uncovered pieces beyond its ends"
         );
         assert!(x.branches[1..].iter().all(|br| br.contact == Contact::Transversal));
+    }
+
+    #[test]
+    fn a_known_branch_reaching_beyond_the_region_covers_the_piece_they_share() {
+        // The line x = 1 of the planes z = 0 and x = 1, known from y = 0 to y = 2, in a region that ends at y = 1: the
+        // known branch covers the line from y = 0 to the end of the region, and only the piece below y = 0 is new.
+        let (a, b) = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::new(1.0, 0.0, 0.0), Vec3::X));
+        let known = IntersectionBranch {
+            pcurve_a: PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0))),
+            pcurve_b: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0))),
+            curve: Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y)),
+            t0: 0.0,
+            t1: 2.0,
+            ends: BranchEnds::Open(0, 1),
+            contact: Contact::Tangential,
+            deviation: LINEAR_RESOLUTION,
+        };
+        let hints = Hints {
+            through: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)],
+            known: vec![known.clone()],
+        };
+        let mut r = region(5.0);
+        r.space.max.y = 1.0;
+        let x = intersect(&a, &b, &r, &hints);
+        assert_eq!(x.branches[0], known);
+        assert_eq!(
+            x.branches.len(),
+            2,
+            "the known one and the piece below it: {:?}",
+            x.branches
+        );
+        let below = &x.branches[1];
+        let (p, q) = (below.curve.eval(below.t0), below.curve.eval(below.t1));
+        assert!(p.y.max(q.y) < TOL && p.y.min(q.y) < -4.0, "{p:?} to {q:?}");
     }
 
     #[test]

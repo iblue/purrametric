@@ -281,8 +281,8 @@ pub trait FaceAlgorithmsFaceRef {
     ) -> Result<Vec<Crossing>, IntersectionError>;
 
     /// The pieces of the intersection curves of this face (a) and `other` (b) that lie in both: the intersection of
-    /// the surfaces within the ranges of both faces and the meet of their boxes, with the tolerance of the largest
-    /// edge of both faces, split at the points `through` and with the branches `known` taken over; every piece that is
+    /// the surfaces within the ranges of both faces and the meet of their boxes grown by the tolerance, with the
+    /// tolerance of the largest edge of both faces, split at the points `through` and with the branches `known` taken over; every piece that is
     /// not known kept if its middle lies inside both faces.
     ///
     /// # Preconditions

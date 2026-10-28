@@ -1,0 +1,18 @@
+description = "Library part 00921582, reduced: a pentagon on Front with an edge from x = −103.38814533568355 to −103.38814533568353, extruded by 25 and the same region extruded again with Add. The line of the start cap and the side of that edge runs off the axis of (u, v) by 1e-16 and was clipped in the middle of the edge, where the range of the cap ends; the known branch of the edge reached beyond the clipped line, covered none of it, and the rest of the line lay on the edge as a second branch: NotConverged."
+
+# Checked by hand: the pentagon, moved by (103.388, 56.569), has the corners (0, 0), (160, 0), (160, 20), (20, 110) and
+# (0, 110): area 11 300 by the shoelace formula, perimeter 110 + 160 + 20 + √(140² + 90²) + 20 = 476.433. A body united
+# with a copy of itself is itself: volume 11 300 · 25 = 282 500, area 2 · 11 300 + 476.433 · 25 = 34 510.829, the
+# centroid of the pentagon (−41.972, −15.507) in x and z and half the depth, −12.5, in y (Front extrudes towards −y).
+# Seven faces, fifteen edges, ten vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 282499.99999999994
+area = 34510.82924427331
+centroid = [-41.9722161321437, -12.5, -15.50695165596173]
