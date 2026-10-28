@@ -253,6 +253,51 @@ fn the_rim_of_a_cylinder_becomes_a_torus() {
 }
 
 #[test]
+fn the_rim_of_a_rod_rounded_with_its_radius_becomes_a_hemisphere() {
+    // The top circle of the cylinder R = 5, H = 10 with r = 5: the ball touches the lid only at its centre, the lid
+    // vanishes, and the rod ends in a hemisphere on its wall at z = 5. π·25·5 + 2/3·π·125.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+    name_all(&mut world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring() && e.curve().eval(0.0).z > 5.0)
+        .map(|e| e.id())
+        .expect("the top rim");
+    let result = fillet(&mut world, body, &[(vec![rim], 5.0)]).expect("the hemisphere");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(
+        world.body(body).faces().count(),
+        3,
+        "the bottom, the wall and the hemisphere"
+    );
+    assert!(matches!(world.face(result.faces[0]).surface(), Surface::Sphere(_)));
+    assert_valid_with_volume(&mut world, body, PI * 25.0 * 5.0 + 2.0 / 3.0 * PI * 125.0);
+}
+
+#[test]
+fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
+    // A blind hole of radius 2 from the top of the cube down to z = 4, its bottom rim rounded with r = 2 (concave):
+    // the bottom vanishes and the hole ends in a hemisphere about (5, 5, 6). 1000 − π·4·4 − 2/3·π·8.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let tool = column(&mut world, 2, 5.0, 5.0, 2.0, 4.0, 8.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(&mut world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring() && (e.curve().eval(0.0).z - 4.0).abs() < 1e-9)
+        .map(|e| e.id())
+        .expect("the bottom rim");
+    let result = fillet(&mut world, body, &[(vec![rim], 2.0)]).expect("the hemisphere");
+    assert_eq!(result.faces.len(), 1);
+    assert!(matches!(world.face(result.faces[0]).surface(), Surface::Sphere(_)));
+    assert_valid_with_volume(&mut world, body, 1000.0 - PI * 4.0 * 4.0 - 2.0 / 3.0 * PI * 8.0);
+}
+
+#[test]
 fn the_rim_of_a_hole_becomes_a_torus() {
     // A hole of radius 3 through the cube, its top rim with r = 1: the spandrel turns at R + r − r/(6·(1 − π/4)).
     let mut world = World::new();

@@ -635,9 +635,13 @@ impl Surface {
             }
             Symmetry::Rotation(frame) => {
                 let (rho, h) = (m2.x, m2.y);
-                if plane.direction(left_point - frame.origin()).x <= 0.0
-                    || plane.direction(right_point - frame.origin()).x <= 0.0
-                {
+                // A contact point on the axis is a pole of the sphere (the rim of a rod rounded with its own radius),
+                // otherwise it lies off the axis on the side of the edge.
+                let off_axis = |p: Vec3| {
+                    let x = plane.direction(p - frame.origin()).x;
+                    x > 0.0 || (on_axis && x.abs() <= LINEAR_RESOLUTION)
+                };
+                if !off_axis(left_point) || !off_axis(right_point) {
                     return None;
                 }
                 let s2 = plane.direction(shoulder);
@@ -937,6 +941,20 @@ impl Blended {
         }
     }
 
+    /// The pole where the contact curve with the support `side` collapses to a point: the contact point of a blend
+    /// folded about an axis that lies on the axis (the sphere that rounds the rim of a rod with the radius of the rod
+    /// touches its end in the point on the axis); empty otherwise.
+    ///
+    /// Addition: the contact curve of such a side is no curve, and the callers leave it out.
+    pub fn pole(&self, side: SupportSide) -> Option<Vec3> {
+        let Some(Symmetry::Rotation(frame)) = self.symmetry else {
+            return None;
+        };
+        let p = self.contact_ref[side.index()].position;
+        let rho = (p - frame.origin()).perpendicular_to(frame.z()).length();
+        (rho <= LINEAR_RESOLUTION).then_some(p)
+    }
+
     /// The contact curve with the support `side` over [u0, u1], in the parameter of the edge.
     ///
     /// Folded: the path of the contact point under the symmetry, a line or a circle about the axis; on the blend the
@@ -947,9 +965,16 @@ impl Blended {
     /// ([`BlendSurface::contact_pcurves`]), on the support the fit through the parameters of the contact points; both
     /// fitted over [u0, u1], their deviation that of the fits.
     ///
+    /// # Preconditions
+    /// The side has no pole ([`Blended::pole`]).
+    ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1].
     pub fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError> {
+        assert!(
+            self.pole(side).is_none(),
+            "the contact curve of a side whose contact point is a pole is a point, which the callers leave out"
+        );
         if let Some(b) = self.procedural() {
             let (on_blend, on_support, deviation) = b.contact_pcurves(side, u0, u1)?;
             return Ok(ContactCurve {
@@ -1208,7 +1233,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere() {
+    fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere_with_a_pole() {
         let (radius, height) = (5.0, 3.0);
         let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
         let mantle = Surface::Cylinder(Cylinder::new(
@@ -1235,8 +1260,8 @@ mod tests {
         };
         assert!((t.major() - (radius - R)).abs() < 1e-14 && t.minor() == R);
         check_against_definition(&b, [&mantle, &top], &[0.0, 1.0, 4.0]);
-        // With the radius of the boss the ball would touch the top on the axis: the contact curve is a point, the
-        // ball does not move along the edge, and there is no cross section of a channel surface.
+        // With the radius of the boss the ball touches the top on the axis: its centre lies on the axis, the blend
+        // is the sphere about it, and the contact curve on the top is a pole.
         let ball = Surface::blend(
             &support(&mantle, NormalSide::Negative),
             &support(&top, NormalSide::Negative),
@@ -1246,8 +1271,25 @@ mod tests {
             2.0 * PI,
             true,
             SEEDS,
+        )
+        .expect("folds");
+        let Surface::Sphere(sphere) = &ball.surface else {
+            panic!("a sphere, got {:?}", ball.surface)
+        };
+        assert!(sphere.frame().origin().dist(Vec3::new(0.0, 0.0, height - radius)) < 1e-12);
+        assert_eq!(
+            ball.pole(SupportSide::Left),
+            None,
+            "the contact curve on the mantle is its circle at the centre"
         );
-        assert_eq!(ball, Err(BlendSurfaceError::NoSection(0.0)));
+        let pole = ball.pole(SupportSide::Right).expect("the contact on the top is a pole");
+        assert!(pole.dist(Vec3::new(0.0, 0.0, height)) < 1e-12, "{pole:?}");
+        assert!(
+            b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none(),
+            "the torus has none"
+        );
+        let wall = ball.contact(SupportSide::Left, 0.0, 2.0 * PI).expect("exact");
+        assert!((wall.curve.eval(1.0).z - (height - radius)).abs() < 1e-12);
     }
 
     /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it

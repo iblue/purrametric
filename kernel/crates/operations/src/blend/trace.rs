@@ -30,6 +30,7 @@ use pm_geometry::{
     SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
 };
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use super::definition::Chain;
@@ -123,8 +124,9 @@ pub(super) struct TracedPiece {
     pub width: f64,
     /// The blend is convex: the ball lies in the material.
     pub convex: bool,
-    /// The contact curves left and right over `range`.
-    pub contacts: [ContactCurve; 2],
+    /// The contact curves over its range, left and right; none on a side whose contact point is a pole (only on a
+    /// ring piece, see [`Blended::pole`]).
+    pub contacts: [Option<ContactCurve>; 2],
 }
 
 impl TracedPiece {
@@ -137,11 +139,25 @@ impl TracedPiece {
         if !(a < place.x && place.x < b) || same_parameter(place.x, a) || same_parameter(place.x, b) {
             return false;
         }
-        let v = |side: usize| {
-            let on = self.contacts[side].on_blend.eval(place.x);
-            self.blended.place_of(on, place.x).y
+        let (pole_left, pole_right) = self.blended.contact_places();
+        let v = |side: usize| match &self.contacts[side] {
+            Some(c) => {
+                let on = c.on_blend.eval(place.x);
+                self.blended.place_of(on, place.x).y
+            }
+            None => [pole_left, pole_right][side],
         };
         v(0) < place.y && place.y < v(1)
+    }
+
+    /// The contact curve `side`.
+    ///
+    /// # Preconditions
+    /// The side has a contact curve: the piece is not a ring piece with a pole there.
+    pub fn contact(&self, side: usize) -> &ContactCurve {
+        self.contacts[side]
+            .as_ref()
+            .expect("only the side of a ring piece whose contact point is a pole has no contact curve")
     }
 }
 
@@ -306,8 +322,8 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 continue;
             }
             for (side, corner) in corners[k].iter_mut().enumerate() {
-                let p = piece.contacts[side].curve.eval(u);
-                let tol = piece.contacts[side].deviation.max(LINEAR_RESOLUTION);
+                let p = piece.contact(side).curve.eval(u);
+                let tol = piece.contact(side).deviation.max(LINEAR_RESOLUTION);
                 let on = match ends[i][k] {
                     PieceEnd::Joint(j, kj) => {
                         let other = if k != kj { side } else { 1 - side };
@@ -458,10 +474,20 @@ impl Builder<'_> {
                 return Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), limit));
             }
         }
+        let ring = matches!(ends[0], PieceEnd::Around);
         let contact = |side| {
+            if blend.blended.pole(side).is_some() {
+                // A pole only closes a ring piece; at an open end it would be a corner of the cross curves.
+                return if ring {
+                    Ok(None)
+                } else {
+                    Err(BlendError::Unsupported(BlendUnsupported::Surface(edge)))
+                };
+            }
             blend
                 .blended
                 .contact(side, range.0, range.1)
+                .map(Some)
                 .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection))
         };
         Ok(TracedPiece {
@@ -498,7 +524,9 @@ impl Builder<'_> {
                         if support != b.supports[sj] {
                             continue;
                         }
-                        let (ca, cb) = (&a.contacts[si], &b.contacts[sj]);
+                        let (Some(ca), Some(cb)) = (&a.contacts[si], &b.contacts[sj]) else {
+                            continue;
+                        };
                         let tol = ca.deviation.max(cb.deviation).max(LINEAR_RESOLUTION);
                         let x = ca
                             .curve
@@ -538,7 +566,7 @@ impl Builder<'_> {
     /// A cross curve of a piece at u from the left contact point to the right one.
     fn cross_curve(&mut self, piece: &TracedPiece, u: f64, corners: [usize; 2], kind: SheetCurveKind) -> usize {
         let v = |side: usize| {
-            let on = piece.contacts[side].on_blend.eval(u);
+            let on = piece.contact(side).on_blend.eval(u);
             piece.blended.place_of(on, u).y
         };
         self.curves.push(SheetCurve {
@@ -547,9 +575,10 @@ impl Builder<'_> {
             t1: v(1),
             start: Some(corners[0]),
             end: Some(corners[1]),
-            tol: piece.contacts[0]
+            tol: piece
+                .contact(0)
                 .deviation
-                .max(piece.contacts[1].deviation)
+                .max(piece.contact(1).deviation)
                 .max(LINEAR_RESOLUTION),
             kind,
         });
@@ -600,7 +629,7 @@ impl Builder<'_> {
         meets: &[(f64, usize)],
     ) -> Result<Vec<Segment>, BlendError> {
         let support = piece.supports[side];
-        let contact = &piece.contacts[side];
+        let contact = piece.contact(side);
         let (a, b) = piece.range;
         let tol = contact.deviation.max(LINEAR_RESOLUTION);
         let face = self.world.face(support);
@@ -699,10 +728,10 @@ impl Builder<'_> {
             .find(|l| l.face().id() == support)
             .expect("the blended edge has a lane in each of its supports");
         let from = lane.pcurve().eval(u);
-        let to = piece.contacts[side].on_support.eval(u);
+        let to = piece.contact(side).on_support.eval(u);
         let line = PCurve::Line2(Line2::new(from, to - from));
         let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
-        let tol = piece.contacts[side].deviation.max(LINEAR_RESOLUTION);
+        let tol = piece.contact(side).deviation.max(LINEAR_RESOLUTION);
         let crossings = face.crossings(&curve, &line, 0.0, 1.0, tol).map_err(|why| {
             BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
         })?;
@@ -714,7 +743,7 @@ impl Builder<'_> {
     }
 
     /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support or `Free` beyond it
-    /// (an overflow, checked as for an open piece), as a loop of its own; the two loops run as the sides of an open
+    /// (an overflow, checked as for an open piece), as a loop of its own, none at a pole inside the support; the two loops run as the sides of an open
     /// piece do, the left one along the edge and the right one against it, both reversed for a concave blend.
     ///
     /// # Errors
@@ -727,9 +756,22 @@ impl Builder<'_> {
         let mut loops = Vec::with_capacity(2);
         for side in 0..2 {
             let support = piece.supports[side];
-            let contact = &piece.contacts[side];
-            let tol = contact.deviation.max(LINEAR_RESOLUTION);
             let face = self.world.face(support);
+            let Some(contact) = &piece.contacts[side] else {
+                // A pole: the ball touches the support in one point, which lies inside it, and the whole support is
+                // the strip; the piece has no loop there.
+                let side = [SupportSide::Left, SupportSide::Right][side];
+                let pole = piece
+                    .blended
+                    .pole(side)
+                    .expect("a side without a contact curve has a pole");
+                let (uv, _) = face.surface().project(pole, face.uv_box());
+                if face.classify(uv) != Containment::Inside {
+                    return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
+                }
+                continue;
+            };
+            let tol = contact.deviation.max(LINEAR_RESOLUTION);
             let crossings = face
                 .crossings(&contact.curve, &contact.on_support, a, b, tol)
                 .map_err(|why| {
@@ -952,7 +994,7 @@ impl Builder<'_> {
     /// itself over the segment, or the edge it lies on with the curve of the contact on the blend mapped to the
     /// parameter of the edge.
     fn contact_use(&mut self, piece: &TracedPiece, side: usize, s: Segment) -> Result<SheetUse, BlendError> {
-        let contact = &piece.contacts[side];
+        let contact = piece.contact(side);
         if let Some((edge, alpha, beta)) = s.on_edge {
             let e = self.world.edge(edge);
             let known = self

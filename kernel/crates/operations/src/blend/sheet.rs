@@ -292,15 +292,18 @@ pub(super) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
 /// The folded blend of one edge of a chain, from B1 of the general path ([`super::trace::blend_of_edge`]).
 ///
 /// # Errors
-/// Those of B1; [`BlendUnsupported::Surface`] for a blend that does not fold or a cross section that is not
-/// constant, which the closed form does not resolve.
+/// Those of B1; [`BlendUnsupported::Surface`] for a blend that does not fold, a cross section that is not constant or a
+/// contact curve that collapses to a pole, which the closed form does not resolve.
 fn edge_blend(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlend, BlendError> {
     let not_folded = BlendError::Unsupported(BlendUnsupported::Surface(edge));
     if chain.section.constant_size().is_none() {
         return Err(not_folded);
     }
     let b = blend_of_edge(world, edge, chain)?;
-    if b.blended.symmetry.is_none() {
+    let pole = [SupportSide::Left, SupportSide::Right]
+        .into_iter()
+        .any(|side| b.blended.pole(side).is_some());
+    if b.blended.symmetry.is_none() || pole {
         return Err(not_folded);
     }
     let e = world.edge(edge);
