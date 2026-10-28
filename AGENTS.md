@@ -44,6 +44,8 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 
 Eine Aufgabe vollständig bearbeiten, auch wenn sie mehrere Dokumente berührt, und erst am Ende berichten. Vorher nur fragen, wenn eine Entscheidung die Architektur prägt und mehrere gleichwertige Lösungen hat. Nichts umsetzen, was nicht zur Aufgabe gehört; was dabei auffällt, am Ende melden. Entscheidungen mit Begründung und verworfenen Alternativen festhalten. Wo etwas unklar ist, eine begründete Entscheidung treffen statt eine offene Frage zu notieren.
 
+**Vorschläge sind sauber.** Ein Vorschlag, eine Empfehlung oder eine Aufwandsschätzung beschreibt die saubere Lösung nach den Regeln dieser Datei, nie eine kleinere, die sie verletzt. Aufwand, Größe des Diffs und gesperrte Bereiche (z. B. „dort arbeitet jemand“) bestimmen, wann etwas gebaut wird, nicht wie. Ein neues Konzept des Fachgebiets (Ebene, Achse, Punkt, …) ist ein eigener Typ bzw. ein eigenes Feature, nie ein Feld oder eine Variante eines anderen Konzepts. Was unter „Offene Fragen“ in der Doku steht, ist keine Entscheidung und keine Begründung.
+
 Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
 
 Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
