@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-185852: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, intersected; an edge between the base and the arc face of the first rounded with r = 13 (Fillet 10), then the edge where the arc faces cross rounded with r = 3 (Fillet 11). The reporter saw the fillet fail for different reasons at r = 1 and r = 3 (Operation.Blend.TooBig among them; whether that is justified is open) and asks for a sweep of radii. At this revision Fillet 11 builds, in 1.4 s in the release build (measured 2026-10-28; target below 100 ms). The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

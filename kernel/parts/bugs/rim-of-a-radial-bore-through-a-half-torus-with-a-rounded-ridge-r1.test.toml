@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-192225: a disc of radius 101.5 with a V-shaped ridge towards the axis, revolved by 180° about a line 306.5 away (a half torus with a ridge on its inner side), with a radial bore of radius 79 through the middle of its tube; the ridge rounded with r = 19 (Fillet 4), then one rim of the bore rounded with r = 1 (Fillet 5). When reported, Fillet 5 failed with Operation.Blend.IntersectionFailed; at this revision it builds, but takes 4.2 s in the release build (measured 2026-10-28). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

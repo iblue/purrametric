@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-152303: a lens (the overlap of a circle of radius 31.76 and an arc of radius 37.47) on Right, revolved by 232° about a vertical line beside it; the edge between the end face and the side of the arc rounded with r = 7 (Fillet 1). The reporter measured 23.6 s in the debug build. It builds, but takes 1.2 s in the release build (measured 2026-10-28). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

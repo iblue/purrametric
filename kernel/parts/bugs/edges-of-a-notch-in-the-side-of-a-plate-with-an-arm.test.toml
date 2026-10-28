@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-212355: a plate 90 × 60 × 10 with rounded corners and four holes, an arm 92 long with an eye standing on one side, slots and many rounds of r = 1 to 9; then a notch (a circular segment of radius 19) cut 17 deep into the opposite side, its edges rounded with r = 1 (Fillet 9). When reported, Fillet 9 failed with Operation.Blend.Unclosed; at this revision it builds. The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

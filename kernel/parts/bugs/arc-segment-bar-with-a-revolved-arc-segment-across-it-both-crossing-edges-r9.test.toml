@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-184717: a circular segment of radius 65.89 on Front, extruded symmetrically by 500, with a circular segment on Right revolved by 179° about a line 228 away added across it; both edges where they cross rounded with r = 9 (Fillet 2). The reporter found the fillet slow. It builds, but takes 3.7 s in the release build (measured 2026-10-28). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

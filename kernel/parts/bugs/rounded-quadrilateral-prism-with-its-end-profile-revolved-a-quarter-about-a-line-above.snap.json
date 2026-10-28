@@ -1,0 +1,96 @@
+{
+  "test": "bugs/rounded-quadrilateral-prism-with-its-end-profile-revolved-a-quarter-about-a-line-above",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Revolve 2",
+    "error": "Operation.Boolean.IntersectionFailed.Coincident"
+  },
+  "hash": "72ed66b472196092",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 1531710.848053841,
+      "area": 80485.71579198258,
+      "centroid": [
+        83.5,
+        11.625812137876494,
+        18.096601026414227
+      ],
+      "min": [
+        0.0,
+        -61.10959988838343,
+        -18.63620995524565
+      ],
+      "max": [
+        167.00000000000006,
+        80.65885700233505,
+        62.22153222719093
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 306,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 1431,
+        "LeafCopies": 10,
+        "Projections": 88,
+        "SurfaceEvaluations": 700
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 82,
+        "LeafCopies": 4,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CurveEvaluations": 13253,
+        "NewtonSolves": 4,
+        "NewtonSteps": 1,
+        "Projections": 7368,
+        "QuadratureIntervals": 216,
+        "RootSteps": 3270,
+        "SurfaceEvaluations": 2431
+      }
+    }
+  ]
+}

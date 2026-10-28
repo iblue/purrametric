@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-185923: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, intersected; an edge between the base and the arc face of the first and the edge where the arc faces cross rounded together with r = 13 (Fillet 10). When reported, Fillet 10 failed with Operation.Blend.IntersectionFailed; today it fails with Operation.Blend.NotManifold, after 2.8 s in the release build (measured 2026-10-28; target below 100 ms). Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 10"
+error = "Operation.Blend.NotManifold"

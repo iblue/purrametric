@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-151855: a D-shaped profile on Right (a rectangle 113 × 75 with an arc of radius 44 on one side) extruded by 49, the edges where the arc meets the straight sides rounded with r = 29, the edge between the end face and one of these rounds with r = 18, a cut with an arc of radius 82 into the opposite side, its edges rounded with r = 5 and r = 24; then the edge between that side and the start face rounded with r = 14 (Fillet 6), which runs over the earlier rounds. When reported, Fillet 6 failed with Operation.Blend.Unsupported.Support; today it fails with Operation.Blend.CannotExtend. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 6"
+error = "Operation.Blend.CannotExtend"

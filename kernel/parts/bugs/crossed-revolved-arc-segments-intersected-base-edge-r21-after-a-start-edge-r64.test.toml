@@ -1,0 +1,4 @@
+description = "Bug report 2026-10-28-191514: two circular segments revolved about distant axes so that they cross: a segment of radius 64.67 on Right, revolved by 179° about a line 228 away, and a segment of radius 65.89 on Front, revolved by 99° about a line 245 away, intersected; the edge between the base of the first and the start face of the second rounded with r = 64 (Fillet 12), then an edge between the base and the arc face of the first rounded with r = 21 (Fillet 14). The reporter found the fillet slow and building only for some radii; it should build for every radius up to at least r = 21 (a sweep of radii is asked for). It builds, but takes 2.4 s in the release build (measured 2026-10-28). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# No expectations on the bodies: the result is not checked by hand. The snapshot keeps it so that a change shows;
+# validity and determinism are checked as for every test.

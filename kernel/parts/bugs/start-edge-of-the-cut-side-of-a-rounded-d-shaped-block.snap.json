@@ -1,0 +1,150 @@
+{
+  "test": "bugs/start-edge-of-the-cut-side-of-a-rounded-d-shaped-block",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 8,
+    "name": "Fillet 6",
+    "error": "Operation.Blend.CannotExtend"
+  },
+  "hash": "891934020bbbe63f",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 17,
+      "edges": 41,
+      "vertices": 26,
+      "genus": 0,
+      "volume": 390281.1486699442,
+      "area": 34046.127087143235,
+      "centroid": [
+        21.21736822328877,
+        -0.06965667249209084,
+        8.380874575351188
+      ],
+      "min": [
+        0.0,
+        -65.24061901448243,
+        -36.12325033410501
+      ],
+      "max": [
+        49.00000000000001,
+        67.95840229410689,
+        52.859426529868806
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)",
+        "Extrude 2 · Side(Sketch 2 / Arc 1)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Arc 1)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Arc 1)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Arc 1)))))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Arc 1)))))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 5 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 71,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 379,
+        "Projections": 10,
+        "SurfaceEvaluations": 296
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 904,
+        "LeafCopies": 10,
+        "Projections": 76,
+        "SurfaceEvaluations": 513
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "CurveEvaluations": 1462,
+        "LeafCopies": 18,
+        "Projections": 77,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 908
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 52,
+        "LeafCopies": 3,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 2943,
+        "LeafCopies": 21,
+        "Projections": 932,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 1386
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "CurveEvaluations": 5611,
+        "LeafCopies": 11,
+        "NewtonSolves": 944,
+        "NewtonSteps": 1146,
+        "NotConverged": 4,
+        "Projections": 3020,
+        "QuadratureIntervals": 169,
+        "RootSteps": 1932,
+        "SurfaceEvaluations": 11773
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "CurveEvaluations": 20257,
+        "LeafCopies": 21,
+        "NewtonSolves": 3082,
+        "NewtonSteps": 3559,
+        "NotConverged": 69,
+        "Projections": 4653,
+        "QuadratureIntervals": 410,
+        "RootSteps": 2958,
+        "SurfaceEvaluations": 38287
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "CurveEvaluations": 13858,
+        "NewtonSolves": 1248,
+        "NewtonSteps": 1838,
+        "NotConverged": 34,
+        "Projections": 78,
+        "SurfaceEvaluations": 24442
+      }
+    }
+  ]
+}

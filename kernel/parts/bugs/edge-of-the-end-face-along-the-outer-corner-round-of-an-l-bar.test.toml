@@ -1,0 +1,8 @@
+description = "Bug report 2026-10-28-115947: an L-shaped profile on Right extruded symmetrically by 50, its outer and inner corner edges rounded with r = 10 (Fillet 1), then the edge between an end face and the outer corner round rounded with r = 10 as well (Fillet 2). The reporter saw Operation.Blend.TooBig (radius too large); whether that is justified for a round as large as the round it runs along is open. Today Fillet 2 fails with Operation.Blend.Unsupported.Surface. Expected: the fillet builds; the failure is the bug."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows. When the fillet builds, the failure gives way to the checked bodies.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Surface"
