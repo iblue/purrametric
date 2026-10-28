@@ -81,7 +81,7 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "CurveEvaluations": 24715,
+        "CurveEvaluations": 24729,
         "LeafCopies": 10,
         "NewtonSolves": 6908,
         "NewtonSteps": 9550,

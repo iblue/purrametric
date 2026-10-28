@@ -1,0 +1,41 @@
+description = "Bug report 2026-10-28-144201: a quadrilateral on Right with the corners (−17.923, 62.026), (−83.333, −15.945), (93.937, −19.263), (51.516, 62.263) extruded 167, its long edges rounded with radius 20, a slab added across its end and a hole of radius 37.071 tilted by 37.8° about y, which cuts through the top and deep into both upper rounds; the four edges of its top rim rounded with radius 1. Where the hole comes within 1.4 of the smooth edge between a round and the side below it, the contact curve on the round runs over that edge onto the side and back; the blend on the side was built to the end of the edge, where the ball no longer fits between the side and the hole, and the fillet failed with Operation.Blend.TooBig."
+
+# Checked by hand, independently of the kernel, by quadrature in numpy and scipy. The body before the round: the
+# prism (its profile, the quadrilateral less the corners, is the inner quadrilateral of the centres of the corners
+# grown by 20: 9171.921246 times 167) plus the slab (its parallelogram times 324) less their overlap (over z the
+# x-extent of the slab in the prism times the y-extent of the profile) less the hole in the prism (over the disc of the
+# hole the chord of each line along its axis inside the prism, piecewise linear across the disc): 1872584.323126 and
+# the centroid (124.67018971, 5.18258636, 22.35425859). Its area, from the same pieces and the wall of the hole inside
+# the prism (per angle the chord of its generator): 205854.172487.
+#
+# The round: the ball of radius 1 touches the wall of the hole and the outside of the rounded prism, one G1 surface
+# whose signed distance in the plane of the profile is that of the inner quadrilateral less 20. Its centre runs where
+# that distance is −1 and the distance from the axis of the hole 38.071, the spine, at each angle around the axis as
+# high as the profile shrunk by 1 allows; where that is on the side below the round, the ball rolls on the side. In the
+# plane perpendicular to the spine the round removes what lies between the ball and the body along the rays from the
+# centre between both contact points; with the curvature vector k of the spine the volume element is 1 − k·(q − c):
+# 197.960305 over 32000 places of the spine (197.963287 over 2000, 197.960592 over 8000), the moments likewise. The
+# blend has the area of the arcs, 511.327561; it replaces the strips on the wall (437.879343, in the developed wall)
+# and on the prism (451.740403, in the developed prism between the rim and the contact curve): the area changes by
+# −378.292185, the kernel's by −378.292184. Volume 1872386.362821, area 205475.880302, centroid
+# (124.67434269, 5.17990083, 22.35053509); the kernel's agree to 1.1·10⁻⁴, 1.5·10⁻⁴ and 5·10⁻⁹.
+#
+# 18 faces before: the start and the end of the prism, its four sides (the top in two pieces, one each side of the
+# hole) and four rounds, six of the slab and the wall of the hole. The rim, four edges between the top and both rounds
+# with four vertices on their smooth edges, becomes ten pieces: three on each edge on the top (the contact curve on the
+# top crosses the smooth edges to the rounds a little before the joints), one on the edge on the first round, and on
+# the edge on the second round one before, one on the side and one after the stretch where the ball rolls on the side.
+# That stretch cuts the second round in two: 29 faces. Ten cross curves and twenty contact curves replace the four
+# edges of the rim, and the smooth edge between the second round and the side is split where the ball leaves it: 75
+# edges; the twenty corners of the cross curves replace the four vertices of the rim: 48 vertices. Genus 1, the hole.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 75
+vertices = 48
+genus = 1
+volume = 1872386.362821
+area = 205475.880302
+centroid = [124.67434269, 5.17990083, 22.35053509]

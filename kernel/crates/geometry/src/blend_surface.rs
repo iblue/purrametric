@@ -1393,6 +1393,7 @@ mod tests {
     use crate::cylinder::Cylinder;
     use crate::eval::PCurveEval;
     use crate::frame::Frame;
+    use crate::intersection_curve::{IntersectionCurve, SurfacePair};
     use crate::line::Line;
     use crate::plane::Plane;
     use crate::test_support::*;
@@ -1666,6 +1667,76 @@ mod tests {
                         "the surface at ({w}, {v}) from {u}"
                     );
                 }
+            }
+        }
+    }
+
+    /// The corner round and the hole of a part whose blend failed: a cylinder of radius 20 along the x axis, its
+    /// material inside, and a cylinder of radius 37.071 tilted by 37.8° about the y axis, its material outside, which
+    /// cuts deep into the round. The edge is the curve where they meet, seeded at its point on the top of the round.
+    fn round_and_hole() -> (Surface, Surface, Curve) {
+        let round = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(0.0, 39.398_581_645, 42.221_532_227), -Vec3::X, Vec3::Z).expect("a frame"),
+            20.0,
+        ));
+        let axis = Vec3::new(-0.612_823_886_9, 0.0, 0.790_219_516_1);
+        let hole = Surface::Cylinder(Cylinder::new(
+            Frame::new(
+                Vec3::new(171.723_328_253, 18.644_913_367, -71.998_924_902),
+                axis,
+                -Vec3::Y,
+            )
+            .expect("a frame"),
+            37.071_018_924,
+        ));
+        let pair = SurfacePair::new(round.clone(), hole.clone(), None);
+        let near = Vec3::new(106.564, 39.330, 62.221);
+        let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(near, Vec2::ZERO);
+        let (a, b) = (uv(&round), uv(&hole));
+        let tangent = round
+            .normal(a.x, a.y)
+            .cross(hole.normal(b.x, b.y))
+            .normalized()
+            .expect("the cylinders cut across");
+        let seed = pair.correct(near, tangent, a, b).expect("the corrector converges");
+        let edge = Curve::Intersection(Arc::new(IntersectionCurve::new(pair, seed, false)));
+        (round, hole, edge)
+    }
+
+    #[test]
+    fn a_blend_started_at_the_upper_end_of_a_long_range_is_that_started_at_the_lower_end() {
+        // The round of radius 1 along the rim of the hole of `round_and_hole`, started at its cross section at the
+        // upper end of a long range. The fit asks its places from the lower end on; a single march from the start
+        // reached them only by extrapolating the cross section across the whole range, Newton converged there to a
+        // ball that touches the cylinders elsewhere, and the fit failed. Marched down the spans of the edge first, the
+        // blend has the cross sections and the surface of the blend started at the lower end.
+        let (round, hole, edge) = round_and_hole();
+        let (t0, t1) = (0.0, 44.0);
+        let left = BlendSupport::Surface(round.clone(), NormalSide::Negative);
+        let right = BlendSupport::Surface(hole.clone(), NormalSide::Positive);
+        let blend = |start| match BlendSurface::new(
+            left.clone(),
+            right.clone(),
+            circular(Law::Constant(1.0)),
+            edge.clone(),
+            t0,
+            t1,
+            start,
+        ) {
+            Ok(b) => b,
+            Err(e) => panic!("a cross section everywhere, got {e:?}"),
+        };
+        let lower = blend(BlendStart::Edge(seeds(&round, &hole, &edge, t0)));
+        let known = lower.section_at(t1).expect("a cross section");
+        let upper = blend(BlendStart::Section(t1, known.contacts.map(|c| c.uv)));
+        for w in [t0, 5.0, 13.0, 22.0, 37.0, t1] {
+            let (a, b) = (lower.section_at(w).expect("built"), upper.section_at(w).expect("built"));
+            assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {w}");
+            for v in [-1.0, -0.5, 0.0] {
+                assert!(
+                    lower.eval(w, v).dist(upper.eval(w, v)) < FIT_MATCH,
+                    "the surface at ({w}, {v})"
+                );
             }
         }
     }

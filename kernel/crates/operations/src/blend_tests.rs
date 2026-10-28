@@ -566,6 +566,102 @@ fn a_round_rolls_over_the_smooth_edges_of_a_slanted_rim() {
     assert_valid_with_volume_to(&mut world, body, opening + bottom, ROLLED_MASS_TARGET);
 }
 
+/// The radius of the round along the top edge at y = 10 of the block of [`hole_in_a_round`].
+const EDGE_ROUND: f64 = 3.0;
+
+/// The radius of the hole of [`hole_in_a_round`].
+const ROUND_HOLE: f64 = 2.5;
+
+/// The block from (0, −10, 0) to (20, 10, 10), its top edge at y = 10 rounded with [`EDGE_ROUND`], and a hole of
+/// radius [`ROUND_HOLE`] along (0, 0.6, 1) through (10, 7.9, 10): it cuts the top and deep into the round, up to 1 from
+/// the smooth edge between the round and the side y = 10, and leaves through the bottom. With the point of the axis
+/// at the top and its direction, and the top rim of the hole, the closed chain of its edges on the top and the round.
+fn hole_in_a_round(world: &mut World) -> (BodyId, Vec3, Vec3, EdgeId) {
+    let body = block(world, 1, Vec3::new(0.0, -10.0, 0.0), Vec3::new(20.0, 10.0, 10.0));
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(0.0, 10.0, 10.0), Vec3::new(20.0, 10.0, 10.0));
+    fillet(world, body, &[(vec![edge], EDGE_ROUND)]).expect("the round of the edge");
+    let through = Vec3::new(10.0, 7.9, 10.0);
+    let axis = Vec3::new(0.0, 0.6, 1.0).normalized().expect("not zero");
+    let frame = Frame::new(through - axis * 15.0, axis, Vec3::X).expect("not parallel");
+    let tool = column_on(world, 2, frame, ROUND_HOLE, 30.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let m = e.curve().eval((e.t0() + e.t1()) / 2.0);
+            let off = m - through;
+            (off - axis * off.dot(axis)).length() < ROUND_HOLE + 1e-6 && m.z > 7.0 && m.y < 7.0
+        })
+        .map(|e| e.id())
+        .expect("the rim of the hole on the top");
+    (body, through, axis, rim)
+}
+
+/// The signed distance of (y, z) from the cross section of the block of [`hole_in_a_round`] near its rounded edge,
+/// negative inside: from the top, the round about (7, 7) or the side.
+fn from_rounded_edge(y: f64, z: f64) -> f64 {
+    let centre = 10.0 - EDGE_ROUND;
+    if y > centre && z > centre {
+        (Vec2::new(y, z) - Vec2::new(centre, centre)).length() - EDGE_ROUND
+    } else {
+        (y - 10.0).max(z - 10.0)
+    }
+}
+
+#[test]
+fn a_round_rolls_onto_a_side_and_back_where_a_hole_cuts_deep_into_a_round() {
+    // The rim of the hole of `hole_in_a_round` rounded with r = 0.5. Where the hole comes nearest to the side, the
+    // contact curve on the round runs over the smooth edge onto the side and back: the ball rolls on the side there,
+    // and the blend over the round cannot reach on along its edge, because the round and the wall of the hole part
+    // beyond it. Every point of every face of the blend lies at r from the centre of a ball that touches both: at r
+    // inside the rounded block and at the radius of the hole plus r from its axis; some of those centres lie on the
+    // plane y = 10 − r below the round, the ball on the side.
+    let mut world = World::new();
+    let (body, through, axis, rim) = hole_in_a_round(&mut world);
+    let r = 0.5;
+    let result = fillet(&mut world, body, &[(vec![rim], r)]).expect("the blend succeeds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let mut on_side = 0;
+    let mut checked = 0;
+    for &f in &result.faces {
+        let face = world.face(f);
+        let uv = face.uv_box();
+        for i in 0..=FACE_SAMPLES {
+            for j in 0..=FACE_SAMPLES {
+                let (fu, fv) = (i as f64 / FACE_SAMPLES as f64, j as f64 / FACE_SAMPLES as f64);
+                let at = Vec2::new(
+                    uv.min.x + (uv.max.x - uv.min.x) * fu,
+                    uv.min.y + (uv.max.y - uv.min.y) * fv,
+                );
+                if face.classify(at) != Containment::Inside {
+                    continue;
+                }
+                let centre = face.surface().eval(at.x, at.y) - face.normal(at) * r;
+                let off = centre - through;
+                let from_axis = (off - axis * off.dot(axis)).length();
+                assert!(
+                    (from_rounded_edge(centre.y, centre.z) + r).abs() < FIT_MATCH,
+                    "inside the block by r: {centre:?}"
+                );
+                assert!(
+                    (from_axis - ROUND_HOLE - r).abs() < FIT_MATCH,
+                    "off the axis: {centre:?} at {from_axis}"
+                );
+                if centre.z < 10.0 - EDGE_ROUND - FIT_MATCH {
+                    on_side += 1;
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > FACE_SAMPLES, "points inside the faces: {checked}");
+    assert!(on_side > 0, "the ball rolls on the side");
+}
+
 /// The half angle of the arc of the D-shaped prism: the arc of radius 5 about the origin from −60° to 60°.
 const D_HALF_ANGLE: f64 = PI / 3.0;
 
