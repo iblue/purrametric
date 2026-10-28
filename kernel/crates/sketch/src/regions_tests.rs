@@ -327,3 +327,66 @@ fn a_circle_region_is_sampled_within_the_chord() {
         assert!((5.0 - MESH_CHORD..=5.0 + 1e-12).contains(&r), "r {r}");
     }
 }
+
+#[test]
+fn a_region_lies_in_a_hole_of_the_region_around_it_and_not_beside_it() {
+    // A rectangle with a circular hole halved by a line, and a neighbour on the right sharing an edge of it.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(circle_edits(12, 5.0, 3.0, 2.0));
+    edits.extend(line_edits(14, 2.5, 3.0, 7.5, 3.0));
+    edits.extend(line_edits(17, 10.0, 0.0, 14.0, 0.0));
+    edits.extend(line_edits(20, 14.0, 0.0, 14.0, 6.0));
+    edits.extend(line_edits(23, 14.0, 6.0, 10.0, 6.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 4, "the ring, two halves of the disc, the neighbour");
+    let ring = regions.iter().find(|r| r.loops.len() == 2).expect("the ring");
+    let (halves, neighbour): (Vec<&Region>, Vec<&Region>) = regions
+        .iter()
+        .filter(|r| r.loops.len() == 1)
+        .partition(|r| r.bounding_box.max.x < 10.0);
+    assert_eq!((halves.len(), neighbour.len()), (2, 1));
+    assert!(halves.iter().all(|h| h.lies_in_hole_of(ring)));
+    assert!(
+        !neighbour[0].lies_in_hole_of(ring),
+        "beside the ring, sharing an edge of its outer contour"
+    );
+    for r in &regions {
+        assert!(!r.lies_in_hole_of(r), "no region lies in its own hole");
+        assert!(!ring.lies_in_hole_of(r), "the ring lies in no hole");
+    }
+}
+
+#[test]
+fn a_half_disc_on_the_outer_contour_lies_in_no_hole_although_no_ray_decides() {
+    // A circle about the middle of the top of a rectangle with a hole: the lower half disc lies in the rectangle, its
+    // arc on the outer contour of the holed region and its diameter along the top, where every ray towards +x runs
+    // along the top. The upper half disc lies outside, the small disc in the hole.
+    let mut edits = rectangle(-30.0, 0.0, 30.0, 20.0);
+    edits.extend(circle_edits(12, 0.0, 20.0, 5.0));
+    edits.extend(circle_edits(14, 0.0, 8.0, 2.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 4, "the holed region, two half discs, the small disc");
+    let holed = regions.iter().find(|r| r.loops.len() == 2).expect("the holed region");
+    for r in regions.iter().filter(|r| r.loops.len() == 1) {
+        let small = r.bounding_box.max.y < 20.0 - 5.0;
+        assert_eq!(r.lies_in_hole_of(holed), small, "{:?}", r.bounding_box);
+    }
+}
+
+#[test]
+fn a_crescent_tapering_to_a_tip_lies_in_the_hole_of_a_large_region() {
+    // A circle touching the circle of the hole from inside leaves a crescent whose tip is thinner than any chord
+    // relative to the size of the sketch: decided by rays, without sampling.
+    let mut edits = rectangle(-1000.0, -1000.0, 1000.0, 1000.0);
+    edits.extend(circle_edits(12, 0.0, 0.0, 20.0));
+    edits.extend(circle_edits(14, 1.0, 0.0, 19.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 3, "the ring, the crescent, the disc");
+    let ring = regions.iter().find(|r| r.loops.len() == 2).expect("the ring");
+    let inside: Vec<&Region> = regions.iter().filter(|r| r.loops.len() == 1).collect();
+    assert!(inside.iter().all(|r| r.lies_in_hole_of(ring)));
+    assert!(inside.iter().all(|r| inside.iter().all(|o| !r.lies_in_hole_of(o))));
+}

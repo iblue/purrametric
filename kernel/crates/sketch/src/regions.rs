@@ -112,6 +112,59 @@ impl Region {
             .collect();
         (points, triangles)
     }
+
+    /// True if this region lies in a hole of `other`: `other` has holes, and this region lies inside its outer contour,
+    /// which for a region other than `other` means in one of its holes, since the regions of a sketch do not overlap.
+    /// A region that shares an edge with the outer contour of `other` lies on its other side, outside. Otherwise it is
+    /// decided exactly as the nesting of step 9: at the first point of the outer contour of this region for which a
+    /// ray towards +x decides against the outer contour of `other`; points on that contour (where the regions touch
+    /// at a node) do not decide.
+    ///
+    /// The shared edge comes first because rays may not decide at all for a neighbour: a half disc whose arc lies on
+    /// the outer contour of `other` and whose diameter runs along a horizontal line of it gives no point whose ray
+    /// decides.
+    ///
+    /// Decision (the translator of the library sampled both regions into polygons and tested a point of a
+    /// triangulation): a crescent between two arcs of a large sketch tapers to tips thinner than any chord relative to
+    /// the size of the sketch, and its sampled loops crossed there, so that the triangulation failed. The rays of step
+    /// 9 need no sampling. Rejected: a finer chord, which only moves the thickness at which the tips cross.
+    ///
+    /// # Preconditions
+    /// Both regions come from the same solved sketch; a ray from one of the tried points decides (see
+    /// [`CONTAINMENT_PROBE_DEPTH`]).
+    ///
+    /// # Cost
+    /// A comparison of every pair of segments of both outer contours, then per tried point a ray against every segment
+    /// of the outer contour of `other`; usually the first point decides.
+    pub fn lies_in_hole_of(&self, other: &Region) -> bool {
+        if self.name == other.name || other.loops.len() < 2 {
+            return false;
+        }
+        let contour = &other.loops[0].segments;
+        let shared = |s: &SketchSegment| {
+            contour
+                .iter()
+                .any(|o| o.entity == s.entity && o.t0 == s.t0 && o.t1 == s.t1)
+        };
+        if self.loops[0].segments.iter().any(shared) {
+            return false;
+        }
+        for p in probes(&self.loops[0]) {
+            if !other.bounding_box.contains(p) {
+                return false;
+            }
+            match winding(p, &other.loops[0], &other.bounding_box) {
+                Some(0) => return false,
+                Some(1) => return true,
+                Some(w) => panic!("a point of another region lies inside a simple contour 0 or 1 times, got {w}"),
+                None => continue,
+            }
+        }
+        panic!(
+            "every point of a contour up to depth {CONTAINMENT_PROBE_DEPTH} lies on the contour of the other region or \
+             gives a degenerate ray towards it"
+        )
+    }
 }
 
 /// A cycle of sides of edges: dart 2·e runs edge e in its direction, dart 2·e + 1 against it.
@@ -329,12 +382,12 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
 /// The cycles belong to different components, which do not intersect; a ray from one of the tried points decides
 /// (see [`CONTAINMENT_PROBE_DEPTH`]).
 fn contains(outer: &Cycle, inner: &Cycle) -> bool {
-    for p in probes(inner) {
+    for p in probes(&inner.lane) {
         if !outer.bounding_box.contains(p) {
             // The box surely contains the outer cycle; a point of the other component outside it lies outside.
             return false;
         }
-        match winding(p, outer) {
+        match winding(p, &outer.lane, &outer.bounding_box) {
             Some(0) => return false,
             Some(1) => return true,
             Some(w) => panic!("a point of another component lies inside a simple cycle 0 or 1 times, got {w}"),
@@ -347,16 +400,16 @@ fn contains(outer: &Cycle, inner: &Cycle) -> bool {
     )
 }
 
-/// The points at which step 9 tests the containment of `cycle`, in the order they are tried: depth by depth up to
-/// [`CONTAINMENT_PROBE_DEPTH`], at depth k for every segment in order the points at the parameters t0 + i/2^k ·
+/// The points at which step 9 tests the containment of the loop `lane`, in the order they are tried: depth by depth
+/// up to [`CONTAINMENT_PROBE_DEPTH`], at depth k for every segment in order the points at the parameters t0 + i/2^k ·
 /// (t1 − t0) for odd i. Depth 1 gives the middles of the edges; no point repeats.
 ///
 /// # Cost
 /// One evaluation per point, lazily: a decision at the first middle evaluates one point.
-fn probes(cycle: &Cycle) -> impl Iterator<Item = Vec3> + '_ {
+fn probes(lane: &SketchLoop) -> impl Iterator<Item = Vec3> + '_ {
     (1..=CONTAINMENT_PROBE_DEPTH).flat_map(move |depth| {
         let parts = 1_u32 << depth;
-        cycle.lane.segments.iter().flat_map(move |segment| {
+        lane.segments.iter().flat_map(move |segment| {
             (1..parts).step_by(2).map(move |i| {
                 let t = segment.t0 + (segment.t1 - segment.t0) * f64::from(i) / f64::from(parts);
                 segment.curve.eval(t)
@@ -365,13 +418,14 @@ fn probes(cycle: &Cycle) -> impl Iterator<Item = Vec3> + '_ {
     })
 }
 
-/// The winding number of `cycle` around `p` from a ray towards +x; empty if the ray does not decide (it meets a
-/// node, touches or runs along an edge, or crosses one within the linear resolution of `p`).
-fn winding(p: Vec3, cycle: &Cycle) -> Option<i32> {
-    let reach = (cycle.bounding_box.max.x - p.x).max(0.0) + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
+/// The winding number of the loop `lane` within `bounding_box` around `p` from a ray towards +x; empty if the ray
+/// does not decide (it meets a node, touches or runs along an edge, or crosses one within the linear resolution of
+/// `p`).
+fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
+    let reach = (bounding_box.max.x - p.x).max(0.0) + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
     let ray = Curve::Line(Line::new(p, Vec3::X));
     let mut sum = 0;
-    for segment in &cycle.lane.segments {
+    for segment in &lane.segments {
         let x = ray
             .intersect_curve(&segment.curve, 0.0, reach, segment.t0, segment.t1, LINEAR_RESOLUTION)
             .ok()?;
@@ -379,11 +433,7 @@ fn winding(p: Vec3, cycle: &Cycle) -> Option<i32> {
             return None;
         }
         for hit in &x.points {
-            let at_corner = cycle
-                .lane
-                .corners
-                .iter()
-                .any(|c| c.dist(hit.position) <= LINEAR_RESOLUTION);
+            let at_corner = lane.corners.iter().any(|c| c.dist(hit.position) <= LINEAR_RESOLUTION);
             if hit.contact == pm_geometric_algorithms::Contact::Tangential || hit.t < LINEAR_RESOLUTION || at_corner {
                 return None;
             }

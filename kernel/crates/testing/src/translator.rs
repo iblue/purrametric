@@ -8,7 +8,7 @@
 //!
 //! - `qCreatedBy(makeId("Top.planeOp"))`, `Front`, `Right`: the base plane.
 //! - `qSketchRegion(sketch, filterInnerLoops)`: the regions of the sketch; with the filter without those in a hole of
-//!   another.
+//!   another and those inside a closed curve that lies inside the area of the sketch.
 //! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1: the region bounded by these entities on
 //!   the side.
 //! - The `SWEPT_FACE` of an extrude from an entity: the face `Side` of the extrude from the entity.
@@ -39,19 +39,10 @@ use pm_naming::{Bound, Evidence, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{Vec2, Vec3, atan2, sin_cos};
 use pm_sketch::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, PointEntity, Region, Sketch, SketchEdit,
-    SketchRef,
+    SketchRef, SketchSegment,
 };
 
 use crate::featurescript::{Call, Expr, read_program};
-
-/// The chord of the polygons that decide whether a region lies in a hole of another, relative to the diagonal of the
-/// box of the region: fine enough that a point inside a region lies inside the polygon of a region around it, coarse
-/// enough to be cheap. A region narrower than this fraction of its size may be misjudged.
-const REGION_CHORD_FRACTION: f64 = 1e-3;
-
-/// The largest turn between two points of those polygons, in radians: a tenth of a radian keeps an arc within
-/// 0.125 % of its radius of its chords.
-const REGION_ANGLE: f64 = 0.1;
 
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
@@ -404,10 +395,14 @@ impl Builder {
                     .and_then(Expr::feature_id)
                     .ok_or_else(|| query_error("the sketch of qSketchRegion", query))?;
                 let regions = self.sketch_regions(id)?;
-                let filter = args.get(1) == Some(&Expr::Bool(true));
+                let inner = if args.get(1) == Some(&Expr::Bool(true)) {
+                    self.inner_regions(id)?
+                } else {
+                    Vec::new()
+                };
                 Ok(regions
                     .iter()
-                    .filter(|r| !(filter && regions.iter().any(|other| lies_in_hole(r, other))))
+                    .filter(|r| !inner.contains(&r.name))
                     .map(|r| r.name.clone())
                     .collect())
             }
@@ -447,6 +442,68 @@ impl Builder {
     }
 
     /// The regions of the sketch with the id `id` in the program, in the current state.
+    /// The regions `qSketchRegion` leaves out with its filter of inner loops: those in a hole of another region, and
+    /// those inside a closed curve (a circle or an ellipse) whose every edge lies between two regions, so that it lies
+    /// inside the area of the sketch, also where lines divide the area inside it.
+    ///
+    /// Decision (only the regions in a hole of another region were left out): Onshape leaves out the regions inside
+    /// such a curve whether or not another curve divides them; measured on the library, a circle inside a rectangle
+    /// and halved by a line across both, a circle inside a triangle crossed by a line from a corner, and two
+    /// concentric circles on the diameter of a rectangle each built without the whole disc, which the regions in a
+    /// hole do not cover, because each half of the disc touches the outer contour of the region beside it. Rejected:
+    /// leaving out every region the union of the others encloses, which would also leave out the lower half of the
+    /// ring between the two concentric circles, which Onshape keeps. Not covered: closed chains of lines and arcs as
+    /// such curves (a frame of two rectangles joined by two short lines, whose inner rectangle Onshape leaves out),
+    /// which need the cycles among the ends of the entities.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if `id` is no sketch.
+    ///
+    /// # Cost
+    /// O(s²) comparisons for the s segments of the loops of all regions, and the tests of [`Region::lies_in_hole_of`]
+    /// for every pair of regions; sketches of the library have at most a few hundred segments.
+    fn inner_regions(&self, id: &str) -> Result<Vec<Name>, TranslationError> {
+        let regions = self.sketch_regions(id)?;
+        let name = self
+            .features
+            .get(id)
+            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?;
+        let sketch = &self
+            .state()
+            .sketch(name)
+            .ok_or_else(|| TranslationError::Query(format!("{id} is no sketch")))?
+            .sketch;
+        // The closed curves whose every edge, by its range, lies on the loops of two regions. A closed curve of the
+        // sketch runs counterclockwise: the area inside lies on its left.
+        let segments: Vec<&SketchSegment> = regions
+            .iter()
+            .flat_map(|r| r.loops.iter().flat_map(|l| &l.segments))
+            .collect();
+        let inner: Vec<&Name> = sketch
+            .entities()
+            .filter(|(_, e)| !e.construction)
+            .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Circle(_) | EntityGeometry::Ellipse(_)))
+            .map(|(_, e)| &e.name)
+            .filter(|&c| {
+                let on = |s: &&&SketchSegment| s.entity == *c;
+                segments.iter().filter(on).all(|s| {
+                    let same = |o: &&&SketchSegment| on(o) && o.t0 == s.t0 && o.t1 == s.t1;
+                    segments.iter().filter(same).count() == 2
+                })
+            })
+            .collect();
+        Ok(regions
+            .iter()
+            .filter(|r| {
+                regions.iter().any(|other| r.lies_in_hole_of(other))
+                    || r.bounds
+                        .iter()
+                        .any(|b| b.side == RegionSide::Left && inner.contains(&&b.entity))
+            })
+            .map(|r| r.name.clone())
+            .collect())
+    }
+
     fn sketch_regions(&self, id: &str) -> Result<&[Region], TranslationError> {
         let name = self
             .features
@@ -699,22 +756,6 @@ fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<((f64,
     let (sin, cos) = sin_cos(from + sweep / 2.0);
     let mid = center + Vec2::new(cos, sin) * radius;
     Some(((center.x, center.y), (mid.x, mid.y)))
-}
-
-/// True if `region` lies in a hole of `other`: a point inside it lies inside the outer loop of the other region, of
-/// which it is not part.
-fn lies_in_hole(region: &Region, other: &Region) -> bool {
-    if region.name == other.name || other.loops.len() < 2 {
-        return false;
-    }
-    let size = region.bounding_box.diagonal().max(other.bounding_box.diagonal());
-    let (chord, angle) = (size * REGION_CHORD_FRACTION, REGION_ANGLE);
-    let (points, triangles) = region.mesh(chord, angle);
-    let Some(t) = triangles.get(..3) else {
-        return false;
-    };
-    let inside = (points[t[0] as usize] + points[t[1] as usize] + points[t[2] as usize]) * (1.0 / 3.0);
-    other.loops[0].polygon(chord, angle).winding(inside.xy()) != 0
 }
 
 /// The base plane a query of a plane names, if it is one.
@@ -978,9 +1019,27 @@ mod tests {
             .expect("the sketch")
             .regions;
         let (face, hole): (Vec<&Region>, Vec<&Region>) = regions.iter().partition(|r| r.loops.len() == 2);
-        assert!(lies_in_hole(hole[0], face[0]));
-        assert!(!lies_in_hole(face[0], hole[0]));
-        assert!(!lies_in_hole(face[0], face[0]) && !lies_in_hole(hole[0], hole[0]));
+        assert!(hole[0].lies_in_hole_of(face[0]));
+        assert!(!face[0].lies_in_hole_of(hole[0]));
+        assert!(!face[0].lies_in_hole_of(face[0]) && !hole[0].lies_in_hole_of(hole[0]));
+    }
+
+    #[test]
+    fn the_filter_of_inner_loops_leaves_out_a_circle_inside_the_sketch_also_where_a_line_halves_it() {
+        // A circle inside the rectangle, halved by a line across both: each half disc touches the half of the
+        // rectangle beside it, so neither lies in a hole, but the circle lies inside the area of the sketch.
+        let halved = rectangle(
+            "skCircle(sketch, \"E4\", {\"center\": v(10, 5) * mm, \"radius\": 2 * mm});\n\
+             skLineSegment(sketch, \"E5\", {\"start\": v(0, 5) * mm, \"end\": v(20, 5) * mm});",
+        );
+        let disk = std::f64::consts::PI * 4.0;
+        let outer = "qUnion([qSketchRegion(id + \"F0\", true)])";
+        let filtered = translate(&format!("{halved}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&filtered, &[200.0 - disk]);
+        // A circle that reaches beyond the rectangle bounds the area of the sketch: its regions stay.
+        let beyond = rectangle("skCircle(sketch, \"E4\", {\"center\": v(20, 5) * mm, \"radius\": 2 * mm});");
+        let kept = translate(&format!("{beyond}\n{}", extrude("F1", outer, 1.0))).expect("ok");
+        assert_volumes(&kept, &[200.0 + disk / 2.0]);
     }
 
     #[test]
