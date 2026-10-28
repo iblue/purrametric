@@ -203,7 +203,15 @@ fn region_class(
 
 /// The class of the piece of `lane` at the middle of its seam against the counterpart edge `other`: against the
 /// normal of a face in whose interior the counterpart lies (both its lanes in faces with the same normal there), or
-/// into the wedge of material of a counterpart with two faces at an angle. Empty within the angular resolution.
+/// into the wedge of material of a counterpart with two faces at an angle. Empty within the angular resolution, and
+/// at a counterpart whose two faces meet with opposite normals (a cusp).
+///
+/// Decision: a cusp decides nothing, as a dot product within the angular resolution of zero. Its wedge of material
+/// has the angle 0 (a knife edge, e.g. a plane tangent to a cylinder, the material between them) or 2π (a crack),
+/// which the tangent planes do not tell apart: they coincide. Taken as a face with one normal, the cusp gave the
+/// class by whichever of its lanes came first, Outside from the cylinder and Inside from the plane, and a region of
+/// a half ring met a block tangent to its end that way at one seam, Outside at the others. Rejected: telling knife
+/// and crack apart by the curvatures of both faces across the edge, a second order the boolean asks nowhere else.
 fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
@@ -216,6 +224,7 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let eps = ANGULAR_RESOLUTION;
     let flat = match normals[..] {
         [_] => true,
+        [a, b] if a.dot(b) < 0.0 && a.cross(b).length() <= ANGULAR_RESOLUTION => return None,
         [a, b] => a.cross(b).length() <= ANGULAR_RESOLUTION || matches!(c.convexity(s), Convexity::Smooth),
         _ => inconsistent(
             names_at(world, other),

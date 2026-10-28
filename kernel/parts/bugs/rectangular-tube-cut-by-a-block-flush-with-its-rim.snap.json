@@ -1,0 +1,105 @@
+{
+  "test": "bugs/rectangular-tube-cut-by-a-block-flush-with-its-rim",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "547aa3efd4be40dc",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 19,
+      "edges": 52,
+      "vertices": 32,
+      "genus": 3,
+      "volume": 60251.47029325633,
+      "area": 27367.114423168205,
+      "centroid": [
+        5.092576045532952,
+        1.7049015330576225,
+        22.671013604793753
+      ],
+      "min": [
+        -45.70742395446703,
+        -23.02668247661505,
+        0.0
+      ],
+      "max": [
+        55.89257604553298,
+        26.436485542730296,
+        50.8
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Left)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 7), Extrude 3 · Side(Sketch 3 / Line 1))›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Left)›) ‹Extrude 3: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 8), Extrude 3 · Side(Sketch 3 / Line 3))›",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Side(Sketch 1 / Line 6)",
+        "Extrude 1 · Side(Sketch 1 / Line 7)",
+        "Extrude 1 · Side(Sketch 1 / Line 8)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 7))›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 8))›",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 5))›",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 6))›",
+        "Extrude 3 · Side(Sketch 3 / Line 2) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 5))›",
+        "Extrude 3 · Side(Sketch 3 / Line 2) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 6))›",
+        "Extrude 3 · Side(Sketch 3 / Line 3) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 5))›",
+        "Extrude 3 · Side(Sketch 3 / Line 3) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 6))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 86,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 622,
+        "Projections": 6,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 1711,
+        "LeafCopies": 5,
+        "Projections": 393,
+        "SurfaceEvaluations": 1033
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 5467,
+        "LeafCopies": 17,
+        "Projections": 1630,
+        "RootSteps": 241,
+        "SurfaceEvaluations": 2097
+      }
+    }
+  ]
+}

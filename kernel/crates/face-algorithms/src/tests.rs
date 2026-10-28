@@ -10,10 +10,11 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::classify::first_crossing;
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::prelude::*;
 use crate::{Containment, Containment3, Convexity, FaceIndex, LaneIndex, Transition};
@@ -210,9 +211,14 @@ fn a_point_lies_inside_outside_or_on_the_boundary_of_a_square() {
 /// Cuts a circle of radius 0.2 about (0.5, 0.5) into the top of the unit cube, clockwise from above so that the new
 /// face is the rest; returns (top with the hole, disk).
 fn holed(world: &mut World, body: BodyId) -> (FaceId, FaceId) {
+    holed_at(world, body, Vec3::new(0.5, 0.5, 1.0), 0.2)
+}
+
+/// As [`holed`] for the top of a box, a circle of radius `r` about `centre` on it.
+fn holed_at(world: &mut World, body: BodyId, centre: Vec3, r: f64) -> (FaceId, FaceId) {
     let top = box_face(world, body, 1);
-    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
-    let circle = Curve::Circle(Circle::new(frame, 0.2));
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, r));
     let ring = world.add_edge(circle, 0.0, TAU, None, None, None, None);
     let Surface::Plane(plane) = world.face(top).surface().clone() else {
         panic!("a planar face");
@@ -857,6 +863,117 @@ fn a_ring_enclosing_nothing_on_one_face_bounds_no_common_region_as_the_samples_f
             Lying::NoCommonPoint
         ));
     }
+}
+
+#[test]
+fn a_thin_ring_between_the_samples_is_found_next_to_the_ring() {
+    // A cylinder of radius 4.05 standing on a box whose top has a hole of radius 4 under it: the bottom of the
+    // cylinder lies on the top of the box in a ring 0.05 wide, which falls between the samples over the box of the
+    // ring on either face (8.1 across, 9 samples per direction). The points next to the ring find it, from either;
+    // half of them lie on the far side of a rim, in the hole or beyond the cylinder, and are no common points.
+    let mut world = World::new();
+    let block = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+    let (top, _) = holed_at(&mut world, block, Vec3::new(5.0, 5.0, 1.0), 4.0);
+    let column = cylinder_from(&mut world, Vec3::new(5.0, 5.0, 1.0), 4.05);
+    let bottom = world
+        .body(column)
+        .faces()
+        .find(|f| f.facing() == Facing::Inward)
+        .expect("the bottom of the cylinder")
+        .id();
+    let (a, b) = (world.face(top), world.face(bottom));
+    let tol = tolerance(a, b);
+    for (from, onto) in [(top, bottom), (bottom, top)] {
+        let around = ring(&world, from, onto);
+        assert_eq!(around.len(), 2, "the rim of the hole and that of the cylinder");
+        let (f, o) = (world.face(from), world.face(onto));
+        let samples = around.iter().fold(Box2::empty(), |all, branch| {
+            all.union(&branch.pcurve_a.bounding_box(branch.t0, branch.t1))
+        });
+        assert!(matches!(
+            lying_on((f, None, samples), (o, None), tol),
+            Lying::NoCommonPoint
+        ));
+        assert_eq!(f.coincidence(o, &around, [None, None]), Some(Orientation::Opposite));
+    }
+}
+
+#[test]
+fn the_first_crossing_with_curves_is_found_across_a_period() {
+    // A line of constant u = 0.5 on the mantle of a cylinder, given a period on: a segment from u = 0.2 along u meets
+    // it after 0.3, and not the start curve itself at u = 0.2.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = box_face(&world, body, 0);
+    let surface = world.face(mantle).surface();
+    let across = PCurve::Line2(Line2::new(Vec2::new(0.5 + TAU, 0.0), Vec2::new(0.0, 1.0)));
+    let start = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.0), Vec2::new(0.0, 1.0)));
+    let curves = [(&start, 0.0, 2.0), (&across, 0.0, 2.0)];
+    let first = first_crossing(surface, Vec2::new(0.2, 1.0), Vec2::X, 1.0, curves.into_iter());
+    assert!(first.is_some_and(|t| (t - 0.3).abs() < 1e-12), "{first:?}");
+    let none = first_crossing(surface, Vec2::new(0.2, 1.0), -Vec2::X, 0.1, curves.into_iter());
+    assert_eq!(none, None, "nothing within reach the other way");
+}
+
+/// A sheet of one planar face in z = 0 whose loops are the polygons `loops` (corners in (x, y), the outer one
+/// counterclockwise, holes clockwise), with line edges.
+fn polygon_sheet(world: &mut World, loops: &[&[(f64, f64)]]) -> FaceId {
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let specs = loops
+        .iter()
+        .map(|corners| {
+            let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+            let vertices: Vec<VertexId> = points.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+            let n = points.len();
+            let lanes = (0..n)
+                .map(|i| {
+                    let (a, b) = (points[i], points[(i + 1) % n]);
+                    let line = Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")));
+                    let edge = world.add_edge(
+                        line,
+                        0.0,
+                        a.dist(b),
+                        Some(vertices[i]),
+                        Some(vertices[(i + 1) % n]),
+                        None,
+                        None,
+                    );
+                    LaneSpec {
+                        edge,
+                        direction: Direction::Along,
+                        pcurve: world.edge(edge).curve().on_plane(&plane),
+                    }
+                })
+                .collect();
+            LoopSpec { lanes }
+        })
+        .collect();
+    world.add_face(shell, Surface::Plane(plane), Facing::Outward, name(80), None, specs)
+}
+
+#[test]
+fn the_inner_point_lies_between_levels_that_all_run_along_lanes() {
+    // A plate notched from the top down to the middle of its height, with a square hole whose top and bottom lie at
+    // the middles of the sides of the notch and of the plate: every line through the middle of the range or of a
+    // lane runs along a lane. The first level between them, v = 0.25, meets the plate inside across its width.
+    let mut world = World::new();
+    let outer = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (2.5, 2.0),
+        (2.5, 1.0),
+        (1.5, 1.0),
+        (1.5, 2.0),
+        (0.0, 2.0),
+    ];
+    let hole = [(0.5, 0.5), (0.5, 1.5), (1.0, 1.5), (1.0, 0.5)];
+    let face = polygon_sheet(&mut world, &[&outer, &hole]);
+    let inner = world.face(face).inner_point();
+    assert_eq!(inner, Vec2::new(2.0, 0.25));
+    assert_eq!(world.face(face).classify(inner), Containment::Inside);
 }
 
 #[test]

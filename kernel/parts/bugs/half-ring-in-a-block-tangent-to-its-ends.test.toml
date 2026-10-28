@@ -1,0 +1,22 @@
+description = "Library part 00804067: half a ring on Top (radii 42.5 and 47.5), 20 high, and the block from its outer arc to the rectangle 95 by 50 around it, added (the two lines of the block at y = -50 joined into one). The sides of the block are tangent to the outer arc at the ends of the ring, a knife edge of the block whose faces meet with opposite normals; taken as one face, it gave the end of the ring Inside at one seam and Outside at the others."
+
+# Checked by hand: the union is the rectangle 95 by 50 less the half disc of radius 42.5, 20 high.
+# Volume (95 · 50 − π · 42.5² / 2) · 20 = 1 912.7134 · 20 = 38 254.983; area twice that region, the sides 2 · 50 · 20
+# and 95 · 20, the inner half cylinder π · 42.5 · 20 and the two ends of the ring 2 · 5 · 20: 10 595.852. Centroid on
+# the axis of symmetry at half the height; in y the rectangle (area 4 750 at y = −25) less the half disc (area 2 837.287
+# at y = −4 · 42.5 / (3π) = −18.038): −35.32764.
+#
+# Eight faces (top, bottom, the three sides of the block, the inner half cylinder, the two ends of the ring); the outer
+# half cylinder of the ring and the arc face of the block lie on each other and go. Twelve vertices (four corners of
+# the block, the points of the knife edges and the ends of the inner arc, at both heights), 18 edges: 2 − 12 + 18 = 8.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 38254.98269453437
+area = 10595.852025004759
+centroid = [0.0, -35.327641999598164, 10.0]

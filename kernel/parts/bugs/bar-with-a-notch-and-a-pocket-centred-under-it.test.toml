@@ -1,0 +1,17 @@
+description = "Library part 00709980: a bar 304.8 by 38.1 by 38.1 about Top, a notch 38.1 wide across its top down to the middle of its height, and a square pocket 19.05 wide and deep centred on its side. On the side every line of constant v through the middle of its range or of a lane ran along a lane, so the side had no inner point."
+
+# Checked by hand: the bar 304.8 · 38.1 · 38.1 about the origin, the notch 38.1 · 38.1 · 19.05 above z = 0 about
+# x = 0, the pocket 19.05³ about (133.35, −9.525, 0). Volume 442 450.728 − 27 653.171 − 6 913.293 = 407 884.265; area
+# the bar 49 354.74, the notch takes as much as it adds, the pocket adds four walls of 19.05²: 50 806.35. Centroid
+# −(6 913.293 · 133.35, 6 913.293 · −9.525, 27 653.171 · 9.525) / 407 884.265 = (−2.26017, 0.16144, −0.64576).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 36
+vertices = 24
+genus = 0
+volume = 407884.2648749998
+area = 50806.35
+centroid = [-2.260169491525432, 0.161440677966102, -0.6457627118644084]
