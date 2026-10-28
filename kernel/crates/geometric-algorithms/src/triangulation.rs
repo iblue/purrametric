@@ -7,9 +7,12 @@
 //! of the polygon sides crossed from the outside. A region is what lies inside an odd number of polygons, so the
 //! orientation of the polygons does not matter and a side that occurs twice (a slit) bounds nothing.
 //!
-//! All decisions are made by the exact predicates, so the result is a function of the input on every platform. The
-//! triangulation lies in a plane without units; whoever calls it (e.g. a tessellation in the parameter plane of a
-//! surface) decides what is fine enough.
+//! All decisions of the construction are made by the exact predicates, so the result is a function of the input on
+//! every platform. The triangulation lies in a plane without units; whoever calls it (e.g. a tessellation in the
+//! parameter plane of a surface) decides what is fine enough, and by which rule the sides around an inserted point
+//! are flipped ([`FlipRule`]): Delaunay in the plane ([`PlaneDelaunay`]), or e.g. Delaunay on the surface the plane
+//! maps to. Whatever the rule, a flip is made only where both new triangles turn counterclockwise in the plane, by the
+//! exact predicate, so the triangles never fold over.
 
 use pm_numerics::{Box2, Vec2};
 
@@ -35,6 +38,29 @@ pub enum Side {
     Fixed,
     /// A side of a polygon that refinement may split at its midpoint, e.g. a seam inside a surface.
     Splittable,
+}
+
+/// Decides around a point inserted by refinement ([`Triangulation::insert_in`], [`Triangulation::split_side`]) whether
+/// a side inside the region is flipped (outside it the plane decides): the side from `q` to `r` opposite the new vertex
+/// `v` in the triangle (v, q, r), with the corner `s` of the triangle across it, is replaced by the side from `v` to
+/// `s` if the rule says so (and the flip keeps both triangles counterclockwise in the plane). Given as vertices
+/// (numbered as [`Triangulation::corners`] gives them) and their points in the plane, `[v, q, r, s]` each.
+///
+/// The flips around a new vertex end whatever the rule says: each flip gives the vertex one more neighbour.
+pub trait FlipRule {
+    /// True if the side from q to r is flipped to the side from v to s.
+    fn flips(&mut self, vertices: [u32; 4], points: [Vec2; 4]) -> bool;
+}
+
+/// The Delaunay rule in the plane: a side is flipped where s lies inside the circle through v, q and r, by the exact
+/// predicate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaneDelaunay;
+
+impl FlipRule for PlaneDelaunay {
+    fn flips(&mut self, _vertices: [u32; 4], [v, q, r, s]: [Vec2; 4]) -> bool {
+        in_circle(v, q, r, s) > 0.0
+    }
 }
 
 /// A closed polygon of the input: `points[i]` to `points[i + 1]`, the last back to the first.
@@ -93,9 +119,10 @@ struct Constraint {
 ///
 /// Invariants: the alive triangles tile the enclosing triangle, each counterclockwise; `neighbours[t][i]` is the
 /// triangle across side i (the side opposite corner i), which lists `t` across the same side; a side of a polygon
-/// carries the same constraint in both triangles; every alive triangle is constrained Delaunay (no corner of a
-/// neighbour across an inner side lies inside its circle); `inside` is the parity of the polygon sides between the
-/// triangle and the outside. Established by [`Triangulation::new`] and kept by the insertions.
+/// carries the same constraint in both triangles; after construction every alive triangle is constrained Delaunay
+/// (no corner of a neighbour across an inner side lies inside its circle), and every insertion leaves the sides
+/// around its vertex as its [`FlipRule`] wants them where a flip is possible; `inside` is the parity of the polygon
+/// sides between the triangle and the outside. Established by [`Triangulation::new`] and kept by the insertions.
 ///
 /// # Cost
 /// Per point about 3 triangles of 61 bytes plus the point; construction O(n^1.5) for the walks of n points and O(k)
@@ -270,16 +297,15 @@ impl Triangulation {
         }
     }
 
-    /// Inserts `point` into `triangle` and restores the Delaunay property by flips; returns its vertex. Empty if the
-    /// point does not lie strictly inside the triangle (on a side or outside), which leaves the triangulation
-    /// unchanged.
+    /// Inserts `point` into `triangle` and flips the sides around it by `rule`; returns its vertex. Empty if the point
+    /// does not lie strictly inside the triangle (on a side or outside), which leaves the triangulation unchanged.
     ///
     /// # Preconditions
     /// The triangle lies in the region; the point is finite.
     ///
     /// # Cost
-    /// O(flips), on average a few; no allocation once the buffers have grown.
-    pub fn insert_in(&mut self, triangle: u32, point: Vec2) -> Option<u32> {
+    /// O(flips), on average a few, each asking the rule once; no allocation once the buffers have grown.
+    pub fn insert_in(&mut self, triangle: u32, point: Vec2, rule: &mut impl FlipRule) -> Option<u32> {
         assert!(self.contains(triangle), "triangle {triangle} lies in the region");
         let [a, b, c] = self.corners[triangle as usize];
         let strictly = [(a, b), (b, c), (c, a)]
@@ -291,19 +317,19 @@ impl Triangulation {
         self.changed.clear();
         let v = self.push_point(point);
         self.split_triangle(triangle, v);
-        self.legalize(v);
+        self.legalize_by(v, rule);
         Some(v - ENCLOSING)
     }
 
-    /// Splits side `i` of the triangle at its midpoint, together with the triangle across it, and restores the
-    /// Delaunay property by flips; a splittable polygon side becomes two splittable sides. Returns the new vertex.
+    /// Splits side `i` of the triangle at its midpoint, together with the triangle across it, and flips the sides
+    /// around the new vertex by `rule`; a splittable polygon side becomes two splittable sides. Returns the new vertex.
     ///
     /// # Preconditions
     /// The triangle lies in the region; the side is not [`Side::Fixed`].
     ///
     /// # Cost
-    /// O(flips).
-    pub fn split_side(&mut self, triangle: u32, i: usize) -> u32 {
+    /// O(flips), each asking the rule once.
+    pub fn split_side(&mut self, triangle: u32, i: usize, rule: &mut impl FlipRule) -> u32 {
         assert!(self.side(triangle, i) != Side::Fixed, "a fixed side is not split");
         let c = self.corners[triangle as usize];
         let (q, r) = Triangulation::side_ends(c, i);
@@ -311,7 +337,7 @@ impl Triangulation {
         self.changed.clear();
         let v = self.push_point(mid);
         self.split_side_at(triangle, i, v);
-        self.legalize(v);
+        self.legalize_by(v, rule);
         v - ENCLOSING
     }
 
@@ -415,10 +441,45 @@ impl Triangulation {
             .expect("a triangle has a corner off each of its sides")
     }
 
-    /// Restores the Delaunay property around the new vertex v: every side opposite v whose neighbour has a corner
-    /// inside the circle of the triangle is flipped, and the two new sides opposite v are checked in turn. Sides of
-    /// polygons are never flipped.
+    /// Restores the Delaunay property in the plane around the new vertex v (see [`Triangulation::flip_around`]), for
+    /// the construction, where the enclosing triangle takes part.
     fn legalize(&mut self, v: u32) {
+        self.flip_around(v, |tri: &Triangulation, quad: [u32; 4], _inside: bool| {
+            tri.in_circle(quad)
+        });
+    }
+
+    /// Flips the sides around the new vertex v of a refinement: inside the region by `rule`, outside it (around a
+    /// split side of a polygon, where the corners of the enclosing triangle take part) Delaunay in the plane, as the
+    /// construction left it.
+    fn legalize_by(&mut self, v: u32, rule: &mut impl FlipRule) {
+        self.flip_around(v, |tri: &Triangulation, quad: [u32; 4], inside: bool| {
+            if !inside {
+                return tri.in_circle(quad);
+            }
+            let vertices = quad.map(|x| {
+                assert!(
+                    x >= ENCLOSING,
+                    "the region lies inside the polygons, apart from the enclosing triangle"
+                );
+                x - ENCLOSING
+            });
+            rule.flips(vertices, quad.map(|x| tri.pt(x)))
+        });
+    }
+
+    /// True if s lies inside the circle through v, q and r, for `[v, q, r, s]` (internal numbers): the Delaunay
+    /// rule in the plane, by the exact predicate.
+    fn in_circle(&self, [v, q, r, s]: [u32; 4]) -> bool {
+        in_circle(self.pt(v), self.pt(q), self.pt(r), self.pt(s)) > 0.0
+    }
+
+    /// Every side opposite the new vertex v (internal numbers) that `flips` wants flipped, `[v, q, r, s]` for the
+    /// triangle (v, q, r) and the corner s across the side from q to r, is flipped where both new triangles turn
+    /// counterclockwise, and the two new sides opposite v are checked in turn. Sides of polygons are never flipped.
+    /// `flips` also learns whether the triangles lie in the region. Ends whatever `flips` says: each flip gives v one
+    /// more neighbour.
+    fn flip_around(&mut self, v: u32, mut flips: impl FnMut(&Triangulation, [u32; 4], bool) -> bool) {
         self.stack.clear();
         self.stack.extend_from_slice(&self.created);
         while let Some(t) = self.stack.pop() {
@@ -438,8 +499,10 @@ impl Triangulation {
             }
             let (q, r) = Triangulation::side_ends(c, i);
             let d = self.apex(n, q, r);
-            if in_circle(self.pt(c[0]), self.pt(c[1]), self.pt(c[2]), self.pt(d)) > 0.0 {
-                let inside = self.inside[t as usize];
+            let turns =
+                orient(self.pt(v), self.pt(q), self.pt(d)) > 0.0 && orient(self.pt(v), self.pt(d), self.pt(r)) > 0.0;
+            let inside = self.inside[t as usize];
+            if turns && flips(self, [v, q, r, d], inside) {
                 self.replace(&[t, n], &[([v, q, d], inside), ([v, d, r], inside)]);
                 let created = [self.created[0], self.created[1]];
                 self.stack.extend_from_slice(&created);
@@ -850,10 +913,10 @@ mod tests {
             if round % 3 == 0 {
                 let side = (0..3).find(|&i| t.side(k, i) != Side::Fixed);
                 if let Some(i) = side {
-                    t.split_side(k, i);
+                    t.split_side(k, i, &mut PlaneDelaunay);
                 }
             } else {
-                t.insert_in(k, (a + b + c) * (1.0 / 3.0));
+                t.insert_in(k, (a + b + c) * (1.0 / 3.0), &mut PlaneDelaunay);
             }
         }
         check_neighbours(&t);
@@ -939,19 +1002,19 @@ mod tests {
         let [a, b, c] = t.corners(k).map(|v| t.point(v));
         let center = (a + b + c) * (1.0 / 3.0);
         let before = t.version(k);
-        let v = t.insert_in(k, center).expect("strictly inside");
+        let v = t.insert_in(k, center, &mut PlaneDelaunay).expect("strictly inside");
         assert_eq!(t.point(v), center);
         let current: Vec<u32> = t.changed().iter().copied().filter(|&c| t.contains(c)).collect();
         assert!(current.len() >= 3 && current.iter().all(|&c| t.corners(c).contains(&v) || t.version(c) > 0));
         assert!(!t.contains(k) || t.version(k) != before);
         let first = t.triangles().next().expect("a triangle");
-        assert_eq!(t.insert_in(first, Vec2::new(9.0, 9.0)), None);
+        assert_eq!(t.insert_in(first, Vec2::new(9.0, 9.0), &mut PlaneDelaunay), None);
         let (k, i) = t
             .triangles()
             .flat_map(|k| (0..3).map(move |i| (k, i)))
             .find(|&(k, i)| t.side(k, i) == Side::Splittable)
             .expect("the splittable side");
-        let m = t.split_side(k, i);
+        let m = t.split_side(k, i, &mut PlaneDelaunay);
         assert_eq!(t.point(m), Vec2::new(4.0, 0.5));
         let splittable = t
             .triangles()
@@ -964,7 +1027,7 @@ mod tests {
             .flat_map(|k| (0..3).map(move |i| (k, i)))
             .find(|&(k, i)| t.side(k, i) == Side::Interior)
             .expect("an inner side");
-        t.split_side(interior.0, interior.1);
+        t.split_side(interior.0, interior.1, &mut PlaneDelaunay);
         assert!((area(&t) - 4.0).abs() < 1e-12);
         check_delaunay(&t);
     }
@@ -983,5 +1046,56 @@ mod tests {
         assert_eq!(t.input_vertices(), &[vec![0, 1, 2], vec![0, 3, 4]]);
         assert!(t.changed().is_empty());
         assert!((area(&t) - 1.0).abs() < 1e-12);
+    }
+
+    /// A rule that asks for every flip, or for none, and counts how often it was asked.
+    struct Always(bool, usize);
+
+    impl FlipRule for Always {
+        fn flips(&mut self, _vertices: [u32; 4], _points: [Vec2; 4]) -> bool {
+            self.1 += 1;
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_rule_decides_the_flips_around_an_inserted_point_without_folding_a_triangle() {
+        // The same insertions into a strip by three rules: none flips, every possible flip, and Delaunay. Whatever
+        // the rule, the triangles stay counterclockwise, tile the strip, and the flips end; Delaunay in the plane is
+        // the rule of the construction.
+        let strip = || Triangulation::new(&[polygon(&[(0.0, 0.0), (8.0, 0.0), (8.0, 1.0), (0.0, 1.0)], true)]);
+        let points = [(1.0, 0.5), (3.0, 0.2), (5.0, 0.8), (2.0, 0.7), (6.5, 0.3), (4.1, 0.45)];
+        let insert = |t: &mut Triangulation, rule: &mut dyn FnMut(&mut Triangulation, u32, Vec2)| {
+            for &(x, y) in &points {
+                let p = Vec2::new(x, y);
+                let k = t
+                    .triangles()
+                    .find(|&k| {
+                        let [a, b, c] = t.corners(k).map(|v| t.point(v));
+                        (b - a).cross(p - a) > 0.0 && (c - b).cross(p - b) > 0.0 && (a - c).cross(p - c) > 0.0
+                    })
+                    .expect("a triangle holds the point");
+                rule(t, k, p);
+            }
+        };
+        for always in [false, true] {
+            let mut t = strip().expect("a strip");
+            let mut rule = Always(always, 0);
+            insert(&mut t, &mut |t, k, p| {
+                t.insert_in(k, p, &mut rule).expect("strictly inside");
+            });
+            assert!(rule.1 > 0, "the rule is asked");
+            check_neighbours(&t);
+            assert!(t.triangles().all(|k| {
+                let [a, b, c] = t.corners(k).map(|v| t.point(v));
+                (b - a).cross(c - a) > 0.0
+            }));
+            assert!((area(&t) - 8.0).abs() < 1e-12);
+        }
+        let mut t = strip().expect("a strip");
+        insert(&mut t, &mut |t, k, p| {
+            t.insert_in(k, p, &mut PlaneDelaunay).expect("strictly inside");
+        });
+        check_delaunay(&t);
     }
 }

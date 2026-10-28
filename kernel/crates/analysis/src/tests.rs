@@ -535,19 +535,118 @@ fn a_band_around_a_torus_across_two_pi_meshes_between_its_circles() {
     let top = high + TAU;
     let sin = pm_numerics::sin;
     let expected = TAU * minor * (major * (top - low) + minor * (sin(top) - sin(low)));
-    // Triangles whose sides lie within the chord of the surface fall short of its area by about the chord over the
-    // smallest radius of curvature, that of the tube.
+    // Triangles whose sides lie within the chord of the surface miss its area by about the chord over the smallest
+    // radius of curvature, that of the tube: short of it where they span it, beyond it where two fold into a valley
+    // across the convex outside of the tube, as Delaunay may choose of two diagonals.
     let short = quality().chord() / minor;
-    assert!(
-        area <= expected && area >= (1.0 - short) * expected,
-        "{area} against {expected}"
-    );
+    assert!((area - expected).abs() <= short * expected, "{area} against {expected}");
     // Every point lies in the band: from below the outside of the tube (v = low − 2π) over it up to v = high.
     for p in &mesh.points {
         let around = pm_numerics::sqrt(p.x * p.x + p.y * p.y) - major;
         let v = pm_numerics::atan2(p.z, around);
         assert!(v >= low - TAU - 1e-9 && v <= high + 1e-9, "{p:?} at v = {v}");
     }
+}
+
+/// The band of a torus about z between its tube circles at u = 0 and u = `angle`, as a sweep along an arc leaves it:
+/// the curves of both circles run over v from −π/2 (the bottom of the tube) on.
+fn band_along_an_arc(world: &mut World, major: f64, minor: f64, angle: f64) -> FaceId {
+    let shell = sheet(world, 8);
+    let torus = Torus::new(frame(0.0), major, minor);
+    let down = -FRAC_PI_2;
+    let ring = |world: &mut World, u: f64, direction| {
+        let radial = Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), 0.0);
+        // The circle of the tube at u, at its parameter t at v = t − π/2: it starts at the bottom of the tube.
+        let around = Frame::new(radial * major, radial.cross(Vec3::Z), -Vec3::Z).expect("not parallel");
+        let edge = world.add_edge(
+            Curve::Circle(Circle::new(around, minor)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        );
+        let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, down), Vec2::new(0.0, 1.0)));
+        LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction,
+                pcurve,
+            }],
+        }
+    };
+    let loops = vec![
+        ring(world, 0.0, Direction::Against),
+        ring(world, angle, Direction::Along),
+    ];
+    let face = world.add_face(shell, Surface::Torus(torus), Facing::Outward, name(17), None, loops);
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_band_along_an_arc_around_the_tube_of_a_torus_meshes_outward() {
+    // The torus of the report this test comes from (a circle of radius 45.73 swept along an arc of radius 75.41 by
+    // 110.5°): over the whole turn of its tube from its bottom, the circles about the axis are curved most on its
+    // inside, which a metric from the bottom, the top and the bottom again would not see.
+    let (major, minor, angle) = (75.41067180484976, 45.73307265597374, 1.92934952817084);
+    let mut world = World::new();
+    let face = band_along_an_arc(&mut world, major, minor, angle);
+    assert_eq!(world.deep_check(None), vec![]);
+    let quality = MeshQuality::new(0.05, 0.2);
+    let mesh = Tessellation::new(&world, quality).face(face).expect("a mesh").clone();
+    assert!(mesh.complete, "the refinement converges");
+    check_orientation(&mesh);
+    let area: f64 = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    // By Pappus the band has the area 2π·r·R·θ; its triangles within the chord of the surface fall short of it by
+    // about the chord over the smallest radius of curvature, that of the inside of the tube, R − r.
+    let expected = TAU * minor * major * angle;
+    let short = quality.chord() / (major - minor);
+    assert!(
+        area <= expected && area >= (1.0 - short) * expected,
+        "{area} against {expected}"
+    );
+}
+
+#[test]
+fn a_band_along_an_arc_around_a_torus_meshes_into_triangles_well_shaped_in_space() {
+    // The torus of the report this test comes from: a step in u is four times shorter on the inside of the tube than
+    // on the outside, and triangles Delaunay in a plane with one scale per direction were fans of slivers there.
+    let (major, minor, angle) = (75.41067180484976, 45.73307265597374, 1.92934952817084);
+    let mut world = World::new();
+    let face = band_along_an_arc(&mut world, major, minor, angle);
+    let mesh = Tessellation::new(&world, MeshQuality::new(0.05, 0.2))
+        .face(face)
+        .expect("a mesh")
+        .clone();
+    assert!(mesh.complete, "the refinement converges");
+    // The smallest angle Delaunay refinement guarantees in the plane where it splits a triangle whose circumradius
+    // exceeds √2 times its shortest side (Ruppert): arcsin(1 / (2√2)), about 20.7°. Triangles at the lanes, whose
+    // points the refinement does not move, and where the surface bends the plane of the triangle may stay below it,
+    // but not one in ten.
+    let bound = pm_numerics::asin(1.0 / (2.0 * pm_numerics::sqrt(2.0)));
+    let triangles = mesh.triangles.len() / 3;
+    let thin = mesh
+        .triangles
+        .chunks(3)
+        .filter(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            let angle = |p: Vec3, q: Vec3, r: Vec3| (q - p).angle(r - p);
+            angle(a, b, c).min(angle(b, c, a)).min(angle(c, a, b)) < bound
+        })
+        .count();
+    assert!(
+        thin * 10 < triangles,
+        "{thin} of {triangles} triangles have an angle below {bound}"
+    );
 }
 
 /// A square of side 4 in the plane z = 0 as a sheet, with a circular hole of radius 1 in its middle.

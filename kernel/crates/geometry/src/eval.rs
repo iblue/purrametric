@@ -13,10 +13,12 @@ use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::surface::Surface;
 
-/// The points per direction of the grid over which [`SurfaceEval::parameter_scales`] takes the largest values: the
-/// two ends and the middle, which catch the largest of a scale that changes monotonically over the region (a cone, a
-/// sphere towards a pole) and of one that peaks inside it (a sphere over its equator, a torus over half its tube). The
-/// scales only shape triangles, so a finer grid would gain little. Depends on nothing else.
+/// The points per span and direction of the grid over which [`SurfaceEval::parameter_scales`] takes the largest
+/// values: the two ends and the middle of every span. A span of an analytic surface is a quarter period of an angle,
+/// over which a scale changes monotonically or peaks once (a sphere over its equator), so the ends and the middle
+/// catch its largest value; three points over the whole region do not (over a whole turn of the tube of a torus from
+/// v = −π/2 they lie where the circles about its axis are not curved at all). The scales only shape triangles, so a
+/// finer grid would gain little. Depends on nothing else.
 pub const SCALE_SAMPLES: usize = 3;
 
 /// How a surface measures along its parameter lines over a region, the largest values over it: in u and in v the
@@ -93,10 +95,11 @@ pub trait SurfaceEval {
     /// allocating.
     fn span_widths(&self, u: f64, v: f64) -> Vec2;
 
-    /// How the surface measures along its parameter lines over `region`: the largest lengths of a unit step and
-    /// normal curvatures at the points of a grid of [`SCALE_SAMPLES`] × [`SCALE_SAMPLES`] over it, the corners and the
-    /// middles included. E.g. for a triangulation in the parameter plane whose triangles shall be well shaped for the
-    /// surface. Exact where the values are constant (a plane, a cylinder, an extrusion of a line).
+    /// How the surface measures along its parameter lines over `region`: the largest lengths of a unit step and normal
+    /// curvatures at the points of a grid over its spans ([`SurfaceEval::spans`]), [`SCALE_SAMPLES`] per span and
+    /// direction, the corners and the middles included. E.g. for a triangulation in the parameter plane whose triangles
+    /// shall be well shaped for the surface. Exact where the values are constant (a plane, a cylinder, an extrusion of
+    /// a line).
     ///
     /// The largest, not a mean, where the values vary (a cone, a sphere, a torus, a NURBS surface): where the surface
     /// narrows, e.g. towards a pole, a mean would make that direction shorter than it is over most of the region, and a
@@ -109,16 +112,24 @@ pub trait SurfaceEval {
     /// (so both lengths are positive), as at an inner point of every face.
     ///
     /// # Cost
-    /// [`SCALE_SAMPLES`]² evaluations of the second derivatives.
+    /// About ((spans in u) · ([`SCALE_SAMPLES`] − 1) + 1) · ((spans in v) · ([`SCALE_SAMPLES`] − 1) + 1) evaluations
+    /// of the second derivatives; two allocations for the spans and two for the grid.
     fn parameter_scales(&self, region: Box2) -> ParameterScales {
-        let last = (SCALE_SAMPLES - 1) as f64;
-        let at = |min: f64, max: f64, i: usize| min + (max - min) * (i as f64 / last);
+        let (us, vs) = self.spans(region);
+        let grid = |bounds: &[f64]| {
+            let pieces = (SCALE_SAMPLES - 1) as f64;
+            let mut at: Vec<f64> = bounds
+                .windows(2)
+                .flat_map(|w| (0..SCALE_SAMPLES - 1).map(move |i| w[0] + (w[1] - w[0]) * (i as f64 / pieces)))
+                .collect();
+            at.push(bounds[bounds.len() - 1]);
+            at
+        };
+        let (us, vs) = (grid(&us), grid(&vs));
         let mut lengths = Vec2::ZERO;
         let mut curvatures = Vec2::ZERO;
-        for i in 0..SCALE_SAMPLES {
-            for j in 0..SCALE_SAMPLES {
-                let u = at(region.min.x, region.max.x, i);
-                let v = at(region.min.y, region.max.y, j);
+        for &u in &us {
+            for &v in &vs {
                 let d = self.derivatives(u, v, 2);
                 let (su, sv) = (d.at(1, 0).length(), d.at(0, 1).length());
                 lengths = Vec2::new(lengths.x.max(su), lengths.y.max(sv));
@@ -441,27 +452,54 @@ mod tests {
 
     #[test]
     fn a_pole_gives_no_curvature_to_the_parameter_scales() {
-        // An apple (R < r) over its whole arc: the grid takes v = −v_a, 0 and v_a, the first and the last on the
-        // poles, where the surface meets the axis at an angle and L / E is rounding over rounding. Only v = 0 counts:
-        // the outer equator, a circle of radius R + r, and the circle of the tube of radius r.
+        // An apple (R < r) over its whole arc v ∈ [−v_a, v_a]: the grid ends on the poles, where the surface meets the
+        // axis at an angle and L / E is rounding over rounding. Only the points off the poles count, the ends and the
+        // middles of the quarter periods inside the arc, where the circles about the axis have the normal curvature
+        // |cos v| / (R + r·cos v) and the circle of the tube 1/r.
         let (major, minor) = (19.0, 131.0);
         let apple = Torus::new(frame(), major, minor);
         let end = apple.spindle_end();
         let region = Box2::new(Vec2::new(0.0, -end), Vec2::new(TAU, end));
-        let ParameterScales { lengths, curvatures } = Surface::Torus(apple).parameter_scales(region);
+        let surface = Surface::Torus(apple);
+        let ParameterScales { lengths, curvatures } = surface.parameter_scales(region);
+        let (_, spans) = surface.spans(region);
+        let expected = spans
+            .windows(2)
+            .flat_map(|w| [w[0], (w[0] + w[1]) / 2.0])
+            .filter(|v| v.abs() < end)
+            .map(|v| {
+                let c = pm_numerics::cos(v);
+                c.abs() / (major + minor * c)
+            })
+            .fold(0.0, f64::max);
         assert!(
             (lengths.x - (major + minor)).abs() < 1e-12 && (lengths.y - minor).abs() < 1e-12,
             "{lengths:?}"
         );
         assert!(
-            (curvatures.x - 1.0 / (major + minor)).abs() < 1e-15 && (curvatures.y - 1.0 / minor).abs() < 1e-15,
+            (curvatures.x - expected).abs() < 1e-15 && (curvatures.y - 1.0 / minor).abs() < 1e-15,
+            "{curvatures:?} against {expected}"
+        );
+    }
+
+    #[test]
+    fn the_parameter_scales_see_a_whole_turn_of_the_tube_of_a_torus() {
+        // Over a whole turn of the tube from v = −π/2, as a band of a sweep along an arc lies: the ends and the middle
+        // of the range lie on the top and the bottom of the tube, where the circles about the axis are not curved
+        // across the surface; the quarter periods reach the outer equator (radius R + r, curvature 1/(R + r)) and the
+        // inner one, curved most, by 1/(R − r).
+        let (major, minor) = (75.0, 45.0);
+        let torus = Surface::Torus(Torus::new(frame(), major, minor));
+        let region = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(1.9, 3.0 * FRAC_PI_2));
+        let ParameterScales { lengths, curvatures } = torus.parameter_scales(region);
+        assert!(
+            (lengths.x - (major + minor)).abs() < 1e-12 && (lengths.y - minor).abs() < 1e-12,
+            "{lengths:?}"
+        );
+        assert!(
+            (curvatures.x - 1.0 / (major - minor)).abs() < 1e-15 && (curvatures.y - 1.0 / minor).abs() < 1e-15,
             "{curvatures:?}"
         );
-        // The same over the inner half of the arc, whose grid keeps away from the poles: the special case of the pole
-        // against the general one. At v = ±v_a / 2 the circles about the axis bend less than the outer equator.
-        let inner = Box2::new(Vec2::new(0.0, -end / 2.0), Vec2::new(TAU, end / 2.0));
-        let general = Surface::Torus(apple).parameter_scales(inner);
-        assert!((general.curvatures - curvatures).length() < 1e-15, "{general:?}");
     }
 
     #[test]

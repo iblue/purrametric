@@ -23,7 +23,9 @@
 //!    side in space first, on equal length the one with the smaller number, so that the mesh is deterministic. Of its
 //!    sides that are no lane, the one that misses the quality most is split at its middle (on a cylinder the side
 //!    across the axis, not a longer one along it, whose middle lies on the surface); a triangle whose sides meet the
-//!    quality gets a point in its centre.
+//!    quality gets a point at the centre of its circle in space where that lies inside it, otherwise its longest side
+//!    is split, so that the new triangles are well shaped. Around a new point the sides are flipped by the shape of
+//!    the triangles on the surface ([`SurfaceDelaunay`]).
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
@@ -38,7 +40,7 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Polygon, Side, Triangulation, TriangulationError};
+use pm_geometric_algorithms::{FlipRule, PlaneDelaunay, Polygon, Side, Triangulation, TriangulationError};
 use pm_geometry::{
     CurveEval, PCurveEval, ParameterScales, Surface, SurfaceEval, periods_between, periods_from, representative_from,
     unroll,
@@ -89,7 +91,8 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 /// slivers, until the mesh was a fine grid in (u, v), hundreds of thousands of points where hundreds suffice. Scaled by
 /// lengths alone, the triangles are well shaped in space but as short along the axis of a cylinder as around it, a grid
 /// of thousands of points. Everything outside the triangulation stays in (u, v): the refinement judges triangles on the
-/// surface as before.
+/// surface as before, and flips sides by the shape of the triangles on the surface ([`SurfaceDelaunay`]), where one
+/// scale per direction does not fit a surface whose lengths vary (a torus).
 ///
 /// Invariant: both scales are positive and finite. Established by [`Metric::of`].
 #[derive(Clone, Copy, Debug)]
@@ -165,6 +168,10 @@ fn triangulate(polygons: &[Polygon], metric: Metric) -> Result<(Triangulation, V
 trait Meshed {
     fn point(&self, uv: Vec2) -> Vec3;
     fn normal(&self, uv: Vec2) -> Vec3;
+    /// True if counterclockwise in (u, v) is clockwise seen from the side the normal points to.
+    fn is_mirrored(&self) -> bool;
+    /// True if (u, v) lies on a pole of the surface within the linear resolution ([`Surface::is_pole`]).
+    fn is_pole(&self, uv: Vec2) -> bool;
 }
 
 impl Meshed for FaceRef<'_> {
@@ -175,6 +182,14 @@ impl Meshed for FaceRef<'_> {
     fn normal(&self, uv: Vec2) -> Vec3 {
         OrientedFaceRef::normal(*self, uv)
     }
+
+    fn is_mirrored(&self) -> bool {
+        OrientedFaceRef::is_uv_mirrored(self)
+    }
+
+    fn is_pole(&self, uv: Vec2) -> bool {
+        FaceRef::surface(*self).is_pole(uv, LINEAR_RESOLUTION)
+    }
 }
 
 impl Meshed for Surface {
@@ -184,6 +199,14 @@ impl Meshed for Surface {
 
     fn normal(&self, uv: Vec2) -> Vec3 {
         SurfaceEval::normal(self, uv.x, uv.y)
+    }
+
+    fn is_mirrored(&self) -> bool {
+        false
+    }
+
+    fn is_pole(&self, uv: Vec2) -> bool {
+        Surface::is_pole(self, uv, LINEAR_RESOLUTION)
     }
 }
 
@@ -1306,6 +1329,95 @@ impl Ord for Queued {
     }
 }
 
+/// The Delaunay rule on the surface for the refinement ([`FlipRule`]): the side from q to r between the triangles
+/// (v, q, r) and (q, s, r) is flipped where s lies inside the ball whose great circle passes through v, q and r (the
+/// ball around their circumcentre in space, [`Vec3::circumcentre`]), and only where both new triangles face the way of
+/// the surface (their normal agrees with the sum of the normals of the surface at their corners).
+///
+/// The ball is the circle of the plane carried into space: in a plane the test is that of the plane, and on a sphere
+/// the ball cuts it along the circle through the three points and holds the smaller of the two caps, so that the
+/// flips build its convex hull. The triangles are judged where the mesh lies, not in the metric plane, whose one scale
+/// per direction fits the surface only where its lengths are largest: on the inside of a torus a step in u is shorter
+/// than on the outside by (R − r) / (R + r), and triangles Delaunay in the plane are fans of slivers there. The plane
+/// only keeps a flip from folding the triangles in (u, v); a flip can still fold them in space, which the facing rules
+/// out.
+///
+/// The ball judges only two triangles that stand for the surface: both face its way, neither has a corner on a pole,
+/// and the surface is flat across them within the angle of the quality (the normals at the ends of each of their sides
+/// lie within it), as across every triangle of the finished mesh. Otherwise the plane decides, by its Delaunay
+/// criterion, which lets the refinement end: across a larger quad, early in the refinement, where a triangle spans a
+/// good part of a torus, the flips by the ball kept it from ending (a whole torus at a fine chord filled the limit of
+/// points at two spots); a triangle folded over in space (near a pole, where a side split at its middle in (u, v) runs
+/// round the pole) has no circle on the surface, nor have three corners on a line in space, and the plane flips such
+/// triangles away. So it does where a corner lies on a pole: the surface shrinks a whole line of (u, v) to that point,
+/// a triangle well shaped in space reaches far along that line, and the chords between its corners fold over.
+///
+/// Decision (the documentation leaves the criterion of the refinement open): Delaunay in space by the ball. On a
+/// surface curved more in one direction than in the other it may choose of the two diagonals of four points the one
+/// that lies deeper below the surface, a valley across a convex surface; the refinement still splits every side that
+/// misses the chord, so the mesh keeps its quality. Rejected: the sum of the angles opposite the side in space, which
+/// on a sphere tells the two diagonals of four points near a circle apart no better than the plane does; Delaunay in
+/// the plane of the first fundamental form at the middle of the four points, the same in the limit; Delaunay in the
+/// metric of the step at that point (an anisotropic mesh), whose step along a line of curvature 0 (the top of a
+/// torus) is the whole face, so that the triangles there grew into long streaks around the axis; and refusing a flip
+/// whose new side lies deeper at its middle than the old one, which on a sphere keeps the valley where the
+/// diagonal of the hull is the longer one, and made the triangles worse wherever it applied.
+///
+/// Deviation: the flips of the refinement follow the surface, the construction stays Delaunay in the plane. The
+/// construction decides by the exact predicates and needs them to terminate; the flips around an inserted point end
+/// whatever the rule says ([`FlipRule`]), and the plane still decides whether a flip is possible.
+///
+/// # Cost
+/// Per flip asked for: five angles, one circumcentre, two distances and four cross products, no evaluation of the
+/// surface, no allocation.
+struct SurfaceDelaunay<'a> {
+    /// As [`Meshed::is_mirrored`] of the face.
+    mirrored: bool,
+    /// The angle of the quality.
+    angle: f64,
+    /// The points in space, the normals and whether they lie on a pole, of the vertices so far.
+    points: &'a [Vec3],
+    normals: &'a [Vec3],
+    poles: &'a [bool],
+    /// The same of the vertex being inserted, the one after them.
+    new: (Vec3, Vec3, bool),
+}
+
+impl FlipRule for SurfaceDelaunay<'_> {
+    fn flips(&mut self, vertices: [u32; 4], plane: [Vec2; 4]) -> bool {
+        let at = |v: u32| {
+            let i = v as usize;
+            if i < self.points.len() {
+                (self.points[i], self.normals[i], self.poles[i])
+            } else {
+                self.new
+            }
+        };
+        let [v, q, r, s] = vertices.map(at);
+        let faces = |a: (Vec3, Vec3, bool), b: (Vec3, Vec3, bool), c: (Vec3, Vec3, bool)| {
+            facing([(a.0, a.1), (b.0, b.1), (c.0, c.1)], self.mirrored) > 0.0
+        };
+        let flat = [(v, q), (q, r), (r, v), (q, s), (s, r)]
+            .iter()
+            .all(|(a, b)| a.1.angle(b.1) <= self.angle);
+        let pole = [v, q, r, s].iter().any(|x| x.2);
+        let delaunay = match Vec3::circumcentre(v.0, q.0, r.0) {
+            Some(centre) if !pole && flat && faces(v, q, r) && faces(q, s, r) => s.0.dist(centre) < v.0.dist(centre),
+            _ => PlaneDelaunay.flips(vertices, plane),
+        };
+        delaunay && faces(v, q, s) && faces(v, s, r)
+    }
+}
+
+/// How a triangle counterclockwise in the plane, its corners given with the normals of the surface there, faces the
+/// way of the surface in space: positive if its normal agrees with the sum of theirs, negative if it faces against
+/// the surface, zero without area. `mirrored` as [`Meshed::is_mirrored`].
+fn facing(corners: [(Vec3, Vec3); 3], mirrored: bool) -> f64 {
+    let [(a, na), (b, nb), (c, nc)] = corners;
+    let along = (b - a).cross(c - a).dot(na + nb + nc);
+    if mirrored { -along } else { along }
+}
+
 /// Refines the triangulation until every triangle meets the quality (or the mesh has [`MESH_MAX_POINTS`] points),
 /// keeping (u, v), points and normals of the new vertices. False if it stopped at the limit with a triangle still too
 /// coarse; true otherwise, also where a triangle too coarse has no point to split it at (sides shorter than the
@@ -1319,6 +1431,8 @@ fn refine<S: Meshed>(
     points: &mut Vec<Vec3>,
     normals: &mut Vec<Vec3>,
 ) -> bool {
+    // Whether each vertex lies on a pole, for the rule of the flips.
+    let mut poles: Vec<bool> = uvs.iter().map(|&uv| face.is_pole(uv)).collect();
     let side_length = |points: &[Vec3], c: [u32; 3], i: usize| {
         let (a, b) = Triangulation::side_ends(c, i);
         points[a as usize].dist(points[b as usize])
@@ -1365,25 +1479,56 @@ fn refine<S: Meshed>(
             }
         });
         let worst = (1..3).fold(0, |w, i| if errors[i] > errors[w] { i } else { w });
-        let inserted = if errors[worst] > 1.0 {
-            Some(tri.split_side(t, worst))
-        } else {
-            tri.insert_in(t, metric.to_plane(uv_centre(uvs, c))).or_else(|| {
-                order
-                    .iter()
-                    .copied()
-                    .find(|&i| can_split[i])
-                    .map(|i| tri.split_side(t, i))
-            })
+        // The new point in the metric plane: on the side that misses the quality, otherwise at the centre of the
+        // circle of the triangle in space (by its barycentric weights) where that lies inside it, otherwise on its
+        // longest side that may be split, the one opposite its obtuse angle.
+        let plane = c.map(|v| tri.point(v));
+        let mids = [0, 1, 2].map(|i| {
+            let (a, b) = Triangulation::side_ends([0, 1, 2], i);
+            (plane[a as usize] + plane[b as usize]) * 0.5
+        });
+        let w = Vec3::circumcentre_weights(points[c[0] as usize], points[c[1] as usize], points[c[2] as usize]);
+        let centre = w
+            .iter()
+            .all(|&x| x > 0.0)
+            .then(|| (plane[0] * w[0] + plane[1] * w[1] + plane[2] * w[2]) * (1.0 / (w[0] + w[1] + w[2])));
+        let longest_side = order.iter().copied().find(|&i| can_split[i]);
+        let inserted = {
+            let rule = |p: Vec2| {
+                let uv = metric.to_uv(p);
+                SurfaceDelaunay {
+                    mirrored: face.is_mirrored(),
+                    angle: quality.angle(),
+                    points,
+                    normals,
+                    poles: &poles,
+                    new: (face.point(uv), face.normal(uv), face.is_pole(uv)),
+                }
+            };
+            let split = |tri: &mut Triangulation, i: usize| {
+                let mut r = rule(mids[i]);
+                (tri.split_side(t, i, &mut r), r.new)
+            };
+            if errors[worst] > 1.0 {
+                Some(split(tri, worst))
+            } else {
+                centre
+                    .and_then(|p| {
+                        let mut r = rule(p);
+                        tri.insert_in(t, p, &mut r).map(|v| (v, r.new))
+                    })
+                    .or_else(|| longest_side.map(|i| split(tri, i)))
+            }
         };
-        let Some(v) = inserted else {
+        let Some((v, (point, normal, pole))) = inserted else {
             continue;
         };
         let uv = metric.to_uv(tri.point(v));
         assert_eq!(v as usize, uvs.len(), "the triangulation numbers its vertices in order");
         uvs.push(uv);
-        points.push(face.point(uv));
-        normals.push(face.normal(uv));
+        points.push(point);
+        normals.push(normal);
+        poles.push(pole);
         for &n in tri.changed() {
             if tri.contains(n) {
                 queue.push(Queued {
@@ -1482,7 +1627,94 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
 mod tests {
     use std::f64::consts::TAU;
 
+    use pm_geometry::{Frame, Plane, Sphere};
+
     use super::*;
+
+    /// Whether the rule of the refinement for `quality` flips the side from `uvs[1]` to `uvs[2]` on `surface`, between
+    /// the triangle of the first three points, counterclockwise in (u, v), and the last point beyond that side; and
+    /// whether the rule of the metric plane does.
+    fn flips(surface: &Surface, uvs: [Vec2; 4], quality: MeshQuality) -> (bool, bool) {
+        let region = uvs.iter().fold(Box2::empty(), |b, &uv| b.union(&Box2::new(uv, uv)));
+        let metric = Metric::of(surface, region, quality);
+        let points = uvs.map(|uv| Meshed::point(surface, uv));
+        let normals = uvs.map(|uv| Meshed::normal(surface, uv));
+        let mut rule = SurfaceDelaunay {
+            mirrored: false,
+            angle: quality.angle(),
+            points: &points,
+            normals: &normals,
+            poles: &[false; 4],
+            new: (points[3], normals[3], false),
+        };
+        let plane = uvs.map(|uv| metric.to_plane(uv));
+        (
+            rule.flips([0, 1, 2, 3], plane),
+            PlaneDelaunay.flips([0, 1, 2, 3], plane),
+        )
+    }
+
+    /// The quads of the tests of the rule: the triangle (0, 0), (2, −1), (2, 1) and a fourth point beyond its side at
+    /// u = 2, inside its circle (centre (1.25, 0), radius 1.25) or outside it, none on it, all scaled by `scale`
+    /// (per direction) about `at`.
+    fn quads(at: Vec2, scale: Vec2) -> Vec<[Vec2; 4]> {
+        let mut quads = vec![];
+        for x in [0.1, 0.3, 0.7, 2.0] {
+            for y in [-0.4, 0.2] {
+                quads.push(
+                    [(0.0, 0.0), (2.0, -1.0), (2.0, 1.0), (2.0 + x, y)]
+                        .map(|(u, v)| at + Vec2::new(u * scale.x, v * scale.y)),
+                );
+            }
+        }
+        quads
+    }
+
+    #[test]
+    fn in_a_plane_the_rule_of_the_refinement_is_delaunay_in_the_plane() {
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let mut flipped = 0;
+        for uvs in quads(Vec2::new(3.0, -2.0), Vec2::new(1.0, 1.0)) {
+            let (surface, expected) = flips(&plane, uvs, MeshQuality::new(0.05, 0.2));
+            assert_eq!(surface, expected, "{uvs:?}");
+            flipped += usize::from(expected);
+        }
+        assert!(
+            flipped > 0 && flipped < quads(Vec2::ZERO, Vec2::new(1.0, 1.0)).len(),
+            "both cases occur"
+        );
+    }
+
+    #[test]
+    fn on_a_sphere_the_rule_of_the_refinement_builds_the_convex_hull() {
+        // Far from the equator, where a step in u is shorter than one in v by the cosine of the latitude (0.45 at
+        // 1.1) and the metric plane (one scale per direction over the region) does not fit the surface; stretched
+        // along u, so that the quads are not much thinner in space than in the plane.
+        let sphere = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            50.0,
+        ));
+        let (mut flipped, mut planar) = (0, 0);
+        let quads = quads(Vec2::new(0.3, 1.1), Vec2::new(0.25, 0.1));
+        // The normals turn by 0.27 along the side from the first corner to the second: an angle of 0.5 lets the
+        // surface decide, one of 0.2 the plane.
+        let (coarse, fine) = (MeshQuality::new(0.05, 0.5), MeshQuality::new(0.05, 0.2));
+        for &uvs in &quads {
+            // The side from q to r lies on the hull where s lies below the plane of v, q and r.
+            let [v, q, r, s] = uvs.map(|uv| Meshed::point(&sphere, uv));
+            let hull = (s - v).dot((q - v).cross(r - v)) > 0.0;
+            let (surface, plane) = flips(&sphere, uvs, coarse);
+            assert_eq!(surface, hull, "{uvs:?}");
+            flipped += usize::from(hull);
+            planar += usize::from(plane != hull);
+            let (surface, plane) = flips(&sphere, uvs, fine);
+            assert_eq!(surface, plane, "{uvs:?}");
+        }
+        assert!(flipped > 0 && flipped < quads.len(), "both cases occur");
+        assert!(planar > 0, "the plane decides some quad otherwise");
+    }
 
     /// A winding loop along u from 1 to 1 + 2π with a notch between u = 2 and u = 3 that runs back: up at u = 3, to
     /// the left to u = 2 and down again.

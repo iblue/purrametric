@@ -1,0 +1,62 @@
+{
+  "test": "bugs/circle-swept-along-a-line-and-an-arc",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e02be1a16311caa2",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 1479631.6670867458,
+      "area": 77848.66266782321,
+      "centroid": [
+        6.784654173860774e-16,
+        22.90106140346409,
+        102.84395666259584
+      ],
+      "min": [
+        -45.73307265597374,
+        -45.73307265597374,
+        0.0
+      ],
+      "max": [
+        45.73307265597374,
+        117.92241169257787,
+        200.83702787093443
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 3
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 214,
+        "SurfaceEvaluations": 198
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-28-005411: a circle of radius 45.733 about the origin on Top swept along a line up to z = 79.693 and on along a tangent arc of radius 75.411 turning by 110.54°. The model was right, but the band of the torus meshed with 118 692 points and 832 triangles facing inward: the scales of its parameters were taken at v = −π/2, π/2 and 3π/2, the bottom and the top of the tube, where the circles about the axis are not curved across the surface, so that the metric of the mesh missed the curvature of the inside of the tube, a bug."
+
+# Checked by hand: a cylinder πr²·79.693 and a sector of a torus πr²·R·θ (θ = 1.92935), 1 479 631.667; the area
+# 2π·r·79.693 + 2π·r·R·θ + 2π·r², 77 848.663; the centroid from the cylinder at half its height and the sector at
+# (R + r²/(4R))·sin(θ/2)/(θ/2) from the axis of the arc along its bisector, (0, 22.9011, 102.8440). Four faces (the
+# two discs, the cylinder and the torus), three circles.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 1479631.6670867458
+area = 77848.66266782321
+centroid = [0.0000000000000006784654173860774, 22.90106140346409, 102.84395666259584]

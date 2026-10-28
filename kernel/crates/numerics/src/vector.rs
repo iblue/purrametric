@@ -374,6 +374,29 @@ impl Vec3 {
             .expect("a unit vector is not parallel to the axis along which it is smallest")
     }
 
+    /// The barycentric weights of the centre of the circle through `a`, `b` and `c` (the circumcentre), not normed:
+    /// x²·(y² + z² − x²) for each corner, with x the length of the side opposite it and y, z the other two. All three
+    /// are positive exactly where every angle is acute and the centre lies inside the triangle; their sum is zero for
+    /// three points on a line.
+    ///
+    /// # Cost
+    /// O(1), no square root.
+    pub fn circumcentre_weights(a: Vec3, b: Vec3, c: Vec3) -> [f64; 3] {
+        let (x, y, z) = ((b - c).dot(b - c), (c - a).dot(c - a), (a - b).dot(a - b));
+        [x * (y + z - x), y * (z + x - y), z * (x + y - z)]
+    }
+
+    /// The centre of the circle through `a`, `b` and `c` in their plane, from [`Vec3::circumcentre_weights`]; none
+    /// for three points on a line, whose weights add up to 16 times the square of the area of the triangle.
+    ///
+    /// # Cost
+    /// O(1), no square root.
+    pub fn circumcentre(a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+        let w = Vec3::circumcentre_weights(a, b, c);
+        let sum = w[0] + w[1] + w[2];
+        (sum > 0.0).then(|| (a * w[0] + b * w[1] + c * w[2]) * (1.0 / sum))
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -826,5 +849,38 @@ mod tests {
     #[should_panic(expected = "axes 0, 1 and 2")]
     fn component_out_of_range_is_a_bug() {
         Vec3::ZERO.component(3);
+    }
+
+    #[test]
+    fn the_circumcentre_weights_give_the_centre_of_the_circle() {
+        let (a, b, c) = (
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::new(1.0, 3.0, 1.0),
+        );
+        let w = Vec3::circumcentre_weights(a, b, c);
+        assert!(w.iter().all(|&x| x > 0.0), "an acute triangle holds its centre");
+        let obtuse = Vec3::circumcentre_weights(a, b, Vec3::new(1.0, 0.5, 1.0));
+        assert!(obtuse.iter().any(|&x| x < 0.0), "an obtuse one does not");
+        let line = Vec3::circumcentre_weights(a, b, Vec3::new(2.0, 0.0, 1.0));
+        assert_eq!(line[0] + line[1] + line[2], 0.0);
+    }
+
+    #[test]
+    fn the_circumcentre_lies_as_far_from_all_three_points_in_their_plane() {
+        let (a, b, c) = (
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(4.0, 0.0, 2.0),
+            Vec3::new(1.0, 3.0, -1.0),
+        );
+        let centre = Vec3::circumcentre(a, b, c).expect("not on a line");
+        assert!((centre.dist(a) - centre.dist(b)).abs() < 1e-12 && (centre.dist(a) - centre.dist(c)).abs() < 1e-12);
+        let normal = (b - a).cross(c - a);
+        assert!((centre - a).dot(normal).abs() < 1e-12, "in the plane of the triangle");
+        // Also for an obtuse triangle, whose centre lies outside it.
+        let obtuse = Vec3::new(2.0, 0.5, 1.5);
+        let outside = Vec3::circumcentre(a, b, obtuse).expect("not on a line");
+        assert!((outside.dist(a) - outside.dist(obtuse)).abs() < 1e-12);
+        assert_eq!(Vec3::circumcentre(a, b, Vec3::new(2.0, 0.0, 1.5)), None);
     }
 }
