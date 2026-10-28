@@ -1,0 +1,19 @@
+description = "Bug report 2026-10-28-020018: on Right the triangle (−43.014, 77.879), (−4.670, 123.117), (−4.670, 44.221) and the arc of radius 65.649 about (47.806, 83.669) between the two corners on the vertical side, both turned a full turn about that side: a double cone (Revolve 1) and around it an apple, whose dimpled poles are the tips of the cone (Revolve 2), intersected with the cone (in the report also with a body of earlier sweeps). The cone meets the apple only at the tips, so its faces were classified by a point inside them against the apple, a body of one face without loops: the segment to the inner point of that face ends on its surface, the intersection of the segment with the surface found no piercing there, where the distance from the surface is rounding, and the only segment was taken as degenerate, a bug."
+
+# Checked by hand: what stays is the double cone. The outer corner lies ρ = 38.344083 from the axis, whose piece between
+# the tips is L = 78.895573 long: V = π · ρ² · L / 3 = 121472.501. The area π · ρ · (s₁ + s₂) with the slant heights
+# s₁ = 59.301983 and s₂ = 51.020741: 13289.640. The centroid lies on the axis (x = 0, y = −4.670073), the centroid of
+# each cone a quarter of its height from the common base towards its tip, weighted by the heights 45.237777 and
+# 33.657797: z = 80.774207. Two faces, one edge (the circle of the outer corner), no vertex (the tips are poles of the
+# cones).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 1
+vertices = 0
+genus = 0
+volume = 121472.50142143834
+area = 13289.63974957487
+centroid = [0.0, -4.670073098212388, 80.77420697626602]

@@ -75,10 +75,10 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "CurveEvaluations": 3149,
+        "CurveEvaluations": 3111,
         "LeafCopies": 22,
-        "Projections": 1321,
-        "SurfaceEvaluations": 1096
+        "Projections": 1363,
+        "SurfaceEvaluations": 1166
       }
     }
   ]

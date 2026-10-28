@@ -1,0 +1,83 @@
+{
+  "test": "bugs/tube-along-an-arc-minus-one-overlapping-it-in-a-thin-lens",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "5d3712f52689d457",
+  "bodies": [
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 2,
+      "volume": 477432.985899799,
+      "area": 37810.997324962584,
+      "centroid": [
+        -77.59847090291613,
+        2.4809486396046685,
+        13.546003320955268
+      ],
+      "min": [
+        -165.6105224891225,
+        -27.90010822931564,
+        -42.51100426416187
+      ],
+      "max": [
+        1.6028534659690172e-18,
+        32.81634474345255,
+        81.83940489501936
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Sweep 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Arc 1)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 30
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 12,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 201,
+        "SurfaceEvaluations": 164
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 201,
+        "SurfaceEvaluations": 164
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CurveEvaluations": 3833,
+        "LeafCopies": 12,
+        "Projections": 2122,
+        "QuadratureIntervals": 64,
+        "RootSteps": 382,
+        "SurfaceEvaluations": 1456
+      }
+    }
+  ]
+}

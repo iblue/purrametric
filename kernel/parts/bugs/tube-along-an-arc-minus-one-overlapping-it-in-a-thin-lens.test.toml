@@ -1,0 +1,23 @@
+description = "Bug report 2026-10-28-015228: on Right a circle of radius 30.358 about (2.458, −12.153) and one of radius 19.116 about (0.325, 32.876), which overlap in a lens 4.395 wide, each swept as a whole (its part outside the other and the lens) along the same arc on Front about the axis through z = 150.682 along y, by 59.01° (in the report the larger along another arc), and the smaller subtracted from the larger. The start discs lie on each other in the lens, and so do the end discs. Whether two faces lie on each other was measured at samples over the range of each face, all of which stepped over the lens: it was taken as no common region, had no class, and the boolean aborted with every face of a region lying on the boundary of the other operand, a bug."
+
+# Checked by hand: what stays is the larger disc without the lens turned about the axis z = 150.68235 along y by
+# θ = 1.0298598. With ρ = 150.68235 − z the distance from the axis, Pappus: V = θ · (A₂ · ρ(c₂) − ∫ρ dA over the lens)
+# = θ · (471466.428 − 7876.148) = 477432.986; the lens (area 58.513, chord 19.741) integrated by Green's theorem along
+# its arcs, 62.18° of the smaller circle and 37.95° of the larger (Gauss–Legendre). The area: both ends A₂ − 58.513 =
+# 2836.847 each, the mantle of the larger tube θ · ∫ρ ds over its circle outside the smaller, 29232.370, and the groove
+# θ · ∫ρ ds over the arc of the smaller inside the larger, 2904.933: 37810.997. The centroid from ∫ρ² dA = 76378173.534
+# and ∫yρ dA = 1150143.675 over the disc without the lens: x = −(1 − cos θ) · ∫ρ² dA / V, y = θ · ∫yρ dA / V,
+# z = 150.68235 − sin θ · ∫ρ² dA / V. Four faces (both ends, the mantle, the groove), six edges (on each end an arc of
+# either circle, and the two circles where the tubes meet), four vertices.
+# The genus is not checked: Shell::genus counts a face on a torus whose loops do not wind as a torus with holes, here
+# the mantle and the groove, which are discs, and gives 2 instead of 0.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+volume = 477432.98589979915
+area = 37810.99732496258
+centroid = [-77.59847090291615, 2.4809486396046676, 13.546003320955267]

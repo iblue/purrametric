@@ -438,26 +438,12 @@ impl Table {
     }
 
     /// Phase 3 for a pair of faces: lying on each other if the sections on the pair form a ring and the faces lie on
-    /// each other inside; otherwise the pieces of the cut curves, with the events of the pair as points and the
-    /// sections as known branches.
+    /// each other inside it; otherwise the pieces of the cut curves, with the events of the pair as points and the
+    /// sections as known branches. The sections are the known branches of both questions, which bound the common
+    /// region with their curves on both faces.
     fn cut(&mut self, world: &World, a: FaceId, b: FaceId) -> Result<(), IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
         let on_pair = self.sections_on(world, a, b);
-        if !on_pair.is_empty() && self.has_ring(&on_pair) {
-            for f in [a, b] {
-                self.lane_indices
-                    .entry(f)
-                    .or_insert_with(|| LaneIndex::new(world.face(f)));
-            }
-            let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
-            if let Some(orientation) = fa.coincidence(fb, indices) {
-                self.coincident.push(CoincidentFaces {
-                    faces: [a, b],
-                    orientation,
-                });
-                return Ok(());
-            }
-        }
         let mut through: Vec<usize> = (0..self.events.len())
             .filter(|&i| {
                 let ev = &self.events[i];
@@ -514,6 +500,21 @@ impl Table {
                 contact,
                 deviation: s.deviation,
             });
+        }
+        if !on_pair.is_empty() && self.has_ring(&on_pair) {
+            for f in [a, b] {
+                self.lane_indices
+                    .entry(f)
+                    .or_insert_with(|| LaneIndex::new(world.face(f)));
+            }
+            let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
+            if let Some(orientation) = fa.coincidence(fb, &known, indices) {
+                self.coincident.push(CoincidentFaces {
+                    faces: [a, b],
+                    orientation,
+                });
+                return Ok(());
+            }
         }
         let positions: Vec<Vec3> = through.iter().map(|&i| self.events[i].position).collect();
         let x = fa.intersect(fb, &positions, &known)?;
