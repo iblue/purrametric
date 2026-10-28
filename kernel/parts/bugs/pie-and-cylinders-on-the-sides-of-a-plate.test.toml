@@ -1,0 +1,49 @@
+description = "Bug report 2026-10-27-194842 and 2026-10-27-194859: a plate 10 thick with four straight sides (Extrude 1); on its side Line 1 a cylinder of radius 25.72 extruded 100 outwards (Extrude 2), on its side Line 3 a cylinder of radius 31.95 extruded 200 through the plate and beyond (Extrude 3), and on its side Line 2 a pie of radius 96.27 over about 320°, one side of its gap an arc, extruded 100 into the plate (Extrude 4). The start of Extrude 3 lies on the side Line 3 and the start of Extrude 4 on the side Line 2; each cut its side in two, and the three faces on each plane stayed side by side with edges between them, because no boolean merged the faces it left on one surface. Now the faces on one plane are merged after the boolean, each one face named Merged(Extrude 1 · Side, Extrude 3 or 4 · Start)."
+
+# Checked by hand: every slice z = const of the union is a union of convex polygons (the plate for z in [0, 10], one
+# rectangle per cylinder, whose axes are horizontal, and one per interval of the pie at that height, extruded along the
+# normal of Line 2), its area and moments by inclusion–exclusion over the intersections of the pieces; Gauss–Legendre
+# over z between the heights where a piece begins or ends, 1000 pieces per mm: 3120758.3393, centroid [−76.3750102,
+# 56.5131658, 31.7208779]. The area: every face of the four solids swept by horizontal lines (along the axes of the
+# cylinders and the pie, across the discs and the plane faces), the parts of each line inside another solid exact
+# intervals (a quadratic for a cylinder, linear otherwise), a start on a side of the plate leaving out what the side
+# covers, so that both count once; Gauss–Legendre over the lines, breaking where they reach the top or the bottom of
+# the plate: 160893.5007.
+# Faces by hand: the pie covers the whole side Line 1 (in its frame at x in [−75.1, −25.3] and up to 80.9 deep, the pie
+# spanning x in [−192.0, −15.4] or more over the height of the plate) with the start of Extrude 2; the cylinder of
+# Extrude 3 covers the whole side Line 4 (in the frame of Line 3 at x in [42.9, 48.6] and up to 91.9 deep, the circle
+# spanning [25.8, 88.3] or more over the height of the plate). Left: the top and the bottom of the plate (4 edges each:
+# Line 2, Line 3, the mantle of Extrude 3, the arc of the pie); the side Line 2 merged with the start of the pie (7),
+# the side Line 3 merged with the start of Extrude 3 (4); the end of Extrude 2 (2) and its mantle (2) beyond the mantle
+# of Extrude 3; the end of Extrude 3 (2, cut by the end of the pie) and its mantle (8, and a second loop of 2 where
+# Extrude 2 leaves it); the end of the pie (7), its sides Line 1 (4) and Arc 2 (4), and its side Arc 1 in two faces (5
+# each), cut apart by the plate, which with the cylinder of Extrude 3 fills the 6.35° of the arc at the height of the
+# plate over the whole depth 100. 13 faces, 60 lanes, 30 edges; V − E + F − (L − F) = 2 with the one second loop: 20
+# vertices. Before the merge the side Line 2, the side Line 3 and both starts were 6 faces (17 faces, 38 edges, 24
+# vertices).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 3120758.3390645892
+area = 160893.50069050537
+centroid = [-76.3750102346325, 56.51316582518604, 31.720877928573515]
+face_names = [
+  "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+  "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+  "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›) ‹Extrude 3: Piece, Around(Extrude 3 · Side(Sketch 3 / Circle 1))›",
+  "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 3: Piece, Around(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Extrude 3 · Side(Sketch 3 / Circle 1))›",
+  "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+  "Extrude 3 · Side(Sketch 3 / Circle 1)",
+  "Extrude 4 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Arc 1 Left, Sketch 5 / Arc 2 Right)›)",
+  "Extrude 4 · Side(Sketch 5 / Arc 1) ‹Extrude 4: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 4 · Side(Sketch 5 / Arc 2))›",
+  "Extrude 4 · Side(Sketch 5 / Arc 1) ‹Extrude 4: Twin, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 4 · Side(Sketch 5 / Line 1))›",
+  "Extrude 4 · Side(Sketch 5 / Arc 2)",
+  "Extrude 4 · Side(Sketch 5 / Line 1)",
+  "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 4 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Arc 1 Left, Sketch 5 / Arc 2 Right)›))",
+  "Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›))",
+]
