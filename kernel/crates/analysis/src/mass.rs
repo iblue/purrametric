@@ -217,11 +217,21 @@ fn face_integral<T: Integrand>(
         let pcurve = side.lane.pcurve();
         let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
         let (start, chord) = (side.uv.0, side.uv.1 - side.uv.0);
-        let between = |tau: f64, s: f64| {
-            let d = pcurve.derivatives(t0 + tau * dt, 1);
-            let line = start + chord * tau;
-            let across = d.at(0) + side.shift - line;
-            let along = chord + (d.at(1) * dt - chord) * s;
+        // The rule for rectangles runs through its nodes column by column: the curve at τ is evaluated once per
+        // column, not once per node (15 times fewer evaluations of a fitted curve), with the same values.
+        let mut column: Option<(f64, Vec2, Vec2, Vec2)> = None;
+        let mut between = |tau: f64, s: f64| {
+            let (line, across, tangent) = match column {
+                Some((at_tau, line, across, tangent)) if at_tau == tau => (line, across, tangent),
+                _ => {
+                    let d = pcurve.derivatives(t0 + tau * dt, 1);
+                    let line = start + chord * tau;
+                    let (across, tangent) = (d.at(0) + side.shift - line, d.at(1) * dt);
+                    column = Some((tau, line, across, tangent));
+                    (line, across, tangent)
+                }
+            };
+            let along = chord + (tangent - chord) * s;
             at(line + across * s).times(across.cross(along))
         };
         // The sides are sampled on the curve of the edge; the curve of the lane may have spans of its own inside a
@@ -233,7 +243,7 @@ fn face_integral<T: Integrand>(
         let strips = (taus.len() - 1).max(1);
         for w in taus.windows(2) {
             let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));
-            sum = sum.plus(Quadrature::integrate_2d(between, strip, share / strips as f64)?);
+            sum = sum.plus(Quadrature::integrate_2d(&mut between, strip, share / strips as f64)?);
         }
     }
     Ok(sum)

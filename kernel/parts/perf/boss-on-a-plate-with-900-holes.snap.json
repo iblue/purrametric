@@ -946,14 +946,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 821736,
+        "CurveEvaluations": 12636,
         "Projections": 1800
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 945302,
+        "CurveEvaluations": 136202,
         "Projections": 1800,
         "SurfaceEvaluations": 119064
       }
