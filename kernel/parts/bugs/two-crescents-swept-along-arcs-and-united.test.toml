@@ -12,8 +12,7 @@ description = "Bug report 2026-10-28-014747: two circles on Right (r = 19.116 ab
 # Twelve faces: the first sweep keeps its start, its end and, where the second passes through it, its outer torus in
 # three pieces (along the start, and at the end on both sides of the second) and its inner torus in two; the second
 # keeps its start, its end, its outer torus with a hole where the first passes out of it, and its inner torus in two.
-# With 21 edges and 12 vertices, V − E + F − (L − F) = 12 − 21 + 12 − 1 = 2: a ball. Its genus is not checked: the
-# genus of a shell counts a patch of a torus whose loops do not wind as a torus with holes.
+# With 21 edges and 12 vertices, V − E + F − (L − F) = 12 − 21 + 12 − 1 = 2: a ball of genus 0.
 
 [[bodies]]
 name = "Sweep 1 · Body()"
@@ -21,6 +20,7 @@ shells = 1
 faces = 12
 edges = 21
 vertices = 12
+genus = 0
 volume = 501603.2932355749
 area = 40635.966903418055
 centroid = [-51.37201744982126, 2.2046337972820442, 33.8172491500805]

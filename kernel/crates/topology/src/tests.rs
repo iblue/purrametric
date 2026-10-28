@@ -2,9 +2,13 @@
 //! a torus built by hand.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, Torus};
+use pm_geometry::{
+    Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
+    SurfaceCurve, Torus,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_trace::TopologyKind;
@@ -1251,6 +1255,33 @@ fn torus_with_meridian(world: &mut World) -> (BodyId, FaceId, EdgeId) {
     };
     assert_eq!(world.cut_ring(face, spec, &[]), None);
     (body, face, meridian)
+}
+
+#[test]
+fn a_ring_closed_on_a_whole_torus_cuts_out_a_disc_of_genus_zero() {
+    // A circle of radius 0.5 in the parameter plane about (1, 1): the face left of it is the disc, the rest the torus
+    // with a hole; together the torus, of genus one.
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+    let face = world.add_face(shell, torus.clone(), Facing::Outward, name(2), None, vec![]);
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 1.0), Vec2::X, Vec2::Y), 0.5));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(torus, circle.clone())));
+    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+    let spec = LoopSpec {
+        lanes: vec![LaneSpec {
+            edge: ring,
+            direction: Direction::Along,
+            pcurve: circle,
+        }],
+    };
+    let disc = world.cut_ring(face, spec, &[]).expect("a new face left of the ring");
+    let loop_of = |f: FaceId| world.face(f).loops().next().expect("a loop");
+    assert!(loop_of(disc).encloses_face(), "the disc lies inside its loop");
+    assert!(!loop_of(face).encloses_face(), "the rest lies outside its loop");
+    assert_valid(&world, body, 1);
 }
 
 #[test]

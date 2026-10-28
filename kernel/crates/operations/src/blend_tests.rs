@@ -157,7 +157,7 @@ fn a_cap_grows_where_the_contact_curve_meets_the_continuation_of_its_edge() {
 #[test]
 fn the_four_top_edges_of_a_cube_meet_in_mitres() {
     // r = 2: every edge loses the spandrel over its length 10, and at each of the four corners the regions of both
-    // edges overlap where both cylinders cut: at the depth w below the top the square of side r − √(r² − w²), so
+    // edges overlap where both cylinders cut: at the height w above their axes the square of side r − √(r² − w²), so
     // ∫₀^r (r − √(r² − w²))² dw = r³·(5/3 − π/2) is counted twice. 1000 − 4·(1 − π/4)·4·10 + 4·8·(5/3 − π/2).
     let mut world = World::new();
     let body = cube(&mut world);
@@ -312,6 +312,8 @@ fn one_edge_of_a_rounded_rim_propagates_around_it() {
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
     let result = fillet(&mut world, body, &[(vec![edge], 1.0)]).expect("the blend succeeds");
     assert_eq!(result.faces.len(), 8, "one piece per edge of the rim");
+    let shell = world.body(body).outer_shell().expect("a shell");
+    assert_eq!(shell.genus(), Ok(0), "the pieces of tori at the arcs are discs");
     let r = 1.0;
     let removed = spandrel(r) * 36.0 + 2.0 * PI * (3.0 - r + spandrel_centroid(r)) * spandrel(r);
     assert_valid_with_volume(&mut world, body, rounded_block_volume() - removed);

@@ -15,9 +15,11 @@
 //! - The `CAP_FACE` of an extrude, `isStart`: the face `Start` or `End` whose regions are bounded by the entities.
 //! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
 //!   plane; for a fillet: every face that derives from what it names.
-//! - The `CAP_EDGE` of an extrude from an entity: the edges between the face `Side` from the entity and the face
-//!   `Start` or `End`; the `SWEPT_EDGE` from two entities: the edges between their faces `Side`. `COPY`, `MERGE`,
-//!   `SPLIT` of a boolean: the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
+//! - The `CAP_EDGE` of an extrude from entities: the edges between the face `Side` from the entities and the face
+//!   `Start` or `End` they bound; the `SWEPT_EDGE` from entities: the edges between two faces `Side`, one of the
+//!   extrude, each from some of the entities and both together from all (an entity lying on another gives a face
+//!   from both, the edges of a boolean faces of two extrudes). `COPY`, `MERGE`, `SPLIT` of a boolean: the edges it
+//!   derives from; `INTERSECT`: the edges between the faces it derives from.
 //!
 //! Decisions for the frame of a sketch: the kernel's rule for the frame of a sketch on a face is taken as Onshape's,
 //! and the coordinates of the program are used as they are. Measured on the frames the library stores with its
@@ -389,10 +391,14 @@ impl Builder {
         let Expr::Map(entries) = map else {
             return Err(syntax("the parameters of a fillet"));
         };
+        let mut entries: Vec<&(String, Expr)> = entries.iter().collect();
+        entries.sort_by_key(|(key, _)| key != "crossSection");
         for (key, value) in entries {
             let supported = match key.as_str() {
                 "entities" | "radius" | "tangentPropagation" | "allowEdgeOverflow" | "defaultsChanged" => true,
                 "crossSection" => matches!(value, Expr::Name(n) if n.ends_with(".CIRCULAR")),
+                // The shape of a conic cross section, which the cross section reports first.
+                "rho" => !matches!(map.get("crossSection"), Some(Expr::Name(n)) if !n.ends_with(".CIRCULAR")),
                 "vertexSettings" => *value == Expr::List(Vec::new()),
                 "isVariable" | "isPartial" => *value == Expr::Bool(false),
                 _ => false,
@@ -446,10 +452,10 @@ impl Builder {
         Ok(self.part.regenerate(at))
     }
 
-    /// The names of the edges in the current state an edge query names: per pair of face criteria, the edges between
-    /// a face of the first and a face of the second.
+    /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
+    /// its criteria.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
-        let pairs = self.edge_criteria(query)?;
+        let criteria = self.edge_criteria(query)?;
         let world = self.state().world();
         let mut names = Vec::new();
         for (_, edge) in world.edges().iter() {
@@ -457,18 +463,15 @@ impl Builder {
             let [a, b] = faces.as_slice() else {
                 continue;
             };
-            let between = |x: &[FaceCriterion], y: &[FaceCriterion]| {
-                x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b))
-            };
-            if pairs.iter().any(|(x, y)| between(x, y) || between(y, x)) {
+            if criteria.iter().any(|c| c.matches(a, b) || c.matches(b, a)) {
                 names.push(edge.name().cloned().ok_or_else(|| syntax("a named edge"))?);
             }
         }
         Ok(names)
     }
 
-    /// The pairs of face criteria an edge query names: the faces on both sides of the edges.
-    fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriteria>, TranslationError> {
+    /// The criteria of the faces on both sides of the edges an edge query names.
+    fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("an edge query", query));
         };
@@ -499,7 +502,10 @@ impl Builder {
             let [a, b] = derived()?[..] else {
                 return Err(query_error("the two faces of an intersection", query));
             };
-            return Ok(vec![(self.face_criteria(a)?, self.face_criteria(b)?)]);
+            return Ok(vec![EdgeCriterion::Between(
+                self.face_criteria(a)?,
+                self.face_criteria(b)?,
+            )]);
         }
         if op != "opExtrude" {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
@@ -510,26 +516,26 @@ impl Builder {
             .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?
             .clone();
         let entities = self.disambiguation_entities(data, query)?;
-        let side = |entity: &Name| FaceCriterion {
-            creator: creator.clone(),
-            roles: &[Token::Side],
-            entities: vec![entity.clone()],
-        };
-        match (kind, entities.as_slice()) {
-            (Some("CAP_EDGE"), [entity]) => {
+        match kind {
+            Some("CAP_EDGE") if !entities.is_empty() => {
                 let roles: &'static [Token] = match data.and_then(|d| d.get("isStart")) {
                     Some(Expr::Bool(true)) => &[Token::Start],
                     Some(Expr::Bool(false)) => &[Token::End],
                     _ => &[Token::Start, Token::End],
                 };
-                let cap = FaceCriterion {
+                let side = FaceCriterion {
                     creator: creator.clone(),
-                    roles,
-                    entities: vec![entity.clone()],
+                    roles: &[Token::Side],
+                    entities: entities.clone(),
                 };
-                Ok(vec![(vec![side(entity)], vec![cap])])
+                let cap = FaceCriterion {
+                    creator,
+                    roles,
+                    entities,
+                };
+                Ok(vec![EdgeCriterion::Between(vec![side], vec![cap])])
             }
-            (Some("SWEPT_EDGE"), [a, b]) => Ok(vec![(vec![side(a)], vec![side(b)])]),
+            Some("SWEPT_EDGE") if entities.len() >= 2 => Ok(vec![EdgeCriterion::Sides { creator, entities }]),
             _ => Err(TranslationError::Unsupported(format!("edge query {}", describe(query)))),
         }
     }
@@ -844,8 +850,38 @@ struct FaceCriterion {
     entities: Vec<Name>,
 }
 
-/// The faces on both sides of the edges an edge query names: each side meets one of its criteria.
-type EdgeCriteria = (Vec<FaceCriterion>, Vec<FaceCriterion>);
+/// What an edge query names, by the faces on both sides of its edges.
+enum EdgeCriterion {
+    /// One face meets one of the first criteria, the other one of the second.
+    Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
+    /// Both faces are faces `Side`, the first of `creator`, each from some of `entities` and both together from all.
+    Sides { creator: Name, entities: Vec<Name> },
+}
+
+impl EdgeCriterion {
+    /// True if an edge with the face `a` on one side and `b` on the other meets the criterion in this order.
+    fn matches(&self, a: &Name, b: &Name) -> bool {
+        match self {
+            EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
+            EdgeCriterion::Sides { creator, entities } => {
+                let sources = |name: &Name, own: bool| match name.stem().body() {
+                    NameBody::Created {
+                        creator: c,
+                        role: Token::Side,
+                        sources,
+                    } if !own || c == creator => {
+                        (!sources.is_empty() && sources.iter().all(|s| entities.contains(s))).then(|| sources.clone())
+                    }
+                    _ => None,
+                };
+                let (Some(x), Some(y)) = (sources(a, true), sources(b, false)) else {
+                    return false;
+                };
+                entities.iter().all(|e| x.contains(e) || y.contains(e))
+            }
+        }
+    }
+}
 
 impl FaceCriterion {
     /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.

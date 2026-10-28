@@ -1,0 +1,20 @@
+description = "One straight top edge of a rectangle of 20 × 10 with corners rounded by 3, 10 high, rounded with r = 1: the blend propagates over the tangent arcs around the rim, cylinders and tori joined smoothly."
+
+# Checked by hand, with A = (1 − π/4)·r², d = r / (6·(1 − π/4)), r = 1 and the corner radius 3: the rectangle with
+# rounded corners has the area 200 − (4 − π)·9 and the volume 10 times that; the rim loses the spandrel along the
+# straight pieces (2·14 + 2·4 = 36) and, around the arcs, turned at 3 − r + d about their centres (Pappus): volume
+# 1911.27371. Area: bottom, top (18 × 8 with corners rounded by 2), the sides up to 10 − r, the quarter cylinders
+# over 36, the four quarters of the torus 2π·r·((3 − r)·π/2 + r): 909.05777. Centroid (10, 5) by symmetry, z =
+# 4.9713498 from the moments (the arcs ∫ 2π·ρ·z over the spandrel). 18 faces; genus 0, the pieces of the tori are
+# discs.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 0
+volume = 1911.2737089409231
+area = 909.0577696644907
+centroid = [10.0, 5.0, 4.971349832031768]

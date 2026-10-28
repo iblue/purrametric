@@ -5,6 +5,8 @@
 //! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>]                         the names of the tests
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
+//! pm-testing translate                                           the part file of the FeatureScript program on standard
+//!                                                                 input, on standard output
 //!
 //! pm-testing library fetch --data <directory>                    download the archives of the library and check them
 //! pm-testing library verify --data <directory>                   check the archives of the library
@@ -15,7 +17,8 @@
 //! A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
 //! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
 //! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
-//! author approves as intended. `run` writes one line per test with its verdict, name and time, and below it what
+//! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
+//! `new` from a program written by hand; a feature that fails ends it with the failure instead of a part. `run` writes one line per test with its verdict, name and time, and below it what
 //! failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
@@ -33,7 +36,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, Verdict};
-use pm_testing::{Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner, repository_library, repository_parts};
+use pm_testing::{
+    BugFiles, FeatureScriptTranslator, Library, LibraryManifest, MANIFEST_FILE, PartTest, TestRunner,
+    repository_library, repository_parts,
+};
 
 mod library_run;
 
@@ -200,8 +206,43 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     }
 }
 
+/// The directory in the temporary directory where `translate` writes the reproduction files of bugs.
+const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
+
+/// The part file of the program on standard input.
+///
+/// # Errors
+/// A text for the developer if the program cannot be read or translated, or a feature fails.
+fn translate() -> Result<String, String> {
+    let mut program = String::new();
+    std::io::stdin()
+        .read_to_string(&mut program)
+        .map_err(|e| format!("cannot read the program from standard input: {e}"))?;
+    let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
+    let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate".to_string()));
+    let translation = FeatureScriptTranslator
+        .translate(&program, sink)
+        .map_err(|e| format!("the program cannot be translated: {e:?}"))?;
+    if let Err(failure) = translation.result {
+        return Err(format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error));
+    }
+    Ok(pm_api::file::write_part(&translation.part))
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("translate") {
+        return match translate() {
+            Ok(part) => {
+                print!("{part}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().map(String::as_str) == Some("library") {
         args.next();
         return match library(args) {

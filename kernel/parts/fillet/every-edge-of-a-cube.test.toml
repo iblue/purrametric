@@ -1,0 +1,17 @@
+description = "Every edge of a cube of 10 rounded with r = 2, chosen through faces: twelve quarter cylinders and eight eighths of a sphere."
+
+# Checked by hand, with A = (1 − π/4)·r² and r = 2: each edge loses its spandrel over 10 − 2r, each corner box the
+# part outside the eighth of the ball: volume 1000 − 12·A·6 − 8·r³·(1 − π/6) = 907.70499. Area: six squares of side
+# 10 − 2r, twelve quarter cylinders of length 6 and a whole sphere: 6·36 + 12·(π/2)·r·6 + 4π·r² = 492.46015.
+# Centroid (5, 5, 5) by symmetry. 26 faces, 48 edges, 24 vertices: V − E + F = 2.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 48
+vertices = 24
+genus = 0
+volume = 907.7049926336372
+area = 492.4601534862279
+centroid = [5.0, 5.0, 5.0]
